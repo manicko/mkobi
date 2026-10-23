@@ -172,10 +172,16 @@ def _drop_test_database_if_owned() -> None:
     Guarded by ``_test_db_created`` because ``pytest_sessionfinish`` runs in
     every process - including an xdist controller that never called
     ``setup_test_database`` - and an unguarded session-end drop would destroy
-    another process's database. Uses the same admin-connection path as
-    recreation: terminate this database's backends, then ``DROP DATABASE IF
-    EXISTS``. A failed drop is logged and swallowed so it can never fail the
-    session.
+    another process's database. Ownership is that flag plus the per-name
+    advisory lock the starter takes around the drop.
+
+    The drop goes through the single guarded starter path
+    (``DatabaseStarter.drop_test_database``), which applies the environment
+    gate, the name gate, the secondary pattern and the per-name advisory lock
+    exactly as the creation path does. This process's own
+    ``bidb_test_<token><worker_id>`` is addressed by building an isolated
+    ``DatabaseStarterConfig`` just as ``setup_test_database`` does. A failed
+    drop is logged and swallowed so it can never fail the session.
     """
     global _test_db_created
 
@@ -184,43 +190,30 @@ def _drop_test_database_if_owned() -> None:
 
     import asyncio
     import logging
+    from urllib.parse import urlparse, urlunparse
 
     logger = logging.getLogger(__name__)
 
     async def _drop() -> None:
-        from sqlalchemy import DDL, text
-        from sqlalchemy.ext.asyncio import create_async_engine
-
         from mkobi.config import get_config
+        from mkobi.db.starter import DatabaseStarter, DatabaseStarterConfig
 
         config = get_config()
-        admin_url = str(config.test_admin_database_url)
-        engine = create_async_engine(admin_url, isolation_level="AUTOCOMMIT")
-        try:
-            async with engine.connect() as conn:
-                await conn.execute(
-                    text(
-                        "SELECT pg_terminate_backend(pid) "
-                        "FROM pg_stat_activity "
-                        "WHERE datname = :name AND pid <> pg_backend_pid()"
-                    ),
-                    {"name": TEST_DB_NAME},
-                )
-                # Bind the identifier through the dialect's preparer instead of
-                # interpolating it into the statement: mirroring the DROP in
-                # src/mkobi/db/starter.py, this keeps raw SQL free of f-strings
-                # (AGENTS.md rule 3) at zero behavioural cost.
-                quoted_db_name = conn.dialect.identifier_preparer.quote(
-                    TEST_DB_NAME
-                )
-                await conn.execute(
-                    DDL(
-                        "DROP DATABASE IF EXISTS %(name)s",
-                        context={"name": quoted_db_name},
-                    )
-                )
-        finally:
-            await engine.dispose()
+
+        # Build isolated database URLs for this process's own database, mirroring
+        # setup_test_database. This keeps the drop scoped to TEST_DB_NAME; the
+        # starter's guards then refuse anything that is not a test database.
+        parsed_main = urlparse(str(config.DATABASE_URL))
+        isolated_test_url = urlunparse(parsed_main._replace(path=f"/{TEST_DB_NAME}"))
+
+        parsed_admin = urlparse(str(config.test_admin_database_url))
+        isolated_admin_url = urlunparse(parsed_admin._replace(path=f"/{TEST_DB_NAME}"))
+
+        starter_config = DatabaseStarterConfig(
+            test_database_url=isolated_test_url,
+            test_admin_database_url=isolated_admin_url,
+        )
+        await DatabaseStarter(starter_config).drop_test_database()
 
     try:
         asyncio.run(_drop())

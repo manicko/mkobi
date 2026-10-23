@@ -439,6 +439,123 @@ class DatabaseStarter:
 
         logger.info("Test database recreated successfully")
 
+    async def drop_test_database(self) -> None:
+        """Drop the configured test database, guarded as recreation is.
+
+        Destructive operation that issues only the terminate + ``DROP DATABASE
+        IF EXISTS``; it does not create, grant, or migrate. Guarded by the same
+        three checks ``recreate_test_database`` runs, all evaluated before the
+        drop:
+
+        1. Environment gate - refuses unless the configured environment is test.
+        2. Name gate - refuses unless the target name matches the test-database
+           naming convention.
+        3. Secondary pattern - defense-in-depth check on the parsed name.
+
+        The drop itself runs under the per-name advisory lock shared with
+        recreation, so a concurrent recreate of the same name cannot interleave.
+
+        It exists for the test harness's session-end teardown: ownership of the
+        database is the caller's flag (``_test_db_created`` in the harness)
+        plus this lock, and the guards refuse to drop anything that is not a
+        recognised test database.
+
+        Raises:
+            UnsafeTestDatabaseRecreationError: If either name gate refuses.
+            ValueError: If the admin URL is missing or the name is invalid.
+        """
+        # Environment gate (coarse): mirrors recreate_test_database. Without it
+        # the drop would be no safer than the inline path it replaces.
+        configured_env = get_config().environment
+        if configured_env != EnvironmentEnum.TEST:
+            raise UnsafeTestDatabaseRecreationError(
+                "Refusing to drop the test database: configured environment "
+                f"is '{configured_env.value}', not '{EnvironmentEnum.TEST.value}'. "
+                "Set ENV=test to allow destructive test-database drop."
+            )
+
+        test_url = self._config.test_database_url or get_config().test_database_url
+        if not test_url:
+            logger.warning("Test database URL not configured, skipping drop")
+            return
+
+        # Use admin URL for database drop (requires superuser privileges)
+        admin_url = self._config.test_admin_database_url or get_config().test_admin_database_url
+        if not admin_url:
+            raise ValueError(
+                "Admin database URL is required for test database drop. "
+                "Set DATABASE__ADMIN_USER and DATABASE__ADMIN_PASSWORD environment variables."
+            )
+
+        # Parse the test URL to get the database name.
+        parsed_url = make_url(test_url)
+        db_name = parsed_url.database
+
+        # Name gate (fine): stops a misconfigured environment tier from
+        # targeting a non-test database. Runs before engine creation so a
+        # refusal precedes any connection.
+        assert_safe_test_database_name(db_name)
+
+        # Validate database name against safe pattern to prevent SQL injection.
+        # '\Z' anchors at the true end of the string; '\Z' is required because
+        # '$' would let a trailing newline through.
+        if not SECONDARY_TEST_DATABASE_NAME_PATTERN.match(str(db_name)):
+            raise ValueError(f"Invalid database name: {db_name}")
+
+        logger.info("Dropping test database...")
+
+        # Reconstruct URL pointing to postgres database for admin operations
+        parsed_admin = urlparse(admin_url)
+        admin_base_url = urlunparse((
+            parsed_admin.scheme,
+            parsed_admin.netloc,
+            "/postgres",  # Connect to postgres db for DROP DATABASE
+            None, None, None
+        ))
+
+        # Create engine connected to 'postgres' database with autocommit
+        admin_engine = create_async_engine(
+            admin_base_url,
+            isolation_level="AUTOCOMMIT",
+        )
+
+        try:
+            async with admin_engine.connect() as conn:
+                # Get properly quoted database name from the connection's dialect
+                quoted_db_name = conn.dialect.identifier_preparer.quote(db_name)
+
+                # Mutual exclusion for this database name, acquired after both
+                # guards above and before the destructive terminate/drop below.
+                # Shared with recreation, so a drop and a recreate of the same
+                # name serialise. Released in the finally below, and by
+                # connection close as a backstop.
+                await acquire_test_database_recreate_lock(conn, str(db_name))
+                try:
+                    # Terminate existing connections to the target database
+                    await conn.execute(
+                        text(
+                            "SELECT pg_terminate_backend(pid) "
+                            "FROM pg_stat_activity "
+                            "WHERE datname = :db_name"
+                        ),
+                        {"db_name": db_name},
+                    )
+
+                    # Use DDL constructs with properly quoted identifier (defense-in-depth)
+                    await conn.execute(
+                        DDL("DROP DATABASE IF EXISTS %(name)s", context={"name": quoted_db_name})
+                    )
+                finally:
+                    await release_test_database_recreate_lock(conn, str(db_name))
+
+            await admin_engine.dispose()
+        except Exception as e:
+            logger.error("Failed to drop test database: %s", e)
+            await admin_engine.dispose()
+            raise
+
+        logger.info("Test database dropped successfully")
+
     async def _apply_migrations(self, db_url: str) -> None:
         """Apply Alembic migrations to the specified database.
 
