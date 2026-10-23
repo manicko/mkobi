@@ -1,5 +1,6 @@
 """Unit tests for AuthService business logic."""
 import re
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -1066,6 +1067,26 @@ class TestAuthService:
         ), "no ERROR named both the affected user and the administrator"
 
 
+def _configure_auth_lookup(mock_user_repo: AsyncMock, test_user: dict) -> None:
+    """Make the mocked user repository resolve the authenticated test user.
+
+    ``get_current_user_dependency`` now fetches the current user through
+    ``AuthService.get_user_by_id``, which delegates to ``user_repo.get``. Tests
+    that override ``get_auth_service`` with a service built on a mocked user
+    repository must therefore let that lookup succeed for the token's user,
+    otherwise authentication fails before the route under test runs.
+    """
+    mock_user_repo.get = AsyncMock(
+        return_value=UserRead(
+            id=test_user["id"],
+            email=test_user["email"],
+            role=test_user["role"],
+            is_active=True,
+            created_at=datetime.now(UTC),
+        )
+    )
+
+
 class TestApproveRegistrationRouteOrdering:
     """Route-level assertions for the corrected approval sequence."""
 
@@ -1125,6 +1146,9 @@ class TestApproveRegistrationRouteOrdering:
             )
         )
         mock_user_repo.update = AsyncMock()
+        # Authentication now runs through the injected AuthService, so its
+        # get_user_by_id must return the authenticated user for this token.
+        _configure_auth_lookup(mock_user_repo, test_user)
 
         store = AsyncMock()
         failing_service = AuthService(
@@ -1189,6 +1213,9 @@ class TestApproveRegistrationRouteOrdering:
             )
         )
         mock_user_repo.update = AsyncMock()
+        # Authentication now runs through the injected AuthService, so its
+        # get_user_by_id must return the authenticated user for this token.
+        _configure_auth_lookup(mock_user_repo, test_user)
 
         # Mirrors TempPasswordStore.store's fail-open contract: log and return False.
         store = AsyncMock()

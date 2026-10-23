@@ -6,8 +6,8 @@ in ``mkobi.utils.exceptions`` builds its own ``JSONResponse`` directly. A reques
 that raises an unhandled exception never traverses the middleware's response
 path, so without this fix the 500 response carried none of the three headers.
 
-The three headers are defined once, in ``mkobi.app.build_security_headers``, and
-both the middleware and the handler read them from there; this test pins the
+The three headers are defined once, in ``mkobi.core.security_headers.build_security_headers``,
+and both the middleware and the handler read them from there; this test pins the
 values rather than the helper so a drift in either call site fails here.
 """
 
@@ -70,7 +70,7 @@ class TestUnhandled500SecurityHeaders:
         header added here without a matching expectation above (or vice versa)
         fails loudly.
         """
-        from mkobi.app import build_security_headers
+        from mkobi.core.security_headers import build_security_headers
 
         actual = {name.lower(): value for name, value in build_security_headers().items()}
         assert actual == _EXPECTED_HEADERS

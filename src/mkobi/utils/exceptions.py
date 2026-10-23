@@ -23,6 +23,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from mkobi.core.logging_config import get_logger
+from mkobi.core.security_headers import build_security_headers
 from mkobi.models.enums import ErrorCode
 from mkobi.models.error_response import ErrorResponse
 
@@ -357,9 +358,9 @@ def add_exception_handlers(app: FastAPI) -> None:
         # This handler builds its own JSONResponse and therefore never traverses
         # SecurityHeadersMiddleware (which is registered innermost). Stamp the
         # same baseline headers here so an unhandled 500 is not served without
-        # them. The single definition lives in mkobi.app (SECB-3); the import is
-        # local because mkobi.app imports this module.
-        from mkobi.app import build_security_headers
+        # them. The single definition lives in mkobi.core.security_headers
+        # (SECB-3); the import at module level no longer creates a cycle because
+        # the definition was moved out of mkobi.app into the lower core/ layer.
 
         return JSONResponse(
             status_code=HTTP_500_INTERNAL_SERVER_ERROR,

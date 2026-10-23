@@ -13,7 +13,7 @@ Typical usage scenarios:
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Annotated, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -533,6 +533,7 @@ async def get_current_user_dependency(
     token: str = Depends(get_token_from_header),
     db: AsyncSession = Depends(get_db_dependency),
     redis_client: Any = Depends(get_redis_client_dependency),
+    auth_service: AuthService = Depends(get_auth_service),
 ) -> UserRead:
     """Get current authenticated user.
 
@@ -543,6 +544,7 @@ async def get_current_user_dependency(
         token: JWT access token.
         db: Database session.
         redis_client: Async Redis client for token blacklist check.
+        auth_service: Injected authentication service that owns the user fetch.
         request: Incoming request, used to apply the forced password change gate.
 
     Returns:
@@ -595,8 +597,9 @@ async def get_current_user_dependency(
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-        repo = UserRepository()
-        user = await repo.get(id=user_id, db=db)
+        # The user fetch is business behaviour and is owned by AuthService; the
+        # service returns the projection (UserRead) the endpoint contract needs.
+        user = await auth_service.get_user_by_id(user_id, db)
         if user is None:
             logger.warning("User not found: user_id=%s", user_id)
             raise AppException(
@@ -634,7 +637,7 @@ async def get_current_user_dependency(
             )
 
         logger.info("User authenticated: user_id=%s", user_id)
-        return cast(UserRead, UserRead.model_validate(user))
+        return user
     except AppException:
         raise
     except ExpiredSignatureError as e:

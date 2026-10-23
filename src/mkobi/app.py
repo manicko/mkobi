@@ -16,13 +16,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import text
-from starlette.middleware.base import BaseHTTPMiddleware
 
 from mkobi.api import routes
 from mkobi.api.deps import require_admin_role
 from mkobi.config import get_config
 from mkobi.core.logging_config import setup_logging
 from mkobi.core.redis_client import get_async_redis_client, close_async_redis_client
+from mkobi.core.security_headers import SecurityHeadersMiddleware
 from mkobi.core.reconciler_lease import (
     DEFAULT_LEASE_TTL_SECONDS,
     ReconcilerLease,
@@ -48,61 +48,6 @@ setup_logging(
 )
 
 logger = logging.getLogger(__name__)
-
-
-def build_security_headers() -> dict[str, str]:
-    """Return the baseline security headers stamped on every response.
-
-    The single definition both the ``SecurityHeadersMiddleware`` and the
-    unhandled-500 handler in ``mkobi.utils.exceptions`` read. The middleware
-    adds the two production-only headers (HSTS and CSP) on top; the three
-    returned here apply in every environment, so an unhandled 500 that never
-    traverses the middleware still carries them (SECB-3).
-
-    Returns:
-        dict[str, str]: Header name to value for the environment-independent set.
-    """
-    return {
-        "X-Content-Type-Options": "nosniff",
-        "X-XSS-Protection": "1; mode=block",
-        "Referrer-Policy": "strict-origin-when-cross-origin",
-    }
-
-
-class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-    """Middleware to add security headers to all responses.
-
-    Sets security headers at the application layer. Nginx proxies handle X-Frame-Options
-    (SAMEORIGIN for iframe compatibility during Dash migration) and other baseline headers.
-
-    Headers include:
-    - X-Content-Type-Options: Prevents MIME type sniffing (all environments)
-    - X-XSS-Protection: Enables browser XSS filter (all environments)
-    - Referrer-Policy: Controls referrer information (all environments)
-    - Strict-Transport-Security: Enforces HTTPS connections (HSTS) - production only
-    - Content-Security-Policy: Prevents XSS and injection attacks (CSP) - production only
-    """
-
-    async def dispatch(self, request: Request, call_next: Any) -> Any:
-        """Add security headers to response.
-
-        Args:
-            request: The incoming HTTP request.
-            call_next: The next handler in the middleware chain.
-
-        Returns:
-            Response with security headers added.
-        """
-        response = await call_next(request)
-        for header_name, header_value in build_security_headers().items():
-            response.headers[header_name] = header_value
-
-        config = get_config()
-        if config.environment == EnvironmentEnum.PRODUCTION:
-            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-            response.headers["Content-Security-Policy"] = "default-src 'self'"
-
-        return response
 
 
 def _terminate_process() -> None:
