@@ -204,6 +204,33 @@ class TestPresenceStatesServed:
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("text/html")
 
+    async def test_dynamic_deep_link_returns_html(self, client_for_state) -> None:
+        """The dynamic route segment also falls back to the shell with 200."""
+        _application, client = await client_for_state("correct")
+        response = await client.get("/dashboard/42")
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/html")
+
+    async def test_unknown_top_level_segment_returns_rfc7807_404(
+        self, client_for_state
+    ) -> None:
+        """An undeclared path no longer masquerades as a served SPA page."""
+        _application, client = await client_for_state("correct")
+        response = await client.get("/nonexistent-route-zzz")
+        assert response.status_code == 404
+        assert response.headers["content-type"].startswith("application/json")
+        body = response.json()
+        assert body["code"] == "NOT_FOUND"
+        assert body["type"] == "https://api.mkobi.com/errors/not_found"
+
+    async def test_apifoo_no_longer_matches_api_guard(self, client_for_state) -> None:
+        """`/apifoo` is not the `api` segment, so it answers RFC 7807 404."""
+        _application, client = await client_for_state("correct")
+        response = await client.get("/apifoo")
+        assert response.status_code == 404
+        assert response.headers["content-type"].startswith("application/json")
+        assert response.json()["code"] == "NOT_FOUND"
+
     async def test_root_returns_api_info_when_bundle_absent(
         self, client_for_state
     ) -> None:

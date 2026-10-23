@@ -551,6 +551,7 @@ def _setup_static_files(application: FastAPI) -> None:
     from starlette.staticfiles import StaticFiles as BaseStaticFiles
     from starlette.responses import FileResponse
     from starlette.exceptions import HTTPException
+    from mkobi.utils.exceptions import NotFoundException
 
     static_dir, bundle_available = resolve_frontend_bundle()
     index_path = static_dir / "index.html"
@@ -560,45 +561,56 @@ def _setup_static_files(application: FastAPI) -> None:
     if bundle_available:
         logger.info("Mounting static files from %s", static_dir)
 
-        # Set of API prefixes for robust path checking
-        # Paths in StaticFiles context come without leading slash
-        API_PREFIXES = frozenset({"api/"})
+        # Top-level path segments the client-side router (frontend/src/app/routes.tsx)
+        # owns. Real files are served from disk before this list is consulted, so it
+        # enumerates route segments only, never asset prefixes (`/assets/*`,
+        # `/favicon.svg`). Paths in StaticFiles context arrive without a leading slash.
+        SPA_TOP_LEVEL_SEGMENTS = frozenset(
+            {"login", "register", "dashboards", "dashboard", "admin", "profile"}
+        )
 
-        # Custom StaticFiles that falls back to index.html for non-existent files
+        # Custom StaticFiles that falls back to index.html for SPA-owned paths.
         class SPAStaticFiles(BaseStaticFiles):
-            """StaticFiles subclass that serves index.html for non-existent paths.
+            """StaticFiles subclass that serves index.html for SPA-owned paths.
 
             This enables proper SPA routing where the React router handles
             client-side navigation after the initial index.html is served.
 
-            Note: API routes (/api/*) should not trigger SPA fallback - they return 404.
+            Real files are served first. The SPA shell is reserved for paths
+            whose first segment the client router owns; API paths and any other
+            undeclared path answer an RFC 7807 404 instead.
             """
 
             async def get_response(self, path: str, scope: dict[str, Any]) -> Any:
-                """Override to serve index.html for non-existent files.
+                """Override to serve index.html for SPA-owned paths.
 
                 Args:
-                    path: Requested file path.
+                    path: Requested file path (no leading slash in StaticFiles).
                     scope: ASGI scope dictionary.
 
                 Returns:
                     Response for the requested path or index.html for SPA routes.
-                """
-                # Check if path starts with any API prefix to avoid intercepting API routes
-                # Note: paths in StaticFiles context come without leading slash
-                is_api_route = any(path.startswith(prefix) for prefix in API_PREFIXES)
 
-                if not is_api_route:
-                    try:
-                        return await super().get_response(path, scope)
-                    except HTTPException as exc:
-                        if exc.status_code == 404:
-                            # File not found - serve index.html for SPA routing
-                            return FileResponse(str(index_path))
+                Raises:
+                    NotFoundException: For API paths and undeclared non-file paths.
+                """
+                first_segment = path.split("/", 1)[0]
+
+                # Segment-aware API guard: `api` must be a full first segment, so
+                # `/api` and `/api/v1/...` are API while `/apifoo` is not.
+                if first_segment == "api":
+                    raise NotFoundException()
+
+                try:
+                    return await super().get_response(path, scope)
+                except HTTPException as exc:
+                    if exc.status_code != 404:
                         raise
-                # For API routes, return 404 to let FastAPI's exception handler format it
-                # This prevents SPA fallback for API routes
-                raise HTTPException(status_code=404, detail="Not found")
+                    # File not found: serve the SPA shell only for SPA-owned
+                    # segments; every other undeclared path is a real 404.
+                    if first_segment in SPA_TOP_LEVEL_SEGMENTS:
+                        return FileResponse(str(index_path))
+                    raise NotFoundException() from None
 
         application.mount(
             "/",
