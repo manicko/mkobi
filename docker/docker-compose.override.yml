@@ -119,6 +119,21 @@ services:
       - ../frontend/vite.config.ts:/app/vite.config.ts
       - ../frontend/eslint.config.js:/app/eslint.config.js
       - frontend_vite_cache:/app/node_modules/.vite
+    # Dev-tier readiness probe: wget ships with the node:20-alpine base image via
+    # busybox (same pattern as the nginx healthcheck in the base file). Vite
+    # answers the HTML shell at / once the dev server is up. The target is the
+    # explicit IPv4 loopback, not "localhost": /etc/hosts maps localhost to both
+    # 127.0.0.1 and ::1, busybox wget prefers ::1, and Vite's dev server binds
+    # IPv4 only -- probing localhost gets Connection refused on ::1 and the
+    # container reports unhealthy while the server is actually serving.
+    # start_period=30s covers the first-run npm ci / Vite cold start before
+    # failures count; interval 10s x retries 10 gives a 130s total window.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5173/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     # No depends_on - frontend can start independently
 
   # Development app service
