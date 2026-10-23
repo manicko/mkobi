@@ -112,18 +112,18 @@ class TestDataServiceIntegration:
 
             # Verify response
             assert result.task_id is not None
-            assert result.status == ProcessingStatusEnum.UPLOADED
+            assert result.status == ProcessingStatusEnum.QUEUED
             assert result.filename == "test.csv"
             assert result.dashboard_id == test_dashboard.id
-            assert "File uploaded successfully" in result.message
+            assert "File accepted" in result.message
 
             # Verify log was actually created in database (not mock assertion)
             log = await log_repo.get_by_id(result.task_id, async_db_session)
             assert log is not None
             assert log.dashboard_id == test_dashboard.id
-            assert log.status == ProcessingStatusEnum.UPLOADED
+            assert log.status == ProcessingStatusEnum.QUEUED
             assert log.message is not None
-            assert "uploaded" in log.message.lower()
+            assert "accepted" in log.message.lower()
         finally:
             tmp_path.unlink(missing_ok=True)
 
@@ -153,7 +153,7 @@ class TestDataServiceIntegration:
 
             mock_enqueue.assert_called_once()
             assert mock_enqueue.call_args.kwargs["task_id"] == str(result.task_id)
-            assert result.status == ProcessingStatusEnum.UPLOADED
+            assert result.status == ProcessingStatusEnum.QUEUED
 
             # Verify log exists in database (not mock assertion)
             logs = await log_repo.get_by_dashboard(test_dashboard.id, async_db_session)
@@ -219,12 +219,12 @@ class TestDataServiceIntegration:
 
             mock_enqueue.assert_called_once()
             assert mock_enqueue.call_args.kwargs["task_id"] == str(result.task_id)
-            assert result.status == ProcessingStatusEnum.UPLOADED
+            assert result.status == ProcessingStatusEnum.QUEUED
 
             # Verify log was created with correct status in database
             log = await log_repo.get_by_id(result.task_id, async_db_session)
             assert log is not None
-            assert log.status == ProcessingStatusEnum.UPLOADED
+            assert log.status == ProcessingStatusEnum.QUEUED
         finally:
             tmp_path.unlink(missing_ok=True)
 

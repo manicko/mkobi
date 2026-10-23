@@ -60,6 +60,7 @@ class ProcessingStatus(StrEnum):
 
     STARTED = "started"
     UPLOADED = "uploaded"
+    QUEUED = "queued"
     PROCESSING = "processing"
     COMPLETED = "completed"
     FAILED = "failed"
@@ -68,11 +69,15 @@ class ProcessingStatus(StrEnum):
     def valid_transitions(cls) -> dict["ProcessingStatus", set["ProcessingStatus"]]:
         """Return valid state transitions for processing status.
 
-        State machine: STARTED -> UPLOADED -> PROCESSING -> COMPLETED/FAILED.
+        State machine: STARTED -> QUEUED -> PROCESSING -> COMPLETED/FAILED.
+        STARTED -> UPLOADED is retained for backward compatibility with
+        pre-deployment rows and the update_to_uploaded service method; UPLOADED
+        is no longer written by the admission path.
         Terminal states (COMPLETED, FAILED) cannot transition to any other state.
         """
         return {
-            cls.STARTED: {cls.UPLOADED, cls.FAILED},
+            cls.STARTED: {cls.QUEUED, cls.UPLOADED, cls.FAILED},
+            cls.QUEUED: {cls.PROCESSING},
             cls.UPLOADED: {cls.PROCESSING, cls.FAILED},
             cls.PROCESSING: {cls.COMPLETED, cls.FAILED},
             cls.COMPLETED: set(),

@@ -590,22 +590,25 @@ Retrieve processing logs with filtering and pagination. Admin only.
 
 | Parameter      | Type      | Required | Description                                |
 | -------------- | --------- | -------- | ------------------------------------------ |
-| `status_filter`       | string    | No       | Filter by status: `started`, `uploaded`, `processing`, `completed`, `failed` |
+| `status_filter`       | string    | No       | Filter by status: `started`, `queued`, `uploaded`, `processing`, `completed`, `failed` |
 | `dashboard_id` | UUID      | No       | Filter by dashboard                        |
 | `date_from`    | datetime  | No       | Filter logs with started_at >= this date    |
 | `date_to`      | datetime  | No       | Filter logs with started_at <= this date    |
 | `skip`         | integer   | No       | Number of records to skip (default: 0)     |
 | `limit`        | integer   | No       | Maximum records to return (default: 100)  |
 
-`status_filter` is typed as `ProcessingStatus`, whose members are exactly the five
+`status_filter` is typed as `ProcessingStatus`, whose members are exactly the six
 values listed above. **`success` is not a member** — the retired database value was
 removed by a landed migration — so `?status_filter=success` is a `422`, not an empty
 result set. The success state is named `completed`. Any other value is likewise a `422`.
+`queued` is the acceptance state written by the admission path (an accepted upload
+awaiting worker pickup); `uploaded` is a retained legacy state not written by new
+admissions.
 
 > **Note:** the `description` string on the query parameter in
-> `api/routes/processing_logs.py` still lists `SUCCESS`. That is a source string this
-> documentation phase does not edit; the table above states the actual behaviour, which
-> the `ProcessingStatus` enum and the database both enforce.
+> `api/routes/processing_logs.py` lists the same six values as the table above, so
+> the published description and the enforced vocabulary agree. The
+> `ProcessingStatus` enum and the database both enforce the set.
 
 **Response** (`200 OK`):
 

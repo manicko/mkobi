@@ -186,13 +186,14 @@ describe('ProcessingStatus', () => {
   it('has correct values', () => {
     expect(ProcessingStatus.STARTED).toBe('started')
     expect(ProcessingStatus.UPLOADED).toBe('uploaded')
+    expect(ProcessingStatus.QUEUED).toBe('queued')
     expect(ProcessingStatus.PROCESSING).toBe('processing')
     expect(ProcessingStatus.COMPLETED).toBe('completed')
     expect(ProcessingStatus.FAILED).toBe('failed')
   })
 
-  it('has exactly 5 statuses', () => {
-    expect(Object.keys(ProcessingStatus)).toHaveLength(5)
+  it('has exactly 6 statuses', () => {
+    expect(Object.keys(ProcessingStatus)).toHaveLength(6)
   })
 })
 

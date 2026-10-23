@@ -44,7 +44,7 @@ async def get_logs_endpoint(
     ),
     status_filter: ProcessingStatus | None = Query(
         None,
-        description="Filter by status (STARTED, UPLOADED, PROCESSING, SUCCESS, FAILED)",
+        description="Filter by status (STARTED, QUEUED, UPLOADED, PROCESSING, COMPLETED, FAILED)",
     ),
     date_from: datetime | None = Query(
         None,

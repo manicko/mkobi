@@ -484,6 +484,18 @@ class TestStateTransitionValidation:
             ProcessingStatus.STARTED, ProcessingStatus.FAILED
         )
 
+    def test_valid_transition_started_to_queued(self):
+        """Test valid transition from STARTED to QUEUED."""
+        _validate_transition(
+            ProcessingStatus.STARTED, ProcessingStatus.QUEUED
+        )
+
+    def test_valid_transition_queued_to_processing(self):
+        """Test valid transition from QUEUED to PROCESSING."""
+        _validate_transition(
+            ProcessingStatus.QUEUED, ProcessingStatus.PROCESSING
+        )
+
     def test_valid_transition_uploaded_to_processing(self):
         """Test valid transition from UPLOADED to PROCESSING."""
         _validate_transition(
@@ -544,6 +556,27 @@ class TestStateTransitionValidation:
         with pytest.raises(AppException) as exc_info:
             _validate_transition(
                 ProcessingStatus.STARTED, ProcessingStatus.PROCESSING
+            )
+        assert exc_info.value.code == ErrorCode.INVALID_TRANSITION
+
+    def test_invalid_transition_queued_to_failed(self):
+        """Test that QUEUED -> FAILED is blocked.
+
+        Ageing an accepted, still-queued row to FAILED is the defect TOPO-103
+        fixes, so the QUEUED -> FAILED edge is deliberately absent from the
+        transition map.
+        """
+        with pytest.raises(AppException) as exc_info:
+            _validate_transition(
+                ProcessingStatus.QUEUED, ProcessingStatus.FAILED
+            )
+        assert exc_info.value.code == ErrorCode.INVALID_TRANSITION
+
+    def test_invalid_transition_queued_to_completed(self):
+        """Test that QUEUED -> COMPLETED is blocked (must go through PROCESSING)."""
+        with pytest.raises(AppException) as exc_info:
+            _validate_transition(
+                ProcessingStatus.QUEUED, ProcessingStatus.COMPLETED
             )
         assert exc_info.value.code == ErrorCode.INVALID_TRANSITION
 
@@ -838,9 +871,9 @@ class TestDurableProcessingTransitions:
     async def test_marker_shares_the_horizon_and_sweeps_only_its_own_status(
         self, async_db_session
     ) -> None:
-        """A 2-minute-old UPLOADED row is left alone; the same row as PROCESSING is swept.
+        """A 2-minute-old QUEUED row is left alone; the same row as PROCESSING is swept.
 
-        With the marker's shared 30-minute horizon the still-queued UPLOADED row
+        With the marker's shared 30-minute horizon the still-queued QUEUED row
         survives; the sweep is then called with an explicit one-minute horizon,
         so the same-aged PROCESSING row is stale to it. Both predicates are
         played over the same planted row, so the assertions are row-scoped and
@@ -859,7 +892,7 @@ class TestDurableProcessingTransitions:
             ProcessingLog.__table__.insert().values(
                 id=task_id,
                 dashboard_id=None,
-                status=ProcessingStatus.UPLOADED,
+                status=ProcessingStatus.QUEUED,
                 message="queued",
                 started_at=old_time,
             )
@@ -868,7 +901,7 @@ class TestDurableProcessingTransitions:
 
         await mark_orphaned_uploaded_logs_failed(session=async_db_session)
         row = await ProcessingLogRepository().get_by_id(task_id, db=async_db_session)
-        assert row is not None and row.status == ProcessingStatus.UPLOADED
+        assert row is not None and row.status == ProcessingStatus.QUEUED
 
         # Same age, PROCESSING: the periodic sweep acts on it under a one-minute
         # horizon, while the marker above (configured 30-minute horizon) did not.

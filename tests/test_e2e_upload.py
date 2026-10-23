@@ -144,11 +144,11 @@ class TestE2EUploadWorkflow:
         assert "task_id" in upload_data
         task_id = upload_data["task_id"]
 
-        # Step 2: Verify processing log created with UPLOADED status
+        # Step 2: Verify processing log created with QUEUED status
         log_repo = ProcessingLogRepository()
         log = await log_repo.get_by_id(UUID(task_id), async_db_session)
         assert log is not None
-        assert log.status == ProcessingStatus.UPLOADED
+        assert log.status == ProcessingStatus.QUEUED
 
         # Step 3: Process the CSV file (simulates background worker)
         task_file = upload_dir / f"{task_id}.csv"
@@ -226,7 +226,7 @@ class TestE2EUploadWorkflow:
 
         log_repo = ProcessingLogRepository()
 
-        # Upload triggers UPLOADED status
+        # Upload triggers QUEUED status
         with open(e2e_csv_file, "rb") as f:
             upload_response = await authenticated_client.post(
                 f"/upload/{dashboard.id}?mode=overwrite",
@@ -235,9 +235,9 @@ class TestE2EUploadWorkflow:
 
         task_id = upload_response.json()["task_id"]
 
-        # Check UPLOADED status after upload
+        # Check QUEUED status after upload
         log = await log_repo.get_by_id(UUID(task_id), async_db_session)
-        assert log.status == ProcessingStatus.UPLOADED
+        assert log.status == ProcessingStatus.QUEUED
 
         # Process and verify eventual COMPLETED status
         task_file = upload_dir / f"{task_id}.csv"

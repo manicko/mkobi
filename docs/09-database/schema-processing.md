@@ -177,16 +177,20 @@ CREATE TABLE processing_logs (
 | `started_at`  | `TIMESTAMPTZ`   | Nullable                                 | Processing start timestamp     |
 | `finished_at` | `TIMESTAMPTZ`   | Nullable                                 | Processing end timestamp       |
 
-**ENUM type:** `processing_status` = `('started', 'uploaded', 'processing', 'completed', 'failed')`
+**ENUM type:** `processing_status` = `('started', 'queued', 'uploaded', 'processing', 'completed', 'failed')`
 
 **Status lifecycle:**
 ```
-started → uploaded → processing → completed
-                            ↘ failed
+started → queued → processing → completed
+started → uploaded → processing → completed   (legacy: `uploaded` is no longer written by admission)
+                             ↘ failed
 ```
 
 There is no `success` value — it was a legacy alias of `completed` and was removed
-by revision `4479eb53fd4e`.
+by revision `4479eb53fd4e`. The `queued` value was added by revision
+`c3d4e5f6a7b8`; `uploaded` is retained for pre-deployment rows and is excluded
+from the age sweep only when it is `queued` (the sweep still drains legacy
+`uploaded` rows).
 
 **Indexes:**
 - `idx_processing_logs_dashboard_id` — B-tree index on `dashboard_id`

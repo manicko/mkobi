@@ -532,14 +532,14 @@ async def mark_orphaned_uploaded_logs_failed(
     timeout_minutes: int | None = None,
     session: AsyncSession | None = None,
 ) -> int:
-    """Mark UPLOADED logs older than the stale-processing horizon as FAILED.
+    """Mark UPLOADED (legacy pre-queue-state) logs older than the stale horizon as FAILED.
 
-    On startup, a log still in UPLOADED state means no worker ever picked the
-    job up - it was queued when the worker stopped. Once the durable PROCESSING
-    transition exists, UPLOADED means only "not started yet", so this marker and
-    the periodic PROCESSING sweep must share one horizon: otherwise a restart
-    would flip queued-but-unstarted rows to FAILED and the still-queued job
-    would then move them back to completed, which reads as a false failure.
+    After the admission path switched to QUEUED, no live path writes UPLOADED.
+    The pre-pickup state is QUEUED, which this function deliberately never
+    sweeps: age alone cannot distinguish a still-queued accepted upload from an
+    orphan, and ageing a queued row to FAILED is the defect TOPO-103 fixes. The
+    function's purpose is to drain pre-deployment UPLOADED rows and to keep the
+    two disjoint-by-status sweeps sharing one horizon.
 
     The two sweeps are disjoint by status (UPLOADED vs PROCESSING), so they
     never contend for the same row; sharing the horizon keeps their notion of
@@ -1545,7 +1545,7 @@ async def start_stale_processing_cleanup_task(
             # that died an hour after boot waited for the next restart. It shares
             # the sweep's horizon so "too old" cannot diverge between the two
             # disjoint-by-status sweeps. Run second: a row a consumer is still
-            # about to pick up stays UPLOADED, while a genuinely stuck consumer's
+            # about to pick up stays QUEUED, while a genuinely stuck consumer's
             # row is now failed on a clock, which the system never did for this
             # class before.
             orphaned = await mark_orphaned_uploaded_logs_failed(

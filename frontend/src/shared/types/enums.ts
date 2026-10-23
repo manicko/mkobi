@@ -56,6 +56,7 @@ export type UploadMode = (typeof UploadMode)[keyof typeof UploadMode]
 export const ProcessingStatus = {
     STARTED: 'started',
     UPLOADED: 'uploaded',
+    QUEUED: 'queued',
     PROCESSING: 'processing',
     COMPLETED: 'completed',
     FAILED: 'failed',

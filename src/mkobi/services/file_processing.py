@@ -216,11 +216,11 @@ async def process_upload_with_session(
 
     logger.info("File validated for processing: size=%d, mode=%s", file_size, mode)
 
-    # Update status to UPLOADED after validation
+    # Update status to QUEUED after validation
     await log_repo.update_status(
         log_id=log.id,
-        status=ProcessingStatus.UPLOADED,
-        message=f"File uploaded successfully, awaiting processing. mode={mode}",
+        status=ProcessingStatus.QUEUED,
+        message=f"File accepted, awaiting processing. mode={mode}",
         db=db,
     )
 
@@ -230,13 +230,13 @@ async def process_upload_with_session(
     # an enqueue that raced ahead of the commit is irreversible and cannot be
     # retracted by a rollback (RQ submission is out-of-process). The residual
     # failure is the other direction: a failure between this commit and the move
-    # leaves a committed UPLOADED row with no file and no job, and a failure
+    # leaves a committed QUEUED row with no file and no job, and a failure
     # between the move and the enqueue leaves a file with no job. Both are
     # reclaimed by the orphan sweep.
     await db.commit()
 
     # Move file to final location with log ID as filename. The row is durable by
-    # this point, so a move failure leaves a committed UPLOADED row with no file;
+    # this point, so a move failure leaves a committed QUEUED row with no file;
     # the sweep reclaims it. No rollback is attempted here: the commit cannot be
     # undone, and the row must stay readable so its fate is attributable.
     final_file_path = upload_dir / f"{log.id}{file_ext}"

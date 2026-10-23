@@ -190,8 +190,8 @@ class DataService(IDataService):
             task_id=log_id,
             filename=filename or "unknown",
             dashboard_id=dashboard_id,
-            status=ProcessingStatus.UPLOADED,
-            message="File uploaded successfully, processing queued",
+            status=ProcessingStatus.QUEUED,
+            message="File accepted, processing queued",
             uploaded_at=datetime.now(),
         )
 
@@ -472,6 +472,8 @@ class DataService(IDataService):
             filename=log.message or "unknown",
             dashboard_id=log.dashboard_id,
             status=log.status,
+            # QUEUED (and the legacy UPLOADED) map to progress 0 — awaiting
+            # processing. Only PROCESSING is mid-flight and COMPLETED is done.
             progress=50 if log.status == ProcessingStatus.PROCESSING else 100 if log.status == ProcessingStatus.COMPLETED else 0,
             message=log.message,
             started_at=log.started_at,
