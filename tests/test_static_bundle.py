@@ -179,14 +179,23 @@ class TestPresenceStatesRouteTable:
 
 
 class TestPresenceStatesServed:
-    """The correct bundle serves '/' and deep links with the SPA shell."""
+    """The correct bundle serves deep links with the SPA shell.
 
-    async def test_root_returns_html(self, client_for_state) -> None:
-        """GET / returns 200 text/html from the correct bundle."""
+    GET / is served by the root endpoint (JSON API identification per
+    docs/05-health/health-api.md §3) regardless of bundle presence; the
+    SPA mount only serves client-side deep links when the bundle is correct.
+    """
+
+    async def test_root_returns_api_info(self, client_for_state) -> None:
+        """GET / returns 200 JSON API identification from the correct bundle."""
         _application, client = await client_for_state("correct")
         response = await client.get("/")
         assert response.status_code == 200
-        assert response.headers["content-type"].startswith("text/html")
+        assert response.headers["content-type"].startswith("application/json")
+        data = response.json()
+        assert data["message"] == "BI Dashboard API"
+        assert data["status"] == "active"
+        assert "version" in data
 
     async def test_deep_link_returns_html(self, client_for_state) -> None:
         """A client-side route falls back to index.html with 200 text/html."""
@@ -195,19 +204,57 @@ class TestPresenceStatesServed:
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("text/html")
 
-    async def test_absent_bundle_root_is_not_served(self, client_for_state) -> None:
-        """Without a bundle, '/' is not a served SPA route."""
-        _application, client = await client_for_state("absent")
-        response = await client.get("/")
-        assert response.status_code == 404
-
-    async def test_present_but_wrong_bundle_root_is_not_served(
+    async def test_root_returns_api_info_when_bundle_absent(
         self, client_for_state
     ) -> None:
-        """A dist without index.html serves no SPA route either."""
+        """Without a bundle, GET / still returns the API identification JSON."""
+        _application, client = await client_for_state("absent")
+        response = await client.get("/")
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("application/json")
+        data = response.json()
+        assert data["message"] == "BI Dashboard API"
+        assert data["status"] == "active"
+
+    async def test_root_returns_api_info_when_bundle_wrong(
+        self, client_for_state
+    ) -> None:
+        """A dist without index.html still returns the root API info JSON."""
         _application, client = await client_for_state("present_but_wrong")
         response = await client.get("/")
-        assert response.status_code == 404
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("application/json")
+        data = response.json()
+        assert data["message"] == "BI Dashboard API"
+        assert data["status"] == "active"
+
+
+class TestRootEndpoint:
+    """GET / returns API identification, independent of bundle state.
+
+    Documented in docs/05-health/health-api.md §3. The root endpoint is
+    registered before the SPA mount, so it always returns JSON and never
+    falls through to the static-files 404 or the SPA shell.
+    """
+
+    async def test_root_returns_api_identification(self, client_for_state) -> None:
+        """GET / returns the documented three-field body."""
+        _application, client = await client_for_state("correct")
+        response = await client.get("/")
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("application/json")
+        data = response.json()
+        assert data["message"] == "BI Dashboard API"
+        assert data["status"] == "active"
+        assert data["version"] == _application.version
+
+    async def test_root_version_matches_config(self, client_for_state) -> None:
+        """The version field tracks the resolved config.app.version."""
+        from mkobi.config import get_config
+
+        _application, client = await client_for_state("correct")
+        response = await client.get("/")
+        assert response.json()["version"] == get_config().app.version
 
 
 class TestStaticFilesHealthComponent:

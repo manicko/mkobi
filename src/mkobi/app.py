@@ -488,6 +488,23 @@ def create_app() -> FastAPI:
         health_status["components"] = components
         return health_status
 
+    # Root endpoint: API identification, documented in
+    # docs/05-health/health-api.md §3. Registered before the SPA mount so the
+    # exact "/" path returns JSON regardless of bundle presence; the mount
+    # still serves client-side deep links (e.g. /dashboards/42).
+    @application.get("/", tags=["health"])
+    async def root() -> dict[str, str]:
+        """Return basic API identification information.
+
+        Returns:
+            dict[str, str]: API name, status, and resolved version.
+        """
+        return {
+            "message": "BI Dashboard API",
+            "status": "active",
+            "version": config.app.version,
+        }
+
     # Register exception handlers before static files
     from mkobi.utils.exceptions import add_exception_handlers
     add_exception_handlers(application)
