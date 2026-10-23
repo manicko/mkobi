@@ -74,8 +74,6 @@ __all__ = [
     "is_password_change_completion_path",
     "require_admin_role",
     "require_editor_role",
-    "require_viewer_role",
-    "require_role_dependency",
     "require_dashboard_read_access",
     "require_dashboard_write_access",
     "require_dashboard_admin_access",
@@ -83,8 +81,6 @@ __all__ = [
     "CurrentUser",
     "AdminUser",
     "EditorUser",
-    "ViewerUser",
-    "get_dashboard_permissions",
     "get_accessible_dashboard_ids",
     "get_user_repository",
     "get_registration_request_repository",
@@ -730,65 +726,8 @@ def require_editor_role(
     return user
 
 
-def require_viewer_role(
-    user: UserRead = Depends(get_current_user_dependency),
-) -> UserRead:
-    """Require viewer role or higher (any authenticated user).
-
-    Args:
-        user: Current authenticated user.
-
-    Returns:
-        UserRead: User if authenticated.
-
-    Raises:
-        AppException: If user is not authenticated.
-    """
-    # All authenticated users have at least viewer role
-    return user
 
 
-def require_role_dependency(
-    required_role: UserRole,
-) -> (AsyncSession | UserRead) | None:
-    """Create dependency for checking specific role.
-
-    Universal dependency for checking any role.
-
-    Args:
-        required_role: Required role (viewer, editor, admin).
-
-    Returns:
-        Callable: FastAPI dependency function.
-
-    Raises:
-        AppException: If user has insufficient permissions.
-
-    Example:
-        @app.get("/admin-only")
-        async def admin_only(
-            user: UserRead = Depends(require_role_dependency(UserRole.ADMIN)),
-        ):
-            return {"message": "Access granted"}
-    """
-
-    async def role_checker(
-        user: UserRead = Depends(get_current_user_dependency),
-    ) -> UserRead:
-        if not check_role(user.role, required_role):
-            logger.warning(
-                "Role check failed: user_id=%s, role=%s, required=%s",
-                user.id,
-                user.role,
-                required_role,
-            )
-            raise AppException(
-                code=ErrorCode.INSUFFICIENT_PERMISSIONS,
-                detail=f"Role {required_role} or higher required",
-            )
-        return user
-
-    return role_checker
 
 
 # --- Dashboard access checks ---
@@ -976,52 +915,3 @@ async def get_accessible_dashboard_ids(
 CurrentUser = Annotated[UserRead, Depends(get_current_user_dependency)]
 AdminUser = Annotated[UserRead, Depends(require_admin_role)]
 EditorUser = Annotated[UserRead, Depends(require_editor_role)]
-ViewerUser = Annotated[UserRead, Depends(require_viewer_role)]
-
-
-async def get_dashboard_permissions(
-    dashboard_id: UUID,
-    user: UserRead = Depends(get_current_user_dependency),
-    db: AsyncSession = Depends(get_db_dependency),
-    access_repo: Any = Depends(get_access_repository),
-) -> dict[str, Any]:
-    """Get user's access permissions for dashboard.
-
-    Args:
-        dashboard_id: Dashboard ID.
-        user: User.
-        db: Async database session.
-        access_repo: Access repository.
-
-    Returns:
-        dict: Dictionary with access permission info.
-    """
-    permission = await access_repo.check_access(
-        user_id=user.id,
-        dashboard_id=dashboard_id,
-        db=db,
-    )
-
-    return {
-        "user_id": user.id,
-        "dashboard_id": dashboard_id,
-        "permission": permission,
-        "can_read": await check_dashboard_access(
-            user_id=user.id,
-            dashboard_id=dashboard_id,
-            required_permission=DashboardPermission.VIEW,
-            db=db,
-        ),
-        "can_write": await check_dashboard_access(
-            user_id=user.id,
-            dashboard_id=dashboard_id,
-            required_permission=DashboardPermission.EDIT,
-            db=db,
-        ),
-        "can_admin": await check_dashboard_access(
-            user_id=user.id,
-            dashboard_id=dashboard_id,
-            required_permission=DashboardPermission.ADMIN,
-            db=db,
-        ),
-    }

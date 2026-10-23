@@ -594,9 +594,9 @@ class TestExportSurface:
             elif isinstance(obj, types.GeneratorType):
                 public_defined.add(name)
 
-        # The four ``Annotated`` convenience aliases are public values, not
+        # The three ``Annotated`` convenience aliases are public values, not
         # functions, and are defined in this module by assignment.
-        for name in ("CurrentUser", "AdminUser", "EditorUser", "ViewerUser"):
+        for name in ("CurrentUser", "AdminUser", "EditorUser"):
             assert name in vars(deps), f"expected alias {name!r} to be defined"
             public_defined.add(name)
 
