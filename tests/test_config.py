@@ -1657,6 +1657,20 @@ class TestQualityGateToolsService:
         block = self._service_block(text, "tools")
         assert block, "tools service not found"
 
+    def test_tools_service_is_profiled_so_up_wait_does_not_block_on_it(self) -> None:
+        """The ``tools`` service carries a profile so ``up --wait`` never waits on it.
+
+        ``tools`` is a one-shot container (runs ruff/mypy and exits) with no
+        healthcheck, so ``docker compose up --wait`` polls for a "running" state
+        that never arrives and hits the timeout. Assigning it a ``ci`` profile
+        keeps it out of ``up`` while ``docker compose run`` — which the lint /
+        format / typecheck Makefile targets use — still starts it explicitly.
+        """
+        text = self._override_path().read_text(encoding="utf-8")
+        block = self._service_block(text, "tools")
+        assert 'profiles:' in block, "tools service must declare a profiles block"
+        assert '"ci"' in block, "tools service must be in the ci profile"
+
     def test_tools_service_declares_no_application_credentials(self) -> None:
         """Every application credential key is absent from the tools service."""
         text = self._override_path().read_text(encoding="utf-8")

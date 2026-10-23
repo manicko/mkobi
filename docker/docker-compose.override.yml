@@ -18,7 +18,16 @@ services:
   # accident) is what tests/test_config.py asserts against the key names. The
   # container is started only via `docker compose run`, never as a long-running
   # service: it has no depends_on and no port.
+  #
+  # The ``ci`` profile excludes ``tools`` from ``docker compose up --wait``: a
+  # one-shot container that exits immediately is never in the "running" state
+  # ``--wait`` polls for (it has no healthcheck), so leaving it unprofiled makes
+  # every ``.\Makefile.ps1 up`` hit the --wait-timeout. ``docker compose run``
+  # starts the service regardless of profile, so the lint / format / typecheck
+  # targets in the Makefile keep working unchanged.
   tools:
+    profiles:
+      - "ci"
     build:
       context: ..
       dockerfile: docker/Dockerfile

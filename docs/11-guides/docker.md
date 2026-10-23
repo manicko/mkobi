@@ -56,6 +56,7 @@ these locally with `docker compose ... config --services`.
 | Base file only | `db`, `migrate`, `app`, `redis`, `rq-worker` |
 | Base + `docker-compose.override.yml` (development) | `db`, `migrate`, `app`, `frontend`, `redis`, `rq-worker` |
 | Base + `--profile production` | `db`, `migrate`, `app`, `nginx`, `redis`, `rq-worker` |
+| Base + `--profile ci` (+ dev override) | `db`, `migrate`, `app`, `frontend`, `redis`, `rq-worker`, `tools` |
 | `docker-compose.test.yml` | `test-db`, `test-migrate`, `test-app`, `test-redis` |
 
 Two consequences cause most of the confusion in this area:
@@ -63,9 +64,13 @@ Two consequences cause most of the confusion in this area:
 - **`frontend` is defined only in the development override.** A base-file-only
   invocation never starts it, because no profile enables it — there is no
   `frontend` profile. Add `-f docker/docker-compose.override.yml` to reach it.
-- **`nginx` is the only profile-gated service in the project.** `redis` and
-  `rq-worker` are unconditional and start with the base file whether or not a
-  profile is passed.
+- **Profile-gated services: `nginx` (`production`) and `tools` (`ci`).**
+  `redis`, `rq-worker`, `app`, `migrate` and `db` are unconditional and start with
+  the base file whether or not a profile is passed. `tools` is a one-shot runner
+  (lint / format / typecheck); keeping it on a `ci` profile stops `docker compose
+  up --wait` from blocking on a container that exits immediately and has no
+  healthcheck. It remains reachable via `docker compose run --rm --no-deps tools …`,
+  which the Makefile gates use.
 
 `migrate` is a one-shot (`restart: "no"`): it runs `alembic upgrade head` and
 exits 0. `app` depends on it with `condition: service_completed_successfully`.
@@ -80,6 +85,7 @@ exits 0. `app` depends on it with `condition: service_completed_successfully`.
 | `redis` | `redis:7.4-alpine` | Rate limiting, token revocation, RQ broker | — |
 | `rq-worker` | `docker/Dockerfile` (`prod`) | Background processing: uploads, aggregation | — |
 | `frontend` | `docker/Dockerfile.frontend.dev` | Vite dev server with HMR | — (override only) |
+| `tools` | `docker/Dockerfile` (`dev`) | Credential-free lint / format / typecheck runner | `ci` |
 | `nginx` | `nginx:1.27-alpine` | Production reverse proxy | `production` |
 
 The test project mirrors this with a `test-` prefix: `test-db`, `test-redis`,
