@@ -310,6 +310,93 @@ class TestStartRQWorker:
         mock_check.assert_called_once_with(expected_url)
 
 
+class TestWorkerLoggingInstalled:
+    """TOPO-102: start_rq_worker must install the application log handler."""
+
+    _ENV = {
+        "ENV": "test",
+        "REDIS__HOST": "localhost",
+        "REDIS__PORT": "6380",
+        "REDIS__DB": "1",
+        "DATABASE__HOST": "localhost",
+        "DATABASE__PORT": "5432",
+        "DATABASE__DBNAME": "bidb_test",
+        "DATABASE__USER": "mkobi_app",
+        "DATABASE__PASSWORD": "test",
+        "DATABASE__TEST_DBNAME": "bidb_test",
+        "JWT__SECRET_KEY": "test_secret_key_for_testing_32_chars",
+    }
+
+    @staticmethod
+    def _apply_env(monkeypatch):
+        from mkobi.config import clear_config_cache
+
+        for key, value in TestWorkerLoggingInstalled._ENV.items():
+            monkeypatch.setenv(key, value)
+        # Let logging fall to its documented defaults so the spy asserts the mirrors.
+        for key in (
+            "REDIS__PASSWORD",
+            "LOGGING__LEVEL",
+            "LOGGING__LOG_FILE",
+            "LOGGING__JSON_LOGGING",
+        ):
+            monkeypatch.delenv(key, raising=False)
+        clear_config_cache()
+
+    def test_setup_logging_called_before_connection_check(self, mocker, monkeypatch):
+        """setup_logging runs once, before check_redis_connection, with app.py's kwargs."""
+        self._apply_env(monkeypatch)
+
+        order = []
+
+        def _record_logging(*a, **k):
+            order.append("setup_logging")
+
+        def _record_check(redis_url):
+            order.append("check_redis_connection")
+            return True
+
+        spy = mocker.patch(
+            "mkobi.rq_worker_wrapper.setup_logging", side_effect=_record_logging
+        )
+        mocker.patch(
+            "mkobi.rq_worker_wrapper.check_redis_connection", side_effect=_record_check
+        )
+        mocker.patch("mkobi.rq_worker_wrapper.rq.Queue")
+        mocker.patch("mkobi.rq_worker_wrapper.rq.Worker")
+
+        start_rq_worker("redis://localhost:6379/0")
+
+        assert spy.call_count == 1
+        # Configured before validation, not after.
+        assert order.index("setup_logging") < order.index("check_redis_connection")
+        # Signature mirrors app.py:44-48.
+        from mkobi.config import get_config
+
+        config = get_config()
+        kwargs = spy.call_args.kwargs
+        assert kwargs["log_level"] == config.log_level
+        assert kwargs["log_file"] == config.log_file
+        assert kwargs["json_logging"] == config.logging.json_logging
+
+    def test_setup_logging_runs_even_when_connection_fails(self, mocker, monkeypatch):
+        """Logging is configured before the connection check can fail."""
+        self._apply_env(monkeypatch)
+        spy = mocker.patch("mkobi.rq_worker_wrapper.setup_logging")
+        mocker.patch(
+            "mkobi.rq_worker_wrapper.check_redis_connection",
+            side_effect=ConnectionError("Redis down"),
+        )
+        mocker.patch("mkobi.rq_worker_wrapper.rq.Queue")
+        mocker.patch("mkobi.rq_worker_wrapper.rq.Worker")
+        mock_exit = mocker.patch("sys.exit")
+
+        start_rq_worker("redis://localhost:6379/0")
+
+        assert spy.call_count == 1
+        mock_exit.assert_called_once_with(1)
+
+
 class TestRegisteredJobCallable:
     """The submission seam must point at the sync RQ callable, not the async one."""
 

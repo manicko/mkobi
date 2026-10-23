@@ -18,6 +18,7 @@ from rq.defaults import DEFAULT_WORKER_TTL
 from rq.worker_registration import REDIS_WORKER_KEYS
 
 from mkobi.config import get_config
+from mkobi.core.logging_config import setup_logging
 from mkobi.core.task_queue import DEFAULT_QUEUE_NAME
 from mkobi.startup import WORKER_REQUIRED_MODULES, check_dependencies
 
@@ -215,6 +216,18 @@ def start_rq_worker(redis_url: str | None = None) -> None:
     Raises:
         SystemExit: If Redis connection fails after all retries.
     """
+    # Install application logging before any validation or connection check so
+    # the failure paths below log through the configured handler rather than the
+    # bare lastResort handler. Mirrors the app's sole call site (app.py:44-48).
+    # RQ's own setup_loghandlers short-circuits on the resulting root handler, so
+    # no idempotence guard is needed.
+    config = get_config()
+    setup_logging(
+        log_level=config.log_level,
+        log_file=config.log_file,
+        json_logging=config.logging.json_logging,
+    )
+
     if redis_url is None:
         redis_url = _build_redis_url()
 
