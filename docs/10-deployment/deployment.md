@@ -224,10 +224,10 @@ them. `.env` is **not** committed; create it from `.env.example` and fill the
 five names (see [Required Production Variables](#required-production-variables)).
 
 ```bash
-# Production (default target)
+# Production (default services only; does NOT create the nginx edge)
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml up -d
 
-# Production with nginx (production profile; rq-worker starts either way)
+# Production with the nginx edge (production profile; rq-worker starts either way)
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml --profile production up -d
 
 # Development with hot reload and frontend dev server

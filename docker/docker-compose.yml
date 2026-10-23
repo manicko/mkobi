@@ -2,7 +2,7 @@
 # Docker Compose for mkobi BI Dashboard System
 # Production configuration with multi-stage Dockerfile support
 # Usage:
-#   Production:  docker compose --env-file docker/.env.production -f docker/docker-compose.yml up -d
+#   Production:  docker compose --env-file docker/.env.production -f docker/docker-compose.yml --profile production up -d
 #   Development: docker compose -f docker/docker-compose.yml -f docker/docker-compose.override.yml up -d
 #   Test:        docker compose -f docker/docker-compose.test.yml up -d
 # =============================================================================
@@ -365,15 +365,17 @@ services:
     ports:
       - "80:80"
     # Edge configuration is templated: the entrypoint renders
-    # ${NGINX_CLIENT_MAX_BODY_SIZE} from the environment into the MAIN config
-    # (/etc/nginx/nginx.conf) at container start, then defers to the stock
-    # image entrypoint. The application remains authoritative for the upload
-    # ceiling; the edge value only stops a grossly oversized body and defaults
-    # deliberately above the application's UPLOAD__MAX_FILE_SIZE_MB.
+    # ${NGINX_CLIENT_MAX_BODY_SIZE} from the environment into /tmp/nginx.conf
+    # (a tmpfs) at container start, then defers to the stock image entrypoint;
+    # nginx is started with `-c /tmp/nginx.conf` because the root filesystem is
+    # read-only and the image-layer config path is not writable. The application
+    # remains authoritative for the upload ceiling; the edge value only stops a
+    # grossly oversized body and defaults deliberately above the application's
+    # UPLOAD__MAX_FILE_SIZE_MB.
     environment:
       NGINX_CLIENT_MAX_BODY_SIZE: ${NGINX_CLIENT_MAX_BODY_SIZE:-512m}
     entrypoint: ["/etc/nginx/entrypoint-render.sh"]
-    command: ["nginx", "-g", "daemon off;"]
+    command: ["nginx", "-c", "/tmp/nginx.conf", "-g", "daemon off;"]
     volumes:
       - ../docker/nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro
       - ../docker/nginx/entrypoint-render.sh:/etc/nginx/entrypoint-render.sh:ro
