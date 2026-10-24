@@ -37,8 +37,7 @@ permission:
     # === COMMIT GIT ===       
     "git*add*": allow
     "git*commit*": allow
-    "git*stash*": ask
-    
+    "git*stash*push*": ask
     
     # === BUILD & TEST ===
     
