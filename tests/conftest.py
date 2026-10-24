@@ -1,5 +1,7 @@
 """Common fixtures for tests."""
 import os
+import tempfile
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -21,6 +23,12 @@ def _get_worker_db_suffix() -> str:
     if worker_id:
         return f"_{worker_id}"
     return ""
+
+
+# Per-run token, resolved once at import. It seeds BOTH the isolated test
+# database name and the per-run upload staging root below, so one run uses one
+# token; recomputing it would silently give a second process a different root.
+RUN_TOKEN = os.environ.get("MKOBI_TEST_RUN_ID") or uuid4().hex[:8]
 
 
 def _compute_test_db_name() -> str:
@@ -46,13 +54,56 @@ def _compute_test_db_name() -> str:
     the teardown guard proves only that this process created the database, not
     that it is the sole user. Give concurrent runs distinct tokens.
     """
-    run_token = os.environ.get("MKOBI_TEST_RUN_ID") or uuid4().hex[:8]
+    run_token = RUN_TOKEN
     worker_id = _get_worker_db_suffix().lstrip("_")
     return f"bidb_test_{run_token}{worker_id}"
 
 
 # Resolved once at import time; reused by the hook and every fixture below.
 TEST_DB_NAME = _compute_test_db_name()
+
+# Per-run root for every upload staging path the harness resolves. It lives in
+# the system temp directory, so it is scratch space by construction and never
+# the developer's real application directories. The session-end sweep and every
+# upload test read paths under it, which is what stops a host-side pytest run
+# from deleting files the running dev app staged for upload.
+TEST_RUN_ROOT = Path(tempfile.gettempdir()) / f"mkobi_test_uploads_{RUN_TOKEN}"
+
+
+def _configure_upload_staging_isolation() -> None:
+    """Redirect both upload staging bases for this run (TC-5, TEST-108).
+
+    ``cleanup_stale_temp_files`` reads TWO bases and only one of them is
+    settings-controlled:
+
+    1. ``config.upload_temp_dir`` (``Settings.upload.temp_dir``), which
+       ``UPLOAD__TEMP_DIR`` overrides. ``setdefault`` is used so an explicit
+       developer or CI value still wins.
+    2. an inline ``platformdirs.user_cache_dir("mkobi", appauthor=False)``
+       (the per-user tree, also read by ``get_user_temp_dir``). No setting
+       controls it, and on Windows ``platformdirs`` resolves it through the
+       known-folder API, ignoring ``LOCALAPPDATA``/``XDG_CACHE_HOME`` env
+       redirection. It is therefore redirected by patching the ``platformdirs``
+       module attribute itself, which covers both the sweep's inline call and
+       every other call site.
+
+    The patch is a retained ``pytest.MonkeyPatch`` instance that is never
+    undone, so it holds for the whole session. It mirrors the per-test idiom
+    ``tests/test_file_cleanup.py`` already uses (monkeypatch stacking is fine
+    there). Both directories are created eagerly so a later write cannot fail.
+    """
+    import platformdirs
+
+    TEST_RUN_ROOT.mkdir(parents=True, exist_ok=True)
+    (TEST_RUN_ROOT / "legacy").mkdir(parents=True, exist_ok=True)
+    (TEST_RUN_ROOT / "cache").mkdir(parents=True, exist_ok=True)
+
+    os.environ.setdefault("UPLOAD__TEMP_DIR", str(TEST_RUN_ROOT / "legacy"))
+
+    _session_cache_dir_patch = pytest.MonkeyPatch()
+    _session_cache_dir_patch.setattr(
+        platformdirs, "user_cache_dir", lambda *args, **kwargs: str(TEST_RUN_ROOT / "cache")
+    )
 
 
 def _apply_test_environment() -> None:
@@ -78,6 +129,8 @@ def _apply_test_environment() -> None:
     os.environ.setdefault("REDIS__HOST", "localhost")
     os.environ.setdefault("REDIS__PORT", "6379")
     os.environ.setdefault("RECREATE_TEST_DB", "true")
+    # Redirect BOTH upload staging bases under this run's root; see the helper.
+    _configure_upload_staging_isolation()
     # Assigned unconditionally - see docstring. Never setdefault.
     os.environ["DATABASE__DBNAME"] = TEST_DB_NAME
     os.environ["DATABASE__TEST_DBNAME"] = TEST_DB_NAME
