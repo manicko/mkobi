@@ -7,6 +7,20 @@ Host premise: the suite now runs against libmagic. python-magic is a hard
 startup dependency enforced by main.check_dependencies, and no heuristic
 fallback exists, so the expected verdicts are the test container's libmagic
 verdicts and are not host-dependent.
+
+RESIDUAL VAL-06-012 (recorded here; the plan-side Appendix D entry is written by
+the Tech Lead). The MIME admission surface's CLAIM was verified by phase 06, but
+phase 06 also preserved a residual: the ADMISSION THRESHOLD itself was
+unmeasured. libmagic decides text/csv versus text/plain partly on
+newline-termination and a minimum data-record count, and every pre-existing
+real-detector buffer sat comfortably ABOVE that boundary (terminated with >= 3
+records), so neither side of the threshold was pinned by an assertion. The
+boundary buffers in ``TestMimeTypeDetectionFunction`` below pin it:
+  - terminated shape:   1 data record -> text/plain (refused); 2 -> text/csv (admitted)
+  - unterminated shape: 2 data records -> text/plain (refused); 3 -> text/csv (admitted)
+Measured against the test container's libmagic. The coverage question (whether
+every admission branch is exercised) belongs to ART-101's remediation; this
+module adds no new finding ID.
 """
 
 import gzip
@@ -319,6 +333,88 @@ class TestMimeTypeDetectionFunction:
         # The "application/octet-stream" alternative was the deleted fallback's
         # return and is now unreachable; libmagic reports text/plain.
         assert detected == "text/plain"
+
+    def test_terminated_boundary_one_record_refused(self, tmp_path: Path) -> None:
+        """Terminated shape at 1 data record sits BELOW the boundary (refused).
+
+        VAL-06-012 boundary buffer. A newline-terminated buffer with a single
+        data record is classified text/plain by libmagic, so the real admission
+        path refuses it. This pins the lower side of the terminated threshold.
+        """
+        from mkobi.models.enums import ErrorCode
+        from mkobi.services.file_processing import (
+            detect_mime_type_from_content,
+            validate_mime_type,
+        )
+        from mkobi.utils.exceptions import AppException
+
+        csv_file = tmp_path / "one_record.csv"
+        csv_file.write_bytes(b"name,value\nfoo,1\n")
+
+        assert detect_mime_type_from_content(csv_file) == "text/plain"
+        with pytest.raises(AppException) as exc_info:
+            validate_mime_type(csv_file)
+        assert exc_info.value.code == ErrorCode.INVALID_FILE_TYPE
+
+    def test_terminated_boundary_two_records_admitted(self, tmp_path: Path) -> None:
+        """Terminated shape at 2 data records sits AT the boundary (admitted).
+
+        VAL-06-012 boundary buffer. One more terminated record than the refused
+        case above flips libmagic to text/csv, so the real admission path admits
+        it. Together the pair pins the terminated threshold exactly.
+        """
+        from mkobi.models.enums import MimeTypeEnum
+        from mkobi.services.file_processing import (
+            detect_mime_type_from_content,
+            validate_mime_type,
+        )
+
+        csv_file = tmp_path / "two_records.csv"
+        csv_file.write_bytes(b"name,value\nfoo,1\nbar,2\n")
+
+        assert detect_mime_type_from_content(csv_file) == "text/csv"
+        assert validate_mime_type(csv_file) == MimeTypeEnum.TEXT_CSV
+
+    def test_unterminated_boundary_two_records_refused(self, tmp_path: Path) -> None:
+        """Unterminated shape at 2 data records sits BELOW the boundary (refused).
+
+        VAL-06-012 boundary buffer. Without a trailing newline, two data records
+        are still text/plain, so the real admission path refuses it. This is the
+        lower side of the unterminated threshold.
+        """
+        from mkobi.models.enums import ErrorCode
+        from mkobi.services.file_processing import (
+            detect_mime_type_from_content,
+            validate_mime_type,
+        )
+        from mkobi.utils.exceptions import AppException
+
+        csv_file = tmp_path / "unterminated_two.csv"
+        csv_file.write_bytes(b"name,value\nfoo,1\nbar,2")
+
+        assert detect_mime_type_from_content(csv_file) == "text/plain"
+        with pytest.raises(AppException) as exc_info:
+            validate_mime_type(csv_file)
+        assert exc_info.value.code == ErrorCode.INVALID_FILE_TYPE
+
+    def test_unterminated_boundary_three_records_admitted(self, tmp_path: Path) -> None:
+        """Unterminated shape at 3 data records sits AT the boundary (admitted).
+
+        VAL-06-012 boundary buffer. One more unterminated record than the refused
+        case above flips libmagic to text/csv, so the real admission path admits
+        it. Together the pair pins the unterminated threshold exactly.
+        """
+        from mkobi.models.enums import MimeTypeEnum
+        from mkobi.services.file_processing import (
+            detect_mime_type_from_content,
+            validate_mime_type,
+        )
+
+        csv_file = tmp_path / "unterminated_three.csv"
+        csv_file.write_bytes(b"name,value\nfoo,1\nbar,2\nbaz,3")
+
+        assert detect_mime_type_from_content(csv_file) == "text/csv"
+        assert validate_mime_type(csv_file) == MimeTypeEnum.TEXT_CSV
 
 
 class TestValidateMimeType:
