@@ -31,25 +31,107 @@ The project uses **pytest** as its testing framework with async support via `pyt
 
 ## Test Structure
 
+The suite holds **90 test modules**: 88 at the root of `tests/`, one in
+`tests/api/`, and one in `tests/core/`, plus the shared `tests/conftest.py`.
+`tests/api/` and `tests/core/` group modules that mirror the corresponding
+`src/mkobi/` subpackages. The tree below is the full root inventory.
+
 ```
 tests/
-├── conftest.py              # Shared fixtures (DB, auth, Redis mock)
-├── test_auth.py             # Auth API endpoint tests
-├── test_auth_service.py     # AuthService unit tests
-├── test_config.py           # Configuration loading tests
-├── test_dashboards_api.py   # Dashboard API endpoint tests
-├── test_data_service.py     # DataService unit tests
-├── test_filters.py          # Filter API tests
-├── test_graph_service.py    # GraphService unit tests
-├── test_graphs.py           # Graph API tests
-├── test_layouts.py          # Layout API tests
-├── test_processing_logs.py  # Processing log tests
-├── test_pydantic_models.py  # Pydantic model validation tests
-├── test_repositories.py     # Repository layer tests
-├── test_security.py         # Security utility tests
-├── test_storage_manager.py  # File storage tests
-├── test_upload_api.py       # Upload API endpoint tests
-└── test_users_api.py        # User management API tests
+├── conftest.py                          # Shared fixtures (DB, auth, Redis mock)
+├── api/
+│   └── test_temp_password_retrieval.py  # TempPasswordStore retrieval over the API
+├── core/
+│   └── test_temp_password_store.py      # TempPasswordStore unit tests
+├── test_access_grant_conflict.py        # Concurrent access-grant conflict handling
+├── test_accessible_dashboard_filter.py  # Access-filtered dashboard listing
+├── test_admin_user_management.py        # Admin user-management API
+├── test_advisory_lock.py                # PostgreSQL advisory-lock helper
+├── test_aggregate_row_caps.py           # Aggregate row-cap enforcement
+├── test_aggregated_read_path.py         # Aggregated-data read path
+├── test_aggregation_service.py          # AggregationService unit tests
+├── test_api_layering.py                 # Meta-test: routes hold no raw SQL/business logic
+├── test_app_lifespan.py                 # Application lifespan startup/shutdown
+├── test_app_role_grants_artefact.py     # app-role grants on the upload artefact
+├── test_auth_api.py                     # Auth API endpoints
+├── test_auth_service.py                 # AuthService unit tests
+├── test_auth.py                         # Auth flow tests
+├── test_client_errors.py                # Client-facing error shapes
+├── test_collection_route_bounds.py      # Collection-route pagination/bounds
+├── test_config.py                       # Configuration loading tests
+├── test_cors.py                         # CORS configuration tests
+├── test_dashboard_access.py             # Dashboard access control
+├── test_dashboard_scope_access_sweep.py # Meta-test: dashboard scope access sweep
+├── test_dashboards_access_api.py        # Dashboard access API
+├── test_dashboards_api.py               # Dashboard API endpoints
+├── test_dashboards_filters_api.py       # Dashboard filter API
+├── test_data_csv_loader.py              # CSVLoader tests
+├── test_data_endpoint.py                # Aggregated-data endpoint
+├── test_data_service.py                 # DataService unit tests
+├── test_data_transformations.py         # Polars transformations
+├── test_data_validator.py               # Upload data validation
+├── test_data_worker.py                  # Background data worker
+├── test_db_pool.py                      # Connection-pool behaviour
+├── test_deps.py                         # FastAPI dependency wiring
+├── test_dev_seeders.py                  # Development seeders
+├── test_e2e_upload.py                   # End-to-end upload workflow
+├── test_enum_db_consistency.py          # Enum/DB consistency
+├── test_error_response_format.py        # RFC 9457 error format
+├── test_file_cleanup.py                 # Stale temp-file sweep
+├── test_filter_payload_bounds.py        # Filter payload bounds
+├── test_filter_persistence.py           # Filter persistence
+├── test_filter_values_consistency.py    # Filter-value consistency
+├── test_force_password_change_backend.py
+├── test_force_password_change_enforcement.py
+├── test_graph_service.py                # GraphService unit tests
+├── test_graphs.py                       # Graph API tests
+├── test_health.py                       # Health endpoint
+├── test_layout_service.py               # LayoutService unit tests
+├── test_layouts.py                      # Layout API tests
+├── test_migration_index_policy.py       # Migration index policy
+├── test_migration_lock.py               # Migration lock
+├── test_mime_admission_contract.py      # MIME-admission contract
+├── test_mime_validation.py              # MIME validation
+├── test_no_pandas.py                    # Meta-test: no test imports pandas
+├── test_openapi.py                      # OpenAPI schema
+├── test_permissions.py                  # Permission model
+├── test_processing_config_boundary.py   # Processing-config boundary
+├── test_processing_logs.py              # Processing-log tests
+├── test_pydantic_models.py              # Pydantic model validation
+├── test_rate_limiting.py                # Rate limiting
+├── test_redis_client_bound.py           # Redis client bound
+├── test_redis_client_sharing.py         # Redis client sharing
+├── test_refusal_code_normalisation.py   # Refusal-code normalisation
+├── test_registration_flow.py            # Registration flow
+├── test_repositories.py                 # Repository layer tests
+├── test_request_boundary_extra_forbid.py
+├── test_resource_access_control.py      # Resource access control
+├── test_revocation_store_outage.py      # Revocation store outage
+├── test_route_error_detail_vocabulary.py
+├── test_router_declarations.py          # Router declarations
+├── test_rq_worker.py                    # RQ worker
+├── test_security_headers_500.py         # Security headers on 500
+├── test_security.py                     # Security utility tests
+├── test_services_integration.py         # Service integration
+├── test_slash_routing.py                # Slash routing
+├── test_starter.py                      # Database starter
+├── test_starter_recreate_lock.py        # Starter recreation lock
+├── test_startup_dependency_gate.py      # Startup dependency gate
+├── test_static_bundle.py                # Static bundle serving
+├── test_storage_manager.py              # File storage tests
+├── test_storage_set_based_write.py      # Set-based storage write
+├── test_streaming_size_limit.py         # Streaming upload size limit
+├── test_task_queue.py                   # Task-queue tests
+├── test_time_utils.py                   # Time utilities
+├── test_token_revocation.py             # Token revocation
+├── test_upload_api.py                   # Upload API endpoints
+├── test_upload_error_classification.py  # Upload error classification
+├── test_user_service.py                 # UserService unit tests
+├── test_user_token_revocation_marker.py # User token-revocation marker
+├── test_users_api.py                    # User management API
+├── test_validation_password_echo.py     # Password-echo validation
+├── test_validation_warning_logging.py   # Validation warning logging
+└── test_validators.py                   # Validator helpers
 ```
 
 ## Test Categories
@@ -96,17 +178,20 @@ Defined in `conftest.py`:
 | Fixture              | Scope     | Description                                      |
 | -------------------- | --------- | ------------------------------------------------ |
 | `_reset_config_cache` | function  | Autouse; clears the settings singleton before each test and rebuilds it after teardown |
-| `_auto_mock_redis`   | function  | Auto-mocks Redis for all tests (rate limiting bypassed) |
-| `mock_redis`         | function  | Opt-in Redis mock that bypasses rate limiting    |
-| `strict_redis`       | function  | In-memory Redis mock with real rate limiting     |
+| `_auto_mock_redis`   | function  | Autouse; monkeypatches `get_async_redis_client`/`get_redis_client` to one shared in-memory `MockRedis`. Does **not** bypass rate limiting (the service-owned limiter was removed, SECB-2); the `AuthService.__init__` stand-in is a pass-through |
+| `mock_redis`         | function  | Opt-in; patches `get_async_redis_client` to a fresh in-memory `MockRedis`. Does **not** bypass rate limiting; the `AuthService.__init__` stand-in is a pass-through |
+| `strict_redis`       | function  | Opt-in; stateful in-memory `MockRedis` over `get_async_redis_client`, with the original `AuthService.__init__` restored so counting behaviour runs against the real initialiser |
 | `setup_test_database` | session  | Recreates, migrates and finally drops **this run's** test database. **Not autouse** — declared by name, see [The Fixture Is Declared, Not Forced](#the-fixture-is-declared-not-forced) |
 | `async_test_engine`  | session   | Async SQLAlchemy engine with NullPool            |
 | `async_session_maker` | session  | Async session factory                            |
 | `async_db_session`   | function  | Per-test session; rolls back its SAVEPOINT, but not rows a test commits |
+| `baseline_data`      | session   | Placeholder session fixture that ensures the test database is initialised before reference data is needed |
 | `async_client`       | function  | httpx AsyncClient with overridden DB dependency  |
 | `authenticated_client` | function | HTTP client with JWT auth headers               |
 | `test_user`          | function  | Creates a test user and returns token            |
 | `auth_headers`       | function  | Returns `{"Authorization": "Bearer <token>"}`    |
+| `mock_db`            | function  | `AsyncMock(spec=AsyncSession)` for unit tests that never touch a real database |
+| `valid_csv_content`  | function  | CSV bytes large enough for libmagic to detect as `text/csv`, for upload tests |
 
 ## Test Database
 
@@ -134,12 +219,20 @@ first `mkobi` import happens. `pytest_load_initial_conftests` then re-applies th
 values; it reuses the name resolved at import, because recomputing would mint a second
 token and silently break per-run isolation.
 
-Every other variable the test process needs is applied with `os.environ.setdefault`, so
-Compose values still win inside the container. The two database names are the
-exception: they are assigned **unconditionally**, overriding the `bidb_test` that
-`docker/docker-compose.test.yml` hardcodes on `test-app`. A `setdefault` there would
-always lose and every run would land on the same database. Both are set because the
-database URL the health tests use is built from `DATABASE__DBNAME`.
+Most variables the test process needs are applied with `os.environ.setdefault`, so
+Compose values still win inside the container. Two exceptions are assigned
+**unconditionally** because a caller-supplied value must not win:
+
+- The **two database names**, overriding the `bidb_test` that
+  `docker/docker-compose.test.yml` hardcodes on `test-app`. A `setdefault` there
+  would always lose and every run would land on the same database. Both are set
+  because the database URL the health tests use is built from `DATABASE__DBNAME`.
+- **`UPLOAD__TEMP_DIR`**, forced to a per-run staging directory under the system
+  temp dir. The dev compose ships an upload temp dir to `app`/`rq-worker`, and a
+  pre-set value here would otherwise point the session-end sweep at a real
+  staging directory. Both sweep bases (the legacy flat dir and the per-user
+  `platformdirs` tree) are redirected to the per-run root, and the session-end
+  sweep is skipped unless both resolve under it.
 
 ### The Worker Segment
 

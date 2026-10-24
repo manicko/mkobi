@@ -41,10 +41,9 @@ class TestDbPoolExhaustion:
         from mkobi.config import get_config
 
         config = get_config()
+        # ``str()`` never returns None, so the old ``db_url is None`` skip guard
+        # here was unreachable and has been removed (TEST-111).
         db_url = str(config.TEST_DATABASE_URL)
-
-        if db_url is None:
-            pytest.skip("TEST_DATABASE_URL not configured")
 
         # Create engine with intentionally small pool
         pool_size = 2
@@ -141,10 +140,9 @@ class TestDbPoolExhaustion:
         from mkobi.config import get_config
 
         config = get_config()
+        # ``str()`` never returns None, so the old ``db_url is None`` skip guard
+        # here was unreachable and has been removed (TEST-111).
         db_url = str(config.TEST_DATABASE_URL)
-
-        if db_url is None:
-            pytest.skip("TEST_DATABASE_URL not configured")
 
         # Create engine with small pool
         engine = create_async_engine(
@@ -200,10 +198,9 @@ class TestDbPoolExhaustion:
         from mkobi.config import get_config
 
         config = get_config()
+        # ``str()`` never returns None, so the old ``db_url is None`` skip guard
+        # here was unreachable and has been removed (TEST-111).
         db_url = str(config.TEST_DATABASE_URL)
-
-        if db_url is None:
-            pytest.skip("TEST_DATABASE_URL not configured")
 
         # Create engine with pool_size=2 and max_overflow=3
         engine = create_async_engine(
@@ -263,10 +260,9 @@ class TestDbPoolExhaustion:
         from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 
         config = get_config()
+        # ``str()`` never returns None, so the old ``db_url is None`` skip guard
+        # here was unreachable and has been removed (TEST-111).
         db_url = str(config.TEST_DATABASE_URL)
-
-        if db_url is None:
-            pytest.skip("TEST_DATABASE_URL not configured")
 
         # Create engine with very small pool and no overflow
         engine = create_async_engine(
