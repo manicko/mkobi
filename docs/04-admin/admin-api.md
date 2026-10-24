@@ -425,7 +425,11 @@ actually read, so the client is told which state it found.
 
 The first four steps happen inside a single transaction owned by
 `AuthService.approve_registration_request`; the route does not open, commit or
-roll back a transaction itself. See [Registration Approval Flow](#registration-approval-flow)
+roll back a transaction itself. The user row is created with the nested commit
+suppressed (`create_user(..., commit=False)`), so the whole three-row write
+commits **exactly once**, at the service's single commit, immediately before the
+temporary password is handed to the store. See
+[Registration Approval Flow](#registration-approval-flow)
 for why the Redis write is deliberately last.
 
 > **Security Note:** The `retrieval_token` (UUID) is returned instead of a plaintext `temp_password`. The admin retrieves the actual password via `POST /api/v1/admin/temp-passwords` with the handle in the body when needed. This ensures the plaintext password never appears in API response logs, and the handle stays out of the application access log. The password is stored in Redis with TTL (default: 24h) and is single-use.
@@ -739,7 +743,7 @@ create user             ┐
 set force_password_change│  one transaction,
 update request status   ┘  opened and committed by the service
       ↓
-COMMIT
+COMMIT  (exactly once — the create is called with commit suppressed)
       ↓
 store temp password in Redis   ← deliberately after the commit
       ↓
@@ -755,6 +759,16 @@ the full TTL. Writing after the commit inverts the failure mode — a store
 failure now leaves a real, committed user whose temporary password is not yet
 retrievable. That state is visible to an admin and recoverable; the old one was
 neither.
+
+**Exactly one commit.** The sequence above commits once, not twice. The user row
+is created with the commit suppressed — `approve_registration_request` calls
+`create_user(..., commit=False)`, which forwards the flag to `register_user` —
+so `register_user`'s own commit does not fire on this path. The service's single
+`await db.commit()` therefore makes the user, the `force_password_change` flag
+and the request status durable together, and a fault at or before it leaves
+nothing committed: no users row and no status change. Callers that do not pass
+the flag — `POST /auth/register` and every direct `register_user` call — keep the
+`commit=True` default and commit for themselves.
 
 `TempPasswordStore.store` still fails open and never raises: it catches every
 exception and returns. It now also **reports**: it returns `true` on a write that
