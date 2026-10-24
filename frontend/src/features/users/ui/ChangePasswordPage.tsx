@@ -5,7 +5,11 @@ import { Box, Button, TextField, Typography, Alert } from '@mui/material'
 import { useState } from 'react'
 import { changePasswordSchema, type ChangePasswordFormData } from '../../../shared/types/formSchemas'
 import { changePassword } from '../api/userApi'
+import { logoutClient } from '../../auth/api/authApi'
 import { toast } from 'react-hot-toast'
+
+const SIGN_IN_AGAIN_MESSAGE =
+  'Password changed successfully. Please sign in again with your new password.'
 
 export function ChangePasswordPage() {
   const navigate = useNavigate()
@@ -28,7 +32,13 @@ export function ChangePasswordPage() {
       setIsSubmitting(true)
       await changePassword(data)
       toast.success('Password changed successfully')
-      void navigate('/profile')
+      // The server revoked this session's token upon the change, so clear the
+      // client token before navigating. Otherwise the redirect target would fire
+      // an authenticated request with the now-dead token and the interceptor
+      // would sign the user out with a misleading "session expired" notice.
+      logoutClient()
+      toast.success(SIGN_IN_AGAIN_MESSAGE)
+      void navigate('/login')
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to change password'
       setError(message)

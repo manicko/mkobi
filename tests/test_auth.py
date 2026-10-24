@@ -131,6 +131,31 @@ class TestGetMe:
         response = await async_client.get("/auth/me")
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
+    async def test_get_me_deleted_user_returns_401_authentication_failed(
+        self, async_client: AsyncClient
+    ) -> None:
+        """A well-formed access token for a deleted user is refused with 401.
+
+        This is the access-gate counterpart to ``test_refresh_nonexistent_user``:
+        the refresh route already answers this exact condition with
+        AUTHENTICATION_FAILED (401), and every other refusal on the gate is 401
+        too. A 404 USER_NOT_FOUND would both disagree with the refresh route and
+        misreport an authentication failure as a missing resource.
+        """
+        from mkobi.core.security import create_access_token
+
+        # Mint an access token for a user id that does not exist in the DB.
+        token = create_access_token(
+            {"user_id": "00000000-0000-0000-0000-000000000042", "email": "ghost@example.com"}
+        )
+        async_client.headers = {"Authorization": f"Bearer {token}"}
+
+        response = await async_client.get("/auth/me")
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        data = response.json()
+        assert data["code"] == "AUTHENTICATION_FAILED"
+        assert data["code"] != "USER_NOT_FOUND"
+
 
 class TestLogout:
     """Tests for logout endpoint."""

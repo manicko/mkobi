@@ -37,6 +37,14 @@ logger = get_logger(__name__)
 # Regular expression for email validation
 EMAIL_REGEX = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
 
+# Valid cost-12 bcrypt hash of a fixed non-secret dummy string. Its only purpose
+# is to make the non-existent-email login path perform the same key derivation
+# as a real verification, so the two paths cannot be distinguished by response
+# time. The dummy plaintext is not stored. Generated once and committed; it must
+# never be regenerated at runtime, which would both add a cost-12 derivation to
+# every process start and make the constant non-constant.
+_DUMMY_PASSWORD_HASH = "$2b$12$vNKtxKOiBRMxgsZqwWX2zuym7MKzqy9J.nxNv7egmCy.s4Cr0xDEq"
+
 
 class AuthService(IAuthService):
     """User authentication and registration service.
@@ -203,13 +211,13 @@ class AuthService(IAuthService):
 
         user_obj = await self.user_repo.get_by_email_with_hash(email=email, db=db)
         if user_obj is None:
-            # Perform dummy bcrypt call to prevent timing side-channel attack.
-            # Without this, an attacker can distinguish "user not found" (fast)
-            # from "wrong password" (slow bcrypt verify) by measuring response time.
-            verify_password(
-                password,
-                "$2b$12$dummy.hash.to.prevent.timing.side.channel.attack.dummy.hash",
-            )
+            # Perform a real cost-12 bcrypt verification against a fixed dummy
+            # hash to prevent a timing side-channel attack. Without equal work,
+            # an attacker can distinguish "user not found" (fast) from "wrong
+            # password" (slow bcrypt verify) by measuring response time. The
+            # constant is a valid digest, so this performs the same key
+            # derivation as the real branch below.
+            verify_password(password, _DUMMY_PASSWORD_HASH)
             return None
 
         if not verify_password(password, user_obj.password_hash):

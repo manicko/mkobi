@@ -1,5 +1,6 @@
 """Unit tests for AuthService business logic."""
 import re
+import time
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -172,6 +173,56 @@ class TestAuthService:
         result = await auth_service.login_user("nonexistent@example.com", "AnyPassword", db=mock_db)
 
         assert result is None
+
+    async def test_login_user_nonexistent_email_performs_bcrypt_work(
+        self, auth_service, mock_user_repo, mock_db
+    ):
+        """The non-existent-email path performs a real cost-12 bcrypt derivation.
+
+        Primary (deterministic) guard: the dummy constant must be a valid bcrypt
+        digest, so ``bcrypt.checkpw`` derives a key instead of raising
+        ``ValueError: Invalid salt``. An invalid-salt literal makes the miss path
+        return in ~0.1 ms against ~a full cost-12 verification (~196-270 ms) -- a
+        user-enumeration oracle. This assertion alone catches a re-introduced
+        invalid-salt literal.
+
+        Secondary (tolerant) guard: measure the miss path and a real
+        wrong-password login and assert the miss path is of the same order of
+        magnitude. It is deliberately generous and never asserts equality, so CI
+        jitter cannot turn it into a false failure.
+        """
+        import bcrypt
+
+        from mkobi.services.auth_service import _DUMMY_PASSWORD_HASH
+
+        # Primary: the constant is a syntactically valid cost-12 bcrypt digest.
+        dummy_bytes = _DUMMY_PASSWORD_HASH.encode("latin-1")
+        assert len(dummy_bytes) == 60
+        assert _DUMMY_PASSWORD_HASH.startswith("$2b$12$")
+        # Must NOT raise ValueError: Invalid salt -- a real derivation happens.
+        assert bcrypt.checkpw(b"any-password", dummy_bytes) is False
+
+        # Secondary: miss path is the same order of magnitude as a real verify.
+        miss_times: list[float] = []
+        for _ in range(3):
+            mock_user_repo.get_by_email_with_hash.return_value = None
+            start = time.perf_counter()
+            await auth_service.login_user("nobody@example.com", "SomePassword123!", db=mock_db)
+            miss_times.append(time.perf_counter() - start)
+
+        real_user = MagicMock()
+        real_user.password_hash = hash_password("TheRealPassword123!")
+        real_times: list[float] = []
+        for _ in range(3):
+            mock_user_repo.get_by_email_with_hash.return_value = real_user
+            start = time.perf_counter()
+            await auth_service.login_user("real@example.com", "WrongPassword123!", db=mock_db)
+            real_times.append(time.perf_counter() - start)
+
+        miss_median = sorted(miss_times)[len(miss_times) // 2]
+        real_median = sorted(real_times)[len(real_times) // 2]
+        # Generous bound: the miss path must not be an order of magnitude faster.
+        assert miss_median >= 0.1 * real_median
 
     async def test_login_user_empty_password(self, auth_service, mock_user_repo, mock_db):
         """Test login with empty password."""

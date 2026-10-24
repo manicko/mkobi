@@ -601,9 +601,14 @@ async def get_current_user_dependency(
         # service returns the projection (UserRead) the endpoint contract needs.
         user = await auth_service.get_user_by_id(user_id, db)
         if user is None:
+            # A deleted user's still-valid access token is refused with 401, not
+            # 404: every other refusal on this gate is a credential verdict, and
+            # the refresh route answers the identical condition with
+            # AUTHENTICATION_FAILED. A 404 would neither match the gate nor be a
+            # resource-shaped answer for an authentication failure.
             logger.warning("User not found: user_id=%s", user_id)
             raise AppException(
-                code=ErrorCode.USER_NOT_FOUND,
+                code=ErrorCode.AUTHENTICATION_FAILED,
                 detail="User not found",
                 headers={"WWW-Authenticate": "Bearer"},
             )

@@ -631,6 +631,55 @@ class TestRegistrationApprovalForcePasswordChange:
         errors_str = str(data.get("errors", []))
         assert "do not match" in errors_str.lower() or "mismatch" in errors_str.lower()
 
+    async def test_password_change_wrong_current_password_returns_422(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """A wrong current password is 422 VALIDATION_ERROR, not 401.
+
+        The SPA's axios interceptor treats every 401 as a dead session (silent
+        refresh, replay, then a "session expired" sign-out), so mapping a wrong
+        current password to 401 would cost the user their session and the real
+        error. It must be 422 and fall through the interceptor's
+        ``status !== 401 && status !== 429`` arm.
+        """
+        from mkobi.core.security import hash_password
+        from mkobi.db.repositories.user_repo import UserRepository
+        from mkobi.models.enums import UserRole
+
+        user_repo = UserRepository()
+
+        await user_repo.create(
+            db=async_db_session,
+            email="wrong_current_password_test@example.com",
+            password_hash=hash_password("TempPass123!"),
+            role=UserRole.VIEWER,
+        )
+        await async_db_session.commit()
+
+        login_response = await async_client.post(
+            "/auth/login",
+            json={
+                "email": "wrong_current_password_test@example.com",
+                "password": "TempPass123!",
+            },
+        )
+        assert login_response.status_code == status.HTTP_200_OK
+        token = login_response.json()["access_token"]
+
+        # WRONG current password, but new/confirm match and meet strength rules.
+        change_response = await async_client.post(
+            "/auth/change-password",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "current_password": "WrongCurrent123!",
+                "new_password": "NewPass123!",
+                "confirm_password": "NewPass123!",
+            },
+        )
+        assert change_response.status_code != status.HTTP_401_UNAUTHORIZED
+        assert change_response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert change_response.json()["code"] == "VALIDATION_ERROR"
+
     async def test_change_password_revokes_existing_tokens(
         self, async_client: AsyncClient, async_db_session
     ) -> None:

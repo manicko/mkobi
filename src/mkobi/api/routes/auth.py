@@ -665,8 +665,8 @@ async def change_password(
         SuccessResponse: Success message.
 
     Raises:
-        AppException 422: If password confirmation does not match.
-        AppException 401: If current password is incorrect.
+        AppException 422: If the current password is incorrect or the
+            confirmation does not match.
     """
     try:
         await auth_service.change_password(
@@ -676,12 +676,18 @@ async def change_password(
             db=db,
         )
     except ValueError as e:
+        # A wrong current password is a request-level validation failure, not a
+        # dead session. Mapping it to 401 would make the SPA's interceptor treat
+        # it as an expired session (silent refresh, replay, forced sign-out), so
+        # one mistyped password would cost the user their session. 422 matches
+        # the confirmation-mismatch precedent and falls through the interceptor's
+        # ``status !== 401 && status !== 429`` arm.
         logger.warning(
             "Password change failed",
             extra={"user_id": str(current_user.id), "error": str(e)},
         )
         raise AppException(
-            code=ErrorCode.AUTHENTICATION_FAILED,
+            code=ErrorCode.VALIDATION_ERROR,
             detail="Password change failed",
         ) from e
     except Exception as e:
