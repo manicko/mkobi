@@ -3,8 +3,9 @@ import logging
 
 import redis
 import redis.asyncio as aioredis
-from redis.asyncio.retry import Retry
+from redis.asyncio.retry import Retry as AsyncRetry
 from redis.backoff import NoBackoff
+from redis.retry import Retry
 
 from mkobi.config import get_config
 
@@ -16,7 +17,15 @@ logger = logging.getLogger(__name__)
 # and a value below zero would retry forever. One pinned policy governs the
 # connect, the handshake, the health ping and every command round-trip. It is
 # deep-copied per client, so a single module-level instance is safe to share.
-_NO_RETRY = Retry(NoBackoff(), 0)
+#
+# The retry object is not interchangeable between the two transports. A
+# synchronous ``redis.Redis`` requires ``redis.retry.Retry``; the asyncio
+# variant's ``call_with_retry`` is a coroutine function, so passing it to a
+# synchronous client returns an un-awaited coroutine on the failure path
+# instead of raising. The two pins below are the same policy, one per
+# transport.
+_SYNC_NO_RETRY = Retry(NoBackoff(), 0)
+_ASYNC_NO_RETRY = AsyncRetry(NoBackoff(), 0)
 
 
 @functools.cache
@@ -47,7 +56,7 @@ def get_redis_client() -> redis.Redis:
         decode_responses=True,
         socket_timeout=config.redis.socket_timeout_seconds,
         socket_connect_timeout=config.redis.socket_connect_timeout_seconds,
-        retry=_NO_RETRY,
+        retry=_SYNC_NO_RETRY,
     )
 
 
@@ -80,7 +89,7 @@ def get_async_redis_client() -> aioredis.Redis:
         decode_responses=True,
         socket_timeout=config.redis.socket_timeout_seconds,
         socket_connect_timeout=config.redis.socket_connect_timeout_seconds,
-        retry=_NO_RETRY,
+        retry=_ASYNC_NO_RETRY,
     )
 
 

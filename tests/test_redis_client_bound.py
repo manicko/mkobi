@@ -9,6 +9,7 @@ and read ``connection_pool.connection_kwargs`` from a client they construct
 themselves. They close every client they build.
 """
 
+import inspect
 import time
 
 import pytest
@@ -58,6 +59,27 @@ class TestAsyncClientBound:
             clear_config_cache()
 
     @pytest.mark.asyncio
+    async def test_async_client_pins_the_async_retry(self):
+        """The async factory's retry is the asyncio ``Retry``.
+
+        The sync and asyncio ``Retry`` classes share a name but are not
+        interchangeable. This is the discriminating check: it asserts the
+        async client carries the retry whose ``call_with_retry`` is a
+        coroutine function, so a sync pin here would be caught.
+        """
+        clear_config_cache()
+        try:
+            client = _real_async_factory()
+            try:
+                retry = _kwargs(client)["retry"]
+                assert retry.get_retries() == 0
+                assert inspect.iscoroutinefunction(retry.call_with_retry) is True
+            finally:
+                await client.aclose()
+        finally:
+            clear_config_cache()
+
+    @pytest.mark.asyncio
     async def test_connect_and_read_bounds_are_independent(self, monkeypatch):
         """The two bounds are set explicitly and are not one shared number.
 
@@ -98,6 +120,27 @@ class TestSyncClientBound:
                     == settings.redis.socket_connect_timeout_seconds
                 )
                 assert kwargs["retry"].get_retries() == 0
+            finally:
+                client.close()
+        finally:
+            clear_config_cache()
+
+    def test_sync_client_pins_the_sync_retry(self):
+        """The sync factory's retry is the synchronous ``Retry``.
+
+        The sync and asyncio ``Retry`` classes share a name but are not
+        interchangeable: the asyncio variant's ``call_with_retry`` is a
+        coroutine function, so a synchronous client built with it returns an
+        un-awaited coroutine on the failure path instead of raising. This is
+        the discriminating check that would have caught that defect.
+        """
+        clear_config_cache()
+        try:
+            client = _real_sync_factory()
+            try:
+                retry = _kwargs(client)["retry"]
+                assert retry.get_retries() == 0
+                assert inspect.iscoroutinefunction(retry.call_with_retry) is False
             finally:
                 client.close()
         finally:
