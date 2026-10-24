@@ -36,24 +36,10 @@ class IAuthService(abc.ABC):
         pass
 
     @abc.abstractmethod
-    async def authenticate_user(
-        self, email: str, password: str, db: AsyncSession
-    ) -> UserRead | None:
-        """Authenticate user and return data."""
-        pass
-
-    @abc.abstractmethod
     async def login_user(
         self, email: str, password: str, db: AsyncSession
     ) -> dict[str, Any] | None:
         """Perform login and return JWT token."""
-        pass
-
-    @abc.abstractmethod
-    async def refresh_token(
-        self, user_id: UUID, email: str, role: str
-    ) -> dict[str, Any]:
-        """Refresh JWT token."""
         pass
 
     @abc.abstractmethod
@@ -72,16 +58,6 @@ class IAuthService(abc.ABC):
         pass
 
     @abc.abstractmethod
-    def verify_token(self, token: str) -> dict[str, Any] | None:
-        """Verify JWT token and return data."""
-        pass
-
-    @abc.abstractmethod
-    def validate_refresh_token(self, token: str) -> dict[str, Any] | None:
-        """Validate refresh token and return user data if valid."""
-        pass
-
-    @abc.abstractmethod
     async def register_request(
         self, email: str, ip: str | None, db: AsyncSession
     ) -> dict[str, Any]:
@@ -93,13 +69,6 @@ class IAuthService(abc.ABC):
         self, user_id: UUID, db: AsyncSession
     ) -> UserRead | None:
         """Get user by ID."""
-        pass
-
-    @abc.abstractmethod
-    async def get_user_by_email(
-        self, email: str, db: AsyncSession
-    ) -> UserRead | None:
-        """Get user by email."""
         pass
 
     @abc.abstractmethod

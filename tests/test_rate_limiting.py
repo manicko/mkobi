@@ -112,6 +112,40 @@ class TestRateLimitingIntegration:
             "Retry-After header should be present in 429 response"
         )
 
+    async def test_register_request_limiter_uses_injected_redis_dependency(
+        self, async_client, async_db_session, strict_redis
+    ) -> None:
+        """The register-request limiter must take its client from the DI dependency.
+
+        ``register_request`` used to build its limiter from the module call
+        ``redis_client.get_async_redis_client()``, bypassing the
+        ``get_redis_client_dependency`` every other auth site uses. The
+        ``async_client`` fixture installs
+        ``app.dependency_overrides[get_redis_client_dependency]`` returning
+        ``app.state.mock_redis``, so a correct DI wiring writes its counters
+        into that instance. A regression to the module call would leave the DI
+        client untouched while the module patch (a different object) absorbed
+        the writes -- so counting keys on the DI client distinguishes the two
+        wirings and this assertion fails under the module call.
+        """
+        di_client = async_client._transport.app.state.mock_redis
+
+        response = await async_client.post(
+            "/auth/register-request",
+            json={"email": "di_seam_check@example.com"},
+        )
+        assert response.status_code in (
+            status.HTTP_201_CREATED,
+            status.HTTP_400_BAD_REQUEST,
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+
+        # The limiter must have classified this request against the DI client.
+        assert any(
+            key.startswith("register-request:") for key in di_client._data
+        ), "the register-request limiter must count against the DI-provided client"
+
     async def test_rate_limit_reset_allow_writes(
         self, async_client, async_db_session, strict_redis
     ) -> None:

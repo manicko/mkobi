@@ -143,19 +143,6 @@ class TestAuthServiceIntegration:
         assert result.id == user.id
         assert result.email == unique_email
 
-    async def test_get_user_by_email_with_db(self, auth_service, async_db_session):
-        """Test getting user by email."""
-        unique_email = f"get_by_email_{uuid4().hex[:8]}@example.com"
-        await auth_service.register_user(
-            email=unique_email,
-            password="TestPass123!",
-            role="viewer",
-            db=async_db_session,
-        )
-        result = await auth_service.get_user_by_email(unique_email, db=async_db_session)
-        assert result is not None
-        assert result.email == unique_email
-
 
 # ========== DashboardService Integration Tests ==========
 

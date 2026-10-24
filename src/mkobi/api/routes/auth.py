@@ -35,7 +35,6 @@ from mkobi.api.schemas.responses import (
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.config import get_config
 from mkobi.core.logging_config import get_logger
-from mkobi.core import redis_client
 from mkobi.core.security import (
     AsyncRateLimiter,
     COOKIE_NAME,
@@ -752,6 +751,7 @@ async def register_request(
     request: Request,
     auth_service: AuthService = Depends(get_auth_service),
     db: AsyncSession = Depends(get_db_dependency),
+    redis_client: Any = Depends(get_redis_client_dependency),
 ) -> RegistrationRequestResponse:
     """Registration request creation endpoint.
 
@@ -783,7 +783,7 @@ async def register_request(
     # (30 vs 3), the same ratio as every other auth site; the peer bound is an
     # abuse ceiling, not a ration on ordinary requests.
     rate_limiter = AsyncRateLimiter(
-        redis_client.get_async_redis_client(),
+        redis_client,
         fail_closed=get_config().rate_limiter_fail_closed,
     )
     await _enforce_dual_rate_limit(

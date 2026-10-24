@@ -234,44 +234,6 @@ class TestAuthService:
 
         assert result is None
 
-    # --- authenticate_user tests ---
-
-    async def test_authenticate_user_success(self, auth_service, mock_user_repo, mock_db):
-        """Test successful authentication returns user data."""
-        test_password = "TestPass123!"
-        mock_user = MagicMock()
-        mock_user.password_hash = hash_password(test_password)
-        mock_user.id = uuid4()
-        mock_user.email = "auth@example.com"
-        mock_user.role = UserRole.EDITOR
-        mock_user.is_active = True
-        mock_user_repo.get_by_email_with_hash.return_value = mock_user
-        mock_user_repo.get_by_email.return_value = mock_user
-
-        result = await auth_service.authenticate_user("auth@example.com", test_password, db=mock_db)
-
-        assert result is not None
-        assert isinstance(result, UserRead)
-        assert result.email == "auth@example.com"
-
-    async def test_authenticate_user_wrong_password(self, auth_service, mock_user_repo, mock_db):
-        """Test authentication with wrong password returns None."""
-        mock_user = MagicMock()
-        mock_user.password_hash = hash_password("CorrectPassword")
-        mock_user_repo.get_by_email_with_hash.return_value = mock_user
-
-        result = await auth_service.authenticate_user("test@example.com", "WrongPassword", db=mock_db)
-
-        assert result is None
-
-    async def test_authenticate_user_not_found(self, auth_service, mock_user_repo, mock_db):
-        """Test authentication with non-existent user returns None."""
-        mock_user_repo.get_by_email_with_hash.return_value = None
-
-        result = await auth_service.authenticate_user("nobody@example.com", "AnyPassword", db=mock_db)
-
-        assert result is None
-
     # --- create_access_token tests ---
 
     async def test_create_access_token(self, auth_service):
@@ -290,82 +252,6 @@ class TestAuthService:
         token2 = auth_service.create_access_token(uuid4(), UserRole.VIEWER)
 
         assert token1 != token2
-
-    # --- verify_token tests ---
-
-    async def test_verify_token_valid(self, auth_service):
-        """Test verifying a valid token."""
-        user_id = uuid4()
-        token = auth_service.create_access_token(user_id, UserRole.ADMIN)
-
-        result = auth_service.verify_token(token)
-
-        assert result is not None
-        assert result["user_id"] == str(user_id)
-
-    async def test_verify_token_invalid(self, auth_service):
-        """Test verifying an invalid token returns None."""
-        result = auth_service.verify_token("invalid.token.here")
-
-        assert result is None
-
-    async def test_verify_token_empty(self, auth_service):
-        """Test verifying an empty token returns None."""
-        result = auth_service.verify_token("")
-
-        assert result is None
-
-    async def test_verify_token_expired(self, auth_service):
-        """Test that expired tokens are rejected and return None.
-
-        Creates a token with negative expires_delta to simulate an already-expired token.
-        The JWT library rejects expired tokens during decoding.
-        """
-        from datetime import timedelta
-
-        from mkobi.core.security import create_access_token
-
-        user_id = uuid4()
-        # Create token that expired 1 hour ago
-        expired_token = create_access_token(
-            {"user_id": str(user_id), "email": "expired@example.com", "role": UserRole.VIEWER},
-            expires_delta=timedelta(hours=-1),
-        )
-
-        result = auth_service.verify_token(expired_token)
-
-        assert result is None
-
-    # --- refresh_token tests ---
-
-    async def test_refresh_token_success(self, auth_service):
-        """Test successful token refresh."""
-        user_id = uuid4()
-        original_token = auth_service.create_access_token(user_id, UserRole.ADMIN)
-        payload = auth_service.verify_token(original_token)
-
-        result = await auth_service.refresh_token(
-            user_id=payload["user_id"],
-            email="test@example.com",
-            role=UserRole.ADMIN,
-        )
-
-        assert "access_token" in result
-        assert result["token_type"] == "bearer"
-
-    async def test_refresh_token_new_token_different(self, auth_service):
-        """Test refreshed token is different from original."""
-        user_id = uuid4()
-        original_token = auth_service.create_access_token(user_id, UserRole.ADMIN)
-        payload = auth_service.verify_token(original_token)
-
-        result = await auth_service.refresh_token(
-            user_id=payload["user_id"],
-            email="test@example.com",
-            role=UserRole.ADMIN,
-        )
-
-        assert result["access_token"] != original_token
 
     # --- get_user_by_id tests ---
 
@@ -390,32 +276,6 @@ class TestAuthService:
         mock_user_repo.get.return_value = None
 
         result = await auth_service.get_user_by_id(uuid4(), db=mock_db)
-
-        assert result is None
-
-    # --- get_user_by_email tests ---
-
-    async def test_get_user_by_email_found(self, auth_service, mock_user_repo, mock_db):
-        """Test getting user by email when user exists."""
-        expected_user = MagicMock()
-        expected_user.id = uuid4()
-        expected_user.email = "found@example.com"
-        expected_user.role = UserRole.VIEWER
-        expected_user.password_hash = hash_password("password")
-        expected_user.is_active = True
-        mock_user_repo.get_by_email.return_value = expected_user
-
-        result = await auth_service.get_user_by_email("found@example.com", db=mock_db)
-
-        assert result is not None
-        assert isinstance(result, UserRead)
-        assert result.email == "found@example.com"
-
-    async def test_get_user_by_email_not_found(self, auth_service, mock_user_repo, mock_db):
-        """Test getting user by email when user doesn't exist."""
-        mock_user_repo.get_by_email.return_value = None
-
-        result = await auth_service.get_user_by_email("nobody@example.com", db=mock_db)
 
         assert result is None
 

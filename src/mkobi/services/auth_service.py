@@ -18,9 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mkobi.core.logging_config import get_logger
 from mkobi.core.security import (
     create_access_token,
-    decode_token,
     hash_password,
-    validate_refresh_token,
     verify_password,
 )
 from mkobi.interfaces.repository_interfaces import IRegistrationRequestRepository, IUserRepository
@@ -246,24 +244,6 @@ class AuthService(IAuthService):
         }
 
 
-    async def authenticate_user(
-        self, email: str, password: str, db: AsyncSession
-    ) -> UserRead | None:
-        """Authenticate user and return user data.
-
-        Args:
-            email: User email.
-            password: User password.
-            db: Optional database session.
-
-        Returns:
-            UserRead: User model without password, or None.
-        """
-        result = await self.login_user(email, password, db)
-        if result is None:
-            return None
-        return cast(UserRead, result["user"])
-
     def create_access_token(self, user_id: UUID, role: str) -> str:
         """Create access token for user.
 
@@ -275,69 +255,6 @@ class AuthService(IAuthService):
             str: JWT token string.
         """
         return str(create_access_token({"user_id": str(user_id), "email": "", "role": role}))
-
-    async def refresh_token(
-        self, user_id: UUID, email: str, role: str
-    ) -> dict[str, Any]:
-        """Refresh JWT access token for user.
-
-        Args:
-            user_id: User ID.
-            email: User email.
-            role: User role.
-
-        Returns:
-            dict: New token data with access_token and token_type.
-        """
-        logger.info("Refreshing token", extra={"user_id": str(user_id)})
-
-        token = create_access_token({
-            "user_id": str(user_id),
-            "email": email,
-            "role": role,
-        })
-
-        logger.info("Token refreshed", extra={"user_id": str(user_id)})
-        return {
-            "access_token": token,
-            "token_type": "bearer",
-        }
-
-    def verify_token(self, token: str) -> dict[str, Any] | None:
-        """Verify JWT token.
-
-        Args:
-            token: JWT token to verify.
-
-        Returns:
-            dict: Token payload if valid, None otherwise.
-        """
-        payload = decode_token(token)
-        if payload is None:
-            logger.warning("Invalid token during verification")
-            return None
-
-        logger.info("Token verified", extra={"user_id": payload.get("user_id")})
-        return dict(payload)
-
-    def validate_refresh_token(self, token: str) -> dict[str, Any] | None:
-        """Validate a refresh token and return user data.
-
-        Args:
-            token: The refresh token string.
-
-        Returns:
-            User data dict if valid, None otherwise.
-        """
-        logger.info("Validating refresh token")
-        result = validate_refresh_token(token)
-        if result is None:
-            logger.warning("Invalid refresh token")
-            return None
-        # Refresh tokens use "sub" for user ID (JWT standard)
-        user_id = result.get("sub")
-        logger.info("Refresh token validated", extra={"user_id": user_id})
-        return dict(result)
 
     async def get_user_by_id(
         self, user_id: UUID, db: AsyncSession
@@ -356,27 +273,6 @@ class AuthService(IAuthService):
         user_obj = await self.user_repo.get(user_id, db)
         if user_obj is None:
             logger.warning("User not found", extra={"user_id": str(user_id)})
-            return None
-
-        return cast(UserRead, UserRead.model_validate(user_obj))
-
-    async def get_user_by_email(
-        self, email: str, db: AsyncSession
-    ) -> UserRead | None:
-        """Get user by email.
-
-        Args:
-            email: User email.
-            db: Async database session.
-
-        Returns:
-            UserRead: User model without password, or None.
-        """
-        logger.info("Getting user by email", extra={"email": email})
-
-        user_obj = await self.user_repo.get_by_email(email=email, db=db)
-        if user_obj is None:
-            logger.warning("User not found", extra={"email": email})
             return None
 
         return cast(UserRead, UserRead.model_validate(user_obj))
