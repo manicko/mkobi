@@ -69,6 +69,7 @@ _ERROR_CODE_STATUS_MAP: dict[ErrorCode, int] = {
     ErrorCode.DUPLICATE_RESOURCE: HTTP_409_CONFLICT,
     # Processing errors
     ErrorCode.PROCESSING_FAILED: HTTP_500_INTERNAL_SERVER_ERROR,
+    ErrorCode.PROCESSING_EMPTY_SELECTION: HTTP_500_INTERNAL_SERVER_ERROR,
     ErrorCode.PROCESSING_IN_PROGRESS: HTTP_500_INTERNAL_SERVER_ERROR,
     ErrorCode.INVALID_TRANSITION: HTTP_400_BAD_REQUEST,
 }
@@ -219,6 +220,7 @@ def get_error_title(code: ErrorCode) -> str:
         ErrorCode.DUPLICATE_RESOURCE: "Duplicate resource",
         # Processing errors
         ErrorCode.PROCESSING_FAILED: "Processing failed",
+        ErrorCode.PROCESSING_EMPTY_SELECTION: "No aggregates produced",
         ErrorCode.PROCESSING_IN_PROGRESS: "Processing in progress",
         ErrorCode.INVALID_TRANSITION: "Invalid state transition",
     }

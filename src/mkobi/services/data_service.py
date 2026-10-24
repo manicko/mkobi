@@ -489,6 +489,7 @@ class DataService(IDataService):
             started_at=log.started_at,
             finished_at=log.finished_at,
             error_code=log.error_code,
+            detail=log.detail,
         )
 
     async def get_processing_result(

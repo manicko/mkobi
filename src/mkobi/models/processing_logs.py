@@ -58,6 +58,9 @@ class ProcessingLogUpdate(BaseModel):
     finished_at: datetime | None = None
     # Error code for RFC 7807 compliant error reporting when processing fails
     error_code: str | None = None
+    # Structured, client-facing detail for a failure (e.g. skipped chart names).
+    # None when there is nothing beyond `message`; never raw exception text.
+    detail: str | None = None
 
     model_config = ConfigDict(
         from_attributes=True,
@@ -83,6 +86,9 @@ class ProcessingLogRead(BaseModel):
     finished_at: datetime | None = None
     # Error code for RFC 7807 compliant error reporting when processing fails
     error_code: str | None = None
+    # Structured, client-facing detail for a failure (e.g. skipped chart names).
+    # None when there is nothing beyond `message`; never raw exception text.
+    detail: str | None = None
 
     model_config = ConfigDict(
         from_attributes=True,

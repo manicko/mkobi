@@ -53,6 +53,12 @@ DEFAULT_STALE_PROCESSING_TIMEOUT_MINUTES = 5
 # capped at this length.
 PROCESSING_LOG_MESSAGE_MAX_LENGTH = 1000
 
+# ``processing_logs.detail`` is declared ``String(1000)``
+# (``db/models/processing_logs.py``). It carries the structured, client-facing
+# detail for a failure (the skipped chart names); a composed detail is capped at
+# this length so it always fits the column.
+PROCESSING_LOG_DETAIL_MAX_LENGTH = 1000
+
 # Separates the completion sentence a client renders from the validation-warning
 # summary appended after it. Chosen so a reader -- or a test -- can always tell
 # where the sentence ends and the warnings begin.
@@ -145,6 +151,7 @@ def _map_processing_error_to_code(error: BaseException) -> str:
 # stays in the operator log (``logger.exception`` at each failure site).
 _FAILURE_MESSAGE_BY_CODE: dict[ErrorCode, str] = {
     ErrorCode.PROCESSING_FAILED: "Processing failed",
+    ErrorCode.PROCESSING_EMPTY_SELECTION: "Processing failed: no aggregates produced for one or more charts",
     ErrorCode.PROCESSING_IN_PROGRESS: "Processing failed: another run holds the dashboard",
     ErrorCode.VALIDATION_ERROR: "Processing failed: validation error",
     ErrorCode.FILE_UPLOAD_ERROR: "Processing failed: upload file not found",
@@ -388,6 +395,7 @@ async def _update_processing_log_status(
     finished_at: datetime | None = None,
     session: AsyncSession | None = None,
     error_code: str | None = None,
+    detail: str | None = None,
 ) -> None:
     """Update processing log status.
 
@@ -401,6 +409,10 @@ async def _update_processing_log_status(
         session: Optional database session for testing. If None, creates a new session.
             When provided, caller manages transaction (SAVEPOINT pattern).
         error_code: Error code for RFC 7807 error reporting (optional).
+        detail: Structured, client-facing detail for a failure (optional). It is
+            composed from chart names and a fixed sentence only, never from raw
+            exception text, and is capped at
+            :data:`PROCESSING_LOG_DETAIL_MAX_LENGTH`.
     """
     try:
         values: dict[str, Any] = {
@@ -412,6 +424,8 @@ async def _update_processing_log_status(
             values["started_at"] = started_at
         if error_code is not None:
             values["error_code"] = error_code
+        if detail is not None:
+            values["detail"] = detail[:PROCESSING_LOG_DETAIL_MAX_LENGTH]
         if status in (ProcessingStatus.COMPLETED, ProcessingStatus.FAILED):
             values["finished_at"] = finished_at or datetime.now(UTC)
 
@@ -991,7 +1005,10 @@ async def _process_csv_file_async(
             # Update status to failed within the same transaction. The durable
             # message is a fixed sentence: the exception text (which can carry a
             # path, host or query) stays in the log line above and never reaches
-            # the queryable row. The class goes to ``error_code``.
+            # the queryable row. The class goes to ``error_code``; the structured
+            # detail an ``AppException`` carries (composed from chart names only)
+            # goes to the durable ``detail`` field via ``getattr`` -- never
+            # ``str(e)``.
             await _update_processing_log_status(
                 task_id=task_id,
                 status=ProcessingStatus.FAILED,
@@ -999,6 +1016,7 @@ async def _process_csv_file_async(
                 finished_at=datetime.now(UTC),
                 session=db_session,
                 error_code=error_code,
+                detail=getattr(e, "detail", None),
             )
             raise
     else:
@@ -1095,6 +1113,7 @@ async def _process_csv_file_async(
                     message=_durable_failure_message(e),
                     finished_at=datetime.now(UTC),
                     error_code=error_code,
+                    detail=getattr(e, "detail", None),
                 )
             except BaseException as status_err:
                 logger.exception(
@@ -1112,6 +1131,23 @@ async def _process_csv_file_async(
 _MAX_SKIPPED_GRAPH_NAMES = 20
 
 
+def _empty_dashboard_detail() -> str:
+    """Fixed detail for an upload to a dashboard with no charts.
+
+    A dashboard with no graphs cannot produce aggregates for anything. Under
+    OVERWRITE the rebuild would clear the dashboard's rows and replace them with
+    nothing, so the run fails through the same guard as a skipped selection,
+    with a clear message rather than a silent COMPLETED.
+
+    Returns:
+        A fixed, non-empty sentence naming the graph-less shape.
+    """
+    return (
+        "Dashboard has no charts configured; there is nothing to "
+        "aggregate. Add at least one chart and upload again."
+    )
+
+
 def _empty_selection_detail(skipped_graph_names: list[str]) -> str:
     """Build the failure detail for an upload that matched no data for graphs.
 
@@ -1119,8 +1155,10 @@ def _empty_selection_detail(skipped_graph_names: list[str]) -> str:
     returns no records for it -- no graph dimension or metric column matched the
     uploaded frame. Under OVERWRITE the dashboard's rows are cleared before the
     rebuild, so a skipped graph's previous aggregates would be deleted and never
-    replaced. The detail names the skipped graphs so a client reading the failed
-    run knows which charts lost their input.
+    replaced. The detail names the skipped graphs and is written to the durable
+    ``processing_logs.detail`` column and surfaced on
+    ``ProcessingStatusResponse.detail``, so a client reading the failed run knows
+    which charts lost their input.
 
     Args:
         skipped_graph_names: Names of the graphs that produced no records.
@@ -1168,7 +1206,9 @@ async def _store_aggregates(
 
     Raises:
         AppException: If the aggregation produced no records for one or more
-            dashboard graphs (an empty selection). The run is failed before
+            dashboard graphs (an empty selection), or the dashboard has no
+            graphs at all (a graph-less dashboard). Both shapes fail with
+            ``ErrorCode.PROCESSING_EMPTY_SELECTION``. The run is failed before
             either clear, so the previous aggregate rows and filter values are
             preserved rather than silently mixed with an empty rebuild.
     """
@@ -1209,9 +1249,23 @@ async def _store_aggregates(
     )
     graph_reads = [_to_graph_read(g) for g in result.scalars().all()]
 
+    # Graph-less dashboard guard (DP-105). A dashboard with no graphs produces no
+    # aggregates for anything, so the run must fail through the SAME guard as an
+    # empty selection rather than return normally and report COMPLETED with
+    # nothing stored (``aggregated_data`` is graph-scoped and cascades). This sits
+    # before BOTH clears, exactly like the empty-selection arm below and for the
+    # same reason. The detail is a fixed sentence: there are no graph names to
+    # join for this shape.
     if not graph_reads:
-        logger.warning("No graphs found for dashboard: %s", dashboard_id)
-        return
+        logger.error(
+            "No graphs found for dashboard: dashboard_id=%s, task_id=%s",
+            dashboard_id,
+            task_id,
+        )
+        raise AppException(
+            code=ErrorCode.PROCESSING_EMPTY_SELECTION,
+            detail=_empty_dashboard_detail(),
+        )
 
     # Query dashboard filters via join table
     result = await db_session.execute(
@@ -1260,7 +1314,8 @@ async def _store_aggregates(
     # destructive: the previous aggregate rows are kept by save_aggregates'
     # early return while clear_dashboard_values wipes the filter list, and the
     # run then writes COMPLETED. Failing here keeps the previous rows AND the
-    # previous filter values, and reports the skipped graphs to the client
+    # previous filter values, and reports the skipped graphs to the client via
+    # the durable ``processing_logs.detail`` and the response ``detail`` field
     # (D-05-N(a): fail the run, naming the graphs that were skipped).
     produced_graph_ids = {record["graph_id"] for record in records}
     skipped_graph_names = [
@@ -1275,7 +1330,7 @@ async def _store_aggregates(
             task_id,
         )
         raise AppException(
-            code=ErrorCode.PROCESSING_FAILED,
+            code=ErrorCode.PROCESSING_EMPTY_SELECTION,
             detail=detail,
         )
 

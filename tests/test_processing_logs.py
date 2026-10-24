@@ -53,7 +53,12 @@ class TestProcessingLogModelShape:
         )
 
     def test_processing_log_keeps_its_declared_columns(self):
-        """The seven declared columns are unchanged (no column added)."""
+        """The declared columns are unchanged apart from the DP-104 detail column.
+
+        DP-104 adds a nullable ``detail`` column carrying structured,
+        client-facing failure context (skipped chart names); no artefact-naming
+        column is introduced.
+        """
         columns = set(ProcessingLog.__table__.columns.keys())
         assert columns == {
             "id",
@@ -63,6 +68,7 @@ class TestProcessingLogModelShape:
             "started_at",
             "finished_at",
             "error_code",
+            "detail",
         }
 
 

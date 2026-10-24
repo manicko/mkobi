@@ -992,6 +992,26 @@ class TestDurableFailureMessage:
             AppException(code=ErrorCode.PROCESSING_IN_PROGRESS, detail="lock")
         ) == "Processing failed: another run holds the dashboard"
 
+    def test_durable_failure_message_empty_selection(self):
+        """DP-104: the empty-selection class gets a DISTINCT fixed sentence.
+
+        The chart-name detail lives in ``processing_logs.detail``; the durable
+        ``message`` is the class sentence and never carries a chart name (or any
+        exception text).
+        """
+        err = AppException(
+            code=ErrorCode.PROCESSING_EMPTY_SELECTION,
+            detail="graph(s): Foo",
+        )
+
+        message = _durable_failure_message(err)
+
+        assert message == (
+            "Processing failed: no aggregates produced for one or more charts"
+        )
+        assert message != "Processing failed"
+        assert "Foo" not in message
+
     @pytest.mark.asyncio
     async def test_failure_update_writes_fixed_message_and_error_code(
         self, async_db_session
@@ -1152,7 +1172,13 @@ class TestStoreAggregates:
     async def test_store_aggregates_no_graphs(
         self, mock_session
     ):
-        """Test _store_aggregates returns early when no graphs found."""
+        """A graph-less dashboard fails; it does not return and report COMPLETED.
+
+        DP-105: the zero-graph early return was removed and folded into the
+        empty-selection guard. ``_store_aggregates`` now raises
+        ``PROCESSING_EMPTY_SELECTION`` with a non-empty detail and performs no
+        aggregate write.
+        """
         df = pl.DataFrame({"a": [1, 2], "b": ["x", "y"]})
         dashboard_id = uuid4()
         task_id = str(uuid4())
@@ -1162,15 +1188,30 @@ class TestStoreAggregates:
         mock_result.scalars.return_value.all.return_value = []
         mock_session.execute.return_value = mock_result
 
-        await _store_aggregates(
-            df=df,
-            dashboard_id=dashboard_id,
-            task_id=task_id,
-            mode="overwrite",
-            db_session=mock_session,
-        )
+        with patch(
+            "mkobi.data.storage.manager.StorageManager"
+        ) as mock_storage, patch(
+            "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
+        ) as mock_repo:
+            mock_manager_instance = AsyncMock()
+            mock_storage.return_value = mock_manager_instance
+            mock_repo_instance = AsyncMock()
+            mock_repo.return_value = mock_repo_instance
 
-        mock_session.execute.assert_called()
+            with pytest.raises(AppException) as exc_info:
+                await _store_aggregates(
+                    df=df,
+                    dashboard_id=dashboard_id,
+                    task_id=task_id,
+                    mode="overwrite",
+                    db_session=mock_session,
+                )
+
+            assert exc_info.value.code == ErrorCode.PROCESSING_EMPTY_SELECTION
+            assert exc_info.value.detail  # non-empty, clear message
+            # No aggregate write happened: neither clear was reached.
+            mock_manager_instance.save_aggregates.assert_not_called()
+            mock_repo_instance.clear_dashboard_values.assert_not_called()
 
     async def test_store_aggregates_with_graphs(
         self, mock_session
@@ -2115,20 +2156,23 @@ class TestEmptySelectionGuard:
                     db_session=async_db_session,
                 )
 
-            assert exc_info.value.code == ErrorCode.PROCESSING_FAILED
+            assert exc_info.value.code == ErrorCode.PROCESSING_EMPTY_SELECTION
             assert "Skipped Graph" in exc_info.value.detail
 
-            # Ruled status and message: FAILED with the fixed failure-class
-            # sentence. SECB-8 moved the exception text out of the durable row,
-            # so the skipped-graph naming survives on the exception detail
-            # (asserted above) and in the log, not in ``processing_logs.message``.
+            # Ruled status and message: FAILED with the DISTINCT
+            # PROCESSING_EMPTY_SELECTION sentence (not the generic "Processing
+            # failed"). The chart-name detail IS durable now: it lands in
+            # ``processing_logs.detail`` (DP-104) and is surfaced on the response.
             refreshed_log = await ProcessingLogRepository().get_by_id(
                 log.id, async_db_session
             )
             assert refreshed_log is not None
             assert refreshed_log.status == ProcessingStatus.FAILED
-            assert refreshed_log.message == "Processing failed"
-            assert refreshed_log.error_code == ErrorCode.PROCESSING_FAILED.value
+            assert refreshed_log.message == (
+                "Processing failed: no aggregates produced for one or more charts"
+            )
+            assert refreshed_log.error_code == ErrorCode.PROCESSING_EMPTY_SELECTION.value
+            assert "Skipped Graph" in (refreshed_log.detail or "")
 
             # Previous aggregate rows are preserved, never silently cleared.
             from sqlalchemy import select
@@ -2151,6 +2195,151 @@ class TestEmptySelectionGuard:
             filter_rows = list(stored_filters.scalars().all())
             assert len(filter_rows) == 1
             assert filter_rows[0].filter_value == "Alpha"
+        finally:
+            csv_path.unlink(missing_ok=True)
+
+    async def test_empty_selection_detail_reaches_the_client(
+        self, async_db_session, test_user
+    ):
+        """DP-104: the skipped-graph detail reaches the read-path response.
+
+        The durable row carries the chart names; ``DataService.get_processing_status``
+        surfaces the same detail on ``ProcessingStatusResponse.detail`` alongside
+        ``error_code``. This closes the "reaches a client-visible surface"
+        acceptance criterion.
+        """
+        import tempfile
+        from pathlib import Path
+
+        from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+        from mkobi.models.enums import GraphType
+        from mkobi.services.data_service import DataService
+
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"empty_selection_client_{uuid4().hex[:8]}",
+            description="empty selection client dashboard",
+        )
+        await GraphRepository().create(
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            name="Skipped Graph",
+            type=GraphType.TABLE,
+            config={},
+            dimensions=["category"],
+            metrics=["sales"],
+        )
+        log = await ProcessingLogRepository().create_log(
+            dashboard_id=dashboard.id,
+            status=ProcessingStatus.UPLOADED,
+            message="Uploaded",
+            db=async_db_session,
+        )
+        await async_db_session.commit()
+        task_id = str(log.id)
+
+        with tempfile.NamedTemporaryFile(
+            mode="wb", suffix=".csv", delete=False
+        ) as handle:
+            handle.write(b"region,amount\nNorth,10\n")
+            csv_path = Path(handle.name)
+
+        try:
+            with pytest.raises(AppException):
+                await process_csv_background(
+                    file_path_str=str(csv_path),
+                    task_id=task_id,
+                    dashboard_id_str=str(dashboard.id),
+                    processing_config_dict=None,
+                    mode="overwrite",
+                    db_session=async_db_session,
+                )
+
+            service = DataService(
+                agg_repo=AggregatedDataRepository(),
+                log_repo=ProcessingLogRepository(),
+                graph_repo=GraphRepository(),
+            )
+            response = await service.get_processing_status(
+                log.id, test_user["id"], async_db_session
+            )
+
+            assert response.status == ProcessingStatus.FAILED
+            assert response.error_code == ErrorCode.PROCESSING_EMPTY_SELECTION
+            assert "Skipped Graph" in (response.detail or "")
+        finally:
+            csv_path.unlink(missing_ok=True)
+
+    async def test_graph_less_dashboard_fails_and_stores_nothing(
+        self, async_db_session
+    ):
+        """DP-105: a graph-less dashboard fails, it does not silently COMPLETE.
+
+        End-to-end through ``process_csv_background`` with ZERO graphs seeded:
+        the run is FAILED with ``PROCESSING_EMPTY_SELECTION``, and no
+        ``aggregated_data`` rows exist for the dashboard.
+        """
+        import tempfile
+        from pathlib import Path
+
+        from sqlalchemy import select
+
+        from mkobi.db.models.aggregated_data import AggregatedData
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"graphless_{uuid4().hex[:8]}",
+            description="graph-less dashboard",
+        )
+        log = await ProcessingLogRepository().create_log(
+            dashboard_id=dashboard.id,
+            status=ProcessingStatus.UPLOADED,
+            message="Uploaded",
+            db=async_db_session,
+        )
+        await async_db_session.commit()
+        task_id = str(log.id)
+
+        with tempfile.NamedTemporaryFile(
+            mode="wb", suffix=".csv", delete=False
+        ) as handle:
+            handle.write(b"category,sales\nAlpha,10\n")
+            csv_path = Path(handle.name)
+
+        try:
+            with pytest.raises(AppException) as exc_info:
+                await process_csv_background(
+                    file_path_str=str(csv_path),
+                    task_id=task_id,
+                    dashboard_id_str=str(dashboard.id),
+                    processing_config_dict=None,
+                    mode="overwrite",
+                    db_session=async_db_session,
+                )
+
+            assert exc_info.value.code == ErrorCode.PROCESSING_EMPTY_SELECTION
+            assert exc_info.value.detail  # clear, non-empty message
+
+            refreshed = await ProcessingLogRepository().get_by_id(
+                log.id, async_db_session
+            )
+            assert refreshed is not None
+            assert refreshed.status == ProcessingStatus.FAILED
+            assert refreshed.error_code == ErrorCode.PROCESSING_EMPTY_SELECTION.value
+            assert refreshed.detail  # durable detail present
+
+            # Nothing was stored for the dashboard.
+            stored = await async_db_session.execute(
+                select(AggregatedData).where(
+                    AggregatedData.dashboard_id == dashboard.id
+                )
+            )
+            assert list(stored.scalars().all()) == []
         finally:
             csv_path.unlink(missing_ok=True)
 

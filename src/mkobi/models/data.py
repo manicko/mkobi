@@ -143,6 +143,13 @@ class ProcessingStatusResponse(BaseModel):
     **no code may use it to open or locate a file**. It is kept, with its name
     and ``str`` type unchanged, purely for wire compatibility with existing
     clients, which have always received a string here.
+
+    ``detail`` carries structured, client-facing context beyond ``message``. It
+    is ``None`` for most failures, where ``message`` and ``error_code`` already
+    say everything. It is populated only for the empty-selection class
+    (``PROCESSING_EMPTY_SELECTION``), where it names the charts that produced no
+    aggregates. It is composed from chart names and a fixed sentence only, and
+    **never carries raw exception text**.
     """
 
     task_id: UUID
@@ -155,6 +162,9 @@ class ProcessingStatusResponse(BaseModel):
     finished_at: datetime | None = None
     # Error code for RFC 7807 compliant error reporting when processing fails
     error_code: ErrorCode | None = None
+    # Structured, client-facing detail (e.g. names of skipped charts).
+    # None when there is nothing beyond `message`. Never carries raw exception text.
+    detail: str | None = None
 
     model_config = ConfigDict(
         from_attributes=True,

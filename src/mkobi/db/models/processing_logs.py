@@ -71,6 +71,15 @@ class ProcessingLog(Base):
         nullable=True,
     )
 
+    # Structured, client-facing detail for a failure (the skipped chart names for
+    # an empty-selection run). Distinct from `message` (a fixed class sentence)
+    # and composed from chart names only, never from raw exception text. Nullable:
+    # every existing row and every failure without extra detail stays valid.
+    detail: Mapped[str | None] = mapped_column(
+        String(1000),
+        nullable=True,
+    )
+
     __table_args__ = (
         Index("idx_processing_logs_dashboard_id", "dashboard_id"),
         Index("idx_processing_logs_status_finished_at", "status", "finished_at"),

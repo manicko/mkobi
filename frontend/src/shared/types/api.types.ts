@@ -274,6 +274,8 @@ export interface ProcessingStatusResponse {
   finished_at: string | null
   // Error code for RFC 7807 compliant error reporting when processing fails
   error_code?: ErrorCode | null
+  // Structured, client-facing detail (e.g. names of skipped charts); no raw exception text
+  detail?: string | null
 }
 
 export interface ProcessingResult {

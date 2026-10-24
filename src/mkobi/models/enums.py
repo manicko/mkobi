@@ -288,6 +288,10 @@ class ErrorCode(StrEnum):
 
     # Processing errors
     PROCESSING_FAILED = "PROCESSING_FAILED"
+    # An upload matched no data for one or more charts, or the target dashboard
+    # has no charts at all. Distinct from PROCESSING_FAILED so the durable
+    # message can name the class rather than the generic failure sentence.
+    PROCESSING_EMPTY_SELECTION = "PROCESSING_EMPTY_SELECTION"
     PROCESSING_IN_PROGRESS = "PROCESSING_IN_PROGRESS"
     INVALID_TRANSITION = "INVALID_TRANSITION"
 
