@@ -9,6 +9,7 @@ import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
@@ -24,6 +25,7 @@ from mkobi.api.schemas.responses import (
     error_401,
     error_403,
     error_404,
+    error_409,
     error_422,
     error_429,
     error_500,
@@ -106,7 +108,15 @@ async def get_dashboards_admin_endpoint(
     status_code=status.HTTP_201_CREATED,
     summary="Create dashboard",
     description="Creates new dashboard. Available only to admins.",
-    responses=admin_responses,
+    responses={
+        401: error_401,
+        403: error_403,
+        404: error_404,
+        409: error_409,
+        422: error_422,
+        429: error_429,
+        500: error_500,
+    },
 )
 async def create_dashboard_endpoint(
     dashboard_data: DashboardCreate,
@@ -161,6 +171,19 @@ async def create_dashboard_endpoint(
             code=ErrorCode.VALIDATION_ERROR,
             detail="Invalid dashboard data",
         ) from e
+    except IntegrityError:
+        # A flush-time integrity error leaves the transaction aborted, so the
+        # next statement on this session would raise PendingRollbackError.
+        await db.rollback()
+        logger.error(
+            "Integrity error creating dashboard name=%s",
+            dashboard_data.name,
+            exc_info=True,
+        )
+        raise AppException(
+            code=ErrorCode.DUPLICATE_RESOURCE,
+            detail="Conflict: dashboard creation failed",
+        ) from None
     except Exception as e:
         logger.error(
             "Error creating dashboard name=%s",

@@ -1,11 +1,16 @@
 """Tests for dashboards API endpoints."""
 
+import uuid
+
 from fastapi import status
 from httpx import AsyncClient
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from mkobi.db.models import dashboard as dashboard_model
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
-from mkobi.models.enums import DashboardPermission, UserRole
+from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
 
 
 class TestGetMyDashboards:
@@ -237,6 +242,39 @@ class TestCreateDashboard:
             json={"name": "forbidden-dashboard"},
         )
         assert response.status_code == status.HTTP_403_FORBIDDEN
+
+    async def test_create_dashboard_duplicate_name_returns_409(
+        self,
+        async_db_session: AsyncSession,
+        async_session_maker,
+        authenticated_client: AsyncClient,
+        test_user: dict,
+    ) -> None:
+        """A duplicate dashboard name answers 409, not 500 or 422."""
+        name = f"dup-dashboard-{uuid.uuid4().hex[:8]}"
+        body = {"name": name, "description": "duplicate probe"}
+        try:
+            first = await authenticated_client.post("/dashboards/", json=body)
+            assert first.status_code == status.HTTP_201_CREATED
+
+            second = await authenticated_client.post("/dashboards/", json=body)
+            assert second.status_code == status.HTTP_409_CONFLICT
+            assert second.status_code != status.HTTP_500_INTERNAL_SERVER_ERROR
+            assert second.status_code != status.HTTP_422_UNPROCESSABLE_CONTENT
+            conflict = second.json()
+            for member in ("type", "title", "status", "detail", "code"):
+                assert member in conflict
+            assert conflict["code"] == ErrorCode.DUPLICATE_RESOURCE
+        finally:
+            # A production commit is durable and the fixture teardown cannot
+            # undo it; delete through a fresh session.
+            async with async_session_maker() as cleanup:
+                await cleanup.execute(
+                    delete(dashboard_model.Dashboard).where(
+                        dashboard_model.Dashboard.name == name
+                    )
+                )
+                await cleanup.commit()
 
 
 class TestUpdateDashboard:
