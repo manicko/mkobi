@@ -2225,6 +2225,86 @@ class TestRuntimeBoundaryAndSupervision:
                 assert f"{key}: {value}" in block, f"{name}:{key}"
 
 
+class TestDevMigrateAlembicMount:
+    """OPS-007: the dev migrate service must bind-mount live migration files.
+
+    The ``migrate`` service is a one-shot container that runs
+    ``alembic upgrade head``. ``docker compose up`` does not rebuild images, so
+    if the dev override does not bind-mount the host's ``alembic/`` and ``src/``
+    directories the service runs the migrations baked into the image at its last
+    build. A new revision file committed to the source tree is then invisible to
+    ``alembic upgrade head``: the call is a silent no-op while the ``app`` service
+    (which *does* mount the live tree) imports the updated ORM model. The result is
+    a schema/model drift that surfaces as an ``UndefinedColumnError`` on the first
+    query that loads the new column (e.g. ``/dashboards/my`` pulling
+    ``processing_logs.detail``).
+
+    The production ``migrate`` service intentionally has no ``volumes:`` section:
+    its image is built fresh from the current source tree at deploy time, so
+    migrations are never stale. The guard below therefore targets the dev
+    override only.
+    """
+
+    @staticmethod
+    def _override_path():
+        from pathlib import Path
+
+        return (
+            Path(__file__).resolve().parent.parent
+            / "docker"
+            / "docker-compose.override.yml"
+        )
+
+    @staticmethod
+    def _service_block(text: str, service: str) -> str:
+        """Return one top-level service block from a compose file's text."""
+        lines = text.splitlines()
+        start = None
+        for index, line in enumerate(lines):
+            if line.rstrip() == f"  {service}:":
+                start = index
+                break
+        assert start is not None, f"{service} service not found"
+        block = [lines[start]]
+        for line in lines[start + 1:]:
+            if line.startswith("  ") and not line.startswith("    ") and line.strip():
+                break
+            block.append(line)
+        return "\n".join(block)
+
+    @staticmethod
+    def _volume_entries(block: str) -> list[str]:
+        """Return non-comment volume list items from a service block.
+
+        Filters comment lines so the explanatory comment block above the
+        ``volumes:`` key cannot produce a false positive if the actual mount
+        entry is removed.
+        """
+        entries: list[str] = []
+        for line in block.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("- ") and not stripped.startswith("#"):
+                entries.append(stripped)
+        return entries
+
+    def test_dev_migrate_mounts_live_alembic_and_src(self) -> None:
+        """The dev override migrate service bind-mounts ../alembic and ../src."""
+        text = self._override_path().read_text(encoding="utf-8")
+        block = self._service_block(text, "migrate")
+        entries = self._volume_entries(block)
+        assert any("../alembic:/app/alembic" in e for e in entries), entries
+        assert any("../src:/app/src" in e for e in entries), entries
+
+    def test_dev_app_and_migrate_share_the_same_live_mounts(self) -> None:
+        """Both dev services that need live migrations mount the same host paths."""
+        text = self._override_path().read_text(encoding="utf-8")
+        for service in ("migrate", "app"):
+            block = self._service_block(text, service)
+            entries = self._volume_entries(block)
+            assert any(
+                "../alembic:/app/alembic" in e for e in entries
+            ), f"{service}: {entries}"
+
 
 class TestBuildInputPinning:
     """OPS-016 (integrity half): every build input resolves to a pinned digest.

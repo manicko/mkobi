@@ -96,6 +96,16 @@ services:
       db:
         condition: service_healthy
     restart: "no"
+    volumes:
+      # Mount the live source tree and migration files so the migrate service
+      # always runs the latest migrations from the working copy, matching how
+      # the app service mounts these paths. Without this, the migrate image
+      # bakes migrations at build time and ``docker compose up`` does not rebuild
+      # images, so new revision files are invisible to ``alembic upgrade head``
+      # and the database drifts out of sync with the ORM model (see: the
+      # ``processing_logs.detail`` UndefinedColumnError on /dashboards/my).
+      - ../alembic:/app/alembic
+      - ../src:/app/src
 
   # Frontend development server with Vite hot reload
   # Uses dedicated build to avoid SIGBUS errors from Windows volume mounts
