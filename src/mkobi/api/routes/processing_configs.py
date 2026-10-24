@@ -7,9 +7,10 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
-    CurrentUser,
     get_db_dependency,
     get_processing_config_service,
+    require_dashboard_read_access,
+    require_dashboard_write_access,
 )
 from mkobi.api.schemas.responses import (
     error_401,
@@ -23,9 +24,9 @@ from mkobi.models.processing_configs import (
     ProcessingConfigRead,
     ProcessingConfigUpdate,
 )
-from mkobi.models.enums import DashboardPermission, ErrorCode
+from mkobi.models.enums import ErrorCode
+from mkobi.models.user import UserRead
 from mkobi.utils.exceptions import AppException
-from mkobi.core.permissions import check_dashboard_access
 from mkobi.services.processing_config_service import ProcessingConfigService
 
 logger = logging.getLogger(__name__)
@@ -48,17 +49,18 @@ router = APIRouter(prefix="/processing-configs", tags=["processing_configs"])
 )
 async def get_config_endpoint(
     dashboard_id: UUID,
-    current_user: CurrentUser,
+    current_user: UserRead = Depends(require_dashboard_read_access),
     db: AsyncSession = Depends(get_db_dependency),
     processing_config_service: ProcessingConfigService = Depends(get_processing_config_service),
 ) -> ProcessingConfigRead:
     """Get processing config by dashboard ID with access control.
 
-    IDOR protection: verifies user has read access to the dashboard.
+    Dashboard read access is enforced by the
+    ``require_dashboard_read_access`` dependency before the handler runs.
 
     Args:
         dashboard_id: Dashboard ID to get config for.
-        current_user: Current authenticated user.
+        current_user: Current authenticated user that passed the dashboard read gate.
         db: Database session.
         processing_config_service: Injected processing config service.
 
@@ -77,23 +79,6 @@ async def get_config_endpoint(
     )
 
     try:
-        # IDOR protection: verify user has view access to the dashboard
-        if not await check_dashboard_access(
-            user_id=current_user.id,
-            dashboard_id=dashboard_id,
-            db=db,
-            required_permission=DashboardPermission.VIEW,
-        ):
-            logger.warning(
-                "Access denied to processing config: user_id=%s, dashboard_id=%s",
-                current_user.id,
-                dashboard_id,
-            )
-            raise AppException(
-                code=ErrorCode.PERMISSION_DENIED,
-                detail="You do not have read access to this dashboard",
-            )
-
         config = await processing_config_service.get_by_dashboard_id(dashboard_id, db=db)
         if config is None:
             raise AppException(
@@ -127,18 +112,19 @@ async def get_config_endpoint(
 async def upsert_config_endpoint(
     dashboard_id: UUID,
     config_update: ProcessingConfigUpdate,
-    current_user: CurrentUser,
+    current_user: UserRead = Depends(require_dashboard_write_access),
     db: AsyncSession = Depends(get_db_dependency),
     processing_config_service: ProcessingConfigService = Depends(get_processing_config_service),
 ) -> ProcessingConfigRead:
     """Upsert processing config with dashboard access control.
 
-    IDOR protection: verifies user has edit access to the dashboard.
+    Dashboard edit access is enforced by the
+    ``require_dashboard_write_access`` dependency before the handler runs.
 
     Args:
         dashboard_id: Dashboard ID to upsert config for.
         config_update: Model with processing config data.
-        current_user: Current authenticated user.
+        current_user: Current authenticated user that passed the dashboard edit gate.
         db: Database session.
         processing_config_service: Injected processing config service.
 
@@ -157,23 +143,6 @@ async def upsert_config_endpoint(
     )
 
     try:
-        # IDOR protection: verify user has edit access to the dashboard
-        if not await check_dashboard_access(
-            user_id=current_user.id,
-            dashboard_id=dashboard_id,
-            db=db,
-            required_permission=DashboardPermission.EDIT,
-        ):
-            logger.warning(
-                "Edit access denied to processing config: user_id=%s, dashboard_id=%s",
-                current_user.id,
-                dashboard_id,
-            )
-            raise AppException(
-                code=ErrorCode.PERMISSION_DENIED,
-                detail="You do not have edit access to this dashboard",
-            )
-
         if config_update.settings is None:
             raise AppException(
                 code=ErrorCode.MISSING_REQUIRED_FIELD,
@@ -216,17 +185,18 @@ async def upsert_config_endpoint(
 )
 async def delete_config_endpoint(
     dashboard_id: UUID,
-    current_user: CurrentUser,
+    current_user: UserRead = Depends(require_dashboard_write_access),
     db: AsyncSession = Depends(get_db_dependency),
     processing_config_service: ProcessingConfigService = Depends(get_processing_config_service),
 ) -> None:
     """Delete processing config with dashboard access control.
 
-    IDOR protection: verifies user has edit access to the dashboard.
+    Dashboard edit access is enforced by the
+    ``require_dashboard_write_access`` dependency before the handler runs.
 
     Args:
         dashboard_id: Dashboard ID to delete config for.
-        current_user: Current authenticated user.
+        current_user: Current authenticated user that passed the dashboard edit gate.
         db: Database session.
         processing_config_service: Injected processing config service.
 
@@ -242,23 +212,6 @@ async def delete_config_endpoint(
     )
 
     try:
-        # IDOR protection: verify user has edit access to the dashboard
-        if not await check_dashboard_access(
-            user_id=current_user.id,
-            dashboard_id=dashboard_id,
-            db=db,
-            required_permission=DashboardPermission.EDIT,
-        ):
-            logger.warning(
-                "Edit access denied to delete processing config: user_id=%s, dashboard_id=%s",
-                current_user.id,
-                dashboard_id,
-            )
-            raise AppException(
-                code=ErrorCode.PERMISSION_DENIED,
-                detail="You do not have edit access to this dashboard",
-            )
-
         await processing_config_service.delete(dashboard_id, db=db)
     except ValueError as e:
         logger.warning("Processing config not found on delete: %s", e)

@@ -146,6 +146,16 @@ class TestUndeclaredKeyIs422:
 
         ``settings`` itself is already strict (DP-014); this pins the *top-level*
         request body, which previously ignored unknown keys.
+
+        The processing-config PUT access check now runs on ``Depends``
+        (TC-1b / TEST-101), which resolves before the body is parsed. This test's
+        client can still reach the body-validation arm: the ``authenticated_client``
+        fixture authenticates as an **admin**, and the admin bypass in
+        ``check_dashboard_access`` grants dashboard access to any dashboard, so
+        the dependency passes and the undeclared key is rejected with ``422``.
+        (A non-admin client with no grant on the dashboard would instead receive
+        ``403`` before validation; that ordering is covered by
+        ``tests/test_processing_config_boundary.py``.)
         """
         response = await authenticated_client.put(
             f"/processing-configs/{uuid4()}",

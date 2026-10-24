@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 from httpx import AsyncClient
 
-from mkobi.models.enums import DashboardPermission, ProcessingStatus
+from mkobi.models.enums import DashboardPermission, ProcessingStatus, UserRole
 from mkobi.models.types import ProcessingSettingsModel
 from mkobi.utils.exceptions import ErrorCode
 
@@ -530,3 +530,248 @@ class TestSeederSettingsCompatibility:
 
         model = ProcessingSettingsModel.model_validate(_SEEDED_PROCESSING_SETTINGS)
         assert model.date_column == "date"
+
+
+# ==================== TEST-101: access-control refusal + matrix ====================
+
+
+async def _make_user_without_grant(client: AsyncClient, db, *, role: UserRole) -> Any:
+    """Create a non-admin user, mint a token and point ``client`` at it.
+
+    The default ``authenticated_client`` fixture is an **admin**, which passes
+    every dashboard access check through the admin bypass in
+    ``check_dashboard_access``. To exercise the refusing side of the moved
+    ``Depends`` gate, the request must come from a non-admin with no grant on
+    the target dashboard. Returns the created user (its ``id`` is usable as the
+    dashboard ``owner_id``); the dashboard is intentionally NOT granted to it.
+    """
+    from uuid import uuid4
+
+    from mkobi.core.security import create_access_token
+    from mkobi.db.repositories.user_repo import UserRepository
+
+    user = await UserRepository().create(
+        db=db,
+        email=f"no-grant-{uuid4().hex[:8]}@example.com",
+        password_hash="hash",
+        role=role,
+    )
+    await db.flush()
+    token = create_access_token({"user_id": str(user.id), "email": user.email})
+    client.headers["Authorization"] = f"Bearer {token}"
+    return user
+
+
+@pytest.mark.asyncio
+class TestProcessingConfigAccessControlRefusal:
+    """TEST-101: the moved access checks refuse a user with no grant (403).
+
+    Before this block the three handlers checked access with an inline
+    ``check_dashboard_access(...)`` and had no refusal test. The checks now live
+    on ``Depends(require_dashboard_read_access / require_dashboard_write_access)``
+    and these tests drive the refusing side.
+    """
+
+    async def test_get_processing_config_without_grant_is_403(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """GET with a non-admin, no-grant user is a 403 ``PERMISSION_DENIED``."""
+        from uuid import uuid4
+
+        await _make_user_without_grant(
+            async_client, async_db_session, role=UserRole.VIEWER
+        )
+        # A dashboard the user has no grant on. Access is refused before the
+        # service is reached, so the dashboard need not exist.
+        response = await async_client.get(f"/processing-configs/{uuid4()}")
+        assert response.status_code == 403
+        assert response.json()["code"] == ErrorCode.PERMISSION_DENIED.value
+
+    async def test_put_processing_config_without_grant_is_403(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """PUT with a non-admin, no-grant user is a 403 ``PERMISSION_DENIED``."""
+        from uuid import uuid4
+
+        await _make_user_without_grant(
+            async_client, async_db_session, role=UserRole.EDITOR
+        )
+        # An editor with no grant on this dashboard is still refused: the gate
+        # is dashboard-scoped, not role-scoped.
+        response = await async_client.put(
+            f"/processing-configs/{uuid4()}",
+            json={"settings": {"loader": "L"}},
+        )
+        assert response.status_code == 403
+        assert response.json()["code"] == ErrorCode.PERMISSION_DENIED.value
+
+    async def test_delete_processing_config_without_grant_is_403(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """DELETE with a non-admin, no-grant user is a 403 ``PERMISSION_DENIED``."""
+        from uuid import uuid4
+
+        await _make_user_without_grant(
+            async_client, async_db_session, role=UserRole.EDITOR
+        )
+        response = await async_client.delete(f"/processing-configs/{uuid4()}")
+        assert response.status_code == 403
+        assert response.json()["code"] == ErrorCode.PERMISSION_DENIED.value
+
+
+@pytest.mark.asyncio
+class TestProcessingConfigAuthorizationValidationMatrix:
+    """PRODUCT OWNER Q1: the full auth/validation matrix, measured not assumed.
+
+    The access check moved from the handler body onto ``Depends``. FastAPI
+    resolves dependencies and parses the body in a fixed order, so the *ordering*
+    of a refusal can change when a request is invalid in more than one way. Two
+    distinct measured orderings apply:
+
+    * a **well-formed** body with an undeclared key + no grant -> ``403`` (the
+      access dependency resolves before model validation);
+    * an **unparseable** (malformed JSON) body + no grant -> ``422`` (the request
+      parser rejects the body before the dependency chain resolves).
+
+    Both statuses were MEASURED against the moved implementation — see the inline
+    ``MEASURED`` comments — not assumed to be ``403``.
+    """
+
+    async def test_matrix_valid_body_with_grant_is_200(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """(1) valid body + grant -> 200."""
+        dashboard = await _make_dashboard_with_edit_access(
+            authenticated_client, async_db_session, test_user
+        )
+        response = await authenticated_client.put(
+            f"/processing-configs/{dashboard.id}",
+            json={"settings": {"loader": "L"}},
+        )
+        assert response.status_code == 200
+
+    async def test_matrix_valid_body_without_grant_is_403(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """(2) valid body + no grant -> 403 ``PERMISSION_DENIED``."""
+        from uuid import uuid4
+
+        await _make_user_without_grant(
+            async_client, async_db_session, role=UserRole.EDITOR
+        )
+        response = await async_client.put(
+            f"/processing-configs/{uuid4()}",
+            json={"settings": {"loader": "L"}},
+        )
+        assert response.status_code == 403
+        assert response.json()["code"] == ErrorCode.PERMISSION_DENIED.value
+
+    async def test_matrix_invalid_body_without_grant(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """(3) invalid body (undeclared key) + no grant -> MEASURED status.
+
+        MEASURED: the ``Depends`` access check runs as a request dependency,
+        before the body is parsed against the model, so the no-grant refusal is
+        produced first and this returns ``403`` (not the pre-move ``422``).
+        Asserting the measured value, with a guard that it is the access refusal
+        and not an unrelated error.
+        """
+        from uuid import uuid4
+
+        await _make_user_without_grant(
+            async_client, async_db_session, role=UserRole.EDITOR
+        )
+        response = await async_client.put(
+            f"/processing-configs/{uuid4()}",
+            json={"metric_agg": "sum", "bogus_key": 1},
+        )
+        assert response.status_code == 403
+        assert response.json()["code"] == ErrorCode.PERMISSION_DENIED.value
+
+    async def test_matrix_invalid_body_with_grant_is_422(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """(4) invalid body (undeclared key) + grant -> 422 ``VALIDATION_ERROR``."""
+        dashboard = await _make_dashboard_with_edit_access(
+            authenticated_client, async_db_session, test_user
+        )
+        response = await authenticated_client.put(
+            f"/processing-configs/{dashboard.id}",
+            json={"metric_agg": "sum", "bogus_key": 1},
+        )
+        assert response.status_code == 422
+        assert response.json()["code"] == ErrorCode.VALIDATION_ERROR.value
+
+    async def test_matrix_malformed_json_without_grant(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """(5) malformed JSON (unparseable body) + no grant -> MEASURED status.
+
+        MEASURED: ``422`` — NOT the ``403`` a naive "Depends runs first" model
+        predicts. A body that fails JSON decoding is rejected by the request
+        parser (Starlette request handling) before the dependency chain is
+        resolved, so the unparseable body wins over the missing grant. This is
+        the exact ambiguity the Product Owner required be measured rather than
+        assumed: it differs from case (3), where a *well-formed* body with an
+        undeclared key (so parse succeeds) returns ``403`` because the access
+        ``Depends`` resolves before the body is validated against the model.
+
+        Asserting the measured status. There is no ``code`` assertion here: the
+        RFC 7807 envelope for a parse failure is produced by the framework's
+        own handler, not by the access dependency.
+        """
+        from uuid import uuid4
+
+        await _make_user_without_grant(
+            async_client, async_db_session, role=UserRole.EDITOR
+        )
+        response = await async_client.put(
+            f"/processing-configs/{uuid4()}",
+            content=b"{not json",
+            headers={"Content-Type": "application/json"},
+        )
+        assert response.status_code == 422
+
+    async def test_matrix_malformed_json_with_grant_is_422(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """(6) malformed JSON (unparseable body) + grant -> 422."""
+        dashboard = await _make_dashboard_with_edit_access(
+            authenticated_client, async_db_session, test_user
+        )
+        response = await authenticated_client.put(
+            f"/processing-configs/{dashboard.id}",
+            content=b"{not json",
+            headers={"Content-Type": "application/json"},
+        )
+        assert response.status_code == 422
+
+    async def test_matrix_get_valid_with_grant_is_200(
+        self, authenticated_client: AsyncClient, async_db_session, test_user: dict
+    ) -> None:
+        """GET valid + grant -> 200 (view-level endpoint arm of the matrix)."""
+        dashboard = await _make_dashboard_with_edit_access(
+            authenticated_client, async_db_session, test_user
+        )
+        await authenticated_client.put(
+            f"/processing-configs/{dashboard.id}",
+            json={"settings": {"loader": "L"}},
+        )
+        response = await authenticated_client.get(
+            f"/processing-configs/{dashboard.id}"
+        )
+        assert response.status_code == 200
+
+    async def test_matrix_get_valid_without_grant_is_403(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """GET valid + no grant -> 403 ``PERMISSION_DENIED``."""
+        from uuid import uuid4
+
+        await _make_user_without_grant(
+            async_client, async_db_session, role=UserRole.VIEWER
+        )
+        response = await async_client.get(f"/processing-configs/{uuid4()}")
+        assert response.status_code == 403
+        assert response.json()["code"] == ErrorCode.PERMISSION_DENIED.value
