@@ -174,6 +174,44 @@ class TestParseFormula:
         with pytest.raises(ValueError, match="Invalid operand"):
             _parse_formula("a & b")
 
+    def test_missing_column_with_columns_supplied_raises(self):
+        """DP-107: a column absent from ``columns`` is rejected at parse time.
+
+        With a column set supplied the parser resolves identifiers against it, so
+        a missing column raises ``ValueError`` naming the column instead of
+        reaching ``with_columns`` with a discarded ``ColumnNotFoundError``.
+        """
+        with pytest.raises(ValueError, match="nonexistent_col"):
+            _parse_formula("nonexistent_col", columns=["revenue", "cost"])
+
+    def test_present_columns_with_columns_supplied_pass(self):
+        """DP-107: a formula naming only present columns is unaffected."""
+        expr = _parse_formula("revenue + cost", columns=["revenue", "cost"])
+        result = pl.DataFrame({"revenue": [10], "cost": [5]}).select(
+            expr.alias("total")
+        )
+        assert result["total"][0] == 15
+
+    def test_numeric_literals_with_columns_supplied_are_unaffected(self):
+        """DP-107: numeric literals are not treated as columns."""
+        expr = _parse_formula("revenue * 100", columns=["revenue"])
+        result = pl.DataFrame({"revenue": [2.5]}).select(expr.alias("percent"))
+        assert result["percent"][0] == 250.0
+
+    def test_multi_operand_reports_only_the_missing_identifier(self):
+        """DP-107: a multi-operand formula reports the absent identifier.
+
+        Present operands must not mask the missing one; the error names exactly
+        the column(s) absent from the frame.
+        """
+        with pytest.raises(ValueError, match="missing"):
+            _parse_formula("revenue + missing - cost", columns=["revenue", "cost"])
+
+    def test_no_columns_supplied_behaves_as_before(self):
+        """DP-107: frameless parsing keeps its contract (no existence check)."""
+        expr = _parse_formula("nonexistent_col")
+        assert "nonexistent_col" in str(expr)
+
 
 class TestParsePolarsDtExpr:
     """Tests for _parse_polars_dt_expr function (safe Polars expression parser)."""
@@ -225,6 +263,24 @@ class TestParsePolarsDtExpr:
         """Test invalid syntax raises error."""
         with pytest.raises(ValueError, match="Invalid Polars expression"):
             _parse_polars_dt_expr("pl.filter()")
+
+    def test_missing_column_with_columns_supplied_raises(self):
+        """DP-107: a dt expression naming an absent column is rejected at parse time."""
+        with pytest.raises(ValueError, match="missing"):
+            _parse_polars_dt_expr("pl.col('missing').dt.year()", columns=["date"])
+
+    def test_present_column_with_columns_supplied_passes(self):
+        """DP-107: a dt expression naming a present column is unaffected."""
+        expr = _parse_polars_dt_expr("pl.col('date').dt.year()", columns=["date"])
+        df = pl.DataFrame({"date": ["2023-06-15"]}).with_columns(
+            pl.col("date").str.to_date("%Y-%m-%d")
+        )
+        assert df.select(expr.alias("year"))["year"][0] == 2023
+
+    def test_no_columns_supplied_behaves_as_before(self):
+        """DP-107: frameless dt parsing keeps its contract."""
+        expr = _parse_polars_dt_expr("pl.col('missing').dt.year()")
+        assert "missing" in str(expr)
 
     def test_strftime_missing_arg_raises(self):
         """Test strftime without argument raises error."""
@@ -358,6 +414,35 @@ class TestAddComputedFields:
         result = _add_computed_fields(df, [{"name": "new_field"}])
 
         assert "new_field" not in result.columns
+
+    def test_add_field_naming_absent_column_raises(self):
+        """DP-107: a computed field naming an absent column fails at parse time.
+
+        ``_add_computed_fields`` threads ``df.columns`` into the parser, so the
+        failure is a ``ValueError`` naming the column before ``with_columns``
+        runs -- not a discarded ``ColumnNotFoundError``.
+        """
+        df = pl.DataFrame({"revenue": [1]})
+        with pytest.raises(ValueError, match="nonexistent_col"):
+            _add_computed_fields(df, [{"name": "x", "expr": "nonexistent_col"}])
+
+    def test_add_field_dt_naming_absent_column_raises(self):
+        """DP-107: a dt computed field naming an absent column fails at parse time."""
+        df = pl.DataFrame({"date": ["2023-06-15"]}).with_columns(
+            pl.col("date").str.to_date("%Y-%m-%d")
+        )
+        with pytest.raises(ValueError, match="missing"):
+            _add_computed_fields(
+                df, [{"name": "y", "expr": "pl.col('missing').dt.year()"}]
+            )
+
+    def test_add_field_multi_operand_reports_missing_identifier(self):
+        """DP-107: multi-operand field reports the absent column, not the present ones."""
+        df = pl.DataFrame({"revenue": [1], "cost": [1]})
+        with pytest.raises(ValueError, match="absent_col"):
+            _add_computed_fields(
+                df, [{"name": "z", "expr": "revenue + absent_col - cost"}]
+            )
 
 
 class TestApplyDtypes:

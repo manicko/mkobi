@@ -6,10 +6,15 @@ Supports binary arithmetic operators (+, -, *, /) between column names and numer
 
 import logging
 import re
+from collections.abc import Iterable
 
 import polars as pl
 
 logger = logging.getLogger(__name__)
+
+# Shape rule for a column identifier operand. Hoisted to module scope so the
+# shape check and the parse-time existence check share one grammar boundary.
+_VALID_COLUMN_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 
 # Allowed Polars datetime methods for safe expression parsing
 _ALLOWED_DT_METHODS: set[str] = {
@@ -49,7 +54,38 @@ def _is_numeric_literal(token: str) -> bool:
         return False
 
 
-def _parse_formula(formula: str) -> pl.Expr:
+def _validate_columns_known(
+    identifiers: Iterable[str],
+    columns: Iterable[str],
+) -> None:
+    """Raise ``ValueError`` naming each identifier absent from ``columns``.
+
+    Column existence is a parse-time concern at the grammar boundary, where the
+    frame's columns are known. The check runs only when a column set is supplied
+    by the caller that holds the frame.
+
+    Args:
+        identifiers: Column identifiers referenced by the formula.
+        columns: Columns available on the frame the formula runs against.
+
+    Raises:
+        ValueError: If any identifier is absent from ``columns``; the message
+            names every missing column and lists the available ones.
+    """
+    available = set(columns)
+    missing = [name for name in identifiers if name not in available]
+    if missing:
+        raise ValueError(
+            "Formula references column(s) not present in the data: "
+            f"{', '.join(repr(m) for m in missing)}. "
+            f"Available columns: {sorted(available)!r}"
+        )
+
+
+def _parse_formula(
+    formula: str,
+    columns: Iterable[str] | None = None,
+) -> pl.Expr:
     """Parse simple formula into Polars expression.
 
     Supports binary arithmetic operators (+, -, *, /) between column names
@@ -76,13 +112,19 @@ def _parse_formula(formula: str) -> pl.Expr:
     Args:
         formula: Formula string containing column names, operators, and/or
             numeric literals, e.g. ``"revenue / cost"`` or ``"revenue * 100"``.
+        columns: Optional column set of the frame the formula runs against.
+            When supplied, every identifier operand is checked for existence
+            and an unknown column raises ``ValueError``; when ``None`` (the
+            default) the parser behaves as a frameless grammar and skips the
+            existence check.
 
     Returns:
         pl.Expr: Polars expression representing the formula.
 
     Raises:
-        ValueError: If the formula is empty, malformed, or contains
-            unsupported operators.
+        ValueError: If the formula is empty, malformed, contains unsupported
+            operators, or (when ``columns`` is supplied) names a column absent
+            from the frame.
     """
     if not formula or not formula.strip():
         raise ValueError("Formula must not be empty")
@@ -119,16 +161,27 @@ def _parse_formula(formula: str) -> pl.Expr:
         if _is_numeric_literal(token):
             return pl.lit(float(token))
         # Validate that single token is a valid column name
-        _VALID_COLUMN_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
         if not _VALID_COLUMN_RE.match(token):
             raise ValueError(
                 f"Invalid operand {token!r} in formula. Operands must be column names matching "
                 f"[a-zA-Z_][a-zA-Z0-9_]* or numeric literals"
             )
+        if columns is not None:
+            _validate_columns_known([token], columns)
         return pl.col(token)
 
     # Validate token pattern: operand, op, operand, op, operand, ...
     _validate_formula_tokens(tokens)
+
+    if columns is not None:
+        _validate_columns_known(
+            (
+                token
+                for idx, token in enumerate(tokens)
+                if idx % 2 == 0 and not _is_numeric_literal(token)
+            ),
+            columns,
+        )
 
     def _token_to_expr(token: str) -> pl.Expr:
         """Convert token to appropriate Polars expression."""
@@ -173,7 +226,6 @@ def _validate_formula_tokens(tokens: list[str]) -> None:
     Raises:
         ValueError: If the token pattern is invalid.
     """
-    _VALID_COLUMN_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
     _OPERATORS = {"+", "-", "*", "/"}
 
     for idx, token in enumerate(tokens):
@@ -200,7 +252,10 @@ def _validate_formula_tokens(tokens: list[str]) -> None:
         )
 
 
-def _parse_polars_dt_expr(expr_str: str) -> pl.Expr:
+def _parse_polars_dt_expr(
+    expr_str: str,
+    columns: Iterable[str] | None = None,
+) -> pl.Expr:
     """Parse safe Polars datetime expressions for computed fields.
 
     This function safely parses expressions like:
@@ -212,12 +267,17 @@ def _parse_polars_dt_expr(expr_str: str) -> pl.Expr:
 
     Args:
         expr_str: Polars expression string starting with 'pl.'.
+        columns: Optional column set of the frame the expression runs against.
+            When supplied, the referenced column is checked for existence and
+            an unknown column raises ``ValueError``; when ``None`` (the
+            default) the check is skipped.
 
     Returns:
         pl.Expr: Polars expression.
 
     Raises:
-        ValueError: If the expression is invalid or uses disallowed methods.
+        ValueError: If the expression is invalid, uses disallowed methods, or
+            (when ``columns`` is supplied) names a column absent from the frame.
     """
     expr_str = expr_str.strip()
 
@@ -244,6 +304,9 @@ def _parse_polars_dt_expr(expr_str: str) -> pl.Expr:
             f"Disallowed datetime method: {method_name!r}. "
             f"Allowed methods: {sorted(_ALLOWED_DT_METHODS)}"
         )
+
+    if columns is not None:
+        _validate_columns_known([col_name], columns)
 
     base_expr = pl.col(col_name)
 

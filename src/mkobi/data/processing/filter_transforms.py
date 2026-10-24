@@ -78,12 +78,20 @@ def _add_computed_fields(
 ) -> pl.DataFrame:
     """Add computed fields to DataFrame.
 
+    The frame's columns are threaded into the formula parsers so that a field
+    naming a column absent from ``df`` fails at parse time with a clear
+    ``ValueError`` naming the column, before ``with_columns`` runs.
+
     Args:
         df: Source DataFrame.
         fields: List of dicts with keys 'name' and 'expr'.
 
     Returns:
         pl.DataFrame: DataFrame with added computed fields.
+
+    Raises:
+        ValueError: If a field's expression references a column not present in
+            ``df`` (raised by the parser, naming the missing column).
     """
     result = df
     for field in fields:
@@ -100,10 +108,10 @@ def _add_computed_fields(
 
             # Check if expr is a Polars datetime expression (starts with pl.col('...').dt.)
             if expr_str.strip().startswith("pl.col("):
-                expr = _parse_polars_dt_expr(expr_str)
+                expr = _parse_polars_dt_expr(expr_str, columns=df.columns)
             else:
                 # Parse simple arithmetic formulas
-                expr = _parse_formula(expr_str)
+                expr = _parse_formula(expr_str, columns=df.columns)
             result = result.with_columns(expr.alias(name))
             logger.debug("Added computed field '%s'", name)
         except Exception as e:
