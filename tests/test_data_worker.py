@@ -1261,7 +1261,13 @@ class TestStoreAggregates:
         ) as mock_repo:
             mock_service_instance = AsyncMock()
             mock_service_instance.aggregate_for_dashboard = AsyncMock(
-                return_value=[{"graph_id": mock_graph.id, "dims": {}, "metrics": {}}]
+                return_value=[
+                    {
+                        "graph_id": mock_graph.id,
+                        "dims": {"category": "Alpha"},
+                        "metrics": {"revenue": 1234},
+                    }
+                ]
             )
             mock_service_instance.extract_filter_values = AsyncMock(return_value={})
             mock_agg_service.return_value = mock_service_instance
@@ -1296,7 +1302,23 @@ class TestStoreAggregates:
             assert save_call[1]["clear_old"] is True, "OVERWRITE mode should set clear_old=True"
             assert "aggregates" in save_call[1], "save_aggregates should receive aggregates list"
             aggregates_arg = save_call[1]["aggregates"]
-            assert len(aggregates_arg) == 1, "aggregates should contain one record"
+
+            # Assert the WHOLE translated record, not merely its length. The
+            # seeded payload is deliberately non-round-trip (a distinctive dim
+            # value and a distinctive metric value), so a rename of the
+            # ``metrics`` key to anything else (or dropping ``graph_id``) fails
+            # here even though every shipped assertion would still pass.
+            expected = [
+                {
+                    "graph_id": mock_graph.id,
+                    "dims": {"category": "Alpha"},
+                    "metrics": {"revenue": 1234},
+                }
+            ]
+            assert aggregates_arg == expected, (
+                "_store_aggregates must translate each record to "
+                "{'graph_id', 'dims', 'metrics'} verbatim"
+            )
 
     async def test_store_aggregates_append_mode(
         self, mock_session
@@ -1345,7 +1367,13 @@ class TestStoreAggregates:
         ) as mock_repo:
             mock_service_instance = AsyncMock()
             mock_service_instance.aggregate_for_dashboard = AsyncMock(
-                return_value=[{"graph_id": mock_graph.id, "dims": {}, "metrics": {}}]
+                return_value=[
+                    {
+                        "graph_id": mock_graph.id,
+                        "dims": {"category": "Beta"},
+                        "metrics": {"sales": 5678},
+                    }
+                ]
             )
             mock_service_instance.extract_filter_values = AsyncMock(return_value={})
             mock_agg_service.return_value = mock_service_instance
@@ -1373,6 +1401,16 @@ class TestStoreAggregates:
             # Check that clear_old was False (append mode)
             call_kwargs = mock_manager_instance.save_aggregates.call_args
             assert call_kwargs[1]["clear_old"] is False
+
+            # The whole translated record, with a non-round-trip payload, so a
+            # renamed ``metrics`` key (or a dropped ``graph_id``) fails here too.
+            assert call_kwargs[1]["aggregates"] == [
+                {
+                    "graph_id": mock_graph.id,
+                    "dims": {"category": "Beta"},
+                    "metrics": {"sales": 5678},
+                }
+            ], "_store_aggregates must emit the {'graph_id', 'dims', 'metrics'} shape"
 
             # Verify filter values are cleared in append mode (idempotent rebuild per SPEC.md)
             mock_repo_instance.clear_dashboard_values.assert_called_once()
