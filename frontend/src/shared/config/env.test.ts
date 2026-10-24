@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { getApiBaseUrl, validateEnv } from './env'
+import { getApiBaseUrl } from './env'
 
 describe('env', () => {
   afterEach(() => {
@@ -16,21 +16,15 @@ describe('env', () => {
     expect(getApiBaseUrl()).toBe('/api/v1')
   })
 
-  it('does not throw when a development build omits VITE_API_URL', () => {
-    vi.stubEnv('DEV', true)
-    vi.stubEnv('VITE_API_URL', '')
-    expect(() => validateEnv()).not.toThrow()
-  })
-
-  it('throws when a production build omits VITE_API_URL', () => {
+  it('resolves the same-origin default in a production build without VITE_API_URL', () => {
     vi.stubEnv('DEV', false)
     vi.stubEnv('VITE_API_URL', '')
-    expect(() => validateEnv()).toThrow(/VITE_API_URL/)
+    expect(getApiBaseUrl()).toBe('/api/v1')
   })
 
-  it('accepts a production build with VITE_API_URL set', () => {
+  it('prefers VITE_API_URL in a production build when it is set', () => {
     vi.stubEnv('DEV', false)
     vi.stubEnv('VITE_API_URL', 'https://api.example.com/api/v1')
-    expect(() => validateEnv()).not.toThrow()
+    expect(getApiBaseUrl()).toBe('https://api.example.com/api/v1')
   })
 })
