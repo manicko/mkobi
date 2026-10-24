@@ -31,7 +31,7 @@ The project uses **pytest** as its testing framework with async support via `pyt
 
 ## Test Structure
 
-The suite holds **90 test modules**: 88 at the root of `tests/`, one in
+The suite holds **91 test modules**: 89 at the root of `tests/`, one in
 `tests/api/`, and one in `tests/core/`, plus the shared `tests/conftest.py`.
 `tests/api/` and `tests/core/` group modules that mirror the corresponding
 `src/mkobi/` subpackages. The tree below is the full root inventory.
