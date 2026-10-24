@@ -363,21 +363,24 @@ Change the current user's password.
 | ------ | -------------------------------------- | ------------------------ | ---------------------------------------- |
 | `422`  | Confirmation mismatch                  | `VALIDATION_ERROR`       | `Passwords do not match`                 |
 | `422`  | New password below the strength floor  | `VALIDATION_ERROR`       | Error message                            |
-| `401`  | Current password incorrect             | `AUTHENTICATION_FAILED`  | Error message                            |
+| `422`  | Current password incorrect             | `VALIDATION_ERROR`       | `Password change failed`                 |
 | `500`  | Server error                           | `INTERNAL_ERROR`         | `Password change error`                  |
 
 The confirmation check is a Pydantic `model_validator` on `ChangePasswordRequest`, so a mismatch is a
-request-validation failure and therefore `422`, not `400`.
+request-validation failure and therefore `422`, not `400`. A wrong current password is likewise `422`
+`VALIDATION_ERROR`, not `401`: the SPA's axios interceptor treats every `401` as a dead session
+(silent refresh, replay, then a sign-out), so a `401` here would cost the user their session over a
+single mistyped password. `422` falls through the interceptor's `status !== 401 && status !== 429` arm.
 
 **Notes:**
-- A successful password change records a **timestamped revocation** for the user: every access and refresh token issued **at or before** the change is refused with a revocation error, so all other devices are signed out too. A session minted **after** the change (that is, by logging in again with the new password) is unaffected and works normally. The marker is not a blanket lock-out; re-login restores access. **The caller's own session is revoked too** — including the one that made the change — so the SPA must log in again with the new password.
+- A successful password change records a **timestamped revocation** for the user: every access and refresh token issued **at or before** the change is refused with a revocation error, so all other devices are signed out too. A session minted **after** the change (that is, by logging in again with the new password) is unaffected and works normally. The marker is not a blanket lock-out; re-login restores access. **The caller's own session is revoked too** — including the one that made the change. **After a successful change the client is signed out locally** (`logoutClient()` clears the in-memory token) and returned to `/login` with an explicit "password changed, please sign in again" message — deliberately not the generic "session expired" notice, because the sign-out is a consequence of the user's own action, not a session fault.
 - The marker is written **after** the service's commit, not before. The revocation is a non-transactional Redis write, so the reverse order would leave a live marker behind on a password change that then rolled back. `PATCH /admin/users/{id}/active` uses the same ordering.
 - Two cases **fail closed**: a marker value that is not an integer, and a credential with no usable `iat` claim. Both are refused rather than admitted, so a rolling deploy that has not yet restarted cannot re-admit a withdrawn session. No marker clearing is ever required.
 - The same revocation applies to the admin reset (`POST /api/v1/admin/users/{user_id}/reset-password`): the **target** user's tokens issued before the reset are revoked once it is committed, in addition to the temporary-password handoff described in [Admin API](../04-admin/admin-api.md#6-reset-user-password-admin). Account **deactivation** uses the same marker but is persistent — the `is_active` checks reject any later session until the account is reactivated.
 - New password must meet backend strength requirements: at least 8 characters, at least one letter, and at least one digit. Enforced by Pydantic `field_validator` — returns 422 if requirements are not met. The frontend change-password form additionally requires an **uppercase** letter; a password the API would accept may be refused in the browser.
 - The `force_password_change` flag is automatically cleared on the backend after a successful password change. This prevents an infinite force-change loop when a user is required to change their password (e.g., after admin reset or registration approval).
 - While `force_password_change` is `true`, the server refuses every protected route except the allow-list (`change-password`, `refresh`, `logout`, `me`) with `403 PERMISSION_DENIED`. After the password change clears the flag (and following a fresh login, which the timestamped revocation requires), normal access resumes.
-- If the user was in force-change mode (redirected via `?force=true`), they are redirected back to `/profile` after successfully changing their password.
+- If the user was in force-change mode (redirected via `?force=true`), the successful change signs them out locally and returns them to `/login` with an explicit "please sign in again" message, rather than back to `/profile` with a stale token.
 
 ---
 
