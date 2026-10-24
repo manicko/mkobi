@@ -13,12 +13,23 @@ from typing import Any
 
 import redis
 import rq
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 
 from mkobi.config import get_config
 from mkobi.models.enums import ErrorCode
 from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
+
+# A code invariant, not a setting: the synchronous submission transport never
+# retries a failed attempt, matching the ``_NO_RETRY`` policy in
+# ``mkobi.core.redis_client``. ``retries=0`` means exactly one try (retries
+# counts retries *after* the first attempt), and ``NoBackoff`` adds no delay.
+# This is the synchronous ``redis.retry.Retry``; ``redis_client._NO_RETRY`` is
+# the asyncio variant and cannot be used on this synchronous client (its
+# ``call_with_retry`` is a coroutine function and would never be awaited).
+_NO_RETRY = Retry(NoBackoff(), 0)
 
 # Name of the RQ queue the producer enqueues into and the worker must subscribe
 # to. This is the single shared definition: ``rq_worker_wrapper`` imports it so
@@ -35,6 +46,15 @@ def get_rq_queue() -> rq.Queue:
     from ``mkobi.config.RedisSettings`` so the producer and the consumer cannot
     silently diverge onto different Redis databases.
 
+    The submission client also carries the project's pinned transport policy:
+    the same ``socket_timeout`` and ``socket_connect_timeout`` from
+    ``RedisSettings`` and a zero-retry pin matching the ``_NO_RETRY`` policy in
+    ``mkobi.core.redis_client`` (the synchronous counterpart, since this client
+    is synchronous). Without them the client would inherit the redis-py library
+    defaults (a 5 s read timeout over an eleven-attempt retry), so an
+    unreachable Redis would stall a submission for roughly a minute instead of
+    failing within the declared bound.
+
     Returns:
         rq.Queue: The queue the worker consumes from.
     """
@@ -45,6 +65,9 @@ def get_rq_queue() -> rq.Queue:
         port=redis_settings.port,
         db=redis_settings.db,
         password=redis_settings.password,
+        socket_timeout=redis_settings.socket_timeout_seconds,
+        socket_connect_timeout=redis_settings.socket_connect_timeout_seconds,
+        retry=_NO_RETRY,
     )
     return rq.Queue(DEFAULT_QUEUE_NAME, connection=connection)
 

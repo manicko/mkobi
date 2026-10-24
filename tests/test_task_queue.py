@@ -15,6 +15,7 @@ import redis
 import rq
 
 import mkobi.core.task_queue as task_queue
+from mkobi.config import clear_config_cache, get_config
 
 
 def _test_redis_connection() -> redis.Redis:
@@ -150,3 +151,44 @@ class TestEnqueueFailureSurface:
         assert "://" not in exc.detail
         assert exc.__cause__ is not None
         assert isinstance(exc.__cause__, redis.exceptions.ConnectionError)
+
+
+class TestGetRqQueueTransportBounds:
+    """The RQ submission client carries the project's pinned transport bounds.
+
+    ``get_rq_queue`` builds a real ``redis.Redis`` client, so the effective
+    ``connection_pool.connection_kwargs`` are read back rather than the factory
+    arguments: a value the library silently overrides would still be caught.
+    Reading ``connection_kwargs`` constructs no socket, so no broker is needed.
+    """
+
+    def test_rq_client_carries_declared_bound(self, coherent_config):
+        """get_rq_queue's connection carries both timeouts and the retry pin."""
+        queue = task_queue.get_rq_queue()
+        kwargs = queue.connection.connection_pool.connection_kwargs
+        settings = get_config()
+        assert kwargs["socket_timeout"] == settings.redis.socket_timeout_seconds
+        assert (
+            kwargs["socket_connect_timeout"]
+            == settings.redis.socket_connect_timeout_seconds
+        )
+        assert kwargs["retry"].get_retries() == 0
+
+    def test_connect_and_read_bounds_are_independent(
+        self, coherent_config, monkeypatch
+    ):
+        """The two bounds are set explicitly and are not one shared number.
+
+        Guards the ``socket_connect_timeout=None`` inheritance trap: if the
+        connect bound were left unset it would silently inherit
+        ``socket_timeout``, so an operator could not bound the connect
+        separately from the read.
+        """
+        monkeypatch.setenv("REDIS__SOCKET_TIMEOUT_SECONDS", "3")
+        monkeypatch.setenv("REDIS__SOCKET_CONNECT_TIMEOUT_SECONDS", "7")
+        clear_config_cache()
+        task_queue.get_rq_queue.cache_clear()
+        queue = task_queue.get_rq_queue()
+        kwargs = queue.connection.connection_pool.connection_kwargs
+        assert kwargs["socket_timeout"] == 3.0
+        assert kwargs["socket_connect_timeout"] == 7.0
