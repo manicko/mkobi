@@ -100,6 +100,7 @@ export const SERVER_ONLY_FAMILIES = [
   'YoyModeEnum',
   'AggregationFunctionEnum',
   'FilterOperatorEnum',
+  'CorsOriginsPlaceholder',
 ] as const
 
 /**
