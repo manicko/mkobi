@@ -55,12 +55,31 @@ export default defineConfig({
     setupFiles: './src/test/setup.ts',
     coverage: {
       provider: 'v8',
+      // Vitest 4.1.7 has no `coverage.all` (removed after v2); `include` is the
+      // supported mechanism and makes unimported files part of the measure.
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: [
+        'src/**/*.test.{ts,tsx}',
+        'src/**/__tests__/**',
+        'src/test/**',
+        // Declaration-only file with no executable statement; without excluding
+        // it, the full-tree measure reports it as uncovered source.
+        'src/react-plotly.d.ts',
+      ],
       reporter: ['text', 'json', 'html'],
+      // Re-baselined 2026-10-24 for the full-tree measure (TC-3a, TEST-103).
+      // Previous: 50/40/45/50 read over only the 37/66 imported files
+      // (540/732 statements = 73.77%). With `include` the whole tree is now
+      // measured: 1299 statements / 812 branches / 403 functions / 1226 lines.
+      // Measured totals: statements 43.03% (559/1299), branches 47.29%
+      // (384/812), functions 32.00% (129/403), lines 43.39% (532/1226). Each
+      // floor sits just below its measured value so a real regression fails the
+      // gate while ordinary churn does not.
       thresholds: {
-        statements: 50,
-        branches: 40,
-        functions: 45,
-        lines: 50,
+        statements: 42,
+        branches: 47,
+        functions: 31,
+        lines: 42,
       },
     },
   },
