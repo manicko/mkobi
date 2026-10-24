@@ -21,6 +21,8 @@ from mkobi.models.enums import (
     GraphType,
     UserRole,
 )
+from mkobi.models.enums import ErrorCode
+from mkobi.utils.exceptions import AppException
 
 
 async def _delete_committed_rows(session, dashboard_id) -> None:
@@ -1291,3 +1293,90 @@ class TestAggregatedDataFilterNullArms:
         )
         assert count == 1
 
+
+
+class TestAggregatedDataRepositoryWriteSurface:
+    """DP-110: the repository offers no un-canonicalising aggregate write.
+
+    ``AggregatedDataRepository.bulk_insert`` used to perform a raw ``INSERT``
+    that passed each record's ``dims`` through untouched -- no canonicalisation,
+    no ``ON CONFLICT``. It is declared on the interface, so it was the
+    discoverable name that bypassed the canonical write path. It now refuses and
+    writes nothing; the canonical path stays
+    ``StorageManager.save_aggregates``.
+    """
+
+    async def _make_dashboard_and_graph(self, async_db_session) -> tuple:
+        """Create a dashboard and one graph for the write-surface assertions."""
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"write_surface_{uuid4().hex[:8]}",
+            description="DP-110 write surface",
+        )
+        graph = await GraphRepository().create(
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            name="Write Surface Graph",
+            type=GraphType.TABLE,
+            config={},
+            dimensions=["region"],
+            metrics=["revenue"],
+        )
+        await async_db_session.commit()
+        return dashboard, graph
+
+    async def test_bulk_insert_does_not_bypass_canonicalisation(
+        self, async_db_session
+    ) -> None:
+        """``bulk_insert`` refuses and stores nothing -- no second identity.
+
+        The canonical path stores a missing dimension as a real JSON ``null``
+        (DP-103). The repository method must never write the same logical value
+        under a different identity; it refuses instead. The assertion is that
+        the call raises ``AppException`` and left the store untouched: the
+        canonical null row is still the only row, and still reads back its
+        canonical form.
+        """
+        dashboard, graph = await self._make_dashboard_and_graph(async_db_session)
+
+        manager = StorageManager(async_db_session)
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                {
+                    "graph_id": graph.id,
+                    "dims": {"region": None},
+                    "metrics": {"revenue_sum": 100},
+                }
+            ],
+            clear_old=True,
+        )
+
+        repo = AggregatedDataRepository()
+        with pytest.raises(AppException) as excinfo:
+            await repo.bulk_insert(
+                db=async_db_session,
+                dashboard_id=dashboard.id,
+                records=[
+                    {
+                        "graph_id": graph.id,
+                        "dims": {"region": None},
+                        "metrics": {"revenue_sum": 999},
+                    }
+                ],
+                clear_old=True,
+            )
+
+        # The refusal names the canonical write path.
+        assert excinfo.value.code == ErrorCode.INTERNAL_ERROR
+        assert "StorageManager" in excinfo.value.detail
+
+        # Nothing was written and nothing was cleared: the canonical row stays
+        # the sole row and keeps its canonical JSON-null identity.
+        rows = await repo.get_by_dashboard_id(
+            dashboard_id=dashboard.id,
+            db=async_db_session,
+        )
+        assert len(rows) == 1
+        assert rows[0].dims["region"] is None
+        assert rows[0].metrics["revenue_sum"] == 100

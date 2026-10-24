@@ -38,13 +38,15 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, insert, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, noload
 
 from mkobi.db.models import aggregated_data as aggregated_data_model
 from mkobi.interfaces.repository_interfaces import IAggregatedDataRepository
+from mkobi.models.enums import ErrorCode
+from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
 
@@ -83,11 +85,15 @@ def _response_columns_only() -> list[Any]:
 
 
 class AggregatedDataRepository(IAggregatedDataRepository):
-    """Repository for aggregated data operations.
+    """Repository for aggregated data reads and deletes.
 
-    Provides methods for saving, reading and deleting
-    aggregated data. All operations are performed within a
-    separate database session with automatic transaction management.
+    Each method runs on the caller's :class:`AsyncSession` and neither opens a
+    session of its own nor commits, rolls back or otherwise manages the
+    transaction -- that is the caller's responsibility. Read methods pin the
+    stored chart order with ``ORDER BY id`` (see the module docstring). The
+    repository is not a write surface for aggregates: ``bulk_insert`` refuses
+    so no caller reaches an un-canonicalising write (DP-110); the canonical
+    write path is :class:`mkobi.data.storage.manager.StorageManager`.
     Implements IAggregatedDataRepository interface.
     """
     async def bulk_insert(
@@ -97,67 +103,46 @@ class AggregatedDataRepository(IAggregatedDataRepository):
         records: list[dict[str, Any]],
         clear_old: bool = True,
     ) -> int:
-        """Perform batch insert of aggregated data.
+        """Refuse: aggregated writes must go through the canonical store.
 
-        Operation is performed in transaction:
-        1. If clear_old=True, old data is deleted by dashboard_id
-        2. Batch insert of new data is performed
-        3. Transaction is rolled back on error
+        This method is a declared part of the interface contract but is not a
+        supported write surface and never writes anything. It previously
+        performed a raw ``INSERT`` that passed each item's ``dims`` through
+        untouched -- no canonicalisation and no ``ON CONFLICT`` -- so a caller
+        reaching it would have stored a second identity for a category the
+        canonical write path already stores as one (DP-110). No production code
+        calls it; the danger is that it is the discoverable name, on the
+        interface, that bypasses canonicalisation.
+
+        The canonical write surface is
+        :class:`mkobi.data.storage.manager.StorageManager`: it applies
+        ``_canonicalize_dims`` at every write (so a missing dimension is a real
+        JSON ``null`` and the conflict target ``((dims)::text)`` matches) and
+        owns the ``ON CONFLICT`` behaviour. Routing this repository method to it
+        would invert the layering -- the persistence layer would depend on the
+        storage service built on top of it -- so the method refuses instead,
+        with a pointer to the correct surface, and the interface declaration is
+        kept intact.
 
         Args:
-            db: Async database session.
-            dashboard_id: Dashboard identifier.
-            records: List of aggregated data for insertion.
-                Each item must contain:
-                - graph_id: UUID of the graph
-                - dims: dict of dimension values (JSON)
-                - metrics: dict of metric values (JSON)
-            clear_old: Whether to delete old data (default True).
+            db: Async database session (unused; the call never proceeds).
+            dashboard_id: Dashboard identifier (unused).
+            records: Aggregated data that the caller wanted written (unused).
+            clear_old: Whether the caller wanted old data deleted (unused).
 
-        Returns:
-            Number of inserted records.
+        Raises:
+            AppException: Always. The detail names ``StorageManager`` as the
+                canonical write path.
         """
-        try:
-            if clear_old:
-                await db.execute(
-                    delete(aggregated_data_model.AggregatedData).where(
-                        aggregated_data_model.AggregatedData.dashboard_id == dashboard_id
-                    )
-                )
-
-            if not records:
-                logger.info("No data to insert: dashboard_id=%s", dashboard_id)
-                return 0
-
-            # Prepare data for insertion
-            insert_data = []
-            for item in records:
-                insert_data.append({
-                    "dashboard_id": dashboard_id,
-                    "graph_id": item["graph_id"],
-                    "dims": item["dims"],
-                    "metrics": item["metrics"],
-                })
-
-            await db.execute(
-                insert(aggregated_data_model.AggregatedData),
-                insert_data,
-            )
-
-            count = len(insert_data)
-            logger.info(
-                "Data inserted: dashboard_id=%s, count=%s",
-                dashboard_id,
-                count,
-            )
-            return count
-        except SQLAlchemyError as e:
-            logger.error(
-                "Error inserting data dashboard_id=%s: %s",
-                dashboard_id,
-                e,
-            )
-            raise
+        raise AppException(
+            code=ErrorCode.INTERNAL_ERROR,
+            detail=(
+                "AggregatedDataRepository.bulk_insert is not a write surface. "
+                "Write aggregated data through the canonical "
+                "StorageManager.save_aggregates so dimensions are "
+                "canonicalised and the conflict target matches (DP-110)."
+            ),
+        )
     async def get_by_dashboard_id(
         self, dashboard_id: UUID, db: AsyncSession
     ) -> list[aggregated_data_model.AggregatedData]:

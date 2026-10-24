@@ -213,7 +213,16 @@ class IAggregatedDataRepository(abc.ABC):
         records: list[dict[str, Any]],
         clear_old: bool = True,
     ) -> int:
-        """Perform batch insert of aggregated data."""
+        """Batch-insert aggregated data through the canonical write path.
+
+        The contract is not a licence to write raw rows: an implementation must
+        not store aggregated data without canonicalising each record's ``dims``
+        exactly as the canonical store does, or it stores a second identity for
+        a category the canonical path already stores as one (DP-110). The
+        implementation raises ``AppException`` and writes nothing when it has no
+        clean way to honour that; callers write through
+        ``mkobi.data.storage.manager.StorageManager.save_aggregates`` instead.
+        """
         pass
 
     @abc.abstractmethod
