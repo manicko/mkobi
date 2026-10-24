@@ -15,6 +15,7 @@ from mkobi.models.enums import (
     FilterType,
 )
 from mkobi.models.data import ProcessingConfig
+from mkobi.models.types import ProcessingSettingsModel
 from mkobi.core.reconciler_lease import (
     LEASE_KEY,
     ReconcilerLease,
@@ -2207,3 +2208,196 @@ class TestCeilingComesFromConfiguration:
             assert refreshed.error_code == ErrorCode.FILE_TOO_LARGE.value
         finally:
             csv_path.unlink(missing_ok=True)
+
+
+class TestNullableProcessingSettingsAreCoerced:
+    """DP-101: the producer's ``dict(model)`` shape carries a present ``None``.
+
+    ``DataService._execute_upload`` builds ``processing_config = dict(
+    config_response.settings)``, i.e. ``dict()`` of a ``ProcessingSettingsModel``.
+    ``dict(model)`` emits EVERY declared field, so a nullable field whose stored
+    value is absent arrives as a PRESENT key carrying ``None`` -- not as an
+    absent key. The worker read those values through ``.get(key, default)``,
+    whose default only applies when the key is ABSENT, so it returned the
+    present ``None``. For ``required_columns`` that ``None`` reached
+    ``LoaderConfig.required_columns`` (``list[str]``, non-nullable) and raised
+    ``ValidationError``; for ``metric_agg`` it reached
+    ``AggregationFunctionEnum(str(None).strip().lower())`` and raised.
+
+    The mapping below is model-derived, NOT a literal, so the present-``None``
+    premise is genuinely exercised -- the gap the validation report recorded.
+    """
+
+    @staticmethod
+    def _default_settings_mapping() -> dict:
+        """The producer's shape, derived through the model, not a literal.
+
+        ``dict(ProcessingSettingsModel.model_validate({...}))`` includes every
+        declared nullable field; an unset one arrives PRESENT and ``None``.
+        """
+        return dict(ProcessingSettingsModel.model_validate({"metric_agg": "mean"}))
+
+    def test_model_derived_mapping_carries_a_present_none(self) -> None:
+        """The defect premise itself, pinned independently of the worker.
+
+        If ``dict(model)`` ever stopped emitting unset fields, these assertions
+        fail loudly and the coercions this class guards would become untested.
+        """
+        settings = self._default_settings_mapping()
+
+        assert "required_columns" in settings, "required_columns must be present"
+        assert settings.get("required_columns", "SENTINEL") is None, (
+            "a present None, not the 'SENTINEL' default, is the defect premise"
+        )
+        assert "metric_agg" in settings
+        assert settings["metric_agg"] == "mean"
+
+    async def test_run_with_transaction_completes_with_present_none(
+        self, async_db_session
+    ) -> None:
+        """An upload with a present-None ``required_columns`` completes.
+
+        Against the unfixed code this raises the ``LoaderConfig``
+        ``ValidationError`` for ``required_columns`` and the run never reaches
+        COMPLETED.
+        """
+        import tempfile
+        from pathlib import Path
+
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+        from mkobi.models.enums import GraphType
+
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"nullable-settings-{uuid4().hex[:8]}",
+            description="nullable settings dashboard",
+        )
+        # The graph's dimension/metric columns must exist in the CSV so the run
+        # reaches a successful store.
+        await GraphRepository().create(
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            name="Sales",
+            type=GraphType.TABLE,
+            config={},
+            dimensions=["category"],
+            metrics=["sales"],
+        )
+        log = await ProcessingLogRepository().create_log(
+            dashboard_id=dashboard.id,
+            status=ProcessingStatus.UPLOADED,
+            message="Uploaded",
+            db=async_db_session,
+        )
+        await async_db_session.commit()
+        task_id = str(log.id)
+
+        settings = self._default_settings_mapping()
+
+        with tempfile.NamedTemporaryFile(
+            mode="wb", suffix=".csv", delete=False
+        ) as handle:
+            handle.write(b"category,sales\nA,10\nA,20\nB,30\n")
+            csv_path = Path(handle.name)
+
+        try:
+            await process_csv_background(
+                file_path_str=str(csv_path),
+                task_id=task_id,
+                dashboard_id_str=str(dashboard.id),
+                processing_config_dict=settings,
+                mode="overwrite",
+                db_session=async_db_session,
+            )
+
+            refreshed = await ProcessingLogRepository().get_by_id(
+                log.id, async_db_session
+            )
+            assert refreshed is not None
+            assert refreshed.status == ProcessingStatus.COMPLETED, (
+                "a present-None required_columns must not fail the run"
+            )
+        finally:
+            csv_path.unlink(missing_ok=True)
+
+
+class TestStoreAggregatesCoercesPresentNoneMetricAgg:
+    """DP-101 companion: ``_store_aggregates`` falls back to ``"sum"`` on ``None``.
+
+    ``metric_agg`` is the second live instance of the same ``dict(model)``
+    nullable-key class: ``ProcessingSettingsModel.model_validate({})`` derives a
+    mapping whose ``metric_agg`` is PRESENT and ``None``. Read through
+    ``.get("metric_agg", "sum")`` the present ``None`` bypasses the default and
+    reaches ``AggregationFunctionEnum(str(None).strip().lower())``, which raises.
+    """
+
+    @pytest.fixture
+    def mock_session(self):
+        """Create a mock AsyncSession."""
+        session = AsyncMock()
+        session.execute = AsyncMock()
+        return session
+
+    async def test_store_aggregates_defaults_metric_agg_to_sum_on_none(
+        self, mock_session
+    ):
+        """A model-derived mapping with ``metric_agg=None`` uses the ``sum`` default."""
+        from mkobi.models.enums import GraphType
+
+        settings = dict(ProcessingSettingsModel.model_validate({}))
+        assert settings.get("metric_agg", "SENTINEL") is None, (
+            "metric_agg must be PRESENT and None -- the defect premise"
+        )
+
+        df = pl.DataFrame({"category": ["A", "A", "B"], "sales": [100, 200, 400]})
+        dashboard_id = uuid4()
+        task_id = str(uuid4())
+
+        mock_graph = MagicMock()
+        mock_graph.id = uuid4()
+        mock_graph.name = "Test Graph"
+        mock_graph.type = GraphType.BAR
+        mock_graph.dashboard_id = dashboard_id
+        mock_graph.config = {}
+        mock_graph.dimensions = []
+        mock_graph.metrics = []
+
+        mock_graph_result = MagicMock()
+        mock_graph_result.scalars.return_value.all.return_value = [mock_graph]
+
+        mock_filter_result = MagicMock()
+        mock_filter_result.scalars.return_value.all.return_value = []
+
+        mock_session.execute.side_effect = [mock_graph_result, mock_filter_result]
+
+        with patch(
+            "mkobi.services.aggregation_service.AggregationService"
+        ) as mock_agg_service, patch(
+            "mkobi.data.storage.manager.StorageManager"
+        ) as mock_storage:
+            mock_service_instance = AsyncMock()
+            mock_service_instance.aggregate_for_dashboard = AsyncMock(
+                return_value=[{"graph_id": mock_graph.id, "dims": {}, "metrics": {}}]
+            )
+            mock_agg_service.return_value = mock_service_instance
+
+            mock_manager_instance = AsyncMock()
+            mock_manager_instance.save_aggregates = AsyncMock(return_value=1)
+            mock_storage.return_value = mock_manager_instance
+
+            await _store_aggregates(
+                df=df,
+                dashboard_id=dashboard_id,
+                task_id=task_id,
+                mode="overwrite",
+                db_session=mock_session,
+                processing_config_dict=settings,
+            )
+
+            agg_call = mock_service_instance.aggregate_for_dashboard.call_args
+            assert agg_call is not None
+            assert agg_call[1]["metric_agg"] == AggregationFunctionEnum.SUM, (
+                "a present-None metric_agg must fall back to the sum default"
+            )

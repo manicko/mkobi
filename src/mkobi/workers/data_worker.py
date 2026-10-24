@@ -774,7 +774,14 @@ async def _process_csv_file_async(
         # ``column_types`` check inspected Utf8 columns that are Int64 by
         # aggregation time. One namespace, one order.
         loader_config = LoaderConfig(
-            required_columns=settings.get("required_columns", []) if settings else [],
+            # ``or []`` (not ``.get(k, [])``): the producer builds
+            # ``dict(config_response.settings)``, which emits EVERY declared
+            # field, so an unset ``required_columns`` arrives as a PRESENT key
+            # carrying ``None``. ``.get``'s default only applies to an ABSENT
+            # key, so it would return the present ``None`` and ``LoaderConfig``
+            # (``list[str]``, non-nullable) would reject the whole run (DP-101).
+            # Truthiness coerces present ``None``, absent key and ``[]`` alike.
+            required_columns=(settings.get("required_columns") or []) if settings else [],
             column_types=column_types,
         )
         validator = DataValidator(config=loader_config)
@@ -802,7 +809,21 @@ async def _process_csv_file_async(
 
         # Apply processing config if provided
         if processing_config_dict:
-            config = ProcessingConfig(**processing_config_dict)
+            # The producer builds ``dict(config_response.settings)``, which emits
+            # EVERY declared field, so an unset nullable field arrives as a
+            # PRESENT key carrying ``None`` (the DP-101 ``dict(model)`` shape).
+            # ``ProcessingConfig`` declares ``descending`` as a non-nullable
+            # ``bool``, so a present ``None`` reaches it and is rejected. Drop
+            # the ``None``-valued keys and let each field's own declared default
+            # apply -- the same read-side coercion the LoaderConfig and metric_agg
+            # reads take, applied once at this boundary instead of per key.
+            config = ProcessingConfig(
+                **{
+                    key: value
+                    for key, value in processing_config_dict.items()
+                    if value is not None
+                }
+            )
             _validate_processing_config(config)
 
             # Apply transformations in thread. ``sort_by`` is NOT passed here:
@@ -1205,7 +1226,13 @@ async def _store_aggregates(
     # processing_config_dict -- the same shape _run_with_transaction reads its
     # settings from. Reading ["settings"]["metric_agg"] would always miss and
     # silently force "sum" (DP-002).
-    metric_agg = (processing_config_dict or {}).get("metric_agg", "sum")
+    #
+    # ``or "sum"`` (not ``.get(k, "sum")``): dict(model) emits EVERY declared
+    # field, so an unset metric_agg arrives as a PRESENT key carrying ``None``;
+    # ``.get``'s default applies only to an ABSENT key, so a present ``None``
+    # would reach ``AggregationFunctionEnum(str(None).strip().lower())`` and
+    # raise (DP-101). Truthiness also normalizes an empty-string value.
+    metric_agg = (processing_config_dict or {}).get("metric_agg") or "sum"
     if not isinstance(metric_agg, AggregationFunctionEnum):
         metric_agg = AggregationFunctionEnum(str(metric_agg).strip().lower())
 
