@@ -26,11 +26,17 @@ class TestDbPoolExhaustion:
         """Test that pool handles exhaustion gracefully.
 
         Verifies:
-        1. Requests are queued when pool is exhausted
+        1. Requests are queued when pool is exhausted (checkedout() peaks at 2)
         2. No connections are leaked after operations
         3. Pool recovers after load decreases
 
         Uses a pool with pool_size=2, max_overflow=0 to force exhaustion quickly.
+
+        The holder must issue a statement: an ``AsyncSession`` checks out no
+        connection on ``async with`` alone, so without ``execute`` the pool never
+        contends and ``checkedout()`` stays at 0. With a real checkout the two
+        first tasks hold both connections and the third queues until one is
+        released, so the whole run cannot finish in under ``2 * hold_duration``.
         """
         from mkobi.config import get_config
 
@@ -61,12 +67,18 @@ class TestDbPoolExhaustion:
             acquired_connections: list[AsyncSession] = []
             queue_count = 3
             tasks_completed = 0
+            peak_checked_out = 0
 
             async def acquire_and_hold(session_idx: int, hold_time: float) -> None:
-                """Acquire a session, hold it for specified time, then release."""
-                nonlocal tasks_completed
+                """Acquire a session, hold a real connection, then release."""
+                nonlocal tasks_completed, peak_checked_out
                 async with async_session_factory() as session:
                     acquired_connections.append(session)
+                    # Execute a statement so a connection is genuinely checked
+                    # out of the pool. Without this the session holds nothing and
+                    # the pool never contends.
+                    await session.execute(text("SELECT 1"))
+                    peak_checked_out = max(peak_checked_out, engine.pool.checkedout())
                     # Hold the connection for a while
                     await asyncio.sleep(hold_time)
                     tasks_completed += 1
@@ -89,12 +101,15 @@ class TestDbPoolExhaustion:
             # All tasks should have completed
             assert tasks_completed == queue_count
 
-            # With pool_size=2, max_overflow=0, and 3 concurrent requests:
-            # - First 2 acquire immediately
-            # - Third waits ~0.5s for pool timeout
-            # But since we're using NullPool implicitly in tests, adjust expectation
-            # Actually the pool should queue and wait for release
-            assert elapsed_time >= hold_duration
+            # With pool_size=2, max_overflow=0 and 3 concurrent holders, two
+            # connections are checked out at once and the third waits for a
+            # release, so the run takes at least two hold windows.
+            assert peak_checked_out == pool_size, (
+                f"pool never contended: peak checked out was {peak_checked_out}"
+            )
+            assert elapsed_time >= 2 * hold_duration, (
+                f"expected queueing for two hold windows, waited {elapsed_time}s"
+            )
 
             # Verify no connections leaked - all should be properly closed
             # Check that we can still acquire connections after the load
@@ -234,8 +249,15 @@ class TestDbPoolExhaustion:
     ) -> None:
         """Test that pool respects timeout when exhausted.
 
-        Verifies that when pool is exhausted and no overflow is allowed,
-        requests wait up to pool_timeout seconds before succeeding.
+        Verifies that when the pool is fully checked out and no overflow is
+        allowed, a second checkout waits ``pool_timeout`` seconds and then
+        raises ``SQLAlchemyTimeoutError``.
+
+        The holder must issue a statement: an ``AsyncSession`` checks out no
+        connection on ``async with`` alone, so without ``execute`` the pool is
+        never exhausted and the second request succeeds instantly (the shipped
+        test asserted exactly that inverted outcome). With a real checkout the
+        single connection is held, so the second request MUST time out.
         """
         from mkobi.config import get_config
         from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
@@ -265,7 +287,10 @@ class TestDbPoolExhaustion:
             can_finish = asyncio.Event()
 
             async def hold_first_connection() -> None:
-                async with async_session_factory():  # noqa: F841
+                async with async_session_factory() as session:
+                    # Execute a statement so the only connection is genuinely
+                    # checked out and the pool is exhausted.
+                    await session.execute(text("SELECT 1"))
                     first_acquired.set()
                     # Hold until we signal it's OK to finish
                     await can_finish.wait()
@@ -276,14 +301,15 @@ class TestDbPoolExhaustion:
 
             start_time = time.monotonic()
 
-            # Second task should wait (not timeout due to 1s timeout)
+            # Second checkout must wait the full pool_timeout and then fail.
             second_succeeded = False
+            timed_out = False
             try:
                 async with async_session_factory() as session:
                     await session.execute(text("SELECT 1"))
                     second_succeeded = True
             except SQLAlchemyTimeoutError:
-                pass
+                timed_out = True
 
             elapsed_time = time.monotonic() - start_time
 
@@ -291,10 +317,11 @@ class TestDbPoolExhaustion:
             can_finish.set()
             await holder
 
-            # With pool_timeout=1, the second request should succeed after ~wait
-            # Since we have pool_timeout=1 and we signal completion before that
-            assert second_succeeded, "Second request should have succeeded after waiting"
-            assert elapsed_time < 1.0, f"Should not have waited full timeout, waited {elapsed_time}s"
+            # With pool_timeout=1 and the only connection held, the second
+            # request must time out after ~1s rather than succeed.
+            assert timed_out is True, "Second request should have raised a pool timeout"
+            assert second_succeeded is False, "Second request must not have acquired a connection"
+            assert elapsed_time >= 1.0, f"Should have waited the full timeout, waited {elapsed_time}s"
 
         finally:
             await engine.dispose()
@@ -554,4 +581,3 @@ class TestApplicationNameReachesServer:
         finally:
             await engine.dispose()
             clear_config_cache()
-
