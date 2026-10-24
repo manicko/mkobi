@@ -624,6 +624,15 @@ class DataSettings(BaseModel):
     max_rows_per_graph: int = Field(default=2_000, ge=0)
     # Maximum rows returned across the whole dashboard response.
     max_rows_total: int = Field(default=20_000, ge=0)
+    # Per-dimension ceiling on the bounded APPEND filter-value read (DP-109).
+    # The APPEND branch rebuilds the dashboard's filter values from the whole
+    # accumulated ``dims`` history. The rebuild only needs each dimension's
+    # distinct values, so it reads ``SELECT DISTINCT dims ->> key`` per filter
+    # key instead of every aggregate row. This bound keeps one pathological
+    # dimension (an unbounded free-text column) from reading an unbounded list;
+    # it is intentionally far above any real filter cardinality, so it caps a
+    # runaway without truncating a genuine value set.
+    max_filter_dim_values: int = Field(default=10_000, ge=1)
 
 
 class FrontendSettings(BaseModel):

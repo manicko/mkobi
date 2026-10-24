@@ -336,6 +336,78 @@ class TestGraphRepository:
         assert graph1.id in graph_ids
         assert graph2.id in graph_ids
 
+    async def test_get_by_dashboard_id_orders_by_id_ascending(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """DP-108: graphs come back in ascending id order.
+
+        The route iterates these graphs under a shared row budget, so an
+        unspecified order made which charts got truncated vary between
+        identical requests. The read must be deterministic.
+        """
+        dashboard_repo = DashboardRepository()
+        dashboard = await dashboard_repo.create(
+            db=async_db_session,
+            name="graph_order_dashboard",
+            created_by=test_user["id"],
+        )
+        await async_db_session.flush()
+
+        graph_repo = GraphRepository()
+        created_ids = []
+        for index in range(3):
+            graph = await graph_repo.create(
+                db=async_db_session,
+                dashboard_id=dashboard.id,
+                name=f"order_graph_{index}",
+                type=GraphType.BAR,
+                config={},
+                dimensions=[],
+                metrics=[],
+            )
+            created_ids.append(graph.id)
+        await async_db_session.flush()
+
+        graphs = await graph_repo.get_by_dashboard_id(dashboard.id, async_db_session)
+        returned_ids = [graph.id for graph in graphs]
+
+        assert returned_ids == sorted(returned_ids)
+        assert returned_ids == sorted(created_ids)
+
+    async def test_get_by_dashboard_id_orders_by_id_when_limited(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """DP-108: a bounded read returns the lowest-id page in id order."""
+        dashboard_repo = DashboardRepository()
+        dashboard = await dashboard_repo.create(
+            db=async_db_session,
+            name="graph_order_limited_dashboard",
+            created_by=test_user["id"],
+        )
+        await async_db_session.flush()
+
+        graph_repo = GraphRepository()
+        created_ids = []
+        for index in range(4):
+            graph = await graph_repo.create(
+                db=async_db_session,
+                dashboard_id=dashboard.id,
+                name=f"order_limited_graph_{index}",
+                type=GraphType.LINE,
+                config={},
+                dimensions=[],
+                metrics=[],
+            )
+            created_ids.append(graph.id)
+        await async_db_session.flush()
+
+        graphs = await graph_repo.get_by_dashboard_id(
+            dashboard.id, async_db_session, limit=2
+        )
+        returned_ids = [graph.id for graph in graphs]
+
+        assert returned_ids == sorted(created_ids)[:2]
+
     async def test_get_by_name_and_dashboard(self, async_db_session, test_user: dict) -> None:
         """Test getting graph by name and dashboard ID."""
         dashboard_repo = DashboardRepository()

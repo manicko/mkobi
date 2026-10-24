@@ -1376,11 +1376,24 @@ async def _store_aggregates(
         # Clear all existing filter values before saving new ones (idempotent rebuild)
         await filter_values_repo.clear_dashboard_values(dashboard_id, db_session)
 
-        # In APPEND mode, extract from all accumulated data in the database
-        # (save_aggregates already upserted the new data)
-        # In OVERWRITE mode, existing data was already cleared
+        # In APPEND mode, rebuild filter values from the dashboard's whole
+        # accumulated dims history (save_aggregates already upserted the new
+        # data). The rebuild only needs each filter dimension's distinct values,
+        # so it reads them with a bounded DISTINCT query rather than every
+        # aggregate row (DP-109). ``extract_filter_values`` collates the
+        # per-(key, value) records back into sorted native-type value sets, so
+        # the value set matches the unbounded read while the read stays bounded.
         if mode == UploadMode.APPEND:
-            combined_records = await manager.get_aggregates(dashboard_id)
+            distinct_values = await manager.get_distinct_dim_values(
+                dashboard_id,
+                filter_names,
+                limit=get_config().data.max_filter_dim_values,
+            )
+            combined_records = [
+                {"dims": {key: value}}
+                for key, values in distinct_values.items()
+                for value in values
+            ]
         else:
             combined_records = records
 

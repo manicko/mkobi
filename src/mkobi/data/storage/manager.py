@@ -386,6 +386,66 @@ class StorageManager:
             for row in result
         ]
 
+    async def get_distinct_dim_values(
+        self,
+        dashboard_id: UUID,
+        dim_keys: list[str],
+        limit: int | None = None,
+    ) -> dict[str, list[Any]]:
+        """Read the distinct non-null values of each dimension key.
+
+        The read path's filter-value rebuild (the APPEND branch) needs only the
+        distinct values of each filter dimension, not every aggregate row. This
+        bounded, DISTINCT read serves that: per requested key it issues
+        ``SELECT DISTINCT dims ->> key`` with a non-null predicate, ordered for
+        determinism and optionally limited. It reads the dimension key's stored
+        scalar directly -- the write path (:func:`_canonicalize_dim_scalar`)
+        stores every scalar as text, so ``->>`` returns that same canonical form
+        and no read-side canonicalisation is applied here.
+
+        A JSON ``null`` dimension (a missing value, stored as a real JSON
+        ``null`` per DP-103) renders as SQL ``NULL`` through ``->>`` and is
+        excluded, matching :meth:`AggregationService.extract_filter_values`,
+        which skips ``None``.
+
+        Args:
+            dashboard_id: Dashboard identifier (UUID).
+            dim_keys: Dimension keys to read distinct values for.
+            limit: Optional per-key cap on the number of distinct values;
+                ``None`` returns every distinct value.
+
+        Returns:
+            Mapping of each requested key to its distinct values in ascending
+            order. Keys with no stored value map to an empty list.
+        """
+        values_by_key: dict[str, list[Any]] = {key: [] for key in dim_keys}
+
+        for key in dim_keys:
+            dim_value = AggregatedData.dims[key].astext
+            query = (
+                select(dim_value)
+                .where(
+                    AggregatedData.dashboard_id == dashboard_id,
+                    dim_value.is_not(None),
+                )
+                .distinct()
+                .order_by(dim_value)
+            )
+            if limit is not None:
+                query = query.limit(limit)
+
+            result = await self.db.execute(query)
+            values_by_key[key] = list(result.scalars().all())
+
+        logger.debug(
+            "Distinct dim values read: dashboard_id=%s, keys=%d, limit=%s",
+            dashboard_id,
+            len(dim_keys),
+            limit,
+        )
+
+        return values_by_key
+
     async def delete_by_graph(
         self,
         graph_id: UUID,

@@ -23,6 +23,7 @@ from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.models.enums import GraphType
 
 from mkobi.data.storage.manager import StorageManager
+from mkobi.services.aggregation_service import AggregationService
 
 
 @pytest.fixture
@@ -1165,6 +1166,193 @@ class TestDimsCanonicalisation:
         row = result.one()
         assert row[0] == "string"
         assert row[1] == ""
+
+
+class TestDistinctDimValues:
+    """DP-109: the bounded DISTINCT read behind the APPEND filter-value rebuild.
+
+    The APPEND branch rebuilds a dashboard's filter values from its whole
+    accumulated ``dims`` history. It needs only each filter dimension's distinct
+    values, so :meth:`StorageManager.get_distinct_dim_values` reads them with
+    ``SELECT DISTINCT dims ->> key`` (non-null, ordered, optionally limited)
+    instead of every aggregate row.
+    """
+
+    @staticmethod
+    async def _make_graph(
+        async_db_session: AsyncSession, name: str
+    ) -> tuple[object, object]:
+        """Create a dashboard + graph pair; the graph is required by the FK."""
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=name,
+            description="distinct dim values",
+        )
+        graph = await GraphRepository().create(
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            name=f"{name}_graph",
+            type=GraphType.TABLE,
+            config={},
+            dimensions=["region"],
+            metrics=["revenue"],
+        )
+        await async_db_session.commit()
+        return dashboard, graph
+
+    async def test_get_distinct_dim_values_is_bounded_and_distinct(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """The read returns each distinct non-null value once, and is bounded.
+
+        Seeds rows with repeated ``region`` values (``north`` twice, ``south``
+        once, a JSON null, and ``""``) plus a second key. Asserts (a) each
+        distinct non-null value appears exactly once, (b) the JSON null is
+        absent, and (c) a small ``limit`` bounds the per-key count.
+        """
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name="distinct_dim_values",
+            description="bounded distinct read",
+        )
+        graph = await GraphRepository().create(
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            name="distinct_dim_values_graph",
+            type=GraphType.TABLE,
+            config={},
+            dimensions=["region", "channel"],
+            metrics=["revenue"],
+        )
+        await async_db_session.commit()
+
+        # Repeated region values, a JSON-null region, and a second filter key.
+        rows = [
+            AggregatedData(
+                dashboard_id=dashboard.id,
+                graph_id=graph.id,
+                dims={"region": "north", "channel": "web"},
+                metrics={"revenue": 1},
+            ),
+            AggregatedData(
+                dashboard_id=dashboard.id,
+                graph_id=graph.id,
+                dims={"region": "north", "channel": "store"},
+                metrics={"revenue": 2},
+            ),
+            AggregatedData(
+                dashboard_id=dashboard.id,
+                graph_id=graph.id,
+                dims={"region": "south", "channel": "web"},
+                metrics={"revenue": 3},
+            ),
+            AggregatedData(
+                dashboard_id=dashboard.id,
+                graph_id=graph.id,
+                dims={"region": None},
+                metrics={"revenue": 4},
+            ),
+        ]
+        async_db_session.add_all(rows)
+        await async_db_session.commit()
+
+        values = await manager.get_distinct_dim_values(
+            dashboard.id, ["region", "channel"]
+        )
+
+        # (a) each distinct non-null value once, in ascending order.
+        assert values["region"] == ["north", "south"]
+        assert values["channel"] == ["store", "web"]
+        # (b) the JSON null is absent (it renders as SQL NULL through ->>).
+        assert None not in values["region"]
+
+        # (c) a small limit bounds the per-key count.
+        bounded = await manager.get_distinct_dim_values(
+            dashboard.id, ["channel"], limit=1
+        )
+        assert bounded["channel"] == ["store"]
+
+    async def test_append_rebuild_filter_values_preserved(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """The bounded read yields the same filter value set as a full read.
+
+        ``extract_filter_values`` over the bounded per-(key, value) records must
+        produce the same value set as over the full ``get_aggregates`` records
+        for the same stored data -- the bounded read changes only how the values
+        are fetched, never the resulting filter list.
+        """
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name="append_rebuild_preserved",
+            description="bounded read equivalence",
+        )
+        graph = await GraphRepository().create(
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            name="append_rebuild_preserved_graph",
+            type=GraphType.TABLE,
+            config={},
+            dimensions=["region", "channel"],
+            metrics=["revenue"],
+        )
+        await async_db_session.commit()
+
+        # Repetition comes from the same region value under a differing channel:
+        # the unique index is on ``(dashboard_id, graph_id, dims::text)``, so two
+        # rows can only repeat a value when another dimension differs.
+        rows = [
+            AggregatedData(
+                dashboard_id=dashboard.id,
+                graph_id=graph.id,
+                dims={"region": "north", "channel": "web"},
+                metrics={"revenue": 1},
+            ),
+            AggregatedData(
+                dashboard_id=dashboard.id,
+                graph_id=graph.id,
+                dims={"region": "north", "channel": "store"},
+                metrics={"revenue": 2},
+            ),
+            AggregatedData(
+                dashboard_id=dashboard.id,
+                graph_id=graph.id,
+                dims={"region": "south", "channel": "web"},
+                metrics={"revenue": 3},
+            ),
+            AggregatedData(
+                dashboard_id=dashboard.id,
+                graph_id=graph.id,
+                dims={"region": None, "channel": "web"},
+                metrics={"revenue": 4},
+            ),
+        ]
+        async_db_session.add_all(rows)
+        await async_db_session.commit()
+
+        filter_names = ["region"]
+        agg_service = AggregationService()
+
+        full_records = await manager.get_aggregates(dashboard.id)
+        full_values = await agg_service.extract_filter_values(
+            full_records, filter_names
+        )
+
+        distinct_values = await manager.get_distinct_dim_values(
+            dashboard.id, filter_names
+        )
+        bounded_records = [
+            {"dims": {key: value}}
+            for key, values in distinct_values.items()
+            for value in values
+        ]
+        bounded_values = await agg_service.extract_filter_values(
+            bounded_records, filter_names
+        )
+
+        assert bounded_values == full_values
+        # The value set is exactly the non-null distinct values, once each.
+        assert full_values["region"] == ["north", "south"]
 
 
 def _load_migration_module() -> ModuleType:

@@ -1352,6 +1352,9 @@ class TestStoreAggregates:
 
             mock_manager_instance = AsyncMock()
             mock_manager_instance.save_aggregates = AsyncMock(return_value=3)
+            # The APPEND filter-value rebuild reads per-key distinct values
+            # through this manager method (DP-109), not ``get_aggregates``.
+            mock_manager_instance.get_distinct_dim_values = AsyncMock(return_value={})
             mock_storage.return_value = mock_manager_instance
 
             mock_repo_instance = AsyncMock()
@@ -1610,6 +1613,7 @@ class TestConcurrentAppendUploads:
 
             mock_manager_instance = AsyncMock()
             mock_manager_instance.save_aggregates = AsyncMock(return_value=1)
+            mock_manager_instance.get_distinct_dim_values = AsyncMock(return_value={})
             mock_storage.return_value = mock_manager_instance
 
             mock_repo_instance = AsyncMock()
@@ -1716,7 +1720,11 @@ class TestConcurrentAppendUploads:
 
             mock_manager_instance = AsyncMock()
             mock_manager_instance.save_aggregates = AsyncMock(side_effect=save_aggregates_side_effect)
-            mock_manager_instance.get_aggregates = AsyncMock(return_value=[])
+            # The APPEND filter-value rebuild reads per-key distinct values
+            # through this manager method (DP-109), not ``get_aggregates``.
+            mock_manager_instance.get_distinct_dim_values = AsyncMock(
+                return_value={"category": ["A", "B"]}
+            )
             mock_storage.return_value = mock_manager_instance
 
             mock_repo_instance = AsyncMock()

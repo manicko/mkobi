@@ -62,12 +62,20 @@ class GraphRepository(IGraphRepository):
             limit: Optional maximum number of rows; ``None`` returns all.
             skip: Number of rows to skip (offset).
 
+        The rows are ordered by ``Graph.id`` ascending, the same stable key the
+        aggregate read uses. The route iterates these graphs under a shared row
+        budget, so an unspecified order made *which* charts got truncated vary
+        between identical requests; pinning the order makes both the unbounded
+        and the bounded paths deterministic (DP-108).
+
         Returns:
-            List of dashboard graphs.
+            List of dashboard graphs ordered by ascending id.
         """
         try:
-            query = select(graph_model.Graph).where(
-                graph_model.Graph.dashboard_id == dashboard_id
+            query = (
+                select(graph_model.Graph)
+                .where(graph_model.Graph.dashboard_id == dashboard_id)
+                .order_by(graph_model.Graph.id)
             )
             if limit is not None:
                 query = query.offset(skip).limit(limit)
