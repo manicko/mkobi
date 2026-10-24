@@ -314,6 +314,13 @@ The `app.yaml` file (at `src/mkobi/settings/app.yaml`) contains only non-sensiti
 
 It is loaded via pydantic-settings `YamlConfigSettingsSource` and has lower priority than environment variables, Docker secrets, and `.env` files.
 
+The migration tree location is governed by `script_location` in `alembic.ini`, resolved
+relative to the ini file via `%(here)s`; no application setting carries it. In particular
+`app.yaml` supplies no role for the database connection: `settings/app.yaml` deliberately
+omits a `database.user` key, so a deployment that omits `DATABASE__USER` falls back to the
+code default `DatabaseSettings.user` (`mkobi_app`, the least-privileged role) rather than
+the `postgres` superuser.
+
 ## Settings Singleton
 
 Configuration is accessed through a module-level singleton:

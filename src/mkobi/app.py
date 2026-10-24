@@ -89,7 +89,6 @@ async def lifespan(app: FastAPI) -> Any:
         test_database_url=config.TEST_DATABASE_URL,
         test_admin_database_url=config.TEST_ADMIN_DATABASE_URL,
         auto_migrate=config.auto_migrate,
-        migration_script_path=config.migration_script_path,
         alembic_ini_path=config.alembic_ini_path,
         recreate_test_db=config.recreate_test_db,
         logs_retention_days=config.logs_retention_days,

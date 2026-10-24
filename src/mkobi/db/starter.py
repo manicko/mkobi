@@ -138,7 +138,6 @@ class DatabaseStarterConfig:
         test_database_url: str | None = None,
         test_admin_database_url: str | None = None,
         auto_migrate: bool = False,
-        migration_script_path: str = "alembic",
         alembic_ini_path: str = "alembic.ini",
         recreate_test_db: bool = False,
         logs_retention_days: int = LOGS_RETENTION_DAYS_DEFAULT,
@@ -148,7 +147,6 @@ class DatabaseStarterConfig:
         self.test_database_url = test_database_url
         self.test_admin_database_url = test_admin_database_url
         self.auto_migrate = auto_migrate
-        self.migration_script_path = migration_script_path
         self.alembic_ini_path = alembic_ini_path
         self.recreate_test_db = recreate_test_db
         self.logs_retention_days = logs_retention_days

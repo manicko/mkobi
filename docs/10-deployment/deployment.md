@@ -458,6 +458,17 @@ This follows the least-privilege principle: any SQL injection or application bug
 
 The role is created via an initialization SQL script mounted to `/docker-entrypoint-initdb.d/` in the PostgreSQL container. The application's `DATABASE__USER` and `DATABASE__PASSWORD` point to the `mkobi_app` role.
 
+> **Behaviour change (CFG-103).** A deployment that omits `DATABASE__USER` now resolves the
+> code default `DatabaseSettings.user` (`mkobi_app`, the least-privileged role). The shipped
+> `settings/app.yaml` previously supplied `database.user: postgres`, which outranked that
+> default; the override has been removed, so the fallback is least-privilege rather than
+> superuser. An environment that relied on the old `postgres` fallback will begin connecting
+> as `mkobi_app` and fail with an authentication error until it either sets `DATABASE__USER`
+> explicitly or grants the `mkobi_app` role the credentials it is already expected to have.
+> This is the intended direction. The shipped base Compose file pins `DATABASE__USER` per
+> service (`app`/`rq-worker` as `mkobi_app`; `db`/`migrate` as `postgres`), so a Compose
+> deployment is unaffected; only a bare/host run relying on the YAML fallback is.
+
 The role definition and all of its grants live in **one referenced artefact**: `docker/init-scripts/shared/app-role-grants.sql`. The init script `docker/init-scripts/01-create-app-role.sh` only supplies the psql variables (`app_password`, `dbname`) and loads it, so the artefact is the single definition and the two cannot drift. The artefact is idempotent: it creates the role only when absent and re-applies credentials and grants on every run.
 
 The schema-level privilege in that artefact is `USAGE` on schema `public`. The test-tier recreation path (`src/mkobi/db/starter.py::recreate_test_database`) grants `USAGE, CREATE` instead. **This difference is deliberate and per-tier**, not drift: the persistent database's migrations run as the `postgres` superuser, which owns every object, so the application role never needs `CREATE` there, while the ephemeral test tier builds its schema under conditions that allow it. The rationale is recorded in the artefact's header. Do not harmonise the two.

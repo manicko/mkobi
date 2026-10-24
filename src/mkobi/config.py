@@ -952,7 +952,6 @@ class Settings(BaseSettings):
 
     # --- Database Migrations ---
     auto_migrate: bool = False
-    migration_script_path: str = "alembic"
     alembic_ini_path: str = "alembic.ini"
     recreate_test_db: bool = False
 

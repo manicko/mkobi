@@ -111,6 +111,12 @@ class TestSettingsFromYaml(TestSettingsBase):
         assert "tempmail.com" in settings.email.blocked_domains
         assert "throwaway.email" in settings.email.blocked_domains
 
+    def test_database_user_defaults_to_least_privileged_role(self, monkeypatch):
+        """database.user falls back to the least-privileged role when unset (CFG-103)."""
+        monkeypatch.delenv("DATABASE__USER", raising=False)
+        settings = Settings()
+        assert settings.database.user == "mkobi_app"
+
 
 class TestSettingsDockerSecrets(TestSettingsBase):
     """Tests for Docker secrets support."""
