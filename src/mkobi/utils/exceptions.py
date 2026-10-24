@@ -38,7 +38,6 @@ _ERROR_CODE_STATUS_MAP: dict[ErrorCode, int] = {
     ErrorCode.RATE_LIMIT_EXCEEDED: HTTP_429_TOO_MANY_REQUESTS,
     # Authentication errors
     ErrorCode.AUTHENTICATION_FAILED: HTTP_401_UNAUTHORIZED,
-    ErrorCode.TOKEN_EXPIRED: HTTP_401_UNAUTHORIZED,
     ErrorCode.TOKEN_REVOKED: HTTP_401_UNAUTHORIZED,
     ErrorCode.INVALID_TOKEN: HTTP_401_UNAUTHORIZED,
     # Authorization errors
@@ -189,7 +188,6 @@ def get_error_title(code: ErrorCode) -> str:
         ErrorCode.RATE_LIMIT_EXCEEDED: "Rate limit exceeded",
         # Authentication errors
         ErrorCode.AUTHENTICATION_FAILED: "Authentication failed",
-        ErrorCode.TOKEN_EXPIRED: "Token expired",
         ErrorCode.TOKEN_REVOKED: "Token revoked",
         ErrorCode.INVALID_TOKEN: "Invalid token",
         # Authorization errors

@@ -7,7 +7,6 @@ import { registerFeatureErrorMessages } from '../../../shared/api/errorSurfaces'
  */
 export const authErrorMessages: Partial<Record<ErrorCode, string>> = {
   [ErrorCode.AUTHENTICATION_FAILED]: 'Invalid email or password',
-  [ErrorCode.TOKEN_EXPIRED]: 'Session expired. Please log in again.',
   [ErrorCode.TOKEN_REVOKED]: 'Your session was terminated. Please log in again.',
   [ErrorCode.INVALID_TOKEN]: 'Invalid authentication token',
   [ErrorCode.EMAIL_ALREADY_EXISTS]: 'A user with this email is already registered',

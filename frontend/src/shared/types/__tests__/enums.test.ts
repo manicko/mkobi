@@ -215,7 +215,6 @@ describe('ErrorCode', () => {
 
   it('has correct values for authentication errors', () => {
     expect(ErrorCode.AUTHENTICATION_FAILED).toBe('AUTHENTICATION_FAILED')
-    expect(ErrorCode.TOKEN_EXPIRED).toBe('TOKEN_EXPIRED')
     expect(ErrorCode.TOKEN_REVOKED).toBe('TOKEN_REVOKED')
     expect(ErrorCode.INVALID_TOKEN).toBe('INVALID_TOKEN')
   })

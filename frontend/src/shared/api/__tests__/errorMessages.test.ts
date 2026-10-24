@@ -72,7 +72,6 @@ describe('sharedErrorMessages', () => {
 
   it('contains all authentication error codes', () => {
     expect(sharedErrorMessages[ErrorCode.AUTHENTICATION_FAILED]).toBeDefined()
-    expect(sharedErrorMessages[ErrorCode.TOKEN_EXPIRED]).toBeDefined()
     expect(sharedErrorMessages[ErrorCode.TOKEN_REVOKED]).toBeDefined()
     expect(sharedErrorMessages[ErrorCode.INVALID_TOKEN]).toBeDefined()
   })

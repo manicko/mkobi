@@ -5,7 +5,6 @@ import { authErrorMessages } from '../errorMessages'
 describe('authErrorMessages', () => {
   it('contains all required auth error codes', () => {
     expect(authErrorMessages[ErrorCode.AUTHENTICATION_FAILED]).toBe('Invalid email or password')
-    expect(authErrorMessages[ErrorCode.TOKEN_EXPIRED]).toBe('Session expired. Please log in again.')
     expect(authErrorMessages[ErrorCode.TOKEN_REVOKED]).toBe('Your session was terminated. Please log in again.')
     expect(authErrorMessages[ErrorCode.INVALID_TOKEN]).toBe('Invalid authentication token')
     expect(authErrorMessages[ErrorCode.EMAIL_ALREADY_EXISTS]).toBe('A user with this email is already registered')

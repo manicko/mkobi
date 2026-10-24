@@ -17,7 +17,6 @@ export const sharedErrorMessages: Record<ErrorCode, string> = {
   [ErrorCode.RATE_LIMIT_EXCEEDED]: 'Rate limit exceeded. Please try again later.',
   // Authentication errors (fallback defaults)
   [ErrorCode.AUTHENTICATION_FAILED]: 'Authentication failed',
-  [ErrorCode.TOKEN_EXPIRED]: 'Token expired',
   [ErrorCode.TOKEN_REVOKED]: 'Token revoked',
   [ErrorCode.INVALID_TOKEN]: 'Invalid token',
   // Authorization errors (fallback defaults)

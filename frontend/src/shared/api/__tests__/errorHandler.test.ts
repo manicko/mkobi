@@ -31,17 +31,17 @@ describe('extractApiError', () => {
         status: 401,
         data: {
           type: 'https://api.mkobi.com/errors/invalid_token',
-          title: 'Token expired',
+          title: 'Invalid token',
           status: 401,
-          code: 'TOKEN_EXPIRED',
+          code: 'INVALID_TOKEN',
         },
       },
     }
 
     const result = extractApiError(axiosError)
 
-    expect(result.code).toBe(ErrorCode.TOKEN_EXPIRED)
-    expect(result.message).toBe('Token expired')
+    expect(result.code).toBe(ErrorCode.INVALID_TOKEN)
+    expect(result.message).toBe('Invalid token')
   })
 
   it('extracts field-level messages from RFC 7807 validation error with errors array', () => {

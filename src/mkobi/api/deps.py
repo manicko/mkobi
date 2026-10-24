@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from jose import ExpiredSignatureError
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import UUID
 
@@ -477,16 +476,11 @@ def get_token_from_header(
     Returns:
         str: JWT token.
 
-    Raises:
-        AppException: If header is missing or incorrect.
+    Note:
+        An absent header or any non-``bearer`` scheme is refused by the
+        ``HTTPBearer`` dependency (an RFC 7807 401) before this function runs,
+        so ``credentials.scheme`` is always ``bearer`` here.
     """
-    if credentials.scheme.lower() != "bearer":
-        logger.warning("Invalid authentication scheme: %s", credentials.scheme)
-        raise AppException(
-            code=ErrorCode.AUTHENTICATION_FAILED,
-            detail="Invalid authentication scheme",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
     return str(credentials.credentials)
 
 
@@ -645,13 +639,6 @@ async def get_current_user_dependency(
         return user
     except AppException:
         raise
-    except ExpiredSignatureError as e:
-        logger.warning("Token expired")
-        raise AppException(
-            code=ErrorCode.TOKEN_EXPIRED,
-            detail="Token expired",
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from e
     except AuthenticationError as e:
         logger.warning("Authentication error: %s", e)
         raise AppException(
