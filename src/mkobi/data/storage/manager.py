@@ -14,13 +14,17 @@ Dimension identity
 ------------------
 ``_canonicalize_dims`` is applied at every write surface (``_bulk_insert``,
 ``_bulk_upsert`` and ``upsert_aggregate``) so a dimension value is stored as
-its canonical string and the conflict target ``((dims)::text)`` matches. See
-:func:`_canonicalize_dim_scalar` for the rule.
+its canonical form and the conflict target ``((dims)::text)`` matches. The
+canonical form is injective: a missing value or a non-finite float becomes a
+real JSON ``null`` (a distinct identity from the empty string ``""``), and a
+finite scalar becomes its ``str()``. See :func:`_canonicalize_dim_scalar` for
+the rule (DP-103).
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import warnings
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -60,8 +64,8 @@ def _normalize_json_keys(data: Any) -> Any:
     return data
 
 
-def _canonicalize_dim_scalar(value: Any) -> str:
-    """Canonicalise a single dimension value to its stored string form.
+def _canonicalize_dim_scalar(value: Any) -> str | None:
+    """Canonicalise a single dimension value to its stored form -- injectively.
 
     Row identity on ``aggregated_data`` is the unique index
     ``uq_aggregated_data_dashboard_graph_dims`` on
@@ -71,24 +75,37 @@ def _canonicalize_dim_scalar(value: Any) -> str:
     column and ``{"region": 1}`` under an ``Int64`` column -- so no conflict
     match occurs and one category becomes two rows, doubling every chart total.
 
-    The rule (ruling ``D-05-E``):
+    The canonical form must also be **injective**: two logically distinct
+    categories may never share one stored identity (DP-103). The rule:
 
-    - ``None`` -> ``""`` (unchanged).
+    - ``None`` -> ``None`` (a real JSON ``null``). This is a distinct identity
+      from the empty string ``""``: "the dimension is missing" and "the
+      dimension's value is the empty string" are different categories, and
+      collapsing them onto one row let an APPEND upsert silently replace one
+      group's aggregate with the other's.
+    - A non-finite ``float`` (``nan``, ``inf``, ``-inf``) -> ``None``, via
+      :func:`math.isfinite`. Falling through to ``str()`` would render ``nan``
+      as the string ``"nan"``, colliding with a literal ``"nan"`` text
+      dimension. A non-finite number is not a meaningful category, so it shares
+      the ``null`` identity; this guard is defense-in-depth for dimension
+      columns the validator does not cover (DP-102 covers metrics only).
     - A value with ``isoformat`` (``date``, ``datetime``) -> its ISO string,
       keeping the ``T`` separator. A blanket ``str()`` would give
       ``'2024-01-01 00:00:00'`` and silently re-space every stored datetime.
-    - ``int``, ``float``, ``bool`` -> ``str(value)``. ``str(True) == "True"`` is
-      distinct from ``str(1) == "1"``, so a boolean dimension does not collide
-      with a 0/1 dimension. A ``Float64`` value holding ``1e-07`` becomes the
-      string ``'1e-07'``, which ``->>`` returns unchanged -- native storage
-      would render it through ``numeric`` as ``0.0000001`` and make it
+    - A FINITE ``int``, ``float``, ``bool`` -> ``str(value)``. ``str(True) ==
+      "True"`` is distinct from ``str(1) == "1"``, so a boolean dimension does
+      not collide with a 0/1 dimension. A ``Float64`` value holding ``1e-07``
+      becomes the string ``'1e-07'``, which ``->>`` returns unchanged -- native
+      storage would render it through ``numeric`` as ``0.0000001`` and make it
       unreadable by the read path's ``astext == str(value)`` comparison.
     - Anything else -> ``str(value)``.
 
     ``metrics`` are deliberately NOT canonicalised -- numbers there are the data.
     """
     if value is None:
-        return ""
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     if isinstance(value, (int, float, bool)):
         return str(value)
     if hasattr(value, "isoformat"):
@@ -124,14 +141,15 @@ def _canonicalize_dims(data: Any) -> dict[str, Any]:
 
 
 def _canonicalize_dims_value(value: Any) -> Any:
-    """Recursively canonicalise a dims value: scalars to str, containers kept.
+    """Recursively canonicalise a dims value: scalars canonicalised, containers kept.
 
     Args:
         value: A scalar, dict or list from a ``dims`` mapping.
 
     Returns:
-        Scalars mapped through :func:`_canonicalize_dim_scalar`; dicts and lists
-        rebuilt recursively with their keys sorted.
+        Scalars mapped through :func:`_canonicalize_dim_scalar` (so a missing or
+        non-finite scalar becomes ``None``, a real JSON ``null``); dicts and
+        lists rebuilt recursively with their keys sorted.
     """
     if isinstance(value, dict):
         return {

@@ -5,6 +5,7 @@ Performs GROUP BY with graph dimensions and dashboard filter dimensions.
 """
 
 import logging
+import math
 from typing import Any
 
 import polars as pl
@@ -48,23 +49,34 @@ def _resolve_metric_agg(metric_agg: AggregationFunctionEnum | str) -> Aggregatio
         ) from None
 
 
-def _coerce_dim_value(value: Any) -> str | int | float | bool:
+def _coerce_dim_value(value: Any) -> str | int | float | bool | None:
     """Convert a Polars value to a JSON-safe native Python type.
 
-    Converts date/datetime types to ISO format strings and ``None`` to ``""``,
-    leaving native scalars (int, float, bool) as-is.
+    Converts date/datetime types to ISO format strings, leaves native scalars
+    (int, float, bool) as-is, and maps a missing or non-finite value to
+    ``None`` -- i.e. a real JSON ``null``, kept **distinct** from the empty
+    string ``""`` (DP-103). Collapsing ``None`` and ``""`` onto one value made
+    the stored row identity non-injective: two logically distinct categories
+    shared one row, so an APPEND upsert silently replaced one group's aggregate
+    with the other's. A non-finite float (``nan``, ``inf``, ``-inf``) is not a
+    meaningful dimension and is collapsed to the same ``null`` identity rather
+    than falling through to the string ``"nan"`` (which would collide with a
+    literal ``"nan"`` text dimension).
 
     Native scalars are preserved **here** because this layer builds the
     aggregate record; the stored-row identity is enforced one layer down, in
-    ``data/storage/manager.py::_canonicalize_dims``, which ``str()``-canonicalises
-    every scalar dimension value at the write path. Chart order does NOT depend
-    on these native types: it is set upstream by :meth:`_apply_chart_sorting` on
-    the Polars frame, before coercion, and no frontend code sorts on a dim value.
-    Keeping the two concerns separable preserves the layering -- do not move the
-    canonicalisation rule into this function.
+    ``data/storage/manager.py::_canonicalize_dims``, which maps every scalar
+    dimension value to its canonical stored form at the write path. This
+    function is deliberately kept separate from that one -- the layering is
+    intentional, so the coercion rule is NOT extracted into a shared helper.
+    Chart order does NOT depend on these native types: it is set upstream by
+    :meth:`_apply_chart_sorting` on the Polars frame, before coercion, and no
+    frontend code sorts on a dim value.
     """
     if value is None:
-        return ""
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     if isinstance(value, (int, float, bool)):
         return value
     if hasattr(value, "isoformat"):
@@ -178,24 +190,37 @@ class AggregationService:
     ) -> dict[str, list[str | int | float | bool]]:
         """Extract distinct values for each filter dimension from aggregated records.
 
+        A ``None`` dimension value (a stored JSON ``null``, read back as Python
+        ``None``) is **skipped**: it is not a meaningful filter value, and
+        including it would raise ``TypeError`` in the ``sorted()`` below
+        (comparing ``None`` to ``str``) and would otherwise persist the literal
+        string ``"None"`` at the worker's ``str()`` step (DP-103). The null
+        value is simply absent from the returned list; the declared
+        ``FilterValue`` type is deliberately unchanged.
+
         Args:
             aggregated_records: List of aggregated data records.
             dashboard_filter_names: List of filter dimension names.
 
         Returns:
-            Dict with {filter_name: [sorted unique values preserving native types]}.
+            Dict with {filter_name: [sorted unique values preserving native types]},
+            excluding null values.
         """
         # Initialize sets for each filter name
         value_sets: dict[str, set[Any]] = {
             name: set() for name in dashboard_filter_names
         }
 
-        # Collect values from each record's dims
+        # Collect values from each record's dims. A JSON-null dimension (Python
+        # None) is skipped so it never reaches sorted() (mixing None and str
+        # raises TypeError) and never becomes the string "None".
         for record in aggregated_records:
             dims = record.get("dims", {})
             for filter_name in dashboard_filter_names:
                 if filter_name in dims:
-                    value_sets[filter_name].add(dims[filter_name])
+                    value = dims[filter_name]
+                    if value is not None:
+                        value_sets[filter_name].add(value)
 
         # Return sorted lists with native types preserved
         # Empty string ("") needs special handling for sorting

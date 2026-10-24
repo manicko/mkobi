@@ -1054,3 +1054,168 @@ class TestAggregatedDataReadOrder:
         assert id_order == ["Beta", "Alpha", "Gamma", "Delta"]
         assert id_order != fresh_chart_order
 
+
+class TestAggregatedDataFilterNullArms:
+    """DP-103: read-path predicates match the JSON-null dimension identity.
+
+    ``->>`` on a JSON ``null`` yields SQL ``NULL``, and ``NULL = x`` / ``NULL IN
+    (...)`` never match, so a null-identity row would silently vanish from every
+    filtered read without the ``or_(..., dims[key].astext.is_(None))`` arm. The
+    scalar filter, the list filter, the count and the dormant ``get_dims_values``
+    / ``count_dims_values`` must all treat the null identity consistently.
+    """
+
+    async def _seed_null_and_empty(
+        self, async_db_session
+    ) -> tuple[object, object]:
+        """Store one JSON-null row and one empty-string row for a fresh graph."""
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"null_arms_{uuid4().hex[:8]}",
+            description="DP-103 null arms",
+        )
+        graph = await GraphRepository().create(
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            name="Null Arms Graph",
+            type=GraphType.TABLE,
+            config={},
+            dimensions=["region"],
+            metrics=["revenue"],
+        )
+        await async_db_session.commit()
+
+        manager = StorageManager(async_db_session)
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                {
+                    "graph_id": graph.id,
+                    "dims": {"region": None},
+                    "metrics": {"revenue_sum": 100},
+                }
+            ],
+            clear_old=True,
+        )
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                {
+                    "graph_id": graph.id,
+                    "dims": {"region": ""},
+                    "metrics": {"revenue_sum": 999},
+                }
+            ],
+            clear_old=False,
+        )
+        return dashboard, graph
+
+    async def test_scalar_filter_matches_only_its_own_identity(
+        self, async_db_session
+    ) -> None:
+        """The scalar null arm: a null filter matches the null row only."""
+        dashboard, graph = await self._seed_null_and_empty(async_db_session)
+        repo = AggregatedDataRepository()
+
+        null_rows = await repo.get_by_graph_id(
+            graph_id=graph.id,
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            filters={"region": None},
+        )
+        assert len(null_rows) == 1
+        assert null_rows[0].dims["region"] is None
+
+        empty_rows = await repo.get_by_graph_id(
+            graph_id=graph.id,
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            filters={"region": ""},
+        )
+        assert len(empty_rows) == 1
+        assert empty_rows[0].dims["region"] == ""
+
+    async def test_list_filter_matches_only_its_own_identity(
+        self, async_db_session
+    ) -> None:
+        """The list null arm: a list filter also selects the null row."""
+        dashboard, graph = await self._seed_null_and_empty(async_db_session)
+        repo = AggregatedDataRepository()
+
+        null_list = await repo.get_by_graph_id(
+            graph_id=graph.id,
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            filters={"region": [None]},
+        )
+        assert len(null_list) == 1
+        assert null_list[0].dims["region"] is None
+
+        empty_list = await repo.get_by_graph_id(
+            graph_id=graph.id,
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            filters={"region": [""]},
+        )
+        assert len(empty_list) == 1
+        assert empty_list[0].dims["region"] == ""
+
+        # The empty list expresses no constraint: both rows are returned.
+        no_constraint = await repo.get_by_graph_id(
+            graph_id=graph.id,
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            filters={"region": []},
+        )
+        assert len(no_constraint) == 2
+
+    async def test_count_uses_the_same_null_arm(self, async_db_session) -> None:
+        """``count_by_graph_id`` agrees with the row read for each identity."""
+        dashboard, graph = await self._seed_null_and_empty(async_db_session)
+        repo = AggregatedDataRepository()
+
+        null_count = await repo.count_by_graph_id(
+            graph_id=graph.id,
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            filters={"region": None},
+        )
+        assert null_count == 1
+
+        empty_count = await repo.count_by_graph_id(
+            graph_id=graph.id,
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            filters={"region": ""},
+        )
+        assert empty_count == 1
+
+    async def test_dormant_dims_methods_treat_null_consistently(
+        self, async_db_session
+    ) -> None:
+        """The dormant ``get_dims_values`` / ``count_dims_values`` stay coherent.
+
+        Both are kept (declared ``@abc.abstractmethod`` on the interface; see
+        DP-103 Q2). The null identity is not a filter label: ``get_dims_values``
+        excludes it by design (its group-by renders JSON null as SQL NULL and
+        the existing value guard drops it), and ``COUNT(DISTINCT ...)`` ignores
+        the NULL group, so both report only the concrete ``""`` value.
+        """
+        dashboard, graph = await self._seed_null_and_empty(async_db_session)
+        repo = AggregatedDataRepository()
+
+        values = await repo.get_dims_values(
+            graph_id=graph.id,
+            dim_name="region",
+            db=async_db_session,
+        )
+        assert values == [""]
+        assert None not in values
+
+        count = await repo.count_dims_values(
+            graph_id=graph.id,
+            dim_name="region",
+            db=async_db_session,
+        )
+        assert count == 1
+

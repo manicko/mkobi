@@ -1,5 +1,7 @@
 """Tests for AggregationService business logic."""
 
+import datetime as dt
+import typing
 from unittest.mock import MagicMock
 from uuid import uuid4
 
@@ -8,7 +10,7 @@ import pytest
 
 from mkobi.models.enums import AggregationFunctionEnum, ErrorCode
 from mkobi.models.filters import FilterRead
-from mkobi.services.aggregation_service import AggregationService
+from mkobi.services.aggregation_service import AggregationService, _coerce_dim_value
 from mkobi.utils.exceptions import AppException
 
 
@@ -703,3 +705,84 @@ class TestAggregationService:
         assert result["brand"][7] == "A"
         assert result["year"][7] == 2024
         assert result["month"][7] == 3
+
+
+class TestCoerceDimValue:
+    """DP-103: ``_coerce_dim_value`` is injective, and nulls never reach sort.
+
+    The service-layer coercion maps a missing or non-finite value to ``None`` (a
+    real JSON ``null``) instead of ``""`` / the string ``"nan"``, and
+    ``extract_filter_values`` skips ``None`` so it never hits ``sorted()`` and
+    never becomes the literal string ``"None"``.
+    """
+
+    @pytest.fixture
+    def aggregation_service(self):
+        """Create AggregationService instance."""
+        return AggregationService()
+
+    def test_none_maps_to_none(self) -> None:
+        """T10: a missing value coerces to ``None``, not ``""``."""
+        assert _coerce_dim_value(None) is None
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    def test_non_finite_floats_map_to_none(self, value: float) -> None:
+        """T10: ``nan``/``inf``/``-inf`` coerce to ``None``, not ``"nan"``."""
+        assert _coerce_dim_value(value) is None
+
+    def test_finite_scalars_keep_native_types(self) -> None:
+        """T10: finite scalars pass through unchanged."""
+        assert _coerce_dim_value(2.5) == 2.5
+        assert _coerce_dim_value(5) == 5
+        assert _coerce_dim_value(True) is True
+
+    def test_date_and_datetime_use_isoformat(self) -> None:
+        """T10: dates/datetimes keep the ``isoformat`` (``T``-separator) form."""
+        assert _coerce_dim_value(dt.datetime(2024, 1, 1, 12, 30, 0)) == (
+            "2024-01-01T12:30:00"
+        )
+        assert _coerce_dim_value(dt.date(2024, 1, 1)) == "2024-01-01"
+
+    def test_plain_string_is_unchanged(self) -> None:
+        """T10: a plain string is returned as-is."""
+        assert _coerce_dim_value("North") == "North"
+
+    async def test_extract_filter_values_skips_none(
+        self, aggregation_service
+    ) -> None:
+        """T11: null dims are excluded; no ``TypeError``; no ``"None"`` string.
+
+        The mixed set would raise ``TypeError`` in ``sorted()`` if the ``None``
+        were added, and the worker's later ``str()`` would persist the literal
+        ``"None"``. Both a Python ``None`` and a JSON-null-derived ``None`` (the
+        APPEND read path) are covered.
+        """
+        records = [
+            {"dims": {"region": None}},
+            {"dims": {"region": "North"}},
+            {"dims": {"region": "South"}},
+            {"dims": {"region": "North"}},
+        ]
+
+        result = await aggregation_service.extract_filter_values(records, ["region"])
+
+        assert result["region"] == ["North", "South"]
+        assert None not in result["region"]
+        assert "None" not in result["region"]
+
+    async def test_extract_filter_values_all_null_is_empty(
+        self, aggregation_service
+    ) -> None:
+        """T11: a dimension whose values are all null yields an empty list."""
+        records = [{"dims": {"region": None}}, {"dims": {"region": None}}]
+
+        result = await aggregation_service.extract_filter_values(records, ["region"])
+
+        assert result == {"region": []}
+
+    def test_filter_value_type_annotation_is_unchanged(self) -> None:
+        """T11: the declared return type is unchanged (no ``FilterValue`` widening)."""
+        hints = typing.get_type_hints(
+            AggregationService.extract_filter_values
+        )
+        assert hints["return"] == dict[str, list[str | int | float | bool]]

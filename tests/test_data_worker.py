@@ -1865,9 +1865,11 @@ class TestStoreAggregatesDtypeMatrix:
     renders lower-case (``true``), while the filter-value list stores
     ``str(True)`` = ``"True"``. ``get_by_graph_id(filters={"value": "True"})``
     therefore matches nothing; only the lower-case ``"true"`` matches. Text,
-    integer, float and null-to-empty all round-trip through the same comparison.
-    The boolean write-boundary is still exercised below -- that is DP-005's
-    reach -- and the read-side mismatch is reported, not papered over.
+    integer and float round-trip through the same comparison; a ``None``
+    dimension (DP-103: a JSON ``null`` identity) round-trips through the
+    read-path null arm instead. The boolean write-boundary is still exercised
+    below -- that is DP-005's reach -- and the read-side mismatch is reported,
+    not papered over.
     """
 
     @pytest.fixture
@@ -1916,8 +1918,10 @@ class TestStoreAggregatesDtypeMatrix:
 
         ``asyncpg`` rejects a non-``str`` parameter at binding, so each row's
         write exercises the ``str_values`` coercion before
-        ``save_filter_values``. The stored filter value is the ``str()`` form,
-        except ``None`` which ``_coerce_dim_value`` maps to ``""``.
+        ``save_filter_values``. The stored filter value is the ``str()`` form.
+        A ``None`` dimension (DP-103: a JSON ``null`` identity) is skipped by
+        ``extract_filter_values``, so it contributes no filter value at all --
+        it is neither ``""`` nor ``"None"``.
         """
         from mkobi.db.repositories.dashboard_filter_values_repo import (
             DashboardFilterValuesRepository,
@@ -1929,7 +1933,6 @@ class TestStoreAggregatesDtypeMatrix:
             (pl.DataFrame({"value": [2026], "sales": [100]}), "2026"),
             (pl.DataFrame({"value": [19.5], "sales": [100]}), "19.5"),
             (pl.DataFrame({"value": [True], "sales": [100]}), "True"),
-            (pl.DataFrame({"value": [None], "sales": [100]}), ""),
         ]
 
         for frame, expected_value in cases:
@@ -1953,6 +1956,23 @@ class TestStoreAggregatesDtypeMatrix:
                 f"expected the str() form {expected_value!r} in {values!r}"
             )
 
+        # The null identity contributes no filter value: the missing category is
+        # not a selectable label and must not become "" or "None" (DP-103).
+        await _store_aggregates(
+            df=pl.DataFrame({"value": [None], "sales": [100]}),
+            dashboard_id=dashboard.id,
+            task_id=str(uuid4()),
+            mode="overwrite",
+            db_session=async_db_session,
+        )
+        null_values = await DashboardFilterValuesRepository().get_filter_values(
+            dashboard_id=dashboard.id,
+            filter_name="value",
+            db=async_db_session,
+        )
+        assert "" not in null_values
+        assert "None" not in null_values
+
     async def test_native_dtypes_match_via_get_by_graph_id(
         self, async_db_session, matrix_dashboard
     ):
@@ -1961,16 +1981,18 @@ class TestStoreAggregatesDtypeMatrix:
         ``get_by_graph_id`` compares ``dims[key].astext == str(value)``. The
         stored aggregate dim for text/int/float renders in JSONB as the same
         text ``str(value)`` produces, so the same coercion fixes the write and
-        the read direction. ``None`` is stored as ``""`` by the write path.
+        the read direction. A ``None`` dimension stores a JSON ``null`` and is
+        matched by a ``None`` filter through the read-path null arm (DP-103),
+        not by the empty string.
         """
         from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
 
         dashboard, graph = matrix_dashboard
-        cases: list[tuple[pl.DataFrame, str]] = [
+        cases: list[tuple[pl.DataFrame, object]] = [
             (pl.DataFrame({"value": ["Electronics"], "sales": [100]}), "Electronics"),
             (pl.DataFrame({"value": [2026], "sales": [100]}), "2026"),
             (pl.DataFrame({"value": [19.5], "sales": [100]}), "19.5"),
-            (pl.DataFrame({"value": [None], "sales": [100]}), ""),
+            (pl.DataFrame({"value": [None], "sales": [100]}), None),
         ]
 
         for frame, read_value in cases:
@@ -1989,7 +2011,7 @@ class TestStoreAggregatesDtypeMatrix:
             )
             assert rows, (
                 f"get_by_graph_id should match the stored dim for {read_value!r} "
-                f"through dims[key].astext == {str(read_value)!r}"
+                f"through the read-path predicate"
             )
 
 

@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import datetime as dt
+import importlib.util
 import inspect
 import warnings
 from pathlib import Path
+from types import ModuleType
 
 import pytest
+from asyncpg.exceptions import CardinalityViolationError
 from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import uuid4
 
@@ -643,16 +647,16 @@ class TestDimsCanonicalisation:
     async def test_full_matrix_round_trip_stored_value_and_read_back(
         self, manager: StorageManager, async_db_session: AsyncSession
     ) -> None:
-        """Every scalar type stores ``str(filter_value)`` and reads back as str.
+        """Every scalar type stores its canonical form and reads back as str.
 
         The first half catches a rule that changed; the second catches a
-        regression to native types. ``None`` canonicalises to ``""`` (not
-        ``str(None) == "None"``), matching the pre-existing ``_coerce_dim_value``
-        behaviour the read path already assumes -- so it is stored as the empty
-        string but the read path's ``str(None) == "None"`` comparison does not
-        select it. The read-back half therefore covers the scalars whose
-        canonical form equals ``str(value)`` (numbers, booleans, strings); a
-        date/datetime canonicalises through ``isoformat()`` and its own
+        regression to native types. ``None`` canonicalises to a real JSON
+        ``null`` (not ``""`` and not ``str(None) == "None"``): since DP-103 a
+        missing dimension value is a distinct identity from the empty string, so
+        it is no longer readable by any ``astext == str(value)`` filter and the
+        read-back half is skipped for it. The read-back half covers the scalars
+        whose canonical form equals ``str(value)`` (numbers, booleans, strings);
+        a date/datetime canonicalises through ``isoformat()`` and its own
         ``T``-separator test covers it.
         """
         dashboard, graph = await self._make_graph(async_db_session, "dims_matrix")
@@ -669,7 +673,7 @@ class TestDimsCanonicalisation:
 
         for key, value in matrix:
             if value is None:
-                expected = ""
+                expected = None
             elif isinstance(value, (int, float, bool)):
                 expected = str(value)
             elif hasattr(value, "isoformat"):
@@ -687,6 +691,15 @@ class TestDimsCanonicalisation:
             assert stored[0][key] == expected
 
             if value is None:
+                # The stored identity is a real JSON null, distinct from "".
+                result = await async_db_session.execute(
+                    text(
+                        "SELECT jsonb_typeof(dims -> :key) FROM aggregated_data "
+                        "WHERE dashboard_id = :dashboard_id"
+                    ),
+                    {"key": key, "dashboard_id": dashboard.id},
+                )
+                assert result.scalar_one() == "null"
                 continue
 
             # For every scalar except date/datetime the read path's
@@ -771,11 +784,13 @@ class TestDimsCanonicalisation:
     async def test_stored_scalars_are_json_strings(
         self, manager: StorageManager, async_db_session: AsyncSession
     ) -> None:
-        """The stored representation of every scalar dim is a JSON string.
+        """The stored representation of every finite scalar dim is a JSON string.
 
         Read through ``jsonb_typeof``: native numbers and booleans are not
         strings, which is the second half of the round-trip invariant and the
-        regression guard against native types returning.
+        regression guard against native types returning. A missing value (``n``)
+        is the exception since DP-103: it stores a real JSON ``null``, the
+        distinct "missing" identity -- so it is asserted separately.
         """
         dashboard, graph = await self._make_graph(async_db_session, "dims_json_type")
 
@@ -800,5 +815,372 @@ class TestDimsCanonicalisation:
             {"dashboard_id": dashboard.id},
         )
         row = result.one()
-        assert list(row) == ["string"] * 6
+        assert list(row) == ["string", "string", "string", "null", "string", "string"]
         assert _scalar_repr_type(2.5) == "number"
+
+    # --- DP-103: the canonical form is injective ----------------------------
+
+    async def test_none_and_empty_string_are_distinct_identities(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """T1 (blocking): ``None`` and ``""`` do not collapse onto one row.
+
+        Before DP-103 both canonicalised to ``""``, so the two logically
+        distinct categories shared one stored identity. Now ``None`` stores a
+        real JSON ``null`` (``jsonb_typeof = 'null'``) and ``""`` stays a JSON
+        string (``jsonb_typeof = 'string'``): two rows survive.
+        """
+        dashboard, graph = await self._make_graph(async_db_session, "dp103_none_emptystr")
+
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[self._agg(graph.id, {"region": None})],
+            clear_old=True,
+        )
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[self._agg(graph.id, {"region": ""})],
+            clear_old=False,
+        )
+
+        stored = await self._stored_dims(async_db_session, dashboard.id)
+        assert len(stored) == 2
+
+        result = await async_db_session.execute(
+            text(
+                "SELECT dims::text, jsonb_typeof(dims -> 'region') "
+                "FROM aggregated_data WHERE dashboard_id = :dashboard_id "
+                "ORDER BY jsonb_typeof(dims -> 'region')"
+            ),
+            {"dashboard_id": dashboard.id},
+        )
+        rows = list(result)
+        # Ordering by jsonb_typeof: 'null' sorts before 'string'.
+        assert rows[0][1] == "null"
+        assert rows[1][1] == "string"
+        assert rows[1][0] == '{"region": ""}'
+
+    async def test_nan_float_and_nan_text_are_distinct_identities(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """T2 (blocking): ``float("nan")`` and the text ``"nan"`` do not collide.
+
+        Before DP-103 ``float("nan")`` fell through to ``str(value) == "nan"``
+        and collided with a literal ``"nan"`` text dimension. Now the non-finite
+        float stores a JSON ``null`` while the literal text keeps the string
+        ``"nan"``.
+        """
+        dashboard, graph = await self._make_graph(async_db_session, "dp103_nan_nantext")
+
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[self._agg(graph.id, {"region": float("nan")})],
+            clear_old=True,
+        )
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[self._agg(graph.id, {"region": "nan"})],
+            clear_old=False,
+        )
+
+        stored = await self._stored_dims(async_db_session, dashboard.id)
+        assert len(stored) == 2
+        assert {tuple(sorted(d.items())) for d in stored} == {
+            (("region", None),),
+            (("region", "nan"),),
+        }
+
+        result = await async_db_session.execute(
+            text(
+                "SELECT jsonb_typeof(dims -> 'region') FROM aggregated_data "
+                "WHERE dashboard_id = :dashboard_id "
+                "ORDER BY jsonb_typeof(dims -> 'region')"
+            ),
+            {"dashboard_id": dashboard.id},
+        )
+        assert [r[0] for r in result] == ["null", "string"]
+
+    async def test_append_cross_upload_both_groups_survive(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """T3 (blocking): the DP-103 silent cross-upload overwrite is gone.
+
+        APPEND upload A stores the missing-region group (``revenue_sum: 100``);
+        APPEND upload B stores the empty-string group (``revenue_sum: 999``).
+        Before the fix both collapsed onto one identity and B's upsert silently
+        replaced A's aggregate. Now both survive as two rows.
+        """
+        dashboard, graph = await self._make_graph(async_db_session, "dp103_silent_overwrite")
+
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[self._agg(graph.id, {"region": None}, {"revenue_sum": 100})],
+            clear_old=False,
+        )
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[self._agg(graph.id, {"region": ""}, {"revenue_sum": 999})],
+            clear_old=False,
+        )
+
+        result = await async_db_session.execute(
+            text(
+                "SELECT dims, metrics FROM aggregated_data "
+                "WHERE dashboard_id = :dashboard_id"
+            ),
+            {"dashboard_id": dashboard.id},
+        )
+        rows = list(result)
+        assert len(rows) == 2
+        by_region: dict[object, dict] = {
+            row[0]["region"]: row[1] for row in rows
+        }
+        assert by_region[None] == {"revenue_sum": 100}
+        assert by_region[""] == {"revenue_sum": 999}
+
+    async def test_overwrite_with_duplicate_identity_raises(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """T4 (blocking): OVERWRITE (``_bulk_insert``) raises on a same-identity batch.
+
+        Two records with the SAME new identity in one OVERWRITE batch violate the
+        unique index ``uq_aggregated_data_dashboard_graph_dims``; SQLAlchemy
+        surfaces the asyncpg unique violation as :class:`IntegrityError`.
+        """
+        dashboard, graph = await self._make_graph(async_db_session, "dp103_loud_overwrite")
+
+        duplicated = [
+            self._agg(graph.id, {"region": None}, {"revenue_sum": 1}),
+            self._agg(graph.id, {"region": None}, {"revenue_sum": 2}),
+        ]
+
+        with pytest.raises(IntegrityError):
+            await manager.save_aggregates(
+                dashboard_id=dashboard.id,
+                aggregates=duplicated,
+                clear_old=True,
+            )
+
+    async def test_append_with_duplicate_identity_raises(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """T4 (blocking): APPEND (``_bulk_upsert``) raises on a same-identity batch.
+
+        ``ON CONFLICT DO UPDATE`` cannot affect the same row twice within one
+        statement. asyncpg raises ``CardinalityViolationError``, which
+        SQLAlchemy surfaces as :class:`DBAPIError` with that error chained.
+        """
+        dashboard, graph = await self._make_graph(async_db_session, "dp103_loud_append")
+
+        duplicated = [
+            self._agg(graph.id, {"region": None}, {"revenue_sum": 1}),
+            self._agg(graph.id, {"region": None}, {"revenue_sum": 2}),
+        ]
+
+        with pytest.raises(DBAPIError) as excinfo:
+            await manager.save_aggregates(
+                dashboard_id=dashboard.id,
+                aggregates=duplicated,
+                clear_old=False,
+            )
+        assert isinstance(excinfo.value.orig.__cause__, CardinalityViolationError)
+        assert "cannot affect row a second time" in str(excinfo.value)
+
+    async def test_read_path_returns_each_groups_own_values(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """T5 (blocking): a filter for one identity does not match the other.
+
+        The read-path null arm's acceptance test: after storing the null group
+        and the empty-string group, a filter for ``""`` returns ONLY the
+        empty-string row, and a filter for the missing identity returns only the
+        null row.
+        """
+        dashboard, graph = await self._make_graph(async_db_session, "dp103_read_filters")
+        repo = AggregatedDataRepository()
+
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[self._agg(graph.id, {"region": None}, {"revenue_sum": 100})],
+            clear_old=True,
+        )
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[self._agg(graph.id, {"region": ""}, {"revenue_sum": 999})],
+            clear_old=False,
+        )
+
+        empty_rows = await repo.get_by_graph_id(
+            graph_id=graph.id,
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            filters={"region": ""},
+        )
+        assert len(empty_rows) == 1
+        assert empty_rows[0].dims["region"] == ""
+        assert empty_rows[0].metrics == {"revenue_sum": 999}
+
+        # The "missing" filter: ``None`` is rendered to ``str(None) == "None"``
+        # by the scalar arm, which the null arm's ``is_(None)`` then matches --
+        # no stored row is literally the string "None", so this selects only the
+        # JSON-null row.
+        null_rows = await repo.get_by_graph_id(
+            graph_id=graph.id,
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            filters={"region": None},
+        )
+        assert len(null_rows) == 1
+        assert null_rows[0].dims["region"] is None
+        assert null_rows[0].metrics == {"revenue_sum": 100}
+
+    async def test_finite_scalars_do_not_become_null(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """T6: the ``isfinite`` guard does not over-reach.
+
+        A finite float, an int, a bool and a plain string keep their existing
+        ``str()`` canonical forms (regression guard on the new float branch).
+        """
+        dashboard, graph = await self._make_graph(async_db_session, "dp103_finite")
+
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                self._agg(graph.id, {"f": 2.5, "i": 5, "b": True, "s": "x"})
+            ],
+            clear_old=True,
+        )
+
+        stored = await self._stored_dims(async_db_session, dashboard.id)
+        assert stored[0] == {"b": "True", "f": "2.5", "i": "5", "s": "x"}
+
+        result = await async_db_session.execute(
+            text(
+                "SELECT jsonb_typeof(dims -> 'f'), jsonb_typeof(dims -> 'i'), "
+                "jsonb_typeof(dims -> 'b'), jsonb_typeof(dims -> 's') "
+                "FROM aggregated_data WHERE dashboard_id = :dashboard_id"
+            ),
+            {"dashboard_id": dashboard.id},
+        )
+        assert list(result.one()) == ["string", "string", "string", "string"]
+
+    async def test_datetime_dims_keep_isoformat(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """T7: datetime/date dims keep the ``isoformat`` / ``T``-separator form."""
+        dashboard, graph = await self._make_graph(async_db_session, "dp103_datetime")
+
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                self._agg(
+                    graph.id,
+                    {
+                        "dt": dt.datetime(2024, 1, 1, 12, 30, 0),
+                        "d": dt.date(2024, 2, 3),
+                    },
+                )
+            ],
+            clear_old=True,
+        )
+
+        stored = await self._stored_dims(async_db_session, dashboard.id)
+        assert stored[0]["dt"] == "2024-01-01T12:30:00"
+        assert stored[0]["d"] == "2024-02-03"
+        assert "T" in stored[0]["dt"]
+
+    async def test_key_order_independence_with_none_is_one_row(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """T8: reordered keys still collapse to one row, null value included."""
+        dashboard, graph = await self._make_graph(async_db_session, "dp103_key_order")
+
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[self._agg(graph.id, {"region": None, "category": "A"})],
+            clear_old=True,
+        )
+        await manager.save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[self._agg(graph.id, {"category": "A", "region": None})],
+            clear_old=False,
+        )
+
+        stored = await self._stored_dims(async_db_session, dashboard.id)
+        assert len(stored) == 1
+        assert stored[0] == {"category": "A", "region": None}
+
+    async def test_migration_backfill_upgrade_and_downgrade(
+        self, manager: StorageManager, async_db_session: AsyncSession
+    ) -> None:
+        """T9: the migration's upgrade/downgrade SQL round-trips on real rows.
+
+        A legacy row with a top-level ``""`` dims value is rewritten to JSON
+        ``null`` by the upgrade statement and back to ``""`` by the downgrade
+        statement. This exercises the migration's SQL statements directly, not
+        the full Alembic runner (which conftest applies at schema setup).
+        """
+        dashboard, graph = await self._make_graph(async_db_session, "dp103_backfill")
+
+        # Seed a legacy row exactly as the pre-fix code stored it: a top-level
+        # "" (which may once have been a None) plus an untouched text value.
+        await async_db_session.execute(
+            text(
+                "INSERT INTO aggregated_data (dashboard_id, graph_id, dims, metrics) "
+                "VALUES (:dashboard_id, :graph_id, '{\"region\": \"\", \"keep\": \"x\"}'::jsonb, "
+                "'{\"revenue_sum\": 1}'::jsonb)"
+            ),
+            {"dashboard_id": dashboard.id, "graph_id": graph.id},
+        )
+        await async_db_session.commit()
+
+        migration = _load_migration_module()
+
+        # The migration's ``upgrade()`` runs the guard and the rewrite as two
+        # separate ``op.execute`` calls; asyncpg's prepared-statement path
+        # rejects a multi-command string, so each is executed on its own here.
+        await async_db_session.execute(text(migration._UPGRADE_SQL))
+        await async_db_session.execute(text(migration._UPGRADE_UPDATE_SQL))
+        result = await async_db_session.execute(
+            text(
+                "SELECT jsonb_typeof(dims -> 'region'), dims -> 'keep' "
+                "FROM aggregated_data WHERE dashboard_id = :dashboard_id"
+            ),
+            {"dashboard_id": dashboard.id},
+        )
+        row = result.one()
+        assert row[0] == "null"
+        # A non-empty value is left byte-identical.
+        assert row[1] == "x"
+
+        await async_db_session.execute(text(migration._DOWNGRADE_SQL))
+        result = await async_db_session.execute(
+            text(
+                "SELECT jsonb_typeof(dims -> 'region'), dims -> 'region' "
+                "FROM aggregated_data WHERE dashboard_id = :dashboard_id"
+            ),
+            {"dashboard_id": dashboard.id},
+        )
+        row = result.one()
+        assert row[0] == "string"
+        assert row[1] == ""
+
+
+def _load_migration_module() -> ModuleType:
+    """Import the DP-103 migration module to reach its SQL constants.
+
+    Loaded by path so the test reaches the statements the migration actually
+    ships, not a copy.
+    """
+    migration_path = (
+        Path(__file__).parent.parent
+        / "alembic"
+        / "versions"
+        / "d4e5f6a7b8c9_make_dims_identity_injective.py"
+    )
+    spec = importlib.util.spec_from_file_location("dp103_migration", migration_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module

@@ -38,7 +38,7 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, insert, select
+from sqlalchemy import delete, func, insert, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, noload
@@ -217,6 +217,17 @@ class AggregatedDataRepository(IAggregatedDataRepository):
         ``idx_aggregated_data_dims_gin`` unreached, and the read continues to be
         served by ``idx_aggregated_data_dashboard_graph``.
 
+        Each predicate carries a **null arm** when the filter selects the
+        "missing" category (``None`` in the scalar case, ``None`` in the list):
+        ``->>`` on a JSON ``null`` yields SQL ``NULL``, and ``NULL = x`` /
+        ``NULL IN (...)`` never match, so a filter for the missing category
+        would otherwise silently drop every null-identity row (DP-103).
+        ``dims[key].astext.is_(None)`` selects the JSON-null rows. The arm is
+        added **only** for a ``None`` value: a filter for a concrete value --
+        including the empty string ``""`` -- must match exactly that value and
+        not the null identity, so ``""`` and ``null`` stay distinct on the read
+        path too.
+
         Args:
             graph_id: Graph identifier (UUID).
             dashboard_id: Optional dashboard identifier for additional filtering.
@@ -234,16 +245,19 @@ class AggregatedDataRepository(IAggregatedDataRepository):
             )
         if filters:
             for key, value in filters.items():
+                value_expr = aggregated_data_model.AggregatedData.dims[key].astext
                 if isinstance(value, list):
                     if not value:
                         continue
-                    conditions.append(
-                        aggregated_data_model.AggregatedData.dims[key].astext.in_(value)
-                    )
+                    predicate = value_expr.in_(value)
+                    if any(item is None for item in value):
+                        predicate = or_(predicate, value_expr.is_(None))
+                    conditions.append(predicate)
                 else:
-                    conditions.append(
-                        aggregated_data_model.AggregatedData.dims[key].astext == str(value)
-                    )
+                    predicate = value_expr == str(value)
+                    if value is None:
+                        predicate = or_(predicate, value_expr.is_(None))
+                    conditions.append(predicate)
         return conditions
 
     async def get_by_graph_id(
@@ -501,6 +515,15 @@ class AggregatedDataRepository(IAggregatedDataRepository):
         overwrite mode it tracks the chart order, under append mode it diverges
         (phase-14 hand-over ``C05-5``).
 
+        Null identities are excluded from the returned list by design: the
+        group-by text extraction renders a JSON ``null`` as SQL ``NULL`` (it
+        groups under ``NULL``), and the trailing ``if row[0] is not None`` guard
+        drops that group. This stays consistent with
+        :meth:`_graph_filter_conditions`, whose null arms select null rows only
+        when a filter is supplied; here the caller wants the concrete value
+        labels, not the "missing" label, and ``sorted()`` over a list mixing
+        ``None`` and ``str`` would raise ``TypeError`` (DP-103).
+
         Args:
             graph_id: Graph identifier.
             dim_name: Dimension name (field in JSONB dims).
@@ -510,7 +533,8 @@ class AggregatedDataRepository(IAggregatedDataRepository):
             skip: Number of distinct values to skip (offset).
 
         Returns:
-            List of unique dimension values, in stored row order.
+            List of unique dimension values, in stored row order (JSON-null
+            identities excluded).
         """
         try:
             # One row per distinct value, carrying the smallest id that holds
@@ -558,6 +582,12 @@ class AggregatedDataRepository(IAggregatedDataRepository):
         A single ``COUNT(DISTINCT ...)`` over the same predicate as
         ``get_dims_values``, so the reported total can never disagree with the
         values the same request is allowed to return.
+
+        The null identity is counted the way ``COUNT(DISTINCT ...)`` already
+        treats it: all JSON-``null`` rows render to SQL ``NULL`` and collapse to
+        a single distinct value, and it is not exposed as a filter label here --
+        coherent with :meth:`get_dims_values`, which excludes null from its
+        returned value list by design (DP-103).
 
         Args:
             graph_id: Graph identifier.
