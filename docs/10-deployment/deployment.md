@@ -357,7 +357,7 @@ The standalone test Docker Compose (`docker/docker-compose.test.yml`) uses shift
 | `test-redis` | **6381** | `TEST_REDIS_HOST_PORT` | 6379 |
 | `test-app` | **8001** | `TEST_APP_HOST_PORT` | 8000 |
 
-The dev app service (`docker-compose.override.yml`) similarly publishes `${APP_HOST_PORT:-8010}` to container port 8000.
+The dev app service (`docker-compose.override.yml`) similarly publishes `${APP_HOST_PORT:-8010}` to container port 8000, reading it by Compose interpolation from the dev invocation's `--env-file`. The three test host ports are consumed only by `docker/docker-compose.test.yml`, which runs **without** `--env-file`, so a value in `.env` is never read for them — supply an override by exporting `TEST_DB_HOST_PORT`, `TEST_REDIS_HOST_PORT` or `TEST_APP_HOST_PORT` in the shell before running the test target.
 
 Ports are bound to `0.0.0.0` (Docker default). Security risk is **LOW** — the test database contains no production data and uses default test passwords.
 

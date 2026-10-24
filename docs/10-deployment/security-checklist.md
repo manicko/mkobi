@@ -85,12 +85,17 @@ the default aborts while `Settings` is being constructed:
 Placeholder CORS origins not allowed in production: ['http://localhost:5173']. Please set CORS_ORIGINS to your actual production domains.
 ```
 
-The refused set is `http://localhost:3000`, `http://localhost:5173`,
-`https://example.com` and `https://your-domain.com`; the message lists whichever of
-them are actually present. The base compose supplies `CORS_ORIGINS` to all three
-Python services — `migrate`, `app` and `rq-worker` — so the refusal surfaces on any
-of them, including the two that do not serve HTTP. A CORS-settings error on `migrate`
-or `rq-worker` means the *setting* is wrong, not that the service needs origins.
+The **four known placeholder origins** are `http://localhost:3000`,
+`http://localhost:5173`, `https://example.com` and `https://your-domain.com`; the
+guard refuses all of them when an operator explicitly sets one, and the message lists
+whichever are actually present. No YAML layer supplies origins, so the only
+placeholder that can arrive on an unconfigured production start is the Compose
+default `http://localhost:5173` — the refusal names that value, never an `app.yaml`
+origin the operator did not write. The base compose supplies `CORS_ORIGINS` to all
+three Python services — `migrate`, `app` and `rq-worker` — so the refusal surfaces on
+any of them, including the two that do not serve HTTP. A CORS-settings error on
+`migrate` or `rq-worker` means the *setting* is wrong, not that the service needs
+origins.
 
 > **`docker/.env.production` ships `CORS_ORIGINS` commented out.** It previously
 > shipped `CORS_ORIGINS='["https://your-domain.com"]'`, which was itself a

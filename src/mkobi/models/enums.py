@@ -291,3 +291,24 @@ class ErrorCode(StrEnum):
     PROCESSING_FAILED = "PROCESSING_FAILED"
     PROCESSING_IN_PROGRESS = "PROCESSING_IN_PROGRESS"
     INVALID_TRANSITION = "INVALID_TRANSITION"
+
+class CorsOriginsPlaceholder(StrEnum):
+    """Placeholder CORS origins refused by the production tier.
+
+    The single declared vocabulary of origins that are configuration scaffolds,
+    never real deployments. ``config.Settings.validate_cors_origins_not_placeholder``
+    refuses them in production so an unconfigured start cannot ship
+    localhost/example origins to a live deployment. A test asserts every
+    placeholder origin a shipped template uses is a member, so a new template
+    origin cannot slip past the guard without being declared here.
+    """
+
+    LOCALHOST_3000 = "http://localhost:3000"
+    LOCALHOST_5173 = "http://localhost:5173"
+    EXAMPLE_COM = "https://example.com"
+    YOUR_DOMAIN_COM = "https://your-domain.com"
+
+    @classmethod
+    def values(cls) -> frozenset[str]:
+        """Return the placeholder origins as a set for membership tests."""
+        return frozenset(member.value for member in cls)

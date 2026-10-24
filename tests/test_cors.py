@@ -41,10 +41,16 @@ class TestCORSPreflight:
 
         CORS middleware operates independently of database, so we create
         a fresh app instance and client without DB setup.
+
+        ``CORS_ORIGINS`` is set explicitly: the allowed origin the preflight
+        tests exercise is a configuration input, and no YAML layer supplies one
+        (CFG-109 removed the ``app.yaml`` default), so an unconfigured app denies
+        every cross-origin request.
         """
         import os
         os.environ.setdefault("ENV", "test")
         os.environ.setdefault("JWT__SECRET_KEY", "test_secret_key_change_in_production")
+        os.environ.setdefault("CORS_ORIGINS", '["http://localhost:3000"]')
 
         from mkobi.config import clear_config_cache
         clear_config_cache()

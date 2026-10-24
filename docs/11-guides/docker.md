@@ -93,9 +93,10 @@ The test project mirrors this with a `test-` prefix: `test-db`, `test-redis`,
 
 ### Published Host Ports
 
-Container-internal ports are fixed. Only the **host** side is
-Compose-interpolated, so several checkouts can run side by side without editing
-committed files.
+Container-internal ports are fixed. Only the **host** side is configurable, so
+several checkouts can run side by side without editing committed files. The dev
+stack reads its host port by Compose interpolation; the test stack has no
+`--env-file` and reads its host ports from the shell environment instead.
 
 | Service | Variable | Host default | Container port |
 |---------|----------|--------------|----------------|
@@ -105,6 +106,14 @@ committed files.
 | `test-db` | `TEST_DB_HOST_PORT` | `5434` | `5432` |
 | `test-redis` | `TEST_REDIS_HOST_PORT` | `6381` | `6379` |
 | `test-app` | `TEST_APP_HOST_PORT` | `8001` | `8000` |
+
+`APP_HOST_PORT` is read by the development compose file through
+`${APP_HOST_PORT:-8010}`, so a value in `.env` (which the dev invocation passes
+with `--env-file .env`) takes effect. The three `TEST_*_HOST_PORT` names are read
+**only** by `docker/docker-compose.test.yml`, which `.\Makefile.ps1` invokes
+**without** `--env-file`; a value in `.env` or `.env.example` is therefore never
+read. To override a test host port, export it in the shell before running the
+test target.
 
 Because the internal ports never move, everything addressing a service over the
 Compose network is unaffected by the host-port variables:
@@ -409,7 +418,8 @@ targets, see [Quick Start](#quick-start). The essentials:
 - Separate services (`test-db`, `test-redis`, `test-migrate`, `test-app`),
   volumes (`test_postgres_data`, `test_redis_data`) and network (`test_network`)
 - Configurable host ports: `TEST_DB_HOST_PORT` (`5434`), `TEST_REDIS_HOST_PORT`
-  (`6381`), `TEST_APP_HOST_PORT` (`8001`)
+  (`6381`), `TEST_APP_HOST_PORT` (`8001`) — read only by this compose file, which
+  runs without `--env-file`, so override them by shell export
 - Hard-coded credentials, so no ambient variable can change them
 - No port or volume conflicts with the dev stack, because the two stacks are
   separate Compose projects
@@ -535,9 +545,11 @@ while `Settings` is being constructed. A production operator must therefore set
 The refused origins, the exact error message, the services it surfaces on, the
 `docker/.env.production` template note and a worked example are documented once, in
 the [Security Checklist](../10-deployment/security-checklist.md), under *Required in
-Practice but Carrying a Default*. The development override is unaffected: it
-defaults to `["http://localhost:3000"]` and runs at the `development` tier, where
-placeholders are allowed.
+Practice but Carrying a Default*. No YAML layer supplies origins: a non-Compose run
+with no `CORS_ORIGINS` resolves to the field default of an empty list, not to any
+shipped origin. The development override is unaffected: it defaults to
+`["http://localhost:3000"]` and runs at the `development` tier, where placeholders
+are allowed.
 
 > **Security Note:** `${VAR:?}` enforces presence only, not strength; strength is
 > checked by the production-gated predicates in `Settings` at startup. The base
@@ -559,9 +571,9 @@ placeholders are allowed.
 | `APP__COOKIE_SECURE` | Cookie `Secure` attribute. Defaults to `true`; the dev override sets `false` |
 | `REDIS__HOST`, `REDIS__PORT` | Redis address. Must be `redis` inside a container, since the default `localhost` resolves to the container itself |
 | `FORWARDED_ALLOW_IPS` | uvicorn trusted-proxy set for `X-Forwarded-For`. Base `app` defaults to the compose network subnet (`172.21.0.0/16`); the dev override sets `127.0.0.1` (trust nothing). Must be the compose network's subnet and is operator-overridable; a mismatch fails safe with no log output. **Never `*`** — see the note below |
-| `APP_HOST_PORT` | Host port for the dev `app` (default `8010`) |
-| `TEST_DB_HOST_PORT`, `TEST_REDIS_HOST_PORT`, `TEST_APP_HOST_PORT` | Host ports for the test stack (defaults `5434`, `6381`, `8001`) |
-| `CORS_ORIGINS` | Allowed origins. Defaults to `["http://localhost:5173"]` in the base file, `["http://localhost:3000"]` in the dev override. The base default is a placeholder the production tier refuses — see [Required Variables](#cors_origins-is-required-in-practice) |
+| `APP_HOST_PORT` | Host port for the dev `app` (default `8010`); read by the development compose via `${APP_HOST_PORT:-8010}` |
+| `TEST_DB_HOST_PORT`, `TEST_REDIS_HOST_PORT`, `TEST_APP_HOST_PORT` | Host ports for the test stack (defaults `5434`, `6381`, `8001`). Read only by `docker/docker-compose.test.yml`, which runs without `--env-file`, so they are supplied by shell export, not from `.env`. See [Published Host Ports](#published-host-ports) |
+| `CORS_ORIGINS` | Allowed origins. Defaults to `["http://localhost:5173"]` in the base file, `["http://localhost:3000"]` in the dev override. No YAML layer supplies origins; the base default is a placeholder the production tier refuses — see [Required Variables](#cors_origins-is-required-in-practice) |
 
 > **`RECREATE_TEST_DB=true` now fails in the production-pinned base stack.** Since
 > the least-privilege change, `app` and `rq-worker` run as `mkobi_app` and no longer

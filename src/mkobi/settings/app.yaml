@@ -84,10 +84,6 @@ charts:
       t: 50
       b: 50
 
-cors_origins:
-  - "http://localhost:3000"
-  - "http://localhost:5173"
-
 email:
   blocked_domains:
     - "tempmail.com"

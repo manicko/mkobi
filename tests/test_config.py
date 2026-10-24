@@ -441,12 +441,15 @@ class TestEmailSettings(TestSettingsBase):
 class TestCORSOrigins(TestSettingsBase):
     """Tests for CORS origins configuration."""
 
-    def test_cors_origins_default_from_yaml(self):
-        """Test that CORS origins are loaded from YAML config."""
-        settings = Settings()
-        # Default from app.yaml
-        assert "http://localhost:3000" in settings.cors_origins
-        assert "http://localhost:5173" in settings.cors_origins
+    def test_cors_origins_default_is_empty_without_env(self, monkeypatch):
+        """Without an env value the field default is [] — the YAML layer is silent.
+
+        CFG-109: ``app.yaml`` no longer contributes ``cors_origins``, so a
+        non-Compose run with no ``CORS_ORIGINS`` resolves to the empty list.
+        """
+        monkeypatch.delenv("CORS_ORIGINS", raising=False)
+        settings = Settings(_env_file=None)
+        assert settings.cors_origins == []
 
     def test_cors_origins_from_env_json(self, monkeypatch):
         """Test CORS origins parsing from JSON string in env var."""
@@ -976,7 +979,81 @@ class TestCORsOriginsPlaceholderValidation(TestSettingsBase):
             Settings()
 
 
-class TestProductionCredentialValidation(TestSettingsBase):
+class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
+    """CFG-114: every placeholder origin a shipped template uses is in the vocabulary.
+
+    The four-placeholder vocabulary lives once, in
+    ``mkobi.models.enums.CorsOriginsPlaceholder``, and the production guard
+    refuses members of it. This test discovers origins from the shipped operator
+    templates instead of restating a list, so a NEW placeholder added to a
+    template fails here until it is added to the enum — a template origin cannot
+    slip past the guard without the vocabulary knowing about it.
+    """
+
+    # The template files an operator copies from; each is a source of truth for
+    # the placeholder origins the stack ships.
+    _TEMPLATES = (
+        "docker/.env.development",
+        "docker/.env.production",
+        "docker/.env.example",
+        ".env.example",
+    )
+
+    # An origin-shaped token that looks like a shipped placeholder: a localhost
+    # host, the reserved example.com host, or the your-domain.com scaffold. A
+    # real-looking doc example (for example https://app.example.org) is not a
+    # placeholder and is deliberately not matched.
+    _ORIGIN_RE = re.compile(
+        r"https?://(?:localhost(?::\d+)?|example\.com|your-domain\.com)"
+    )
+
+    @classmethod
+    def _repo_relative_templates(cls) -> list:
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        return [root / name for name in cls._TEMPLATES]
+
+    def _discovered_origins(self) -> set:
+        """Return every placeholder-shaped origin found in the shipped templates.
+
+        Mechanical by design: a template that uses a placeholder origin the enum
+        does not cover makes this test fail. Only placeholder-shaped hosts are
+        candidates — a ``localhost:port``, ``example.com`` or ``your-domain.com``
+        origin — so a documented real-value example (``https://app.example.org``)
+        is not mistaken for one. A template absent from the running image (for
+        example the repository-root ``.env.example``, which is not copied into the
+        test image) is skipped rather than treated as missing.
+        """
+        discovered = set()
+        for path in self._repo_relative_templates():
+            if not path.exists():
+                continue
+            text = path.read_text(encoding="utf-8")
+            discovered.update(self._ORIGIN_RE.findall(text))
+        return discovered
+
+    def test_every_template_placeholder_origin_is_in_the_vocabulary(self) -> None:
+        """Each origin token in the templates is a member of the enum vocabulary."""
+        from mkobi.models.enums import CorsOriginsPlaceholder
+
+        vocabulary = CorsOriginsPlaceholder.values()
+        unknown = sorted(self._discovered_origins() - vocabulary)
+        assert not unknown, (
+            "Placeholder origins in shipped templates are not in "
+            f"CorsOriginsPlaceholder: {unknown}. Add them to the enum."
+        )
+
+    def test_vocabulary_is_used_by_discovery_not_hard_coded(self) -> None:
+        """The discovery finds at least one shipped placeholder origin.
+
+        Guards against a discovery regex that silently matches nothing, which
+        would let the coverage assertion pass without observing any template.
+        """
+        from mkobi.models.enums import CorsOriginsPlaceholder
+
+        assert self._discovered_origins() & CorsOriginsPlaceholder.values()
+
     """Tests for production credential validation (database password and JWT secret)."""
 
     @pytest.mark.parametrize("weak_db_password", [
@@ -1361,11 +1438,15 @@ class TestProductionServiceSettingsSurface(TestSettingsBase):
         assert settings.cors_origins == ["https://service.example.com"]
 
     def test_production_settings_without_cors_origins_fail_closed(self, monkeypatch):
-        """With no CORS_ORIGINS, construction refuses the app.yaml placeholders.
+        """With no CORS_ORIGINS, production constructs with an empty origin list.
 
-        This is the exact failure the pre-fix migrate and rq-worker containers
-        produced. It is the precondition that makes supplying CORS_ORIGINS to
-        every Settings-constructing service mandatory rather than optional.
+        CFG-109: the YAML layer contributes no CORS origins, so an absent
+        ``CORS_ORIGINS`` no longer surfaces app.yaml placeholders for the guard
+        to refuse. Construction succeeds with ``cors_origins == []``: no
+        cross-origin request is allowed, which is still fail-closed in the
+        deny-all sense. The refused-origin default an unconfigured Compose run
+        encounters now comes from the Compose ``environment:`` default
+        (``${CORS_ORIGINS:-["http://localhost:5173"]}``), not ``app.yaml``.
         """
         monkeypatch.setenv("ENV", "production")
         monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
@@ -1375,8 +1456,8 @@ class TestProductionServiceSettingsSurface(TestSettingsBase):
         monkeypatch.delenv("CORS_ORIGINS", raising=False)
         from mkobi.config import clear_config_cache
         clear_config_cache()
-        with pytest.raises(ValueError, match="Placeholder CORS origins not allowed in production"):
-            Settings(_env_file=None)
+        settings = Settings(_env_file=None)
+        assert settings.cors_origins == []
 
 
 class TestSecretsFileFieldNameWarning(TestSettingsBase):

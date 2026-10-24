@@ -42,14 +42,14 @@ Settings are loaded from multiple sources. The first matching value wins:
 | 1 (highest) | **Environment variables**                | `DATABASE__PASSWORD`, `JWT__SECRET_KEY`, etc.  |
 | 2        | **Docker secrets files** (`_FILE` suffix)   | `DATABASE__PASSWORD_FILE=/run/secrets/db_password` |
 | 3        | **`.env` file**                             | Development convenience via pydantic-settings  |
-| 4        | **`app.yaml`**                              | `cors_origins`, `app.name`, hosts, ports, paths. It does **not** set `app.version`: that value has one source, the installed distribution, resolved in code and overridable through `APP__VERSION`. |
+| 4        | **`app.yaml`**                              | `app.name`, hosts, ports, paths. It contributes **no** `cors_origins` (the CORS field default is an empty list). It does **not** set `app.version`: that value has one source, the installed distribution, resolved in code and overridable through `APP__VERSION`. |
 | 5 (lowest) | **Code defaults**                         | Field defaults in `Settings` class             |
 
 This is implemented via `Settings.settings_customise_sources()` which returns sources in priority order.
 
-`app.yaml` contributes `cors_origins` — `http://localhost:3000` and
-`http://localhost:5173` — above the field default of an empty list. It also supplies
-`app.name`, the application's displayed name.
+`app.yaml` supplies no CORS origins: the `cors_origins` field default is an empty
+list, and no YAML layer contributes a value. It supplies `app.name`, the
+application's displayed name.
 
 It is **not** the owner of the application's version. `app.version` has exactly one
 source: the installed distribution's declared version, resolved by
@@ -108,7 +108,7 @@ All environment variables use the double-underscore (`__`) delimiter for nesting
 | `STALE_FILE_THRESHOLD_HOURS`  | `stale_file_threshold_hours` | `24`      | Temp file cleanup threshold     |
 | `STALE_PROCESSING_TIMEOUT_MINUTES` | `stale_processing_timeout_minutes` | `30` | **The one stale horizon.** Ages a processing log past which "this job is stuck" is asserted, shared by the boot-time `UPLOADED` marker and the periodic `PROCESSING` sweep. It bounds time to *first report*, not job lifetime: a legitimately long rebuild can be flipped to `FAILED` at the horizon and later overwritten back to `COMPLETED` by the worker's own commit. See [Architecture](architecture.md#stale-processing-log-cleanup). |
 | `RATE_LIMITER_FAIL_CLOSED`    | `rate_limiter_fail_closed` | `true`      | Fail-closed on Redis outage     |
-| `CORS_ORIGINS`                | `cors_origins`           | `["http://localhost:3000", "http://localhost:5173"]` | Allowed CORS origins (from `app.yaml`) |
+| `CORS_ORIGINS`                | `cors_origins`           | `[]`           | Allowed CORS origins. Defaults to the empty list; no YAML layer supplies origins, so a Compose run's only default origin is the base compose `environment:` default `${CORS_ORIGINS:-["http://localhost:5173"]}` |
 | `TEMP_PASSWORD_TTL_SECONDS`   | `temp_password_ttl_seconds` | `86400`     | Temp password Redis TTL (min 60s) |
 | `FRONTEND__DIST_DIR`          | `frontend.dist_dir`    | `frontend/dist` | Location of the built SPA bundle. The **single** configured source for both the static mount and the `static_files` component of `/health/detailed`: it is resolved to an absolute path once, and both read the one availability predicate, so the route table and the health verdict cannot disagree. The bundle counts as available only when the directory exists **and** carries an `index.html` — a `dist` directory without one is reported `unavailable` and is not mounted. Container `HEALTHCHECK` is unchanged. |
 
@@ -307,7 +307,7 @@ In development, default credentials are permitted but a warning is logged.
 - `CORS_ORIGINS` must be explicitly configured in production
 - The application validates CORS configuration at startup and raises an error if origins are not set in production mode
 - `Settings.validate_cors_origins` refuses a `"*"` wildcard outright in production, naming the wildcard and how to remove it; in every other tier the wildcard and any non-`http(s)` entry are dropped with a warning
-- `Settings.validate_cors_origins_not_placeholder` additionally refuses the known placeholder origins (`http://localhost:3000`, `http://localhost:5173`, `https://example.com`, `https://your-domain.com`) in production
+- `Settings.validate_cors_origins_not_placeholder` additionally refuses the known placeholder origins — the `CorsOriginsPlaceholder` vocabulary (`http://localhost:3000`, `http://localhost:5173`, `https://example.com`, `https://your-domain.com`) — in production. No YAML layer supplies origins, so an unconfigured production start surfaces only the Compose-supplied default `http://localhost:5173`; an explicitly supplied placeholder is still refused.
 
 ### Temp Password TTL
 

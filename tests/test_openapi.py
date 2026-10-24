@@ -294,10 +294,13 @@ class TestDocumentUrlsAreGatedTogether:
         environment is ``PRODUCTION``, rather than by building a full production
         settings object: the unrelated production credential/CORS guards would
         otherwise dominate this test's failure surface, which is the document
-        URLs and nothing else.
+        URLs and nothing else. ``CORS_ORIGINS`` is supplied explicitly because no
+        YAML layer supplies origins (CFG-109), so the production CORS guard would
+        otherwise abort ``create_app`` before the document URLs are read.
         """
         monkeypatch.setenv("ENV", "development")
         monkeypatch.setenv("JWT__SECRET_KEY", "test_secret_key_change_in_production")
+        monkeypatch.setenv("CORS_ORIGINS", '["https://docs.example.org"]')
 
         import mkobi.app as app_module
 

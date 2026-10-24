@@ -13,7 +13,11 @@ from pydantic_settings import BaseSettings, YamlConfigSettingsSource
 from pydantic_settings.sources import PydanticBaseSettingsSource
 from platformdirs import user_data_dir
 
-from mkobi.models.enums import EnvironmentEnum, FileExtensionEnum
+from mkobi.models.enums import (
+    CorsOriginsPlaceholder,
+    EnvironmentEnum,
+    FileExtensionEnum,
+)
 
 # Installed distribution whose metadata declares the advertised application
 # version. Named once so the resolver and its error message cannot disagree.
@@ -833,14 +837,6 @@ class Settings(BaseSettings):
             raise ValueError("debug=True is not allowed in production environment")
         return self
 
-    # --- Placeholder CORS origins that should never be used in production ---
-    CORS_ORIGINS_PLACEHOLDERS: ClassVar[set[str]] = {
-        "http://localhost:3000",
-        "http://localhost:5173",
-        "https://example.com",
-        "https://your-domain.com",
-    }
-
     @model_validator(mode="after")
     def validate_cors_origins_not_placeholder(self) -> "Settings":
         """Validate CORS origins do not contain placeholder values in production.
@@ -852,7 +848,7 @@ class Settings(BaseSettings):
         if self.environment == EnvironmentEnum.PRODUCTION:
             invalid_origins = [
                 origin for origin in self.cors_origins
-                if origin in self.CORS_ORIGINS_PLACEHOLDERS
+                if origin in CorsOriginsPlaceholder.values()
             ]
             if invalid_origins:
                 raise ValueError(
