@@ -266,11 +266,14 @@ the row in `processing` for the periodic stale-processing sweep to find.
 with `progress=50` mid-job; previously the row stayed `uploaded` until it
 jumped straight to `completed`, so that branch was unreachable.
 
-A `completed` or `failed` row is also the **end of the file's life**: the input was
-removed before the transition was written, so a terminal status and an absent artefact
-are the same fact. A run that was **hard-killed** mid-job is the exception — it reaches
-no terminal state and no removal, so its file survives until the age-based sweep. See
-[Temp File Cleanup](file-cleanup.md#the-terminal-state-rule).
+A `completed` or `failed` row is the **end of the file's life**, though the unlink timing
+differs by path. On the **success** path the terminal `completed` row is committed first
+and the input file is removed only **after** the transaction commits — so there is a
+brief window in which a committed `completed` row still has its file present on disk.
+On the **failure** path the unlink runs in the `except BaseException` handler and so
+precedes the terminal row write. A run that was **hard-killed** mid-job is the exception
+— it reaches no terminal state and no removal, so its file survives until the age-based
+sweep. See [Temp File Cleanup](file-cleanup.md#the-terminal-state-rule).
 
 ### Task Queue
 
