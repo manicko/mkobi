@@ -11,6 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from mkobi.core.security import hash_password
+from mkobi.db.models.filters import Filter as FilterModel
 from mkobi.db.models.layout import Layout as LayoutModel
 from mkobi.db.models.processing_configs import ProcessingConfig
 from mkobi.db.repositories.user_repo import UserRepository
@@ -418,25 +419,56 @@ class TestFilterServiceIntegration:
         return FilterService(FilterRepository())
 
     @pytest.fixture
-    async def test_filter(self, filter_service, async_db_session):
-        """Create and return a filter for testing."""
-        return await filter_service.create_filter(
+    async def test_filter(self, filter_service, async_db_session, async_session_maker):
+        """Create and return a filter for testing.
+
+        ``create_filter`` now commits, so the row is durable and survives the
+        ``async_db_session`` teardown rollback. Clean it up through a fresh
+        session to keep later tests from colliding on the name.
+        """
+        created = await filter_service.create_filter(
             name="Test Filter",
             type_="select",
             config={"field": "category"},
             db=async_db_session,
         )
+        yield created
+        async with async_session_maker() as fresh:
+            await fresh.execute(delete(FilterModel).where(FilterModel.id == created.id))
+            await fresh.commit()
 
-    async def test_create_filter_with_db(self, filter_service, async_db_session):
-        """Test filter creation."""
+    async def test_create_filter_with_db(
+        self, filter_service, async_db_session, async_session_maker
+    ):
+        """Test filter creation and its durability.
+
+        A fresh session sees only committed rows, so the re-read below fails
+        (returns None) if the service omits its commit -- the discarded-write
+        guard.
+        """
+        unique_name = f"New Filter {uuid4().hex[:8]}"
         result = await filter_service.create_filter(
-            name="New Filter",
+            name=unique_name,
             type_="select",
             config={"field": "status"},
             db=async_db_session,
         )
         assert result is not None
-        assert result.name == "New Filter"
+        assert result.name == unique_name
+
+        async with async_session_maker() as fresh:
+            persisted = (
+                await fresh.execute(
+                    select(FilterModel.id).where(FilterModel.id == result.id)
+                )
+            ).scalar_one_or_none()
+        assert persisted == result.id
+
+        # Committed rows survive the async_db_session teardown rollback: clean
+        # up fresh.
+        async with async_session_maker() as fresh:
+            await fresh.execute(delete(FilterModel).where(FilterModel.id == result.id))
+            await fresh.commit()
 
     async def test_create_filter_invalid_type(self, filter_service, async_db_session):
         """Test filter creation with invalid type raises."""

@@ -82,6 +82,11 @@ class FilterService(IFilterService):
             if filter_obj is None:
                 raise ValueError("Failed to create filter")
 
+            # The service owns the unit of work: the repository flushes, this
+            # commit is the transaction boundary (get_db_dependency is
+            # commit-free by contract).
+            await db.commit()
+
             logger.info(
                 "Filter created: id=%s, name=%s, type=%s",
                 filter_obj.id,
