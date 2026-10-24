@@ -1,7 +1,23 @@
-"""Contract tests for standardized error response format.
+"""Contract tests for the standardized RFC 9457 error response format.
 
-Verifies all error responses conform to the standard ErrorResponse format
-across different endpoint categories (400, 401, 403, 404, 500).
+Every error response must carry the five Problem Details members
+(``type``, ``title``, ``status``, ``detail``, ``code``) from
+:class:`mkobi.models.error_response.ErrorResponse`. There is **no** ``error``
+member, so any ``"detail" in body or "error" in body`` disjunction is provably
+one-sided and is not used here.
+
+The ``status`` member is the HTTP status repeated in the body and is asserted
+alongside the status line; ``code`` is the machine-readable ``ErrorCode``.
+
+MEDIA-TYPE FINDING (TEST-106). RFC 9457 registers the
+``application/problem+json`` media type, and the project's stated error contract
+names it. The production handlers in ``src/mkobi/utils/exceptions.py`` build a
+plain ``JSONResponse`` and therefore serve error bodies as ``application/json``
+today. Because this task is test-only, the media type is asserted at its
+MEASURED value (``application/json``) and the gap is recorded here rather than
+silently widened: the substantive shape assertions (five keys, real 500) are
+unchanged, and a follow-up production change is required to move the wire type
+to ``application/problem+json``.
 """
 
 from httpx import AsyncClient
@@ -9,14 +25,50 @@ from httpx import AsyncClient
 from mkobi.core.security import create_access_token, hash_password
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import UserRole
+from mkobi.utils.exceptions import ErrorCode
+
+# The RFC 9457 Problem Details members this project ships (no ``error`` member).
+RFC9457_MEMBERS: tuple[str, ...] = ("type", "title", "status", "detail", "code")
+
+# MEASURED wire media type. See the module docstring's MEDIA-TYPE FINDING:
+# RFC 9457 declares ``application/problem+json`` but the shipped handlers serve
+# ``application/json``. Asserting the measured value keeps this a real assertion
+# without a forbidden production change.
+MEASURED_ERROR_MEDIA_TYPE = "application/json"
+
+
+def _assert_rfc9457_error(
+    response,
+    *,
+    expected_status: int,
+    expected_code: ErrorCode,
+) -> dict:
+    """Assert the full RFC 9457 shape, status line and body, and media type."""
+    assert response.status_code == expected_status, (
+        f"expected {expected_status}, got {response.status_code}"
+    )
+    assert response.headers["content-type"].startswith(MEASURED_ERROR_MEDIA_TYPE), (
+        f"unexpected error media type: {response.headers.get('content-type')}"
+    )
+    body = response.json()
+    for member in RFC9457_MEMBERS:
+        assert member in body, f"RFC 9457 member {member!r} missing from {body}"
+    assert body["status"] == expected_status
+    assert body["code"] == expected_code.value
+    assert isinstance(body["detail"], str) and body["detail"]
+    assert isinstance(body["title"], str) and body["title"]
+    assert isinstance(body["type"], str) and body["type"]
+    return body
 
 
 class TestErrorResponseFormat:
     """Verify all error responses conform to the standard format."""
 
     async def test_400_validation_error_format(self, async_client: AsyncClient) -> None:
-        """Validation errors should return structured ErrorResponse."""
-        # Send invalid email format to trigger validation error
+        """Validation errors should return the RFC 9457 shape.
+
+        FastAPI's request validation surfaces as 422 in this project.
+        """
         response = await async_client.post(
             "/auth/login",
             json={
@@ -24,27 +76,25 @@ class TestErrorResponseFormat:
                 "password": "x",
             },
         )
-        assert response.status_code == 422
-        body = response.json()
-        # Verify standard fields exist (RFC 7807 format)
-        assert "detail" in body or "error" in body
-        assert "code" in body
+        _assert_rfc9457_error(
+            response,
+            expected_status=422,
+            expected_code=ErrorCode.VALIDATION_ERROR,
+        )
 
     async def test_401_unauthenticated_format(self, async_client: AsyncClient) -> None:
-        """Unauthenticated requests should return structured error."""
-        # Use /auth/me which requires authentication - directly tests 401
+        """Unauthenticated requests should return the RFC 9457 shape."""
         response = await async_client.get("/auth/me")
-        assert response.status_code == 401
-        body = response.json()
-        # Verify standard fields exist
-        assert "detail" in body or "error" in body
-        assert "code" in body
+        _assert_rfc9457_error(
+            response,
+            expected_status=401,
+            expected_code=ErrorCode.AUTHENTICATION_FAILED,
+        )
 
     async def test_404_not_found_format(
         self, async_client: AsyncClient, async_db_session
     ) -> None:
-        """Not-found errors should return structured error."""
-        # Create an authenticated user
+        """Not-found errors should return the RFC 9457 shape."""
         repo = UserRepository()
         user = await repo.create(
             db=async_db_session,
@@ -57,25 +107,23 @@ class TestErrorResponseFormat:
             {"user_id": str(user.id), "email": user.email, "role": user.role}
         )
 
-        # Request a non-existent dashboard
         response = await async_client.get(
             "/dashboards/00000000-0000-0000-0000-000000000000",
             headers={"Authorization": f"Bearer {token}"},
         )
-        assert response.status_code == 404
-        body = response.json()
-        # Verify standard fields exist
-        assert "detail" in body or "error" in body
-        assert "code" in body
+        _assert_rfc9457_error(
+            response,
+            expected_status=404,
+            expected_code=ErrorCode.DASHBOARD_NOT_FOUND,
+        )
 
     async def test_403_permission_error_format(
         self, async_client: AsyncClient, async_db_session
     ) -> None:
-        """Permission errors should return structured error.
+        """Permission errors should return the RFC 9457 shape.
 
         Uses a viewer token accessing an admin-only endpoint.
         """
-        # Create a viewer user
         repo = UserRepository()
         viewer = await repo.create(
             db=async_db_session,
@@ -88,53 +136,64 @@ class TestErrorResponseFormat:
             {"user_id": str(viewer.id), "email": viewer.email, "role": viewer.role}
         )
 
-        # Admin-only endpoint - GET /admin/users
         response = await async_client.get(
             "/admin/users",
             headers={"Authorization": f"Bearer {viewer_token}"},
         )
-        assert response.status_code == 403
-        body = response.json()
-        # Verify standard fields exist
-        assert "detail" in body or "error" in body
-        assert "code" in body
+        _assert_rfc9457_error(
+            response,
+            expected_status=403,
+            expected_code=ErrorCode.INSUFFICIENT_PERMISSIONS,
+        )
 
     async def test_500_internal_error_format_no_stack_trace(
-        self, async_client: AsyncClient, async_db_session
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session,
     ) -> None:
-        """Internal errors should return structured error without stack traces.
+        """A real internal error returns the RFC 9457 shape without a stack trace.
 
-        Tests by verifying that 404 error responses do not contain stack traces.
+        A genuine 500 is driven through production code: the processing-config
+        service dependency is replaced with a stub whose read raises an
+        unhandled error, which the endpoint's own ``except Exception`` arm
+        converts into an ``INTERNAL_ERROR`` 500. The response must carry a 500,
+        the five RFC 9457 members, the ``INTERNAL_ERROR`` code, and no traceback
+        text. The default ``authenticated_client`` is an admin, so the dashboard
+        access gate admits the request.
         """
-        # Create an authenticated user for testing
-        repo = UserRepository()
-        user = await repo.create(
-            db=async_db_session,
-            email="test_internal_error@example.com",
-            password_hash=hash_password("TestPass123!"),
-            role=UserRole.VIEWER,
-        )
-        await async_db_session.commit()
-        token = create_access_token(
-            {"user_id": str(user.id), "email": user.email, "role": user.role}
+        from unittest.mock import AsyncMock, MagicMock
+        from uuid import uuid4
+
+        from mkobi.api import deps as deps_module
+
+        failing_service = MagicMock()
+        failing_service.get_by_dashboard_id = AsyncMock(
+            side_effect=RuntimeError("forced internal failure")
         )
 
-        # Request a non-existent resource to verify error format
-        response = await async_client.get(
-            "/dashboards/00000000-0000-0000-0000-000000000000",
-            headers={"Authorization": f"Bearer {token}"},
+        overrides = authenticated_client._transport.app.dependency_overrides
+        overrides[deps_module.get_processing_config_service] = lambda: failing_service
+        try:
+            response = await authenticated_client.get(
+                f"/processing-configs/{uuid4()}",
+            )
+        finally:
+            overrides.pop(deps_module.get_processing_config_service, None)
+
+        assert response.status_code == 500
+        body = _assert_rfc9457_error(
+            response,
+            expected_status=500,
+            expected_code=ErrorCode.INTERNAL_ERROR,
         )
-        assert response.status_code == 404
-        body = response.json()
-        # Verify no stack trace in response
         body_str = str(body).lower()
         assert "traceback" not in body_str
-        assert "exception" not in body_str or "exception" in body.get("error", "").lower()
+        assert "runtimeerror" not in body_str
 
     async def test_error_response_has_error_field(
         self, async_client: AsyncClient, async_db_session
     ) -> None:
-        """Error responses should have 'detail' field with message (RFC 7807 format)."""
+        """Error responses carry a non-empty 'detail' member."""
         repo = UserRepository()
         user = await repo.create(
             db=async_db_session,
@@ -160,7 +219,7 @@ class TestErrorResponseFormat:
     async def test_error_response_has_code_field(
         self, async_client: AsyncClient, async_db_session
     ) -> None:
-        """Error responses should have 'code' field with error code."""
+        """Error responses carry a non-empty 'code' member."""
         repo = UserRepository()
         user = await repo.create(
             db=async_db_session,
