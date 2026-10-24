@@ -20,6 +20,8 @@ with, and pin it so the ``307`` cannot silently return.
 from fastapi import FastAPI, status
 from httpx import AsyncClient
 
+from mkobi.app import API_PREFIX
+
 # The four collection paths whose declared shape is the trailing-slash form.
 COLLECTION_PATHS = [
     "/users",
@@ -126,29 +128,39 @@ class TestServedAndDeclaredPathsAgree:
         declared = set(schema["paths"])
 
         expected = {
-            "/api/v1/users/",
-            "/api/v1/dashboards/",
-            "/api/v1/graphs/",
-            "/api/v1/admin/logs/",
+            f"{API_PREFIX}/users/",
+            f"{API_PREFIX}/dashboards/",
+            f"{API_PREFIX}/graphs/",
+            f"{API_PREFIX}/admin/logs/",
         }
         assert expected <= declared, f"missing declared slash paths: {expected - declared}"
 
         # The no-slash variants of exactly these four paths are not declared.
         for path in COLLECTION_PATHS:
-            assert f"/api/v1{path}" not in declared, (
-                f"the no-slash variant /api/v1{path} is declared, which would "
+            assert f"{API_PREFIX}{path}" not in declared, (
+                f"the no-slash variant {API_PREFIX}{path} is declared, which would "
                 "make the served shape the undeclared one"
             )
 
     def test_collection_paths_are_the_only_trailing_slash_paths(self) -> None:
-        """Exactly these four paths end in a slash in the published document."""
+        """Within the API surface, exactly these four paths end in a slash.
+
+        The census is scoped to the ``API_PREFIX`` subtree: the one other
+        trailing-slash path in the document is the root identity route ``/``
+        (registered deliberately, ahead of the SPA mount), which is not part of
+        the API surface this test is about. Within the API surface, these four
+        collection paths must be the only trailing-slash paths, so the served
+        shape cannot drift.
+        """
         schema = _app().openapi()
-        trailing = {p for p in schema["paths"] if p.endswith("/")}
+        trailing = {
+            p for p in schema["paths"] if p.endswith("/") and p.startswith(f"{API_PREFIX}/")
+        }
         expected = {
-            "/api/v1/users/",
-            "/api/v1/dashboards/",
-            "/api/v1/graphs/",
-            "/api/v1/admin/logs/",
+            f"{API_PREFIX}/users/",
+            f"{API_PREFIX}/dashboards/",
+            f"{API_PREFIX}/graphs/",
+            f"{API_PREFIX}/admin/logs/",
         }
         assert trailing == expected
 

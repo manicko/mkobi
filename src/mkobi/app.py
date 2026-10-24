@@ -9,7 +9,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -48,6 +48,12 @@ setup_logging(
 )
 
 logger = logging.getLogger(__name__)
+
+# The mounted prefix every API router shares. Declared once so the eleven
+# registrations below cannot drift apart; the frontend default
+# (frontend/src/shared/config/env.ts) is checked against this value by the
+# cross-language parity test in env.test.ts (CFG-113).
+API_PREFIX: Final[str] = "/api/v1"
 
 
 def _terminate_process() -> None:
@@ -302,18 +308,18 @@ def create_app() -> FastAPI:
     # Configure security headers middleware
     application.add_middleware(SecurityHeadersMiddleware)
 
-    # Register routers with /api/v1 prefix
-    application.include_router(routes.auth.router, prefix="/api/v1")
-    application.include_router(routes.users.router, prefix="/api/v1")
-    application.include_router(routes.dashboards.router, prefix="/api/v1")
-    application.include_router(routes.graphs.router, prefix="/api/v1")
-    application.include_router(routes.layouts.router, prefix="/api/v1")
-    application.include_router(routes.upload.router, prefix="/api/v1")
-    application.include_router(routes.data.router, prefix="/api/v1")
-    application.include_router(routes.client_errors.router, prefix="/api/v1")
-    application.include_router(routes.processing_configs.router, prefix="/api/v1")
-    application.include_router(routes.processing_logs.router, prefix="/api/v1")
-    application.include_router(routes.admin.router, prefix="/api/v1")
+    # Register routers under the shared API prefix (declared once above).
+    application.include_router(routes.auth.router, prefix=API_PREFIX)
+    application.include_router(routes.users.router, prefix=API_PREFIX)
+    application.include_router(routes.dashboards.router, prefix=API_PREFIX)
+    application.include_router(routes.graphs.router, prefix=API_PREFIX)
+    application.include_router(routes.layouts.router, prefix=API_PREFIX)
+    application.include_router(routes.upload.router, prefix=API_PREFIX)
+    application.include_router(routes.data.router, prefix=API_PREFIX)
+    application.include_router(routes.client_errors.router, prefix=API_PREFIX)
+    application.include_router(routes.processing_configs.router, prefix=API_PREFIX)
+    application.include_router(routes.processing_logs.router, prefix=API_PREFIX)
+    application.include_router(routes.admin.router, prefix=API_PREFIX)
 
     @application.get("/health", tags=["health"])
     async def health_check() -> Response:

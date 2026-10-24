@@ -17,6 +17,7 @@ from typing import Any, get_origin
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
+from mkobi.app import API_PREFIX
 from mkobi.main import app as application
 from mkobi.models.data import FilterValuesResponse
 
@@ -29,7 +30,7 @@ _COLLECTION_ROUTE_EXEMPTIONS: set[tuple[str, str]] = {
     # dashboard-wide row caps (``DATA__MAX_ROWS_PER_GRAPH`` /
     # ``DATA__MAX_ROWS_TOTAL``); it is not a paginated collection surface and
     # the brief explicitly leaves it alone.
-    ("GET", "/api/v1/data/aggregated"),
+    ("GET", f"{API_PREFIX}/data/aggregated"),
 }
 
 # Wrapper response models whose payload *is* a collection, so the route that

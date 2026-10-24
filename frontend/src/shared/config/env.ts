@@ -3,8 +3,9 @@
  *
  * `baseURL` is read from `VITE_API_URL` when set, otherwise it defaults to the
  * same-origin `/api/v1` path that the dev proxy and the production reverse
- * proxy both serve. One accessor keeps the value in exactly one place: the
- * axios instance and any future consumer agree by construction.
+ * proxy both serve. This default MUST equal the backend's single declared
+ * prefix, `src/mkobi/app.py::API_PREFIX`; the cross-language parity test in
+ * `env.test.ts` fails if the two drift (CFG-113).
  */
 const DEFAULT_API_BASE_URL = '/api/v1'
 

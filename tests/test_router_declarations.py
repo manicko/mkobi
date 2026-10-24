@@ -26,8 +26,10 @@ from typing import Any
 from fastapi import FastAPI, status
 from httpx import AsyncClient, ASGITransport
 
-# The mounted prefix every API router shares.
-API_PREFIX = "/api/v1"
+from mkobi.app import API_PREFIX
+
+# The mounted prefix every API router shares comes from the single declared
+# source in app.py.
 
 # One served slash path under the dashboards subtree and one outside it. Both
 # are declared with the trailing slash, so the no-slash variant exercises the

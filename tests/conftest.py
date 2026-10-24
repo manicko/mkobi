@@ -730,6 +730,7 @@ async def async_client(async_db_session):
     from mkobi.main import app
     import httpx
     from httpx import ASGITransport
+    from mkobi.app import API_PREFIX
     from mkobi.core.temp_password_store import TempPasswordStore
 
     # Override the database dependency to use test session
@@ -754,7 +755,7 @@ async def async_client(async_db_session):
 
     transport = ASGITransport(app=app)
     async with httpx.AsyncClient(
-        transport=transport, base_url="http://testserver/api/v1"
+        transport=transport, base_url=f"http://testserver{API_PREFIX}"
     ) as client:
         yield client
 
