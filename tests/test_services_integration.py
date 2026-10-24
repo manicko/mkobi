@@ -7,11 +7,12 @@ without mocking. Every service method call explicitly passes db=async_db_session
 import pytest
 from uuid import uuid4
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from mkobi.core.security import hash_password
 from mkobi.db.models.layout import Layout as LayoutModel
+from mkobi.db.models.processing_configs import ProcessingConfig
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.access_repo import AccessRepository
@@ -608,8 +609,15 @@ class TestProcessingConfigServiceIntegration:
 
         return ProcessingSettingsModel(separator=",", encoding="UTF-8")
 
-    async def test_create_config_with_db(self, config_service, async_db_session, dashboard_id, valid_settings):
-        """Test processing config creation."""
+    async def test_create_config_with_db(
+        self, config_service, async_db_session, async_session_maker, dashboard_id, valid_settings
+    ):
+        """Test processing config creation and its durability.
+
+        A fresh session sees only committed rows, so the re-read below fails
+        (returns None) if the service omits its commit -- this is the
+        discarded-write guard.
+        """
         result = await config_service.create_processing_config(
             dashboard_id=dashboard_id,
             settings=valid_settings,
@@ -617,6 +625,82 @@ class TestProcessingConfigServiceIntegration:
         )
         assert result is not None
         assert result.dashboard_id == dashboard_id
+
+        # A discarded write must fail here: a fresh session sees only committed
+        # rows, so a missing commit makes this read return None.
+        async with async_session_maker() as fresh:
+            persisted = (
+                await fresh.execute(
+                    select(ProcessingConfig.dashboard_id).where(
+                        ProcessingConfig.dashboard_id == dashboard_id
+                    )
+                )
+            ).scalar_one_or_none()
+        assert persisted == dashboard_id
+
+        # Committed rows survive the async_db_session teardown rollback: clean
+        # up through a fresh session.
+        async with async_session_maker() as fresh:
+            await fresh.execute(
+                delete(ProcessingConfig).where(
+                    ProcessingConfig.dashboard_id == dashboard_id
+                )
+            )
+            await fresh.commit()
+
+    async def test_delete_config_is_durable(
+        self, config_service, async_db_session, async_session_maker, dashboard_id, valid_settings
+    ):
+        """A DELETE removes the row durably, visible from a fresh session."""
+        await config_service.upsert(
+            dashboard_id=dashboard_id, db=async_db_session, settings=valid_settings
+        )
+        deleted = await config_service.delete(dashboard_id, db=async_db_session)
+        assert deleted is True
+
+        async with async_session_maker() as fresh:
+            still_there = (
+                await fresh.execute(
+                    select(ProcessingConfig.dashboard_id).where(
+                        ProcessingConfig.dashboard_id == dashboard_id
+                    )
+                )
+            ).scalar_one_or_none()
+        assert still_there is None
+
+    async def test_upsert_update_is_durable(
+        self, config_service, async_db_session, async_session_maker, dashboard_id, valid_settings
+    ):
+        """The upsert-update branch commits: a fresh session sees the new settings."""
+        from mkobi.models.types import ProcessingSettingsModel
+
+        await config_service.upsert(
+            dashboard_id=dashboard_id, db=async_db_session, settings=valid_settings
+        )
+        updated_settings = ProcessingSettingsModel(separator=";", encoding="UTF-8")
+        await config_service.upsert(
+            dashboard_id=dashboard_id, db=async_db_session, settings=updated_settings
+        )
+
+        async with async_session_maker() as fresh:
+            stored = (
+                await fresh.execute(
+                    select(ProcessingConfig.settings).where(
+                        ProcessingConfig.dashboard_id == dashboard_id
+                    )
+                )
+            ).scalar_one_or_none()
+        assert stored is not None
+        assert stored["separator"] == ";"
+
+        # Clean up the committed row through a fresh session.
+        async with async_session_maker() as fresh:
+            await fresh.execute(
+                delete(ProcessingConfig).where(
+                    ProcessingConfig.dashboard_id == dashboard_id
+                )
+            )
+            await fresh.commit()
 
     async def test_create_config_invalid_settings(self, config_service, async_db_session, dashboard_id):
         """Test config creation with empty settings raises."""
@@ -671,7 +755,9 @@ class TestProcessingConfigServiceIntegration:
         with pytest.raises(ValidationError):
             ProcessingSettingsModel.model_validate({"date_format": 2024})
 
-    async def test_create_config_valid_type_settings(self, config_service, async_db_session, dashboard_id):
+    async def test_create_config_valid_type_settings(
+        self, config_service, async_db_session, async_session_maker, dashboard_id
+    ):
         """Test config creation with valid typed settings passes validation."""
         from mkobi.models.types import ProcessingSettingsModel
 
@@ -689,7 +775,18 @@ class TestProcessingConfigServiceIntegration:
         assert result is not None
         assert result.dashboard_id == dashboard_id
 
-    async def test_create_config_missing_fields_no_type_validation(self, config_service, async_db_session, dashboard_id):
+        # The create committed; clean up through a fresh session.
+        async with async_session_maker() as fresh:
+            await fresh.execute(
+                delete(ProcessingConfig).where(
+                    ProcessingConfig.dashboard_id == dashboard_id
+                )
+            )
+            await fresh.commit()
+
+    async def test_create_config_missing_fields_no_type_validation(
+        self, config_service, async_db_session, async_session_maker, dashboard_id
+    ):
         """Test that missing optional fields are not type-validated (pass validation)."""
         from mkobi.models.types import ProcessingSettingsModel
 
@@ -700,7 +797,18 @@ class TestProcessingConfigServiceIntegration:
         )
         assert result is not None
 
-    async def test_get_config_with_db(self, config_service, async_db_session, dashboard_id, valid_settings):
+        # The create committed; clean up through a fresh session.
+        async with async_session_maker() as fresh:
+            await fresh.execute(
+                delete(ProcessingConfig).where(
+                    ProcessingConfig.dashboard_id == dashboard_id
+                )
+            )
+            await fresh.commit()
+
+    async def test_get_config_with_db(
+        self, config_service, async_db_session, async_session_maker, dashboard_id, valid_settings
+    ):
         """Test getting config by dashboard ID."""
         await config_service.create_processing_config(
             dashboard_id=dashboard_id,
@@ -712,8 +820,18 @@ class TestProcessingConfigServiceIntegration:
         )
         assert result is not None
         assert result.dashboard_id == dashboard_id
+        # Delete the committed row through a fresh session.
+        async with async_session_maker() as fresh:
+            await fresh.execute(
+                delete(ProcessingConfig).where(
+                    ProcessingConfig.dashboard_id == dashboard_id
+                )
+            )
+            await fresh.commit()
 
-    async def test_update_config_with_db(self, config_service, async_db_session, dashboard_id, valid_settings):
+    async def test_update_config_with_db(
+        self, config_service, async_db_session, async_session_maker, dashboard_id, valid_settings
+    ):
         """Test updating processing config."""
         from mkobi.models.types import ProcessingSettingsModel
 
@@ -729,8 +847,18 @@ class TestProcessingConfigServiceIntegration:
             db=async_db_session,
         )
         assert result is not None
+        # Both writes committed; clean up through a fresh session.
+        async with async_session_maker() as fresh:
+            await fresh.execute(
+                delete(ProcessingConfig).where(
+                    ProcessingConfig.dashboard_id == dashboard_id
+                )
+            )
+            await fresh.commit()
 
-    async def test_delete_config_with_db(self, config_service, async_db_session, dashboard_id, valid_settings):
+    async def test_delete_config_with_db(
+        self, config_service, async_db_session, async_session_maker, dashboard_id, valid_settings
+    ):
         """Test deleting processing config."""
         await config_service.create_processing_config(
             dashboard_id=dashboard_id,
@@ -741,6 +869,17 @@ class TestProcessingConfigServiceIntegration:
             dashboard_id, db=async_db_session
         )
         assert result is True
+
+        # The delete committed; a fresh session must not see the row.
+        async with async_session_maker() as fresh:
+            gone = (
+                await fresh.execute(
+                    select(ProcessingConfig.dashboard_id).where(
+                        ProcessingConfig.dashboard_id == dashboard_id
+                    )
+                )
+            ).scalar_one_or_none()
+        assert gone is None
 
 
 # ========== ProcessingLogService Integration Tests ==========

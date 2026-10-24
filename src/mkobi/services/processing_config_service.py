@@ -155,6 +155,9 @@ class ProcessingConfigService(IProcessingConfigService):
 
         Raises:
             ValueError: If settings structure is incorrect.
+
+        The create/update is committed before this method returns, so the
+        caller's request session can close without discarding the write.
         """
         logger.info("Upsert config: dashboard_id=%s", dashboard_id)
 
@@ -178,6 +181,10 @@ class ProcessingConfigService(IProcessingConfigService):
                 raise ValueError(
                     f"Failed to update config for dashboard {dashboard_id}"
                 )
+            # The service owns the unit of work: the repository flushes, this
+            # commit is the transaction boundary (get_db_dependency is
+            # commit-free by contract).
+            await db.commit()
             logger.info("Config updated: dashboard_id=%s", dashboard_id)
             updated_settings = ProcessingSettingsModel.model_validate(updated.settings)
             return cast(
@@ -201,6 +208,9 @@ class ProcessingConfigService(IProcessingConfigService):
                 raise ValueError(
                     f"Failed to create config for dashboard {dashboard_id}"
                 )
+            # Same transaction boundary as the update branch above: commit only
+            # after the repository write succeeds.
+            await db.commit()
             logger.info("Config created: dashboard_id=%s", dashboard_id)
             created_settings = ProcessingSettingsModel.model_validate(created.settings)
             return cast(
@@ -223,12 +233,14 @@ class ProcessingConfigService(IProcessingConfigService):
             db: Async database session.
 
         Returns:
-            True if deletion successful.
+            True if deletion successful. The removal is committed before this
+            method returns on the success path; a not-found delete is a no-op.
         """
         logger.info("Deleting config: dashboard_id=%s", dashboard_id)
 
         result: bool = await self.config_repo.delete(dashboard_id, db)
         if result:
+            await db.commit()
             logger.info("Config deleted: dashboard_id=%s", dashboard_id)
         else:
             logger.warning(
