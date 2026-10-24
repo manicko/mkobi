@@ -155,9 +155,12 @@ exactly one optional suffix segment, so a two-segment name such as
 
 `setup_test_database` requests `recreate_test_database()` against this run's name. The
 starter terminates connections to that name, drops it, recreates it and applies the
-Alembic chain. Because the name is per-run, the sequence cannot terminate another
-process's connections or drop another process's database — which is precisely what it
-used to do when every process resolved the same `bidb_test`.
+Alembic chain. The entire sequence is guarded by a Redis-based recreation lock
+(`db/test_database_lock.py::acquire_test_database_recreate_lock`) held across
+`_apply_migrations`, so two xdist workers resolving the same database name cannot
+interleave drop/create/migrate. Because the name is per-run, the sequence cannot
+terminate another process's connections or drop another process's database — which is
+precisely what it used to do when every process resolved the same `bidb_test`.
 
 The teardown in `pytest_sessionfinish` drops the same name over the same admin
 connection path via `DatabaseStarter.drop_test_database`, and it is **guarded**: the module-level `_test_db_created` flag is set

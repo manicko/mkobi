@@ -149,7 +149,7 @@ The created row also carries a `created_by` column (`UUID REFERENCES users(id) O
 | Status | Condition                    | Detail                       |
 | ------ | ---------------------------- | ---------------------------- |
 | `403`  | Caller is not admin          | Forbidden                    |
-| `422`  | Duplicate name               | Validation error             |
+| `409`  | Duplicate name               | `DUPLICATE_RESOURCE`         |
 
 ---
 

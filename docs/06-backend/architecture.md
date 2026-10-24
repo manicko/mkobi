@@ -342,8 +342,12 @@ The gate certifies two disjoint sets, one per entrypoint, so each process gates 
   `UnsafeTestDatabaseRecreationError` — it is never logged and ignored
 - `RECREATE_TEST_DB` can therefore *select* recreation inside a test tier; it can
   no longer authorise one anywhere else
-- On success: terminates existing connections, drops and recreates the database,
-  then applies Alembic migrations
+  - On success: terminates existing connections, drops and recreates the database,
+    then applies Alembic migrations
+  - The entire recreation (drop, create, grant, migrate) is guarded by a Redis-based
+    recreation lock (`db/test_database_lock.py::acquire_test_database_recreate_lock`);
+    the lock is held across `_apply_migrations` as well, so two xdist workers that both
+    resolve the same test database name cannot interleave recreate and migrate.
 
 ### Step 7: Application Ready
 

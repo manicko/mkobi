@@ -203,6 +203,15 @@ Delete a user account. Admin only.
 | ------ | ---------------------------- | ---------------------------- |
 | `403`  | Caller is not admin          | Forbidden                    |
 | `404`  | User not found               | `User not found`             |
+| `403`  | Deleting the last admin      | `User cannot be deleted`     |
+
+> Deleting the last remaining administrator is refused. The deletion path locks the
+> admin user set with `SELECT ... FOR UPDATE` (via `UserRepository.get_admins_for_update`)
+> and rejects the request when no other admin would remain, preventing an
+> accidental lockout of the administrative interface. The service raises
+> `ValueError("Cannot delete admin if there are other users in the system.
+> Assign another admin first.")`, which the endpoint maps to a `403 PERMISSION_DENIED`
+> with detail `"User cannot be deleted"`.
 
 ---
 

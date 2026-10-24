@@ -287,7 +287,10 @@ wired.
 
 This page **never named either helper**, so no claim here needed retracting. The live
 retention sweep is `DatabaseStarter.cleanup_old_logs`, called from startup; it is the
-copy with the `<= 0` retention guard and the deliberate engine separation.
+copy with the `<= 0` retention guard and the deliberate engine separation. When
+`finished_at` is null (e.g. a job interrupted mid-run), it falls back to `started_at`
+for the age comparison so a row without a finished timestamp is still receded by the
+`STALE_FILE_THRESHOLD_HOURS` horizon.
 
 Three further selectors were removed outside this module and are documented above under
 [The `*.csv*` glob is an age sweep, not a selector](#the-csv-glob-is-an-age-sweep-not-a-selector):

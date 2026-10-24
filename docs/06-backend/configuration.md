@@ -130,12 +130,13 @@ All environment variables use the double-underscore (`__`) delimiter for nesting
 >   undeclared default produces on its own. Its **failure direction** is declared (3 attempts, then
 >   `ConnectionError` and exit); its **transport bound** is not.
 > - `src/mkobi/core/task_queue.py::get_rq_queue` is `functools.cache`d, has live callers on the
->   upload enqueue path, and builds `redis.Redis(host=..., port=..., db=..., password=...)` with
->   neither a timeout nor a pinned retry. Neither bound above reaches it.
+>   upload enqueue path, and now **passes the bounded transport** (`socket_timeout`,
+>   `socket_connect_timeout`, and `_NO_RETRY`) explicitly — see TXN-107.
 >
-> Both are phase 01's surface (the rq-worker and dependency/queue topology), so neither is corrected
-> here. Any statement elsewhere that a Redis operation is bounded must be read as bounded **through
-> `core/redis_client.py`**.
+> The remaining `rq_worker_wrapper.py` sites are phase 01's surface
+> (the rq-worker topology), so neither bound reaches them there. Any statement elsewhere
+> that a Redis operation is bounded must be read as bounded **through `core/redis_client.py`**
+> **or** `core/task_queue.py::get_rq_queue` — not through the worker wrapper.
 
 ## Secrets Management
 
