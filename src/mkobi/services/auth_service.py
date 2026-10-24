@@ -123,6 +123,8 @@ class AuthService(IAuthService):
         password: str,
         db: AsyncSession,
         role: str = "viewer",
+        *,
+        commit: bool = True,
     ) -> UserRead:
         """Register new user.
 
@@ -131,6 +133,12 @@ class AuthService(IAuthService):
             password: User password (will be hashed).
             db: Async database session.
             role: User role (admin, editor, viewer).
+            commit: When ``True`` (default) the created user is committed before
+                this method returns. A caller that owns a larger transaction
+                (for example ``approve_registration_request``, which writes the
+                user, the flag and the request status as one unit of work)
+                passes ``False`` so the write stays pending for that caller to
+                commit once.
 
         Returns:
             UserRead: Model without password.
@@ -160,7 +168,8 @@ class AuthService(IAuthService):
             if user is None:
                 raise ValueError("Error creating user")
 
-            await db.commit()
+            if commit:
+                await db.commit()
 
             logger.info(
                 "User successfully registered",
@@ -370,6 +379,8 @@ class AuthService(IAuthService):
         password: str,
         role: UserRole,
         db: AsyncSession,
+        *,
+        commit: bool = True,
     ) -> UserRead:
         """Create new user (admin only).
 
@@ -378,11 +389,16 @@ class AuthService(IAuthService):
             password: User password.
             role: User role.
             db: Async database session.
+            commit: Forwarded to ``register_user``. When ``True`` (default) the
+                user is committed here. When ``False`` the write is left pending
+                and the caller owns the commit — ``approve_registration_request``
+                uses this to commit the user together with the flag and request
+                status as one transaction.
 
         Returns:
             UserRead: Created user model.
         """
-        return await self.register_user(email, password, db, role)
+        return await self.register_user(email, password, db, role, commit=commit)
 
     async def register_request(
         self, email: str, ip: str | None, db: AsyncSession
@@ -637,12 +653,19 @@ class AuthService(IAuthService):
         """Approve a pending registration request and provision the user.
 
         Owns the whole transaction: create the user, set the
-        force_password_change flag, mark the request approved, commit, and only
-        then hand the temporary password to the store. The store is a
-        non-transactional side effect, so it must run after the commit that
-        makes the user real; a failure after the commit leaves an existing user
-        with a not-yet-retrievable credential (recoverable) instead of a live
-        retrieval token pointing at a user who does not exist.
+        force_password_change flag and mark the request approved as ONE unit of
+        work, committed EXACTLY ONCE by the single ``await db.commit()`` below,
+        and only then hand the temporary password to the store. The user row is
+        created with the commit suppressed (``create_user(..., commit=False)``)
+        so it does not commit on its own; the flag update and the status update
+        ride the same transaction. A failure at or before that single commit
+        therefore leaves nothing durable — no users row and no status change —
+        instead of a half-committed orphan account.
+
+        The store is a non-transactional side effect, so it must run after the
+        commit that makes the user real; a failure after the commit leaves an
+        existing user with a not-yet-retrievable credential (recoverable)
+        instead of a live retrieval token pointing at a user who does not exist.
 
         The store fails open by design and never raises, but it reports whether
         the write was attempted without a Redis fault. This method propagates
@@ -675,6 +698,7 @@ class AuthService(IAuthService):
             password=temp_password,
             role=UserRole.VIEWER,
             db=db,
+            commit=False,
         )
 
         # User must change the temporary password on first login.
@@ -686,6 +710,7 @@ class AuthService(IAuthService):
             db=db,
             reviewed_by=admin_user_id,
         )
+        # The ONE commit for all three rows: user, flag and request status.
         await db.commit()
 
         # Durable side effect placed after the commit on purpose: only now is

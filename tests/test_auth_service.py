@@ -670,6 +670,65 @@ class TestAuthService:
         assert order.index("store") > order.index("commit")
         assert order[-1] == "store"
 
+    async def test_approve_registration_request_commits_once_before_store(
+        self, mock_user_repo, mock_reg_request_repo
+    ):
+        """The approval path must commit exactly once, before the single store call.
+
+        The three-row write (user + force_password_change + request status) is one
+        transaction: ``register_user``'s own commit is suppressed via
+        ``commit=False``, so only the single ``await db.commit()`` in
+        ``approve_registration_request`` runs. The store must be called once and
+        only after it.
+        """
+        order: list[str] = []
+
+        mock_reg_request_repo.get_by_id = AsyncMock(return_value=self._make_pending_request())
+        mock_reg_request_repo.update_status = AsyncMock()
+
+        created = MagicMock(
+            id=uuid4(),
+            email="approve@example.com",
+            role=UserRole.VIEWER,
+            is_active=True,
+            password_hash=hash_password("TempPass123!"),
+        )
+        mock_user_repo.get_by_email = AsyncMock(return_value=None)
+        mock_user_repo.create = AsyncMock(return_value=created)
+        mock_user_repo.update = AsyncMock()
+
+        db = AsyncMock(spec=AsyncSession)
+
+        async def _commit() -> None:
+            order.append("commit")
+
+        db.commit = AsyncMock(side_effect=_commit)
+
+        store = AsyncMock()
+
+        def _store(*a, **k) -> bool:
+            order.append("store")
+            return True
+
+        store.store = AsyncMock(side_effect=_store)
+
+        auth_service = AuthService(
+            mock_user_repo, mock_reg_request_repo, temp_password_store=store
+        )
+
+        result = await auth_service.approve_registration_request(
+            request_id=uuid4(), admin_user_id=uuid4(), db=db
+        )
+
+        assert result is not None
+        # Exactly one commit on the success path.
+        assert order.count("commit") == 1
+        # The single commit precedes the single store call.
+        assert order == ["commit", "store"]
+        db.commit.assert_called_once()
+        store.store.assert_called_once()
+
+
     async def test_approve_registration_request_failed_commit_leaves_no_credential(
         self, mock_user_repo, mock_reg_request_repo
     ):
@@ -694,13 +753,14 @@ class TestAuthService:
         mock_user_repo.update = AsyncMock()
 
         db = AsyncMock(spec=AsyncSession)
-        # register_user commits the created user; the final commit (status +
-        # flag) is the one whose failure must prevent the credential write.
+        # The approval path commits exactly once (register_user's commit is
+        # suppressed via commit=False); this is the one commit whose failure
+        # must prevent the credential write.
         call_state = {"n": 0}
 
         async def _commit() -> None:
             call_state["n"] += 1
-            if call_state["n"] >= 2:
+            if call_state["n"] >= 1:
                 raise RuntimeError("commit failed")
 
         db.commit = AsyncMock(side_effect=_commit)
@@ -1154,14 +1214,14 @@ class TestApproveRegistrationRouteOrdering:
         failing_service = AuthService(
             mock_user_repo, mock_reg_request_repo, temp_password_store=store
         )
-        # register_user performs the first commit; the final commit (flag +
-        # status) is the one forced to fail here.
+        # The approval path commits exactly once; that single commit is the one
+        # forced to fail here.
         original_commit = async_db_session.commit
         commit_state = {"n": 0}
 
         async def _commit() -> None:
             commit_state["n"] += 1
-            if commit_state["n"] >= 2:
+            if commit_state["n"] >= 1:
                 raise RuntimeError("commit failed")
             await original_commit()
 

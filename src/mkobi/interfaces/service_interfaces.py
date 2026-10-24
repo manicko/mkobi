@@ -111,9 +111,11 @@ class IAuthService(abc.ABC):
     ) -> dict[str, Any] | None:
         """Approve a pending registration request.
 
-        Creates the user, sets the force-password-change flag, marks the request
-        approved, commits, and only then stores the temporary password so the
-        credential never becomes durable before the user exists.
+        Creates the user, sets the force-password-change flag and marks the
+        request approved as ONE transaction, committed exactly once, and only
+        then stores the temporary password, so the credential never becomes
+        durable before the user exists. A failure at or before that single
+        commit leaves nothing durable — no user row and no status change.
 
         Returns:
             dict with user_id, retrieval_token and credential_stored on success.
