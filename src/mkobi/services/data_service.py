@@ -520,11 +520,17 @@ class DataService(IDataService):
                 dashboard_id=log.dashboard_id, rows_processed=0,
                 message=f"Processing not complete. Status: {log.status}",
             )
-        graphs = await self.graph_repo.get_by_dashboard_id(log.dashboard_id, db)
-        rows_processed = 0
-        if graphs:
-            agg_data = await self.agg_repo.get_by_graph_id(graphs[0].id, db)
-            rows_processed = len(agg_data) if agg_data else 0
+        # The authoritative "rows processed" figure is the dashboard-wide true
+        # stored aggregate count -- the same quantity StorageManager.save_aggregates
+        # returns for the run and the figure the completion message reports
+        # (DP-106). It is recovered from the stored aggregates rather than a
+        # processing_logs column, so no schema change is needed. The previous
+        # ``len(get_by_graph_id(graphs[0].id))`` read counted one arbitrary chart
+        # from an unordered query (see DP-108) and disagreed with the other two
+        # surfaces for the same run.
+        rows_processed = await self.count_dashboard_aggregated_data(
+            log.dashboard_id, db
+        )
         return ProcessingResult(
             success=True, task_id=task_id,
             dashboard_id=log.dashboard_id, rows_processed=rows_processed,

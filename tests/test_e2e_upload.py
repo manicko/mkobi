@@ -16,10 +16,13 @@ from httpx import AsyncClient
 
 from mkobi.core.security import hash_password, create_access_token
 from mkobi.db.repositories.access_repo import AccessRepository
+from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
+from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import DashboardPermission, GraphType, ProcessingStatus
+from mkobi.services.data_service import DataService
 from mkobi.workers.data_worker import process_csv_background
 
 
@@ -141,8 +144,6 @@ class TestE2EUploadWorkflow:
         e2e_upload_dir: Path,
     ) -> None:
         """Test complete E2E flow with overwrite mode."""
-        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
-
         dashboard = e2e_dashboard["dashboard"]
         graph = e2e_dashboard["graph"]
 
@@ -192,7 +193,17 @@ class TestE2EUploadWorkflow:
         )
 
         assert result["success"] is True
-        assert result["rows_processed"] > 0
+
+        # DP-106: the three "rows processed" surfaces must AGREE on one run and
+        # equal the count of aggregate rows actually stored -- not merely be
+        # greater than zero. (1) the count returned by the run; (2) the figure
+        # persisted in the completion sentence; (3) get_processing_result's
+        # rows_processed. The stored count is queried through the same repository
+        # count surface DataService uses.
+        agg_repo = AggregatedDataRepository()
+        stored = await agg_repo.count_by_dashboard_id(dashboard.id, async_db_session)
+        assert stored > 0, "the run must have stored at least one aggregate row"
+        assert result["rows_processed"] == stored
 
         # Step 4: Verify temp file is cleaned up after processing
         assert not task_file.exists(), "Temp file should be cleaned up after processing"
@@ -202,6 +213,25 @@ class TestE2EUploadWorkflow:
         assert log is not None
         assert log.status == ProcessingStatus.COMPLETED
         assert log.finished_at is not None
+        assert f"{stored} rows processed" in (log.message or "")
+
+        # DP-106: get_processing_result returns the same authoritative stored
+        # count (dashboard-wide), not len(graphs[0]).
+        data_service = DataService(
+            agg_repo=AggregatedDataRepository(),
+            log_repo=ProcessingLogRepository(),
+            graph_repo=GraphRepository(),
+        )
+        processing_result = await data_service.get_processing_result(
+            task_id=UUID(task_id),
+            user_id=e2e_user["id"],
+            db=async_db_session,
+        )
+        assert processing_result.rows_processed == stored
+
+        # The post-transform frame height is a separate concern and is exposed
+        # under ProcessingResult.data.rows, not repurposed as the stored count.
+        assert result["data"]["rows"] > 0
 
         # Step 6: Verify aggregated data is available via API
         data_response = await authenticated_client.get(

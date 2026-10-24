@@ -1635,8 +1635,14 @@ class TestConcurrentAppendUploads:
                 return_exceptions=True,
             )
 
-            assert all(isinstance(r, type(None)) for r in results), \
+            # Both uploads must complete without raising. Under DP-106 each call
+            # now RETURNS its stored count (the mocked save_aggregates value of
+            # 1), rather than None, so the check is on a successful return of the
+            # authoritative figure, not on a None result.
+            assert all(not isinstance(r, BaseException) for r in results), \
                 f"Both uploads should complete without exceptions, got: {results}"
+            assert all(r == 1 for r in results), \
+                f"Each call must return its stored count, got: {results}"
 
             assert mock_manager_instance.save_aggregates.call_count == 2
             for call in mock_manager_instance.save_aggregates.call_args_list:
@@ -2612,3 +2618,172 @@ class TestStoreAggregatesCoercesPresentNoneMetricAgg:
             assert agg_call[1]["metric_agg"] == AggregationFunctionEnum.SUM, (
                 "a present-None metric_agg must fall back to the sum default"
             )
+
+
+
+class TestAuthoritativeStoredRowsFigure:
+    """DP-106: the stored count is the single authoritative "rows processed" figure.
+
+    ``StorageManager.save_aggregates`` returns the number of aggregate rows
+    stored. That value is threaded through the run as the one authoritative
+    "rows processed" figure: ``_store_aggregates`` returns it, the completion
+    sentence reports it, and the flow returns it as ``rows_processed`` -- while
+    ``result_data["rows"]`` (the post-transform frame height) stays a separate,
+    distinct figure carried under ``data`` and is never the reported count.
+    """
+
+    @staticmethod
+    def _settings_mapping() -> dict:
+        """The producer's settings shape (``dict(model)``), as the worker reads it."""
+        return dict(ProcessingSettingsModel.model_validate({}))
+
+    async def test_store_aggregates_returns_stored_count(self, async_db_session) -> None:
+        """``_store_aggregates`` returns the count ``save_aggregates`` produced."""
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.models.enums import GraphType
+
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"rows-figure-{uuid4().hex[:8]}",
+            description="rows figure dashboard",
+        )
+        graph = await GraphRepository().create(
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            name="Sales",
+            type=GraphType.TABLE,
+            config={},
+            dimensions=["category"],
+            metrics=["sales"],
+        )
+        await async_db_session.commit()
+
+        df = pl.DataFrame({"category": ["A", "A", "B"], "sales": [10, 20, 30]})
+        task_id = str(uuid4())
+        stored_count = 7
+
+        with patch(
+            "mkobi.services.aggregation_service.AggregationService"
+        ) as mock_agg_service, patch(
+            "mkobi.data.storage.manager.StorageManager"
+        ) as mock_storage, patch(
+            "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
+        ):
+            mock_service_instance = AsyncMock()
+            mock_service_instance.aggregate_for_dashboard = AsyncMock(
+                return_value=[
+                    {"graph_id": graph.id, "dims": {"category": "A"}, "metrics": {}}
+                ]
+            )
+            mock_service_instance.extract_filter_values = AsyncMock(return_value={})
+            mock_agg_service.return_value = mock_service_instance
+
+            mock_manager_instance = AsyncMock()
+            mock_manager_instance.save_aggregates = AsyncMock(return_value=stored_count)
+            mock_storage.return_value = mock_manager_instance
+
+            returned = await _store_aggregates(
+                df=df,
+                dashboard_id=dashboard.id,
+                task_id=task_id,
+                db_session=async_db_session,
+                mode="overwrite",
+                processing_config_dict=None,
+            )
+
+        assert returned == stored_count, (
+            "_store_aggregates must return the stored aggregate count, not None"
+        )
+
+    async def test_flow_reports_stored_count_not_frame_height(
+        self, async_db_session
+    ) -> None:
+        """The completion message and ``rows_processed`` carry the stored count.
+
+        ``save_aggregates`` is mocked to a count that differs from the frame
+        height, so a run that still reported the post-transform frame height
+        would fail these assertions. ``result_data["rows"]`` must still carry the
+        frame height under ``data``.
+        """
+        import tempfile
+        from pathlib import Path
+
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
+        from mkobi.models.enums import GraphType
+
+        dashboard = await DashboardRepository().create(
+            db=async_db_session,
+            name=f"rows-figure-flow-{uuid4().hex[:8]}",
+            description="rows figure flow dashboard",
+        )
+        await GraphRepository().create(
+            db=async_db_session,
+            dashboard_id=dashboard.id,
+            name="Sales",
+            type=GraphType.TABLE,
+            config={},
+            dimensions=["category"],
+            metrics=["sales"],
+        )
+        log = await ProcessingLogRepository().create_log(
+            dashboard_id=dashboard.id,
+            status=ProcessingStatus.UPLOADED,
+            message="Uploaded",
+            db=async_db_session,
+        )
+        await async_db_session.commit()
+        task_id = str(log.id)
+
+        # Three input rows; the stored count is deliberately different so the two
+        # figures cannot be confused in the assertions below.
+        stored_count = 2
+
+        with tempfile.NamedTemporaryFile(
+            mode="wb", suffix=".csv", delete=False
+        ) as handle:
+            handle.write(b"category,sales\nA,10\nA,20\nB,30\n")
+            csv_path = Path(handle.name)
+
+        try:
+            with patch(
+                "mkobi.data.storage.manager.StorageManager"
+            ) as mock_storage, patch(
+                "mkobi.db.repositories.dashboard_filter_values_repo.DashboardFilterValuesRepository"
+            ):
+                mock_manager_instance = AsyncMock()
+                mock_manager_instance.save_aggregates = AsyncMock(
+                    return_value=stored_count
+                )
+                mock_manager_instance.get_aggregates = AsyncMock(return_value=[])
+                mock_storage.return_value = mock_manager_instance
+
+                result = await process_csv_background(
+                    file_path_str=str(csv_path),
+                    task_id=task_id,
+                    dashboard_id_str=str(dashboard.id),
+                    processing_config_dict=self._settings_mapping(),
+                    mode="overwrite",
+                    db_session=async_db_session,
+                )
+
+            assert result["success"] is True
+            assert result["rows_processed"] == stored_count, (
+                "rows_processed must be the stored count, not the frame height"
+            )
+            # The post-transform frame height is preserved separately.
+            assert result["data"]["rows"] == 3
+            assert result["data"]["rows"] != stored_count
+
+            refreshed = await ProcessingLogRepository().get_by_id(
+                log.id, async_db_session
+            )
+            assert refreshed is not None
+            assert refreshed.status == ProcessingStatus.COMPLETED
+            assert f"{stored_count} rows processed" in (refreshed.message or ""), (
+                "the completion sentence must report the stored count"
+            )
+        finally:
+            csv_path.unlink(missing_ok=True)

@@ -221,7 +221,10 @@ class StorageManager:
             clear_old: Delete old data.
 
         Returns:
-            Number of processed records.
+            int: Number of aggregate rows stored by this call, one row per
+            ``(graph_id, dims)`` group written. This is the authoritative
+            "rows processed" figure for a run (DP-106); it is 0 for an empty
+            ``aggregates`` list.
 
         Raises:
             ValueError: Validation error.

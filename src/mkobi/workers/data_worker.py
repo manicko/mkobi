@@ -909,8 +909,14 @@ async def _process_csv_file_async(
             "preview": df.head(10).to_dicts(),
         }
 
-        # Store aggregates in database with mode (within same transaction)
-        await _store_aggregates(
+        # Store aggregates in database with mode (within same transaction). The
+        # stored count it returns is the single authoritative "rows processed"
+        # figure for this run (DP-106): it is the number of aggregate rows
+        # actually stored, which is the figure the completion message reports and
+        # the value this flow returns as rows_processed. result_data["rows"]
+        # (above) stays the post-transform frame height and is a separate
+        # concern -- it is not the authoritative stored count.
+        stored_rows = await _store_aggregates(
             df=df,
             dashboard_id=dashboard_id,
             task_id=task_id,
@@ -923,7 +929,7 @@ async def _process_csv_file_async(
         # sentence a client renders is preserved; any validation warnings are
         # appended after an explicit separator under the column's length cap.
         completion_message = (
-            f"Processing completed successfully: {result_data['rows']} rows processed"
+            f"Processing completed successfully: {stored_rows} rows processed"
         )
         if validation_result.warnings:
             completion_message = _compose_completion_message(
@@ -946,7 +952,11 @@ async def _process_csv_file_async(
 
         return {
             "success": True,
-            "rows_processed": result_data["rows"],
+            # The stored count is the authoritative "rows processed" figure; it
+            # is NOT result_data["rows"] (the post-transform frame height, a
+            # separate concern carried under "data" below).
+            "rows_processed": stored_rows,
+            "data": result_data,
             "message": "Processing completed",
         }
 
@@ -1184,7 +1194,7 @@ async def _store_aggregates(
     db_session: AsyncSession,
     mode: str = "overwrite",
     processing_config_dict: dict[str, Any] | None = None,
-) -> None:
+) -> int:
     """Store aggregated data to database.
 
     ``db_session`` is required by construction. The caller
@@ -1203,6 +1213,15 @@ async def _store_aggregates(
             transaction boundary (SAVEPOINT pattern in tests).
         mode: Upload mode - "overwrite" clears old data, "append" keeps it.
         processing_config_dict: Processing configuration for extracting metric_agg.
+
+    Returns:
+        int: Number of aggregate rows stored by this call, the value returned by
+        ``StorageManager.save_aggregates`` (one row per ``(graph_id, dims)``
+        group). This is the single authoritative "rows processed" figure for the
+        run (DP-106) -- the caller threads it into the completion message and the
+        returned ``rows_processed``. It is deliberately NOT the post-transform
+        frame height (``df.shape[0]``), which remains the separate
+        ``result_data["rows"]`` figure.
 
     Raises:
         AppException: If the aggregation produced no records for one or more
@@ -1380,6 +1399,12 @@ async def _store_aggregates(
                     fname,
                     len(fvalues),
                 )
+
+    # The value save_aggregates returned is the authoritative "rows processed"
+    # figure for this run (DP-106): the number of aggregate rows stored, not the
+    # post-transform frame height. Return it so the caller can thread it into
+    # the completion message and the returned rows_processed.
+    return processed
 
 
 async def process_csv_background(
