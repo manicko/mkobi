@@ -213,10 +213,15 @@ out is reported as in-progress rather than failed.
 | `FILE_TOO_LARGE` | The file — the **decompressed** stream for `.csv.gz` — exceeds the configured ceiling |
 | `INVALID_FILE_TYPE` | The detected MIME type is not one of `MimeTypeEnum`'s members. On the **upload** path this is an admission refusal (`415`); in the **worker** it is a malformed archive or a path ending `.gz` over non-gzip bytes, refused by the loader's reader boundary |
 | `PROCESSING_IN_PROGRESS` | Another rebuild holds this dashboard's exclusion and the wait timed out |
-| `PROCESSING_FAILED` | Anything else, including a selection that produced no aggregates for one or more graphs |
+| `PROCESSING_EMPTY_SELECTION` | The aggregation produced no records for one or more dashboard graphs, or the dashboard has no graphs at all (a graph-less dashboard). The run is failed **before** either clear, so the previous aggregate rows and filter values are preserved |
+| `PROCESSING_FAILED` | Anything else |
 
-The empty-selection detail names up to twenty skipped graphs and then says how many
-remain, so the message stays inside the same 1000-character column.
+The empty-selection detail names up to twenty skipped graphs (and how many remain), so
+the detail stays inside the 1000-character `detail` column. It is written to
+`processing_logs.detail` and surfaced on `ProcessingStatusResponse.detail`; the durable
+`processing_logs.message` is the fixed class sentence, never the graph names. For a
+graph-less dashboard the detail is a fixed sentence naming the missing charts. Neither
+surface ever carries raw exception text.
 
 ### Processing Configuration Wiring
 
@@ -292,10 +297,23 @@ its symbols stay absent. See [Task Queue](task-queue.md) for the historical reco
     "status": "processing",
     "progress": 50,
     "message": "Aggregating data...",
+    "error_code": null,
+    "detail": null,
     "started_at": "2026-05-18T12:00:00Z",
     "finished_at": null
   }
   ```
+
+#### `detail` carries structured failure context
+
+`ProcessingStatusResponse.detail` is `null` for a run that is not failed and for
+every failure whose `message` and `error_code` already say everything. It is
+populated only for `PROCESSING_EMPTY_SELECTION`, where it names the charts that
+produced no aggregates (or, for a graph-less dashboard, a fixed sentence naming
+the missing charts). It is composed from chart names and fixed sentences only and
+**never carries raw exception text**. It mirrors the durable
+`processing_logs.detail` column. Existing clients that ignore the field are
+unaffected: it is additive and optional.
 
 #### `filename` is display-only
 

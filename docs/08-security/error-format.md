@@ -140,6 +140,7 @@ The system implements [RFC 7807 Problem Details for HTTP APIs](https://datatrack
 | `FILTER_ALREADY_BOUND` | 409 | Filter already bound | Conflict |
 | `DUPLICATE_RESOURCE` | 409 | Duplicate resource | Conflict |
 | `PROCESSING_FAILED` | 500 | Processing failed | Processing |
+| `PROCESSING_EMPTY_SELECTION` | 500 | No aggregates produced | Processing |
 | `PROCESSING_IN_PROGRESS` | 500 | Processing in progress | Processing |
 
 ## Security Considerations

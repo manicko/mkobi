@@ -186,7 +186,9 @@ CREATE TABLE processing_logs (
     status          processing_status NOT NULL,
     message         VARCHAR(1000),
     started_at      TIMESTAMPTZ,
-    finished_at     TIMESTAMPTZ
+    finished_at     TIMESTAMPTZ,
+    error_code      VARCHAR(50),
+    detail          VARCHAR(1000)
 );
 ```
 
@@ -195,9 +197,11 @@ CREATE TABLE processing_logs (
 | `id`          | `UUID`          | `PRIMARY KEY`, `DEFAULT gen_random_uuid()` | Unique identifier              |
 | `dashboard_id`| `UUID`          | `REFERENCES dashboards(id) ON DELETE SET NULL` | Associated dashboard (optional) |
 | `status`      | `processing_status` | `NOT NULL`                           | Current processing status      |
-| `message`     | `VARCHAR(1000)` | Nullable                                 | Error or status message        |
+| `message`     | `VARCHAR(1000)` | Nullable                                 | Status or fixed failure-class message |
 | `started_at`  | `TIMESTAMPTZ`   | Nullable                                 | Processing start timestamp     |
 | `finished_at` | `TIMESTAMPTZ`   | Nullable                                 | Processing end timestamp       |
+| `error_code`  | `VARCHAR(50)`   | Nullable                                 | Machine-readable `ErrorCode` for RFC 7807 reporting |
+| `detail`      | `VARCHAR(1000)` | Nullable                                 | Structured, client-facing failure detail (e.g. names of skipped charts); never raw exception text |
 
 **ENUM type:** `processing_status` = `('started', 'queued', 'uploaded', 'processing', 'completed', 'failed')`
 
@@ -212,7 +216,8 @@ There is no `success` value — it was a legacy alias of `completed` and was rem
 by revision `4479eb53fd4e`. The `queued` value was added by revision
 `c3d4e5f6a7b8`; `uploaded` is retained for pre-deployment rows and is excluded
 from the age sweep only when it is `queued` (the sweep still drains legacy
-`uploaded` rows).
+`uploaded` rows). The `error_code` column was added by revision `82739c97fde1`;
+the nullable `detail` column was added by revision `e5f6a7b8c9d0` (DP-104).
 
 **Indexes:**
 - `idx_processing_logs_dashboard_id` — B-tree index on `dashboard_id`

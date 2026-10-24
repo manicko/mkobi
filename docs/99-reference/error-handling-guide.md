@@ -315,6 +315,7 @@ export function DashboardForm() {
 | Code | HTTP Status | Description |
 |------|-------------|-------------|
 | `PROCESSING_FAILED` | 500 | Processing failed |
+| `PROCESSING_EMPTY_SELECTION` | 500 | No aggregates produced |
 | `PROCESSING_IN_PROGRESS` | 500 | Processing in progress |
 
 ## Migration Guide: HTTPException → AppException
