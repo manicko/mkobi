@@ -1184,7 +1184,10 @@ untruncated counts alongside the bounded rows:
 When the dashboard-wide budget is exhausted, the remaining graphs still appear
 in the response with their counts and an empty `data` list. Which rows come
 back is **deterministic**: the `ORDER BY aggregated_data.id` order is
-preserved, so identical requests return the identical slice. The server does
+preserved, so identical requests return the identical slice. The graphs are
+iterated in ascending `Graph.id` order, so which graphs retain rows under the
+shared `max_rows_total` budget — and therefore which are truncated when it is
+exhausted — is itself stable across identical requests (DP-108). The server does
 **not** aggregate to fit the cap — the row content and its shape are unchanged;
 only the number of rows is bounded. The client renders "Showing N of M" from
 the server's `returned_rows`/`total_rows`/`rows_truncated` fields (`DP-13-C`),

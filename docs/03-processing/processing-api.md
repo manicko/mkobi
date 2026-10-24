@@ -139,8 +139,11 @@ Upload → Parse (Polars) → Transform (processing_config) → Aggregate → Sa
   source of truth for the dashboard.
 - **`APPEND`**: the new aggregates are **upserted** onto the existing rows (every prior
   row is kept) rather than rebuilding from the file, so the result accumulates across
-  appends. The APPEND build then rebuilds the filter-value list from the union of the
-  new and all prior rows.
+  appends. The APPEND build then rebuilds the filter-value list by reading each filter
+  dimension's **distinct** values across the accumulated `dims`, via a bounded
+  `SELECT DISTINCT dims ->> key` (capped at `DataSettings.max_filter_dim_values`,
+  default `10000`; see [Configuration](../06-backend/configuration.md)) rather than
+  scanning every prior row.
 
 The empty-selection guard is unconditional within each mode: an upload whose selection
 matches no graph is a **failed run**, not a silent success — the worker raises **before
