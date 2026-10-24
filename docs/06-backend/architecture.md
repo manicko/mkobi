@@ -364,7 +364,7 @@ configured one, 30 minutes out of the box**, and the `5` never decides anything.
 
 | Sweep | Status it reaps | When it runs | Horizon |
 | ----- | --------------- | ------------ | ------- |
-| `mark_orphaned_uploaded_logs_failed()` | `UPLOADED` | **Boot only** — once per process start, lease-guarded | same setting |
+| `mark_orphaned_uploaded_logs_failed()` | `UPLOADED` | **Periodic** — on the reconciler loop, every tick, lease-guarded | same setting |
 | `cleanup_stale_processing_logs()` | `PROCESSING` | Periodically, every `STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS` (default 300 s), lease-guarded | same setting |
 
 Both mark the row `FAILED` with a message naming the cleanup, so a crashed or killed worker becomes
@@ -390,12 +390,14 @@ false failure. `DATABASE__LOCK_TIMEOUT_MS` must therefore stay well **below** th
 (3 minutes against 30 by default) so a rebuild waiting on the rebuild exclusion cannot be swept
 while it is legitimately waiting.
 
-**The boot-time marker is boot-only, and stays that way.** It runs once per process start and is
-not periodic. Its predicate is "`UPLOADED` and older than the horizon", so a queued orphan that
-arrives *after* the boot sweep survives the restart untouched and is only reaped the next time the
-horizon has elapsed **and** a later boot happens — in practice, up to a full horizon of quiet.
+**The orphan marker runs on the periodic reconciler loop**, not once per process start. It runs
+on every tick, under the same Redis-backed lease that gates the `PROCESSING` sweep, sharing the
+sweep's horizon so "too old" cannot diverge between the two disjoint-by-status sweeps. An orphan
+that crosses the horizon is marked `FAILED` on the next tick that holds the lease, rather than
+waiting for a process restart. There is therefore no "full horizon plus a restart" window: a
+stranded row is reclaimed within one tick interval of becoming eligible.
 
-The production image runs uvicorn with `--workers 4`, so every worker process executes `lifespan` and would otherwise start its own copy of this loop — and run its own boot-time orphan repair. A Redis-backed lease (`core/reconciler_lease.py`) elects a single replica to do both. The lease **fails open**: a replica that cannot reach Redis sweeps anyway, because the cleanup is a monotone, idempotent `UPDATE` and skipping it during an outage would leave nobody sweeping. Only a replica that reached Redis and found the lease held by a live peer suppresses its own sweep. Which replica won the election is published on `/health/detailed`; see [Health API](../05-health/health-api.md).
+The production image runs uvicorn with `--workers 4`, so every worker process executes `lifespan` and would otherwise start its own copy of this loop — and run its own orphan repair. A Redis-backed lease (`core/reconciler_lease.py`) elects a single replica to do both. The lease **fails open**: a replica that cannot reach Redis sweeps anyway, because the cleanup is a monotone, idempotent `UPDATE` and skipping it during an outage would leave nobody sweeping. Only a replica that reached Redis and found the lease held by a live peer suppresses its own sweep. Which replica won the election is published on `/health/detailed`; see [Health API](../05-health/health-api.md).
 
 ### Shutdown
 
@@ -423,6 +425,15 @@ to a pool timeout during cold start, the worst possible moment for one. So the
 divergence is deliberate and its values are pinned as named constants in
 `db/starter.py`, which makes a future drift a visible diff rather than an
 accident of SQLAlchemy's defaults.
+
+**One deliberate exception.** `DatabaseStarter.ensure_admin_user`
+(`db/starter.py::ensure_admin_user`) opens its transaction on the **application
+sessionmaker** (`get_async_sessionlocal()`) rather than on engine 2, and performs
+a single bounded, idempotent `INSERT … ON CONFLICT (email) DO NOTHING` (one row,
+inside a `begin()` block). That is intentional, not drift: the cold-start rule
+above guards against *long-lived start-up reads* on the request pool, and this is
+a single committed write, not a read under cold-start budget pressure. If the
+bootstrap ever grows beyond that one-row upsert, it must move onto engine 2.
 
 Engines 4 and 5 cannot appear in the steady-state budget, on two independent
 grounds. `recreate_test_database` is reached through `DatabaseStarter.startup` when
