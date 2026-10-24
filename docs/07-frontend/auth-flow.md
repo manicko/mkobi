@@ -269,11 +269,11 @@ leaves the current location alone.
 The `ChangePasswordPage` reads the `?force=true` query parameter:
 - **Info Alert** is shown: "Password change is required. Please set a new password to continue."
 - **Cancel button** is disabled — the user must change their password to proceed.
-- On successful password change, the backend clears the `force_password_change` flag, and the user is redirected to `/profile`.
+- On successful password change, the backend clears the `force_password_change` flag; the frontend signs the client out locally (`logoutClient()` clears the in-memory token) and redirects to `/login` with an explicit "password changed, please sign in again" message — for force mode too, not only after a reset.
 - **The backend also revokes every token this user holds**, so the access token that performed the
-  change is withdrawn with the rest. The redirect to `/profile` therefore needs a fresh login: the
-  SPA's next request is refused until the user authenticates with the new password. This is the
-  rotation described in [Authentication API → Change Password](../01-auth/auth-api.md#8-change-password).
+  change is withdrawn with the rest. The client therefore lands on `/login` directly rather than back
+  on a protected page with a dead token: the sign-out is a consequence of the user's own action,
+  not a session fault. This is the rotation described in [Authentication API → Change Password](../01-auth/auth-api.md#8-change-password).
 
 ---
 
