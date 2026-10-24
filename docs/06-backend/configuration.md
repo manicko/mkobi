@@ -47,6 +47,12 @@ Settings are loaded from multiple sources. The first matching value wins:
 
 This is implemented via `Settings.settings_customise_sources()` which returns sources in priority order.
 
+Constructor keyword arguments (`Settings(**data)`) rank below every source above:
+`init_settings` is the last element of the source tuple, so a value supplied by
+the environment, a `_FILE` secret, `.env`, or `app.yaml` overrides a constructor
+kwarg. Configuration is therefore not overridable through the constructor in the
+current source order.
+
 `app.yaml` supplies no CORS origins: the `cors_origins` field default is an empty
 list, and no YAML layer contributes a value. It supplies `app.name`, the
 application's displayed name.
@@ -360,7 +366,6 @@ The `Settings` class exposes convenient properties that map to nested config val
 | --------------------- | ----------------------------- | ------------------------------ |
 | `DATABASE_URL`        | `database.database_url`       | Full asyncpg connection URL    |
 | `TEST_DATABASE_URL`   | `database.test_database_url`  | Test database connection URL   |
-| `jwt_secret_key`      | `jwt.secret_key`              | JWT signing key                |
 | `upload_temp_dir`     | `upload.temp_dir`             | Temp file directory            |
 | `max_file_size`       | `upload.max_file_size_mb`     | Max upload size in bytes       |
 | `allowed_file_types`  | `upload.allowed_extensions`   | Allowed file extensions        |

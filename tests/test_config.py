@@ -312,6 +312,44 @@ class TestSettingsProperties(TestSettingsBase):
         settings = Settings()
         assert settings.log_level == "INFO"
 
+    def test_dead_compatibility_properties_are_removed(self):
+        """CFG-107: the five unread Settings properties must not be reintroduced.
+
+        They were deleted as dead aliases (zero readers in ``src/``); the
+        ``Key Properties`` doc row for ``jwt_secret_key`` was removed in the same
+        change. The assertion catches both a re-added property and a re-added
+        field of the same name.
+        """
+        from mkobi.config import Settings
+
+        for name in (
+            "jwt_secret_key",
+            "jwt_algorithm",
+            "frontend_dist_dir",
+            "admin_user",
+            "admin_pass",
+        ):
+            assert not hasattr(Settings, name), (
+                f"Settings.{name} was removed (CFG-107) as it had zero readers; "
+                f"do not reintroduce it."
+            )
+
+    def test_constructor_kwargs_are_lowest_priority(self):
+        """CFG-102: init_settings is last, so a constructor kwarg is discarded.
+
+        The ``settings_customise_sources`` tuple ends with ``init_settings``, so a
+        value supplied as a constructor kwarg is overridden by any higher source
+        (here ``app.yaml``). This pins the documented fact so a future reorder that
+        silently changes it fails loudly.
+        """
+        from mkobi.config import clear_config_cache
+
+        clear_config_cache()
+        settings = Settings(_env_file=None, app__name="constructor-override")
+        # app.yaml supplies app.name; the constructor kwarg ranks below it.
+        assert settings.app.name != "constructor-override"
+        assert settings.app.name == "mkobi"
+
 
 class TestAppSettings(TestSettingsBase):
     """Tests for AppSettings."""
@@ -834,15 +872,14 @@ class TestDebugModeValidation(TestSettingsBase):
         settings = Settings()
         assert settings.debug is True
 
-    def test_debug_true_accepted_in_staging(self, monkeypatch):
-        """Verify debug=True is allowed in staging environment."""
+    def test_debug_true_refused_in_staging(self, monkeypatch):
+        """CFG-112: debug=True is refused in staging, exactly as in production."""
         monkeypatch.setenv("ENV", "staging")
         monkeypatch.setenv("DEBUG", "true")
         from mkobi.config import clear_config_cache
         clear_config_cache()
-        # Should not raise
-        settings = Settings()
-        assert settings.debug is True
+        with pytest.raises(ValueError, match="debug=True is not allowed in production"):
+            Settings()
 
     def test_debug_default_false_in_development(self, monkeypatch):
         """Verify debug defaults to False in development environment."""
@@ -852,6 +889,55 @@ class TestDebugModeValidation(TestSettingsBase):
         clear_config_cache()
         settings = Settings()
         assert settings.debug is False
+
+
+class TestStagingParityWithProduction(TestSettingsBase):
+    """CFG-112: staging is refused exactly as production by every posture guard.
+
+    ``staging`` is a declared, reachable tier and now inherits the production
+    guard set through the single ``_requires_production_guards`` predicate. Each
+    test mirrors its production counterpart, setting the SAME required variables
+    so the only difference is the ``ENV`` tier.
+    """
+
+    def test_wildcard_refused_in_staging(self, monkeypatch):
+        """Under ENV=staging a wildcard is refused, not dropped, naming the wildcard."""
+        monkeypatch.setenv("ENV", "staging")
+        monkeypatch.setenv("ADMIN_USERNAME", "stageadmin")
+        monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
+        monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ss123")
+        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv("CORS_ORIGINS", '["*", "https://real.example.com"]')
+        from mkobi.config import clear_config_cache
+        clear_config_cache()
+        with pytest.raises(ValueError, match=r"wildcard '\*' is not allowed in production"):
+            Settings()
+
+    def test_weak_credentials_refused_in_staging(self, monkeypatch):
+        """ENV=staging with weak admin credentials is refused, as production does."""
+        monkeypatch.setenv("ENV", "staging")
+        monkeypatch.setenv("ADMIN_USERNAME", "admin")
+        monkeypatch.setenv("ADMIN_PASSWORD", "admin")
+        monkeypatch.setenv("DATABASE__PASSWORD", "postgres")
+        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv("CORS_ORIGINS", '["https://staging.example.com"]')
+        from mkobi.config import clear_config_cache
+        clear_config_cache()
+        with pytest.raises(ValueError, match="too common"):
+            Settings()
+
+    def test_placeholder_cors_refused_in_staging(self, monkeypatch):
+        """ENV=staging refuses a known placeholder CORS origin, as production does."""
+        monkeypatch.setenv("ENV", "staging")
+        monkeypatch.setenv("ADMIN_USERNAME", "stageadmin")
+        monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
+        monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ss123")
+        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv("CORS_ORIGINS", '["https://example.com", "https://real-domain.com"]')
+        from mkobi.config import clear_config_cache
+        clear_config_cache()
+        with pytest.raises(ValueError, match="Placeholder CORS origins not allowed in production"):
+            Settings()
 
 
 class TestCORsOriginUrlValidation(TestSettingsBase):
@@ -1228,16 +1314,23 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         settings = Settings()
         assert settings.jwt.secret_key == "CHANGE_ME_GENERATE_WITH_OPENSSL_RAND_HEX_32"
 
-    def test_weak_db_password_accepted_in_staging(self, monkeypatch):
-        """Verify weak db password passes validation in staging."""
+    def test_weak_db_password_refused_in_staging(self, monkeypatch):
+        """CFG-112: a weak db password is refused in staging, exactly as in production.
+
+        ``postgres`` is an exact weak member, so the refusal comes
+        unambiguously from ``validate_production_credentials`` — the guard now
+        fires at staging because staging carries the production guard set.
+        """
         monkeypatch.setenv("ENV", "staging")
-        monkeypatch.setenv("DATABASE__PASSWORD", "CHANGE_ME_GENERATE_STRONG_SECRET")
+        monkeypatch.setenv("DATABASE__PASSWORD", "postgres")
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
         from mkobi.config import clear_config_cache
         clear_config_cache()
-        # Should not raise - staging allows weak db credentials
-        settings = Settings()
-        assert settings.database.password == "CHANGE_ME_GENERATE_STRONG_SECRET"
+        with pytest.raises(
+            ValueError,
+            match="DATABASE__PASSWORD is a known weak/placeholder value",
+        ):
+            Settings()
 
     def test_weak_db_admin_password_rejected_in_production(self, monkeypatch):
         """Verify an exact weak db admin password member (postgres) is refused.
