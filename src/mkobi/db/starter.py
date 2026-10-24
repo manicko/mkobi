@@ -713,7 +713,14 @@ class DatabaseStarter:
             logger.debug("Could not verify role privileges: %s", e)
 
     async def cleanup_old_logs(self) -> None:
-        """Clean up old processing logs based on retention policy."""
+        """Clean up old processing logs based on retention policy.
+
+        Deletes terminal rows (``COMPLETED``/``FAILED``) older than the
+        configured retention window. ``finished_at`` is nullable, so a terminal
+        row whose ``finished_at`` was never set is aged out by its
+        ``started_at`` instead; a row with both timestamps NULL has no age
+        anchor and is deliberately left untouched.
+        """
         if self._config.logs_retention_days <= 0:
             return
 
@@ -723,8 +730,9 @@ class DatabaseStarter:
             result = await conn.execute(
                 text(
                     "DELETE FROM processing_logs "
-                    "WHERE finished_at < :cutoff "
-                    "AND status IN (:completed_status, :failed_status)"
+                    "WHERE status IN (:completed_status, :failed_status) "
+                    "AND (finished_at < :cutoff "
+                    "     OR (finished_at IS NULL AND started_at < :cutoff))"
                 ),
                 {
                     "cutoff": cutoff_date,

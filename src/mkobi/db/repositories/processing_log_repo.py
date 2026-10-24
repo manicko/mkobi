@@ -331,37 +331,3 @@ class ProcessingLogRepository(IProcessingLogRepository):
         except SQLAlchemyError as e:
             logger.error("Error deleting logs dashboard_id=%s: %s", dashboard_id, e)
             raise
-
-    async def delete_old_logs(
-        self,
-        cutoff: datetime,
-        db: AsyncSession,
-    ) -> int:
-        """Delete processing logs in terminal states older than cutoff.
-
-        Args:
-            cutoff: Datetime cutoff - logs with finished_at before this are deleted.
-            db: Async database session.
-
-        Returns:
-            int: Number of deleted log entries.
-        """
-        try:
-            stmt = (
-                delete(processing_log_model.ProcessingLog)
-                .where(
-                    processing_log_model.ProcessingLog.status.in_(
-                        [ProcessingStatus.COMPLETED, ProcessingStatus.FAILED]
-                    ),
-                    processing_log_model.ProcessingLog.finished_at < cutoff,
-                )
-            )
-            result = await db.execute(stmt)
-            count = result.rowcount or 0
-            await db.flush()
-            if count > 0:
-                logger.info("Deleted %d old processing logs (cutoff=%s)", count, cutoff)
-            return count
-        except SQLAlchemyError as e:
-            logger.error("Error deleting old logs: %s", e)
-            raise

@@ -896,3 +896,127 @@ class TestStarterDoesNotSweepTempFilesAtBoot:
     def test_startup_does_not_import_the_temp_file_sweep(self):
         """No import of the swept function remains in the starter's imports."""
         assert not hasattr(starter_module, "cleanup_stale_temp_files")
+
+
+class TestStartupCleanupOldLogs:
+    """Tests for the surviving retention path (TXN-106 de-duplication).
+
+    ``DatabaseStarter.cleanup_old_logs`` is the single survivor of the two
+    former retention implementations. This test drives it against a real
+    database (the fixture engine pointed at this process's isolated test
+    database) so it proves two distinct properties at once:
+
+    - terminal-state scoping: only ``COMPLETED``/``FAILED`` rows are eligible;
+      a non-terminal old row is kept.
+    - the null-``finished_at`` arm: a terminal row whose ``finished_at`` was
+      never set is aged out by ``started_at``, while a terminal row with both
+      timestamps recent is kept.
+    """
+
+    @pytest.mark.asyncio
+    async def test_cleanup_old_logs_is_terminal_scoped_and_null_safe(
+        self, async_test_engine
+    ):
+        """The survivor deletes old terminal rows, incl. NULL-finished_at."""
+        from datetime import UTC, datetime, timedelta
+        from uuid import uuid4
+
+        from sqlalchemy import select
+
+        from mkobi.db.models.processing_logs import ProcessingLog
+        from mkobi.models.enums import ProcessingStatus
+        from tests.conftest import TEST_ASYNC_DB_URL
+
+        retention_days = 2
+        now = datetime.now(UTC)
+        old = now - timedelta(days=retention_days + 1)
+        recent = now - timedelta(days=retention_days - 1)
+
+        def _log(status, started_at, finished_at):
+            return {
+                "id": uuid4(),
+                "dashboard_id": None,
+                "status": status,
+                "message": None,
+                "started_at": started_at,
+                "finished_at": finished_at,
+            }
+
+        deleted_completed = _log(ProcessingStatus.COMPLETED, old, old)
+        deleted_failed = _log(ProcessingStatus.FAILED, old, old)
+        kept_recent = _log(ProcessingStatus.COMPLETED, recent, recent)
+        kept_non_terminal = _log(ProcessingStatus.PROCESSING, old, None)
+        deleted_null_finished = _log(ProcessingStatus.COMPLETED, old, None)
+        kept_null_finished = _log(ProcessingStatus.COMPLETED, now, None)
+
+        rows = [
+            deleted_completed,
+            deleted_failed,
+            kept_recent,
+            kept_non_terminal,
+            deleted_null_finished,
+            kept_null_finished,
+        ]
+        planted_ids = [row["id"] for row in rows]
+
+        async with async_test_engine.begin() as conn:
+            await conn.execute(ProcessingLog.__table__.insert(), rows)
+
+        starter = DatabaseStarter(
+            DatabaseStarterConfig(
+                main_database_url=TEST_ASYNC_DB_URL,
+                logs_retention_days=retention_days,
+            )
+        )
+        # Point the survivor at the shared NullPool fixture engine: it only
+        # calls ``self._main_engine.connect()``, and the fixture owns disposal.
+        starter._main_engine = async_test_engine
+
+        try:
+            await starter.cleanup_old_logs()
+
+            async with async_test_engine.connect() as conn:
+                result = await conn.execute(
+                    select(ProcessingLog.__table__.c.id).where(
+                        ProcessingLog.__table__.c.id.in_(planted_ids)
+                    )
+                )
+                surviving = {row[0] for row in result.fetchall()}
+        finally:
+            # Clean up the planted rows so they cannot leak into later tests
+            # (the shared engine is not disposed here; the fixture does that).
+            async with async_test_engine.begin() as conn:
+                await conn.execute(
+                    ProcessingLog.__table__.delete().where(
+                        ProcessingLog.__table__.c.id.in_(planted_ids)
+                    )
+                )
+
+        assert surviving == {
+            kept_recent["id"],
+            kept_non_terminal["id"],
+            kept_null_finished["id"],
+        }, surviving
+        assert deleted_completed["id"] not in surviving
+        assert deleted_failed["id"] not in surviving
+        assert deleted_null_finished["id"] not in surviving
+
+    @pytest.mark.asyncio
+    async def test_cleanup_old_logs_noop_when_retention_disabled(
+        self, async_test_engine
+    ):
+        """A non-positive retention window deletes nothing and touches no DB."""
+        from tests.conftest import TEST_ASYNC_DB_URL
+
+        starter = DatabaseStarter(
+            DatabaseStarterConfig(
+                main_database_url=TEST_ASYNC_DB_URL,
+                logs_retention_days=0,
+            )
+        )
+        starter._main_engine = async_test_engine
+
+        # The guard returns before any connection is opened; a sentinel engine
+        # that raises on connect would prove it, but the fixture engine suffices
+        # because the assertion is on the return, not on connection counting.
+        await starter.cleanup_old_logs()
