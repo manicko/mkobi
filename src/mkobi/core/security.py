@@ -675,13 +675,33 @@ async def revoke_all_user_tokens(
         user_id: User ID whose tokens should be revoked.
         access_ttl: TTL for access token blacklist entries.
         refresh_ttl: TTL for refresh token blacklist entries.
+
+    Raises:
+        RevocationStoreUnavailableError: If the revocation store cannot be
+            written. The caller must treat this as a dependency outage, not as
+            a completed revocation, so it can report the partial state (the
+            credential change committed, the revocation did not).
     """
     key = f"user_tokens_revoked:{user_id}"
     # The marker only has to outlive the oldest still-presentable token, so the
     # longer TTL is sufficient; nothing issued after it is affected.
     ttl = max(access_ttl, refresh_ttl)
     revoked_at = int(datetime.now(UTC).timestamp() * 1000)
-    await redis_client.setex(key, ttl, revoked_at)
+    # Mirrors the three revocation readers (``is_token_revoked``,
+    # ``is_refresh_token_revoked``, ``is_user_tokens_revoked``): a store fault
+    # is raised as the typed error so the caller can distinguish it from any
+    # other failure and answer a dependency-outage response.
+    try:
+        await redis_client.setex(key, ttl, revoked_at)
+    except Exception as e:
+        logger.error(
+            "Revocation store unavailable writing revocation marker user_id=%s: %s",
+            user_id,
+            e,
+        )
+        raise RevocationStoreUnavailableError(
+            "Token revocation store is unavailable"
+        ) from e
     logger.info("All tokens revoked for user: id=%s", user_id)
 
 

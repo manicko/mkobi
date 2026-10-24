@@ -667,6 +667,8 @@ async def change_password(
     Raises:
         AppException 422: If the current password is incorrect or the
             confirmation does not match.
+        AppException 503: If the password change committed but the token
+            revocation store was unavailable.
     """
     try:
         await auth_service.change_password(
@@ -707,12 +709,31 @@ async def change_password(
     # revocation before the commit would leave a live marker on a password
     # change that could still roll back.
     settings = get_config()
-    await revoke_all_user_tokens(
-        redis_client=redis_client,
-        user_id=current_user.id,
-        access_ttl=settings.jwt.access_token_expire_minutes * 60,
-        refresh_ttl=settings.jwt.refresh_token_expire_minutes * 60,
-    )
+    # Guarded separately from the service ``try`` above: a Redis fault here
+    # must be reported as a committed password change with a failed revocation,
+    # not conflated with a database error. This mirrors the admin siblings in
+    # admin.py and reuses the 503 mapping the three revocation readers already
+    # use, so the writer is honest about the partial state.
+    try:
+        await revoke_all_user_tokens(
+            redis_client=redis_client,
+            user_id=current_user.id,
+            access_ttl=settings.jwt.access_token_expire_minutes * 60,
+            refresh_ttl=settings.jwt.refresh_token_expire_minutes * 60,
+        )
+    except RevocationStoreUnavailableError as exc:
+        logger.error(
+            "Password change committed but token revocation failed: id=%s: %s",
+            current_user.id,
+            exc,
+        )
+        raise AppException(
+            code=ErrorCode.SERVICE_UNAVAILABLE,
+            detail=(
+                "Password was changed successfully, but revoking the user's "
+                "sessions failed; sign in again to obtain a fresh session."
+            ),
+        ) from exc
 
     logger.info("Password changed successfully", extra={"user_id": str(current_user.id)})
     return SuccessResponse(message="Password changed successfully")
