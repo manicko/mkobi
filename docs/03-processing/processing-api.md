@@ -24,7 +24,7 @@ related:
 
 The processing API handles CSV file upload, data processing (via Polars), background task execution, and aggregated data retrieval. All endpoints are part of the `/api/v1` route group.
 
-**Processing trigger:** File upload initiates a full recalculation of all aggregates for the target dashboard.
+**Processing trigger:** File upload recalculates the dashboard's aggregates, with the semantics determined by the `mode` query parameter (default `overwrite`) — see [Processing Modes](#processing-modes).
 
 **Base path:** `/api/v1`
 
@@ -131,12 +131,21 @@ Upload → Parse (Polars) → Transform (processing_config) → Aggregate → Sa
 | **8. Save** | Aggregated records written to `aggregated_data`; filter values written to `dashboard_filter_values` (idempotent overwrite) |
 | **9. Cleanup** | The input file is unlinked. On success this happens **after** the transaction commits, never before — see [Temp File Cleanup](file-cleanup.md#the-terminal-state-rule) |
 
-**Important:** Each upload triggers a **full recalculation** — both `aggregated_data`
-and `dashboard_filter_values` are rebuilt from scratch. There is no incremental
-aggregation. The claim is unconditional because an upload whose selection matches no
-graph is a **failed run**, not a silent success: the worker raises before either
-clear, names the skipped graphs in the detail, and the previous rows and filter values
-survive intact.
+**Important:** Recalculation semantics depend on the `mode` query parameter (default
+`overwrite`) — there is no incremental aggregation within either mode.
+
+- **`OVERWRITE`** (default): a **full recalculation** — both `aggregated_data` and
+  `dashboard_filter_values` are rebuilt from scratch. The uploaded file is the single
+  source of truth for the dashboard.
+- **`APPEND`**: the new aggregates are **upserted** onto the existing rows (every prior
+  row is kept) rather than rebuilding from the file, so the result accumulates across
+  appends. The APPEND build then rebuilds the filter-value list from the union of the
+  new and all prior rows.
+
+The empty-selection guard is unconditional within each mode: an upload whose selection
+matches no graph is a **failed run**, not a silent success — the worker raises **before
+either** clear, names the skipped graphs in the `detail`, and the previous rows and
+filter values survive intact.
 
 ### Aggregation Architecture
 
