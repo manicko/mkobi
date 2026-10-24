@@ -24,6 +24,33 @@ from mkobi.workers.data_worker import process_csv_background
 
 
 @pytest.fixture
+def e2e_upload_dir(monkeypatch, tmp_path: Path) -> Path:
+    """Route the per-user upload tree at a test-owned base directory.
+
+    Both the admission path (``api.routes.upload``) and the processing path
+    (``services.file_processing``) resolve their directory through
+    ``get_user_temp_dir``. Patching the imported name in both modules keeps them
+    consistent so the file admission writes is the file processing moves and the
+    tests assert on. The per-user subdirectory is created on demand, mirroring
+    the real helper.
+    """
+    base = tmp_path / "user_cache" / "uploads"
+
+    def _get_user_temp_dir(user_id) -> Path:
+        user_dir = base / str(user_id)
+        user_dir.mkdir(parents=True, exist_ok=True)
+        return user_dir
+
+    monkeypatch.setattr(
+        "mkobi.services.file_processing.get_user_temp_dir", _get_user_temp_dir
+    )
+    monkeypatch.setattr(
+        "mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir
+    )
+    return base
+
+
+@pytest.fixture
 def e2e_csv_content() -> bytes:
     """CSV content with known values for verification."""
     return b"""category,sales,profit
@@ -107,12 +134,13 @@ class TestE2EUploadWorkflow:
         self,
         authenticated_client: AsyncClient,
         async_db_session,
+        test_user: dict,
         e2e_user: dict,
         e2e_dashboard: dict,
         e2e_csv_file: Path,
+        e2e_upload_dir: Path,
     ) -> None:
         """Test complete E2E flow with overwrite mode."""
-        from mkobi.config import get_config
         from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
 
         dashboard = e2e_dashboard["dashboard"]
@@ -128,9 +156,9 @@ class TestE2EUploadWorkflow:
         )
         await async_db_session.commit()
 
-        config = get_config()
-        upload_dir = Path(config.upload_temp_dir)
-        upload_dir.mkdir(parents=True, exist_ok=True)
+        # The upload route stores the accepted file under the authenticated
+        # user's per-user tree, so the artefact is located by the JWT user id.
+        upload_dir = e2e_upload_dir / str(test_user["id"])
 
         # Step 1: Upload CSV file
         with open(e2e_csv_file, "rb") as f:
@@ -201,12 +229,13 @@ class TestE2EUploadWorkflow:
         self,
         authenticated_client: AsyncClient,
         async_db_session,
+        test_user: dict,
         e2e_user: dict,
         e2e_dashboard: dict,
         e2e_csv_file: Path,
+        e2e_upload_dir: Path,
     ) -> None:
         """Verify processing log reflects correct status transitions."""
-        from mkobi.config import get_config
         from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
 
         dashboard = e2e_dashboard["dashboard"]
@@ -220,9 +249,7 @@ class TestE2EUploadWorkflow:
         )
         await async_db_session.commit()
 
-        config = get_config()
-        upload_dir = Path(config.upload_temp_dir)
-        upload_dir.mkdir(parents=True, exist_ok=True)
+        upload_dir = e2e_upload_dir / str(test_user["id"])
 
         log_repo = ProcessingLogRepository()
 
@@ -260,13 +287,13 @@ class TestE2EUploadWorkflow:
         self,
         authenticated_client: AsyncClient,
         async_db_session,
+        test_user: dict,
         e2e_user: dict,
         e2e_dashboard: dict,
         e2e_csv_file: Path,
+        e2e_upload_dir: Path,
     ) -> None:
         """Test E2E flow with multiple graphs on same dashboard."""
-        from mkobi.config import get_config
-
         dashboard = e2e_dashboard["dashboard"]
         graph = e2e_dashboard["graph"]
         graph_repo = GraphRepository()
@@ -293,9 +320,7 @@ class TestE2EUploadWorkflow:
         )
         await async_db_session.commit()
 
-        config = get_config()
-        upload_dir = Path(config.upload_temp_dir)
-        upload_dir.mkdir(parents=True, exist_ok=True)
+        upload_dir = e2e_upload_dir / str(test_user["id"])
 
         # Upload with data that has both dimensions
         multi_dim_csv = b"""category,region,sales,profit

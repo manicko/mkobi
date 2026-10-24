@@ -21,6 +21,31 @@ from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepositor
 from mkobi.models.enums import DashboardPermission, FilterType, GraphType
 
 
+@pytest.fixture(autouse=True)
+def per_user_upload_tree(tmp_path, monkeypatch):
+    """Route the per-user upload tree at a test-owned base directory.
+
+    Both the upload admission route and the processing service resolve their
+    directory through ``get_user_temp_dir``; patching the imported name in both
+    keeps them consistent and keeps tests off the host cache. Returns the base
+    so a test can locate artefacts at ``base / str(user_id)``.
+    """
+    base = tmp_path / "user_cache" / "uploads"
+
+    def _get_user_temp_dir(user_id) -> Path:
+        user_dir = base / str(user_id)
+        user_dir.mkdir(parents=True, exist_ok=True)
+        return user_dir
+
+    monkeypatch.setattr(
+        "mkobi.services.file_processing.get_user_temp_dir", _get_user_temp_dir
+    )
+    monkeypatch.setattr(
+        "mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir
+    )
+    return base
+
+
 @pytest.fixture
 def filter_csv_content() -> bytes:
     """CSV content with multiple filter dimensions for testing filter values."""
@@ -131,13 +156,14 @@ class TestFilterStatePersistence:
         owner_user,
         dashboard_with_filters_setup,
         filter_csv_content: bytes,
+        test_user: dict,
+        per_user_upload_tree: Path,
     ) -> None:
         """Test that filter values endpoint returns distinct values for each filter.
 
         This enables frontend to persist filter selections by providing
         the available values to populate dropdowns after navigation.
         """
-        from mkobi.config import get_config
         from mkobi.workers.data_worker import process_csv_background
 
         dashboard = dashboard_with_filters_setup["dashboard"]
@@ -152,8 +178,7 @@ class TestFilterStatePersistence:
         )
         await async_db_session.commit()
 
-        config = get_config()
-        upload_dir = Path(config.upload_temp_dir)
+        upload_dir = per_user_upload_tree / str(test_user["id"])
         upload_dir.mkdir(parents=True, exist_ok=True)
 
         # Upload and process CSV
@@ -265,13 +290,14 @@ class TestFilterStatePersistence:
         async_db_session,
         owner_user,
         dashboard_with_filters_setup,
+        test_user: dict,
+        per_user_upload_tree: Path,
     ) -> None:
         """Test that filter state is properly cleared when new data is uploaded (overwrite mode).
 
         When a user uploads new data in OVERWRITE mode, old filter values should be
         replaced with values from the new dataset.
         """
-        from mkobi.config import get_config
         from mkobi.workers.data_worker import process_csv_background
 
         dashboard = dashboard_with_filters_setup["dashboard"]
@@ -285,8 +311,7 @@ class TestFilterStatePersistence:
         )
         await async_db_session.commit()
 
-        config = get_config()
-        upload_dir = Path(config.upload_temp_dir)
+        upload_dir = per_user_upload_tree / str(test_user["id"])
         upload_dir.mkdir(parents=True, exist_ok=True)
 
         # First upload with regions: North, South, East

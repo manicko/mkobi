@@ -34,6 +34,27 @@ from mkobi.core.permissions import DashboardPermissionError
 class TestDataServiceIntegration:
     """Integration tests for DataService with real database."""
 
+    @pytest.fixture(autouse=True)
+    def per_user_upload_tree(self, tmp_path, monkeypatch):
+        """Route the per-user upload tree at a test-owned base directory.
+
+        ``process_upload`` moves the accepted artefact into
+        ``get_user_temp_dir(user_id)``. Patched here so a test never writes into
+        the host cache and the moved file is cleaned up with ``tmp_path``.
+        Returns the base directory so a test can assert on the moved artefact.
+        """
+        base = tmp_path / "uploads"
+
+        def _get_user_temp_dir(user_id) -> Path:
+            user_dir = base / str(user_id)
+            user_dir.mkdir(parents=True, exist_ok=True)
+            return user_dir
+
+        monkeypatch.setattr(
+            "mkobi.services.file_processing.get_user_temp_dir", _get_user_temp_dir
+        )
+        return base
+
     @pytest.fixture
     def data_service(self):
         """Create DataService with real repositories."""
@@ -138,18 +159,20 @@ class TestDataServiceIntegration:
             tmp_path = Path(tmp.name)
 
         try:
-            with patch(
-                "mkobi.services.file_processing.enqueue_job",
-                return_value="rq-job-2",
-            ) as mock_enqueue:
-                result = await data_service.process_upload(
-                    file_path=tmp_path,
-                    dashboard_id=test_dashboard.id,
-                    filename="data.csv",
-                    content_type="text/csv",
-                    mode=UploadMode.APPEND,
-                    db=async_db_session,
-                )
+            with patch("mkobi.services.data_service.check_dashboard_access", return_value=True):
+                with patch(
+                    "mkobi.services.file_processing.enqueue_job",
+                    return_value="rq-job-2",
+                ) as mock_enqueue:
+                    result = await data_service.process_upload(
+                        file_path=tmp_path,
+                        dashboard_id=test_dashboard.id,
+                        user_id=uuid4(),
+                        filename="data.csv",
+                        content_type="text/csv",
+                        mode=UploadMode.APPEND,
+                        db=async_db_session,
+                    )
 
             mock_enqueue.assert_called_once()
             assert mock_enqueue.call_args.kwargs["task_id"] == str(result.task_id)
@@ -229,7 +252,8 @@ class TestDataServiceIntegration:
             tmp_path.unlink(missing_ok=True)
 
     async def test_stored_name_derives_from_bytes_not_filename(
-        self, data_service, async_db_session, test_dashboard, valid_csv_content
+        self, data_service, async_db_session, test_dashboard, valid_csv_content,
+        per_user_upload_tree,
     ):
         """The producer names the artefact after its bytes (D-06-P = (a)).
 
@@ -238,9 +262,7 @@ class TestDataServiceIntegration:
         ``.csv``. The stored extension comes from the detector's verdict, never
         from the client-supplied filename.
         """
-        from mkobi.config import get_config
-
-        upload_dir = Path(get_config().upload_temp_dir)
+        base = per_user_upload_tree
 
         # Direction 1: genuine gzip bytes, misleading .csv filename.
         gz_bytes = gzip.compress(valid_csv_content)
@@ -253,9 +275,13 @@ class TestDataServiceIntegration:
             tmp.write(valid_csv_content)
             csv_path = Path(tmp.name)
 
+        gz_user_id = uuid4()
+        csv_user_id = uuid4()
         stored_paths: list[Path] = []
         try:
-            with patch("mkobi.services.data_service.check_dashboard_access", return_value=True):
+            with patch(
+                "mkobi.services.data_service.check_dashboard_access", return_value=True
+            ):
                 with patch(
                     "mkobi.services.file_processing.enqueue_job",
                     return_value="rq-job-name",
@@ -263,7 +289,7 @@ class TestDataServiceIntegration:
                     gz_result = await data_service.process_upload(
                         file_path=gz_path,
                         dashboard_id=test_dashboard.id,
-                        user_id=uuid4(),
+                        user_id=gz_user_id,
                         filename="misleading.csv",
                         content_type="text/csv",
                         db=async_db_session,
@@ -271,15 +297,15 @@ class TestDataServiceIntegration:
                     csv_result = await data_service.process_upload(
                         file_path=csv_path,
                         dashboard_id=test_dashboard.id,
-                        user_id=uuid4(),
+                        user_id=csv_user_id,
                         filename="misleading.csv.gz",
                         content_type="application/gzip",
                         db=async_db_session,
                     )
 
             stored_paths = [
-                upload_dir / f"{gz_result.task_id}.csv.gz",
-                upload_dir / f"{csv_result.task_id}.csv",
+                base / str(gz_user_id) / f"{gz_result.task_id}.csv.gz",
+                base / str(csv_user_id) / f"{csv_result.task_id}.csv",
             ]
             assert stored_paths[0].exists(), (
                 "gzip bytes submitted as .csv must be stored as .csv.gz"
@@ -288,8 +314,10 @@ class TestDataServiceIntegration:
                 "plain CSV bytes submitted as .csv.gz must be stored as .csv"
             )
             # And the misleading names must NOT exist in either direction.
-            assert not (upload_dir / f"{gz_result.task_id}.csv").exists()
-            assert not (upload_dir / f"{csv_result.task_id}.csv.gz").exists()
+            assert not (base / str(gz_user_id) / f"{gz_result.task_id}.csv").exists()
+            assert not (
+                base / str(csv_user_id) / f"{csv_result.task_id}.csv.gz"
+            ).exists()
         finally:
             gz_path.unlink(missing_ok=True)
             csv_path.unlink(missing_ok=True)
@@ -565,7 +593,7 @@ class TestFileValidation:
 
     @pytest.fixture
     def data_service(self):
-        """Create DataService instance for validation tests."""
+        """Create DataService with real repositories."""
         return DataService(
             agg_repo=AggregatedDataRepository(),
             log_repo=ProcessingLogRepository(),

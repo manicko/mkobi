@@ -40,7 +40,22 @@ def setup_temp_dir_fixture(monkeypatch):
     
     monkeypatch.setattr("mkobi.services.file_cleanup.get_config", get_config_mock)
     monkeypatch.setattr("mkobi.config.get_config", get_config_mock)
-    
+
+    # The sweep also enumerates the per-user tree under
+    # ``platformdirs.user_cache_dir("mkobi", appauthor=False) / "uploads"``. Point
+    # that base at a subdirectory of the temp dir so a test run never touches the
+    # host cache, and pre-create the user subdirectory the sweep iterates.
+    per_user_base = Path(temp_dir) / "user_cache" / "uploads"
+    per_user_dir = per_user_base / "test-user"
+    per_user_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(
+        "platformdirs.user_cache_dir", lambda *args, **kwargs: str(per_user_base.parent)
+    )
+    monkeypatch.setattr(
+        "mkobi.utils.file_utils.platformdirs.user_cache_dir",
+        lambda *args, **kwargs: str(per_user_base.parent),
+    )
+
     yield temp_dir
     
     # Cleanup after test
@@ -73,6 +88,34 @@ class TestFileCleanup:
         assert result.failed == 0
         assert not old_file.exists()
         assert recent_file.exists()
+
+    def test_cleanup_sweeps_the_per_user_tree_and_keeps_the_user_directory(
+        self, setup_temp_dir_fixture
+    ):
+        """The sweep covers the per-user tree, not only the legacy flat dir.
+
+        A stale file in a per-user subdirectory is deleted; a recent sibling is
+        kept; and the user directory itself survives -- the sweep removes stale
+        files only, never a whole user directory.
+        """
+        temp_dir = Path(setup_temp_dir_fixture)
+        per_user_dir = temp_dir / "user_cache" / "uploads" / "test-user"
+
+        stale_file = per_user_dir / "stale.csv"
+        stale_file.write_text("old,data\n1,2\n")
+        old_time = time.time() - (25 * 3600)
+        os.utime(stale_file, (old_time, old_time))
+
+        recent_file = per_user_dir / "recent.csv"
+        recent_file.write_text("recent\n")
+
+        result = cleanup_stale_temp_files()
+
+        assert result.deleted == 1
+        assert result.failed == 0
+        assert not stale_file.exists()
+        assert recent_file.exists()
+        assert per_user_dir.exists() and per_user_dir.is_dir()
 
     def test_cleanup_stale_temp_files_custom_threshold(self, setup_temp_dir_fixture):
         """Test cleanup_stale_temp_files with custom threshold."""

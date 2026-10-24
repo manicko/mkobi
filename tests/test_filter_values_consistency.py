@@ -22,6 +22,31 @@ from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepositor
 from mkobi.models.enums import DashboardPermission, FilterType, GraphType
 
 
+@pytest.fixture(autouse=True)
+def per_user_upload_tree(tmp_path, monkeypatch):
+    """Route the per-user upload tree at a test-owned base directory.
+
+    Both the upload admission route and the processing service resolve their
+    directory through ``get_user_temp_dir``; patching the imported name in both
+    keeps them consistent and keeps tests off the host cache. Returns the base
+    so a test can locate artefacts at ``base / str(user_id)``.
+    """
+    base = tmp_path / "user_cache" / "uploads"
+
+    def _get_user_temp_dir(user_id) -> Path:
+        user_dir = base / str(user_id)
+        user_dir.mkdir(parents=True, exist_ok=True)
+        return user_dir
+
+    monkeypatch.setattr(
+        "mkobi.services.file_processing.get_user_temp_dir", _get_user_temp_dir
+    )
+    monkeypatch.setattr(
+        "mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir
+    )
+    return base
+
+
 @pytest.fixture
 def filter_csv_content() -> bytes:
     """CSV content with multiple filter dimensions for testing filter values."""
@@ -131,6 +156,8 @@ class TestFilterValuesConsistency:
         owner_user,
         dashboard_with_filters,
         filter_csv_content: bytes,
+        test_user: dict,
+        per_user_upload_tree: Path,
     ) -> None:
         """Test filter values match uploaded data after OVERWRITE mode upload.
 
@@ -138,7 +165,6 @@ class TestFilterValuesConsistency:
         1. Filter values are cleared and rebuilt from new data
         2. Only the new data's categories are present in filter values
         """
-        from mkobi.config import get_config
         from mkobi.workers.data_worker import process_csv_background
 
         dashboard = dashboard_with_filters["dashboard"]
@@ -153,8 +179,7 @@ class TestFilterValuesConsistency:
         )
         await async_db_session.commit()
 
-        config = get_config()
-        upload_dir = Path(config.upload_temp_dir)
+        upload_dir = per_user_upload_tree / str(test_user["id"])
         upload_dir.mkdir(parents=True, exist_ok=True)
 
         # Upload CSV file in OVERWRITE mode
@@ -218,6 +243,8 @@ class TestFilterValuesConsistency:
         async_db_session,
         owner_user,
         dashboard_with_filters,
+        test_user: dict,
+        per_user_upload_tree: Path,
     ) -> None:
         """Test filter values include all data after APPEND mode upload.
 
@@ -225,7 +252,6 @@ class TestFilterValuesConsistency:
         1. Filter values are rebuilt from all accumulated data
         2. Values from both uploads are present in filter values
         """
-        from mkobi.config import get_config
         from mkobi.workers.data_worker import process_csv_background
 
         dashboard = dashboard_with_filters["dashboard"]
@@ -240,8 +266,7 @@ class TestFilterValuesConsistency:
         )
         await async_db_session.commit()
 
-        config = get_config()
-        upload_dir = Path(config.upload_temp_dir)
+        upload_dir = per_user_upload_tree / str(test_user["id"])
         upload_dir.mkdir(parents=True, exist_ok=True)
 
         # First upload - categories Electronics, Clothing; regions North, South

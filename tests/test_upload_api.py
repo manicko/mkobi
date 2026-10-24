@@ -19,6 +19,33 @@ from mkobi.models.enums import DashboardPermission, UploadMode
 import uuid
 
 
+@pytest.fixture(autouse=True)
+def per_user_upload_tree(tmp_path, monkeypatch):
+    """Route the per-user upload tree at a test-owned base directory.
+
+    The upload admission path (``api.routes.upload``) and the processing path
+    (``services.file_processing``) both resolve their directory through
+    ``get_user_temp_dir``. Patching the imported name in both keeps them
+    consistent and stops a test from writing into the host cache. Returns the
+    base directory so a test can locate the artefacts under
+    ``base / str(user_id)``.
+    """
+    base = tmp_path / "user_cache" / "uploads"
+
+    def _get_user_temp_dir(user_id) -> Path:
+        user_dir = base / str(user_id)
+        user_dir.mkdir(parents=True, exist_ok=True)
+        return user_dir
+
+    monkeypatch.setattr(
+        "mkobi.services.file_processing.get_user_temp_dir", _get_user_temp_dir
+    )
+    monkeypatch.setattr(
+        "mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir
+    )
+    return base
+
+
 class TestUploadCSV:
     """Tests for CSV file upload with side effect verification."""
 
@@ -670,13 +697,13 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         test_user: dict,
         test_dashboard: Dashboard,
         csv_file: Path,
+        per_user_upload_tree: Path,
     ) -> None:
         """A forced submission failure returns RFC 7807 and rolls back.
 
         The response carries the FILE_PROCESSING_ERROR code, the transaction is
-        rolled back, and no orphaned file is left in tmp_uploads.
+        rolled back, and no orphaned file is left in the user's temp dir.
         """
-        from mkobi.config import get_config
         from mkobi.models.enums import ErrorCode
 
         access_repo = AccessRepository()
@@ -688,7 +715,7 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         )
         await async_db_session.commit()
 
-        upload_dir = Path(get_config().upload_temp_dir)
+        upload_dir = per_user_upload_tree / str(test_user["id"])
         before = set(upload_dir.glob("*.csv*"))
 
         mock_queue = MagicMock()
@@ -709,7 +736,7 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
 
         after = set(upload_dir.glob("*.csv*"))
         assert after == before, (
-            f"Orphaned file left in tmp_uploads: {after - before}"
+            f"Orphaned file left in the user temp dir: {after - before}"
         )
 
 
@@ -755,6 +782,7 @@ class TestAcceptingPathCommitOrder:
         test_user: dict,
         test_dashboard: Dashboard,
         csv_file: Path,
+        per_user_upload_tree: Path,
     ) -> None:
         """A commit failure must not enqueue a job or leave the file at a final path.
 
@@ -768,7 +796,6 @@ class TestAcceptingPathCommitOrder:
         Red before the fix: with commit-last the enqueue already happened and the
         file already sat at ``{task_id}.csv``.
         """
-        from mkobi.config import get_config
         from mkobi.db.models.processing_logs import ProcessingLog
         from mkobi.services.data_service import DataService
         from mkobi.db.repositories.processing_log_repo import ProcessingLogRepository
@@ -793,7 +820,7 @@ class TestAcceptingPathCommitOrder:
         mock_queue = MagicMock()
         mock_queue.enqueue.return_value = MagicMock(id="rq-job-should-not-submit")
 
-        upload_dir = Path(get_config().upload_temp_dir)
+        upload_dir = per_user_upload_tree / str(test_user["id"])
         before = set(upload_dir.glob("*.csv*"))
 
         with patch(
@@ -941,21 +968,20 @@ class TestTempFileCleanup:
         test_dashboard_for_cleanup: Dashboard,
         simple_csv_content: bytes,
         monkeypatch,
+        per_user_upload_tree: Path,
     ) -> None:
-        """Verify temp file is removed from upload_temp_dir after processing.
+        """Verify temp file is removed from the user temp dir after processing.
 
         The processing flow:
         1. File uploaded to temp location (upload_{uuid}_{filename})
         2. File moved to final location ({task_id}.csv*)
         3. Background processing runs and deletes the final file
         """
-        from mkobi.config import get_config
         from mkobi.workers.data_worker import process_csv_background
         from mkobi.models.enums import GraphType
         from mkobi.db.repositories.graph_repo import GraphRepository
 
-        config = get_config()
-        upload_dir = Path(config.upload_temp_dir)
+        upload_dir = per_user_upload_tree / str(test_user["id"])
         upload_dir.mkdir(parents=True, exist_ok=True)
 
         # Grant edit access to test user
@@ -1033,22 +1059,21 @@ class TestTempFileCleanup:
         test_user: dict,
         test_dashboard_for_cleanup: Dashboard,
         simple_csv_content: bytes,
+        per_user_upload_tree: Path,
     ) -> None:
-        """Verify the task file is removed from the upload temp dir after processing.
+        """Verify the task file is removed from the user temp dir after processing.
 
         Drives a successful background processing run and asserts the uploaded
-        file is gone from the upload temp directory afterwards. The removal is
+        file is gone from the user temp directory afterwards. The removal is
         performed by the worker's own inline unlink on the exact file path; this
         test guards that success-path behaviour and does not reference any
         cleanup helper by name.
         """
-        from mkobi.config import get_config
         from mkobi.workers.data_worker import process_csv_background
         from mkobi.models.enums import GraphType
         from mkobi.db.repositories.graph_repo import GraphRepository
 
-        config = get_config()
-        upload_dir = Path(config.upload_temp_dir)
+        upload_dir = per_user_upload_tree / str(test_user["id"])
         upload_dir.mkdir(parents=True, exist_ok=True)
 
         # Grant edit access to test user
@@ -1116,19 +1141,18 @@ class TestTempFileCleanup:
         test_dashboard_for_cleanup: Dashboard,
         monkeypatch,
         valid_csv_content: bytes,
+        per_user_upload_tree: Path,
     ) -> None:
         """Verify temp file is cleaned up when processing fails.
 
         Uses mocking to simulate a processing error without requiring
         complex database setup. Ensures cleanup happens even on failure.
         """
-        from mkobi.config import get_config
         from mkobi.workers.data_worker import _process_csv_file_async
         from mkobi.models.enums import GraphType
         from mkobi.db.repositories.graph_repo import GraphRepository
 
-        config = get_config()
-        upload_dir = Path(config.upload_temp_dir)
+        upload_dir = per_user_upload_tree / str(test_user["id"])
         upload_dir.mkdir(parents=True, exist_ok=True)
 
         # Grant edit access to test user

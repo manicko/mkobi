@@ -44,6 +44,7 @@ from mkobi.models.data import (
 from mkobi.models.enums import ErrorCode, UploadMode
 from mkobi.services.data_service import DataService
 from mkobi.utils.exceptions import AppException, get_error_title
+from mkobi.utils.file_utils import get_user_temp_dir
 
 router = APIRouter(prefix="/upload", tags=["upload"])
 
@@ -199,9 +200,10 @@ async def upload_file_endpoint(
         filename = file.filename or "unknown"
         sanitized_filename = Path(filename).name
 
-        # Create temporary file path with unique name
-        upload_dir = Path(get_config().upload_temp_dir)
-        upload_dir.mkdir(parents=True, exist_ok=True)
+        # Create temporary file path with unique name. The per-user tree keeps
+        # each user's in-flight uploads isolated; get_user_temp_dir creates the
+        # directory (mkdir(parents=True, exist_ok=True)), so no explicit mkdir.
+        upload_dir = get_user_temp_dir(current_user.id)
         temp_file_path = upload_dir / f"upload_{uuid4()}_{sanitized_filename}"
 
         try:

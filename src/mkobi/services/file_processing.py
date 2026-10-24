@@ -21,6 +21,7 @@ from mkobi.models.enums import (
     UploadMode,
 )
 from mkobi.utils.exceptions import AppException
+from mkobi.utils.file_utils import get_user_temp_dir
 
 logger = get_logger(__name__)
 
@@ -163,6 +164,7 @@ async def process_upload_with_session(
     mode: UploadMode,
     max_file_size: int,
     db: AsyncSession,
+    user_id: UUID,
     processing_config: dict[str, Any] | None = None,
 ) -> UUID:
     """Process uploaded file with an active session.
@@ -179,6 +181,8 @@ async def process_upload_with_session(
         mode: Upload mode (OVERWRITE clears old data, APPEND keeps it).
         max_file_size: Maximum allowed file size in bytes.
         db: Database session.
+        user_id: Uploading user ID; selects the per-user temp tree the file is
+            moved into.
         processing_config: Optional processing configuration for transformations.
 
     Returns:
@@ -195,9 +199,9 @@ async def process_upload_with_session(
         file_path, filename, content_type, max_file_size
     )
 
-    config = get_config()
-    upload_dir = Path(config.upload_temp_dir)
-    upload_dir.mkdir(parents=True, exist_ok=True)
+    # The final artefact lives in the uploader's per-user temp tree, which
+    # get_user_temp_dir creates (mkdir parents=True, exist_ok=True).
+    upload_dir = get_user_temp_dir(user_id)
 
     # NAMING INVARIANT: the stored artefact is named after its bytes. The
     # extension below comes from the detected MIME type, so a stored name can

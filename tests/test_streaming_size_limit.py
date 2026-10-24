@@ -17,6 +17,30 @@ from mkobi.models.enums import DashboardPermission
 import uuid
 
 
+@pytest.fixture(autouse=True)
+def per_user_upload_tree(tmp_path, monkeypatch):
+    """Route the per-user upload tree at a test-owned base directory.
+
+    The upload route now places the accepted artefact in
+    ``get_user_temp_dir(current_user.id)``. Pointing it at ``tmp_path`` keeps a
+    test off the host cache; these tests assert only on the response, so the
+    exact path is irrelevant to them.
+    """
+    base = tmp_path / "user_cache" / "uploads"
+
+    def _get_user_temp_dir(user_id) -> Path:
+        user_dir = base / str(user_id)
+        user_dir.mkdir(parents=True, exist_ok=True)
+        return user_dir
+
+    monkeypatch.setattr(
+        "mkobi.api.routes.upload.get_user_temp_dir", _get_user_temp_dir
+    )
+    monkeypatch.setattr(
+        "mkobi.services.file_processing.get_user_temp_dir", _get_user_temp_dir
+    )
+
+
 class TestStreamingSizeLimit:
     """Test cumulative size check during file streaming when Content-Length is absent.
 

@@ -160,6 +160,15 @@ class DataService(IDataService):
                 raise DashboardPermissionError(
                     "No permission to process data for this dashboard"
                 )
+        else:
+            # The accepted artefact is stored in the uploader's per-user temp
+            # tree, so an ownerless upload has nowhere to land. This is the
+            # invariant the wiring depends on; it is checked before any file is
+            # written or any log row is created.
+            raise AppException(
+                code=ErrorCode.VALIDATION_ERROR,
+                detail="user_id is required to process an upload",
+            )
 
         # Fetch processing config if config_service is available
         processing_config: dict[str, Any] | None = None
@@ -183,6 +192,7 @@ class DataService(IDataService):
             mode=mode,
             max_file_size=self._max_file_size,
             db=db,
+            user_id=user_id,
             processing_config=processing_config,
         )
 
