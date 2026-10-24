@@ -461,43 +461,109 @@ class TestRateLimitingIntegration:
     async def test_different_ips_have_separate_limits(
         self, async_client, async_db_session, strict_redis
     ) -> None:
-        """Test that rate limits are tracked per IP address."""
+        """Exhausting one peer's budget does not exhaust a different peer's.
+
+        The property is per-peer separation: the rate-limit key must include the
+        peer, so peer A hitting its ceiling leaves peer B untouched. The shipped
+        test drove a single address, so the per-peer key decision was never
+        observed. This drives TWO distinct transport peers, reusing the
+        peer-override idiom from ``test_malformed_peer_does_not_500``.
+
+        Only the *observable* outcome is asserted (A denied, B admitted). The
+        counter keys are read as a SUPPLEMENT, never as the sole evidence,
+        because ``_rate_limit_keys`` computes the key the same way production
+        does and would make the claim self-referential.
+        """
+        from mkobi.api.routes.auth import _identifier_digest, _rate_limit_keys
         from mkobi.core.security import hash_password
         from mkobi.db.repositories.user_repo import UserRepository
 
         user_repo = UserRepository()
-
-        # Create test user
-        await user_repo.create(
-            db=async_db_session,
-            email="rate_limit_ip_test@example.com",
-            password_hash=hash_password("TestPass123!"),
-            role="viewer",
-        )
+        # Ten distinct identifiers so no single identifier bucket is what
+        # rejects peer A: rotating them keeps each identifier under its bound
+        # (5) while the shared peer ceiling (50) does the work.
+        emails = [f"separate_ips_user_{i}@example.com" for i in range(10)]
+        for email in emails:
+            await user_repo.create(
+                db=async_db_session,
+                email=email,
+                password_hash=hash_password("TestPass123!"),
+                role="viewer",
+            )
         await async_db_session.commit()
 
-        max_attempts = 5
+        peer_a = "203.0.113.10"
+        peer_b = "203.0.113.11"
+        peer_max_attempts = 50
 
-        # Exhaust rate limit for one IP
-        for _ in range(max_attempts + 1):
-            await async_client.post(
+        transport = async_client._transport
+        original_client = transport.client
+
+        def _as_peer(peer: str) -> None:
+            """Point the transport at a given client address."""
+            transport.client = (peer, 12345)
+
+        try:
+            # Peer A: 50 requests, 5 per identifier across 10 identifiers, are
+            # all admitted by both bounds; the shared peer counter reaches 50.
+            _as_peer(peer_a)
+            for i in range(peer_max_attempts):
+                email = emails[i % len(emails)]
+                response = await async_client.post(
+                    "/auth/login",
+                    json={"email": email, "password": "wrong_password"},
+                )
+                assert response.status_code == status.HTTP_401_UNAUTHORIZED, (
+                    f"request {i + 1} from peer A {peer_a} should be admitted by "
+                    f"both bounds, got {response.status_code}"
+                )
+
+            # A fresh identifier from peer A is still refused: A's peer ceiling,
+            # not any identifier bound, is doing the work.
+            response_a = await async_client.post(
                 "/auth/login",
                 json={
-                    "email": "rate_limit_ip_test@example.com",
+                    "email": "separate_ips_fresh_a@example.com",
                     "password": "wrong_password",
                 },
             )
+            assert response_a.status_code == status.HTTP_429_TOO_MANY_REQUESTS, (
+                "peer A must be refused once its peer ceiling is reached"
+            )
 
-        # Verify first IP is rate limited
-        response = await async_client.post(
-            "/auth/login",
-            json={
-                "email": "rate_limit_ip_test@example.com",
-                "password": "wrong_password",
-            },
-        )
+            # Peer B is a DIFFERENT address and must be unaffected: the same
+            # fresh-identifier request is ADMITTED from B. With a constant peer
+            # key (peer removed from the key) this would be 429 instead, which is
+            # exactly what this assertion discriminates.
+            _as_peer(peer_b)
+            response_b = await async_client.post(
+                "/auth/login",
+                json={
+                    "email": "separate_ips_fresh_b@example.com",
+                    "password": "wrong_password",
+                },
+            )
+            assert response_b.status_code != status.HTTP_429_TOO_MANY_REQUESTS, (
+                "peer B must be admitted after peer A exhausts its ceiling"
+            )
+            assert response_b.status_code == status.HTTP_401_UNAUTHORIZED, (
+                f"peer B should be processed (401), got {response_b.status_code}"
+            )
 
-        assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+            # SUPPLEMENT (never sole evidence): the two peers' counter keys
+            # differ, so the separation is visible in the store as well.
+            app_redis = async_client._transport.app.state.mock_redis
+            peer_key_a, _ = _rate_limit_keys(
+                "login", peer_a, _identifier_digest(emails[0])
+            )
+            peer_key_b, _ = _rate_limit_keys(
+                "login", peer_b, _identifier_digest(emails[0])
+            )
+            assert peer_key_a != peer_key_b, "the peer must be part of the key"
+            assert int(app_redis._data[peer_key_a]) == peer_max_attempts
+            assert int(app_redis._data.get(peer_key_b, 0)) == 1
+        finally:
+            transport.client = original_client
 
 
 class TestAsyncRateLimiterUnit:
