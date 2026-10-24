@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.db.models import user as user_model
 from mkobi.interfaces.repository_interfaces import IUserRepository
+from mkobi.models.enums import UserRole
 from mkobi.models.user import UserRead
 
 logger = logging.getLogger(__name__)
@@ -145,6 +146,39 @@ class UserRepository(IUserRepository):
         except SQLAlchemyError as e:
             logger.error("Error getting users list: %s", e)
             raise
+
+    async def get_admins_for_update(self, db: AsyncSession) -> list[user_model.User]:
+        """Get admin users with a row lock (SELECT … FOR UPDATE).
+
+        The FOR UPDATE clause is query construction, so it lives here in the
+        repository. It locks every admin row for the caller's transaction so a
+        concurrent last-admin deletion serializes behind this read: the second
+        deleter blocks on the locked rows until the first transaction ends, then
+        re-reads the post-commit admin set. Rows are ordered by id so two
+        deleters acquire the admin set in the same order and are less likely to
+        deadlock. Raw ORM rows are returned (not a read model) so the caller's
+        session keeps the locks and can inspect ``role`` directly.
+
+        Args:
+            db: Async database session.
+
+        Returns:
+            List of locked User DB models with ``role == UserRole.ADMIN``.
+        """
+        try:
+            result = await db.execute(
+                select(user_model.User)
+                .where(user_model.User.role == UserRole.ADMIN)
+                .order_by(user_model.User.id)
+                .with_for_update()
+            )
+            admins = list(result.scalars().all())
+            logger.info("Admin users locked for update, count: %s", len(admins))
+            return admins
+        except SQLAlchemyError as e:
+            logger.error("Error locking admin users: %s", e)
+            raise
+
     async def create(
         self, db: AsyncSession, **kwargs: Any
     ) -> UserRead | None:

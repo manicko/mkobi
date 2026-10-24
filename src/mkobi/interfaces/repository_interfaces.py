@@ -64,6 +64,22 @@ class IUserRepository(IRepository):
         """Get user by ID with password hash."""
         pass
 
+    @abc.abstractmethod
+    async def get_admins_for_update(self, db: AsyncSession) -> list[Any]:
+        """Get admin users with a row lock (SELECT … FOR UPDATE).
+
+        The implementation must lock the admin rows for the caller's
+        transaction so a concurrent last-admin deletion serializes behind this
+        read. Return raw user rows, not a read model: the lock and the caller's
+        subsequent count-then-delete must run in the same transaction, and a
+        read model would discard the ORM identity the lock is attached to.
+        Note that ``pyproject.toml`` sets ``ignore_errors = true`` for
+        ``mkobi.interfaces.*``, so the type checker does not verify this
+        declaration; the repository-level and service-level tests are the
+        substitute evidence.
+        """
+        pass
+
 
 class IDashboardRepository(IRepository):
     """Dashboard repository interface."""

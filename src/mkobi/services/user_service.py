@@ -86,7 +86,12 @@ async def _check_admin_deletion_allowed(
         ValueError: If there are other users besides the deleted one.
     """
     all_users = await user_repo.get_all(db)
-    admin_users = [u for u in all_users if u.role == UserRole.ADMIN]
+    # Read the admin set through the repository's locked read so the
+    # count-then-delete is serialized: a concurrent deleter blocks on the
+    # locked admin rows until this transaction ends, then re-reads the
+    # post-commit count. Keeping both reads and the delete+commit in the same
+    # transaction is what makes the guard correct.
+    admin_users = await user_repo.get_admins_for_update(db)
     if len(all_users) > 1 and len(admin_users) <= 1:
         logger.error(
             "Deletion of last admin is prohibited. Total users: %s, admins: %s",
