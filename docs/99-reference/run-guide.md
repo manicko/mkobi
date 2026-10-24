@@ -52,8 +52,9 @@ database:
   host: localhost
   port: 5432
   dbname: bidb
-  user: postgres
-  password: "1234"  # In production, use environment variables
+  # Role comes from the code default DatabaseSettings.user ("mkobi_app") or
+  # DATABASE__USER environment variable. Password is set via environment
+  # variable DATABASE__PASSWORD or Docker secrets.
 
 # JWT
 jwt:
@@ -104,16 +105,15 @@ charts:
         width: 2
   layout:
     template: "plotly_white"
-    margin:
+margin:
       l: 50
       r: 50
       t: 50
       b: 50
 
-# CORS origins
-cors_origins:
-  - "https://example.com"
-  - "https://app.example.com"
+# CORS origins are configured via the CORS_ORIGINS environment variable, not app.yaml.
+# The YAML layer no longer contributes cors_origins (default is the empty list).
+# See Configuration docs for production requirements.
 ```
 
 ## Creating the Database

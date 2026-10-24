@@ -538,8 +538,8 @@ The base compose file supplies `${CORS_ORIGINS:-["http://localhost:5173"]}` to a
 three Python services (`migrate`, `app` and `rq-worker`), so interpolation never
 aborts on this name. A `:-` default keeps the stack *starting* only when the
 defaulted value is itself acceptable, and this default is a **placeholder origin**
-that the production tier — which the base file pins for all three services — refuses
-while `Settings` is being constructed. A production operator must therefore set
+that the production or staging tier — which the base file pins for all three services — refuses
+while `Settings` is being constructed. A production or staging operator must therefore set
 `CORS_ORIGINS` explicitly, to real domains.
 
 The refused origins, the exact error message, the services it surfaces on, the
@@ -552,7 +552,7 @@ shipped origin. The development override is unaffected: it defaults to
 are allowed.
 
 > **Security Note:** `${VAR:?}` enforces presence only, not strength; strength is
-> checked by the production-gated predicates in `Settings` at startup. The base
+> checked by the production- and staging-gated predicates in `Settings` at startup. The base
 > compose file pins `ENV: production` as a literal, so `ENV=staging` in an env file
 > no longer downgrades the tier — only the development override sets otherwise.
 > `ADMIN_PASSWORD` is the sharpest case: presence is all Compose checks, so a
@@ -573,7 +573,7 @@ are allowed.
 | `FORWARDED_ALLOW_IPS` | uvicorn trusted-proxy set for `X-Forwarded-For`. Base `app` defaults to the compose network subnet (`172.21.0.0/16`); the dev override sets `127.0.0.1` (trust nothing). Must be the compose network's subnet and is operator-overridable; a mismatch fails safe with no log output. **Never `*`** — see the note below |
 | `APP_HOST_PORT` | Host port for the dev `app` (default `8010`); read by the development compose via `${APP_HOST_PORT:-8010}` |
 | `TEST_DB_HOST_PORT`, `TEST_REDIS_HOST_PORT`, `TEST_APP_HOST_PORT` | Host ports for the test stack (defaults `5434`, `6381`, `8001`). Read only by `docker/docker-compose.test.yml`, which runs without `--env-file`, so they are supplied by shell export, not from `.env`. See [Published Host Ports](#published-host-ports) |
-| `CORS_ORIGINS` | Allowed origins. Defaults to `["http://localhost:5173"]` in the base file, `["http://localhost:3000"]` in the dev override. No YAML layer supplies origins; the base default is a placeholder the production tier refuses — see [Required Variables](#cors_origins-is-required-in-practice) |
+| `CORS_ORIGINS` | Allowed origins. Defaults to `["http://localhost:5173"]` in the base file, `["http://localhost:3000"]` in the dev override. No YAML layer supplies origins; the base default is a placeholder the production and staging tiers refuse — see [Required Variables](#cors_origins-is-required-in-practice) |
 
 > **`RECREATE_TEST_DB=true` now fails in the production-pinned base stack.** Since
 > the least-privilege change, `app` and `rq-worker` run as `mkobi_app` and no longer

@@ -106,8 +106,8 @@ app.add_middleware(
 
 ### Security Constraints
 
-- **`allow_origins`** must be explicitly configured in production. The application validates CORS configuration at startup and raises an error if origins are not set in production mode.
-- **No wildcard origins** (`*`) in production.
+- **`allow_origins`** must be explicitly configured in production or staging. The application validates CORS configuration at startup and raises an error if origins are not set in production or staging mode.
+- **No wildcard origins** (`*`) in production or staging.
 - **`allow_credentials: True`** — cookies/credentials are included in cross-origin requests.
 - **Explicit method list:** Only `GET`, `POST`, `PUT`, `DELETE`, `PATCH` are allowed.
 - **Explicit header list:** Only `Authorization`, `Content-Type`, `Accept` are allowed.

@@ -20,7 +20,7 @@ This document provides a production security checklist for deploying the mkobi B
 
 - Rate limiting is a critical defense layer that must be configured correctly for production
 - Fail-closed mode prevents attackers from exploiting Redis outages to bypass rate limits
-- All secrets must be explicitly configured with no defaults in production
+- All secrets must be explicitly configured with no defaults in production or staging
 
 ## Rate Limiting Security Configuration
 
@@ -46,7 +46,7 @@ When Redis is unavailable:
 | Fail-open | WARNING | "Rate limiter fail-open: allowing request for key X (Redis unavailable)" |
 | Fail-closed | CRITICAL | "Rate limiter FAIL-CLOSED: rejecting request for key X (Redis unavailable)" |
 
-## Required Production Variables
+## Required Production and Staging Variables
 
 ### Required by Compose (`${VAR:?}`)
 
@@ -78,8 +78,9 @@ at startup.
 | `CORS_ORIGINS` | `["http://localhost:5173"]` | **Yes — the default is a placeholder and is refused** |
 
 `CORS_ORIGINS` is effectively required. The compose default is one of the four
-placeholder origins the production tier refuses, so a production start that relies on
-the default aborts while `Settings` is being constructed:
+placeholder origins that the production and staging tiers refuse, so a production
+or staging start that relies on the default aborts while `Settings` is being
+constructed:
 
 ```
 Placeholder CORS origins not allowed in production: ['http://localhost:5173']. Please set CORS_ORIGINS to your actual production domains.
@@ -89,7 +90,7 @@ The **four known placeholder origins** are `http://localhost:3000`,
 `http://localhost:5173`, `https://example.com` and `https://your-domain.com`; the
 guard refuses all of them when an operator explicitly sets one, and the message lists
 whichever are actually present. No YAML layer supplies origins, so the only
-placeholder that can arrive on an unconfigured production start is the Compose
+placeholder that can arrive on an unconfigured production or staging start is the Compose
 default `http://localhost:5173` — the refusal names that value, never an `app.yaml`
 origin the operator did not write. The base compose supplies `CORS_ORIGINS` to all
 three Python services — `migrate`, `app` and `rq-worker` — so the refusal surfaces on
@@ -107,7 +108,7 @@ origins.
 > checks presence only, so Compose starts and the application then refuses a password
 > that is shorter than 8 characters, a known weak value, empty, or a `change_me`
 > placeholder. A 6-character admin password that worked before this check existed now
-> hard-fails at startup in the production tier. This is fail-closed and intended, but
+> hard-fails at startup in the production and staging tiers. This is fail-closed and intended, but
 > it will surprise the first operator who tries one. See
 > [Configuration](../06-backend/configuration.md#admin-credentials) for the full
 > predicate.
@@ -119,7 +120,7 @@ origins.
 | `LOGGING__LEVEL` | `INFO` | Set to `WARNING` to reduce log verbosity |
 
 `ADMIN_USERNAME` and `ADMIN_PASSWORD` are listed as `${VAR:?}`-required above. Their
-production requirement goes beyond presence: the username must be outside the weak
+production and staging requirement goes beyond presence: the username must be outside the weak
 set, carry no `change_me` prefix and not be empty; the password must satisfy the same
 rules and be at least 8 characters long.
 
@@ -152,7 +153,7 @@ names only and cannot show a single environment value.
 
 1. **Rate Limiter Test**: Verify Redis connectivity is required for requests to succeed when `RATE_LIMITER_FAIL_CLOSED=true`
 2. **File Upload Limits**: Confirm `UPLOAD__MAX_FILE_SIZE_MB` is appropriate for your data
-3. **CORS Validation**: Ensure `CORS_ORIGINS` contains only your production domain(s)
+3. **CORS Validation**: Ensure `CORS_ORIGINS` contains only your production or staging domain(s)
 4. **JWT Secret**: Verify `JWT__SECRET_KEY` is at least 32 bytes of random data
 5. **Admin Credentials**: Confirm `ADMIN_USERNAME` and `ADMIN_PASSWORD` are not default values
 

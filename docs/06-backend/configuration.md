@@ -196,11 +196,12 @@ honoured.
 - Secrets are **never stored in `app.yaml`** — the YAML file contains only non-sensitive configuration
 - The `extra="ignore"` model config prevents unknown fields from being stored
 
-## Production Credential Enforcement
+## Production and Staging Credential Enforcement
 
-The application **refuses to start in production** if known-weak credentials are
-detected. Every guard below is gated on the resolved tier being `production`; outside
-production the same values are permitted and only a warning is logged.
+The application **refuses to start in production and staging** if known-weak
+credentials are detected. Every guard below is gated on the resolved tier being
+`production` or `staging` (see `_requires_production_guards` in `config.py`); outside
+those tiers the same values are permitted and only a warning is logged.
 
 The base compose file (`docker/docker-compose.yml`) pins `ENV: production` as a
 literal for `migrate`, `app` and `rq-worker`, so an env file cannot downgrade the tier
@@ -220,22 +221,23 @@ and these guards cannot be switched off that way. Only the development override
 The predicates live in `config.py` as `is_weak_admin_username()` and
 `is_weak_admin_password()`, and the bootstrap path in
 `DatabaseStarter.ensure_admin_user()` now calls the same two functions, so the two
-copies cannot drift apart. They do **not** behave identically, by design: they share
-the predicate and the production tier condition, but the action differs.
+copies cannot drift apart. They do **not** behave identically, by design: the config-level
+guard uses `_requires_production_guards()` (both `PRODUCTION` and `STAGING`), while the
+starter guard checks `== EnvironmentEnum.PRODUCTION` directly, so only the config-level
+guard raises in staging; the starter's defense-in-depth raise fires only in production.
 
 | Value | `Settings.validate_admin_credentials()` | `DatabaseStarter.ensure_admin_user()` |
 | --- | --- | --- |
-| Weak **password**, production tier | **Raises** `ValueError` | **Raises** `ValueError` |
-| Weak password, any other tier | Warns (exact weak member only) | Warns (full predicate) |
-| Weak **username**, production tier | **Raises** `ValueError` | **Warns** and proceeds |
-| Weak username, any other tier | Warns (exact weak member only) | Warns (full predicate) |
+| Weak **password**, production or staging tier | **Raises** `ValueError` | Warns (only **raises** in `PRODUCTION`) |
+| Weak password, any other tier (development, test) | Warns (exact weak member only) | Warns (full predicate) |
+| Weak **username**, production or staging tier | **Raises** `ValueError` | Warns and proceeds |
+| Weak username, any other tier (development, test) | Warns (exact weak member only) | Warns (full predicate) |
 
 The username asymmetry is deliberate: the configuration guard has already refused an
 unusable username by the time the starter runs, so the starter's check is a backstop
 that must never be the thing that stops a legitimate bootstrap. The password is
-re-raised at the point of use because the hash is written there. Outside production
-the two differ only in breadth, not in severity — the settings guard's non-production
-warning covers exact weak members, while the starter applies the full composite
+re-raised at the point of use because the hash is written there. Outside production and staging (i.e. development and test)
+the two differ only in breadth, not in severity — the settings guard's warning covers exact weak members, while the starter applies the full composite
 predicate and so also warns on a `change_me` prefix, an empty value or a short one.
 
 The messages below come from `Settings.validate_admin_credentials`. Neither
@@ -250,13 +252,13 @@ interpolates the rejected value:
 | Password is empty after strip | `Admin password must not be empty. Set ADMIN_PASSWORD to a strong, unique password.` |
 | Password is shorter than 8 characters | `Admin password is too short. Please choose a stronger password.` |
 
-**Required in production:**
+**Required in production and staging:**
 - `ADMIN_USERNAME` must be explicitly set to a value outside `WEAK_USERNAMES`, with no
   `change_me` prefix and not empty
 - `ADMIN_PASSWORD` must be explicitly set to a value at least 8 characters long that
   is neither a known weak value nor a `change_me` placeholder
 
-In development, default credentials are permitted but a warning is logged.
+In development and test, default credentials are permitted but a warning is logged.
 
 ### JWT Secret Key
 
@@ -270,25 +272,28 @@ In development, default credentials are permitted but a warning is logged.
   guard and are refused for their length rather than their membership. The list is not
   a general weak-word list; a maintainer must not re-add short spellings, because they
   cannot be reached.
-- `Settings.validate_production_credentials()` adds a production-only refusal for a
-  `change_me` prefix on the same field.
+- `Settings.validate_production_credentials()` adds a refusal for a
+  `change_me` prefix on the same field in production **and staging** (both are
+  covered by `_requires_production_guards`).
 - The base compose file uses `${JWT__SECRET_KEY:?...}`, which aborts interpolation when
   the variable is absent.
 
 ### Database Password
 
-- `DATABASE__PASSWORD` must be explicitly set in production. `Settings.DATABASE_URL`
-  raises when it is unset in production.
+- `DATABASE__PASSWORD` must be explicitly set in production and staging.
+  `Settings.DATABASE_URL`
+  raises when it is unset in production and staging.
 - `Settings.validate_production_credentials()` refuses an exact, case-insensitive member
-  of `WEAK_PASSWORDS` and a `change_me` prefix. Outside production both are permitted and
-  a warning is logged, which is what allows a convenient development database.
+  of `WEAK_PASSWORDS` and a `change_me` prefix. Outside production and staging both are
+  permitted and a warning is logged, which is what allows a convenient development database.
 - `DATABASE__ADMIN_PASSWORD` (the superuser credential used for migrations and
   test-database administration, supplied as `DATABASE__ADMIN_PASSWORD` in the compose
-  files for `db`/`migrate`) is held to the **same** predicate in production: an exact,
-  case-insensitive member of `WEAK_PASSWORDS`, a `change_me` prefix, empty or
-  whitespace-only, or shorter than 8 characters. The two password rows are symmetric;
-  before this guard the admin field checked only the placeholder prefix and emptiness,
-  so the bare weak member `postgres` and a too-short value passed unexamined.
+  files for `db`/`migrate`) is held to the **same** predicate in production **and
+  staging**: an exact, case-insensitive member of `WEAK_PASSWORDS`, a `change_me`
+  prefix, empty or whitespace-only, or shorter than 8 characters. The two password
+  rows are symmetric; before this guard the admin field checked only the placeholder
+  prefix and emptiness, so the bare weak member `postgres` and a too-short value
+  passed unexamined.
 - **The name carries two roles in the base compose file.** On `db` and `migrate` it is the
   PostgreSQL **superuser** password (`POSTGRES_PASSWORD` and the migration connection).
   The least-privilege `mkobi_app` role's password is supplied as `MKOBI_APP_PASSWORD` and
@@ -310,10 +315,16 @@ In development, default credentials are permitted but a warning is logged.
 
 ### CORS Origins
 
-- `CORS_ORIGINS` must be explicitly configured in production
-- The application validates CORS configuration at startup and raises an error if origins are not set in production mode
-- `Settings.validate_cors_origins` refuses a `"*"` wildcard outright in production, naming the wildcard and how to remove it; in every other tier the wildcard and any non-`http(s)` entry are dropped with a warning
-- `Settings.validate_cors_origins_not_placeholder` additionally refuses the known placeholder origins — the `CorsOriginsPlaceholder` vocabulary (`http://localhost:3000`, `http://localhost:5173`, `https://example.com`, `https://your-domain.com`) — in production. No YAML layer supplies origins, so an unconfigured production start surfaces only the Compose-supplied default `http://localhost:5173`; an explicitly supplied placeholder is still refused.
+- `CORS_ORIGINS` must be explicitly configured in production or staging
+- The application validates CORS configuration at startup and raises an error if origins are not set in production or staging mode
+- `Settings.validate_cors_origins` refuses a `"*"` wildcard outright in production and staging, naming the wildcard and how to remove it; in every other tier the
+  wildcard and any non-`http(s)` entry are dropped with a warning
+- `Settings.validate_cors_origins_not_placeholder` additionally refuses the known
+  placeholder origins — the `CorsOriginsPlaceholder` vocabulary (`http://localhost:3000`,
+  `http://localhost:5173`, `https://example.com`, `https://your-domain.com`) — in
+  production **and staging**. No YAML layer supplies origins, so an unconfigured
+  production or staging start surfaces only the Compose-supplied default
+  `http://localhost:5173`; an explicitly supplied placeholder is still refused.
 
 ### Temp Password TTL
 

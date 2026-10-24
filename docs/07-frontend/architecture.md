@@ -99,10 +99,16 @@ All routes are defined in `frontend/src/app/routes.tsx` using React Router v6. T
 
 A single Axios instance (`frontend/src/shared/api/axiosInstance.ts`) is configured with:
 
-- **Base URL:** `/api/v1`
+- **Base URL:** resolved by `getApiBaseUrl()` from `frontend/src/shared/config/env.ts`. When the `VITE_API_URL` environment variable is set and non-empty, its value is used; otherwise the same-origin default `/api/v1` applies. That default is the single declared backend prefix (`src/mkobi/app.py::API_PREFIX`), checked for drift by the cross-language parity test in `env.test.ts`.
 - **Credentials:** `withCredentials: true`
 - **Request interceptor:** Attaches `Authorization: Bearer <token>` header after checking token expiration.
 - **Response interceptor:** On `401` responses, removes the token, shows a toast notification, and redirects to `/login`.
+
+### Environment Variables
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `VITE_API_URL` | No | `/api/v1` (same-origin) | Overrides the API base URL for cross-origin setups. When unset, the SPA defaults to `/api/v1`, which the backend serves in both the dev Vite proxy and the production edge. |
 
 ## State Management Strategy
 

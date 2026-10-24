@@ -136,13 +136,13 @@ never raised on the catch-all path.
     `DATABASE__PASSWORD` for `app` and `rq-worker`. Outside Compose there is no
     second name — `DATABASE__PASSWORD` is simply the password for whichever
     role `DATABASE__USER` names. See
-    [Required Production Variables](#required-production-variables).
+    [Required Production and Staging Variables](#required-production-and-staging-variables).
 
-    `https://your-domain.com` is one of the four **placeholder origins** the production
-    tier refuses, so setting it aborts startup instead of producing a permissive
+    `https://your-domain.com` is one of the four **placeholder origins** the production or
+    staging tier refuses, so setting it aborts startup instead of producing a permissive
     policy. Replace it with your real domain(s). The refused set, and why the refusal
     also surfaces on `migrate` and `rq-worker`, which serve no HTTP, is documented in
-    [Security Checklist](security-checklist.md#required-production-variables) and
+    [Security Checklist](security-checklist.md#required-production-and-staging-variables) and
     [Docker Guide](../11-guides/docker.md#cors_origins-is-required-in-practice).
 
 ### Option B — Nginx Reverse Proxy
@@ -214,7 +214,7 @@ three document URLs return `404` rather than serving the schema. That is
 schema surface unreachable, and the application gate changes nothing an external
 caller can observe. The unreachable-path seam (nginx declares no `location` for
 these paths) is tracked as hand-over `HO-4`, owned by phase 12 for the
-`nginx.conf` file and phase 10 for the deployed composition.
+`docker/nginx/nginx.conf.template` file and phase 10 for the deployed composition.
 
 **This is scoped to the documentation surface, not to every URL nginx does not
 name.** Where a path *is* proxied (`location /api/`), nginx applies no rewriting
@@ -236,7 +236,7 @@ The project uses a multi-stage Dockerfile supporting dev, test, and prod targets
 Every command below passes `--env-file .env`, because the base compose file
 requires five variables through `${VAR:?}` and aborts interpolation without
 them. `.env` is **not** committed; create it from `.env.example` and fill the
-five names (see [Required Production Variables](#required-production-variables)).
+five names (see [Required Production and Staging Variables](#required-production-and-staging-variables)).
 
 ```bash
 # Production (default services only; does NOT create the nginx edge)
@@ -393,7 +393,7 @@ ADMIN_PASSWORD=<production-password>
 
 `${VAR:?}` enforces presence only, not strength — credential strength is checked by the
 application at startup and refuses weak, placeholder and empty values in the production
-tier. See [Security Checklist](security-checklist.md#required-production-variables) for
+or staging tier. See [Security Checklist](security-checklist.md#required-production-and-staging-variables) for
 the per-variable detail and the names that carry a default but are still required in
 practice.
 
@@ -469,7 +469,7 @@ The role is created via an initialization SQL script mounted to `/docker-entrypo
 > service (`app`/`rq-worker` as `mkobi_app`; `db`/`migrate` as `postgres`), so a Compose
 > deployment is unaffected; only a bare/host run relying on the YAML fallback is.
 
-> **Behaviour change (CFG-106).** The production tier now refuses
+> **Behaviour change (CFG-106).** The production and staging tiers now refuse
 > `DATABASE__ADMIN_PASSWORD` at boot when it is an exact weak value (for example
 > `postgres`), carries the `change_me` prefix, is empty, or is shorter than 8
 > characters — the same predicate a sibling password field has always carried. A

@@ -137,7 +137,7 @@ CORS is configured on the backend with explicit allowed methods and headers. Wil
 ```python
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=config.cors_origins,  # From env var or app.yaml (default: localhost)
+    allow_origins=config.cors_origins,  # From CORS_ORIGINS env var (default: empty list)
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
     allow_headers=["Authorization", "Content-Type", "Accept"],
@@ -146,25 +146,25 @@ app.add_middleware(
 
 ### Constraints
 
-- **`allow_origins`** must be explicitly configured in production — the application validates CORS configuration at startup and raises an error if origins are not set in production mode
-- **No wildcard origins** (`*`) in production
+- **`allow_origins`** must be explicitly configured in production or staging — the application validates CORS configuration at startup and raises an error if origins are not set in production or staging mode
+- **No wildcard origins** (`*`) in production or staging
 - **Explicit method list:** Only `GET`, `POST`, `PUT`, `DELETE`, `PATCH`
 - **Explicit header list:** Only `Authorization`, `Content-Type`, `Accept`
 
 ---
 
-## Production Credential Enforcement [HIGH-RISK]
+## Production and Staging Credential Enforcement [HIGH-RISK]
 
-The application **refuses to start** in production mode if default credentials are detected:
+The application **refuses to start** in production or staging mode if default credentials are detected:
 
 | Variable | Default (dev) | Production Requirement |
 | --- | --- | --- |
 | `ADMIN_USERNAME` | `admin` | Must be explicitly set via environment variable |
-| `ADMIN_PASSWORD` | `CHANGE_ME_ADMIN_PASSWORD` | Must be explicitly set; the shipped placeholder is rejected in production |
+| `ADMIN_PASSWORD` | `CHANGE_ME_ADMIN_PASSWORD` | Must be explicitly set; the shipped placeholder is rejected in production and staging |
 | `JWT__SECRET_KEY` | — | Must be explicitly set; Docker Compose uses `${JWT__SECRET_KEY:?...}` fail-if-unset syntax |
-| `DATABASE__PASSWORD` | — | Must be explicitly set; same fail-if-unset pattern; placeholder validation only applies in production |
+| `DATABASE__PASSWORD` | — | Must be explicitly set; same fail-if-unset pattern; placeholder validation only applies in production and staging |
 
-In development mode, default credentials are permitted but a **warning** is logged. The `DATABASE__PASSWORD` placeholder check (`postgres`, `password`, etc.) runs **only in production** to allow easier development database setup.
+In development and test mode, default credentials are permitted but a **warning** is logged. The `DATABASE__PASSWORD` placeholder check (`postgres`, `password`, etc.) runs **only in production and staging** to allow easier development database setup.
 
 ---
 
