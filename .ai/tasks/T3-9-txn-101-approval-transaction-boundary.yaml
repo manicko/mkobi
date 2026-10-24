@@ -1,0 +1,470 @@
+id: T3-9-txn-101-approval-transaction-boundary
+
+title: Make the registration-approval three-row write commit exactly once, before the Redis store
+
+status: pending
+
+priority: critical
+
+# ── Provenance ──
+source_reference: C:\py_dev\mkobi\.ai\plans\20-db-concurrency-remediation-execution.md
+source_section: (c) T3-9 — Approval transaction boundary (TXN-101, CRITICAL, gated)
+source_plan: .ai/audit/99-validation/03-db-concurrency-validated-findings.md
+source_finding: TXN-101
+code_context: .ai/plans/_code-context/20-db-concurrency-code-context.md
+code_context_authority: verified at HEAD 6a8b52a; overrides every stale line anchor in the source plan
+finding_severity: CRITICAL
+gated: true
+validator_required: true            # plan §(d): mandatory Validator for T3-9
+
+depends_on: []                      # independent of every other block; landed last per plan §(b) edge 2
+
+# ── Ownership ruling (BINDING — carries a scoped exception) ──
+# .ai/tasks/B1-txn-001-transaction-ownership.yaml:609 rules:
+#   "Do not touch AuthService — not create_user, not approve_registration_request, not register_user."
+# This block carries an EXPLICIT, SCOPED owner exception to that rule (execution plan
+# §(a) owner decision 1). The exception authorises ONLY the flag-threading change
+# described below. It does NOT authorise: moving auth_service.py:163 unconditionally,
+# changing register_user's default committing behaviour, reordering reset_password_admin,
+# or any other AuthService edit. If an edit is not one of the changes listed in this
+# task, it is still forbidden by B1:609.
+
+description: >
+  `AuthService.approve_registration_request` performs a three-row domain write — create the
+  user (with a bcrypt hash of a generated temporary password), set `force_password_change=True`,
+  and mark the `registration_requests` row `approved` — that is documented (and diagrammed in
+  docs/04-admin/admin-api.md) as ONE transaction committed once, immediately before the
+  temporary password is handed to `TempPasswordStore`.
+
+  The code does not honour that. `approve_registration_request` calls `self.create_user(...)`,
+  which delegates straight to `self.register_user(...)`, whose body ends with `await db.commit()`.
+  That nested commit is the FIRST commit. `approve_registration_request` then updates the flag,
+  updates the request status, and runs `await db.commit()` again — the SECOND commit — before
+  calling `self.temp_password_store.store(...)`.
+
+  A fault between the two commits (a failure at the flag/status update, or a process/db fault
+  during the second commit) leaves the first commit durable: an orphan `users` row that is
+  active, unflagged, carries the bcrypt hash of a password that never reached Redis, and whose
+  `registration_requests` row is still `pending`. Because the orphan user now occupies the email,
+  the retry, a fresh `register_request`, and the direct create path all fail at their pre-check —
+  the address is unusable by all three write paths. Validation reproduced this orphan state at
+  the database level (`.ai/audit/99-validation/03-db-concurrency-validated-findings.md`, TXN-101).
+
+  Fix: suppress the nested commit IN THE APPROVAL PATH ONLY, via an explicit flag threaded from
+  `approve_registration_request` → `create_user` → `register_user`. The whole three-row write then
+  commits exactly once, at the existing commit in `approve_registration_request`, before the Redis
+  store. `register_user`'s default behaviour is unchanged, so `POST /auth/register` (api/routes/auth.py)
+  and every test that calls `register_user`/`create_user` directly keep committing for themselves.
+
+goals:
+  - "Route: the three-row approval write must commit exactly once, before temp_password_store.store"
+  - "A fault between the writes leaves NO durable users row and NO durable request-status change"
+  - "POST /auth/register (api/routes/auth.py) and UserService.create_user keep committing for themselves"
+  - "Rewrite the two tests that encode the two-commit shape to assert single-commit approval semantics"
+  - "Add an atomicity test proving nothing is durable until the single commit"
+  - "Align IAuthService.approve_registration_request docstring and docs/04-admin/admin-api.md with the code"
+  - "No unrelated changes; lint, typecheck, and the full test suite green"
+
+# ── Current-state evidence (read from the tree, not copied from the audit) ──
+current_state_verified:
+  auth_service_register_user: >
+    `src/mkobi/services/auth_service.py::AuthService.register_user` validates role/email/password,
+    runs `_check_email_uniqueness`, then inside a `try:` hashes the password, calls
+    `self.user_repo.create(...)`, raises ValueError if the returned row is None, runs
+    `await db.commit()`, logs, and returns `UserRead.model_validate(user)`. Its `except Exception`
+    logs and re-raises. The commit is unconditional.
+  auth_service_create_user: >
+    `src/mkobi/services/auth_service.py::AuthService.create_user` is a one-line delegation:
+    `return await self.register_user(email, password, db, role)`. It has no independent logic,
+    so the flag must be threaded THROUGH it to reach `register_user`.
+  auth_service_approve_registration_request: >
+    `src/mkobi/services/auth_service.py::AuthService.approve_registration_request` loads the request
+    by id, returns None if missing or not PENDING, generates a temp password, calls
+    `self.create_user(email=req.email, password=temp_password, role=UserRole.VIEWER, db=db)` (nested
+    commit #1), calls `self.user_repo.update(user.id, db, force_password_change=True)`, calls
+    `self.reg_request_repo.update_status(...APPROVED..., reviewed_by=admin_user_id)`, runs
+    `await db.commit()` (commit #2), and only THEN mints the retrieval token and calls
+    `self.temp_password_store.store(...)`. The store call sits after commit #2.
+  callers_create_user: >
+    Only caller of `AuthService.create_user` is `approve_registration_request` (auth_service.py:673).
+    No route, service, or other test calls it.
+  callers_register_user: >
+    `POST /auth/register` handler `api/routes/auth.py` (registers with `register_data.role.value`);
+    integration tests `tests/test_services_integration.py` (`test_register_user_with_db`,
+    `test_login_user_with_db`, `test_get_user_by_id_with_db`, `test_get_user_by_email_with_db`,
+    duplicate/invalid variants); unit tests in `tests/test_auth_service.py::TestAuthService`
+    (`test_register_user_success`, `_admin_role`, `_invalid_email`, `_invalid_role`,
+    `_duplicate_email`, `_empty_password`) and `test_create_user_success`. All pass no flag and
+    therefore must keep the committing default.
+  user_service_create_user: >
+    `src/mkobi/services/user_service.py::UserService.create_user` is a SEPARATE implementation
+    (not `AuthService`) with its own uniqueness pre-check, `IntegrityError` handling, and
+    `await db.commit()`. It does not call `AuthService`. Unaffected by this change.
+  response_test: >
+    `tests/test_auth_service.py::TestAuthService.test_approve_registration_request_commit_precedes_store`
+    uses an order list and asserts `order.index("store") > order.index("commit")` and
+    `order[-1] == "store"`. It stays valid under single-commit semantics (one commit, then one store);
+    re-run it unchanged as a regression guard, but see the verification task for the explicit
+    single-commit assertion.
+  docstring_and_doc: >
+    `src/mkobi/interfaces/service_interfaces.py::IAuthService.approve_registration_request`
+    docstring already says "commits, and only then stores the temporary password" but does not
+    state that the write is a SINGLE transaction over all three rows. `docs/04-admin/admin-api.md`
+    already describes "the first four steps happen inside a single transaction owned by
+    `AuthService.approve_registration_request`" and its diagram already shows one COMMIT — so the
+    DOC was already correct and the CODE was wrong; both must be reconciled to the code's new
+    (now correct) single-commit shape and the docstrings made explicit.
+
+# ── Flag design (decided; implement exactly this shape) ──
+flag_design:
+  name: commit
+  signature_change: >
+    Add a keyword-only boolean parameter `commit: bool = True` to `AuthService.register_user`
+    and to `AuthService.create_user`, and thread it through:
+    `create_user(..., db=db, commit=commit)` → `register_user(..., db, role, commit=commit)`.
+  default: >
+    `True` — preserves the current committing behaviour for every existing caller by default.
+  threading:
+    approve_registration_request: "calls `self.create_user(email=..., password=..., role=UserRole.VIEWER, db=db, commit=False)`."
+    create_user: "forwards the received flag to `register_user(..., commit=commit)`."
+    register_user: "wraps its existing `await db.commit()` as `if commit: await db.commit()`."
+  why_other_callers_unaffected: >
+    `register_user` is called by `POST /auth/register` and by the direct-call tests, none of which
+    pass `commit`; they receive the `True` default and commit exactly as today. `create_user`'s only
+    caller is `approve_registration_request`, which now passes `commit=False`; no other caller exists,
+    so nothing else observes the new parameter. `UserService.create_user` is a different class and is
+    untouched. The flag is additive and keyword-only, so no positional call site changes.
+  why_not_move_line_163: >
+    Moving or deleting the commit in `register_user` unconditionally would break the two other
+    committing paths the report explicitly warns about (`POST /auth/register`,
+    `UserService`-adjacent direct calls) and is forbidden by the scoped exception. The flag keeps
+    the default commit while enabling a single-commit approval path.
+
+# ── Exact commit placement in the approval path ──
+commit_placement:
+  after_change_sequence: >
+    `approve_registration_request` becomes: generate temp password → `create_user(..., commit=False)`
+    (creates the users row via `user_repo.create`, which flushes + refreshes but does NOT commit) →
+    `user_repo.update(user.id, db, force_password_change=True)` → `reg_request_repo.update_status(...)`
+    → `await db.commit()` (the ONE commit for all three rows) → mint retrieval token →
+    `temp_password_store.store(...)`.
+  single_commit: >
+    Exactly one `await db.commit()` executes on the success path of `approve_registration_request`.
+    `register_user` no longer commits on that path because `commit=False` was threaded in.
+  store_after_commit: >
+    The `temp_password_store.store(...)` call remains immediately after the single commit and is
+    never reached if the commit (or anything before it) raises.
+
+# ── Rollback semantics on failure (nothing durable) ──
+rollback_semantics:
+  fault_before_commit: >
+    If any step before the single commit raises (e.g. `user_repo.create` fails, the flag update
+    fails, the status update fails, or the commit itself fails), the transaction never commits:
+    the users row, the `force_password_change` change, and the `registration_requests` status change
+    are all discarded when the session is torn down (`get_db_dependency` closes without committing).
+    No durable users row, no durable status change, and the Redis store is never called.
+  session_teardown: >
+    `api/deps.py::get_db_dependency` does not commit and does not roll back; closing the session is
+    not a transaction boundary, so an uncommitted write is simply dropped. This is what makes the
+    "no durable row" guarantee hold without an added rollback in the service.
+  store_failure_after_commit: >
+    Unchanged and deliberately fail-open: a `store` fault after the single commit does not roll back
+    the committed user; the existing `credential_stored` reporting and ERROR logging remain.
+
+# ── Test rewrites and the new atomicity test ──
+test_plan:
+  file: tests/test_auth_service.py
+  rewrite_1:
+    test: TestAuthService.test_approve_registration_request_failed_commit_leaves_no_credential
+    current_shape: >
+      Forcing the SECOND commit to fail (`if call_state["n"] >= 2: raise RuntimeError`), with a
+      comment stating "register_user commits the created user; the final commit (status + flag) is the
+      one whose failure must prevent the credential write". This encodes the two-commit shape.
+    new_shape: >
+      Forcing the SINGLE commit (the first and only commit) to fail (`if call_state["n"] >= 1:
+      raise RuntimeError("commit failed")`), with a comment stating that the approval path commits
+      exactly once and that this is the one commit whose failure must prevent the credential write.
+      Still assert `store.store.assert_not_called()` and that `RuntimeError` propagates.
+  rewrite_2:
+    test: TestApproveRegistrationRouteOrdering.test_failed_commit_returns_rfc7807_and_no_credential
+    current_shape: >
+      Overrides `async_db_session.commit` to fail on the SECOND call
+      (`if commit_state["n"] >= 2: raise RuntimeError`), comment: "register_user performs the first
+      commit; the final commit (flag + status) is the one forced to fail here". Asserts 500
+      INTERNAL_ERROR and `store.store.assert_not_called()`.
+    new_shape: >
+      Fail on the FIRST/only commit (`if commit_state["n"] >= 1: raise RuntimeError("commit failed")`),
+      comment updated to state the approval path commits once. Same assertions: 500 INTERNAL_ERROR and
+      `store.store.assert_not_called()`. Keep the seed + dependency-override structure intact.
+  new_atomicity_test:
+    name: TestAuthService.test_approve_registration_request_commits_once_before_store
+    asserts:
+      - "db.commit is called EXACTLY ONCE on the approval success path."
+      - "The single commit precedes the store call (ordering assertion, e.g. an order list)."
+      - "The store is called exactly once, after the commit."
+    note: >
+      Re-derive from the CURRENT tree at implementation time; do not copy any fenced block from the
+      audit. The existing `test_approve_registration_request_commit_precedes_store` may be extended
+      or kept alongside; the new test must add the explicit call-count == 1 assertion.
+  keep_green:
+    - "TestAuthService register_user/create_user tests (no flag → default commit) must still pass."
+    - "tests/test_services_integration.py register_user/login tests must still pass."
+    - "tests/test_user_service.py::test_create_user_commits_exactly_once must still pass (separate class)."
+
+# ── Docstring / doc updates ──
+doc_updates:
+  interface_docstring:
+    file: src/mkobi/interfaces/service_interfaces.py
+    target: IAuthService.approve_registration_request
+    change: >
+      Make explicit that the whole three-row write (create user + force_password_change +
+      request status) is ONE transaction committed once, and that the temporary password is stored
+      only after that single commit. Keep the existing `credential_stored` note.
+  service_docstring:
+    file: src/mkobi/services/auth_service.py
+    target: AuthService.approve_registration_request
+    change: >
+      Update the "Owns the whole transaction" docstring so it states the write commits EXACTLY ONCE
+      and that `create_user`/`register_user` are called with the commit suppressed for this path.
+      Note the `commit` flag on `register_user`/`create_user` in their own docstrings.
+  api_doc:
+    file: docs/04-admin/admin-api.md
+    targets:
+      - "Approval Sequence and Transaction Ownership section (create user / set force_password_change / update request status → one COMMIT → Redis store)."
+      - "The sequence diagram show one COMMIT before the Redis SET (already correct; confirm it still matches and note the single-commit guarantee)."
+    change: >
+      Confirm the doc already describes a single transaction and reconcile wording with the now-correct
+      code; do not restructure. Read docs/00-overview/doc-maintenance-rules.md before editing.
+
+files:
+  - path: src/mkobi/services/auth_service.py
+    targets:
+      - type: method
+        name: AuthService.approve_registration_request
+      - type: method
+        name: AuthService.create_user
+      - type: method
+        name: AuthService.register_user
+    semantic_anchors:
+      approve_registration_request:
+        - "create_user call inside the method → add commit=False"
+        - "the single `await db.commit()` before the temp_password_store.store block → keep as the one commit"
+      create_user:
+        - "the delegation `return await self.register_user(email, password, db, role)` → forward commit=commit"
+      register_user:
+        - "`await db.commit()` inside the try → guard as `if commit: await db.commit()`"
+
+  - path: src/mkobi/interfaces/service_interfaces.py
+    targets:
+      - type: method
+        name: IAuthService.approve_registration_request
+    semantic_anchors:
+      - "the docstring describing the commit-then-store sequence"
+
+  - path: docs/04-admin/admin-api.md
+    targets:
+      - type: section
+        name: Approval Sequence and Transaction Ownership
+    semantic_anchors:
+      - "the one-transaction block and the single COMMIT step before the Redis store"
+
+  - path: tests/test_auth_service.py
+    targets:
+      - type: method
+        name: TestAuthService.test_approve_registration_request_failed_commit_leaves_no_credential
+      - type: method
+        name: TestApproveRegistrationRouteOrdering.test_failed_commit_returns_rfc7807_and_no_credential
+      - type: method
+        name: TestAuthService.test_approve_registration_request_commit_precedes_store
+    semantic_anchors:
+      - "the commit-failure counters and the comments documenting the two-commit shape"
+      - "the order.index('store') > order.index('commit') assertion"
+
+changes:
+  - action: add_parameter
+    target: AuthService.register_user
+    parameter: "commit: bool = True"
+    position: end
+    description: >
+      Add a keyword-only boolean defaulting to True. Guard the existing `await db.commit()` with
+      `if commit:` so the approval path can suppress it while every other caller is unchanged.
+
+  - action: add_parameter
+    target: AuthService.create_user
+    parameter: "commit: bool = True"
+    position: end
+    description: >
+      Add the same keyword-only boolean and forward it in the delegation to `register_user`.
+
+  - action: edit_code
+    target: AuthService.register_user
+    description: >
+      Wrap the existing `await db.commit()` as `if commit: await db.commit()`; do not move it, do not
+      change any other line. Update the docstring to document the flag.
+
+  - action: edit_code
+    target: AuthService.create_user
+    description: >
+      Change the delegation to `return await self.register_user(email, password, db, role, commit=commit)`.
+      Update the docstring to document the flag and that the caller owns the commit when suppressed.
+
+  - action: edit_code
+    target: AuthService.approve_registration_request
+    description: >
+      Pass `commit=False` to `self.create_user(...)` so the users row is created without committing;
+      keep the existing flag update, status update, and the single `await db.commit()` before the
+      store. Update the docstring to state the write commits exactly once.
+
+  - action: edit_docstring
+    target: IAuthService.approve_registration_request
+    description: "State that the three-row write is one transaction committed once, then the store."
+
+  - action: edit_doc
+    target: docs/04-admin/admin-api.md
+    description: >
+      Reconcile the Approval Sequence and Transaction Ownership section with the single-commit code;
+      read docs/00-overview/doc-maintenance-rules.md first, and commit docs separately.
+
+  - action: rewrite_test
+    target: TestAuthService.test_approve_registration_request_failed_commit_leaves_no_credential
+    description: "Force the FIRST/only commit to fail; assert store not called; comment the single-commit shape."
+
+  - action: rewrite_test
+    target: TestApproveRegistrationRouteOrdering.test_failed_commit_returns_rfc7807_and_no_credential
+    description: "Force the FIRST/only commit to fail; assert 500 INTERNAL_ERROR and store not called."
+
+  - action: add_test
+    target: TestAuthService.test_approve_registration_request_commits_once_before_store
+    description: >
+      Assert exactly one commit on the approval success path, the commit precedes the single store
+      call, and the store is called once after it.
+
+acceptance_criteria:
+  - "On the approval success path, `db.commit()` is called EXACTLY ONCE, and it precedes the store call."
+  - "A fault at or before the single commit leaves NO durable users row and NO durable request-status change (nothing durable)."
+  - "The Redis store is called only after the single commit; it is never called when the commit fails."
+  - "`POST /auth/register` (api/routes/auth.py) still commits for itself (register_user default `commit=True`)."
+  - "`UserService.create_user` still commits for itself (different class, untouched)."
+  - "The two rewritten tests assert single-commit approval semantics; the new atomicity test asserts commit count == 1."
+  - "`IAuthService.approve_registration_request` docstring and docs/04-admin/admin-api.md describe one transaction."
+  - "`.\\Makefile.ps1 test`, `.\\Makefile.ps1 lint`, `.\\Makefile.ps1 typecheck` are green."
+  - "No unrelated changes; the diff is confined to auth_service.py, service_interfaces.py, admin-api.md and tests/test_auth_service.py."
+  - "The scoped exception to B1:609 is honoured: no AuthService edit outside the flag-threading change."
+
+out_of_scope:
+  - "Do NOT move or delete auth_service.py's register_user commit unconditionally."
+  - "Do NOT change register_user's default behaviour for POST /auth/register or any direct caller."
+  - "Do NOT touch UserService.create_user or any other AuthService method (reset_password_admin stays as is)."
+  - "Do NOT change the temp_password_store fail-open contract, response shape, or status codes."
+  - "Do NOT add a rollback to the service for the pre-commit fault; session teardown already discards it."
+  - "Do NOT edit any file under .ai/audit/** or .ai/plans/**."
+
+ownership_ruling_note: >
+  .ai/tasks/B1-txn-001-transaction-ownership.yaml:609 forbids touching AuthService outright.
+  This block carries the EXPLICIT, SCOPED owner exception recorded in the execution plan §(a) #1
+  and in the code context's Blocking Owner Question #1: suppress the nested commit in the approval
+  path only, via the `commit` flag, keeping register_user's commit for POST /auth/register. The
+  exception covers only the changes enumerated in this task; any other AuthService edit remains
+  forbidden by B1:609 and would require its own ruling.
+
+risks_and_mitigations:
+  - risk: "A caller of register_user/create_user other than the three known groups passes a positional arg that shifts into the new parameter."
+    mitigation: "Make the new parameter keyword-only (after `*` or as a keyword-only default) and verify with grep that no positional caller exists; the tree shows register_user is called by auth.py and tests, none positional in this position."
+  - risk: "The route test's `async_db_session.commit` override must now fail on the first call, but the seed step also uses commit."
+    mitigation: "The route test seeds and commits BEFORE installing the failing override (as it does today); install the override after `_seed_request`, and reset `commit_state` semantics to fail on call >= 1 only for the request under test."
+  - risk: "Suppressing the commit in the approval path could leave the users row invisible to the subsequent `user_repo.update`."
+    mitigation: "`UserRepository.create` flushes and refreshes, so the row is present in the session; `user_repo.update` operates on the same session. No commit is needed between create and update."
+
+verification_steps:
+  - test: ".\\Makefile.ps1 test-select -k test_auth_service -v"
+    why: "the two rewritten tests, the new atomicity test, and the register_user/create_user defaults"
+  - test: ".\\Makefile.ps1 test-select -k test_user_service -v"
+    why: "UserService.create_user commits exactly once — unaffected-path regression"
+  - test: ".\\Makefile.ps1 test-select -k test_services_integration -v"
+    why: "register_user/login integration paths still commit for themselves"
+  - test: ".\\Makefile.ps1 test-select -k test_admin_user_management -v"
+    why: "POST /api/v1/users/ (UserService.create_user) and approval route behaviour"
+  - test: ".\\Makefile.ps1 test"
+    why: "full suite green"
+  - test: ".\\Makefile.ps1 lint"
+    why: "ruff clean"
+  - test: ".\\Makefile.ps1 typecheck"
+    why: "mypy clean after the signature changes"
+  - smoke_check: "git grep -n 'register_user(\\|create_user(' src/ tests/ | review every call site for the new keyword-only parameter and the default commit behaviour"
+  - negative_control: >
+      Temporarily make the approval path call create_user WITHOUT commit=False (or remove the
+      `if commit:` guard) and confirm the new atomicity test FAILS (commit count becomes 2 /
+      `store` ordering changes), then revert. Negative controls are reverted before commit.
+
+pass_criteria:
+  - "All verification_steps pass on the final state."
+  - "acceptance_criteria all hold."
+  - "The negative control demonstrated the new test detects a regression."
+
+failure_action: "Return to rework: reopen the implementation and re-derive from the current tree; do not patch the tests to hide a two-commit shape."
+
+---
+# ── Verification task (separate; mandatory Validator for T3-9, CRITICAL) ──
+
+id: T3-9-txn-101-approval-transaction-boundary-verify
+
+title: Verify — Approval transaction boundary commits exactly once (TXN-101)
+
+type: verification
+
+status: pending
+
+priority: critical
+
+depends_on:
+  - T3-9-txn-101-approval-transaction-boundary
+
+verifies:
+  - T3-9-txn-101-approval-transaction-boundary
+
+verification_steps:
+  - build: "git diff --stat 20-db-concurrency base..HEAD -- src/mkobi/services/auth_service.py src/mkobi/interfaces/service_interfaces.py docs/04-admin/admin-api.md tests/test_auth_service.py"
+  - inspect: >
+      Read the current `AuthService.approve_registration_request`, `create_user`, `register_user` in
+      src/mkobi/services/auth_service.py. Confirm: (a) the approval path calls `create_user(...,
+      commit=False)`; (b) `register_user` guards its commit as `if commit: await db.commit()` with
+      default `commit=True`; (c) the approval path executes exactly one `await db.commit()` before the
+      `temp_password_store.store(...)` call; (d) `UserService.create_user` is untouched.
+  - inspect: >
+      Confirm only semantic change points: no move of the register_user commit, no new rollback in
+      the service, no change to the store contract or response shape.
+  - inspect: >
+      Read IAuthService.approve_registration_request docstring and docs/04-admin/admin-api.md
+      Approval Sequence and Transaction Ownership section; confirm both describe ONE transaction
+      committed once, then the store.
+  - test: ".\\Makefile.ps1 test-select -k test_auth_service -v"
+  - test: ".\\Makefile.ps1 test-select -k test_user_service -v"
+  - test: ".\\Makefile.ps1 test-select -k test_services_integration -v"
+  - test: ".\\Makefile.ps1 test"
+  - test: ".\\Makefile.ps1 lint"
+  - test: ".\\Makefile.ps1 typecheck"
+  - smoke_check: >
+      Independent reproduction of the CRITICAL claim: from a fresh session after a forced pre-commit
+      fault in the approval path, assert there is NO `users` row and the `registration_requests` row
+      is still `pending`, and that the store was never called. Confirm the previously reproduced orphan
+      state (active user, force_password_change False, hash set, request pending) is gone.
+  - negative_control: >
+      Re-run the new atomicity test with the commit suppression removed and confirm it FAILS; then
+      confirm the change is restored. This proves the test is load-bearing.
+
+pass_criteria:
+  - "The approval success path commits exactly once, before the store."
+  - "A fault at or before the single commit leaves no durable users row and no durable status change."
+  - "POST /auth/register and UserService.create_user still commit for themselves."
+  - "The two rewritten tests assert single-commit semantics; the new atomicity test passes and is load-bearing."
+  - "IAuthService docstring and docs/04-admin/admin-api.md describe one transaction."
+  - ".\\Makefile.ps1 test, lint, typecheck are green."
+  - "The diff is confined to the four intended files with no unrelated changes."
+  - "The scoped exception to B1:609 is respected — no AuthService edit outside the flag-threading change."
+
+failure_action: "Return T3-9-txn-101-approval-transaction-boundary to rework with the failing assertion and evidence."
+
+rollback_note: >
+  No schema change, no migration, no published contract change. A rollback is a source revert of the
+  single commit. The direction of change is strictly safer: an interrupted approval now leaves
+  nothing committed instead of a half-committed orphan account.

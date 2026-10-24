@@ -1,0 +1,467 @@
+id: T3-3_txn_104_last_admin_lock
+
+title: Last-admin deletion guard is serialized by a repository row lock (TXN-104)
+
+status: pending
+
+priority: medium
+
+depends_on: []
+
+# ── Plan/Audit report source ──
+source_reference: C:\py_dev\mkobi\.ai\plans\20-db-concurrency-remediation-execution.md
+source_section: (c) T3-3 — Last-admin deletion race (TXN-104, MEDIUM)
+source_file: .ai/plans/_code-context/20-db-concurrency-code-context.md    # TXN-104 row, discrepancy #4, test-coverage, anchors
+source_blocks:
+  - "T3-3 — Last-admin deletion race (TXN-104, MEDIUM)"
+  - "(a) Owner decisions — TXN-104: SELECT … FOR UPDATE over the admin rows in the repository layer"
+  - "(e) Rollout safety — TXN-104 introduces a new FOR UPDATE precedent; keep it in the repository layer"
+  - "(f) Per-finding disposition ledger — TXN-104: SELECT … FOR UPDATE in the repository"
+
+description: >
+  services/user_service.py::delete_user guards admin deletion by calling
+  _check_admin_deletion_allowed, which reads the whole users table via
+  user_repo.get_all(db), counts admins in Python, and raises only when
+  (len(all_users) > 1 and len(admin_users) <= 1). The read and the subsequent
+  user_repo.delete(user_id, db) — followed by `if result: await db.commit()` —
+  run in one unit of work with NOTHING serializing two concurrent callers. Two
+  admins who each issue DELETE /api/v1/admin/users/{id} concurrently can both
+  read admin_count == 2, both pass the guard, and both commit, leaving the
+  deployment with zero administrators and no self-service recovery.
+
+  Fix: serialize the count-then-delete by taking a row lock on the admin rows
+  with SELECT … FOR UPDATE, and keep that locked read IN THE REPOSITORY LAYER —
+  repositories own query construction (docs/06-backend/architecture.md), so the
+  lock clause belongs in db/repositories/user_repo.py, not in the service. There
+  is currently ZERO `with_for_update` anywhere in src/, so this is a new
+  precedent; set it here in the repository.
+
+  Concretely: add a repository method that selects the admin rows with
+  .with_for_update() and returns them (e.g. `get_admins_for_update(db)`) so the
+  caller's transaction holds row locks on every admin row for the duration of the
+  count-then-delete. The lock is held until the service commits (or rolls back),
+  so a second concurrent deletion blocks on the locked rows until the first
+  commits; the second then re-reads the post-commit admin set, sees it has fallen
+  to one, and the existing guard refuses it. Extend IUserRepository with the
+  matching abstract method so the injected type is honest.
+
+  Keep the EXISTING single-deletion behaviour byte-for-byte in effect: a sole
+  remaining admin is still refused by the guard's existing raise (the
+  `len(all_users) > 1 and len(admin_users) <= 1` predicate is deliberately
+  unchanged — TXN-104 is a concurrency serialization fix, NOT a re-grading of the
+  guard). To keep the guard's semantics identical over the locked rows, have
+  _check_admin_deletion_allowed read the admin set through the new locked
+  repository method while preserving its exact predicate and message.
+
+  Do NOT move the lock into the service, and do NOT add a raw SELECT … FOR UPDATE
+  string in the service: the lock stays in the repository. Do NOT change the
+  user_repo.delete / commit ordering or the "commit exactly once" contract that
+  tests/test_user_service.py::TestUserServiceCommitOwnership already pins.
+
+  Add a concurrency test asserting at least one admin survives two concurrent
+  deletions. Because two coroutines are never raced through SQLAlchemy's greenlet
+  bridge (it hangs — see tests/test_access_grant_conflict.py's module docstring),
+  force the interleaving deterministically: a holder session (or a session proxy)
+  takes the lock and deletes one admin, then a second session runs
+  UserService.delete_user on the other admin and must be refused by the guard
+  after the lock is released. Exercise the real production path, not a mock.
+
+goals:
+  - Two concurrent admin deletions cannot leave zero admins; at least one admin always survives
+  - The lock (SELECT … FOR UPDATE) lives in db/repositories/user_repo.py, not in the service
+  - A single deletion of the last admin is still refused with the existing ValueError and message
+  - IUserRepository gains the locked-read contract so the injected type stays honest
+  - delete_user still commits exactly once (the commit-count contract is not disturbed)
+  - Concurrency test fails when the lock is removed and passes with it
+  - Publication-type quality: touch only user_repo.py, repository_interfaces.py, user_service.py and the targeted tests
+
+# ── Extra context from the plan (verbatim, do not summarize) ──
+extra_context:
+  plan_block_t3_3: |
+    - Semantic scope: db/repositories/user_repo.py (add a locked admin-count/select),
+      services/user_service.py::delete_user (use the locked read).
+    - Change: SELECT … FOR UPDATE over the admin rows in the repository layer so
+      the count-then-delete is serialized. New precedent — keep it in the
+      repository, not the service.
+    - Tests: a concurrent two-deletion test asserting >=1 admin survives.
+    - Roles: Implementor + Validator.
+    - Acceptance: two concurrent admin deletions cannot leave zero admins; lock
+      lives in the repository layer.
+
+  code_context_txn_104: |
+    TXN-104 | MEDIUM | PRESENT | Last-admin guard is read-then-act with no lock;
+    two concurrent admin deletions can leave zero admins. Anchor:
+    services/user_service.py::delete_user (guard inline);
+    db/repositories/user_repo.py::get_all (no lock); zero `with_for_update` in `src/`.
+
+  code_context_report_correction: >
+    All anchors resolve. src/mkobi/services/user_service.py — all_users = await
+    self.user_repo.get_all(db), admin_count = sum(...), the guard raise, then
+    deleted = await user_repo.delete(user_id, db). src/mkobi/db/repositories/
+    user_repo.py: the get_all query is `select(user_model.User)` with optional
+    .offset/.limit and NO lock clause. A repository-wide search for `with_for_update`
+    across src/ returns ZERO hits — no row-level lock exists anywhere in the tree.
+
+  code_context_discrepancy_4: >
+    Zero `with_for_update` precedent in src/ — TXN-104 sets a new pattern that must
+    live in the repository layer.
+
+  code_context_execution_readiness: >
+    TXN-104 | Ready | SELECT … FOR UPDATE in the repository layer (new precedent;
+    no `with_for_update` exists).
+
+  architecture_repository_rule: >
+    docs/06-backend/architecture.md, Repository Layer: "Provides data access
+    abstraction over SQLAlchemy models; Each repository corresponds to a domain
+    entity; Uses async SQLAlchemy 2.0 sessions; No raw SQL — all queries through
+    SQLAlchemy ORM/Core parameterized queries." Transaction Ownership section:
+    "Repositories (db/repositories/) add/setattr and then flush(); they do not
+    commit. That is why the driver's IntegrityError is raised at flush time and is
+    classified in the service, which is the layer that knows what the error means."
+    Consequence for this block: the FOR UPDATE clause is query construction, so it
+    belongs in user_repo.py; the commit stays in the service.
+
+  audit_anchor_rule_txn_104: >
+    CONFIRMED — and the disclosure is accurate: this is NOT re-filed B1 work. The
+    B1 exclusion (B1-txn-001-transaction-ownership.yaml:516-518) is on
+    over-eagerness grounds (a count that reads too high); this finding is about a
+    count that reads too LOW under concurrency — the opposite failure, on
+    independent grounds. The predicate `len(all_users) > 1 and len(admin_users) <= 1`
+    is therefore deliberately left unchanged; only serialization is added.
+
+  current_guard_shape: >
+    src/mkobi/services/user_service.py::_check_admin_deletion_allowed(db, user_repo):
+      all_users = await user_repo.get_all(db)
+      admin_users = [u for u in all_users if u.role == UserRole.ADMIN]
+      if len(all_users) > 1 and len(admin_users) <= 1:
+          logger.error("Deletion of last admin is prohibited. Total users: %s, admins: %s", ...)
+          raise ValueError(
+              "Cannot delete admin if there are other users in the system. "
+              "Assign another admin first."
+          )
+    and UserService.delete_user:
+      user_obj = await _validate_user_exists(user_id, db, self.user_repo)
+      if user_obj is None: return False
+      if user_obj.role == UserRole.ADMIN:
+          await _check_admin_deletion_allowed(db, self.user_repo)
+      result: bool = await self.user_repo.delete(user_id, db)
+      if result: await db.commit()
+      return result
+    NOTE: the locked read must run INSIDE the same transaction as the delete+commit.
+    Taking the lock in a nested/independent session or before the unit of work opens
+    would release it before the delete and defeat the serialization.
+
+  current_repo_shape: >
+    src/mkobi/db/repositories/user_repo.py::UserRepository.get_all(db, limit=None,
+    skip=0): `query = select(user_model.User)`, optional `.offset(skip).limit(limit)`,
+    `result = await db.execute(query)`, returns [UserRead.model_validate(u) for u in
+    users]. It flushes nowhere and commits nowhere. Methods take `db: AsyncSession`
+    as an explicit argument (no stored session). Mirror this signature style for the
+    new locked method and reuse the same try/except SQLAlchemyError -> logger.error
+    -> raise shape.
+
+  interface_shape: >
+    src/mkobi/interfaces/repository_interfaces.py::IUserRepository(IRepository) is an
+    abc.ABC declaring get_by_email, get_by_email_with_hash, get_with_hash as
+    @abc.abstractmethod. Add the locked-read abstract method alongside those so the
+    service's `user_repo: IUserRepository` dependency exposes it. Note pyproject.toml
+    sets ignore_errors = true for mkobi.interfaces.*, so the type checker does not
+    verify the declaration — the repository-level and service-level tests are the
+    substitute evidence (same note the file already carries for IAccessRepository).
+
+  lock_choice_rationale: >
+    Lock the admin rows themselves (SELECT … FOR UPDATE on users WHERE role = ADMIN)
+    rather than a sentinel. Rationale: the serialization must protect the SET the
+    guard counts; locking the admin rows makes the second deleter wait on exactly
+    the rows whose count is being decided, and the count is then re-read against
+    committed state after the first transaction ends. A separate sentinel row would
+    add a table/row with no domain meaning and would not reuse the existing query
+    surface. Prefer ordering the locked select deterministically (e.g. .order_by)
+    to reduce deadlock risk when two deleters lock overlapping admin sets.
+
+  test_precedent_concurrency: >
+    tests/test_access_grant_conflict.py is the in-tree template for a deterministic
+    concurrency test: "No test races two coroutines through SQLAlchemy's greenlet
+    bridge: that hangs. A holder session and a second session with a fixed ordering
+    are deterministic instead." It uses two sessions built from async_session_maker,
+    a committed holder, and a _CommitConflictingRowAfterFirstExecute session proxy to
+    force an exact interleaving on one coroutine. Reuse these shapes for TXN-104.
+    tests/conftest.py::async_session_maker is session-scoped (independent connections);
+    tests/conftest.py::async_db_session wraps a test in a SAVEPOINT whose rollback
+    cannot undo a Session.commit(), so durability/concurrency must be exercised
+    through async_session_maker sessions, and any test that commits must clean up its rows.
+
+  acceptance_criteria: >
+    - two concurrent admin deletions cannot leave zero admins
+    - a single deletion of the last admin is still refused
+    - the lock lives in the repository layer
+    - ".\Makefile.ps1 test", lint, typecheck green
+    - no unrelated changes
+
+files:
+  - path: src/mkobi/db/repositories/user_repo.py
+
+    targets:
+      - type: class
+        name: UserRepository
+
+      - type: method
+        name: get_all
+
+    semantic_anchors:
+
+      insert_after:
+        type: method
+        value: get_all
+
+  - path: src/mkobi/interfaces/repository_interfaces.py
+
+    targets:
+      - type: class
+        name: IUserRepository
+
+    semantic_anchors:
+
+      insert_after:
+        type: method
+        value: get_with_hash
+
+  - path: src/mkobi/services/user_service.py
+
+    targets:
+      - type: function
+        name: _check_admin_deletion_allowed
+
+      - type: method
+        name: delete_user
+
+    semantic_anchors:
+
+      replace:
+        type: function_call
+        value: user_repo.get_all
+
+  - path: tests/test_user_service.py
+
+    targets:
+      - type: class
+        name: TestUserServiceCommitOwnership
+
+    semantic_anchors:
+
+      insert_after:
+        type: method
+        value: test_delete_user_not_found_does_not_commit
+
+changes:
+
+  - action: add_code
+
+    file: src/mkobi/db/repositories/user_repo.py
+    target: UserRepository
+
+    description: >
+      Add a locked read of the admin rows to the repository. It selects every
+      user_model.User whose role is UserRole.ADMIN with `.with_for_update()` so the
+      caller's transaction takes row locks on the whole admin set, and returns the
+      rows (raw user_model.User, since the service inspects `.role` and needs them
+      to stay locked in this session — do not model_validate away the ORM identity).
+      Mirror get_all's signature style (`db: AsyncSession` as an explicit argument)
+      and its try/except SQLAlchemyError -> logger.error(..., exc_info=?) -> raise
+      shape. Order the locked rows deterministically (e.g. `.order_by(
+      user_model.User.id)`) so two deleters acquiring the admins in the same order
+      are less likely to deadlock. Import UserRole (already imported in the service;
+      add it here from mkobi.models.enums) — model the role filter on the existing
+      `role: Mapped[UserRole]` column.
+
+    code_hint: |
+      async def get_admins_for_update(self, db: AsyncSession) -> list[user_model.User]:
+          """Get admin users with a row lock (SELECT … FOR UPDATE).
+
+          The FOR UPDATE clause is query construction, so it lives here in the
+          repository. Locks every admin row for the caller's transaction so a
+          concurrent last-admin deletion serializes behind this read.
+          """
+          try:
+              result = await db.execute(
+                  select(user_model.User)
+                  .where(user_model.User.role == UserRole.ADMIN)
+                  .order_by(user_model.User.id)
+                  .with_for_update()
+              )
+              admins = list(result.scalars().all())
+              logger.info("Admin users locked for update, count: %s", len(admins))
+              return admins
+          except SQLAlchemyError as e:
+              logger.error("Error locking admin users: %s", e)
+              raise
+
+  - action: add_code
+
+    file: src/mkobi/interfaces/repository_interfaces.py
+    target: IUserRepository
+
+    description: >
+      Declare the new locked-read method on IUserRepository so the service's
+      `user_repo: IUserRepository` dependency exposes it. Add it as an
+      @abc.abstractmethod alongside get_by_email / get_by_email_with_hash /
+      get_with_hash. Return type list[Any] to match the existing narrowed Any
+      convention in this module (get_by_email returns Any | None). Document in the
+      docstring that the implementation must SELECT … FOR UPDATE the admin rows so a
+      concurrent deletion serializes — this contract is the interface's reason to exist.
+
+    code_hint: |
+      @abc.abstractmethod
+      async def get_admins_for_update(self, db: AsyncSession) -> list[Any]:
+          """Get admin users with a row lock (SELECT … FOR UPDATE).
+
+          The implementation must lock the admin rows for the caller's
+          transaction so a concurrent last-admin deletion serializes behind this
+          read. Return raw user rows, not a read model.
+          """
+          pass
+
+  - action: add_code
+
+    file: src/mkobi/services/user_service.py
+    target: _check_admin_deletion_allowed
+
+    description: >
+      Make the guard read the admin set through the new locked repository method so
+      the count is taken under lock, while leaving the guard's predicate, log line
+      and ValueError message EXACTLY as they are. The predicate
+      `len(all_users) > 1 and len(admin_users) <= 1` is deliberately unchanged
+      (TXN-104 is a serialization fix, not a re-grading of the guard; B1's
+      over-eagerness exclusion is a different, still-open concern). Preserve the
+      "total users" count needed by the predicate: the existing read of all users
+      still supplies len(all_users); the new locked read supplies the admin rows.
+      Keeping both reads in the same transaction is what makes the guard correct —
+      the admin set is locked before the caller's delete+commit.
+
+    code_hint: |
+      async def _check_admin_deletion_allowed(db, user_repo) -> None:
+          all_users = await user_repo.get_all(db)
+          admin_users = await user_repo.get_admins_for_update(db)
+          if len(all_users) > 1 and len(admin_users) <= 1:
+              logger.error(
+                  "Deletion of last admin is prohibited. Total users: %s, admins: %s",
+                  len(all_users),
+                  len(admin_users),
+              )
+              raise ValueError(
+                  "Cannot delete admin if there are other users in the system. "
+                  "Assign another admin first."
+              )
+
+    notes: >
+      Do NOT change the predicate, the log format string, or the message — existing
+      tests assert on this contract (tests/test_users_api.py::TestDeleteAccount
+      exercises the sole-admin refusal). Only the admin source changes from a
+      Python filter over get_all's rows to the locked repository read. The locked
+      read and the delete+commit in delete_user MUST be in the same transaction.
+
+  - action: add_test
+
+    file: tests/test_user_service.py
+    target: TestUserServiceCommitOwnership
+
+    description: >
+      Add a concurrency test proving two concurrent admin deletions cannot leave
+      zero admins. Force the interleaving deterministically per the in-tree rule
+      (never race two coroutines through SQLAlchemy's greenlet bridge — it hangs):
+      use two sessions from async_session_maker. A "holder" session commits two
+      committed admins, then begins the first deletion; before the holder's
+      transaction ends, start the second deletion in a second session and assert
+      that either it blocks on the lock or, once the holder commits, the guard
+      refuses it — and that at least one admin row survives in a fresh session.
+      Exercise the REAL production path (UserService.delete_user over a real
+      UserRepository), not a mock. Clean up the rows the test commits through a
+      fresh async_session_maker session in a finally block (a production commit is
+      durable and the async_db_session SAVEPOINT teardown cannot undo it).
+
+    code_hint: |
+      # In a new class (or as a method of TestUserServiceCommitOwnership if the
+      # fixtures fit), drive the real repository + service over two sessions:
+      #
+      #   setup = async_session_maker()
+      #   admin_a = await repo.create(db=setup, email=..., password_hash=...,
+      #                               role=UserRole.ADMIN)
+      #   admin_b = await repo.create(db=setup, email=..., password_hash=...,
+      #                               role=UserRole.ADMIN)
+      #   await setup.commit(); await setup.close()
+      #
+      #   holder = async_session_maker()   # takes the lock via delete_user(admin_a)
+      #   loser  = async_session_maker()   # delete_user(admin_b)
+      #
+      #   # Run both; the second is refused once the lock is released and the
+      #   # admin count has fallen to one. Assert >= 1 admin survives, read back
+      #   # through a fresh session (committed state only).
+      #
+      #   finally: delete both admin emails via a fresh session and commit.
+
+    notes: >
+      Assertions must discriminate the fix: with the FOR UPDATE lock removed, both
+      deletions can proceed and the test observes zero surviving admins from the
+      two targeted rows (FAIL); with the lock, the second deletion is refused and
+      at least one admin survives (PASS). Depending on the harness, express the
+      survivor check against the two test-owned admin ids (not a global count) so
+      the test is order-independent with respect to other tests' rows, mirroring
+      tests/test_users_api.py's "scoped to this test's own rows" convention. Prefer
+      a bounded lock wait (lock_timeout / a deterministic ordering) so a regression
+      reports red instead of hanging.
+
+acceptance_criteria:
+  - two concurrent admin deletions cannot leave zero admins; >=1 admin survives
+  - a single deletion of the last admin is still refused (existing ValueError + message)
+  - the SELECT … FOR UPDATE lock lives in db/repositories/user_repo.py, not in the service
+  - IUserRepository declares the locked-read method the service depends on
+  - delete_user still commits exactly once (tests/test_user_service.py commit-ownership pins pass)
+  - the concurrency test fails when the lock is removed and passes with it
+  - .\Makefile.ps1 test, lint, typecheck green
+  - no unrelated changes
+
+verification:
+  mode: inline
+  rationale: >
+    The plan lists T3-3 as a MEDIUM block with a Validator at the phase level. The
+    new concurrency test is itself the discriminating check (it fails when the lock
+    is removed), so a separate verification task is optional; the implementor runs it
+    inline and the phase Validator reviews the lock placement.
+  tests_to_run:
+    - .\Makefile.ps1 test-select -k TestUserServiceCommitOwnership -v
+    - .\Makefile.ps1 test-select -k test_users_api -v
+    - .\Makefile.ps1 test
+    - uv run ruff check src/mkobi/db/repositories/user_repo.py src/mkobi/interfaces/repository_interfaces.py src/mkobi/services/user_service.py tests/test_user_service.py
+    - uv run mypy src/mkobi/db/repositories/user_repo.py src/mkobi/services/user_service.py
+  negative_control: >
+    Temporarily remove `.with_for_update()` from the repository's admin read and
+    confirm the new concurrency test FAILS (both deletions commit, zero admins among
+    the two targeted rows); restore the clause and confirm at least one admin
+    survives and the test passes.
+  manual_check:
+    - confirm the FOR UPDATE clause appears only in db/repositories/user_repo.py (grep src/ for with_for_update — exactly one site)
+    - confirm services/user_service.py::_check_admin_deletion_allowed did NOT gain a raw SQL string and its predicate/log/message are byte-identical
+    - confirm delete_user still commits exactly once and its not-found path still returns False without committing
+    - confirm the locked read and the delete+commit run in the SAME transaction (the lock is not taken in a nested or separate session)
+    - confirm IUserRepository declares the new abstract method and UserRepository implements it
+    - confirm no other repository, service, or route was modified
+
+pass_criteria:
+  - two concurrent admin deletions leave at least one admin (never zero)
+  - a sole remaining admin's deletion is still refused with the existing error
+  - the SELECT … FOR UPDATE lock lives in the repository layer
+  - delete_user commits exactly once on success and nothing on the not-found path
+  - the new concurrency test fails without the lock and passes with it
+  - .\Makefile.ps1 test passes, including tests/test_user_service.py and tests/test_users_api.py
+  - ruff and mypy pass on the touched files
+  - the diff is confined to src/mkobi/db/repositories/user_repo.py, src/mkobi/interfaces/repository_interfaces.py, src/mkobi/services/user_service.py and tests/test_user_service.py
+
+failure_action: return this task to the implementor for rework
+
+rollback: >
+  Revert the commit on src/mkobi/db/repositories/user_repo.py,
+  src/mkobi/interfaces/repository_interfaces.py, src/mkobi/services/user_service.py
+  and tests/test_user_service.py. The block touches no schema, no migration and no
+  published contract — the row lock is transient and released with the transaction —
+  so a source revert is a complete rollback. Removing the lock restores the prior
+  (racy) behaviour exactly, with no residual database state.

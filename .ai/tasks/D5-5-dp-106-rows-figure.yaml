@@ -1,0 +1,358 @@
+id: D5-5-dp-106-rows-figure
+
+title: Make the stored aggregate count the single authoritative "rows processed" figure
+
+status: pending
+
+priority: medium
+
+depends_on:
+  - D5-4-dp-104-105-failure-detail-zero-graph-guard
+
+# ── Plan/Audit report source ──
+source_reference: C:\py_dev\mkobi\.ai\plans\22-data-pipeline-remediation-execution.md
+source_section: (c) D5-5 — Authoritative rows figure (DP-106, MEDIUM)
+source_file: C:\py_dev\mkobi\.ai\audit\99-validation\05-data-pipeline-validated-findings.md
+source_finding_ids:
+  - DP-106
+
+code_context_reference: C:\py_dev\mkobi\.ai\plans\_code-context\22-data-pipeline-code-context.md
+code_context_authority: verified at HEAD dbc136e; overrides every stale line anchor in the source plan
+
+description: >
+  One upload run currently reports three different "rows processed" figures and
+  none of them is the number of aggregate rows actually stored:
+  (1) result_data["rows"] — the post-transform frame height (df.shape[0]), used
+  today for both the completion message and the returned rows_processed;
+  (2) the count returned by StorageManager.save_aggregates, which is only
+  written to the worker log ("Aggregates stored: ... processed=%d") and never
+  surfaced; and (3) DataService.get_processing_result.rows_processed, which is
+  len(agg_data) read from an arbitrary graphs[0] of an unordered query.
+
+  Owner decision (§(a) #4 of the execution plan): the stored count returned by
+  StorageManager.save_aggregates is the single authoritative "rows processed"
+  figure. Thread that count into the completion message and make it the figure
+  get_processing_result returns. Keep result_data["rows"] as the post-transform
+  frame height — it belongs in ProcessingResult.data.rows, the field that exists
+  for it — a separate concern from the authoritative stored count.
+
+  This is a MEDIUM, no-schema-change finding (§(e) rollout safety: DP-106 is
+  "no schema change; plain revert"). Do NOT add a column to processing_logs and
+  do NOT introduce a migration. Persist/recover the authoritative figure for
+  get_processing_result through the existing stored-aggregate count surface.
+
+goals:
+  - Make the count returned by StorageManager.save_aggregates the single authoritative "rows processed" figure.
+  - Thread that stored count into processing_logs.message (the completion sentence) and into the value _process_csv_file_async returns as rows_processed.
+  - Make DataService.get_processing_result return that same authoritative stored count, replacing the unstable len(graphs[0]) read.
+  - Keep result_data["rows"] as the post-transform frame height and carry it under ProcessingResult.data.rows — do not repurpose it as the stored count.
+  - No schema change, no Alembic migration; the change is plain-revertible.
+
+# ── Extra context from plan (verbatim, do not summarize) ──
+extra_context: |
+  Execution plan §(a) owner decisions, row 4:
+    | 4 | DP-106 | The stored count from `save_aggregates` is the single
+      authoritative "rows processed" figure. |
+
+  Execution plan §(c) D5-5 block definition:
+    ### D5-5 — Authoritative rows figure (DP-106, MEDIUM)
+    - **Scope:** `data_worker.py` completion message; `data_service.py::get_processing_result`;
+      `storage/manager.py::save_aggregates` return.
+    - **Fix:** thread the stored count as the single "rows processed" figure.
+    - **Acceptance:** all three surfaces agree on one run.
+
+  Executable DAG line (§(b)):
+    D5-5  DP-106  authoritative rows figure  (data_worker.py, data_service.py, tests)
+
+  Rollout safety (§(e)):
+    - **DP-101, DP-102, DP-106, DP-107, DP-108, DP-110**: no schema change; plain revert.
+
+  Code context DP-106 row (authoritative over the source plan):
+    | **DP-106** | MEDIUM | present | `data_worker.py` `result_data["rows"]` vs
+      logged `processed`; `data_service.py::get_processing_result` (`len(agg_data)`
+      from `graphs[0].id`) | Three different figures for one run; none is the stored count. |
+
+  Code context required test change for DP-106:
+    | DP-106 | `test_e2e_upload.py` asserts `rows_processed > 0` |
+      assert all three figures agree on one run |
+
+  Source finding DP-106 recommendation (validated, upheld):
+    "Threading `processed` from `save_aggregates` into `completion_message` and
+    persisting it for `get_processing_result` is correct; keeping `result_data['rows']`
+    in `ProcessingResult.data.rows`, the field that exists for it, is the right
+    separation."
+
+files:
+  - path: src/mkobi/workers/data_worker.py
+
+    targets:
+      - type: function
+        name: _store_aggregates
+
+      - type: function
+        name: _process_csv_file_async
+
+    semantic_anchors:
+      role: thread the stored count
+
+  - path: src/mkobi/services/data_service.py
+
+    targets:
+      - type: method
+        name: DataService.get_processing_result
+
+      - type: method
+        name: DataService.count_dashboard_aggregated_data
+
+    semantic_anchors:
+      role: return the authoritative stored count
+
+  - path: src/mkobi/data/storage/manager.py
+
+    targets:
+      - type: method
+        name: StorageManager.save_aggregates
+
+    semantic_anchors:
+      role: source of the authoritative stored count (return value; no behaviour change expected)
+
+changes:
+
+  - action: modify_code
+
+    target:
+      file: src/mkobi/data/storage/manager.py
+      symbol: StorageManager.save_aggregates
+
+    description: >
+      Confirm and, if necessary, make explicit that save_aggregates returns the
+      stored aggregate row count (the value already returned as `inserted` on the
+      clear_old=True path and `processed` on the upsert path). This is the
+      authoritative figure. No behavioural change is expected here — the return
+      value is already the stored count; the defect is that no caller uses it.
+      Add or tighten the docstring so the return contract is unambiguous:
+      "Number of aggregate rows stored by this call." Do not change what is
+      counted (one row per (graph_id, dims) group).
+
+  - action: modify_code
+
+    target:
+      file: src/mkobi/workers/data_worker.py
+      symbol: _store_aggregates
+
+    description: >
+      Change _store_aggregates to RETURN the stored count instead of None. It
+      already computes `processed = await manager.save_aggregates(...)`; return
+      that value on the normal path. The zero-graph early-return and the
+      empty-selection AppException are unchanged and do not need to return a
+      count (they fail/return before a store). Update the return annotation from
+      `-> None` to `-> int` and update the docstring's Returns section to state
+      the stored aggregate row count. Keep the existing
+      `logger.info("Aggregates stored: ... processed=%d", ...)` log line as-is
+      (it already records the authoritative figure).
+
+    code_hint: |
+      # end of the normal path, after the filter-value rebuild:
+      return processed
+
+  - action: modify_code
+
+    target:
+      file: src/mkobi/workers/data_worker.py
+      symbol: _process_csv_file_async
+      anchor: the `_run_with_transaction` closure body
+
+    description: >
+      Capture the stored count returned by _store_aggregates and make it the
+      single "rows processed" figure for this run, replacing the use of
+      result_data["rows"] in BOTH the completion message and the returned
+      rows_processed:
+
+        1. `stored_rows = await _store_aggregates(...)` (capture the return).
+        2. completion_message becomes
+           f"Processing completed successfully: {stored_rows} rows processed"
+           (was {result_data['rows']}).
+        3. the closure's returned dict (and therefore process_csv_background's
+           `rows_processed`) carries `stored_rows`, not `result_data["rows"]`.
+
+      Leave result_data UNCHANGED as {"rows": df.shape[0], "columns": ...,
+      "preview": ...}: `result_data["rows"]` remains the post-transform frame
+      height and is the source for ProcessingResult.data.rows / preview — a
+      separate concern, not the authoritative stored count. Do not delete
+      result_data and do not overwrite its "rows" key with the stored count.
+
+    code_hint: |
+      stored_rows = await _store_aggregates(
+          df=df,
+          dashboard_id=dashboard_id,
+          task_id=task_id,
+          db_session=session,
+          mode=mode,
+          processing_config_dict=processing_config_dict,
+      )
+
+      completion_message = (
+          f"Processing completed successfully: {stored_rows} rows processed"
+      )
+      # ... existing _compose_completion_message / _update_processing_log_status ...
+      return {
+          "success": True,
+          "rows_processed": stored_rows,
+          # result_data (with its own post-transform "rows") stays available for
+          # ProcessingResult.data; it is NOT the authoritative stored count.
+          "data": result_data,
+          "message": "Processing completed",
+      }
+
+    note: >
+      Confirm whether the closure's return dict already exposes `data` /
+      result_data to the caller. If it does not, do not add new keys beyond what
+      is needed to keep result_data["rows"] reachable under its own field; the
+      requirement is that result_data["rows"] STILL carries the post-transform
+      count, not that it must be newly wired. Do not change ProcessingResult's
+      shape or wire format beyond what already exists.
+
+  - action: modify_code
+
+    target:
+      file: src/mkobi/services/data_service.py
+      symbol: DataService.get_processing_result
+
+    description: >
+      Replace the unstable per-graph figure with the authoritative stored count.
+      Today:
+
+        graphs = await self.graph_repo.get_by_dashboard_id(log.dashboard_id, db)
+        rows_processed = 0
+        if graphs:
+            agg_data = await self.agg_repo.get_by_graph_id(graphs[0].id, db)
+            rows_processed = len(agg_data) if agg_data else 0
+
+      `graphs[0]` is an arbitrary chart from an unordered query (see DP-108) and
+      counts only that one graph's rows. Replace it with the dashboard-wide true
+      stored aggregate row count PERSISTED by the run's store step — the same
+      quantity StorageManager.save_aggregates returns for the run and the same
+      figure the completion message reports:
+
+        rows_processed = await self.count_dashboard_aggregated_data(log.dashboard_id, db)
+
+      Remove the now-unused `get_by_graph_id(graphs[0].id)` read and the
+      `graphs`/`agg_data` locals if nothing else in the method uses them. Keep the
+      non-COMPLETED early return (rows_processed=0) and all access-control /
+      not-found behaviour byte-identical. Do NOT add a processing_logs column or
+      migration — the figure is recovered from the stored aggregates, matching
+      the §(e) no-schema-change constraint.
+
+    code_hint: |
+      rows_processed = await self.count_dashboard_aggregated_data(
+          log.dashboard_id, db
+      )
+      return ProcessingResult(
+          success=True, task_id=task_id,
+          dashboard_id=log.dashboard_id, rows_processed=rows_processed,
+          message="Processing completed successfully",
+      )
+
+  - action: add_tests
+
+    target:
+      file: tests/test_e2e_upload.py
+
+    description: >
+      Strengthen the existing e2e upload assertion so it pins that the three
+      figures AGREE on one run and equal the stored count — not merely that
+      rows_processed > 0. For a single uploaded run:
+
+        - stored = number of rows actually present in aggregated_data for the
+          dashboard after the run (query via the repository / count surface used
+          in the test's session);
+        - the returned `result["rows_processed"]` equals `stored`;
+        - the persisted processing_logs.message contains
+          f"{stored} rows processed";
+        - DataService.get_processing_result(task_id, user_id, db).rows_processed
+          equals `stored`.
+
+      Keep the existing end-to-end happy-path assertions intact; this is an
+      additional, sharper assertion of the same run. Do NOT weaken
+      `rows_processed > 0` — replace it with the equality set above.
+
+    code_hint: |
+      stored = await agg_repo.count_by_dashboard_id(dashboard.id, async_db_session)
+      assert result["rows_processed"] == stored
+      log = await log_repo.get_by_id(UUID(task_id), async_db_session)
+      assert f"{stored} rows processed" in (log.message or "")
+      processing_result = await DataService(...).get_processing_result(
+          task_id=UUID(task_id), user_id=test_user["id"], db=async_db_session
+      )
+      assert processing_result.rows_processed == stored
+
+  - action: add_tests
+
+    target:
+      file: tests/test_data_worker.py
+
+    description: >
+      Add a focused unit test that pins the threading: with
+      StorageManager.save_aggregates mocked to return a known count N (the
+      existing _store_aggregates tests already mock it to return 5 / 3 / 1),
+      assert that (a) _store_aggregates RETURNS N, and (b) the completion message
+      written via _update_processing_log_status contains f"{N} rows processed",
+      and (c) the value returned by the processing flow carries N as
+      rows_processed — while result_data["rows"] (post-transform frame height)
+      may differ from N and is not the figure reported.
+
+      Reuse the existing mock_session / StorageManager-mock pattern in
+      tests/test_data_worker.py (see the OVERWRITE and APPEND _store_aggregates
+      tests). Add the get_processing_result agreement assertion where a live DB
+      fixture is already in scope (tests/test_data_service.py or the e2e test),
+      not in the pure-mock worker test.
+
+acceptance_criteria:
+  - The single authoritative "rows processed" figure is the count returned by StorageManager.save_aggregates (the stored aggregate row count).
+  - _store_aggregates returns that stored count (return type int, documented); its sole caller captures it.
+  - processing_logs.message completion sentence reports the stored count ("... <stored> rows processed"), not the post-transform frame height.
+  - The value _process_csv_file_async / process_csv_background returns as rows_processed is the stored count.
+  - DataService.get_processing_result.rows_processed returns the same stored count (dashboard-wide true stored aggregate count), no longer len(get_by_graph_id(graphs[0].id)).
+  - For one run, the three figures agree: result["rows_processed"] == the store-step count == get_processing_result.rows_processed; a test asserts this equality.
+  - result_data["rows"] still carries the post-transform frame height (df.shape[0]) and remains the source for ProcessingResult.data.rows / preview — its meaning is unchanged.
+  - No processing_logs column added; no Alembic migration; the change is plain-revertible.
+  - Existing upload, e2e, worker and storage tests remain green.
+  - ".\\.Makefile.ps1 test green."
+  - ".\\.Makefile.ps1 lint green."
+  - ".\\.Makefile.ps1 typecheck green."
+  - No unrelated changes.
+
+# D5-5 is a cross-module change with several call surfaces, so per the task
+# template it gets a separate verification task (medium risk, verification is
+# NOT inline).
+
+---
+
+id: D5-5-dp-106-rows-figure-verify
+
+title: Verify — Authoritative rows figure (DP-106)
+
+type: verification
+
+status: pending
+
+depends_on:
+  - D5-5-dp-106-rows-figure
+
+verifies:
+  - D5-5-dp-106-rows-figure
+
+verification_steps:
+  - build: ".\\Makefile.ps1 up"
+  - test: ".\\Makefile.ps1 test"
+  - test_targeted: ".\\Makefile.ps1 test-select -k test_e2e_upload -v"
+  - smoke_check: ".\\Makefile.ps1 lint ; .\\Makefile.ps1 typecheck"
+
+pass_criteria:
+  - The store-step count, the completion message figure, and get_processing_result.rows_processed agree on one run (asserted by a test).
+  - result_data["rows"] still carries the post-transform frame height under ProcessingResult.data.rows and is not the authoritative figure.
+  - ".\\.Makefile.ps1 test, lint and typecheck pass."
+  - No processing_logs schema change and no Alembic migration are present in the diff.
+  - No unrelated changes are present in the diff.
+
+failure_action: return D5-5-dp-106-rows-figure to rework

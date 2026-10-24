@@ -1,0 +1,227 @@
+id: RB2
+title: Unblock the production nginx edge under read_only by rendering the config to /tmp (TOPO-101)
+status: pending
+priority: high
+depends_on: [RB1]
+source_reference: C:\py_dev\mkobi\.ai\plans\18-process-architecture-remediation-execution.md
+source_section: RB-2 — TOPO-101 — Unblock the production edge container
+source_blocks:
+  - RB-2
+source_file: .ai/audit/99-validation/01-process-architecture-validated-findings.md
+findings_discharged:
+  - TOPO-101
+
+status_note: >
+  **Only surviving HIGH finding; CONFIRMED; executable as filed.** `blocked_by = RB-1` is a co-release
+  sequencing edge only (RB-2 must not ship before RB-1 in the same rollout), not a technical dependency.
+  No shipped test asserts either posture — acceptance is a **manual reproduction inside the compose
+  network** (see `manual_verification`). Failure mode is loud (one shell line per restart), not silent;
+  revert by restoring the previous `RENDERED` value and `command`. This block changes only the edge's
+  writable path: no API, schema or client-visible contract moves.
+
+description: >
+  The production `nginx` service runs with `read_only: true`. Its entrypoint-render.sh writes the
+  envsubst-rendered main config to `/etc/nginx/nginx.conf`, which is a regular file in the
+  `nginx:1.27-alpine` image layer and is NOT covered by any of the three tmpfs mounts — so the write
+  fails under the read-only root and the container never reaches a serving state. `/tmp` IS a tmpfs entry
+  on the service, so rendering there succeeds. The image-layer config files (`mime.types`, the stock
+  default config, `fastcgi_params`, …) must stay on the read-only root for reading, which is why a tmpfs
+  at `/etc/nginx/` is rejected (it would shadow `mime.types`, which `nginx.conf.template` includes, and
+  crash startup).
+
+  Adopt **B2**: render to `/tmp/nginx.conf` and start nginx with `-c /tmp/nginx.conf`. The rendered
+  template already logs to `/dev/stdout` and `/dev/stderr`, so no `/var/log/nginx/` write is needed. The
+  official `docker-entrypoint.sh` runs the `/docker-entrypoint.d/*.sh` scripts then `exec "$@"`; the two
+  shipped scripts handle read-only gracefully and the entrypoint does not run `nginx -t`.
+
+goals:
+  - Make the production nginx edge reach a serving state under read_only true
+  - Render the envsubst config to a writable tmpfs path (/tmp) instead of the read-only image layer
+  - Point nginx at the rendered config with -c /tmp/nginx.conf
+  - Leave read_only, tmpfs, entrypoint, profiles and restart unchanged
+  - Correct the deployment.md citation to the working production invocation
+
+# ── Verified state at HEAD 22860ba. Measured, not assumed. ──
+extra_context:
+  verified_current_identifiers:
+    compose_file: docker/docker-compose.yml
+    compose_service: nginx
+    compose_header_usage_line: >
+      docker/docker-compose.yml:5 documents the production command WITHOUT `--profile production`
+      ("docker compose --env-file docker/.env.production -f docker/docker-compose.yml up -d"), so under
+      that header the `nginx` service (profiles: [production]) is not created at all.
+    current_command: 'command: ["nginx", "-g", "daemon off;"]'
+    entrypoint: 'entrypoint: ["/etc/nginx/entrypoint-render.sh"]'
+    read_only: true
+    tmpfs_entries: [/tmp, /var/cache/nginx, /var/run]
+    restart_policy: unless-stopped
+    profiles: [production]
+    volumes:
+      - "../docker/nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro"
+      - "../docker/nginx/entrypoint-render.sh:/etc/nginx/entrypoint-render.sh:ro"
+    script_file: docker/nginx/entrypoint-render.sh
+    current_rendered_line: "RENDERED=/etc/nginx/nginx.conf"
+    template_var: "TEMPLATE=/etc/nginx/nginx.conf.template"
+    envsubst_line: "envsubst '${NGINX_CLIENT_MAX_BODY_SIZE}' < \"$TEMPLATE\" > \"$RENDERED\""
+    exec_line: 'exec /docker-entrypoint.sh "$@"'
+  template_include_that_forbids_shadowing:
+    file: docker/nginx/nginx.conf.template
+    include_line: "include /etc/nginx/mime.types;"
+    why: "A tmpfs at /etc/nginx/ (rejected B1) would shadow mime.types and crash nginx at startup with open() .../mime.types failed (2: No such file or directory)."
+  verified_doc_citation:
+    file: docs/10-deployment/deployment.md
+    invocation_line_231: "docker compose -p mkobi --env-file .env -f docker/docker-compose.yml --profile production up -d"
+    line_230_is_comment: true
+    note: "The production invocation that actually creates nginx is the :231 one (with --profile production)."
+
+files:
+  - path: docker/nginx/entrypoint-render.sh
+    writable: true
+    targets:
+      - type: assignment
+        name: RENDERED
+    semantic_anchors:
+      replace: "RENDERED=/etc/nginx/nginx.conf  ->  RENDERED=/tmp/nginx.conf"
+      keeps_untouched:
+        - "set -eu"
+        - "TEMPLATE=/etc/nginx/nginx.conf.template"
+        - "envsubst '${NGINX_CLIENT_MAX_BODY_SIZE}' < \"$TEMPLATE\" > \"$RENDERED\""
+        - 'exec /docker-entrypoint.sh "$@"'
+
+  - path: docker/docker-compose.yml
+    writable: true
+    targets:
+      - type: key
+        name: "nginx.command"
+    semantic_anchors:
+      replace: 'command: ["nginx", "-g", "daemon off;"]  ->  command: ["nginx", "-c", "/tmp/nginx.conf", "-g", "daemon off;"]'
+      keeps_untouched:
+        - "nginx.read_only: true"
+        - "nginx.tmpfs: [/tmp, /var/cache/nginx, /var/run]"
+        - "nginx.entrypoint: [\"/etc/nginx/entrypoint-render.sh\"]"
+        - "nginx.profiles: [production]"
+        - "nginx.restart: unless-stopped"
+        - "nginx.volumes (both :ro mounts)"
+        - "every other service"
+
+  - path: docs/10-deployment/deployment.md
+    writable: true
+    targets:
+      - type: block
+        name: "the production invocation citation (--profile production)"
+    semantic_anchors:
+      correction: >
+        The working production invocation is the `--profile production` command (the block at
+        deployment.md line 231; line 230 is its comment). Confirm the doc names THAT invocation and does
+        not present the profile-less compose header (`docker/docker-compose.yml:5`) as sufficient to
+        reach the edge — under the profile-less command the `nginx` service is not created.
+      scope: "Citation/accuracy correction only; no behavioural edit."
+
+changes:
+  - action: replace_code
+    description: "In docker/nginx/entrypoint-render.sh, point RENDERED at the /tmp tmpfs path."
+    code_hint: |
+      TEMPLATE=/etc/nginx/nginx.conf.template
+      RENDERED=/tmp/nginx.conf
+
+      envsubst '${NGINX_CLIENT_MAX_BODY_SIZE}' < "$TEMPLATE" > "$RENDERED"
+
+      exec /docker-entrypoint.sh "$@"
+
+  - action: replace_code
+    description: "In docker/docker-compose.yml nginx service, point nginx at the rendered /tmp config."
+    code_hint: |
+      command: ["nginx", "-c", "/tmp/nginx.conf", "-g", "daemon off;"]
+
+  - action: edit_doc
+    description: >
+      Correct the production-invocation citation in docs/10-deployment/deployment.md to the
+      `--profile production` command (line 231), and ensure the profile-less compose header is not
+      presented as reaching the edge.
+    code_hint: |
+      docker compose -p mkobi --env-file .env -f docker/docker-compose.yml --profile production up -d
+
+acceptance_criteria:
+  - id: AC-1
+    text: "`RENDERED=/tmp/nginx.conf` in docker/nginx/entrypoint-render.sh; TEMPLATE, set -eu and envsubst line unchanged."
+    falsify_by: "RENDERED still pointing at /etc/nginx/nginx.conf"
+  - id: AC-2
+    text: 'nginx command is ["nginx", "-c", "/tmp/nginx.conf", "-g", "daemon off;"]; read_only, tmpfs, entrypoint, profiles and restart are unchanged.'
+    falsify_by: "any of those keys altered"
+  - id: AC-3
+    text: "MANUAL: with the production profile up, the nginx container reaches a serving state (not restart-looping) and answers the healthcheck."
+    falsify_by: "container exits or restarts repeatedly; `docker compose logs nginx` shows the entrypoint write failing"
+  - id: AC-4
+    text: "MANUAL: `docker compose logs nginx` shows no `Read-only file system` write error for the rendered config."
+    falsify_by: "an EROFS / read-only error on the render redirect"
+  - id: AC-5
+    text: "MANUAL: the edge still proxies /api and /health and serves the SPA shell."
+    falsify_by: "503/502 from the edge on proxied paths"
+  - id: AC-6
+    text: "docs/10-deployment/deployment.md cites the `--profile production` invocation as the working production command."
+    falsify_by: "the doc presents the profile-less command as reaching nginx"
+  - id: AC-7
+    text: "Only the three files changed: docker/nginx/entrypoint-render.sh, docker/docker-compose.yml, docs/10-deployment/deployment.md."
+    falsify_by: "git status --porcelain showing any other path"
+
+manual_verification:
+  note: >
+    NO shipped test asserts the nginx posture. Acceptance is a manual reproduction inside the compose
+    network. Run from the repo root in PowerShell 7+.
+  commands:
+    - "Copy .env from .env.example and fill the five required ${VAR:?} names (see deployment.md)."
+    - "docker compose -p mkobi --env-file .env -f docker/docker-compose.yml --profile production up -d --build nginx"
+    - "docker compose -p mkobi --env-file .env -f docker/docker-compose.yml ps nginx      # expect Up (healthy), NOT Restarting"
+    - "docker compose -p mkobi --env-file .env -f docker/docker-compose.yml logs nginx     # expect no 'Read-only file system' error"
+    - "docker compose -p mkobi --env-file .env -f docker/docker-compose.yml exec nginx nginx -t   # expect syntax is ok / test is successful"
+    - "Invoke-WebRequest http://localhost/health -UseBasicParsing      # expect a proxied 200/503 from the app, not 502"
+    - "docker compose -p mkobi --env-file .env -f docker/docker-compose.yml down            # cleanup"
+  why_nginx_t_is_first_class_here: >
+    `-c /tmp/nginx.conf` points at the rendered file; `nginx -t` (run inside the container at runtime)
+    validates that the render produced a loadable config and that `include /etc/nginx/mime.types` still
+    resolves on the read-only root — i.e. the B1 shadowing failure mode is absent.
+
+tests_to_run:
+  lint_and_typecheck:
+    - "uv run ruff check src/ tests/     # config/script changes are outside the Python gate; this confirms nothing else regressed"
+  note: >
+    No pytest selection covers this block. The shipped suite does not assert the nginx posture. Accept via
+    `manual_verification.commands`.
+
+verification:
+  mechanism_verified_from_upstream:
+    official_entrypoint: >
+      docker-entrypoint.sh runs /docker-entrypoint.d/*.sh then `exec "$@"`. The two shipped scripts
+      handle read-only gracefully: 10-listen-on-ipv6-by-default.sh does `touch "$DEFAULT_CONF_FILE"
+      2>/dev/null || exit 0`; 20-envsubst-on-templates.sh does `[ -d "$template_dir" ] || return 0` and
+      `[ ! -w "$output_dir" ] && return 0`. Neither writes on a read-only filesystem. The entrypoint does
+      NOT run `nginx -t`.
+    logs_go_to_streams: "access_log /dev/stdout and error_log /dev/stderr in nginx.conf.template — no /var/log/nginx write."
+  rejected_b1:
+    option: "Add /etc/nginx to the tmpfs list."
+    why_rejected: >
+      Mounting a tmpfs at /etc/nginx/ shadows the entire image-layer directory, including
+      /etc/nginx/mime.types, which nginx.conf.template includes (`include /etc/nginx/mime.types;`).
+      nginx would fail at startup on the missing mime.types — trading the entrypoint write crash for a
+      startup crash. Not the smallest diff once the shadowed files are re-supplied.
+  compose_header_drift:
+    finding: >
+      docker/docker-compose.yml:5 documents the production command WITHOUT `--profile production`, so
+      under that header nginx is not created. The working invocation is the deployment.md:231 command.
+
+constraints:
+  - "English only — script comments, commit message."
+  - "Resolve targets BY SYMBOL/KEY (RENDERED, nginx.command, the doc block). Never edit by line number."
+  - "Do not change read_only, the tmpfs entries, the entrypoint, profiles or restart."
+  - "Do not add a tmpfs at /etc/nginx or anywhere that shadows image-layer config files."
+  - "Only the three named files are writable."
+
+commit:
+  message: "fix(docker): render nginx config to /tmp so the edge starts under read_only"
+  ships_after_or_with: RB-1   # co-release: never ship RB-2 before RB-1
+
+failure_action: >
+  If the nginx container still cannot reach a serving state under `read_only: true` after rendering to
+  /tmp and passing `-c /tmp/nginx.conf`, STOP and report the observed entrypoint/nginx error verbatim.
+  Do NOT add a tmpfs at /etc/nginx (B1, rejected: it shadows mime.types and crashes startup) and do NOT
+  relax `read_only`. Report the residual failure as a finding.

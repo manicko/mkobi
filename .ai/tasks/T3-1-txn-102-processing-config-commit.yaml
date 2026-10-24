@@ -1,0 +1,316 @@
+id: T3-1_txn_102_processing_config_commit
+
+title: Processing-config writes must persist (TXN-102)
+
+status: pending
+
+priority: high
+
+depends_on: []
+
+# ── Plan/Audit report source ──
+source_reference: C:\py_dev\mkobi\.ai\plans\20-db-concurrency-remediation-execution.md
+source_section: (c) T3-1 — Processing-config writes must persist (TXN-102, HIGH)
+source_file: .ai/plans/_code-context/20-db-concurrency-code-context.md    # TXN-102 row, test-coverage, anchors
+source_blocks:
+  - "T3-1 — Processing-config writes must persist (TXN-102, HIGH)"
+  - "(b) Execution DAG — edge 4: TXN-102 (T3-1) before TXN-112 (T3-7) (soft)"
+
+description: >
+  ProcessingConfigService.upsert and .delete flush but never commit, and
+  api/deps.py::get_db_dependency is commit-free by contract, so a PUT or DELETE
+  to /processing-configs/{dashboard_id} returns success while the write is
+  discarded when the request session closes. The service must own the unit of
+  work: add an explicit await db.commit() to upsert (after the repository
+  create/update succeeds) and to delete (only when the repository reports the
+  row was removed), matching the established UserService.delete_user commit
+  pattern. The three interface aliases (create_processing_config,
+  update_processing_config, delete_processing_config) delegate to upsert/delete
+  and therefore inherit the commit; no alias needs its own commit. Do NOT move
+  the commit to the route: the route change is out of scope per the code-context
+  discrepancy #2 ("repository/service ownership is the pattern; fixes must add
+  commits in the service layer, not the route"). Strengthen the integration test
+  so a discarded write fails: re-read the row from a fresh session obtained from
+  the session-scoped async_session_maker fixture (independent connection), and
+  add an equivalent fresh-session check that a DELETE removes the row durably.
+  Because a service commit is durable in this harness and the async_db_session
+  teardown rollback cannot undo it (see tests/conftest.py::async_db_session
+  docstring), each committing test must delete the rows it created.
+
+goals:
+  - PUT /processing-configs/{dashboard_id} persists and is visible from a fresh session
+  - DELETE /processing-configs/{dashboard_id} removes the row durably (fresh-session re-read is empty)
+  - The service owns the unit of work; get_db_dependency stays commit-free and no route gains a commit
+  - Publication-type quality: touch only the service and the targeted tests
+
+# ── Extra context from the plan (verbatim, do not summarize) ──
+extra_context:
+  plan_block_t3_1: |
+    - Semantic scope: services/processing_config_service.py (upsert, delete, the
+      three interface aliases); optionally verify api/routes/processing_configs.py
+      needs no change; tests/test_services_integration.py.
+    - Change: add `await db.commit()` to upsert and delete (the service owns the
+      unit of work, matching UserService.delete_user). The three aliases inherit it.
+    - Tests: strengthen test_create_config_with_db (and add an upsert/delete
+      durability test) to read the row back from a fresh session.
+    - Roles: Implementor + Validator (the report's first HIGH; the write path is
+      live and admin-scoped).
+    - Acceptance: a PUT persists and is visible from a fresh session; a DELETE
+      removes the row durably; the strengthened test fails if the commit is removed.
+
+  code_context_txn_102: |
+    TXN-102 | HIGH | PRESENT | ProcessingConfigService.upsert/.delete never commit;
+    get_db_dependency is commit-free -> PUT/DELETE discard writes while returning
+    success. Anchor: services/processing_config_service.py::upsert,::delete,
+    interface aliases create_processing_config/update_processing_config/
+    delete_processing_config; api/routes/processing_configs.py PUT/DELETE handlers;
+    api/deps.py::get_db_dependency.
+
+  code_context_discrepancy_2: >
+    get_db_dependency is commit-free by contract (api/deps.py) — repository/service
+    ownership is the pattern; fixes must add commits in the service layer, not the
+    route (except TXN-103's classification arm).
+
+  code_context_execution_readiness: "TXN-102 | Ready | Strengthen tests/test_services_integration.py::test_create_config_with_db; verify via fresh-session re-read."
+
+  established_precedent: >
+    src/mkobi/services/user_service.py::delete_user commits in the service layer:
+    `result: bool = await self.user_repo.delete(user_id, db)` then
+    `if result: await db.commit()`. user_service.py::create_user and
+    ::update_user_role follow the same "commit after the repository write succeeds"
+    shape. Mirror this: commit only after the repository call reports success.
+
+  fresh_session_harness_rule: >
+    tests/conftest.py::async_db_session wraps the test in a SAVEPOINT whose rollback
+    cannot undo a Session.commit() (commits land on the root transaction and persist
+    in the test database, visible to later tests). A re-read through the same
+    async_db_session therefore proves nothing. Durability must be checked through a
+    second session built from the session-scoped async_session_maker fixture —
+    the convention already used in tests/test_admin_user_management.py
+    (_read_is_active_in_new_session). Any committing test must delete the rows it
+    created.
+
+  model_shape: >
+    mkobi.db.models.processing_configs.ProcessingConfig: dashboard_id (UUID, PK,
+    FK dashboards.id ON DELETE CASCADE); the row is one-to-one with the dashboard.
+    ProcessingConfigRepository.get/delete/update/create all flush but never commit.
+
+  acceptance_criteria:
+    - a PUT persists and is visible from a fresh session
+    - a DELETE removes the row durably
+    - the strengthened test fails if the commit is removed
+    - ".\Makefile.ps1 test", lint, typecheck green
+    - no unrelated changes
+
+files:
+  - path: src/mkobi/services/processing_config_service.py
+
+    targets:
+      - type: class
+        name: ProcessingConfigService
+
+      - type: method
+        name: upsert
+
+      - type: method
+        name: delete
+
+    semantic_anchors:
+
+      insert_after:
+        type: function_call
+        value: self.config_repo.create
+
+      insert_before:
+        type: return_statement
+
+  - path: tests/test_services_integration.py
+
+    targets:
+      - type: class
+        name: TestProcessingConfigServiceIntegration
+
+      - type: method
+        name: test_create_config_with_db
+
+    semantic_anchors:
+
+      insert_after:
+        type: function_call
+        value: config_service.create_processing_config
+
+      insert_before:
+        type: assert_statement
+
+changes:
+
+  - action: add_code
+
+    file: src/mkobi/services/processing_config_service.py
+    target: ProcessingConfigService.upsert
+
+    description: >
+      Add an explicit commit so the create/update is durable before the read
+      model is returned. The service owns the unit of work
+      (api/deps.py::get_db_dependency is commit-free by contract). Commit exactly
+      once, only after the repository reports success — the repository already
+      flushes, so the commit is the transaction boundary. Do not commit before
+      the `raise ValueError(...)` failure arms.
+
+    code_hint: |
+      # Inside upsert, in the existing branch after the repository write succeeds:
+      #   existing is not None -> `updated = await self.config_repo.update(...)`
+      #   existing is None     -> `created = await self.config_repo.create(...)`
+      # after the None-check that raises ValueError, and before constructing the
+      # ProcessingConfigRead return value:
+      await db.commit()
+
+  - action: add_code
+
+    file: src/mkobi/services/processing_config_service.py
+    target: ProcessingConfigService.delete
+
+    description: >
+      Commit only when the repository reports the row was removed, mirroring
+      UserService.delete_user (`if result: await db.commit()`). A not-found delete
+      must not commit, so the "not found" path stays a no-op.
+
+    code_hint: |
+      result: bool = await self.config_repo.delete(dashboard_id, db)
+      if result:
+          await db.commit()
+          logger.info("Config deleted: dashboard_id=%s", dashboard_id)
+      else:
+          logger.warning(
+              "Config not found for deletion: dashboard_id=%s", dashboard_id
+          )
+      return result
+
+  - action: strengthen_test
+
+    file: tests/test_services_integration.py
+    target: TestProcessingConfigServiceIntegration.test_create_config_with_db
+
+    description: >
+      Make the test detect a discarded write: after
+      `config_service.create_processing_config(...)` (or `.upsert(...)`), re-read
+      the processing_configs row through a FRESH session built from the
+      async_session_maker fixture and assert it exists with the expected
+      dashboard_id. The existing assertions on the returned object stay. Add
+      async_session_maker to the test signature as a fixture parameter. Because a
+      service commit is durable and the async_db_session teardown cannot undo it,
+      delete the row through the fresh session at the end of the test (cleanup is
+      load-bearing).
+
+    code_hint: |
+      async def test_create_config_with_db(
+          self, config_service, async_db_session, async_session_maker,
+          dashboard_id, valid_settings,
+      ):
+          result = await config_service.create_processing_config(
+              dashboard_id=dashboard_id,
+              settings=valid_settings,
+              db=async_db_session,
+          )
+          assert result is not None
+          assert result.dashboard_id == dashboard_id
+
+          # A discarded write must fail here: a fresh session sees only
+          # committed rows, so a missing commit makes this read return None.
+          async with async_session_maker() as fresh:
+              persisted = (
+                  await fresh.execute(
+                      select(ProcessingConfig.dashboard_id).where(
+                          ProcessingConfig.dashboard_id == dashboard_id
+                      )
+                  )
+              ).scalar_one_or_none()
+          assert persisted == dashboard_id
+
+          # Committed rows survive the async_db_session teardown rollback:
+          # clean up through a fresh session.
+          async with async_session_maker() as fresh:
+              await fresh.execute(
+                  delete(ProcessingConfig).where(
+                      ProcessingConfig.dashboard_id == dashboard_id
+                  )
+              )
+              await fresh.commit()
+
+  - action: add_test
+
+    file: tests/test_services_integration.py
+    target: TestProcessingConfigServiceIntegration
+
+    description: >
+      Add a durability test for delete (and cover the upsert-update branch if the
+      existing test only exercises create): perform an upsert/delete through the
+      service on the async_db_session, then verify through a FRESH
+      async_session_maker session that the row is gone for the DELETE case and
+      updated for the upsert-update case. Assert the fresh session is the source
+      of truth; do not assert durability through async_db_session. Clean up any
+      committed rows through the fresh session.
+
+    code_hint: |
+      async def test_delete_config_is_durable(
+          self, config_service, async_db_session, async_session_maker,
+          dashboard_id, valid_settings,
+      ):
+          await config_service.upsert(
+              dashboard_id=dashboard_id, db=async_db_session, settings=valid_settings
+          )
+          deleted = await config_service.delete(dashboard_id, db=async_db_session)
+          assert deleted is True
+
+          async with async_session_maker() as fresh:
+              still_there = (
+                  await fresh.execute(
+                      select(ProcessingConfig.dashboard_id).where(
+                          ProcessingConfig.dashboard_id == dashboard_id
+                      )
+                  )
+              ).scalar_one_or_none()
+          assert still_there is None
+
+acceptance_criteria:
+  - a PUT persists and is visible from a fresh session
+  - a DELETE removes the row durably
+  - the strengthened test fails if the commit is removed
+  - ".\Makefile.ps1 test", lint, typecheck green
+  - no unrelated changes
+
+verification:
+  mode: inline
+  rationale: >
+    The plan lists T3-1 as a HIGH block with a Validator at the phase level. A
+    separate verification task is optional here because the strengthened
+    fresh-session re-read IS the durability check and it fails when the commit is
+    removed; the implementor runs it inline.
+  tests_to_run:
+    - ".\Makefile.ps1 test-select -k TestProcessingConfigServiceIntegration -v"
+    - ".\Makefile.ps1 test"
+    - "uv run ruff check src/mkobi/services/processing_config_service.py tests/test_services_integration.py"
+    - "uv run mypy src/mkobi/services/processing_config_service.py"
+  negative_control: >
+    Temporarily remove the `await db.commit()` from upsert (or delete) and confirm
+    the strengthened fresh-session assertion FAILS (returns None / stale row);
+    restore the commit before completing the task.
+  manual_check:
+    - confirm api/deps.py::get_db_dependency is unchanged (still commit-free by contract)
+    - confirm api/routes/processing_configs.py gains no commit and no other behavior change
+    - confirm the three interface aliases (create_processing_config, update_processing_config, delete_processing_config) gain no separate commit and still delegate to upsert/delete
+
+pass_criteria:
+  - upsert commits exactly once after the repository write succeeds
+  - delete commits only when the repository reports the row removed
+  - the strengthened test fails when the commit is removed and passes with it
+  - ".\Makefile.ps1 test" passes
+  - ruff and mypy pass on the touched files
+  - the diff is confined to src/mkobi/services/processing_config_service.py and tests/test_services_integration.py
+
+failure_action: return this task to the implementor for rework
+
+rollback: >
+  Revert the commit on src/mkobi/services/processing_config_service.py and
+  tests/test_services_integration.py; this block touches no schema, no migration,
+  and no published contract, so a source revert is a complete rollback.

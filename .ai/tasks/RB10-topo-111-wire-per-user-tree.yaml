@@ -1,0 +1,319 @@
+id: RB10
+
+title: TOPO-111 — Wire the per-user upload tree (Redis pair REJECTED, do not touch)
+
+status: pending
+
+priority: low
+
+depends_on:
+  []
+
+# ── Plan/Audit report source ──
+source_reference: ".ai/audit/99-validation/01-process-architecture-validated-findings.md"
+source_blocks:
+  - "### TOPO-111 — Unused shared-surface helpers left behind by the queue removal: the per-user upload tree and the synchronous Redis client"
+source_file: ".ai/audit/99-validation/zz-code_context-report.md"
+source_sections:
+  - "Step 9 — TOPO-109, TOPO-110, TOPO-111, TOPO-114: Layering moves and dead-surface decisions"
+
+description: >
+  Wire the per-user upload tree (get_user_temp_dir / cleanup_temp_dir in
+  utils/file_utils.py) into the upload admission, processing, and cleanup sweep
+  so that AGENTS.md §5's declared topology becomes the running topology. The
+  Redis client pair (get_redis_client / close_redis_client in core/redis_client.py)
+  is explicitly OUT OF SCOPE — three shipped test modules bind them and they must
+  remain untouched.
+
+goals:
+  - route upload admission through get_user_temp_dir(current_user.id)
+  - route file processing through get_user_temp_dir(user_id)
+  - widen the stale-temp sweep to enumerate the per-user tree subdirectories
+  - ensure temp files are cleaned up after processing (AGENTS.md §5)
+  - leave core/redis_client.py's get_redis_client / close_redis_client unchanged
+  - do NOT touch get_redis_client or close_redis_client
+
+# ── Owner ruling (FINALIZED) ──
+# F1 (wire) chosen over F2 (delete). The user's task instructions confirm:
+#   "RB-10 = WIRE the per-user tree (do NOT touch get_redis_client/close_redis_client)"
+topo_111_owner_ruling:
+  chosen_branch: "F1 — wire upload admission + sweep onto get_user_temp_dir"
+  rejected_branch: "F2 — delete the two helpers and correct AGENTS.md §5"
+  redis_pair: "OUT OF SCOPE — must not be touched; tests/conftest.py:491, tests/test_redis_client_sharing.py, tests/test_redis_client_bound.py bind these functions"
+
+# ── Current state (verified at HEAD) ──
+current_state:
+  get_user_temp_dir: "src/mkobi/utils/file_utils.py:18-31 — creates user_cache_dir('mkobi', appauthor=False)/'uploads'/<user_id>, mkdir(parents=True, exist_ok=True)"
+  cleanup_temp_dir: "src/mkobi/utils/file_utils.py:34-46 — shutil.rmtree on the per-user directory"
+  re_exports: "src/mkobi/utils/__init__.py:9,13,14 — get_user_temp_dir, cleanup_temp_dir"
+  no_callers: "user_cache_dir occurs only inside get_user_temp_dir itself; no caller in src/ or tests/"
+  upload_admission: "src/mkobi/api/routes/upload.py:203 — upload_dir = Path(get_config().upload_temp_dir)"
+  file_processing: "src/mkobi/services/file_processing.py:199 — upload_dir = Path(config.upload_temp_dir)"
+  file_processing_function: "src/mkobi/services/file_processing.py:157 — process_upload_with_session (no user_id param)"
+  data_service_call: "src/mkobi/services/data_service.py:177 — calls process_upload_with_session without user_id"
+  sweep: "src/mkobi/services/file_cleanup.py:73-74 — upload_dir = Path(config.upload_temp_dir); glob('*.csv*') on a single flat directory"
+  agants_md_5: "AGENTS.md §5 declares both: user_data_dir('mkobi','ZOO')/'tmp_uploads' (staging) and user_cache_dir('mkobi',appauthor=False)/'uploads'/<user_id> (per-user tree)"
+  tests_using_upload_temp_dir:
+    - "tests/test_data_service.py:243 — Path(get_config().upload_temp_dir)"
+    - "tests/test_e2e_upload.py:132 — Path(config.upload_temp_dir)"
+    - "tests/test_e2e_upload.py:224 — Path(config.upload_temp_dir)"
+    - "tests/test_e2e_upload.py:297 — Path(config.upload_temp_dir)"
+    - "tests/test_file_cleanup.py:28 — autouse fixture sets upload_temp_dir = temp_dir"
+    - "tests/test_file_cleanup.py:1250-1279 — orphan sweep test writes into the fixture's temp_dir"
+
+# ── Sweep enumeration approach (FINALIZED — see correction/uncertainty #1) ──
+# Decision: sweep BOTH the per-user tree AND the legacy upload_temp_dir during
+# transition. The sweep enumerates user_cache_dir("mkobi", appauthor=False)/
+# "uploads"/* and globs "*.csv*" in each subdirectory, plus the legacy
+# config.upload_temp_dir for backward compatibility.
+# Rationale: during rollout, files may exist in both locations. Sweeping only
+# the per-user tree would orphan files already in upload_temp_dir; sweeping only
+# upload_temp_dir would orphan files in the new per-user tree. A transition
+# period covering both is the safe, verifiable choice.
+sweep_approach:
+  primary: >
+    Enumerate user_cache_dir("mkobi", appauthor=False) / "uploads" / "*"
+    subdirectories; for each, glob "*.csv*" and apply the same age-based
+    deletion logic as today.
+  transition: >
+    Also sweep the legacy config.upload_temp_dir (flat directory) for files
+    matching "*.csv*". This ensures no orphaned temp files remain during the
+    cutover. The legacy sweep can be removed after full migration is confirmed.
+  rejected: >
+    Using cleanup_temp_dir() (shutil.rmtree) for the sweep — that removes the
+    entire user directory, not just stale files. The sweep must preserve
+    non-stale files and only delete age-based candidates.
+
+files:
+  # ── Wiring upload admission ──
+  - path: "src/mkobi/api/routes/upload.py"
+    targets:
+      - type: function
+        name: "upload_file_endpoint"
+        current_line: 141
+    action: "EDIT — replace upload_dir = Path(get_config().upload_temp_dir) with get_user_temp_dir(current_user.id); import get_user_temp_dir"
+
+  # ── Wiring file processing ──
+  - path: "src/mkobi/services/file_processing.py"
+    targets:
+      - type: function
+        name: "process_upload_with_session"
+        current_line: 157
+    action: "EDIT — add user_id: UUID parameter; replace Path(config.upload_temp_dir) with get_user_temp_dir(user_id); import get_user_temp_dir"
+
+  # ── Forwarding user_id from data_service ──
+  - path: "src/mkobi/services/data_service.py"
+    targets:
+      - type: method
+        name: "process_upload"
+        current_line: 94
+      - type: method
+        name: "_execute_upload"
+        current_line: 124
+    action: "EDIT — forward user_id from process_upload through _execute_upload to process_upload_with_session"
+
+  # ── Widening the sweep ──
+  - path: "src/mkobi/services/file_cleanup.py"
+    targets:
+      - type: function
+        name: "cleanup_stale_temp_files"
+        current_line: 47
+    action: "EDIT — enumerate per-user tree subdirectories + sweep legacy upload_temp_dir"
+
+  # ── Imports (if needed) ──
+  - path: "src/mkobi/utils/file_utils.py"
+    targets:
+      - type: function
+        name: "get_user_temp_dir"
+        current_line: 18
+    action: "CONTEXT — already exists and is re-exported; no change needed"
+
+  # ── Tests ──
+  - path: "tests/test_file_cleanup.py"
+    targets:
+      - type: fixture
+        name: "setup_temp_dir_fixture"
+        current_line: 19
+      - type: test
+        name: "test_interrupted_run_leaves_the_file_to_the_stale_age_sweep"
+        current_line: 1250
+    action: "EDIT — update autouse fixture and sweep tests for per-user tree enumeration"
+
+  - path: "tests/test_data_service.py"
+    targets:
+      - type: test_method
+        name: null
+        current_line: 243
+    action: "EDIT — patch get_user_temp_dir or create per-user dir in test setup"
+
+  - path: "tests/test_e2e_upload.py"
+    targets:
+      - type: test_method
+        name: null
+        current_lines: [132, 224, 297]
+    action: "EDIT — patch get_user_temp_dir or create per-user dir in test setup"
+
+# ── Changes ──
+
+changes:
+  - id: TOPO-111-1
+    action: "edit"
+    description: >
+      In upload.py: replace the shared upload_dir with the per-user tree.
+    details:
+      file: "src/mkobi/api/routes/upload.py"
+      old_line: "203: upload_dir = Path(get_config().upload_temp_dir)"
+      new_line: "203: upload_dir = get_user_temp_dir(current_user.id)"
+      add_import: "from mkobi.utils.file_utils import get_user_temp_dir"
+      note: >
+        current_user is already available as an EditorUser dependency (line 143).
+        get_user_temp_dir creates the directory via mkdir(parents=True, exist_ok=True),
+        so the explicit mkdir at line 204 is no longer needed but is harmless
+        (the directory already exists). Remove it for clarity or leave it.
+
+  - id: TOPO-111-2
+    action: "edit"
+    description: >
+      In file_processing.py: add user_id parameter to process_upload_with_session
+      and use get_user_temp_dir(user_id) for the upload directory.
+    details:
+      file: "src/mkobi/services/file_processing.py"
+      signature_change: >
+        Add 'user_id: UUID' parameter to process_upload_with_session (line 157).
+        It should be a required parameter (no default) since the caller now has it.
+      old_line: "199: upload_dir = Path(config.upload_temp_dir)"
+      new_line: "199: upload_dir = get_user_temp_dir(user_id)"
+      add_import: "from mkobi.utils.file_utils import get_user_temp_dir"
+      remove_unused: >
+        The 'from mkobi.config import get_config' import may still be needed
+        elsewhere in the file (it is used at line 198 for config). Verify before
+        removing. The file_ext computation at line 219 does not use config.
+
+  - id: TOPO-111-3
+    action: "edit"
+    description: >
+      In data_service.py: forward user_id to process_upload_with_session.
+    details:
+      file: "src/mkobi/services/data_service.py"
+      old_callsite: "line 177-187: process_upload_with_session(file_path=..., dashboard_id=..., log_repo=..., filename=..., content_type=..., mode=..., max_file_size=..., db=..., processing_config=...)"
+      new_callsite: "add user_id=user_id to the kwargs"
+      note: >
+        process_upload already accepts user_id at line 99; _execute_upload
+        receives it at line 128 and already uses it for check_dashboard_access
+        at line 148-154. It just needs to be forwarded to the call at line 177.
+
+  - id: TOPO-111-4
+    action: "edit"
+    description: >
+      In file_cleanup.py: widen the sweep to enumerate the per-user tree.
+    details:
+      file: "src/mkobi/services/file_cleanup.py"
+      strategy: >
+        After the existing sweep of config.upload_temp_dir (legacy), add a
+        sweep of the per-user tree:
+          per_user_base = Path(platformdirs.user_cache_dir("mkobi", appauthor=False)) / "uploads"
+          if per_user_base.exists():
+              for user_dir in per_user_base.iterdir():
+                  if user_dir.is_dir():
+                      # same age-based deletion logic, globbing "*.csv*" in user_dir
+      import_addition: "import platformdirs"
+      note: >
+        The core deletion logic (stat, mtime check, unlink, FileNotFoundError
+        handling) should be factored into a helper to avoid duplicating the
+        ~25-line loop body for each directory. This keeps the function DRY.
+
+  - id: TOPO-111-5
+    action: "edit"
+    description: >
+      Update test fixtures in test_file_cleanup.py for the per-user tree.
+    details:
+      file: "tests/test_file_cleanup.py"
+      fixture_change: >
+        The autouse fixture (line 19-47) patches get_config with
+        upload_temp_dir = temp_dir. If the sweep now also reads the per-user
+        tree, the fixture must also patch platformdirs.user_cache_dir to point
+        at a subdirectory of temp_dir, OR the test files must be created in
+        user subdirectories within temp_dir.
+      recommendation: >
+        Patch 'platformdirs.user_cache_dir' to return a path under the
+        temp_dir fixture, create user subdirs (e.g. temp_dir/uploads/<user_id>/),
+        and place test CSV files there. The legacy upload_temp_dir sweep is
+        still covered by the existing fixture.
+
+  - id: TOPO-111-6
+    action: "edit"
+    description: >
+      Update test_data_service.py and test_e2e_upload.py for per-user tree.
+    details:
+      files:
+        - "tests/test_data_service.py:243"
+        - "tests/test_e2e_upload.py:132,224,297"
+      change: >
+        These tests set up upload_dir = Path(config.upload_temp_dir) and
+        mkdir it. If the processing path now uses get_user_temp_dir(user_id),
+        these tests need to either patch get_user_temp_dir to return the
+        temp_dir, or create the per-user subdirectory. Since process_upload
+        receives user_id (test_data_service.py:266 passes user_id=uuid4()),
+        patching get_user_temp_dir is the simplest approach:
+          monkeypatch.setattr("mkobi.services.file_processing.get_user_temp_dir",
+            lambda uid: Path(temp_dir) / "uploads" / str(uid))
+        But this must be set before the call, and the per-user dir must exist.
+
+acceptance_criteria:
+  # TOPO-111 wiring
+  - "upload.py:203 calls get_user_temp_dir(current_user.id) instead of Path(get_config().upload_temp_dir)"
+  - "file_processing.py process_upload_with_session accepts user_id: UUID and calls get_user_temp_dir(user_id)"
+  - "data_service.py forwards user_id from process_upload -> _execute_upload -> process_upload_with_session"
+  - "file_cleanup.py cleanup_stale_temp_files enumerates per-user subdirectories under user_cache_dir('mkobi',appauthor=False)/'uploads/''"
+  - "file_cleanup.py still sweeps the legacy config.upload_temp_dir for transition"
+  - "No file in core/redis_client.py is changed (get_redis_client / close_redis_client untouched)"
+  - "AGENTS.md §5 topology now matches the running topology"
+
+  # Tests
+  - "tests/test_file_cleanup.py passes with per-user tree enumeration"
+  - "tests/test_data_service.py passes (per-user temp dir in test setup)"
+  - "tests/test_e2e_upload.py passes (per-user temp dir in test setup)"
+  - "Full suite: .\\Makefile.ps1 test"
+
+tests_to_run:
+  - "tests/test_file_cleanup.py — in-container (imports data_worker → file_processing → libmagic)"
+  - "tests/test_data_service.py — in-container (imports mkobi.app → libmagic)"
+  - "tests/test_e2e_upload.py — in-container (imports mkobi.app → libmagic)"
+  - "Full suite: .\\Makefile.ps1 test"
+  - "Quality: uv run ruff check src/mkobi/utils/file_utils.py src/mkobi/api/routes/upload.py src/mkobi/services/file_processing.py src/mkobi/services/data_service.py src/mkobi/services/file_cleanup.py; uv run mypy on the same"
+
+risks:
+  - >
+    Sweep enumeration (UNCERTAINTY #1): the per-user tree lives under
+    user_cache_dir("mkobi", appauthor=False), which is a host-specific path
+    (on Linux: ~/.cache/mkobi/uploads/; on macOS: ~/Library/Caches/mkobi/uploads/;
+    on Windows: ~\AppData\Local\mkobi\mkobi\uploads\). The sweep must correctly
+    resolve this path. In the dev container, platformdirs defaults may differ
+    from the compose-mounted path — verify the path matches what get_user_temp_dir
+    creates. The sweep must handle the case where the base directory does not
+    exist (no uploads yet) without error.
+  - >
+    Transition period: sweeping both the legacy upload_temp_dir and the per-user
+    tree is the safe choice, but means the sweep logic must handle two directory
+    layouts. The legacy sweep can be removed once migration is confirmed (no files
+    in upload_temp_dir for N release cycles).
+  - >
+    Test fixture updates: test_file_cleanup.py's autouse fixture patches
+    get_config but not platformdirs. The sweep now reads platformdirs directly,
+    so the fixture must be extended. The exact patch approach (mock user_cache_dir
+    or create real subdirs) is an implementation detail — the task description
+    recommends patching platformdirs.user_cache_dir.
+  - >
+    file_processing.py:198 still calls get_config() — verify it is still
+    needed after the change. The config is used for file validation and
+    processing_config, not just the temp dir.
+  - >
+    No runtime failure today (LOW): the per-user tree helpers are defined but
+    unused. The risk is an inconsistent topology (AGENTS.md §5 says one thing,
+    code does another) — the fix aligns them.
+  # ── Redis pair explicitly excluded ──
+  # core/redis_client.py's get_redis_client() and close_redis_client() must NOT
+  # be modified. Three test modules depend on them:
+  #   - tests/conftest.py:491
+  #   - tests/test_redis_client_sharing.py (multiple references)
+  #   - tests/test_redis_client_bound.py:20

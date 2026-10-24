@@ -1,0 +1,373 @@
+id: T4-2-auth-102-revocation-seam
+
+title: Guard the password-change revocation write and answer 503 on a store fault
+
+status: pending
+
+priority: high
+
+depends_on:
+  - T4-1-auth-error-contract
+
+# ── Plan/Audit report source ──
+source_reference: C:\py_dev\mkobi\.ai\plans\21-authentication-remediation-execution.md
+source_section: "(c) T4-2 — Revocation seam (AUTH-102)"
+source_finding: AUTH-102 (HIGH) — .ai/audit/99-validation/04-authentication-validated-findings.md
+source_decision: "(a) #5 — extend tests/test_revocation_store_outage.py with a faulting-write case BEFORE the fix"
+
+description: >
+  A committed password change whose revocation write faults must not answer a bare
+  500 that discards the security fact. Today `api/routes/auth.py::change_password`
+  calls `revoke_all_user_tokens` OUTSIDE the handler's `try`, and
+  `core/security.py::revoke_all_user_tokens` performs a bare `await redis_client.setex(...)`
+  with no guard, so a Redis fault propagates to the blanket `Exception` handler and is
+  answered 500 — while the password commit already landed and no session was withdrawn.
+
+  Mirror the two admin siblings (`api/routes/admin.py::update_user_active_admin_endpoint`
+  and `::reset_password_admin`) which guard the identical seam, but map the fault to the
+  established 503 mapping the audit report names: `RevocationStoreUnavailableError` is
+  already raised by the three revocation READERS and already mapped to
+  `503 SERVICE_UNAVAILABLE` at `api/deps.py` and `api/routes/auth.py` (the refresh route).
+  Extend the write seam to the same typed error so the writer is consistent with the
+  readers, then catch it in `change_password` and answer 503 with a message that makes the
+  partial state explicit (the password change is committed, the revocation did not happen).
+
+goals:
+  - make `revoke_all_user_tokens` raise the typed `RevocationStoreUnavailableError` on a `setex` fault, consistent with the three revocation readers
+  - wrap the `revoke_all_user_tokens` call in `change_password` in a guarded arm that maps the fault to `503 SERVICE_UNAVAILABLE`
+  - make the 503 detail message state explicitly that the password was committed but the session revocation failed
+  - extend the fault injection helper to fault a WRITE (`setex`) as well as READs
+  - prove the partial state: DB password commit survives, response is 503 (not 500), healthy path still 200 with the marker written
+  - change only what AUTH-102 requires; do not touch unrelated surfaces
+
+# ── Extra context from plan (verbatim) ──
+extra_context: |
+  Plan §(c) T4-2 — Semantic scope: `api/routes/auth.py::change_password` (wrap
+  `revoke_all_user_tokens` in a guarded arm); `tests/test_revocation_store_outage.py`
+  (faulting-write case). Change: mirror the admin siblings — catch the revocation fault,
+  map to `503 SERVICE_UNAVAILABLE`/`RevocationStoreUnavailableError` (already mapped),
+  with a message stating the password commit landed but revocation failed. Add the
+  faulting-write test BEFORE the change. Tests: extend `_fault_store` to fault `setex`;
+  assert 503 and that the password was committed. Rollout: 500→503 under a Redis fault;
+  verify the healthy path still returns 200 with the marker written.
+
+  Plan §(e) Rollout safety — T4-2 turns a 500 into a 503 on one route under a Redis
+  fault. No schema change, no migration; the step is a plain revert.
+
+  Audit AUTH-102 recommendation (verbatim intent): "Executable as filed. The target exists
+  and is stable, the shape to copy exists (`admin.py` password-reset block), and the
+  recommendation's named symbols all resolve: `RevocationStoreUnavailableError` is imported
+  at `deps.py` and mapped to 503, and the `_fault_store` helper the recommendation names for
+  the new test exists at `tests/test_revocation_store_outage.py`. Prefer the 503 shape over
+  `INTERNAL_ERROR`: it is honest about the cause and reuses an established mapping." The
+  report also records: while Redis is actually down the access gate itself answers 503, so
+  the surviving sessions become usable only AFTER the store recovers, bounded by their own
+  TTL. The finding's own scope note: `tests/test_revocation_store_outage.py` "covers only
+  the two revocation READ paths (`_fault_store` faults `exists`/`get`; no test faults a
+  WRITE)".
+
+# ── Risk assessment ──
+risk_assessment:
+  level: medium
+  reasons:
+    - changes the status code and detail message of a live authenticated route under a fault condition (500 -> 503)
+    - touches a security-relevant seam (token revocation) shared with deactivation and admin reset
+    - changes the fault type raised by a shipped `core/security.py` writer, currently untyped
+  containment:
+    - no schema change, no migration; the change is a plain revert
+    - the writer becomes consistent with the readers, which already raise the same typed error
+    - the 503 mapping already exists and is already used by the refresh route and the access gate
+  verification: separate verification task required (live-route behaviour change on a security seam)
+
+# ── Owner decisions carried into this task ──
+decisions:
+  writer_wrapping:
+    choice: wrap the setex in revoke_all_user_tokens and raise RevocationStoreUnavailableError
+    rationale: >
+      The three revocation READERS (`is_token_revoked`, `is_refresh_token_revoked`,
+      `is_user_tokens_revoked`) each wrap their store call in try/except and raise the
+      typed `RevocationStoreUnavailableError`. The single WRITER does not, so a fault at
+      the writer is untyped and cannot be distinguished by the caller from a database
+      error. Wrapping the writer with the identical shape (log, then raise
+      `RevocationStoreUnavailableError` chained from the cause) makes the write seam
+      consistent with the read seam, lets `change_password` catch the typed error rather
+      than a bare `Exception`, and reuses the mapping the report names. Alternative
+      (leave the writer bare and catch `Exception` in the handler) is rejected: it would
+      conflate a Redis store fault with any other fault and diverge from the readers.
+  guarded_arm_exception:
+    choice: catch RevocationStoreUnavailableError
+    rationale: >
+      Matches the refresh route's two existing arms (`api/routes/auth.py` refresh:
+      `except RevocationStoreUnavailableError -> AppException(SERVICE_UNAVAILABLE)`), and
+      the access gate's identical arm (`api/deps.py`). Catching the typed error keeps the
+      handler's 503 honest and does not swallow unrelated faults.
+  error_code_and_status:
+    choice: ErrorCode.SERVICE_UNAVAILABLE (maps to 503)
+    rationale: >
+      Already mapped at `src/mkobi/utils/exceptions.py` (ErrorCode.SERVICE_UNAVAILABLE ->
+      HTTP_503_SERVICE_UNAVAILABLE). Selected over the admin siblings'
+      `INTERNAL_ERROR`/500 because the report prefers the 503 shape: it is honest about
+      the cause (a dependency outage) and reuses an established mapping.
+  message_intent:
+    choice: state the partial state explicitly — the password change is committed, the session revocation did not happen
+    rationale: >
+      Mirrors the admin siblings' intent ("...but revoking the user's sessions failed")
+      and the AUTH-102 consequence: the caller must not be told the operation failed when
+      the credential commit landed. The message must name both halves of the partial
+      state so an operator reading it does not model the change as fully failed.
+  test_first:
+    choice: add the faulting-write case BEFORE the fix
+    rationale: AUTH-102 owner decision (a) #5 — the test must fail (500) before the fix and pass (503) after it.
+
+# ── Files and semantic targets ──
+files:
+
+  - path: src/mkobi/core/security.py
+
+    targets:
+      - type: function
+        name: revoke_all_user_tokens
+
+    semantic_anchors:
+      guarded_region:
+        type: statement
+        value: await redis_client.setex(key, ttl, revoked_at)
+
+    changes:
+
+      - action: wrap_code
+        description: >
+          Wrap the bare `await redis_client.setex(key, ttl, revoked_at)` in
+          `revoke_all_user_tokens` in a `try`/`except Exception` that logs the store
+          fault and raises `RevocationStoreUnavailableError`, chained from the cause —
+          the identical shape the three revocation readers use. The `logger.info(...)`
+          success line stays AFTER the guarded write so it is unreachable on the fault
+          path (it must not claim a revocation that did not happen). Update the
+          function docstring's Raises section to declare
+          `RevocationStoreUnavailableError` on a store fault.
+        code_hint: |
+          try:
+              await redis_client.setex(key, ttl, revoked_at)
+          except Exception as e:
+              logger.error(
+                  "Revocation store unavailable writing revocation marker user_id=%s: %s",
+                  user_id,
+                  e,
+              )
+              raise RevocationStoreUnavailableError(
+                  "Token revocation store is unavailable"
+              ) from e
+          logger.info("All tokens revoked for user: id=%s", user_id)
+
+  - path: src/mkobi/api/routes/auth.py
+
+    targets:
+      - type: function
+        name: change_password
+
+    semantic_anchors:
+      guarded_region:
+        type: function_call
+        value: revoke_all_user_tokens
+      precedent_shape:
+        type: except_clause
+        value: RevocationStoreUnavailableError
+
+    changes:
+
+      - action: wrap_code
+        description: >
+          Wrap the existing `revoke_all_user_tokens(...)` call in `change_password` in a
+          guarded arm that catches `RevocationStoreUnavailableError` and raises
+          `AppException(code=ErrorCode.SERVICE_UNAVAILABLE, detail=<partial-state message>)`
+          chained from the cause. Log the fault at ERROR with the affected `user_id`
+          before raising, mirroring the admin siblings' log line intent. Keep the
+          preceding explanatory comment about the post-commit placement of the marker.
+          Place the guarded arm AFTER the service `try` block (the service call keeps
+          its own ValueError/Exception arms unchanged) and BEFORE the success
+          `logger.info` + `SuccessResponse` return, so the success response is returned
+          only when the revocation write succeeded. Add a `Raises:` entry to the
+          docstring for AppException 503.
+        guarded_arm_shape: |
+          except RevocationStoreUnavailableError as exc:
+              logger.error(
+                  "Password change committed but token revocation failed: id=%s: %s",
+                  current_user.id,
+                  exc,
+              )
+              raise AppException(
+                  code=ErrorCode.SERVICE_UNAVAILABLE,
+                  detail=(
+                      "Password was changed successfully, but revoking the user's "
+                      "sessions failed; sign in again to obtain a fresh session."
+                  ),
+              ) from exc
+        notes: >
+          The message must name the partial state: the password change IS committed, and
+          the session revocation did NOT happen. Do not reuse the admin reset message
+          verbatim (it says "a second reset is required", which is wrong here — the user
+          can simply sign in again). ErrorCode.SERVICE_UNAVAILABLE and
+          RevocationStoreUnavailableError are already imported in this module.
+
+  - path: tests/test_revocation_store_outage.py
+
+    targets:
+      - type: function
+        name: _fault_store
+      - type: class
+        name: TestRevocationStoreOutage
+      - type: class
+        name: TestHealthyStoreUnaffected
+
+    semantic_anchors:
+      write_operation:
+        type: attribute
+        value: setex
+      marker_prefix:
+        type: string_literal
+        value: "user_tokens_revoked:"
+
+    changes:
+
+      - action: modify_code
+        description: >
+          Extend `_fault_store` so it can fault a WRITE (`setex`) as well as the existing
+          READs (`exists`/`get`). The helper already faults key-prefixed operations on the
+          app's own Redis instance (`app.state.mock_redis`); add a branch (or a generic
+          argument-count shim) so the faulting wrapper accepts the `setex(key, ttl, value)`
+          call signature — the current `failing(key, *args, **kwargs)` wrapper already
+          forwards `*args`, so no signature change is required; confirm the prefix filter
+          selects the `user_tokens_revoked:` write and does not trip on unrelated writes.
+          Keep the docstring's explanation that the fault must be injected into the app's
+          own instance. Module docstring's "Tests cover:" list must gain the write-fault
+          line.
+
+      - action: add_code
+        description: >
+          Add a test asserting the AUTH-102 outcome: fault the revocation WRITE
+          (`setex` on the `user_tokens_revoked:` prefix), call
+          `POST /auth/change-password` as an authenticated user, and assert the response
+          is 503 SERVICE_UNAVAILABLE (NOT 500) with the partial-state message, AND that
+          the password change was still committed in the database (re-read the user's
+          password hash / verify the new password through a fresh session or
+          `verify_password`). Place it in `TestRevocationStoreOutage` (the outage class).
+        code_hint: |
+          async def test_change_password_revocation_write_fault_reports_outage_and_commits(
+              self, async_client: AsyncClient, async_db_session
+          ) -> None:
+              user = await _create_user(async_db_session, "outage_write_change_pw@example.com")
+              # Authenticate as `user` via the refresh cookie / access token path used
+              # by the other tests in this module, then fault the write.
+              _fault_store(
+                  async_client._transport.app,  # type: ignore[attr-defined]
+                  "setex",
+                  "user_tokens_revoked:",
+              )
+              response = await async_client.post(
+                  "/auth/change-password",
+                  json={
+                      "current_password": "TestPass123!",
+                      "new_password": "NewPass123!",
+                      "confirm_password": "NewPass123!",
+                  },
+                  headers={"Authorization": f"Bearer {access_token}"},
+              )
+              assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+              assert response.status_code != status.HTTP_500_INTERNAL_SERVER_ERROR
+              body = response.json()
+              assert body["code"] == "SERVICE_UNAVAILABLE"
+              # The commit landed: the new password verifies, the old one does not.
+              assert verify_password("NewPass123!", <reread user password_hash>) is True
+
+      - action: add_code
+        description: >
+          Add a healthy-path guard in `TestHealthyStoreUnaffected`: with a healthy store,
+          `POST /auth/change-password` returns 200 and the revocation marker WAS written
+          (read `user_tokens_revoked:<user_id>` from `app.state.mock_redis` and assert it
+          is present). This is the non-regression half of the change — the 503 arm must
+          not swallow the healthy write.
+        code_hint: |
+          async def test_change_password_healthy_writes_marker(
+              self, async_client: AsyncClient, async_db_session
+          ) -> None:
+              ...
+              response = await async_client.post("/auth/change-password", json={...},
+                                                 headers={"Authorization": f"Bearer {access_token}"})
+              assert response.status_code == status.HTTP_200_OK
+              app = async_client._transport.app  # type: ignore[attr-defined]
+              marker = await app.state.mock_redis.get(f"user_tokens_revoked:{user.id}")
+              assert marker is not None
+
+acceptance_criteria:
+  - under a revocation-WRITE (`setex`) fault, `POST /auth/change-password` answers 503 SERVICE_UNAVAILABLE (not 500)
+  - the 503 detail message names the partial state explicitly (password change committed; session revocation failed)
+  - the password change is still committed in the DB under the write fault (the new password verifies through a fresh read)
+  - the healthy path still returns 200 and the `user_tokens_revoked:<user_id>` marker is written
+  - `revoke_all_user_tokens` raises `RevocationStoreUnavailableError` on a `setex` fault, consistent with the three revocation readers
+  - `change_password` catches the typed `RevocationStoreUnavailableError`, not a bare `Exception`
+  - `.\Makefile.ps1 test` green; `.\Makefile.ps1 lint` green; `.\Makefile.ps1 typecheck` green
+  - no unrelated changes (diff confined to `core/security.py`, `api/routes/auth.py`, `tests/test_revocation_store_outage.py`)
+
+# ── Inline verification (implementor runs tests_to_run and checks acceptance_criteria) ──
+tests_to_run:
+  - ".\Makefile.ps1 test-select -k TestRevocationStoreOutage -v"
+  - ".\Makefile.ps1 test-select -k TestHealthyStoreUnaffected -v"
+  - ".\Makefile.ps1 test-select -k change_password -v"
+  - ".\Makefile.ps1 test-select -k test_auth_api -v"
+  - ".\Makefile.ps1 lint"
+  - ".\Makefile.ps1 typecheck"
+  - ".\Makefile.ps1 test"
+
+negative_controls:
+  - action: revert the guarded arm in change_password to the pre-fix bare call and re-run the new write-fault test
+    expected: the new test FAILS (500, not 503) — proves the test pins the fix
+  - action: revert the writer wrapping in revoke_all_user_tokens and re-run the new write-fault test
+    expected: the handler's typed catch no longer matches, so the fault escapes to the blanket handler and the test FAILS (500) — proves the writer wrapping is load-bearing
+  - action: revert ChangePasswordPage / unrelated files — not applicable; this task touches no frontend
+
+# ── Separate verification task (mandatory: live-route behaviour change on a security seam) ──
+---
+
+id: verify_T4-2-auth-102-revocation-seam
+
+title: Verify — Guard the password-change revocation write and answer 503 on a store fault
+
+type: verification
+
+status: pending
+
+depends_on:
+  - T4-2-auth-102-revocation-seam
+
+verifies:
+  - T4-2-auth-102-revocation-seam
+
+verification_steps:
+  - build: ".\Makefile.ps1 test-up"
+  - test: ".\Makefile.ps1 test-select -k TestRevocationStoreOutage -v"
+  - test: ".\Makefile.ps1 test-select -k TestHealthyStoreUnaffected -v"
+  - typecheck: ".\Makefile.ps1 typecheck"
+  - lint: ".\Makefile.ps1 lint"
+  - full_suite: ".\Makefile.ps1 test"
+  - independence_check: >
+      Independently reproduce the fault: drive `revoke_all_user_tokens` with a client whose
+      `setex` raises and confirm it now raises `RevocationStoreUnavailableError` (not a bare
+      `ConnectionError`). Then confirm `change_password`'s guarded arm catches it and answers
+      503. Confirm no OTHER route changed status: the admin siblings keep their messages, and
+      the refresh route / access gate 503 arms are untouched.
+  - negative_control: >
+      Temporarily remove the guarded arm (restore the bare call) and confirm the write-fault
+      test fails with 500; restore and confirm green. Temporarily remove the writer wrapping
+      and confirm the handler's typed catch no longer matches (500); restore and confirm green.
+
+pass_criteria:
+  - build/test stack starts and the schema is recreated by conftest
+  - the write-fault test asserts 503 SERVICE_UNAVAILABLE (not 500) and the committed password
+  - the healthy-path test asserts 200 and the marker written
+  - both negative controls reproduce the failure and revert to green
+  - `.\Makefile.ps1 test` full suite green; `lint` green; `typecheck` green
+  - diff is confined to `core/security.py`, `api/routes/auth.py`, `tests/test_revocation_store_outage.py`
+
+failure_action: return T4-2-auth-102-revocation-seam to rework
+
+rollback_task: T4-2-auth-102-revocation-seam  # plain revert: the change is a status-code/message change, no schema, no migration

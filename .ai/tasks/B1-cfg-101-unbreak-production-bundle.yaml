@@ -1,0 +1,283 @@
+id: B1_cfg_101_unbreak_production_bundle
+
+title: Un-break the production SPA bundle — drop the module-scope fatal env guard (CFG-101)
+
+status: pending
+
+priority: critical
+
+# ── Dependencies ──
+# None. B1 is the first block of the phase-02 execution DAG; it is frontend-only
+# and lands before every other block. B2 (CFG-113) carries soft ordering after
+# B1 and must not regress it, but B1 itself depends on nothing.
+depends_on: []
+
+# ── Plan/Audit report source ──
+source_reference: C:\py_dev\mkobi\.ai\plans\19-configuration-secrets-remediation-execution.md
+source_section: §(c) B1 — Un-break the production SPA bundle (CFG-101)
+source_file: .ai/audit/99-validation/02-configuration-secrets-validated-findings.md
+source_blocks:
+  - "B1 — Un-break the production SPA bundle (CFG-101)"
+  - "§(a) Owner decisions — row 1, CFG-101 selected option (a)"
+  - "§(e) Rollout safety — B1"
+
+description: >
+  The production SPA throws during module evaluation, before React is mounted, so
+  every page of the shipped deployment renders blank. Root cause (CFG-101,
+  CRITICAL): `frontend/src/main.tsx` calls `validateEnv()` at module top level,
+  and `frontend/src/shared/config/env.ts`'s `validateEnv()` throws whenever
+  `import.meta.env.DEV` is false and `VITE_API_URL` is absent. No build surface
+  supplies `VITE_API_URL` (no Dockerfile ARG/ENV, no compose `args:`, no
+  `frontend/.env*`, and `.dockerignore` excludes every `.env*` from the build
+  context), so a production `npm run build` always emits the unconditional throw.
+
+  Binding owner decision (§(a) row 1): Option (a) — **drop the module-scope fatal
+  guard and rely on `getApiBaseUrl()`'s same-origin `/api/v1` default**, which the
+  production reverse proxy (`docker/nginx/nginx.conf.template`, `location /api`)
+  already serves. This is the smallest change.
+
+  Explicit non-goals for this block (guards from the source finding):
+  - Do NOT hard-code `/api/v1` into `docker/Dockerfile` — that re-creates CFG-113's
+    cross-language duplication.
+  - Do NOT introduce a required build ARG for `VITE_API_URL` in this block.
+  - Do NOT touch backend source, compose files, Dockerfile, or nginx templates.
+
+  Shape decision for `validateEnv`: **delete it**. Its only caller is the
+  module-scope call in `main.tsx`; after that call is removed nothing else uses it.
+  Deleting (rather than neutering it to a no-op warning) is the minimal, honest
+  shape: this codebase has no `print` and no console noise convention, so a
+  warning-only remnant would be dead weight with no reader and no behavior. Keep
+  `getApiBaseUrl()` and `DEFAULT_API_BASE_URL` fully intact.
+
+goals:
+  - Remove the module-scope `validateEnv()` call from `main.tsx` and its now-unused import.
+  - Delete `validateEnv` from `env.ts`; keep `getApiBaseUrl()` and `DEFAULT_API_BASE_URL` unchanged.
+  - Invert the `env.test.ts` production-throw assertion to assert the same-origin default resolution instead.
+  - Keep `frontend` lint (`.\Makefile.ps1 fe-lint`) and vitest (`.\Makefile.ps1 fe-test`) green.
+  - A production build emits no `Missing required environment variable` string and no throw before `createRoot`.
+
+files:
+  - path: frontend/src/main.tsx
+
+    targets:
+      - type: file
+        name: main.tsx
+
+    semantic_anchors:
+      # Remove the import statement that binds `validateEnv` (the only named
+      # import from './shared/config/env') and the module-scope call expression
+      # directly below the "Validate environment variables" comment, which sits
+      # before `ReactDOM.createRoot(...).render(...)`.
+      remove_import:
+        module: "./shared/config/env"
+        name: validateEnv
+      remove_call:
+        type: function_call
+        value: validateEnv
+        scope: module
+
+  - path: frontend/src/shared/config/env.ts
+
+    targets:
+      - type: function
+        name: validateEnv
+      - type: function
+        name: getApiBaseUrl
+      - type: const
+        name: DEFAULT_API_BASE_URL
+      - type: const
+        name: API_URL_ENV_VAR
+
+    semantic_anchors:
+      # Delete the whole `validateEnv` declaration (its JSDoc block included).
+      # `getApiBaseUrl()`, `DEFAULT_API_BASE_URL` and `API_URL_ENV_VAR` are retained
+      # verbatim and untouched.
+      delete_symbol:
+        type: function
+        name: validateEnv
+
+  - path: frontend/src/shared/config/env.test.ts
+
+    targets:
+      - type: test_case
+        name: "throws when a production build omits VITE_API_URL"
+      - type: test_case
+        name: "does not throw when a development build omits VITE_API_URL"
+      - type: test_case
+        name: "accepts a production build with VITE_API_URL set"
+      - type: test_case
+        name: "falls back to the same-origin default when VITE_API_URL is unset"
+
+    semantic_anchors:
+      # The three `validateEnv()`-based cases ("does not throw … development",
+      # "throws when a production build omits …", "accepts a production build
+      # with …") must go, because the symbol they exercise no longer exists.
+      # Replace the production-throw case with a default-resolution case.
+      remove_import:
+        module: "./env"
+        name: validateEnv
+      invert_case:
+        from: "throws when a production build omits VITE_API_URL"
+        to: "resolves the same-origin default in a production build without VITE_API_URL"
+
+changes:
+
+  - action: remove_code
+
+    file: frontend/src/main.tsx
+
+    description: >
+      Remove the `validateEnv` import and the module-scope `validateEnv()` call.
+      The comment on the line above the call ("Validate environment variables
+      before app initialization") is removed with it. The file then imports only
+      React, ReactDOM, and `App`, and calls `ReactDOM.createRoot(...)` directly.
+
+    code_hint: |
+      import React from 'react'
+      import ReactDOM from 'react-dom/client'
+      import { App } from './app/providers'
+
+      ReactDOM.createRoot(document.getElementById('root')!).render(
+        <React.StrictMode>
+          <App />
+        </React.StrictMode>,
+      )
+
+  - action: remove_code
+
+    file: frontend/src/shared/config/env.ts
+
+    description: >
+      Delete the `validateEnv` function and its JSDoc block. Do not touch
+      `DEFAULT_API_BASE_URL`, `API_URL_ENV_VAR`, or `getApiBaseUrl()` — they are
+      the retained single accessor for the API base URL and must keep their exact
+      current behavior and semantics.
+
+    code_hint: |
+      // DELETE this block entirely (with its preceding JSDoc):
+      //
+      // /**
+      //  * Validates that `VITE_API_URL` is set in a production build.
+      //  * ...
+      //  */
+      // export function validateEnv(): void {
+      //   if (import.meta.env.DEV) {
+      //     return
+      //   }
+      //   if (!import.meta.env.VITE_API_URL) {
+      //     throw new Error(`Missing required environment variable: ${API_URL_ENV_VAR}`)
+      //   }
+      // }
+
+  - action: modify_code
+
+    file: frontend/src/shared/config/env.test.ts
+
+    description: >
+      Invert the test suite to the new behavior: there is no production throw.
+      - Drop the `validateEnv` import (the symbol is gone).
+      - Delete the two `validateEnv`-based cases that assert non-throwing
+        ("does not throw when a development build omits VITE_API_URL" and
+        "accepts a production build with VITE_API_URL set") — they test a removed
+        symbol and carry no signal.
+      - Replace the "throws when a production build omits VITE_API_URL" case with
+        a case that asserts the production/no-variable path resolves the
+        same-origin default. This is the meaningful replacement: it pins that a
+        production build without `VITE_API_URL` gets `/api/v1`, not an error.
+      - Keep "returns the configured VITE_API_URL when set" and "falls back to the
+        same-origin default when VITE_API_URL is unset" as-is; the latter is the
+        literal `getApiBaseUrl()` default test and must stay consistent with the
+        new production-default case.
+
+      Use `vi.stubEnv('DEV', false)` to model the production build condition (this
+      is the exact branch that previously threw), and assert `getApiBaseUrl()`
+      equals `'/api/v1'`.
+
+    code_hint: |
+      import { describe, it, expect, afterEach, vi } from 'vitest'
+      import { getApiBaseUrl } from './env'
+
+      describe('env', () => {
+        afterEach(() => {
+          vi.unstubAllEnvs()
+        })
+
+        it('returns the configured VITE_API_URL when set', () => {
+          vi.stubEnv('VITE_API_URL', 'https://api.example.com/api/v1')
+          expect(getApiBaseUrl()).toBe('https://api.example.com/api/v1')
+        })
+
+        it('falls back to the same-origin default when VITE_API_URL is unset', () => {
+          vi.stubEnv('VITE_API_URL', '')
+          expect(getApiBaseUrl()).toBe('/api/v1')
+        })
+
+        it('resolves the same-origin default in a production build without VITE_API_URL', () => {
+          vi.stubEnv('DEV', false)
+          vi.stubEnv('VITE_API_URL', '')
+          expect(getApiBaseUrl()).toBe('/api/v1')
+        })
+
+        it('prefers VITE_API_URL in a production build when it is set', () => {
+          vi.stubEnv('DEV', false)
+          vi.stubEnv('VITE_API_URL', 'https://api.example.com/api/v1')
+          expect(getApiBaseUrl()).toBe('https://api.example.com/api/v1')
+        })
+      })
+
+acceptance_criteria:
+  - "`validateEnv` no longer exists in `frontend/src/shared/config/env.ts` (no declaration, no `Missing required environment variable` string, no `throw` in that module)."
+  - "`frontend/src/main.tsx` contains no `validateEnv` import and no module-scope call; `ReactDOM.createRoot(...)` is reached unconditionally."
+  - "`frontend/src/shared/config/env.ts` still exports `getApiBaseUrl` and still declares `DEFAULT_API_BASE_URL = '/api/v1'` (and `API_URL_ENV_VAR`), with unchanged semantics."
+  - "`frontend/src/shared/config/env.test.ts` no longer imports or references `validateEnv`; it asserts the same-origin default resolution for the production / no-`VITE_API_URL` condition."
+  - "A production build (`npm run build` under `frontend/`) emits a bundle that contains NO `Missing required environment variable` string and NO unconditional throw before `createRoot` (verify by grepping the emitted `dist/assets/*.js`)."
+  - "No `any`; strict TypeScript holds; no unrelated files changed (no backend, Dockerfile, compose, or nginx changes)."
+  - "`.\Makefile.ps1 fe-lint` is green."
+  - "`.\Makefile.ps1 fe-test` is green."
+
+tests_to_run:
+  # Host-native. Require `.\Makefile.ps1 fe-install` to have been run once.
+  - command: .\Makefile.ps1 fe-lint
+    purpose: "ESLint over the frontend — must be green with the removed symbol."
+  - command: .\Makefile.ps1 fe-test
+    purpose: "Vitest — must be green with the inverted env test."
+  - command: npm run build
+    workdir: frontend
+    purpose: "Production build sanity; assert the emitted bundle has no fatal guard."
+
+verification_steps:
+  - build: "powershell -c \"Push-Location frontend; npm run build; Pop-Location\""
+  - grep_bundle: "powershell -c \"Select-String -Path frontend/dist/assets/*.js -Pattern 'Missing required environment variable'\"  # expect no matches"
+  - lint: ".\Makefile.ps1 fe-lint"
+  - test: ".\Makefile.ps1 fe-test"
+
+pass_criteria:
+  - production build succeeds
+  - "emitted bundle contains zero `Missing required environment variable` matches"
+  - "no `validateEnv` symbol or call remains in `frontend/`"
+  - fe-lint green
+  - fe-test green
+
+# ── Risks / rollout notes (from §(c) B1 and §(e)) ──
+extra_context: |
+  Rollout notes (carry into the commit body):
+  - This changes observable browser behaviour: the production SPA stops throwing
+    during module evaluation and starts rendering. Blast radius is the whole
+    deployment (every page blank today), but the fix is small and reversible.
+  - The one shipped test (`frontend/src/shared/config/env.test.ts`) encoded the
+    defect and is corrected in the same commit.
+  - Operators who set `VITE_API_URL` at build time will have it ignored in favour
+    of the same-origin default in the shipped nginx topology; harmless there, but
+    call it out for cross-origin deployments.
+  - Do NOT hard-code `/api/v1` into the Dockerfile and do NOT add a required build
+    ARG in this block — those re-create CFG-113 / expand scope. The durable fix
+    for the cross-language prefix duplication is Block B2 (CFG-113).
+  - B2 must not regress this boot fix: B2 edits the same `env.ts` / `env.test.ts`
+    files, so land B1 first so B2 starts from a stable assertion.
+
+  Constraints:
+  - English only (comments, code).
+  - No `any`; strict TypeScript throughout.
+  - Follow existing frontend patterns; no new abstractions.
+  - Frontend-only: do not touch backend source, compose files, Dockerfile, or
+    nginx templates in this block.

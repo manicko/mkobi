@@ -1,0 +1,602 @@
+id: B5-cfg-104-111-114-109-honest-templates
+
+title: Make every operator-facing template honest (CFG-104, CFG-111, CFG-114, CFG-109)
+
+type: implementation
+
+status: pending
+
+priority: medium
+
+# ── Plan/Audit report source ──
+source_reference: C:\py_dev\mkobi\.ai\plans\19-configuration-secrets-remediation-execution.md
+source_section: (c) Block B5 — Make every operator-facing template honest
+source_blocks:
+  - "B5 — Make every operator-facing template honest (CFG-104, CFG-111, CFG-114, CFG-109)"
+code_context: C:\py_dev\mkobi\.ai\plans\_code-context\19-configuration-secrets-code-context.md
+findings_discharged:
+  - CFG-104
+  - CFG-111
+  - CFG-114
+  - CFG-109
+
+depends_on:
+  - B3-cfg-103-110  # templates + app.yaml rewritten once, not twice
+  - B4-cfg-106-108-105  # config.py credential surface settled before this touches config.py + docs
+
+# ── Extra context from plan (verbatim, do not summarize) ──
+extra_context: |
+  Plan §(c) B5 goal: "Templates only declare names the stack honors; the placeholder vocabulary is a
+  StrEnum; the CORS refusal stops naming origins the operator never wrote."
+
+  Plan §(e) rollout safety for B5: "B5 changes documentation operators copy from; doc corrections must
+  land with the template corrections in the same pass. No runtime behaviour change." — NOTE: this task
+  corrects the plan's imprecision: dropping the app.yaml CORS list does change a non-Compose resolution
+  (see `risks` below). The doc corrections must land in the same commit as the app.yaml change.
+
+  Plan §(a) binding owner decisions selected for this block:
+    - CFG-111 (option a): delete `.env.docker` — untracked, ignored on both axes, zero tracked consumers.
+    - CFG-114: MimeTypeEnum precedent — move the vocabulary to `models/enums.py` following it.
+    - CFG-109: drop `app.yaml` `cors_origins` so the YAML layer contributes no CORS origins; the Compose
+      default becomes the only placeholder that can arrive.
+
+  Code context (authoritative over stale line anchors — use SEMANTIC anchors only):
+    - CFG-104: `.env.example` inert names + test host ports interpolated only by
+      `docker/docker-compose.test.yml`, which `Makefile.ps1` invokes WITHOUT `--env-file` (`$TestCompose`
+      = `@('-p', $TestProject, '-f', 'docker/docker-compose.test.yml')`).
+    - CFG-111: `.env.docker` at repo root — untracked, ignored by `.gitignore` + `.dockerignore`, 6
+      assignments, no consumer.
+    - CFG-114: `CORS_ORIGINS_PLACEHOLDERS: ClassVar[set[str]]` currently in `config.py`; `MimeTypeEnum`
+      precedent in `models/enums.py`.
+    - CFG-109: `CORS_ORIGINS_PLACEHOLDERS` + production CORS gate in `config.py`; `app.yaml` `cors_origins`
+      list; compose `CORS_ORIGINS` default.
+
+  MECHANISM (verified at HEAD 5bd8160, do not re-derive from imagination):
+    - A name reaches a container ONLY if some compose file's `environment:` interpolates it (`${NAME...}`)
+      or a service declares `env_file:`. There is NO `env_file:` directive anywhere in the repository.
+      Therefore a `.env.example` name is inert when it is `${...}`-interpolated by no compose file — even
+      though the pydantic model would read it case-insensitively from an exported variable.
+    - Verified `${...}`-interpolated names in `docker/docker-compose.yml` + `docker/docker-compose.override.yml`:
+      `ADMIN_PASSWORD`, `ADMIN_USERNAME`, `APP_HOST_PORT`, `CORS_ORIGINS`, `DATABASE__ADMIN_PASSWORD`,
+      `DATABASE__PASSWORD`, `DOCKER_TARGET`, `FORWARDED_ALLOW_IPS`, `IMAGE_TAG`, `JWT__SECRET_KEY`,
+      `LOGGING__JSON_LOGGING`, `LOGGING__LEVEL`, `MKOBI_APP_PASSWORD`, `NGINX_CLIENT_MAX_BODY_SIZE`,
+      `RATE_LIMITER_FAIL_CLOSED`, `UPLOAD__MAX_FILE_SIZE_MB`, `UV_VERSION`.
+    - `.env.example` is the file an operator copies to `.env` and passes with `--env-file .env` (dev
+      invocation), so a name declared there but interpolated nowhere is a promise the stack cannot keep.
+    - `DATABASE__HOST`, `DATABASE__PORT`, `DATABASE__DBNAME`, `JWT__ALGORITHM`, `REDIS__HOST`,
+      `REDIS__PORT`, `REDIS__DB` are hard-coded literals in the shipped compose files (they DO reach the
+      container; the operator value is overridden). CFG-104's scope is the nine unread names only; do NOT
+      delete or restructure the hard-coded-name documentation rows in this task.
+
+description: >
+  Discharge four validated findings so that every operator-facing configuration template and the
+  documentation operators copy from state the truth about what the stack honors.
+
+  1. CFG-104 (MEDIUM): `.env.example` declares names no compose file interpolates and that reach no
+     container. Delete the still-present inert names and relocate the three test host ports into a
+     comment block that names `docker/docker-compose.test.yml` as their only consumer and states the test
+     stack is invoked WITHOUT `--env-file` (so they must be exported in the shell). Correct the host-port
+     documentation in `docs/11-guides/docker.md` and `docs/10-deployment/deployment.md` in the SAME pass.
+
+  2. CFG-111 (LOW): delete `.env.docker` (repo root). It is untracked — a working-tree delete only.
+
+  3. CFG-114 (LOW): move `CORS_ORIGINS_PLACEHOLDERS` out of `config.py` into `src/mkobi/models/enums.py`
+     as a fixed vocabulary following the `MimeTypeEnum` precedent, import it back into `config.py`, and add
+     a coverage test asserting every placeholder origin appearing in `docker/.env.*` and `.env.example` is
+     a member of the set.
+
+  4. CFG-109 (MEDIUM): drop the `cors_origins` list from `src/mkobi/settings/app.yaml` so the YAML layer
+     contributes no CORS origins. The Compose default becomes the only placeholder that can arrive, so the
+     production refusal stops naming `app.yaml` origins the operator never wrote. Correct
+     `docs/10-deployment/security-checklist.md`, `docs/11-guides/docker.md`,
+     `docs/06-backend/configuration.md` and `docs/10-deployment/deployment.md` in the same commit.
+
+goals:
+  - ".env.example declares only names some compose file interpolates (or explicitly marks a name as shell-export-only)"
+  - ".env.docker no longer exists in the working tree"
+  - "CORS_ORIGINS_PLACEHOLDERS is a single declared vocabulary in models/enums.py, imported by config.py"
+  - "a test asserts every placeholder origin in docker/.env.* and .env.example is a member of that vocabulary"
+  - "app.yaml contributes no CORS origins; the production CORS refusal names only the Compose-supplied placeholder"
+  - "host-port and CORS documentation match the corrected templates"
+  - "no unrelated change; ruff, mypy, and the full test suite green"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Changes — ordered, atomic, semantic anchors only (never line numbers)
+# ─────────────────────────────────────────────────────────────────────────────
+
+changes:
+
+  # ── CFG-109 + CFG-114: the vocabulary is declared once, then the YAML layer stops contributing origins ──
+
+  - action: add_code
+    finding: CFG-114
+    description: >
+      Add the placeholder-origin vocabulary to `src/mkobi/models/enums.py`, following the `MimeTypeEnum`
+      precedent (a StrEnum whose members are the fixed values, declared in this one file). Choose the
+      StrEnum form (recommended, matches the project rule "all fixed values are enums"):
+
+          class CorsOriginsPlaceholder(StrEnum):
+              """Placeholder CORS origins refused by the production tier. ..."""
+              LOCALHOST_3000 = "http://localhost:3000"
+              LOCALHOST_5173 = "http://localhost:5173"
+              EXAMPLE_COM = "https://example.com"
+              YOUR_DOMAIN_COM = "https://your-domain.com"
+
+              @classmethod
+              def values(cls) -> frozenset[str]:
+                  """Return the placeholder origins as a set for membership tests."""
+                  return frozenset(member.value for member in cls)
+
+      The four members are exactly the current `CORS_ORIGINS_PLACEHOLDERS` values (do not add or drop a
+      member here; the coverage test below is what proves the set covers the shipped templates). Place the
+      new enum beside `MimeTypeEnum` in `src/mkobi/models/enums.py`.
+
+      If, on reading the file, a `StrEnum`-of-URLs reads unreasonably in context, the documented fallback
+      from the audit is a module-level `CORS_ORIGINS_PLACEHOLDERS: Final[frozenset[str]]` in
+      `models/enums.py` — but prefer the StrEnum form, which is the project rule and the finding's
+      recommended shape.
+
+    files:
+      - path: src/mkobi/models/enums.py
+        targets:
+          - type: symbol
+            name: MimeTypeEnum
+        semantic_anchors:
+          insert_after:
+            type: class
+            value: MimeTypeEnum
+
+  - action: modify_code
+    finding: CFG-114
+    description: >
+      In `src/mkobi/config.py`:
+        - Add `CorsOriginsPlaceholder` to the existing `from mkobi.models.enums import ...` statement.
+        - Delete the class-level `CORS_ORIGINS_PLACEHOLDERS: ClassVar[set[str]]` literal from `Settings`
+          (it must not remain a second declaration site).
+        - Update `Settings.validate_cors_origins_not_placeholder` to test membership against the imported
+          vocabulary (e.g. `if origin in CorsOriginsPlaceholder.values()`), preserving the existing message
+          text exactly: `"Placeholder CORS origins not allowed in production: {invalid_origins}. Please set
+          CORS_ORIGINS to your actual production domains."` (the message is asserted by tests and by docs).
+
+      Do NOT change any other guard, predicate, or the `ClassVar`/`Final` import usage elsewhere — those
+      belong to B4/B6 and are settled.
+
+    files:
+      - path: src/mkobi/config.py
+        targets:
+          - type: import
+            name: from mkobi.models.enums import
+          - type: class
+            name: Settings
+          - type: method
+            name: Settings.validate_cors_origins_not_placeholder
+        semantic_anchors:
+          remove:
+            type: class_var
+            value: CORS_ORIGINS_PLACEHOLDERS
+          replace:
+            type: membership_test
+            value: "origin in self.CORS_ORIGINS_PLACEHOLDERS"
+
+  - action: delete_key
+    finding: CFG-109
+    description: >
+      Drop the top-level `cors_origins` list from `src/mkobi/settings/app.yaml` (the block under the
+      `cors_origins:` key that lists `http://localhost:3000` and `http://localhost:5173`). Remove the key
+      entirely, not merely its values. After this change the YAML layer contributes NO CORS origins; the
+      field default is `[]` (empty), and in a Compose run the only origin that can arrive by default is the
+      Compose-supplied placeholder `${CORS_ORIGINS:-["http://localhost:5173"]}`.
+
+      Do NOT touch the `database`, `jwt`, `upload`, `redis`, `logging`, `charts`, or `email` blocks — B3
+      already owns `database`.
+
+    files:
+      - path: src/mkobi/settings/app.yaml
+        targets:
+          - type: config_key
+            name: cors_origins
+
+  # ── CFG-104: .env.example honesty ──
+
+  - action: modify_code
+    finding: CFG-104
+    description: >
+      In `.env.example`, DELETE the still-present inert names (names no compose file `${...}`-interpolates,
+      so they reach no container):
+
+        - `JWT__ACCESS_TOKEN_EXPIRE_MINUTES` (and its `# ...` line if it becomes orphaned)
+        - `UPLOAD__ALLOWED_EXTENSIONS`
+        - `DEBUG`
+        - `AUTO_MIGRATE`
+        - `ALEMBIC_INI_PATH`
+        - `RECREATE_TEST_DB`
+
+      KEEP every honored name and its section comments:
+        `ENV`; `DATABASE__HOST`, `DATABASE__PORT`, `DATABASE__USER` (= `mkobi_app`, B3 value — keep it),
+        `DATABASE__PASSWORD`, `DATABASE__DBNAME`; `DATABASE__ADMIN_USER`, `DATABASE__ADMIN_PASSWORD`;
+        `JWT__SECRET_KEY`, `JWT__ALGORITHM`; `UPLOAD__MAX_FILE_SIZE_MB`; `REDIS__HOST`, `REDIS__PORT`,
+        `REDIS__DB`; `APP_HOST_PORT`; `LOGGING__LEVEL`, `LOGGING__JSON_LOGGING`; `CORS_ORIGINS`;
+        `ADMIN_USERNAME`, `ADMIN_PASSWORD`; `MKOBI_APP_PASSWORD`.
+
+      The `# Host-published Docker ports ...` block header and the `# Dev app host port (container 8000):`
+      comment for `APP_HOST_PORT` stay.
+
+      Note: `MIGRATION_SCRIPT_PATH` was already removed by B3 and must NOT be re-added; `DATABASE__USER` is
+      already `mkobi_app` and must stay.
+
+    files:
+      - path: .env.example
+        targets:
+          - type: config_key
+            name: JWT__ACCESS_TOKEN_EXPIRE_MINUTES
+          - type: config_key
+            name: UPLOAD__ALLOWED_EXTENSIONS
+          - type: config_key
+            name: DEBUG
+          - type: config_key
+            name: AUTO_MIGRATE
+          - type: config_key
+            name: ALEMBIC_INI_PATH
+          - type: config_key
+            name: RECREATE_TEST_DB
+
+  - action: modify_code
+    finding: CFG-104
+    description: >
+      In `.env.example`, REPLACE the three bare test-host-port assignments
+
+        TEST_DB_HOST_PORT=5434
+        TEST_REDIS_HOST_PORT=6381
+        TEST_APP_HOST_PORT=8001
+
+      with a comment block only (no assignments). The block must state, in this order:
+        (a) these names are consumed by exactly one file: `docker/docker-compose.test.yml`;
+        (b) the test stack is invoked WITHOUT `--env-file`, so a value in `.env`/`.env.example` is never
+            read — to override a port, export it in the shell before running the test target;
+        (c) their defaults: `5434`, `6381`, `8001`.
+      Keep `APP_HOST_PORT` as a normal assignment (the dev stack does read it via Compose interpolation).
+
+      Suggested shape (wording may be tightened but must carry all three facts):
+
+        # Test stack host ports (defaults 5434 / 6381 / 8001):
+        # Consumed only by docker/docker-compose.test.yml. The test stack is invoked
+        # WITHOUT --env-file, so these names are NOT read from .env. Export them in
+        # the shell instead: TEST_DB_HOST_PORT, TEST_REDIS_HOST_PORT, TEST_APP_HOST_PORT.
+
+    files:
+      - path: .env.example
+        targets:
+          - type: config_key
+            name: TEST_DB_HOST_PORT
+          - type: config_key
+            name: TEST_REDIS_HOST_PORT
+          - type: config_key
+            name: TEST_APP_HOST_PORT
+
+  # ── CFG-111: remove the unread credential file ──
+
+  - action: delete_file
+    finding: CFG-111
+    description: >
+      Delete `.env.docker` at the REPOSITORY ROOT. This file is UNTRACKED (verified: `git ls-files
+      --error-unmatch .env.docker` fails; it is ignored by `.gitignore` `/.env.*` and by `.dockerignore`
+      `.env*`), and it has zero consumers. This is a WORKING-TREE DELETE ONLY:
+
+        - Perform a plain filesystem delete of `.env.docker`.
+        - Do NOT run `git rm` — the path is not in the index and `git rm` will fail.
+        - Nothing is staged or committed for this file; its absence simply will not appear in `git status`
+          (untracked-and-ignored). Confirm with `Test-Path .env.docker` returning `False`.
+        - Do NOT edit `.gitignore` or `.dockerignore` — they already ignore it.
+
+      Do NOT delete `docker/.env.development`, `docker/.env.production`, `docker/.env.example`, or
+      `.env.example` — those are tracked operator templates and are explicitly kept.
+
+    files:
+      - path: .env.docker
+        targets:
+          - type: file
+            name: .env.docker
+
+  # ── CFG-104 + CFG-109: documentation corrections (same pass) ──
+
+  - action: modify_docs
+    finding: CFG-104
+    description: >
+      `docs/11-guides/docker.md`, section "Published Host Ports" (the table with `APP_HOST_PORT`,
+      `TEST_DB_HOST_PORT`, `TEST_REDIS_HOST_PORT`, `TEST_APP_HOST_PORT`, and the paragraph beginning
+      "Container-internal ports are fixed."): correct the statement that these host-port variables are
+      "Compose-interpolated" so it distinguishes the two consumers. State that `APP_HOST_PORT` is read by
+      the dev compose (`${APP_HOST_PORT:-8010}`), while the three `TEST_*_HOST_PORT` names are read ONLY by
+      `docker/docker-compose.test.yml`, which is invoked WITHOUT `--env-file`, so they are set by exporting
+      them in the shell rather than by editing `.env`.
+
+      Also correct the "Key Variables" table row for
+      `TEST_DB_HOST_PORT, TEST_REDIS_HOST_PORT, TEST_APP_HOST_PORT` to note the test-stack/no-`--env-file`
+      consumer. Keep the default values `5434`, `6381`, `8001` (they are unchanged).
+
+      Do NOT restructure the surrounding port tables or the shifted-defaults rationale note; only the
+      consumer/mechanism statements change.
+
+    files:
+      - path: docs/11-guides/docker.md
+        targets:
+          - type: section
+            name: Published Host Ports
+          - type: section
+            name: Key Variables
+
+  - action: modify_docs
+    finding: CFG-104
+    description: >
+      `docs/10-deployment/deployment.md`: correct the test-host-port documentation so it does not imply the
+      three `TEST_*_HOST_PORT` names are file-configurable via `.env`. Find the table whose rows are
+      `test-db` / `test-redis` / `test-app` with `TEST_DB_HOST_PORT` / `TEST_REDIS_HOST_PORT` /
+      `TEST_APP_HOST_PORT` and the following paragraph about the dev app service
+      (`${APP_HOST_PORT:-8010}`). Add that the test host ports are consumed only by
+      `docker/docker-compose.test.yml`, which runs without `--env-file`, so they are supplied by shell
+      export. Keep all default values (`5434`, `6381`, `8001`, `8010`) unchanged.
+
+    files:
+      - path: docs/10-deployment/deployment.md
+        targets:
+          - type: section
+            name: test-host-ports-table
+
+  - action: modify_docs
+    finding: CFG-109
+    description: >
+      `docs/10-deployment/security-checklist.md`: correct the CORS section under "Required Production
+      Variables".
+        - The `CORS_ORIGINS` row already records the Compose default
+          `["http://localhost:5173"]` and "the default is a placeholder and is refused" — this stays.
+        - The paragraph beginning "The refused set is `http://localhost:3000`, `http://localhost:5173`,
+          `https://example.com` and `https://your-domain.com`" must be corrected to distinguish the
+          VOCABULARY from what ARRIVES BY DEFAULT. After CFG-109, the YAML layer contributes no origins, so
+          the only placeholder that can arrive on an unconfigured production start is the Compose default
+          `http://localhost:5173`; the four-member vocabulary remains the full set the guard refuses when an
+          operator explicitly sets one. Reword so the operator understands: the refusal they see names the
+          Compose-supplied default (not an `app.yaml` origin they never set), and the four known placeholder
+          origins are still all refused if supplied.
+        - Keep the worked example `CORS_ORIGINS='["https://app.example.org"]'` and the
+          `docker/.env.production` note.
+        - The reproduced error message demonstrating `['http://localhost:5173']` stays accurate — after
+          this change it is the ONLY example that occurs by default; a reproduced message showing
+          `['http://localhost:3000','http://localhost:5173']` from YAML must be removed or re-attributed to
+          "operator-supplied".
+
+    files:
+      - path: docs/10-deployment/security-checklist.md
+        targets:
+          - type: section
+            name: Required Production Variables
+
+  - action: modify_docs
+    finding: CFG-109
+    description: >
+      `docs/11-guides/docker.md`, section "`CORS_ORIGINS` Is Required in Practice": update the sentence
+      that says a service without `CORS_ORIGINS` "falls back" to shipped origins. After CFG-109 the YAML
+      layer contributes none; a non-Compose run with no value resolves to an empty list. Keep the accurate
+      statement that the base compose default `${CORS_ORIGINS:-["http://localhost:5173"]}` is a placeholder
+      the production tier refuses, and that the dev override defaults to `["http://localhost:3000"]` at the
+      `development` tier where placeholders are allowed. Also update the "Key Variables" `CORS_ORIGINS`
+      row if it implies the base default comes from `app.yaml` (it names only the Compose default, which is
+      correct — verify, and correct only if it claims a YAML source).
+
+    files:
+      - path: docs/11-guides/docker.md
+        targets:
+          - type: section
+            name: CORS_ORIGINS Is Required in Practice
+          - type: section
+            name: Key Variables
+
+  - action: modify_docs
+    finding: CFG-109
+    description: >
+      `docs/06-backend/configuration.md`, CORS-specific statements only (do NOT touch the credential table,
+      which B4 owns, or the "Key Properties" table, which B6 owns):
+        - In the source-priority table row for `app.yaml` (row 4) and the paragraph after it, remove the
+          claim that `app.yaml` contributes `cors_origins` (the two localhost origins). The `app.yaml` row
+          should no longer list `cors_origins` as a value it supplies; keep `app.name`, hosts, ports, paths.
+        - Correct the `CORS_ORIGINS` row in the environment-variable table: its default is now the field
+          default `[]` (empty), not `["http://localhost:3000", "http://localhost:5173"]`, and it is not
+          "(from `app.yaml`)".
+        - In the "CORS Origins" section, keep the four known placeholder origins listed as the refused
+          vocabulary (they remain the members), and state that no YAML layer supplies origins, so an
+          unconfigured production start surfaces only the Compose default.
+
+    files:
+      - path: docs/06-backend/configuration.md
+        targets:
+          - type: section
+            name: Configuration Sources
+          - type: config_key
+            name: CORS_ORIGINS
+          - type: section
+            name: CORS Origins
+
+  - action: modify_docs
+    finding: CFG-109
+    description: >
+      `docs/10-deployment/deployment.md`: the sentence "`https://your-domain.com` is one of the four
+      **placeholder origins** the production tier refuses ..." remains true (the vocabulary is unchanged).
+      Verify it does not claim the refused origin arrives from `app.yaml`; if it does, correct the source
+      to "supplied by the operator or the Compose default". Change only what is factually wrong after
+      CFG-109.
+
+    files:
+      - path: docs/10-deployment/deployment.md
+        targets:
+          - type: section
+            name: placeholder-origins-note
+
+  # ── Required tests ──
+
+  - action: add_code
+    finding: CFG-114
+    description: >
+      Add a coverage test to `tests/test_config.py` asserting that every placeholder origin appearing in
+      the shipped templates is a member of the vocabulary. Implementation requirements:
+        - Import the vocabulary from `mkobi.models.enums` (the same name added in the enum change).
+        - Discover the origins from the source-of-truth files rather than hard-coding a second list:
+          read every `docker/.env.*` file and `.env.example`, and find origins that look like the shipped
+          placeholders. Recommended, robust approach: for each template file, parse any
+          `CORS_ORIGINS=` assignment (JSON array or bare value) AND scan for any occurrence of the known
+          placeholder strings; assert each discovered origin is a member of the vocabulary set. Keep the
+          discovery mechanical so a NEW placeholder added to a template fails this test until it is added
+          to the enum.
+
+      Concretely, the test must fail if `docker/.env.production`, `docker/.env.development`,
+      `docker/.env.example`, or `.env.example` introduces an `http://localhost:*` / `https://example.com` /
+      `https://your-domain.com`-style origin that the enum does not cover. Resolve the repository root
+      relative to `tests/test_config.py` (`Path(__file__).resolve().parents[1]`) rather than the process
+      CWD, matching the existing `test_app_yaml_no_longer_pins_a_version_literal` pattern.
+
+      Reference the finding in the docstring (CFG-114) and state WHY it exists: a new template origin must
+      not be able to slip past the guard without the vocabulary knowing about it.
+
+    files:
+      - path: tests/test_config.py
+
+  - action: modify_code
+    finding: CFG-109
+    description: >
+      Update the tests in `tests/test_config.py` that encode the OLD `app.yaml` CORS behaviour, so the
+      suite reflects the new truth. These are REQUIRED updates — leaving them unchanged will fail, and the
+      plan's B5 acceptance requires the full suite green:
+
+        - `TestCORSOrigins.test_cors_origins_default_from_yaml` asserts `Settings()` (no env, no compose)
+          contains `http://localhost:3000` / `http://localhost:5173` "from app.yaml". After CFG-109 the YAML
+          layer contributes none, so `Settings().cors_origins == []` in the dev tier with no env value.
+          REWRITE this test (and rename it to describe the new contract, e.g.
+          `test_cors_origins_default_is_empty_without_env`) to assert the empty-list default. Keep the other
+          `TestCORSOrigins` tests (env JSON parsing, override) unchanged.
+
+        - `TestProductionServiceSettingsSurface.test_production_settings_without_cors_origins_fail_closed`
+          currently asserts that, with no `CORS_ORIGINS`, production refuses the `app.yaml` placeholders.
+          After CFG-109 there are no `app.yaml` origins, so construction with an empty list does NOT raise
+          on the placeholder guard. REWRITE this test to the new contract: with `ENV=production`,
+          `CORS_ORIGINS` absent, and the other required variables strong, `Settings(_env_file=None)`
+          constructs successfully with `cors_origins == []` (no cross-origin allowed — still fail-closed in
+          the deny-all sense). Update the test docstring to say the refused-origin default now comes from
+          the Compose `environment:` default, not `app.yaml`.
+
+        - `TestProductionServiceSettingsSurface.test_production_settings_construct_with_service_shaped_environment`
+          supplies `CORS_ORIGINS` explicitly and should continue to pass unchanged — verify it does.
+
+        - `TestCORsOriginsPlaceholderValidation.test_placeholder_origin_rejected_in_production` sets each
+          placeholder explicitly via env and expects refusal — this behaviour is UNCHANGED and must keep
+          passing. Do not weaken it.
+
+      Do not delete coverage: the production-refusal-against-explicitly-supplied-placeholders test must
+      remain, since the guard itself is unchanged (only its default-origin source changed).
+
+    files:
+      - path: tests/test_config.py
+        targets:
+          - type: test
+            name: TestCORSOrigins.test_cors_origins_default_from_yaml
+          - type: test
+            name: TestProductionServiceSettingsSurface.test_production_settings_without_cors_origins_fail_closed
+          - type: class
+            name: TestCORsOriginsPlaceholderValidation
+
+# ─────────────────────────────────────────────────────────────────────────────
+acceptance_criteria:
+  - ".env.example declares only names interpolated by some compose file (or explicitly marked shell-export-only); the six inert names are gone and the three test host ports are a comment block naming docker/docker-compose.test.yml and the no-`--env-file` invocation"
+  - "`.env.docker` no longer exists in the working tree (deleted; it was untracked so nothing is committed for it)"
+  - "CORS_ORIGINS_PLACEHOLDERS exists as a single declared vocabulary in src/mkobi/models/enums.py (StrEnum preferred) and is imported/used by config.py; the ClassVar literal is gone from config.py"
+  - "a test asserts every placeholder origin in docker/.env.* and .env.example is a member of the vocabulary"
+  - "src/mkobi/settings/app.yaml has no cors_origins key; the YAML layer contributes no CORS origins"
+  - "a production run with CORS_ORIGINS unset names only the Compose-supplied placeholder (http://localhost:5173), not app.yaml origins; an explicitly supplied placeholder is still refused"
+  - "docs/10-deployment/security-checklist.md, docs/11-guides/docker.md, docs/10-deployment/deployment.md and docs/06-backend/configuration.md are corrected for the host-port consumer mechanism and the CORS default-source change"
+  - "the two app.yaml-CORS-encoding tests are updated to the new contract; the explicit-placeholder-refusal test is retained"
+  - "`.\Makefile.ps1 test` is green (no new failures; pre-existing failures outside this surface unchanged)"
+  - "`.\Makefile.ps1 lint` and `.\Makefile.ps1 typecheck` are green"
+  - "no unrelated changes; the Key Properties table (B6) and the credential predicates (B4) are untouched"
+
+# ─────────────────────────────────────────────────────────────────────────────
+tests_to_run:
+  - name: placeholder-coverage
+    command: ".\Makefile.ps1 test-select -k placeholder -v"
+    note: "runs the new CFG-114 coverage test plus existing placeholder-validation tests"
+  - name: config-suite
+    command: ".\Makefile.ps1 test-select -k TestCORSOrigins --makefile-arg-suffix '' -v"
+    note: "forward-args form; if the wrapper does not accept the suffix, run: .\\Makefile.ps1 test-select -k \"CORS\" -v"
+  - name: config-tests
+    command: ".\Makefile.ps1 test-select tests/test_config.py -v"
+  - name: full-suite
+    command: ".\Makefile.ps1 test"
+    note: "canonical gate"
+  - name: lint-and-typecheck
+    command: ".\Makefile.ps1 lint ; .\\Makefile.ps1 typecheck"
+
+# ─────────────────────────────────────────────────────────────────────────────
+risks:
+
+  - id: R-B5-1
+    severity: medium
+    description: >
+      Removing the `app.yaml` `cors_origins` list changes what a non-Compose, non-env-file run resolves:
+      previously a bare `Settings()`/`ENV=production` resolved to the two YAML localhost origins and FAILED
+      CLOSED on the placeholder guard; now it resolves to `[]` (empty) and constructs successfully with no
+      allowed cross-origin origins. This is a deliberate semantic change and is exactly what CFG-109 asks
+      for, but it alters an operator-visible outcome.
+    mitigation: >
+      Land the app.yaml change and ALL documentation corrections in the same commit; update the two tests
+      that encode the old behaviour so the suite reflects the new contract. Empty origins deny all
+      cross-origin access (still fail-closed in the deny-all sense). Note the change in the commit body.
+      Reference: plan §(e) B5 rollout note.
+
+  - id: R-B5-2
+    severity: low
+    description: >
+      The CFG-114 coverage test could be written with its own hard-coded origin list, which would defeat
+      the finding (a second declaration site that drifts).
+    mitigation: >
+      Discover origins mechanically from the template files; reference the enum as the single vocabulary.
+
+  - id: R-B5-3
+    severity: low
+    description: >
+      `.env.docker` is untracked; an implementor may wrongly attempt `git rm` or expect it in `git status`.
+    mitigation: >
+      Plain filesystem delete; no git command for it; it is ignored by both `.gitignore` and
+      `.dockerignore`, so its removal is invisible to `git status` by design.
+
+  - id: R-B5-4
+    severity: low
+    description: >
+      B4 owns parts of `docs/06-backend/configuration.md` (credential table) and B6 owns the `Key
+      Properties` table; overlapping edits would conflict.
+    mitigation: >
+      This task edits only the CORS and host-port statements in that file; do not touch the credential
+      table or the `Key Properties` table.
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Verification is INLINE (single implementation task; implementor runs the tests
+# and checks acceptance_criteria before marking complete). No separate verification
+# task: the plan's DAG lists one Implementor and one Validator for B5, and the
+# Validator reviews the plan/task, not this artifact.
+# ─────────────────────────────────────────────────────────────────────────────
+
+verification:
+  mode: inline
+  steps:
+    - "Confirm `.env.example` contains none of: JWT__ACCESS_TOKEN_EXPIRE_MINUTES, UPLOAD__ALLOWED_EXTENSIONS, DEBUG, AUTO_MIGRATE, ALEMBIC_INI_PATH, RECREATE_TEST_DB; and that TEST_DB_HOST_PORT / TEST_REDIS_HOST_PORT / TEST_APP_HOST_PORT appear only inside a comment block that names docker/docker-compose.test.yml and the no-`--env-file` invocation."
+    - "Confirm `Test-Path .env.docker` is False and that `git status` shows no staged change for it."
+    - "Confirm `CORS_ORIGINS_PLACEHOLDERS` no longer appears as a ClassVar in config.py and that the vocabulary is declared in models/enums.py; `uv run ruff check src/mkobi/config.py src/mkobi/models/enums.py` and `uv run mypy src/mkobi` clean."
+    - "Confirm `src/mkobi/settings/app.yaml` has no `cors_origins` key."
+    - "Run the placeholder-coverage test and the CORS tests; then `.\Makefile.ps1 test` green; then `.\Makefile.ps1 lint` and `.\Makefile.ps1 typecheck`."
+    - "Confirm the doc corrections name the Compose default as the only default-arriving placeholder and describe the test-host-port consumer correctly."
+  rollback: "Revert the B5 commit; the app.yaml `cors_origins` block and the prior `.env.example`/`.env.docker` state are restorable — `.env.docker` is untracked and is not part of the commit (recreate manually if needed)."
+
+# ─────────────────────────────────────────────────────────────────────────────
+commit:
+  message_hint: >
+    fix(config): make operator templates honest (CFG-104, CFG-111, CFG-114, CFG-109)
+  body_notes:
+    - "CFG-104: .env.example declares only compose-interpolated names; test host ports documented as shell-export-only for docker/docker-compose.test.yml (no --env-file)."
+    - "CFG-111: remove unread, untracked .env.docker (working-tree delete only)."
+    - "CFG-114: single-source CORS_ORIGINS_PLACEHOLDERS into models/enums.py with a template-coverage test."
+    - "CFG-109: app.yaml contributes no CORS origins; the production refusal now names only the Compose-supplied placeholder. Rollout note: a non-Compose production run without CORS_ORIGINS resolves to an empty origin list instead of refusing on app.yaml origins."

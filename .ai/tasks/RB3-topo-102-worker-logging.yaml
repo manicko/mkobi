@@ -1,0 +1,438 @@
+id: RB3
+
+title: Install application logging in the RQ worker (TOPO-102)
+
+status: pending
+priority: medium
+depends_on: []        # RB-3 has no hard dependency; it ENABLES RB-4 for validation.
+enables:
+  - RB4               # soft: RB-4 (TOPO-103) is sequenced after RB-3 for diagnosability
+findings_discharged:
+  - TOPO-102
+source_reference: C:\py_dev\mkobi\.ai\plans\18-process-architecture-remediation-execution.md
+source_section: RB-3 — TOPO-102 — Call setup_logging(...) from start_rq_worker()
+source_blocks:
+  - RB-3
+source_file: .ai/audit/99-validation/01-process-architecture-validated-findings.md
+source_verified_head: 22860ba                # code-context report is authoritative at this HEAD
+
+description: >
+  The background worker (src/mkobi/rq_worker_wrapper.py) imports logging and defines
+  `logger = logging.getLogger(__name__)` but never configures a handler, so every
+  application record the worker emits — and it performs all data processing
+  (mkobi.workers.data_worker) — is discarded: root has no handler, mkobi.* has no
+  handler, INFO records are dropped at the root WARNING level, and the WARNING/ERROR
+  fallback reaches stderr bare via logging.lastResort. The sole setup_logging(...)
+  call site in the whole repository is src/mkobi/app.py:44-48; the worker entry point
+  start_rq_worker() is not it.
+
+  Chosen approach — C1 (direct call, no idempotence guard): add a single
+  setup_logging(...) call at the top of start_rq_worker(), reading the same
+  LoggingSettings the application reads (config.log_level, config.log_file,
+  config.logging.json_logging), mirroring app.py:44-48 verbatim. Add the matching
+  import `from mkobi.core.logging_config import setup_logging` alongside the existing
+  mkobi.core imports. Do NOT redefine setup_logging.
+
+  RQ-ordering decision (see verification.rq_bootstrap_ordering_decision):
+  BaseWorker.work() calls self.bootstrap(logging_level, ...) as its FIRST action;
+  bootstrap() calls RQ 2.9.1's setup_loghandlers(..., name='rq.worker') and
+  name='rq.job'. setup_loghandlers installs handlers on rq.worker/rq.job ONLY when
+  _has_effective_handler(logger) is False — and that guard walks the logger hierarchy
+  to root. Because setup_logging (run first) installs a root handler, RQ's guard
+  returns True and RQ installs NOTHING of its own; rq.* records then propagate to root
+  and are unified under the application JSON formatter. There is no duplicate handler on
+  any single logger (mkobi.* is configured with propagate=False + its own handlers;
+  rq.* is untouched by us and stays propagate=True). RQ's work() also passes
+  logging_level=None by default, so it does not even override the rq.* levels.
+  dictConfig (disable_existing_loggers=False) replaces handlers on the named loggers it
+  configures, so a second invocation is handler-count-idempotent. Conclusion: the
+  direct call is correct and sufficient; an idempotence guard (C2) is dead defensive
+  code. The call is placed BEFORE check_dependencies / the connection check, so the
+  logger.error("Unable to start RQ worker: ...") failure path and the
+  check_redis_connection INFO/WARNING records flow through the configured handler
+  instead of lastResort.
+
+goals:
+  - "Worker process emits JSON application records to stdout (each carrying service field = mkobi)."
+  - "mkobi.workers.data_worker INFO and DEBUG records are no longer dropped."
+  - "LOGGING__LEVEL and LOGGING__JSON_LOGGING take effect for the worker (currently inert)."
+  - "Early worker startup failures (Redis connection) are logged through the configured handler."
+  - "No handler duplication with RQ own rq.worker and rq.job loggers."
+  - "Behaviour change is surfaced as an operator-visible rollout note."
+
+extra_context:
+  verified_current_identifiers:
+    entry_point: src/mkobi/rq_worker_wrapper.py        # module: `python -m mkobi.rq_worker_wrapper`
+    target_function: start_rq_worker                    # definition at rq_worker_wrapper.py:205
+    worker_work_call: rq_worker_wrapper.py:238          # `worker.work()` — the last statement
+    worker_construction: rq_worker_wrapper.py:237       # `worker = rq.Worker([queue])`
+    connection_check_failure_log: rq_worker_wrapper.py:227  # `logger.error("Unable to start RQ worker: %s", e)`
+    connection_check_call: rq_worker_wrapper.py:225     # `asyncio.run(check_redis_connection(redis_url))`
+    check_dependencies_call: rq_worker_wrapper.py:221   # `check_dependencies(WORKER_REQUIRED_MODULES)`
+    config_accessor: "from mkobi.config import get_config  # already imported at rq_worker_wrapper.py:20"
+    app_call_site: src/mkobi/app.py:44-48               # the sole call site to mirror (not edited)
+    app_import: src/mkobi/app.py:24                     # `from mkobi.core.logging_config import setup_logging`
+  logging_settings_fields_and_env_aliases:
+    level:
+      type: str
+      default: "INFO"
+      env: LOGGING__LEVEL
+    log_file:
+      type: "str | None"
+      default: null
+      env: LOGGING__LOG_FILE
+    json_logging:
+      type: bool
+      default: true
+      env: LOGGING__JSON_LOGGING
+    note: >-
+      No explicit alias= on the fields; resolved via Settings.model_config env_nested_delimiter="__"
+      (config.py:961) + case_sensitive=False (config.py:962). All three env aliases are exercised
+      by compose: LOGGING__LEVEL at docker-compose.override.yml:253 (DEBUG);
+      LOGGING__JSON_LOGGING at docker-compose.yml:288 (${LOGGING__JSON_LOGGING:-true});
+      LOGGING__LOG_FILE at docker-compose.override.yml:253 ("" — falsy, no file handler).
+  setup_logging_signature:
+    definition: src/mkobi/core/logging_config.py:72-76
+    verbatim: "def setup_logging(log_level: str = 'INFO', log_file: str | None = None, json_logging: bool = True) -> None:"
+    what_it_configures: >-
+      logging.config.dictConfig with disable_existing_loggers=False (logging_config.py:126);
+      installs a logging.StreamHandler (-> ext://sys.stdout) with JSONFormatter on the root logger and
+      on mkobi, mkobi.api, mkobi.data, mkobi.db, mkobi.services, mkobi.core, mkobi.workers, uvicorn,
+      uvicorn.error, uvicorn.access — each mkobi.* logger with propagate=False (logging_config.py:124-184).
+      Optional RotatingFileHandler (10 MB, 5 backups) only when log_file is truthy.
+      log_file="" (the dev compose value) is falsy, so no file handler is added — identical to the app.
+    idempotency: >-
+      dictConfig rebinds the named loggers' handlers on each call; with disable_existing_loggers=False
+      the configured loggers keep operating. Handler count on root / mkobi.* does not grow on
+      re-invocation (old handlers are replaced, not appended). The worker process calls setup_logging
+      exactly once (start_rq_worker is invoked once via __main__ at rq_worker_wrapper.py:241-242).
+  rq_bootstrap_truth:
+    rq_version: "2.9.1"                         # uv.lock:1876 (matches validation report)
+    work_calls_bootstrap_first: >-
+      BaseWorker.work() source (installed rq 2.9.1, rq/worker/base.py): the first statement after the
+      docstring is `self.bootstrap(logging_level, date_format, log_format)`. work()'s default
+      logging_level=None.
+    bootstrap_installs_on: >-
+      BaseWorker.bootstrap() calls setup_loghandlers(logging_level, ..., name='rq.worker') and
+      name='rq.job' only — never root, never mkobi.*
+    setup_loghandlers_guard: >-
+      setup_loghandlers (rq/logutils.py) is wrapped in `if not _has_effective_handler(logger)`, and
+      _has_effective_handler walks logger->parent->...->root, returning True if ANY ancestor has a handler.
+      Since setup_logging installs a root handler first, RQ's guard returns True and RQ installs nothing
+      of its own. rq.* records propagate to root and are formatted by the JSON handler.
+    level_default: >-
+      work() passes logging_level=None by default, so setup_loghandlers skips its
+      `if level is not None: logger.setLevel(...)` branch — RQ does not override rq.* levels either.
+  host_run_runnability: >-
+    Measured on the Windows host: `uv run python -c "import mkobi.rq_worker_wrapper"` succeeds
+    (COLLECT OK; start_rq_worker defined at line 205). The wrapper's import graph
+    (mkobi.config, mkobi.core.task_queue, mkobi.startup, rq, redis) does NOT reach
+    services.file_processing.py (libmagic). mkobi.core.logging_config is stdlib-only
+    (json, logging, logging.config, pathlib, typing). The existing tests/test_rq_worker.py
+    runs 18/20 on the host; the 2 host-failures are ONLY because TestRegisteredJobCallable
+    methods import mkobi.services.file_processing (libmagic). A spy test mirroring the
+    existing TestStartRQWorker pattern (mock check_redis_connection / rq.Queue / rq.Worker;
+    patch mkobi.rq_worker_wrapper.setup_logging) touches no libmagic path and needs no
+    database — therefore it collects and runs on the host.
+
+files:
+  - path: src/mkobi/rq_worker_wrapper.py
+    writable: true
+    targets:
+      - type: function
+        name: start_rq_worker
+      - type: import_block
+        name: module_imports        # lines 8-22; the mkobi import group
+    semantic_anchors:
+      adds_import_after: "from mkobi.core.task_queue import DEFAULT_QUEUE_NAME"
+      adds_call_before: "check_dependencies(WORKER_REQUIRED_MODULES)"
+      keeps_untouched:
+        - "the docstring, signature, and `if redis_url is None: redis_url = _build_redis_url()` block"
+        - "the `import mkobi.workers.data_worker  # noqa: F401` line, the `rq.Queue(...)` / `rq.Worker([queue])` construction, and `worker.work()`"
+        - "the module-level `logger = logging.getLogger(__name__)` (rq_worker_wrapper.py:24)"
+
+  - path: tests/test_rq_worker.py
+    writable: true
+    targets:
+      - type: class
+        name: TestStartRQWorker     # add the regression alongside the existing start_rq_worker tests
+    semantic_anchors:
+      env_pattern_to_reuse: >-
+        The existing test_start_rq_worker_uses_config_url_when_none sets REDIS__HOST/PORT/DB,
+        ENV=test, DATABASE__*, JWT__SECRET_KEY and calls clear_config_cache(); mirror that minimal env.
+      host_runnable: true
+      does_not_touch: "TestBuildRedisUrlCredentialParity, TestQueueNameAgreement, TestRegisteredJobCallable, TestCheckWorkerRegistered (leave existing assertions intact)"
+
+  - path: src/mkobi/core/logging_config.py
+    writable: false
+    targets:
+      - type: function
+        name: setup_logging
+      - type: class
+        name: JSONFormatter
+  - path: src/mkobi/app.py
+    writable: false
+    targets:
+      - type: module
+        name: app                     # the call site to mirror, app.py:44-48; import at app.py:24
+  - path: src/mkobi/config.py
+    writable: false
+    targets:
+      - type: class
+        name: LoggingSettings          # config.py:642-647
+      - type: class
+        name: Settings                 # get_config() singleton accessor, config.py:1191-1207
+
+changes:
+  - action: add_import
+    description: >
+      Import the application's existing setup_logging so the worker reuses the identical configuration
+      function the app uses — never a redefinition. Grouped with the other mkobi.core imports to mirror
+      app.py's import ordering.
+    code_hint: "from mkobi.core.logging_config import setup_logging"
+    anchor:
+      insert_after: "from mkobi.core.task_queue import DEFAULT_QUEUE_NAME"
+
+  - action: add_code
+    description: >
+      Configure application logging as the FIRST step of start_rq_worker(), before
+      check_dependencies(WORKER_REQUIRED_MODULES) and the Redis connection check, so a startup
+      failure is logged through the configured handler. The call signature is the exact mirror of
+      app.py:44-48, reading the same LoggingSettings the app reads. It is still strictly before
+      worker.work() (and therefore before BaseWorker.bootstrap()).
+    code_hint: |
+      config = get_config()
+      setup_logging(
+          log_level=config.log_level,
+          log_file=config.log_file,
+          json_logging=config.logging.json_logging,
+      )
+    anchor:
+      insert_before: "check_dependencies(WORKER_REQUIRED_MODULES)"
+
+  - action: add_test
+    description: >
+      Add a verify-logic regression to TestStartRQWorker asserting setup_logging is invoked exactly
+      once on the happy startup path, strictly before check_redis_connection, with the kwargs mirrored
+      from app.py. Host-runnable (no libmagic, no database).
+    code_hint: |-
+      class TestWorkerLoggingInstalled:
+          """TOPO-102: start_rq_worker must install the application log handler."""
+
+          _ENV = {
+              "ENV": "test",
+              "REDIS__HOST": "localhost",
+              "REDIS__PORT": "6380",
+              "REDIS__DB": "1",
+              "DATABASE__HOST": "localhost",
+              "DATABASE__PORT": "5432",
+              "DATABASE__DBNAME": "bidb_test",
+              "DATABASE__USER": "mkobi_app",
+              "DATABASE__PASSWORD": "test",
+              "DATABASE__TEST_DBNAME": "bidb_test",
+              "JWT__SECRET_KEY": "test_secret_key_for_testing_32_chars",
+          }
+
+          @staticmethod
+          def _apply_env(monkeypatch):
+              for key, value in TestWorkerLoggingInstalled._ENV.items():
+                  monkeypatch.setenv(key, value)
+              # Let logging fall to its documented defaults so the spy asserts the mirrors.
+              for key in ("REDIS__PASSWORD", "LOGGING__LEVEL", "LOGGING__LOG_FILE",
+                          "LOGGING__JSON_LOGGING"):
+                  monkeypatch.delenv(key, raising=False)
+              clear_config_cache()
+
+          def test_setup_logging_called_before_connection_check(self, mocker, monkeypatch):
+              """setup_logging runs once, before check_redis_connection, with app.py's kwargs."""
+              self._apply_env(monkeypatch)
+
+              order = []
+
+              def _record_logging(*a, **k):
+                  order.append("setup_logging")
+
+              def _record_check(redis_url):
+                  order.append("check_redis_connection")
+                  return True
+
+              spy = mocker.patch("mkobi.rq_worker_wrapper.setup_logging", side_effect=_record_logging)
+              mocker.patch("mkobi.rq_worker_wrapper.check_redis_connection", side_effect=_record_check)
+              mocker.patch("mkobi.rq_worker_wrapper.rq.Queue")
+              mocker.patch("mkobi.rq_worker_wrapper.rq.Worker")
+
+              start_rq_worker("redis://localhost:6379/0")
+
+              assert spy.call_count == 1
+              # Configured before validation, not after.
+              assert order.index("setup_logging") < order.index("check_redis_connection")
+              # Signature mirrors app.py:44-48.
+              config = get_config()
+              kwargs = spy.call_args.kwargs
+              assert kwargs["log_level"] == config.log_level
+              assert kwargs["log_file"] == config.log_file
+              assert kwargs["json_logging"] == config.logging.json_logging
+
+  - action: add_test
+    description: >
+      Add a negative regression asserting an early Redis-connection failure path still configures
+      logging first (spy called) before the connection check raises: locks the placement-before-validation
+      decision so the failure path is logged through the handler, not lastResort.
+    code_hint: |-
+      def test_setup_logging_runs_even_when_connection_fails(self, mocker, monkeypatch):
+          """Logging is configured before the connection check can fail."""
+          self._apply_env(monkeypatch)
+          spy = mocker.patch("mkobi.rq_worker_wrapper.setup_logging")
+          mocker.patch("mkobi.rq_worker_wrapper.check_redis_connection",
+                       side_effect=ConnectionError("Redis down"))
+          mocker.patch("mkobi.rq_worker_wrapper.rq.Queue")
+          mocker.patch("mkobi.rq_worker_wrapper.rq.Worker")
+          mock_exit = mocker.patch("sys.exit")
+
+          start_rq_worker("redis://localhost:6379/0")
+
+          assert spy.call_count == 1
+          mock_exit.assert_called_once_with(1)
+
+acceptance_criteria:
+  - id: AC-1
+    text: "In start_rq_worker(), a single setup_logging(log_level=config.log_level, log_file=config.log_file, json_logging=config.logging.json_logging) call exists, placed before check_dependencies / check_redis_connection and before worker.work()."
+    falsify_by: "grep finds no setup_logging in rq_worker_wrapper, or it sits after check_redis_connection"
+  - id: AC-2
+    text: "from mkobi.core.logging_config import setup_logging is imported in rq_worker_wrapper.py (no local redefinition)."
+    falsify_by: "a `def setup_logging(` definition exists in rq_worker_wrapper.py"
+  - id: AC-3
+    text: "Reproduction inside mkobi-rq-worker-1 (docker logs): the worker log stream now contains JSON application records, each with a service field equal to mkobi."
+    falsify_by: "`docker logs mkobi-rq-worker-1 | Select-String '\"service\"'` returns 0 lines"
+  - id: AC-4
+    text: "LOGGING__LEVEL (e.g. DEBUG) and LOGGING__JSON_LOGGING now take effect for the worker — the worker honours the configured level and JSON formatter."
+    falsify_by: "worker still emits only bare RQ lines (lastResort) at a fixed WARNING level regardless of LOGGING__LEVEL"
+  - id: AC-5
+    text: "No handler duplication: RQ rq.worker/rq.job do not gain a second handler; mkobi.* loggers remain propagate=False (dictConfig-driven)."
+    falsify_by: "manual inspection of the live worker logging tree shows duplicate handlers on root or mkobi.*"
+  - id: AC-6
+    text: "The startup-failure path (check_redis_connection raising ConnectionError) logs through the configured handler, not bare lastResort."
+    falsify_by: "the failure path emits only a bare logger.error via lastResort"
+  - id: AC-7
+    text: "Unit regressions in tests/test_rq_worker.py asserting setup_logging is invoked once before check_redis_connection with mirrored kwargs — pass on the host and in-container."
+    falsify_by: "test fails to collect, or call-count / ordering / kwargs assertions are violated"
+  - id: AC-8
+    text: "uv run ruff check src/mkobi/rq_worker_wrapper.py tests/test_rq_worker.py and uv run mypy src/mkobi/rq_worker_wrapper.py tests/test_rq_worker.py are green."
+    falsify_by: "any new ruff or mypy diagnostic"
+  - id: AC-9
+    text: "Only src/mkobi/rq_worker_wrapper.py and tests/test_rq_worker.py are changed."
+    falsify_by: "git status --porcelain showing any other path"
+
+tests_to_run:
+  unit_host_fast:
+    command: "uv run pytest tests/test_rq_worker.py -k TestWorkerLoggingInstalled -v"
+    host_runnable: true
+    rationale: >-
+      The new spy tests mirror the existing TestStartRQWorker tests (mock check_redis_connection,
+      rq.Queue, rq.Worker; patch mkobi.rq_worker_wrapper.setup_logging). Importing mkobi.rq_worker_wrapper
+      and mkobi.core.logging_config succeeds on the Windows host (no libmagic — neither reaches
+      services.file_processing). No database fixtures are required.
+  unit_in_container_canonical:
+    command: ".\\Makefile.ps1 test-select tests/test_rq_worker.py -v"
+    host_runnable: false
+    rationale: >-
+      Canonical gate through the test-app service (.\\Makefile.ps1 test). Runs the whole file including the
+      two file_processing-touching tests (TestRegisteredJobCallable) which require libmagic and must run
+      in-container.
+  typecheck_and_lint:
+    commands:
+      - "uv run ruff check src/mkobi/rq_worker_wrapper.py tests/test_rq_worker.py"
+      - "uv run mypy src/mkobi/rq_worker_wrapper.py tests/test_rq_worker.py"
+  full_suite_gate: ".\\Makefile.ps1 test    # runs the whole suite through test-app (single-tenant db; one suite at a time)"
+  live_reproduction:
+    command: ".\\Makefile.ps1 up -d && docker logs $(docker ps --filter name=mkobi-rq-worker -q | Select-Object -First 1) | Select-String '\"service\"' | Measure-Object"
+    rationale: "Confirm the running worker now emits JSON application records on stdout."
+
+verification:
+  rq_bootstrap_ordering_decision:
+    question: "Does calling setup_logging(...) before worker.work() interact badly with RQ's own handler installation (duplicate records, propagation, level override)? Is a guard needed?"
+    decision: "Direct call is correct and sufficient; NO guard needed."
+    evidence: >-
+      RQ 2.9.1 (installed, uv.lock:1876): (1) BaseWorker.work() calls self.bootstrap(logging_level, ...)
+      as its first statement, with work()'s default logging_level=None; (2) bootstrap() calls
+      setup_loghandlers(..., name='rq.worker') and name='rq.job' only — never root, never mkobi.*;
+      (3) setup_loghandlers (rq/logutils.py) is guarded by _has_effective_handler, which walks the
+      logger hierarchy up to root, returning True if any ancestor has a handler. With setup_logging
+      already on root, RQ's guard returns True and RQ installs nothing of its own; rq.* records
+      propagate to root and are unified under the JSON root handler. (4) mkobi.* loggers are
+      configured with propagate=False + their own handlers (logging_config.py dictConfig), so mkobi
+      records never reach root nor duplicate; rq.* loggers are untouched by us, stay propagate=True,
+      and now flow to root's JSON handler. (5) Because work() passes logging_level=None, RQ does not
+      override rq.* levels. Net: zero handler duplication on any logger; no idempotence guard needed.
+    measured_repro_before: >-
+      root handlers: []  root level: 30 ; rq.worker handlers: [ColorizingStreamHandler <stdout>,
+      ColorizingStreamHandler <stderr>] ; rq.job handlers: [same] ; mkobi.workers.data_worker effective
+      level: 30, isEnabledFor(INFO): False ; worker stream had zero JSON service records.
+    measured_repro_after: >-
+      root handlers: [StreamHandler stdout (JSONFormatter)] ; rq.* handlers: [] (RQ skipped via its own
+      _has_effective_handler guard) ; mkobi.workers handler installed at config log level, propagate=False ;
+      worker stream emits JSON records with service=mkobi.
+  host_import_measured:
+    command: 'uv run python -c "import mkobi.rq_worker_wrapper"'
+    result: "COLLECT OK — start_rq_worker defined (line 205). Router import graph does not reach services.file_processing (libmagic)."
+  logging_config_import_measured:
+    command: 'uv run python -c "import mkobi.core.logging_config"'
+    result: "OK — stdlib-only (json, logging, logging.config, pathlib, typing)."
+  data_worker_import_measured:
+    command: 'uv run python -c "import mkobi.workers.data_worker"'
+    result: "OK on host (no libmagic) — the `import mkobi.workers.data_worker` line inside start_rq_worker is safe to run on the host."
+  host_test_runnability_measured:
+    command: "uv run pytest tests/test_rq_worker.py -q"
+    result: "18 passed, 2 failed (the 2 failures are TestRegisteredJobCallable only, because they import services.file_processing/libmagic). The start_rq_worker tests are host-runnable."
+
+constraints:
+  - "English only — code, comments, docstrings, commit message."
+  - "Resolve targets BY SYMBOL (function/import/call site). Never edit by line number."
+  - "Production code is king (AGENTS.md rule 2). Never distort production code for a test."
+  - "Reuse setup_logging; never redefine it. No print()."
+  - "Small functions / minimal change — one call + one import + the regression test."
+  - "Only src/mkobi/rq_worker_wrapper.py and tests/test_rq_worker.py are writable."
+
+risks:
+  - id: R-1
+    text: "Operator-visible behaviour change."
+    detail: >-
+      This ADDS a stdout stream where the worker previously emitted none, and it makes the currently-inert
+      LOGGING__LEVEL / LOGGING__JSON_LOGGING (declared at docker-compose.yml:288 and
+      docker-compose.override.yml:253) start working for the rq-worker service for the first time.
+      Operators may want to stage this alongside a compose/env review. Additionally, RQ's own
+      ColorizingStreamHandler is no longer installed (its _has_effective_handler guard short-circuits on
+      the new root handler), so rq.* messages are re-formatted as JSON via the application handler.
+      This is consistent (structured) but changes the on-disk shape of the worker log.
+    mitigation: "Call out in the rollout note and deployment docs; no code gate blocks staging."
+  - id: R-2
+    text: "log_file write path."
+    detail: >-
+      setup_logging only adds a RotatingFileHandler when log_file is truthy. In the worker the dev
+      compose sets LOGGING__LOG_FILE="" (falsy) and production ships no LOGGING__LOG_FILE, so
+      config.log_file is None/"" -> no file handler, identical to the app. No directory is created in
+      the worker path.
+    mitigation: "Mirror ensures parity; AC-2 forbids redefining setup_logging."
+  - id: R-3
+    text: "No regression to job execution."
+    detail: "Logging is additive; job dispatch/dequeue is untouched. RQ defers to the new root handler rather than overriding it."
+    mitigation: "AC-3/AC-5 reproduction inside mkobi-rq-worker-1; existing TestStartRQWorker tests remain green."
+
+rollout_note: >-
+  After this change the rq-worker service emits structured stdout JSON (records with service = mkobi) and
+  begins honouring LOGGING__LEVEL / LOGGING__JSON_LOGGING. RQ's own colorized stdout/stderr handlers are
+  no longer installed (supplanted by the application root handler). Stage together with a review of the
+  worker LOGGING__* env defaults; no schema or API contract changes. Reversible by reverting the single
+  call + import (the file is otherwise untouched).
+
+commit:
+  message: "fix(worker): install application logging in the RQ worker startup path"
+  ships_with: RB-4                 # RB-4 (TOPO-103) depends on RB-3 for diagnosability
+  scope: "Only src/mkobi/rq_worker_wrapper.py and tests/test_rq_worker.py."
+
+failure_action: >-
+  If the in-container `test-select tests/test_rq_worker.py` cannot be made green without weakening an
+  existing assertion, STOP and report — production code is king, and a conflict between the logging call
+  and an existing start_rq_worker test is a finding, not a licence to distort the placement. If the live
+  reproduction shows the worker stream still has zero JSON service records after the change, do not sign
+  off: the setup_logging call must sit before check_redis_connection (AC-1/AC-6).

@@ -1,0 +1,782 @@
+id: T4-4_auth_105_108_val_04_003
+
+title: >
+  T4-4 — Docs and dead code: retire TOKEN_EXPIRED (AUTH-105), correct the
+  production-default-credentials doc (AUTH-108), delete the unreachable
+  non-bearer arm in the auth dependency (VAL-04-003)
+
+status: pending
+
+priority: low
+
+depends_on:
+  - T4-1_auth_error_contract        # step 1 landed on the branch (7d96b0b)
+  - T4-2_auth_102_revocation_seam   # step 2 landed on the branch (f6535c2)
+  - T4-3_auth_106_107_dead_surface  # step 3 landed on the branch (bb04a7f)
+
+# ── Plan/Audit report source (REQUIRED when task originates from a plan or audit) ──
+source_reference: C:\py_dev\mkobi\.ai\plans\21-authentication-remediation-execution.md
+source_section: >
+  (c) T4-4 — Docs and dead code (AUTH-105, AUTH-108, VAL-04-003); (a) #2
+source_file: C:\py_dev\mkobi\.ai\audit\99-validation\04-authentication-validated-findings.md
+source_blocks:
+  - "AUTH-105 — No production path can emit `TOKEN_EXPIRED`; the expired-token arm in the gate is unreachable"
+  - "AUTH-108 — The declared production-default credentials are documented as `admin`/`admin`; the shipped defaults are `admin`/`CHANGE_ME_ADMIN_PASSWORD`"
+  - "VAL-04-003 — A missed dead guard in the authentication dependency, and the Appendix C claim it falsifies"
+code_context_reference: C:\py_dev\mkobi\.ai\plans\_code-context\21-authentication-code-context.md
+code_context_note: >
+  `{code_context}` wins over every stale line anchor in the source plan. Authority: verified at
+  HEAD 0a08b7e. The code context (a) confirms AUTH-105's `ExpiredSignatureError` arm in
+  `api/deps.py::get_current_user_dependency` is unreachable because `core/security.py::decode_token`
+  swallows `JWTError` (of which `ExpiredSignatureError` is a subclass) and returns `None`; and (b)
+  widens AUTH-105's orphan surface to include the frontend enum mirror and three shipped frontend
+  tests. The source-plan findings file gives the full retirement set (frontend enum at
+  `frontend/src/shared/types/enums.ts`, three frontend test files, and four doc surfaces).
+  This task re-verified every anchor at the current HEAD (bb04a7f) before writing.
+
+# ── Risk assessment ──
+# Low risk. AUTH-105 is a dead-logic retirement: no production path can emit `TOKEN_EXPIRED`
+# (enums.py::ErrorCode only DEFINES the member; api/deps.py's dead arm and utils/exceptions.py's
+# maps are its only backend referents, and the arm cannot execute). Behaviour is unchanged:
+# an expired access token is already refused with 401 INVALID_TOKEN. AUTH-108 is a one-line doc
+# correction and VAL-04-003 deletes a guard that `HTTPBearer()` has already made unreachable
+# (the framework rejects non-bearer schemes upstream and the Starlette handler already returns an
+# RFC 7807 401). No schema change, no migration, no runtime state. Plain git revert restores
+# every removed item. No Researcher needed; every direction is decided in the plan and the code
+# context. A block-level Validator pass is still named by the plan (d) and is carried below.
+#
+# CRITICAL COUPLING — the frontend `ErrorCode` enum is validated by a cross-tier parity test.
+# `frontend/src/shared/types/__tests__/enums.test.ts` reads `src/mkobi/models/enums.py` as TEXT,
+# parses every `class X(StrEnum)` body, and asserts (test: "mirrors every member of every mirrored
+# family") that for every family present in BOTH tiers `client[family]` deep-equals `backend[family]`.
+# `ErrorCode` is such a MIRRORED family (it appears in the `client` map in that test and as a
+# `StrEnum` in the backend). Therefore `TOKEN_EXPIRED` MUST be removed from BOTH the backend
+# `ErrorCode` and the frontend `ErrorCode` in the SAME commit, or the parity test fails. This is
+# the same class of coupling that broke phase-02/B5. Full retirement (both sides) is the decision;
+# the enum member is NOT retained for parity.
+
+description: >
+  Step 4 (final block) of the phase-04 authentication remediation. Three LOW items, all confined
+  to documentation and dead code.
+
+  AUTH-105 — retire `TOKEN_EXPIRED` end to end. `core/security.py::decode_token` catches
+  `JWTError` (the parent of `jose.ExpiredSignatureError`) and returns `None`, so the dedicated
+  `except ExpiredSignatureError` arm in `api/deps.py::get_current_user_dependency` can never
+  execute; an expired access token already takes the `payload is None` arm and is refused with
+  `401 INVALID_TOKEN`. Delete the dead backend arm (and its now-unused `ExpiredSignatureError`
+  import), and retire the whole orphaned `TOKEN_EXPIRED` surface it left behind: the `ErrorCode`
+  member in the backend enum, the two backend maps in `utils/exceptions.py`, the frontend enum
+  mirror, the two frontend error-message maps, the three frontend test files that pin the code,
+  and the three documents that describe it as live. Because `ErrorCode` is a MIRRORED family in
+  the cross-tier parity test, the member is removed from BOTH tiers together (see the CRITICAL
+  COUPLING note above). Full retirement, no parity retention.
+
+  AUTH-108 — `docs/01-auth/auth-api.md`'s "Production credentials" bullet quotes the literal pair
+  `admin`/`admin`, which is neither shipped default (`config.py` defaults are `admin` /
+  `CHANGE_ME_ADMIN_PASSWORD`) and is not what the code checks. Rewrite the bullet to name the
+  single source of truth — the production-only `is_weak_admin_username` / `is_weak_admin_password`
+  guards in `src/mkobi/config.py` — instead of quoting a pair.
+
+  VAL-04-003 — `api/deps.py::get_token_from_header`'s `if credentials.scheme.lower() != "bearer"`
+  arm can never execute: `HTTPBearer()` (the `Depends(security)` dependency) rejects any
+  non-`bearer` scheme upstream, before the function body runs, with an RFC 7807 401 via the
+  Starlette handler. Delete the dead arm (and its `logger.warning` + diagnostic detail string), and
+  let the `HTTPBearer` refusal stand as the single mechanism. Also record (in the commit message /
+  task record, NOT by editing any audit file) that Appendix C's claim — "No auth path raises
+  `HTTPException` directly" — is falsified: the `HTTPBearer` refusal IS a `StarletteHTTPException`,
+  converted to RFC 7807 by `add_exception_handlers`; the accurate statement is that every refusal
+  is returned as RFC 7807 with an `ErrorCode`, and most but not all are raised as `AppException`.
+
+goals:
+  - no production path references TOKEN_EXPIRED; the enum member is removed from BOTH tiers
+  - the unreachable `except ExpiredSignatureError` arm and its import are gone from api/deps.py
+  - the frontend ErrorCode mirror, both frontend error-message maps, and the three frontend tests
+    no longer reference TOKEN_EXPIRED; the cross-tier parity test is green
+  - the three documents no longer describe TOKEN_EXPIRED as live
+  - docs/01-auth/auth-api.md names is_weak_admin_username / is_weak_admin_password, not a literal pair
+  - the unreachable non-bearer arm is deleted from get_token_from_header; HTTPBearer stays the
+    single refusal mechanism
+  - no unrelated changes; lint, typecheck, backend test, fe-lint, fe-test all green
+
+# ── Extra context from the plan (verbatim directives + verified facts) ──
+extra_context: |
+  ── Owner decision (plan §(a) #2) ──
+  AUTH-105: "Retire `TOKEN_EXPIRED`: delete the dead `ExpiredSignatureError` arm + the orphaned
+  surface across backend, frontend, tests, docs." (Selected option (a).)
+
+  ── Verified code facts (re-checked at HEAD bb04a7f; code context wins over stale line anchors) ──
+  AUTH-105:
+    - `src/mkobi/core/security.py::decode_token` ends with `except JWTError as e: logger.error(...);
+      return None` followed by `except Exception as e: ...; return None`. `jose.ExpiredSignatureError`
+      is a subclass of `jose.JWTError`, so expiry never leaves `decode_token`; it returns `None`.
+    - `src/mkobi/api/deps.py::get_current_user_dependency` has `except ExpiredSignatureError as e:`
+      that raises `AppException(code=ErrorCode.TOKEN_EXPIRED, detail="Token expired", ...)`. It is
+      unreachable: `decode_token` returns `None`, so the `if payload is None:` arm raises
+      `INVALID_TOKEN` first. The `from jose import ExpiredSignatureError` import at the top of
+      `deps.py` is used ONLY by this dead arm and becomes unused after the deletion.
+    - Backend referents of `ErrorCode.TOKEN_EXPIRED` (only these three):
+        `src/mkobi/models/enums.py` (the member definition),
+        `src/mkobi/utils/exceptions.py` (`_ERROR_CODE_STATUS_MAP` entry),
+        `src/mkobi/utils/exceptions.py` (`get_error_title` titles dict entry),
+        `src/mkobi/api/deps.py` (the dead arm — removed here).
+    - Frontend referents of `ErrorCode.TOKEN_EXPIRED` (mirror + messages + tests):
+        `frontend/src/shared/types/enums.ts` (the enum mirror member),
+        `frontend/src/shared/api/errorMessages.ts` (`sharedErrorMessages` entry),
+        `frontend/src/features/auth/model/errorMessages.ts` (`authErrorMessages` entry),
+        `frontend/src/shared/types/__tests__/enums.test.ts` (asserts the member's value),
+        `frontend/src/shared/api/__tests__/errorMessages.test.ts` (asserts the shared entry is defined),
+        `frontend/src/features/auth/model/__tests__/errorMessages.test.ts` (asserts the auth copy),
+        `frontend/src/shared/api/__tests__/errorHandler.test.ts` (uses `TOKEN_EXPIRED` as a FIXTURE:
+        it feeds `code: 'TOKEN_EXPIRED'` into `extractApiError` and asserts the mapped code is
+        `ErrorCode.TOKEN_EXPIRED`; the fixture must be re-pointed to a live code).
+    - `frontend/src/shared/api/errorHandler.ts` does NOT name `TOKEN_EXPIRED`; its `mapErrorCode`
+      is generic (`Object.values(ErrorCode).includes(...)`), so no handler edit is required. The
+      plan's list of "frontend enums/errorMessages/errorHandler" resolves to: enum mirror + the two
+      message maps + the test fixtures — NOT errorHandler.ts.
+    - Documents that mention `TOKEN_EXPIRED`:
+        `docs/08-security/error-format.md` (an example JSON body; the ErrorCode reference table row;
+        a TypeScript example `else if (code === ErrorCode.TOKEN_EXPIRED)`),
+        `docs/99-reference/error-handling-guide.md` (an example `raise AppException(code=ErrorCode.
+        TOKEN_EXPIRED, ...)` and the Authentication Errors table row),
+        `docs/08-security/security-overview.md` (the Authentication `401` Example Codes cell, which
+        lists `TOKEN_EXPIRED`).
+    - `.ai/plans/**` and `.ai/audit/**` also mention `TOKEN_EXPIRED`. These are READ-ONLY inputs and
+      are NOT edited (see do_not).
+
+  AUTH-108:
+    - `docs/01-auth/auth-api.md` Security Constraints bullet reads:
+      `- **Production credentials:** Default credentials (`admin`/`admin`) are rejected in production or staging`.
+    - `src/mkobi/config.py` (`Settings`): `admin_username` defaults to `"admin"` (alias `ADMIN_USERNAME`);
+      `admin_password` defaults to `"CHANGE_ME_ADMIN_PASSWORD"` (alias `ADMIN_PASSWORD`).
+    - The rejection machinery: inside the production-only block, `is_weak_admin_username(self.admin_username)`
+      raises for a weak username and `is_weak_admin_password(self.admin_password)` raises for a weak/placeholder
+      password. `"admin"` is a member of `WEAK_USERNAMES`; the shipped placeholder password is rejected both
+      as a `WEAK_PASSWORDS` member and by the `change_me` placeholder-prefix check. Name these predicates as the
+      source of truth; do not quote a literal pair.
+
+  VAL-04-003:
+    - `src/mkobi/api/deps.py` declares `security = HTTPBearer()` and
+      `get_token_from_header(credentials: HTTPAuthorizationCredentials = Depends(security))` whose body is:
+      `if credentials.scheme.lower() != "bearer": logger.warning("Invalid authentication scheme: %s", ...);
+      raise AppException(code=ErrorCode.AUTHENTICATION_FAILED, detail="Invalid authentication scheme",
+      headers={"WWW-Authenticate": "Bearer"}); return str(credentials.credentials)`.
+    - `HTTPBearer.__call__` raises `HTTPException(401)` for an absent/empty header AND for any non-`bearer`
+      scheme, BEFORE the function body runs. So `credentials.scheme` reaching the body is always `bearer` and
+      the `if` arm is dead. The `HTTPException` is converted to an RFC 7807 401 (`AUTHENTICATION_FAILED`) by
+      `add_exception_handlers`' `StarletteHTTPException` handler in `utils/exceptions.py`.
+    - DECISION (plan recommended): delete the dead arm and keep `HTTPBearer()` (do NOT switch to
+      `HTTPBearer(auto_error=False)`). After deletion `get_token_from_header` becomes
+      `return str(credentials.credentials)`; the `ErrorCode` import and `logger` remain used elsewhere in
+      the module (do NOT remove them).
+    - Appendix C correction is REPORT-ONLY: state it in the commit message / this record; do NOT edit
+      `docs/` audit files or any `.ai/audit/**` file for it (there is no Appendix C in the shipped docs tree).
+    - `get_token_from_header` is exported in `deps.py::__all__`; it is reachable (it is the
+      `Depends` for the access gate) and MUST be kept — only its dead arm goes.
+
+  ── Rollout (plan §(e)) ──
+  No wire change, no schema change, no migration: pure retirement and a doc correction. Verify the full
+  login → force-change → change-password flow still works and that a bad/expired token still yields an
+  RFC 7807 401 (`INVALID_TOKEN` for expiry, `AUTHENTICATION_FAILED` for a rejected scheme).
+
+# ── Files and semantic targets (symbol-based; no line numbers) ──
+files:
+
+  # ================= AUTH-105 — backend retirement =================
+  - path: src/mkobi/api/deps.py
+    targets:
+      - type: function
+        name: get_current_user_dependency
+      - type: import
+        name: "from jose import ExpiredSignatureError"
+      - type: symbol
+        name: ErrorCode.TOKEN_EXPIRED   # the code raised by the dead arm (removed)
+
+    semantic_anchors:
+      inside_function: get_current_user_dependency
+      anchor: >
+        the `except ExpiredSignatureError as e:` arm — the second arm of the try/except chain in
+        `get_current_user_dependency`, sitting between `except AppException: raise` and
+        `except AuthenticationError as e:`. It raises
+        `AppException(code=ErrorCode.TOKEN_EXPIRED, detail="Token expired", ...)`.
+      import_anchor: >
+        the top-of-module import line `from jose import ExpiredSignatureError`
+
+    changes:
+      - action: delete_code
+        description: >
+          Delete the whole `except ExpiredSignatureError as e:` arm from
+          `get_current_user_dependency`. It is unreachable: `decode_token` swallows `JWTError`
+          (the parent of `ExpiredSignatureError`) and returns `None`, so expiry already takes the
+          `if payload is None:` arm and is refused with `INVALID_TOKEN`. Leave every other arm of
+          the try/except chain intact and in the same order: `except AppException: raise`,
+          `except AuthenticationError as e:`, `except RevocationStoreUnavailableError as e:`,
+          `except Exception as e:`. Do NOT touch the `if payload is None:` arm.
+        code_hint: |
+          # Delete in full (the logger.warning + AppException + `from e`):
+          #   except ExpiredSignatureError as e:
+          #       logger.warning("Token expired")
+          #       raise AppException(
+          #           code=ErrorCode.TOKEN_EXPIRED,
+          #           detail="Token expired",
+          #           headers={"WWW-Authenticate": "Bearer"},
+          #       ) from e
+          # KEEP the surrounding arms unchanged.
+
+      - action: delete_code
+        description: >
+          Remove the now-unused import `from jose import ExpiredSignatureError`. After the arm
+          deletion there are zero remaining references to `ExpiredSignatureError` in this module;
+          leaving it fails ruff F401.
+        code_hint: |
+          # remove: from jose import ExpiredSignatureError
+
+  - path: src/mkobi/models/enums.py
+    targets:
+      - type: class
+        name: ErrorCode
+      - type: symbol
+        name: ErrorCode.TOKEN_EXPIRED
+
+    semantic_anchors:
+      inside_class: ErrorCode
+      anchor: >
+        the `# Authentication errors` block of the `ErrorCode` StrEnum, whose members are
+        `AUTHENTICATION_FAILED`, `TOKEN_EXPIRED`, `TOKEN_REVOKED`, `INVALID_TOKEN`
+
+    changes:
+      - action: delete_code
+        description: >
+          Remove the single member declaration `TOKEN_EXPIRED = "TOKEN_EXPIRED"` from the
+          `ErrorCode` StrEnum. Keep `AUTHENTICATION_FAILED`, `TOKEN_REVOKED`, and `INVALID_TOKEN`.
+          Do NOT remove the `TOKEN_REVOKED` member — it is live (the gate and the refresh route
+          raise it). This member must be removed in the SAME commit as the frontend mirror (see the
+          CRITICAL COUPLING note) or the cross-tier parity test fails.
+        code_hint: |
+          # in class ErrorCode, delete exactly:
+          #     TOKEN_EXPIRED = "TOKEN_EXPIRED"
+
+  - path: src/mkobi/utils/exceptions.py
+    targets:
+      - type: constant
+        name: _ERROR_CODE_STATUS_MAP
+      - type: function
+        name: get_error_title
+      - type: symbol
+        name: ErrorCode.TOKEN_EXPIRED
+
+    semantic_anchors:
+      in_map: "the `# Authentication errors` group of `_ERROR_CODE_STATUS_MAP`"
+      in_titles: "the `# Authentication errors` group of the `titles` dict inside `get_error_title`"
+
+    changes:
+      - action: delete_code
+        description: >
+          Remove the `ErrorCode.TOKEN_EXPIRED: HTTP_401_UNAUTHORIZED,` entry from
+          `_ERROR_CODE_STATUS_MAP`.
+        code_hint: |
+          # remove: ErrorCode.TOKEN_EXPIRED: HTTP_401_UNAUTHORIZED,
+
+      - action: delete_code
+        description: >
+          Remove the `ErrorCode.TOKEN_EXPIRED: "Token expired",` entry from the `titles` dict in
+          `get_error_title`.
+        code_hint: |
+          # remove: ErrorCode.TOKEN_EXPIRED: "Token expired",
+
+  # ================= AUTH-105 — frontend retirement =================
+  - path: frontend/src/shared/types/enums.ts
+    targets:
+      - type: symbol
+        name: ErrorCode.TOKEN_EXPIRED
+
+    semantic_anchors:
+      in_object: ErrorCode
+      anchor: >
+        the `// Authentication errors` block of the `ErrorCode` const object, between
+        `AUTHENTICATION_FAILED` and `TOKEN_REVOKED`
+
+    changes:
+      - action: delete_code
+        description: >
+          Remove the `TOKEN_EXPIRED: 'TOKEN_EXPIRED',` line from the `ErrorCode` const object.
+          Keep `AUTHENTICATION_FAILED`, `TOKEN_REVOKED`, and `INVALID_TOKEN`. This MUST land in the
+          same commit as the backend enum removal (CRITICAL COUPLING): the parity test deep-equals
+          the mirrored `ErrorCode` maps in both directions.
+        code_hint: |
+          // remove: TOKEN_EXPIRED: 'TOKEN_EXPIRED',
+
+  - path: frontend/src/shared/api/errorMessages.ts
+    targets:
+      - type: constant
+        name: sharedErrorMessages
+      - type: symbol
+        name: ErrorCode.TOKEN_EXPIRED
+
+    semantic_anchors:
+      anchor: >
+        the `[ErrorCode.TOKEN_EXPIRED]: 'Token expired',` entry inside `sharedErrorMessages`
+
+    changes:
+      - action: delete_code
+        description: >
+          Remove the `[ErrorCode.TOKEN_EXPIRED]: 'Token expired',` entry from `sharedErrorMessages`.
+          Keep the surrounding authentication entries (`AUTHENTICATION_FAILED`, `TOKEN_REVOKED`,
+          `INVALID_TOKEN`). Leaving it would reference a removed enum member (TS error / build fail).
+        code_hint: |
+          // remove: [ErrorCode.TOKEN_EXPIRED]: 'Token expired',
+
+  - path: frontend/src/features/auth/model/errorMessages.ts
+    targets:
+      - type: constant
+        name: authErrorMessages
+      - type: symbol
+        name: ErrorCode.TOKEN_EXPIRED
+
+    semantic_anchors:
+      anchor: >
+        the `[ErrorCode.TOKEN_EXPIRED]: 'Session expired. Please log in again.',` entry inside
+        `authErrorMessages`
+
+    changes:
+      - action: delete_code
+        description: >
+          Remove the `[ErrorCode.TOKEN_EXPIRED]: ...` entry from `authErrorMessages`. Keep the other
+          auth entries (`AUTHENTICATION_FAILED`, `TOKEN_REVOKED`, `INVALID_TOKEN`, ...). Do NOT alter
+          `shared/api/errorSurfaces.ts` or the `SESSION_EXPIRED_MESSAGE` constant — that is the
+          AUTH-104/P6 copy and is unrelated to this finding.
+        code_hint: |
+          // remove: [ErrorCode.TOKEN_EXPIRED]: 'Session expired. Please log in again.',
+
+  # ================= AUTH-105 — frontend tests =================
+  - path: frontend/src/shared/types/__tests__/enums.test.ts
+    targets:
+      - type: test
+        name: "ErrorCode > has correct values for authentication errors"
+
+    semantic_anchors:
+      anchor: >
+        the `expect(ErrorCode.TOKEN_EXPIRED).toBe('TOKEN_EXPIRED')` assertion inside the
+        `describe('ErrorCode')` block's authentication-errors test
+
+    changes:
+      - action: delete_code
+        description: >
+          Remove the `expect(ErrorCode.TOKEN_EXPIRED).toBe('TOKEN_EXPIRED')` assertion. Leave the
+          other authentication assertions (`AUTHENTICATION_FAILED`, `TOKEN_REVOKED`, `INVALID_TOKEN`)
+          in place. Do NOT touch the cross-tier parity `describe` block — its generic member-equality
+          assertion will pass automatically once both mirrors are edited together.
+        code_hint: |
+          // remove: expect(ErrorCode.TOKEN_EXPIRED).toBe('TOKEN_EXPIRED')
+
+  - path: frontend/src/shared/api/__tests__/errorMessages.test.ts
+    targets:
+      - type: test
+        name: "sharedErrorMessages > contains all authentication error codes"
+
+    semantic_anchors:
+      anchor: >
+        the `expect(sharedErrorMessages[ErrorCode.TOKEN_EXPIRED]).toBeDefined()` assertion
+
+    changes:
+      - action: delete_code
+        description: >
+          Remove the `expect(sharedErrorMessages[ErrorCode.TOKEN_EXPIRED]).toBeDefined()` assertion.
+          Keep the sibling authentication assertions.
+        code_hint: |
+          // remove: expect(sharedErrorMessages[ErrorCode.TOKEN_EXPIRED]).toBeDefined()
+
+  - path: frontend/src/features/auth/model/__tests__/errorMessages.test.ts
+    targets:
+      - type: test
+        name: "authErrorMessages > contains all required auth error codes"
+
+    semantic_anchors:
+      anchor: >
+        the `expect(authErrorMessages[ErrorCode.TOKEN_EXPIRED]).toBe('Session expired. Please log in
+        again.')` assertion
+
+    changes:
+      - action: delete_code
+        description: >
+          Remove the `expect(authErrorMessages[ErrorCode.TOKEN_EXPIRED]).toBe(...)` assertion. Keep
+          the sibling assertions.
+        code_hint: |
+          // remove: expect(authErrorMessages[ErrorCode.TOKEN_EXPIRED]).toBe('Session expired. Please log in again.')
+
+  - path: frontend/src/shared/api/__tests__/errorHandler.test.ts
+    targets:
+      - type: test
+        name: "extractApiError > extracts error from RFC 7807 format using title when detail missing"
+
+    semantic_anchors:
+      anchor: >
+        the test whose fixture is `{ status: 401, data: { type: '.../invalid_token', title: 'Token
+        expired', status: 401, code: 'TOKEN_EXPIRED' } }` and which asserts
+        `result.code === ErrorCode.TOKEN_EXPIRED` and `result.message === 'Token expired'`
+
+    changes:
+      - action: replace_code
+        description: >
+          Re-point the fixture and assertion to a code that still exists. The test's INTENT — "an
+          RFC 7807 body with a `code` but no `detail` uses `title` as the message" — must be
+          preserved, so keep the assertions' shape and only change the code. Use `INVALID_TOKEN`
+          (still live, still 401, and the natural fit for the `.../invalid_token` type/title already
+          in the fixture): set fixture `code: 'INVALID_TOKEN'`, fixture `title: 'Invalid token'`,
+          and assert `result.code` is `ErrorCode.INVALID_TOKEN` with
+          `result.message` `'Invalid token'`. Do NOT use `TOKEN_EXPIRED` anywhere in this file after
+          the edit. (Alternatively keep the exact generic intent by choosing any still-present code;
+          `INVALID_TOKEN` is the recommended one because it keeps the fixture a realistic auth 401.)
+        code_hint: |
+          // before:
+          //   data: { type: 'https://api.mkobi.com/errors/invalid_token', title: 'Token expired',
+          //           status: 401, code: 'TOKEN_EXPIRED' }
+          //   expect(result.code).toBe(ErrorCode.TOKEN_EXPIRED)
+          //   expect(result.message).toBe('Token expired')
+          // after:
+          //   data: { type: 'https://api.mkobi.com/errors/invalid_token', title: 'Invalid token',
+          //           status: 401, code: 'INVALID_TOKEN' }
+          //   expect(result.code).toBe(ErrorCode.INVALID_TOKEN)
+          //   expect(result.message).toBe('Invalid token')
+
+  # ================= AUTH-105 — docs =================
+  - path: docs/08-security/error-format.md
+    targets:
+      - type: section
+        name: "Error Response Examples — 401 Unauthorized"
+      - type: section
+        name: "ErrorCode Reference Table"
+      - type: section
+        name: "TypeScript Error Handling"
+
+    semantic_anchors:
+      example_anchor: "
+        the `### 401 Unauthorized (Authentication Failed)` JSON example that carries
+        `\"detail\": \"Token has expired\"` and `\"code\": \"TOKEN_EXPIRED\"`"
+      table_anchor: "the `| \\`TOKEN_EXPIRED\\` | 401 | Token expired | Authentication |` row"
+      ts_anchor: "the `} else if (code === ErrorCode.TOKEN_EXPIRED) {` branch in the TypeScript sample"
+
+    changes:
+      - action: update_doc
+        description: >
+          Remove `TOKEN_EXPIRED` from this document as live behaviour. (1) In the 401 example,
+          change the code to `INVALID_TOKEN` and the detail so the example matches a reachable
+          refusal (an expired access token is refused with `INVALID_TOKEN`, detail `"Invalid token"`
+          from the gate); the example heading may stay "401 Unauthorized (Authentication Failed)".
+          (2) Delete the `TOKEN_EXPIRED` row from the ErrorCode Reference Table. (3) In the
+          TypeScript sample, remove the `else if (code === ErrorCode.TOKEN_EXPIRED)` branch (re-point
+          it to a reachable code only if the sample needs a second branch for shape — prefer simply
+          deleting the branch so no removed member is referenced).
+        code_hint: |
+          // Table: delete the row
+          //   | `TOKEN_EXPIRED` | 401 | Token expired | Authentication |
+          // Example + TS sample: no remaining reference to TOKEN_EXPIRED.
+
+  - path: docs/99-reference/error-handling-guide.md
+    targets:
+      - type: section
+        name: "Authentication Errors (code example)"
+      - type: section
+        name: "Authentication Errors (table)"
+
+    semantic_anchors:
+      code_anchor: "
+        the `raise AppException(code=ErrorCode.TOKEN_EXPIRED, detail=\"Access token has expired\")`
+        example under the `#### Authentication Errors` heading"
+      table_anchor: "the `| \\`TOKEN_EXPIRED\\` | 401 | Token expired |` row in the Authentication Errors table"
+
+    changes:
+      - action: update_doc
+        description: >
+          (1) In the `#### Authentication Errors` code sample, remove the `TOKEN_EXPIRED` example
+          (keep the `AuthenticationException("Invalid credentials")` example; if a second example is
+          wanted, use `INVALID_TOKEN`). (2) Delete the `TOKEN_EXPIRED` row from the Authentication
+          Errors table. No `TOKEN_EXPIRED` reference may remain in this document.
+        code_hint: |
+          # remove the raise AppException(code=ErrorCode.TOKEN_EXPIRED, ...) example
+          # table: delete | `TOKEN_EXPIRED` | 401 | Token expired |
+
+  - path: docs/08-security/security-overview.md
+    targets:
+      - type: section
+        name: "Error Code Categories table"
+
+    semantic_anchors:
+      anchor: "
+        the Authentication row whose Example Codes cell lists
+        `AUTHENTICATION_FAILED`, `INVALID_TOKEN`, `TOKEN_EXPIRED`, `TOKEN_REVOKED`"
+
+    changes:
+      - action: update_doc
+        description: >
+          Remove `TOKEN_EXPIRED` from the Authentication row's Example Codes cell, leaving
+          `AUTHENTICATION_FAILED`, `INVALID_TOKEN`, `TOKEN_REVOKED`. No `TOKEN_EXPIRED` reference may
+          remain in this document.
+        code_hint: |
+          | Authentication | `401` | `AUTHENTICATION_FAILED`, `INVALID_TOKEN`, `TOKEN_REVOKED` |
+
+  # ================= AUTH-108 — doc =================
+  - path: docs/01-auth/auth-api.md
+    targets:
+      - type: section
+        name: "Security Constraints"
+
+    semantic_anchors:
+      anchor: "
+        the `**Production credentials:**` bullet, which reads
+        `Default credentials (`admin`/`admin`) are rejected in production or staging`"
+
+    changes:
+      - action: update_doc
+        description: >
+          Rewrite the Production-credentials bullet to name the single source of truth instead of
+          quoting the literal pair `admin`/`admin`. The shipped defaults are `ADMIN_USERNAME=admin`
+          and `ADMIN_PASSWORD=CHANGE_ME_ADMIN_PASSWORD`; the production guard rejects a weak admin
+          username via `is_weak_admin_username` and a weak/placeholder admin password via
+          `is_weak_admin_password` (both in `src/mkobi/config.py`). State that weak or placeholder
+          admin credentials are rejected in production/staging and point at those predicates rather
+          than at a literal pair.
+        code_hint: |
+          - **Production credentials:** Weak or placeholder admin credentials are refused in
+            production and staging. The production-only guard rejects a weak admin username via
+            `is_weak_admin_username` and a weak or placeholder admin password via
+            `is_weak_admin_password` (`src/mkobi/config.py`); the shipped defaults
+            (`ADMIN_USERNAME=admin`, `ADMIN_PASSWORD=CHANGE_ME_ADMIN_PASSWORD`) are refused, so both
+            must be set to strong, unique values before a production start.
+
+  # ================= VAL-04-003 — dead non-bearer arm =================
+  - path: src/mkobi/api/deps.py
+    targets:
+      - type: function
+        name: get_token_from_header
+
+    semantic_anchors:
+      inside_function: get_token_from_header
+      anchor: >
+        the `if credentials.scheme.lower() != "bearer":` arm that logs
+        `"Invalid authentication scheme: %s"` and raises
+        `AppException(code=ErrorCode.AUTHENTICATION_FAILED, detail="Invalid authentication scheme",
+        headers={"WWW-Authenticate": "Bearer"})`, followed by `return str(credentials.credentials)`
+
+    changes:
+      - action: delete_code
+        description: >
+          Delete the unreachable non-bearer arm from `get_token_from_header` and make the function
+          body `return str(credentials.credentials)`. `HTTPBearer()` (the `Depends(security)`
+          dependency) already rejects an absent header and any non-`bearer` scheme upstream with an
+          RFC 7807 401, so this arm can never execute; deleting it leaves `HTTPBearer` as the single
+          refusal mechanism (the plan's recommended option — do NOT switch to
+          `HTTPBearer(auto_error=False)`). Update the function's docstring `Raises:` note: it no
+          longer raises for a scheme mismatch (the `HTTPBearer` refusal handles that), so remove the
+          `AppException` claim if it becomes inaccurate. Do NOT remove the module-level `ErrorCode`
+          import or the `logger` — both are used elsewhere in the module. Do NOT touch `security =
+          HTTPBearer()` or any other function.
+        code_hint: |
+          # before:
+          #   if credentials.scheme.lower() != "bearer":
+          #       logger.warning("Invalid authentication scheme: %s", credentials.scheme)
+          #       raise AppException(
+          #           code=ErrorCode.AUTHENTICATION_FAILED,
+          #           detail="Invalid authentication scheme",
+          #           headers={"WWW-Authenticate": "Bearer"},
+          #       )
+          #   return str(credentials.credentials)
+          # after:
+          #   return str(credentials.credentials)
+
+      - action: update_docstring
+        description: >
+          In the `get_token_from_header` docstring, correct the `Raises:` block if it claims an
+          `AppException` for a malformed/missing header: a non-`bearer` or absent `Authorization`
+          header is refused by the `HTTPBearer` dependency (an RFC 7807 401) before this function
+          runs. Keep the `Args:`/`Returns:` sections.
+        code_hint: |
+          # Raises: remove/redirect the AppException claim — the HTTPBearer dependency refuses an
+          # absent or non-bearer header with an RFC 7807 401 before this function is entered.
+
+# ── Acceptance criteria ──
+acceptance_criteria:
+  - >
+    No production path references `TOKEN_EXPIRED`: `ErrorCode.TOKEN_EXPIRED` is removed from
+    `src/mkobi/models/enums.py`, its two maps in `src/mkobi/utils/exceptions.py`, the frontend mirror
+    in `frontend/src/shared/types/enums.ts`, and the two frontend message maps. A repo grep for
+    `TOKEN_EXPIRED` under `src/` and `frontend/src/` returns ZERO hits (excluding `.ai/**` plan/audit
+    inputs, which are not edited).
+  - >
+    The unreachable `except ExpiredSignatureError` arm is deleted from
+    `api/deps.py::get_current_user_dependency`, and the import `from jose import ExpiredSignatureError`
+    is gone. No `ExpiredSignatureError` reference remains under `src/`.
+  - >
+    The cross-tier enum parity test passes with `TOKEN_EXPIRED` removed from BOTH tiers: the member is
+    NOT retained in either `ErrorCode`. `frontend/src/shared/types/__tests__/enums.test.ts`'s parity
+    assertions are green (mirrored-family equality, and the two allow-lists are unaffected because
+    `ErrorCode` remains a mirrored family with one fewer member on each side).
+  - >
+    The three frontend test files are updated and green: the `TOKEN_EXPIRED` assertions are removed
+    from `shared/types/__tests__/enums.test.ts`, `shared/api/__tests__/errorMessages.test.ts` and
+    `features/auth/model/__tests__/errorMessages.test.ts`; the
+    `shared/api/__tests__/errorHandler.test.ts` fixture is re-pointed to a live code (`INVALID_TOKEN`)
+    with its assertion updated, preserving the test's title-as-message intent.
+  - >
+    The three documents no longer describe `TOKEN_EXPIRED` as live:
+    `docs/08-security/error-format.md` (example + table + TS sample), `docs/99-reference/error-handling-guide.md`
+    (example + table), and `docs/08-security/security-overview.md` (Authentication row). A grep for
+    `TOKEN_EXPIRED` under `docs/` returns zero hits.
+  - >
+    `docs/01-auth/auth-api.md`'s Production-credentials bullet names `is_weak_admin_username` /
+    `is_weak_admin_password` as the source of truth and no longer quotes a literal `admin`/`admin`
+    pair.
+  - >
+    The unreachable non-bearer arm is removed from `api/deps.py::get_token_from_header`; the function
+    body is `return str(credentials.credentials)`, `HTTPBearer()` is unchanged, and the docstring no
+    longer claims an `AppException` for a scheme mismatch.
+  - >
+    The Appendix C correction is RECORDED in the commit/record only; no file under `.ai/audit/**` and
+    no plan file is edited for it.
+  - |-
+    `.\Makefile.ps1 lint` green.
+  - |-
+    `.\Makefile.ps1 typecheck` green.
+  - |-
+    `.\Makefile.ps1 test` green.
+  - |-
+    `.\Makefile.ps1 fe-lint` green.
+  - |-
+    `.\Makefile.ps1 fe-test` green.
+  - >
+    No unrelated changes: the diff is confined to deps.py (dead arm + import + non-bearer arm + its
+    docstring), models/enums.py (member), utils/exceptions.py (two map entries), the four frontend
+    source/test-pair files under shared/ and features/auth/, the four frontend test files listed, and
+    the four documents listed.
+
+# ── Inline verification (implementor runs these before marking complete) ──
+# Per the plan (d), the block also names a separate Validator; that pass is captured at the block
+# level below and is not replaced by this inline gate.
+verification_inline: true
+verification_note: >
+  This block is pure retirement + one doc correction: no live route's behaviour changes. The
+  implementor runs the commands below and checks every acceptance criterion. The frontend parity
+  test is the load-bearing check for AUTH-105 — it MUST be run (fe-test) after the enum edit.
+
+tests_to_run:
+  - 'rg -n "TOKEN_EXPIRED|ExpiredSignatureError" src/ frontend/src/ (expect: no hits)'
+  - '.\Makefile.ps1 test-select -k get_current_user -v'
+  - '.\Makefile.ps1 test'
+  - '.\Makefile.ps1 fe-test'
+  - '.\Makefile.ps1 lint'
+  - '.\Makefile.ps1 typecheck'
+  - '.\Makefile.ps1 fe-lint'
+
+rollback: >
+  Plain git revert of the single commit. No schema change, no migration, no runtime state. Reverting
+  restores the `TOKEN_EXPIRED` enum member and maps on both tiers, the dead `ExpiredSignatureError`
+  arm and its import, the dead non-bearer arm, the three frontend test assertions and the
+  `errorHandler.test.ts` fixture, and the pre-correction doc text.
+
+risks:
+  - >
+    CRITICAL: `ErrorCode` is a MIRRORED family in the cross-tier parity test. Removing `TOKEN_EXPIRED`
+    from only one tier fails `frontend/src/shared/types/__tests__/enums.test.ts`
+    ("mirrors every member of every mirrored family"). Remove it from BOTH
+    `src/mkobi/models/enums.py::ErrorCode` and `frontend/src/shared/types/enums.ts::ErrorCode` in the
+    SAME commit. Do NOT keep it in either side for parity.
+  - >
+    Do NOT remove `TOKEN_REVOKED` or `INVALID_TOKEN` — both are live (the gate and the refresh route
+    raise them, and `errorHandler.test.ts` now uses `INVALID_TOKEN`). Only `TOKEN_EXPIRED` leaves.
+  - >
+    `frontend/src/shared/api/__tests__/errorHandler.test.ts` uses `code: 'TOKEN_EXPIRED'` as a
+    FIXTURE; after removing the enum member, `ErrorCode.TOKEN_EXPIRED` no longer compiles. Re-point the
+    fixture to `INVALID_TOKEN` and update its two assertions so the title-as-message intent is kept.
+  - >
+    `frontend/src/shared/api/errorHandler.ts` does NOT name `TOKEN_EXPIRED` — do NOT edit it. The
+    plan's "errorHandler" token in the scope list resolves to the test fixture above, not the handler.
+  - >
+    After deleting the `except ExpiredSignatureError` arm from `deps.py`, the import
+    `from jose import ExpiredSignatureError` is unused — remove it or ruff F401 fails lint.
+  - >
+    In `get_token_from_header`, delete ONLY the non-bearer arm; keep the function, its `Depends(security)`
+    parameter, `security = HTTPBearer()`, the `__all__` export, the module `ErrorCode` import, and the
+    `logger`. Do NOT switch to `HTTPBearer(auto_error=False)` (the plan chose deletion).
+  - >
+    Do NOT edit any file under `.ai/audit/**`, the execution plan, or the code-context report. The
+    Appendix C correction is recorded in prose only; none of those files is a target.
+  - >
+    `docs/08-security/security-overview.md` and the other docs are numbered domain docs: keep their
+    YAML frontmatter intact; edit only the named cells/lines, per
+    `docs/00-overview/doc-maintenance-rules.md`.
+
+# ── Block-level verification (per plan (d): T4-4 Validator = yes) ──
+---
+id: verify_T4-4_auth_105_108_val_04_003
+
+title: >
+  Verify — T4-4 TOKEN_EXPIRED retirement, default-credentials doc correction, and
+  dead non-bearer arm removal (AUTH-105, AUTH-108, VAL-04-003)
+
+type: verification
+
+status: pending
+
+depends_on:
+  - T4-4_auth_105_108_val_04_003
+
+verifies:
+  - T4-4_auth_105_108_val_04_003
+
+verification_steps:
+  - census: >
+      `rg -n "TOKEN_EXPIRED" src/ frontend/src/ docs/` returns ZERO hits (excluding `.ai/**`).
+      `rg -n "ExpiredSignatureError" src/` returns ZERO hits. Confirm `TokenRevoked`/`INVALID_TOKEN`
+      members are still present in both `ErrorCode` enums.
+  - parity: >
+      Read `frontend/src/shared/types/__tests__/enums.test.ts`; confirm the cross-tier parity
+      assertions still cover `ErrorCode` as a mirrored family and that the backend and frontend
+      `ErrorCode` maps now match member-for-member. Confirm `TOKEN_EXPIRED` is absent from BOTH
+      `src/mkobi/models/enums.py::ErrorCode` and `frontend/src/shared/types/enums.ts::ErrorCode`.
+  - dead_arm: >
+      Inspect `api/deps.py::get_current_user_dependency` — assert no `except ExpiredSignatureError`
+      arm remains (the chain is AppException / AuthenticationError / RevocationStoreUnavailableError /
+      Exception) and the `from jose import ExpiredSignatureError` import is gone.
+  - non_bearer_arm: >
+      Inspect `api/deps.py::get_token_from_header` — assert the body is `return str(credentials.credentials)`,
+      the non-bearer arm and its log/detail strings are gone, and `security = HTTPBearer()` is unchanged.
+  - docs: >
+      Confirm `docs/01-auth/auth-api.md` names `is_weak_admin_username` / `is_weak_admin_password` and
+      quotes no literal `admin`/`admin` pair; confirm the three `TOKEN_EXPIRED` doc surfaces are clean.
+  - build_lint: '.\Makefile.ps1 lint'
+  - typecheck: '.\Makefile.ps1 typecheck'
+  - test: '.\Makefile.ps1 test'
+  - frontend: '.\Makefile.ps1 fe-test && .\Makefile.ps1 fe-lint'
+  - negative_control_parity: >
+      Re-add `TOKEN_EXPIRED: 'TOKEN_EXPIRED'` to ONLY the frontend `ErrorCode` enum and confirm
+      `fe-test` FAILS on the cross-tier parity assertion; restore.
+  - negative_control_dead_arm: >
+      Re-introduce the `except ExpiredSignatureError` arm wording (or assert that removing the import
+      breaks nothing while restoring it would) — i.e. confirm that with the current code no test/path
+      reaches that arm; document that expiry is refused as `INVALID_TOKEN`.
+
+pass_criteria:
+  - 'no `TOKEN_EXPIRED` reference remains in src/, frontend/src/ or docs/'
+  - 'no `ExpiredSignatureError` reference remains in src/'
+  - 'the cross-tier enum parity test is green with TOKEN_EXPIRED removed from both tiers'
+  - 'the dead non-bearer arm is gone and HTTPBearer remains the single scheme refusal mechanism'
+  - 'docs/01-auth/auth-api.md names is_weak_admin_username / is_weak_admin_password'
+  - 'the negative parity control fails when only one tier is edited'
+  - 'lint, typecheck, the full backend suite, fe-test and fe-lint are green'
+  - 'no unrelated files changed'
+
+failure_action: return T4-4_auth_105_108_val_04_003 to rework
+
+# ── Out of scope / must-not-do ──
+do_not:
+  - Do NOT retain `TOKEN_EXPIRED` in either `ErrorCode` enum "for parity" — full removal on both sides is the decision; retaining it breaks nothing only if kept on BOTH sides, and that is explicitly not chosen.
+  - Do NOT edit `frontend/src/shared/api/errorHandler.ts` — it does not name `TOKEN_EXPIRED`.
+  - Do NOT alter `SESSION_EXPIRED_MESSAGE` in `shared/api/errorSurfaces.ts` — that is the AUTH-104/P6 copy, unrelated.
+  - Do NOT switch `HTTPBearer()` to `HTTPBearer(auto_error=False)`; the decided VAL-04-003 fix is to delete the dead arm.
+  - Do NOT remove the `logger`, the `ErrorCode` import, the `get_token_from_header` function, or its `__all__` export from `deps.py`.
+  - Do NOT remove `TOKEN_REVOKED` or `INVALID_TOKEN` — both are live.
+  - Do NOT edit any file under `.ai/audit/**`, the execution plan (`.ai/plans/**`), or the code-context report; the Appendix C correction is prose-only.
+  - Do NOT make any change beyond the files listed; no schema change and no Alembic migration.
+  - >
+    Do NOT add new tests beyond the fixture re-point in `errorHandler.test.ts`; the retirements are
+    covered by keeping the suite green (per plan §(c) T4-4 — "none required for the retirements
+    beyond keeping the suite green").

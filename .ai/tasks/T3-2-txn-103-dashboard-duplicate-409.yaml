@@ -1,0 +1,416 @@
+id: T3-2_txn_103_dashboard_duplicate_409
+
+title: Duplicate dashboard name answers 409 (TXN-103)
+
+status: pending
+
+priority: medium
+
+depends_on: []
+
+# ── Plan/Audit report source ──
+source_reference: C:\py_dev\mkobi\.ai\plans\20-db-concurrency-remediation-execution.md
+source_section: (c) T3-2 — Duplicate dashboard name → 409 (TXN-103, MEDIUM)
+source_file: .ai/plans/_code-context/20-db-concurrency-code-context.md    # TXN-103 row + report corrections, test-coverage, anchors
+source_blocks:
+  - "T3-2 — Duplicate dashboard name → 409 (TXN-103, MEDIUM)"
+  - "(e) Rollout safety — TXN-103 tightens an already-declared response (500 → 409), matching graphs.py/layouts.py"
+  - "(f) Per-finding disposition ledger — TXN-103: add IntegrityError → 409 arm; no pre-check"
+
+description: >
+  dashboards.name carries a unique index. DashboardRepository.create flushes,
+  so the driver raises IntegrityError at flush; DashboardService.create_dashboard
+  rolls back and re-raises it untouched. The route
+  api/routes/dashboards_crud.py::create_dashboard_endpoint has only an
+  `except ValueError -> VALIDATION_ERROR` arm and then a broad
+  `except Exception -> INTERNAL_ERROR` (500) arm, with NO IntegrityError arm.
+  IntegrityError is a SQLAlchemyError, not a ValueError, so a duplicate name
+  currently falls into the broad arm and answers 500 INTERNAL_ERROR instead of
+  409 DUPLICATE_RESOURCE. The correct pattern already exists in the sibling write
+  modules: api/routes/graphs.py::create_graph_endpoint and
+  api/routes/dashboards_graphs.py.
+
+  Add an `except IntegrityError` arm to create_dashboard_endpoint that mirrors
+  graphs.py verbatim in shape: `await db.rollback()`, `logger.error(...)` with
+  exc_info, and `raise AppException(code=ErrorCode.DUPLICATE_RESOURCE,
+  detail="Conflict: dashboard creation failed") from None`. Place the new arm
+  BEFORE the broad `except Exception` so it actually classifies the conflict.
+
+  Do NOT add a name pre-check (no `get_by_name` / SELECT-then-create). The
+  in-tree ruling in services/layout_service.py is that the unique index detects
+  the conflict at flush time and classification there keeps the check atomic and
+  closes the TOCTOU window a read would open. A pre-check would reopen that
+  window and change nothing about the outcome.
+
+  The route keeps its own `await db.commit()` on the success path (TXN-103 is a
+  classification fix, not a commit-ownership fix). The placeholder text in
+  models/graph.py is unrelated; do not touch it. No schema change, no migration;
+  rollback is a source revert.
+
+goals:
+  - A duplicate dashboards.name on POST /api/v1/dashboards/ answers 409 DUPLICATE_RESOURCE, never 500
+  - The new arm is placed before the broad `except Exception` and matches the graphs.py shape (rollback + log + AppException)
+  - No name pre-check is added; the unique index remains the sole detector (atomic, no TOCTOU window)
+  - The existing 201 success path and 403 forbidden path still pass unchanged
+  - Publication-type quality: touch only the create route and the targeted test
+
+# ── Extra context from the plan (verbatim, do not summarize) ──
+extra_context:
+  plan_block_t3_2: |
+    - Semantic scope: api/routes/dashboards_crud.py::create_dashboard_endpoint;
+      mirror api/routes/graphs.py's IntegrityError arm.
+    - Change: add `except IntegrityError` -> `AppException(code=ErrorCode.DUPLICATE_RESOURCE)`
+      (with rollback). Do NOT add a name pre-check (per layout_service.py ruling:
+      classification at flush is the atomic pattern).
+    - Tests: add a duplicate-name -> 409 test for POST /api/v1/dashboards/.
+    - Roles: Implementor + Validator.
+    - Acceptance: duplicate name returns 409 DUPLICATE_RESOURCE, not 500; no
+      pre-check added.
+
+  code_context_txn_103: |
+    TXN-103 | MEDIUM | PRESENT | Duplicate dashboards.name surfaces as 500
+    INTERNAL_ERROR; route has no IntegrityError arm. Anchor:
+    api/routes/dashboards_crud.py::create_dashboard_endpoint;
+    services/dashboard_service.py::create_dashboard (instance method);
+    db/repositories/dashboard_repo.py::create (flush).
+
+  code_context_correction_txn_103: >
+    create_dashboard is an instance method (dashboard_service.py), not @staticmethod
+    as the report claimed. The route dashboards_crud.py::create_dashboard_endpoint
+    does contain its own `await db.commit()` and a broad `except Exception ->
+    INTERNAL_ERROR` with no IntegrityError arm.
+
+  code_context_discrepancy_3: >
+    TXN-103 route already commits on an aborted transaction — the fix is
+    classification, not commit ownership.
+
+  code_context_execution_readiness: >
+    TXN-103 | Ready | Add IntegrityError arm (mirror routes/graphs.py); must NOT add
+    a name pre-check (layout_service.py ruling).
+
+  audit_rollout_note: >
+    Rollback is clean: no schema change, no migration, no public contract change
+    except TXN-103's status code (500 -> 409), which is a tightening of an
+    already-declared response and matches graphs.py/layouts.py.
+
+  audit_anchor_rule_txn_103: >
+    src/mkobi/services/layout_service.py is the ruling that a name pre-check must
+    NOT be added, so the block must add an IntegrityError arm and must not add a
+    get_by_name check. That constraint is already in the report and must survive
+    into execution.
+
+  graphs_mirror_shape: >
+    api/routes/graphs.py::create_graph_endpoint, verbatim pattern to mirror:
+      except AppException:
+          raise
+      except ValueError as e:
+          await db.rollback()
+          logger.warning("Validation error creating graph: %s", e)
+          raise AppException(code=ErrorCode.VALIDATION_ERROR,
+                             detail="Invalid graph data") from e
+      except IntegrityError:
+          # A flush-time integrity error leaves the transaction aborted, so the
+          # next statement on this session would raise PendingRollbackError.
+          await db.rollback()
+          logger.error("Integrity error creating graph name=%s dashboard_id=%s",
+                       graph.name, graph.dashboard_id, exc_info=True)
+          raise AppException(code=ErrorCode.DUPLICATE_RESOURCE,
+                             detail="Conflict: graph creation failed") from None
+      except Exception as e:
+          await db.rollback()
+          ...
+    graphs.py imports: `from sqlalchemy.exc import IntegrityError` and
+    `from mkobi.api.schemas.responses import ... error_409 ...`; its POST decorator
+    declares `409: error_409` in an explicit `responses` dict.
+
+  current_route_shape: >
+    api/routes/dashboards_crud.py::create_dashboard_endpoint currently:
+      try:
+          result = await dashboard_service.create_dashboard(... db=db)
+          await db.commit()
+          logger.info("Dashboard created successfully: id=%s, name=%s", ...)
+          return result
+      except ValueError as e:
+          logger.warning("Validation error creating dashboard: %s", e)
+          raise AppException(code=ErrorCode.VALIDATION_ERROR,
+                             detail="Invalid dashboard data") from e
+      except Exception as e:
+          logger.error("Error creating dashboard name=%s",
+                       dashboard_data.name, exc_info=True)
+          raise AppException(code=ErrorCode.INTERNAL_ERROR,
+                             detail="Error creating dashboard") from e
+    The route decorator currently uses `responses=admin_responses`, and
+    api/schemas/responses.py::admin_responses declares 401/403/404/422/429/500 but
+    NOT 409. `error_409` exists and is exported.
+
+  service_rollback_note: >
+    DashboardService.create_dashboard already does `await db.rollback()` in its own
+    `except Exception` and re-raises the original IntegrityError. So by the time the
+    route's IntegrityError arm runs, the session has already been rolled back by the
+    service. The `await db.rollback()` in the route arm is a harmless idempotent
+    second rollback and is required to match the graphs.py mirror exactly; keep it.
+
+  test_precedent_duplicate_409: >
+    tests/test_graphs.py::test_create_dashboard_graph_duplicate_name_returns_409 and
+    tests/test_layouts.py::test_create_layout_duplicate_name_returns_409 assert the
+    same contract: status 409, status != 500, status != 422, RFC 7807 envelope
+    members ("type", "title", "status", "detail", "code") present, and
+    `data["code"] == ErrorCode.DUPLICATE_RESOURCE`. Model the dashboard test on
+    these. Note tests/test_graphs.py imports `ErrorCode` from mkobi.models.enums and
+    `DashboardRepository` from mkobi.db.repositories.dashboard_repo.
+
+  dashboard_model_note: >
+    mkobi.db.models.dashboard.Dashboard has a unique index on `name`. The cleanest
+    way to seed the existing row in the test is via DashboardRepository.create(
+    db=async_db_session, name=<unique>, created_by=<user or None>) + flush, as the
+    other tests in tests/test_dashboards_api.py already do. Use a per-run unique name
+    (uuid) so the test is order-independent. The first POST succeeds (201) and the
+    second with the same name must answer 409; because the first POST commits
+    (durable in this harness — see tests/conftest.py::async_db_session docstring),
+    delete the committed dashboard in a finally block through a fresh session from
+    async_session_maker, exactly like tests/test_graphs.py::_delete_committed_graph.
+
+  acceptance_criteria:
+    - duplicate name returns 409 DUPLICATE_RESOURCE, not 500
+    - no name pre-check added
+    - the 201 and 403 paths still pass
+    - .\Makefile.ps1 test, lint, typecheck green
+    - no unrelated changes
+
+files:
+  - path: src/mkobi/api/routes/dashboards_crud.py
+
+    targets:
+      - type: function
+        name: create_dashboard_endpoint
+
+    semantic_anchors:
+
+      insert_before:
+        type: exception_arm
+        value: "except Exception as e"
+
+      insert_after:
+        type: exception_arm
+        value: "except ValueError as e"
+
+  - path: tests/test_dashboards_api.py
+
+    targets:
+      - type: class
+        name: TestCreateDashboard
+
+    semantic_anchors:
+
+      insert_after:
+        type: method
+        value: test_create_dashboard_forbidden
+
+changes:
+
+  - action: add_import
+
+    file: src/mkobi/api/routes/dashboards_crud.py
+    target: module
+
+    description: >
+      Add `from sqlalchemy.exc import IntegrityError` next to the existing
+      `from sqlalchemy.ext.asyncio import AsyncSession` import, and add `error_409`
+      to the existing `from mkobi.api.schemas.responses import (...)` block. Both are
+      required to mirror graphs.py. Keep the import order ruff-clean (import sorting
+      is handled by `ruff check --fix`).
+
+    code_hint: |
+      from sqlalchemy.exc import IntegrityError
+      from sqlalchemy.ext.asyncio import AsyncSession
+      # ... and inside the existing responses import block, add:
+      from mkobi.api.schemas.responses import (
+          admin_responses,
+          auth_protected_responses,
+          error_401,
+          error_403,
+          error_404,
+          error_409,
+          error_422,
+          error_429,
+          error_500,
+      )
+
+  - action: add_code
+
+    file: src/mkobi/api/routes/dashboards_crud.py
+    target: create_dashboard_endpoint
+
+    description: >
+      Insert an `except IntegrityError:` arm BETWEEN the existing
+      `except ValueError` arm and the broad `except Exception` arm. It must mirror
+      api/routes/graphs.py::create_graph_endpoint: rollback (idempotent second
+      rollback — the service already rolled back), log at error with exc_info and
+      no user data beyond the name, and raise
+      AppException(code=ErrorCode.DUPLICATE_RESOURCE) with `from None`. Placement
+      before the broad arm is what makes the classification effective: IntegrityError
+      is a SQLAlchemyError, not a ValueError, so it would otherwise be swallowed by
+      `except Exception`. Do not alter the success path or its `await db.commit()`.
+
+    code_hint: |
+        except IntegrityError:
+            # A flush-time integrity error leaves the transaction aborted, so the
+            # next statement on this session would raise PendingRollbackError.
+            await db.rollback()
+            logger.error(
+                "Integrity error creating dashboard name=%s",
+                dashboard_data.name,
+                exc_info=True,
+            )
+            raise AppException(
+                code=ErrorCode.DUPLICATE_RESOURCE,
+                detail="Conflict: dashboard creation failed",
+            ) from None
+        except Exception as e:
+            ...  # unchanged broad arm
+
+  - action: add_code
+
+    file: src/mkobi/api/routes/dashboards_crud.py
+    target: create_dashboard_endpoint
+
+    description: >
+      Make the OpenAPI contract honest for the create route: replace the decorator's
+      `responses=admin_responses` with an explicit responses dict that adds
+      `409: error_409`, mirroring api/routes/graphs.py::create_graph_endpoint (which
+      enumerates 401/403/404/409/422/429/500). This is the minimal change required
+      for the declared surface to match the new behaviour; it introduces no other
+      contract change. If the implementor prefers the smallest possible diff, this
+      sub-change may be deferred, but it is the in-tree precedent and is recommended.
+      Do not change any other route's responses.
+
+    code_hint: |
+      @router.post(
+          "/",
+          response_model=DashboardRead,
+          status_code=status.HTTP_201_CREATED,
+          summary="Create dashboard",
+          description="Creates new dashboard. Available only to admins.",
+          responses={
+              401: error_401,
+              403: error_403,
+              404: error_404,
+              409: error_409,
+              422: error_422,
+              429: error_429,
+              500: error_500,
+          },
+      )
+
+  - action: add_test
+
+    file: tests/test_dashboards_api.py
+    target: TestCreateDashboard
+
+    description: >
+      Add a duplicate-name -> 409 test to TestCreateDashboard. It must discriminate
+      the fix: FAIL with 500 before the IntegrityError arm is added, PASS with 409
+      after. Seed the existing name via a real 201 POST (or DashboardRepository +
+      flush), then POST the same name again and assert:
+        - second.status_code == status.HTTP_409_CONFLICT
+        - second.status_code != status.HTTP_500_INTERNAL_SERVER_ERROR (anti-regression pin)
+        - second.status_code != status.HTTP_422_UNPROCESSABLE_CONTENT
+        - the RFC 7807 envelope members are present
+        - response.json()["code"] == ErrorCode.DUPLICATE_RESOURCE
+      Use a per-run unique name (uuid4().hex) so the test is order-independent. Add
+      the `async_session_maker` fixture to the signature and delete the committed
+      dashboard in a finally block through a fresh session, because the successful
+      POST commits durably and the async_db_session teardown rollback cannot undo it
+      (see tests/conftest.py::async_db_session docstring; mirror
+      tests/test_graphs.py::_delete_committed_graph). Import `ErrorCode` from
+      mkobi.models.enums and `uuid` at the test module level.
+
+    code_hint: |
+      async def test_create_dashboard_duplicate_name_returns_409(
+          self,
+          async_db_session: AsyncSession,
+          async_session_maker,
+          authenticated_client: AsyncClient,
+          test_user: dict,
+      ) -> None:
+          """A duplicate dashboard name answers 409, not 500 or 422."""
+          name = f"dup-dashboard-{uuid.uuid4().hex[:8]}"
+          body = {"name": name, "description": "duplicate probe"}
+          try:
+              first = await authenticated_client.post("/dashboards/", json=body)
+              assert first.status_code == status.HTTP_201_CREATED
+
+              second = await authenticated_client.post("/dashboards/", json=body)
+              assert second.status_code == status.HTTP_409_CONFLICT
+              assert second.status_code != status.HTTP_500_INTERNAL_SERVER_ERROR
+              assert second.status_code != status.HTTP_422_UNPROCESSABLE_CONTENT
+              conflict = second.json()
+              for member in ("type", "title", "status", "detail", "code"):
+                  assert member in conflict
+              assert conflict["code"] == ErrorCode.DUPLICATE_RESOURCE
+          finally:
+              # A production commit is durable and the fixture teardown cannot
+              # undo it; delete through a fresh session.
+              async with async_session_maker() as cleanup:
+                  await cleanup.execute(
+                      delete(dashboard_model.Dashboard).where(
+                          dashboard_model.Dashboard.name == name
+                      )
+                  )
+                  await cleanup.commit()
+
+    notes: >
+      Add `import uuid` and `from sqlalchemy import delete` and
+      `from mkobi.db.models import dashboard as dashboard_model` and
+      `from sqlalchemy.ext.asyncio import AsyncSession` to the test module if not
+      already imported; add `ErrorCode` to the existing
+      `from mkobi.models.enums import ...` line. Prefer seeding the duplicate via the
+      201 POST (as above) so the test exercises the exact production path end to end.
+
+acceptance_criteria:
+  - a duplicate dashboard name on POST /api/v1/dashboards/ returns 409 DUPLICATE_RESOURCE, not 500
+  - no name pre-check (get_by_name / SELECT-then-create) is added anywhere
+  - the except IntegrityError arm is placed before the broad except Exception arm
+  - the 201 success path and the 403 forbidden path still pass unchanged
+  - the duplicate-name test fails (500) before the arm is added and passes (409) after
+  - .\Makefile.ps1 test, lint, typecheck green
+  - no unrelated changes
+
+verification:
+  mode: inline
+  rationale: >
+    The plan lists T3-2 as a MEDIUM block with a Validator at the phase level. The
+    new duplicate-name test is itself the discriminating check: it fails with 500
+    before the arm exists and passes with 409 after, so a separate verification task
+    is optional; the implementor runs it inline and the phase Validator reviews.
+  tests_to_run:
+    - .\Makefile.ps1 test-select -k TestCreateDashboard -v
+    - .\Makefile.ps1 test
+    - "uv run ruff check src/mkobi/api/routes/dashboards_crud.py tests/test_dashboards_api.py"
+    - "uv run mypy src/mkobi/api/routes/dashboards_crud.py"
+  negative_control: >
+    Temporarily remove the `except IntegrityError` arm and confirm the new
+    duplicate-name test FAILS with 500 INTERNAL_ERROR; restore the arm and confirm
+    it passes with 409 DUPLICATE_RESOURCE.
+  manual_check:
+    - confirm the except IntegrityError arm sits between `except ValueError` and the broad `except Exception`
+    - confirm the arm mirrors api/routes/graphs.py::create_graph_endpoint (rollback + error log + AppException(DUPLICATE_RESOURCE) from None)
+    - confirm the success path still contains exactly one `await db.commit()` and no commit was added to a failure arm
+    - confirm no `get_by_name` / SELECT-then-create pre-check was introduced in the route, the service, or the repository
+    - confirm services/dashboard_service.py and db/repositories/dashboard_repo.py are unchanged
+
+pass_criteria:
+  - duplicate dashboard name answers 409 with code DUPLICATE_RESOURCE
+  - the IntegrityError arm precedes the broad except Exception arm
+  - no name pre-check exists (the unique index is the sole detector)
+  - .\Makefile.ps1 test passes, including the existing 201 and 403 cases
+  - ruff and mypy pass on the touched files
+  - the diff is confined to src/mkobi/api/routes/dashboards_crud.py and tests/test_dashboards_api.py
+
+failure_action: return this task to the implementor for rework
+
+rollback: >
+  Revert the commit on src/mkobi/api/routes/dashboards_crud.py and
+  tests/test_dashboards_api.py. This block touches no schema, no migration, and no
+  other public contract than the create route's status code (500 -> 409), which the
+  source revert restores; a source revert is a complete rollback.

@@ -1,0 +1,642 @@
+id: D5-4-dp-104-105-failure-detail-zero-graph
+
+title: D5-4 — Carry the skipped-graph failure detail to the client and fold the zero-graph case into the empty-selection guard (DP-104, DP-105)
+
+status: pending
+
+priority: medium
+
+block: D5-4
+
+source_reference: C:\py_dev\mkobi\.ai\plans\22-data-pipeline-remediation-execution.md
+source_section: "(c) D5-4 — Failure detail + zero-graph guard (DP-104, DP-105)"
+source_file: .ai/audit/99-validation/05-data-pipeline-validated-findings.md
+
+depends_on:
+  - D5-3-dp-103-injective-dims-identity   # serialise: same data_worker.py path regime; one implementor at a time
+
+# ── Owner decision (pre-selected; recommended option) ──
+# DP-104 mechanism: BOTH surfaces, minimal wire impact.
+#   (1) A DISTINCT terminal message — a dedicated PROCESSING_EMPTY_SELECTION
+#       ErrorCode mapped in _FAILURE_MESSAGE_BY_CODE to a fixed sentence, so
+#       processing_logs.message (read back by get_processing_status) is no
+#       longer the generic "Processing failed" for this class.
+#   (2) Extend ProcessingStatusResponse with an optional `detail: str | None`
+#       field, populated from a NEW nullable processing_logs.detail column
+#       (the message column is length-capped and overloaded), so the client
+#       surfaces the exact skipped-graph names.
+# The graph-name detail is composed from graph names only (never raw exception
+# text), so writing it to a durable/response field preserves the SECB-8
+# "never reproduce the exception text" property.
+
+description: >
+  Two confirmed MEDIUM defects share `data_worker.py::_store_aggregates` and its
+  terminal write path.
+
+  DP-104 — `_store_aggregates` composes a detail naming the skipped graphs
+  (`_empty_selection_detail`) and raises it via `AppException(detail=...)`, but
+  both production failure handlers write `_durable_failure_message(e)` — a fixed
+  per-class sentence ("Processing failed" for `PROCESSING_FAILED`) — so the
+  diagnostic never reaches the client. `ProcessingStatusResponse` (9 fields,
+  including the `error_code` added since validation) has no field that carries a
+  detail, and `ProcessingLog` has no detail column.
+
+  DP-105 — the `if not graph_reads: ... return` early return sits above the
+  empty-selection guard, so a dashboard with zero graphs returns normally, the
+  caller writes `ProcessingStatus.COMPLETED` with a "N rows processed" sentence,
+  and nothing is stored (`aggregated_data` is graph-scoped and cascades). The
+  guard, whose own comment describes this as the outcome it exists to prevent,
+  never sees the degenerate shape.
+
+  Fix shape: (DP-104) surface the skipped-graph detail on BOTH a durable field
+  and the client response; (DP-105) fold the zero-graph case into the SAME guard
+  so it fails with a clear message instead of silently completing. No raw
+  exception text is written. No unrelated behaviour changes.
+
+goals:
+  - DP-104 — the skipped-graph detail reaches a durable, client-visible surface (response field + distinct terminal message).
+  - DP-105 — a graph-less dashboard does not report COMPLETED with nothing stored; it fails with a clear message through the same guard.
+  - Existing worker tests remain green; the two over-broad assertions are corrected to encode the new ruled behaviour.
+  - No unrelated code changes.
+
+# ── Risk assessment ──
+# Behaviour-visible (DP-105 changes a graph-less dashboard's outcome from silent
+# COMPLETED to a FAILED run) and adds one nullable DB column (DP-104). Schema
+# change is additive and nullable -> migration is non-destructive; plain revert
+# is the column drop. No data backfill needed. status: pending (not blocked).
+#
+# Rollout safety (plan §(e)): DP-105 is explicitly behaviour-visible and must be
+# called out in the commit body; DP-104's column is additive/nullable.
+rollout_notes:
+  - "DP-105 changes a graph-less dashboard's outcome from silent COMPLETED to a FAILED run — documented, behaviour-visible."
+  - "DP-104 adds a NULLABLE processing_logs.detail column — non-destructive; revert is a column drop, no backfill."
+
+# ── Extra context from the plan (verbatim) ──
+extra_context: |
+  Plan §(c) D5-4:
+    Scope: `data_worker.py::_store_aggregates` (fold the zero-graph case into the
+    guard), `_durable_failure_message`; `models/data.py::ProcessingStatusResponse`
+    (carry the detail); tests.
+    Fix: DP-104 — a distinct terminal message carrying the skipped-graph names
+    (never raw exception text); DP-105 — a graph-less dashboard fails (or is
+    explicitly a documented no-op with a run message), not a silent COMPLETED.
+    Acceptance: the skipped-graph detail reaches the client; a graph-less
+    dashboard does not report COMPLETED with nothing stored.
+
+  Plan §(e) Rollout safety:
+    DP-105: changes a graph-less dashboard's outcome from silent COMPLETED to a
+    failure/no-op message — behaviour-visible; documented.
+
+  Audit DP-104 recommendation (upheld): a distinct terminal message for this
+  class is the narrowest fix and preserves the "never reproduce the exception
+  text" property, because the detail is composed from graph names.
+
+  Audit DP-105 recommendation (upheld): folding the zero-graph case into the
+  same guard is the right shape.
+
+files:
+
+  # ── DP-104 + DP-105 core ──
+  - path: src/mkobi/workers/data_worker.py
+
+    targets:
+      - type: function
+        name: _store_aggregates
+      - type: function
+        name: _durable_failure_message
+      - type: function
+        name: _empty_selection_detail
+      - type: constant
+        name: _FAILURE_MESSAGE_BY_CODE
+      - type: function
+        name: _update_processing_log_status
+
+    semantic_anchors:
+      # DP-105: the guard whose comment already describes the degenerate shape.
+      empty_selection_guard:
+        type: block
+        value: "if skipped_graph_names:"
+      # DP-105: the early return to fold into the guard (remove it, then let the
+      # guard produce the failure for an empty graph set).
+      zero_graph_return:
+        type: block
+        value: "if not graph_reads:"
+      # DP-104: the two handlers write the durable message + error_code.
+      failure_handlers:
+        type: call
+        value: "_update_processing_log_status"
+      durable_message_table:
+        type: constant
+        value: "_FAILURE_MESSAGE_BY_CODE"
+
+    changes:
+
+      - action: modify_code
+
+        description: >
+          DP-105 — remove the zero-graph early `return` block so the empty graph
+          read no longer short-circuits. The zero-graph case then flows to the
+          shared guard below. Keep the diagnostic `logger.warning` for the
+          zero-graph case (or let the guard's own `logger.error` cover it) so
+          the operator log still records the shape; the point is that control
+          does NOT return with COMPLETED.
+
+        code_hint: |
+          # Remove (fold into the guard below):
+          #   if not graph_reads:
+          #       logger.warning("No graphs found for dashboard: %s", dashboard_id)
+          #       return
+          #
+          # The guard below must now treat a fully-empty graph set as a failure
+          # too (skipped_graph_names is empty when graph_reads is empty, so the
+          # guard condition needs an explicit empty-graphs arm).
+
+      - action: modify_code
+
+        description: >
+          DP-105 — extend the empty-selection guard so it also fires when NO
+          graphs exist for the dashboard. Two shapes must fail through the SAME
+          guard and the SAME ErrorCode:
+            * graph_reads is empty (graph-less dashboard), and
+            * one or more graphs produced no records (skipped_graph_names).
+          For the graph-less shape the detail must be clear and non-empty, e.g.
+          a dedicated message naming the dashboard with no charts; reuse
+          `_empty_selection_detail` only for the skipped-graph shape (it joins
+          names, which would be empty for a graph-less dashboard).
+
+        code_hint: |
+          if not graph_reads:
+              raise AppException(
+                  code=ErrorCode.PROCESSING_EMPTY_SELECTION,
+                  detail=_empty_dashboard_detail(),   # new helper OR inline literal
+              )
+
+          produced_graph_ids = {record["graph_id"] for record in records}
+          skipped_graph_names = [
+              graph.name for graph in graph_reads if graph.id not in produced_graph_ids
+          ]
+          if skipped_graph_names:
+              detail = _empty_selection_detail(skipped_graph_names)
+              logger.error(
+                  "No aggregates produced for graphs=%s, dashboard_id=%s, task_id=%s",
+                  skipped_graph_names, dashboard_id, task_id,
+              )
+              raise AppException(
+                  code=ErrorCode.PROCESSING_EMPTY_SELECTION,   # was PROCESSING_FAILED
+                  detail=detail,
+              )
+          # NOTE: the guard MUST remain before BOTH clears
+          # (save_aggregates clear_old and clear_dashboard_values).
+
+      - action: modify_code
+
+        description: >
+          DP-104 — add a dedicated terminal message for the empty-selection
+          class so the durable `processing_logs.message` is a distinct sentence
+          rather than the generic "Processing failed". Add the new ErrorCode as
+          a key in `_FAILURE_MESSAGE_BY_CODE`. The sentence stays fixed and
+          bounded; it never contains graph names or exception text (the names go
+          to the new `detail` field, below).
+
+        code_hint: |
+          _FAILURE_MESSAGE_BY_CODE: dict[ErrorCode, str] = {
+              ErrorCode.PROCESSING_FAILED: "Processing failed",
+              ErrorCode.PROCESSING_EMPTY_SELECTION: "Processing failed: no aggregates produced for one or more charts",
+              # ... existing entries unchanged ...
+          }
+
+      - action: modify_code
+
+        description: >
+          DP-104 — surface the composed detail on the durable row. Extend
+          `_update_processing_log_status` with an optional `detail: str | None = None`
+          parameter and, when provided, include `"detail": detail` in the
+          `values` dict (mirroring how `error_code` is conditionally added). At
+          both failure-handler call sites, thread the detail carried by the
+          raised exception: prefer `getattr(e, "detail", None)` — the
+          `AppException` detail composed by the guard — so the graph names reach
+          the row. For the graph-less shape the detail is the guard's
+          dashboard-empty message. Never pass `str(e)`.
+
+        code_hint: |
+          # signature:
+          async def _update_processing_log_status(
+              task_id, status, message, started_at=None, finished_at=None,
+              session=None, error_code=None, detail: str | None = None,
+          ) -> None:
+              ...
+              if error_code is not None:
+                  values["error_code"] = error_code
+              if detail is not None:
+                  values["detail"] = detail[:PROCESSING_LOG_DETAIL_MAX_LENGTH]
+              ...
+
+          # at BOTH failure handlers (test path + production path):
+          await _update_processing_log_status(
+              task_id=task_id,
+              status=ProcessingStatus.FAILED,
+              message=_durable_failure_message(e),
+              finished_at=datetime.now(UTC),
+              session=db_session,            # omitted on the production path
+              error_code=error_code,
+              detail=getattr(e, "detail", None),
+          )
+
+      - action: add_code
+
+        description: >
+          DP-104 — declare a module-level bound for the detail column and a
+          small helper for the graph-less shape. `_empty_selection_detail`
+          already bounds the graph-name list (see `_MAX_SKIPPED_GRAPH_NAMES` and
+          `PROCESSING_LOG_MESSAGE_MAX_LENGTH`); add a parallel bound for the new
+          detail column and a `_empty_dashboard_detail()` helper returning a
+          fixed sentence for the graph-less case.
+
+        code_hint: |
+          # Bound for processing_logs.detail (see models/processing_logs.py).
+          PROCESSING_LOG_DETAIL_MAX_LENGTH = 1000
+
+          def _empty_dashboard_detail() -> str:
+              """Fixed detail for an upload to a dashboard with no charts."""
+              return (
+                  "Dashboard has no charts configured; there is nothing to "
+                  "aggregate. Add at least one chart and upload again."
+              )
+
+          # Also correct the two genuine promises so they describe the now-true
+          # behaviour:
+          #  * the guard comment ("...and reports the skipped graphs to the
+          #    client") — now true via the response `detail` field.
+          #  * `_empty_selection_detail`'s docstring ("...so a client reading the
+          #    failed run knows which charts lost their input") — now true.
+          #  (Do NOT touch the :945-style BaseException comment — it is not a
+          #   promise about client reporting; the validation corrected that citation.)
+
+  # ── DP-104 — error code ──
+  - path: src/mkobi/models/enums.py
+
+    targets:
+      - type: enum
+        name: ErrorCode
+
+    semantic_anchors:
+      processing_errors:
+        type: enum_member
+        value: PROCESSING_FAILED
+
+    changes:
+      - action: add_enum_member
+
+        description: >
+          DP-104 — add the dedicated Processing error code for the
+          empty-selection / graph-less class, in the "Processing errors" group
+          next to `PROCESSING_FAILED`. UPPER_SNAKE_CASE per the enum's contract.
+          Its name/value must not collide with any existing code.
+
+        code_hint: |
+          # Processing errors
+          PROCESSING_FAILED = "PROCESSING_FAILED"
+          PROCESSING_EMPTY_SELECTION = "PROCESSING_EMPTY_SELECTION"
+          PROCESSING_IN_PROGRESS = "PROCESSING_IN_PROGRESS"
+          INVALID_TRANSITION = "INVALID_TRANSITION"
+
+  # ── DP-104 — durable detail column ──
+  - path: src/mkobi/db/models/processing_logs.py
+
+    targets:
+      - type: class
+        name: ProcessingLog
+
+    semantic_anchors:
+      error_code_column:
+        type: field
+        value: error_code
+
+    changes:
+      - action: add_code
+
+        description: >
+          DP-104 — add a NULLABLE `detail: Mapped[str | None]` column
+          (String(1000), nullable=True) after `error_code`. It carries the
+          client-facing detail (the graph names), distinct from the fixed
+          `message`. Nullable so every existing row and every non-empty-selection
+          failure stays valid with no backfill. A matching Alembic migration is
+          required (see below).
+
+        code_hint: |
+          detail: Mapped[str | None] = mapped_column(
+              String(1000),
+              nullable=True,
+          )
+
+  # ── DP-104 — migration (additive, nullable) ──
+  - path: alembic/versions/
+
+    targets:
+      - type: migration
+        name: add_processing_logs_detail
+
+    semantic_anchors:
+      head_at_authoring:
+        type: alembic_revision
+        value: "<current alembic head — run `.\Makefile.ps1 migration-status`>"
+
+    changes:
+      - action: create_migration
+
+        description: >
+          DP-104 — generate a revision that adds the nullable `detail` column to
+          `processing_logs` (`sa.String(length=1000)`, `nullable=True`). Use the
+          canonical `.\Makefile.ps1 migration-new "add processing_logs.detail"`
+          so `down_revision` is pinned to the actual head. Downgrade drops the
+          column. No backfill (column is nullable and semantic".
+          NOTE: D5-3 (DP-103) may also add a migration — author this revision
+          AFTER D5-3 has landed on the branch so the migration chain stays linear.
+
+        code_hint: |
+          op.add_column(
+              "processing_logs",
+              sa.Column("detail", sa.String(length=1000), nullable=True),
+          )
+
+  # ── DP-104 — response model ──
+  - path: src/mkobi/models/data.py
+
+    targets:
+      - type: class
+        name: ProcessingStatusResponse
+
+    semantic_anchors:
+      error_code_field:
+        type: field
+        value: error_code
+
+    changes:
+      - action: add_code
+
+        description: >
+          DP-104 — add an optional `detail: str | None = None` field after
+          `error_code`. It carries the client-visible detail (e.g. the skipped
+          graph names) alongside the fixed `message`/`error_code`. Extend the
+          class docstring to state the field's contract: it is redundant with
+          `message` for most failures (None) and carries structured detail
+          (graph names, no exception text) only for the empty-selection class.
+          Update the `json_schema_extra` example only if it improves clarity
+          (keep wire compatibility; existing clients ignore an absent field).
+
+        code_hint: |
+          # Error code for RFC 7807 compliant error reporting when processing fails
+          error_code: ErrorCode | None = None
+          # Structured, client-facing detail (e.g. names of skipped charts).
+          # None when there is nothing beyond `message`. Never carries raw
+          # exception text.
+          detail: str | None = None
+
+  # ── DP-104 — read path plumbs detail to the response ──
+  - path: src/mkobi/services/data_service.py
+
+    targets:
+      - type: method
+        name: DataService.get_processing_status
+
+    semantic_anchors:
+      response_construction:
+        type: call
+        value: ProcessingStatusResponse
+
+    changes:
+      - action: modify_code
+
+        description: >
+          DP-104 — thread the durable detail into the client response: add
+          `detail=log.detail` to the `ProcessingStatusResponse(...)` construction
+          in `get_processing_status` (the endpoint the frontend polls). No other
+          change to the method.
+
+        code_hint: |
+          return ProcessingStatusResponse(
+              ...
+              error_code=log.error_code,
+              detail=log.detail,
+          )
+
+  # ── DP-104 — response type parity (frontend) ──
+  - path: frontend/src/shared/types/api.types.ts
+
+    targets:
+      - type: interface
+        name: ProcessingStatusResponse
+
+    semantic_anchors:
+      error_code_field:
+        type: field
+        value: error_code
+
+    changes:
+      - action: add_code
+
+        description: >
+          DP-104 — add `detail?: string | null` to the frontend
+          `ProcessingStatusResponse` interface to mirror the backend contract.
+          Type-only; no UI logic change is required by this task (the field is
+          additive and optional, so existing components compile unchanged).
+
+        code_hint: |
+          // Error code for RFC 7807 compliant error reporting when processing fails
+          error_code?: ErrorCode | null
+          // Structured detail (e.g. names of skipped charts); no raw exception text
+          detail?: string | null
+
+tests:
+
+  # ── DP-105 — outcome, not just the call ──
+  - path: tests/test_data_worker.py
+
+    targets:
+      - type: test
+        name: test_store_aggregates_no_graphs
+
+    semantic_anchors:
+      existing_test:
+        type: function
+        value: test_store_aggregates_no_graphs
+
+    changes:
+      - action: modify_code
+
+        description: >
+          DP-105 — the existing test asserts only `execute.assert_called()`,
+          which locks in neither the COMPLETED status nor the absence of stored
+          rows. Rewrite it to assert the OUTCOME: `_store_aggregates` on a
+          graph-less dashboard now RAISES `AppException` with the new
+          `PROCESSING_EMPTY_SELECTION` code, and does NOT call
+          `StorageManager.save_aggregates` / `clear_dashboard_values` (assert
+          no write was issued). Rename if it improves clarity, but keep it in
+          the same class.
+
+        code_hint: |
+          with pytest.raises(AppException) as exc_info:
+              await _store_aggregates(df=df, dashboard_id=dashboard_id,
+                                      task_id=task_id, mode="overwrite",
+                                      db_session=mock_session)
+          assert exc_info.value.code == ErrorCode.PROCESSING_EMPTY_SELECTION
+          assert exc_info.value.detail            # non-empty, clear message
+          # no aggregate write happened:
+          # assert StorageManager.save_aggregates was not called
+
+      - action: add_code
+
+        description: >
+          DP-105 — add an end-to-end outcome test in the real-DB style of
+          `TestEmptyOverwriteSelection` (or a new test in the same module): a
+          dashboard with ZERO graphs, a valid upload, run through
+          `process_csv_background`. Assert: the terminal status is NOT COMPLETED
+          (it is FAILED), `processing_logs.error_code == PROCESSING_EMPTY_SELECTION`,
+          and no `aggregated_data` rows exist for the dashboard. This is the test
+          the finding's recommendation calls for (assert the outcome).
+
+        code_hint: |
+          # graph-less dashboard -> run fails, not COMPLETED, nothing stored
+          with pytest.raises(AppException):
+              await process_csv_background(...)   # no graphs seeded
+          refreshed = await ProcessingLogRepository().get_by_id(task_id, session)
+          assert refreshed.status == ProcessingStatus.FAILED
+          assert refreshed.error_code == ErrorCode.PROCESSING_EMPTY_SELECTION.value
+          # assert zero AggregatedData rows for the dashboard
+
+  # ── DP-104 — detail is durable AND surfaced ──
+  - path: tests/test_data_worker.py
+
+    targets:
+      - type: test
+        name: test_empty_overwrite_selection_fails_and_preserves_state
+
+    semantic_anchors:
+      existing_test:
+        type: function
+        value: test_empty_overwrite_selection_fails_and_preserves_state
+
+    changes:
+      - action: modify_code
+
+        description: >
+          DP-104 — the existing test asserts the detail is NOT durable
+          (`refreshed_log.message == "Processing failed"`). Rule change: the
+          graph-name detail IS now durable in `processing_logs.detail`, and the
+          message is the NEW distinct sentence for `PROCESSING_EMPTY_SELECTION`
+          (not the generic "Processing failed"). Update the assertions:
+          `refreshed_log.detail` contains the skipped graph name;
+          `refreshed_log.error_code == PROCESSING_EMPTY_SELECTION.value`;
+          `refreshed_log.message` equals the new fixed sentence. Keep the
+          existing "previous rows preserved" assertions unchanged.
+
+        code_hint: |
+          assert refreshed_log.status == ProcessingStatus.FAILED
+          assert refreshed_log.error_code == ErrorCode.PROCESSING_EMPTY_SELECTION.value
+          assert "Skipped Graph" in (refreshed_log.detail or "")
+          # message is now the DISTINCT sentence, not the generic default:
+          # assert refreshed_log.message == _FAILURE_MESSAGE_BY_CODE[ErrorCode.PROCESSING_EMPTY_SELECTION]
+
+      - action: add_code
+
+        description: >
+          DP-104 — add a read-path test asserting the detail reaches the
+          CLIENT-facing surface: call `DataService.get_processing_status` for the
+          failed task and assert `response.detail` contains the skipped graph
+          name and `response.error_code == ErrorCode.PROCESSING_EMPTY_SELECTION`.
+          This closes the "reaches a client-visible surface" acceptance criterion
+          (the response field, not just the durable row).
+
+        code_hint: |
+          resp = await data_service.get_processing_status(task_id, user_id, db)
+          assert "Skipped Graph" in (resp.detail or "")
+          assert resp.error_code == ErrorCode.PROCESSING_EMPTY_SELECTION
+
+  # ── DP-104 — durable message table ──
+  - path: tests/test_data_worker.py
+
+    targets:
+      - type: test
+        name: test_durable_failure_message_empty_selection
+
+    changes:
+      - action: add_code
+
+        description: >
+          DP-104 — unit-test `_durable_failure_message` returns the DISTINCT
+          sentence for `PROCESSING_EMPTY_SELECTION` (via an
+          `AppException(code=ErrorCode.PROCESSING_EMPTY_SELECTION, detail=...)`),
+          not the generic `PROCESSING_FAILED` sentence; and that no graph name or
+          exception text appears in the returned message.
+
+        code_hint: |
+          err = AppException(code=ErrorCode.PROCESSING_EMPTY_SELECTION,
+                             detail="graph(s): Foo")
+          msg = _durable_failure_message(err)
+          assert msg == _FAILURE_MESSAGE_BY_CODE[ErrorCode.PROCESSING_EMPTY_SELECTION]
+          assert "Foo" not in msg
+
+
+changes_summary:
+  - "enums.py: add ErrorCode.PROCESSING_EMPTY_SELECTION (Processing group)."
+  - "processing_logs.py: add nullable detail String(1000) column."
+  - "alembic: one additive, nullable revision for the detail column."
+  - "data_worker.py: drop zero-graph early return; guard fires on empty selection AND graph-less dashboard with PROCESSING_EMPTY_SELECTION; distinct durable message; thread detail into the durable write; add PROCESSING_LOG_DETAIL_MAX_LENGTH + _empty_dashboard_detail(); correct the two genuine promises."
+  - "models/data.py: ProcessingStatusResponse gains optional detail field."
+  - "data_service.py::get_processing_status: populate detail from log.detail."
+  - "frontend api.types.ts: mirror detail?: string | null (type-only)."
+  - "tests/test_data_worker.py: outcome tests for DP-105; durable + response detail tests for DP-104."
+
+acceptance_criteria:
+  - "The skipped-graph detail reaches a client-visible surface: ProcessingStatusResponse.detail contains the skipped graph names for an empty-selection failure (asserted in a read-path test)."
+  - "processing_logs.detail on a failed empty-selection run contains the skipped graph names; processing_logs.message is the DISTINCT PROCESSING_EMPTY_SELECTION sentence, not the generic 'Processing failed'."
+  - "processing_logs.error_code is PROCESSING_EMPTY_SELECTION for both the skipped-graph and the graph-less shapes."
+  - "A graph-less dashboard does not silently COMPLETE: the run is FAILED, nothing is stored, and the message/detail are clear."
+  - "No raw exception text is written to any durable or response field (the detail is composed from graph names and the fixed graph-less sentence only)."
+  - "The empty-selection guard remains before BOTH clears (save_aggregates clear_old and clear_dashboard_values); the previous-row-preservation assertions still hold."
+  - "Existing worker tests are green after the two over-broad assertions are corrected to the new ruled behaviour."
+  - "No unrelated code changes; frontend change is type-only."
+
+test_plan:
+  targeted:
+    - ".\Makefile.ps1 test-select -k store_aggregates -v"
+    - ".\Makefile.ps1 test-select -k empty_selection -v"
+    - ".\Makefile.ps1 test-select -k processing_status -v"
+    - ".\Makefile.ps1 test-select -k durable_failure_message -v"
+  gates:
+    - ".\Makefile.ps1 test"
+    - ".\Makefile.ps1 lint"
+    - ".\Makefile.ps1 typecheck"
+    - ".\Makefile.ps1 fe-lint   # if the frontend type change is included"
+
+verification:
+  mode: separate_task
+  # Cross-module (worker + model + service + migration + frontend type) and
+  # behaviour-visible (DP-105 flips a status) -> medium risk -> dedicated
+  # verification task at the end of the block, per the plan's role table
+  # (D5-4: Validator = yes).
+  reason: >
+    Multi-surface change (worker, enum, DB model + migration, response model,
+    service read path) with a behaviour-visible status change; a separate
+    verification task confirms the durable/response detail and the graph-less
+    outcome independently.
+
+verification_steps:
+  - build: ".\Makefile.ps1 up   # or migrate, so the new column exists in dev"
+  - migrate: ".\Makefile.ps1 migration-status   # confirm the detail revision is at head"
+  - test: ".\Makefile.ps1 test"
+  - smoke_check: "lint + typecheck (+ fe-lint); inspect a failed empty-selection run's processing_logs row: message is the distinct sentence, detail names the graphs, error_code is PROCESSING_EMPTY_SELECTION; GET /upload/status/{task_id} returns the same detail"
+
+pass_criteria:
+  - "build/migrate succeed; the detail revision applies and reverts cleanly"
+  - "all tests pass (including the corrected and new worker/empty-selection tests)"
+  - "a failed empty-selection run carries the graph names in both processing_logs.detail and the /upload/status response"
+  - "a graph-less dashboard run is FAILED with nothing stored, never COMPLETED"
+  - "lint, typecheck, fe-lint green; no unrelated files changed"
+
+failure_action: return D5-4-dp-104-105-failure-detail-zero-graph to rework
+
+rollback_notes: >
+  Revert is plain: drop the additive nullable column (migration downgrade) and
+  revert the code changes. The only behaviour-visible change (DP-105) is
+  documented in the commit body. No data backfill is required.

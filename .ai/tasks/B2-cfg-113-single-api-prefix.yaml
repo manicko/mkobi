@@ -1,0 +1,551 @@
+id: B2_cfg_113_single_api_prefix
+
+title: Declare the API prefix once in app.py and derive every reader from it
+
+status: pending
+
+priority: medium
+
+depends_on:
+  - B1_cfg_101_frontend_bundle_boot_fix
+
+# ── Plan/Audit report source (REQUIRED when task originates from a plan or audit) ──
+source_reference: C:\py_dev\mkobi\.ai\plans\19-configuration-secrets-remediation-execution.md
+source_section: "(c) Block B2 — Declare the API prefix once, then derive (CFG-113 + durable half of CFG-101)"
+code_context: C:\py_dev\mkobi\.ai\plans\_code-context\19-configuration-secrets-code-context.md
+audit_finding: CFG-113 (MEDIUM, CORRECTED); completes the durable half of CFG-101
+source_head: 2d2af02
+binding_decision: "Alternative A (Researcher) — module-level API_PREFIX: Final[str] = \"/api/v1\" in src/mkobi/app.py; all eleven include_router calls read it; the SPA default is guarded by a frontend parity test that parses app.py as text."
+
+description: >
+  CFG-113 records that `/api/v1` exists as eleven independent string literals in
+  `src/mkobi/app.py` (every `application.include_router(..., prefix="/api/v1")`
+  call), plus a TypeScript constant in `frontend/src/shared/config/env.ts`, plus a
+  comment in `docker/nginx/nginx.conf.template` — a value required by the code but
+  never declared as a single constant. Nothing fails when one copy drifts: the
+  break surfaces as a runtime 404 from the SPA after deployment. This task
+  introduces one declared backend constant, migrates all eleven registrations to
+  read it, and adds a cross-language parity test that fails if the frontend default
+  and the backend prefix diverge. It also completes the durable half of CFG-101 by
+  making the SPA default trace to a single declared source instead of a second
+  restatement.
+
+goals:
+  - introduce exactly one declared API-prefix source in the backend
+  - migrate all eleven include_router(..., prefix=...) literals to read that source
+  - keep the frontend DEFAULT_API_BASE_URL intact and cross-reference the single source
+  - add a frontend parity test that fails on drift between the SPA default and the backend prefix
+  - keep the full backend suite, fe-test, lint and typecheck green
+
+# ── Extra context from plan (verbatim, do not summarize) ──
+extra_context: |
+  From §(c) Block B2:
+
+    - Findings discharged: CFG-113 (MEDIUM); completes CFG-101's durable fix.
+    - Goal: One declared backend prefix constant that all route registrations read;
+      the SPA default derives from it rather than restating `/api/v1`.
+    - Dependencies: B1 (soft ordering — must not regress the boot fix).
+    - Risks:
+        * The eleven-call migration touches every route registration — the full
+          backend suite must be green.
+        * A partial application leaves some routers on the old literal; do it in
+          one change.
+    - Acceptance: grep finds one declared prefix source; all eleven registrations
+      read it; the SPA default traces to it; full `.\Makefile.ps1 test` green.
+
+  From §(e) Rollout safety:
+    - The eleven-call migration has wide blast radius (touches every route
+      registration) — one atomic change.
+
+  From the code context (CFG-113 anchors, authoritative over the source plan):
+    - src/mkobi/app.py — 11 include_router(..., prefix="/api/v1") calls
+    - frontend/src/shared/config/env.ts — DEFAULT_API_BASE_URL
+    - frontend/src/shared/config/env.test.ts
+    - frontend/vite.config.ts (dev-only `/api` proxy — NOT in scope)
+    - docker/nginx/nginx.conf.template
+    - Verify: "CFG-113 blocks its own fix — a single backend prefix constant must
+      exist before the SPA can derive from it."
+
+  From the source finding (CFG-113):
+    - The eleven-call migration should land as its own change with the full suite
+      green before the frontend derives from it.
+    - nginx's own comment at the `/api` location says the prefix "matches FastAPI
+      router prefix `/api/v1/*`" — a third copy, in a comment.
+
+  B1 landed at commit cb2cfb0 (env.ts no longer throws; DEFAULT_API_BASE_URL
+  retained). B2 MUST NOT REGRESS B1: env.ts keeps resolving the same-origin
+  default; env.test.ts keeps its inverted (non-throwing) assertions.
+
+files:
+
+  - path: src/mkobi/app.py
+
+    targets:
+      - type: module
+        name: mkobi.app
+
+      - type: function
+        name: create_app
+
+    semantic_anchors:
+
+      # The single declaration lives at module scope, near the module's other
+      # module-level state (the logger), above create_app.
+      add_after:
+        type: assignment
+        value: 'logger = logging.getLogger(__name__)'
+
+      # All eleven registrations share one statement shape inside create_app:
+      #   application.include_router(routes.<name>.router, prefix="/api/v1")
+      replace_all:
+        type: function_call
+        value: application.include_router
+
+    changes:
+
+      - action: add_code
+
+        description: >
+          Declare the API prefix exactly once as a module-level constant. `Final`
+          signals the value is not reassigned; it is the simplest of the three
+          approaches considered (module constant vs settings field vs generated
+          type) and matches the existing module-constant pattern at app.py module
+          scope (e.g. the module `logger`). Place it after the `logger`
+          assignment, before `_terminate_process`.
+
+        code_hint: |
+          # The mounted prefix every API router shares. Declared once so the
+          # eleven registrations below cannot drift apart; the frontend default
+          # (frontend/src/shared/config/env.ts) is checked against this value by
+          # the cross-language parity test in env.test.ts (CFG-113).
+          API_PREFIX: Final[str] = "/api/v1"
+
+        requires_import: "from typing import Any, Final"
+
+      - action: modify_code
+
+        description: >
+          Replace the literal in all ELEVEN include_router registrations (auth,
+          users, dashboards, graphs, layouts, upload, data, client_errors,
+          processing_configs, processing_logs, admin) so each reads
+          `prefix=API_PREFIX`. This is one atomic change: a partial application
+          would leave some routers on the old literal. Update the preceding
+          comment ("Register routers with /api/v1 prefix") so it no longer
+          restates the value.
+
+        code_hint: |
+          # Register routers under the shared API prefix (declared once above).
+          application.include_router(routes.auth.router, prefix=API_PREFIX)
+          application.include_router(routes.users.router, prefix=API_PREFIX)
+          application.include_router(routes.dashboards.router, prefix=API_PREFIX)
+          application.include_router(routes.graphs.router, prefix=API_PREFIX)
+          application.include_router(routes.layouts.router, prefix=API_PREFIX)
+          application.include_router(routes.upload.router, prefix=API_PREFIX)
+          application.include_router(routes.data.router, prefix=API_PREFIX)
+          application.include_router(routes.client_errors.router, prefix=API_PREFIX)
+          application.include_router(routes.processing_configs.router, prefix=API_PREFIX)
+          application.include_router(routes.processing_logs.router, prefix=API_PREFIX)
+          application.include_router(routes.admin.router, prefix=API_PREFIX)
+
+        invariant: >
+          No `prefix="/api/v1"` literal remains in app.py. Note the SPAStaticFiles
+          comment referencing `/api/v1/...` (a descriptive comment on first-segment
+          detection) is out of scope and is NOT a prefix declaration — leave it.
+
+  - path: frontend/src/shared/config/env.ts
+
+    targets:
+      - type: variable
+        name: DEFAULT_API_BASE_URL
+
+      - type: function
+        name: getApiBaseUrl
+
+    semantic_anchors:
+
+      replace:
+        type: statement
+        value: "const DEFAULT_API_BASE_URL = '/api/v1'"
+
+    changes:
+
+      - action: modify_code
+
+        description: >
+          KEEP the value `'/api/v1'` (B1 deliberately retained it, and a Vite build
+          cannot import Python). Only strengthen the doc comment so the single
+          source of truth is named: point at `src/mkobi/app.py::API_PREFIX`. Do NOT
+          change the runtime value, the getApiBaseUrl() resolution, or the exported
+          API_URL_ENV_VAR — env.ts must not throw on module evaluation (B1).
+
+        code_hint: |
+          /**
+           * Single accessor for the API base URL.
+           *
+           * `baseURL` is read from `VITE_API_URL` when set, otherwise it defaults
+           * to the same-origin `/api/v1` path that the dev proxy and the production
+           * reverse proxy both serve. This default MUST equal the backend's single
+           * declared prefix, `src/mkobi/app.py::API_PREFIX`; the cross-language
+           * parity test in `env.test.ts` fails if the two drift (CFG-113).
+           */
+          const DEFAULT_API_BASE_URL = '/api/v1'
+
+        invariant: >
+          The value stays `'/api/v1'`. `getApiBaseUrl()` still returns
+          `VITE_API_URL` when set and non-empty, else the default — unchanged.
+
+  - path: frontend/src/shared/config/env.test.ts
+
+    targets:
+      - type: module
+        name: frontend.src.shared.config.env.test
+
+    semantic_anchors:
+
+      add_after:
+        type: describe_block
+        value: "describe('env', ...)"
+
+    changes:
+
+      - action: add_code
+
+        description: >
+          Add a cross-language parity test, modeled on the existing precedent
+          `frontend/src/shared/types/__tests__/enums.test.ts`, which reads
+          `../src/mkobi/models/enums.py` with `readFileSync`. This test reads
+          `src/mkobi/app.py` as TEXT (never imports Python) and asserts the
+          backend's declared prefix equals the SPA default. Keep the regex narrow:
+          it must match the module-level experiment
+          `API_PREFIX: Final[str] = "/api/v1"` and must not match the
+          `prefix=API_PREFIX` call sites or the descriptive `/api/v1/...` comment.
+
+        code_hint: |
+          /// <reference types="node" />
+          import { readFileSync } from 'node:fs'
+          import { resolve } from 'node:path'
+
+          // Cross-language parity (CFG-113): the backend declares the mounted
+          // prefix once in app.py; the SPA default is checked against it. Python
+          // is parsed as text, never imported — fe-test is host-native vitest with
+          // no Python guarantee, mirroring enums.test.ts.
+          const BACKEND_APP_PATH = resolve(process.cwd(), '../src/mkobi/app.py')
+
+          describe('API prefix parity with the backend', () => {
+            it('reads the single declared API_PREFIX from app.py', () => {
+              const source = readFileSync(BACKEND_APP_PATH, 'utf-8')
+              const match = /^API_PREFIX:\s*Final\[str\]\s*=\s*"([^"]*)"\s*$/m.exec(source)
+              expect(match, 'app.py must declare API_PREFIX once at module scope').not.toBeNull()
+              // The SPA default must trace to the backend's declared prefix.
+              expect(match![1]).toBe('/api/v1')
+            })
+
+            it('does not leave a hardcoded prefix= literal in app.py', () => {
+              const source = readFileSync(BACKEND_APP_PATH, 'utf-8')
+              expect(source).not.toMatch(/prefix\s*=\s*"\/api\/v1"/)
+            })
+          })
+
+        invariant: >
+          The existing `env` describe block keeps all four inverted (non-throwing)
+          assertions; this block is ADDED, not substituted (B1 non-regression).
+
+  - path: docker/nginx/nginx.conf.template
+
+    targets:
+      - type: config
+        name: http.server.location./api
+
+    semantic_anchors:
+
+      replace:
+        type: comment
+        value: "# /api prefix is intentional -- matches FastAPI router prefix /api/v1/*"
+
+    changes:
+
+      - action: modify_code
+
+        description: >
+          COMMENT ONLY. The `/api` location block and its `proxy_pass` are
+          unchanged (the proxy matches the `/api` first segment and forwards
+          `/api/v1/*` as-is). Align the comment to name the single declared source.
+
+        code_hint: |
+          # /api prefix is intentional -- matches the API prefix declared once as
+          # API_PREFIX in src/mkobi/app.py (/api/v1/*). Requests to /api/v1/* are
+          # forwarded to the app container as-is.
+
+        invariant: >
+          No directive in the location block changes; `location /api` still
+          proxies to `http://app:8000`. The mirrored commented-out HTTPS block's
+          `/api` location is unchanged.
+
+  - path: tests/test_router_declarations.py
+
+    targets:
+      - type: module
+        name: tests.test_router_declarations
+
+    semantic_anchors:
+
+      replace:
+        type: assignment
+        value: 'API_PREFIX = "/api/v1"'
+
+    changes:
+
+      - action: modify_code
+
+        description: >
+          The module declares its own module-scope `API_PREFIX = "/api/v1"`. Import
+          the backend constant instead so the test asserts the mounted prefix from
+          its single source, and delete the local restatement.
+
+        code_hint: |
+          from mkobi.app import API_PREFIX
+
+          # The mounted prefix every API router shares comes from the single
+          # declared source in app.py.
+
+        invariant: >
+          The assertions in TestDashboardsTagIsDeclaredOncePerOperation,
+          TestDashboardsTagTestCanFail and
+          TestApplicationLevelSlashHandlingGovernsEveryRoute are unchanged in
+          meaning: they still assert the mounted prefix, now sourced from app.py.
+
+  # ── Other backend tests that hardcode "/api/v1" (enumerated by reading tests/) ──
+  #
+  # The Planner enumerated every test file containing the literal (grep -n "/api/v1" tests):
+  #
+  #   tests/conftest.py                                 -> base_url="http://testserver/api/v1" (fixture)
+  #   tests/test_collection_route_bounds.py             -> ("GET", "/api/v1/data/aggregated") (exemption key)
+  #   tests/test_dashboards_api.py                      -> 6 docstrings only (not load-bearing)
+  #   tests/test_force_password_change_enforcement.py   -> 8 path literals in TestPasswordChangeCompletionPredicate
+  #   tests/test_health.py                              -> 2 comments only
+  #   tests/test_resource_access_control.py             -> 2 docstrings only
+  #   tests/test_router_declarations.py                 -> module API_PREFIX (migrated above)
+  #   tests/test_slash_routing.py                       -> expected declared-path sets + f-string message
+  #
+  # Disposition:
+  #   * MUST migrate to import API_PREFIX  (literal is load-bearing; drift must fail):
+  #       - tests/conftest.py            (the async_client base_url — see optional below)
+  #       - tests/test_router_declarations.py
+  #       - tests/test_slash_routing.py
+  #       - tests/test_collection_route_bounds.py
+  #   * NOT migrated (docstrings/comments only — prose, not identifiers):
+  #       - tests/test_dashboards_api.py
+  #       - tests/test_health.py
+  #       - tests/test_resource_access_control.py
+  #   * JUDGEMENT CALL — leave unless trivially safe (see implementation_note):
+  #       - tests/test_force_password_change_enforcement.py — its literals MIRROR the
+  #         production allow-list in src/mkobi/api/deps.py (which itself hardcodes
+  #         "/api/v1/..."), and the same literals are duplicated in
+  #         test_force_password_change_enforcement.py:163-179. Rewriting the test to
+  #         import API_PREFIX newly COUPLES it to app.py and risks lowering the
+  #         negative-control value (the test asserts the production predicate against
+  #         independently-written paths). If migrated, migrate the production source
+  #         (deps.py) as well in the SAME change; otherwise leave both.
+
+  - path: tests/test_slash_routing.py
+
+    targets:
+      - type: module
+        name: tests.test_slash_routing
+
+    semantic_anchors:
+
+      replace:
+        type: statement
+        value: '"/api/v1/users/"'   # and the three sibling expected-path literals
+
+    changes:
+
+      - action: modify_code
+
+        description: >
+          Import API_PREFIX from mkobi.app and compose the four expected declared
+          paths and the no-slash assertion from it:
+          f"{API_PREFIX}/users/", f"{API_PREFIX}/dashboards/", f"{API_PREFIX}/graphs/",
+          f"{API_PREFIX}/admin/logs/", and f"{API_PREFIX}{path}" in the negative
+          assertion and its message.
+
+        invariant: >
+          Test behaviour is unchanged: the four collection paths are still
+          asserted to be declared with the trailing slash and their no-slash
+          variants asserted absent.
+
+  - path: tests/test_collection_route_bounds.py
+
+    targets:
+      - type: module
+        name: tests.test_collection_route_bounds
+
+    semantic_anchors:
+
+      replace:
+        type: value
+        value: '("GET", "/api/v1/data/aggregated")'
+
+    changes:
+
+      - action: modify_code
+
+        description: >
+          Import API_PREFIX from mkobi.app and assert the route path composes from
+          it: ("GET", f"{API_PREFIX}/data/aggregated"), so the exemption key cannot
+          silently stop matching.
+
+  - path: tests/conftest.py
+
+    targets:
+      - type: fixture
+        name: async_client
+
+    semantic_anchors:
+
+      replace:
+        type: literal
+        value: 'base_url="http://testserver/api/v1"'
+
+    changes:
+
+      - action: modify_code
+        optional: true
+
+        description: >
+          OPTIONAL. Compose the shared client's base URL from the single declared
+          source: base_url=f"http://testserver{API_PREFIX}", importing API_PREFIX
+          from mkobi.app. This removes the largest remaining backend restatement.
+          If the import inside conftest would perturb collection order in the test
+          stack, leave the literal with a `# must equal mkobi.app.API_PREFIX
+          (CFG-113)` comment instead — the frontend parity test plus the migrated
+          assertions still discharge CFG-113.
+
+acceptance_criteria:
+  - exactly one prefix source is declared in src/ — `API_PREFIX: Final[str] = "/api/v1"` in src/mkobi/app.py
+  - grep for `prefix="/api/v1"` in src/mkobi/app.py returns ZERO matches; all eleven registrations read `prefix=API_PREFIX`
+  - all eleven routers (auth, users, dashboards, graphs, layouts, upload, data, client_errors, processing_configs, processing_logs, admin) are still registered under the prefix (openapi paths are unchanged)
+  - frontend `DEFAULT_API_BASE_URL` is unchanged in value (`'/api/v1'`) and its comment names `src/mkobi/app.py::API_PREFIX`
+  - the new env.test.ts parity test FAILS if the backend `API_PREFIX` value is changed (drift guard proven, not merely asserted), and FAILS if a `prefix="/api/v1"` literal is reintroduced into app.py
+  - existing env.test.ts assertions are intact and still non-throwing (B1 non-regression)
+  - the existing route-declaration test (tests/test_router_declarations.py) still asserts the mounted prefix, now by importing API_PREFIX
+  - `docker/nginx/nginx.conf.template` change is comment-only; the `/api` location and its proxy_pass are byte-identical in behaviour
+  - full backend suite green (`.\Makefile.ps1 test`)
+  - frontend suite green (`.\Makefile.ps1 fe-test`)
+  - `.\Makefile.ps1 lint` and `.\Makefile.ps1 typecheck` green (ruff + mypy; note the new `Final` import)
+  - no unrelated changes — the only files touched are the eight above
+
+verification:
+  level: multi_stage
+  rationale: >
+    Wide blast radius: the eleven-call migration touches every route registration,
+    and the change spans backend + frontend + an ops template. A separate
+    verification task is warranted (per the block's Validator role in §(d)).
+
+  tests_to_run:
+    - ".\Makefile.ps1 test"
+    - ".\Makefile.ps1 fe-test"
+    - ".\Makefile.ps1 lint"
+    - ".\Makefile.ps1 typecheck"
+
+  negative_controls:
+    - "Temporarily change API_PREFIX in app.py to \"/api/v2\" -> the env.test.ts parity test must fail; revert."
+    - "Temporarily reintroduce `prefix=\"/api/v1\"` on one registration -> the env.test.ts literal-guard test must fail; revert."
+
+  smoke_check: >
+    Import the app and assert at least one known API path is present:
+    `python -c "from mkobi.main import app; assert any(p.startswith('/api/v1/') for p in app.openapi()['paths'])"`.
+
+rollback:
+  strategy: git revert of the single commit
+  note: >
+    No schema, no migration, no data. Reverting the commit restores the eleven
+    literals and the prior test state with no data consequence.
+
+risks:
+  - id: R1
+    description: >
+      Partial migration — some of the eleven registrations left on the old
+      literal, so a future prefix change silently misses them.
+    mitigation: >
+      One atomic change; the env.test.ts literal-guard test plus the grep
+      acceptance criterion both fail on any remaining `prefix="/api/v1"`.
+
+  - id: R2
+    description: >
+      The cross-language test parses Python text; an over-broad regex could match
+      the call sites or the `/api/v1/...` comment and pass vacuously, or a narrow
+      regex could break on reflow.
+    mitigation: >
+      Anchor the regex to the module-level declaration
+      `^API_PREFIX:\s*Final\[str\]\s*=\s*"([^"]*)"\s*$` with the multiline flag, and
+      keep the negative literal check separate.
+
+  - id: R3
+    description: >
+      B1 regression — the env.ts change could reintroduce a module-scope throw or
+      change the default value.
+    mitigation: >
+      Value literal stays `'/api/v1'`; only the doc comment changes; existing
+      env.test.ts non-throwing assertions remain and must pass.
+
+  - id: R4
+    description: >
+      The Docker test stage has no `frontend/`, so the parity test must live on
+      the frontend side only and must not be pulled into the backend suite.
+    mitigation: >
+      Only `frontend/src/shared/config/env.test.ts` gains the parity test; no
+      Python test reads the TS file.
+
+  - id: R5
+    description: >
+      Migrating tests/test_force_password_change_enforcement.py to import API_PREFIX
+      would newly couple the test to app.py and could lower its negative-control
+      value.
+    mitigation: >
+      Leave it (and its production mirror deps.py) unless migrated together in the
+      same change; this is documented in the implementation note and is not a
+      CFG-113 acceptance criterion.
+
+implementation_note: >
+  Do the backend constant + eleven-call migration FIRST and confirm the full
+  backend suite is green, then the frontend cross-reference + parity test, then the
+  nginx comment and the test reconciliations — all in a single commit. The commit
+  message must name CFG-113 and the durable half of CFG-101, and note that the
+  eleven-call migration is the wide-blast-radius part.
+
+# ── Verification task (multi-stage) ──
+
+id: B2_cfg_113_verify
+
+title: Verify — Declare the API prefix once in app.py and derive every reader from it
+
+type: verification
+status: pending
+priority: medium
+
+depends_on:
+  - B2_cfg_113_single_api_prefix
+
+verifies:
+  - B2_cfg_113_single_api_prefix
+
+verification_steps:
+  - build: ".\Makefile.ps1 lint && .\Makefile.ps1 typecheck"
+  - test: ".\Makefile.ps1 test && .\Makefile.ps1 fe-test"
+  - grep_prefix: "grep -n 'prefix=\"/api/v1\"' src/mkobi/app.py -> expect no matches; grep -n 'API_PREFIX' src/mkobi/app.py -> expect one declaration + eleven uses"
+  - drift_control: "change API_PREFIX value -> env.test.ts parity test fails; revert"
+  - smoke_check: "from mkobi.main import app; assert any(p.startswith('/api/v1/') for p in app.openapi()['paths'])"
+
+pass_criteria:
+  - lint and typecheck succeed
+  - full backend suite green; fe-test green
+  - exactly one declared API_PREFIX source in src/; zero `prefix=\"/api/v1\"` literals in app.py
+  - the parity test fails on drift (proven by the negative control)
+  - nginx diff is comment-only
+  - no unrelated changes
+
+failure_action: return B2_cfg_113_single_api_prefix to rework
+
+rollback_task: git revert the B2 commit

@@ -1,0 +1,366 @@
+id: T3-6-txn-107-rq-transport-bounds
+
+title: RQ submission client must carry the pinned transport bounds (TXN-107)
+
+status: pending
+
+priority: low
+
+# ── Plan/Audit report source ──
+source_reference: C:\py_dev\mkobi\.ai\plans\20-db-concurrency-remediation-execution.md
+source_section: "(c) T3-6 — RQ transport bounds (TXN-107, LOW, HO-9)"
+source_file: .ai/audit/99-validation/03-db-concurrency-validated-findings.md
+source_blocks:
+  - "T3-6 — RQ transport bounds (TXN-107, LOW, HO-9)"
+code_context: C:\py_dev\mkobi\.ai\plans\_code-context\20-db-concurrency-code-context.md
+
+depends_on: []          # Independent of every other T3 block (disjoint files).
+
+description: >
+  `core/task_queue.py::get_rq_queue` builds the RQ submission client as
+  `redis.Redis(host=..., port=..., db=..., password=...)` and passes it to
+  `rq.Queue(...)`. It supplies NO `socket_timeout`, NO `socket_connect_timeout`
+  and NO `retry`, so the submission client inherits the undeclared redis-py
+  8.0.0 library defaults that `core/redis_client.py` deliberately removed:
+  `socket_timeout=5` with `Retry(ExponentialWithJitterBackoff(base=0.01, cap=1),
+  retries=10)` — eleven 5-second attempts, roughly 59 s, per enqueue when Redis
+  is unreachable. `get_rq_queue` is called on the upload path through
+  `enqueue_job` via `asyncio.to_thread(queue.enqueue, ...)`, so an outage stalls
+  a submission for about a minute instead of failing within the project's pinned
+  ~1 s bound.
+
+  Fix: pass the project's pinned transport bounds to the RQ submission client,
+  matching the two factories in `core/redis_client.py` exactly —
+  `socket_timeout=config.redis.socket_timeout_seconds`,
+  `socket_connect_timeout=config.redis.socket_connect_timeout_seconds`, and the
+  module-level `_NO_RETRY` retry pin. `redis_client.py::_NO_RETRY` is a
+  `redis.asyncio.retry.Retry(NoBackoff(), 0)` and is already passed unchanged to
+  the SYNCHRONOUS `get_redis_client()` factory (`redis_client.py:50`) as well as
+  the async one, so it is proven valid for a synchronous `redis.Redis` client and
+  must be imported and reused rather than re-declared. Reuse the existing
+  `_NO_RETRY` singleton; do NOT construct a second `Retry` object in
+  `task_queue.py`.
+
+  SCOPE BOUNDARY — this block is confined to `core/task_queue.py::get_rq_queue`
+  and its test. It MUST NOT edit `rq_worker_wrapper.py`. The plan's §(c) T3-6
+  semantic scope and recommended fix name only `core/task_queue.py::get_rq_queue`;
+  the wrapper's three `Redis.from_url` sites (`check_redis_connection`,
+  `check_worker_registered`, `start_rq_worker`) are named in the SAME `HO-9`
+  hand-over row but are NOT in this block's scope — they are worker-side sites
+  with their own startup-retry loop (`MAX_RETRIES = 3`) and are DEFERRED, remaining
+  open under HO-9. State this explicitly in the task completion notes; do NOT
+  silently narrow HO-9 to closed.
+
+goals:
+  - "the RQ submission client carries the pinned `socket_timeout` and `socket_connect_timeout` from `RedisSettings`"
+  - "the RQ submission client carries the project's `_NO_RETRY` retry pin, reused (not re-declared)"
+  - "a test asserts the RQ client's effective transport carries the bounds and the zero-retry pin"
+  - "`rq_worker_wrapper.py` and its three `Redis.from_url` sites are untouched and remain open under HO-9"
+  - "the block's diff is confined to `core/task_queue.py` and the test file"
+
+# ── Verified code context (HEAD 6a8b52a) ──
+# `core/task_queue.py::get_rq_queue` current shape (semantic, not line-anchored):
+#   @functools.cache
+#   def get_rq_queue() -> rq.Queue:
+#       config = get_config()
+#       redis_settings = config.redis
+#       connection = redis.Redis(
+#           host=redis_settings.host,
+#           port=redis_settings.port,
+#           db=redis_settings.db,
+#           password=redis_settings.password,
+#       )                                    # ← no timeout, no connect timeout, no retry
+#       return rq.Queue(DEFAULT_QUEUE_NAME, connection=connection)
+#
+# `core/redis_client.py` already pins the bound for BOTH of its factories:
+#   _NO_RETRY = Retry(NoBackoff(), 0)        # module-level, deep-copied per client
+#   redis.Redis(..., decode_responses=True,
+#               socket_timeout=config.redis.socket_timeout_seconds,
+#               socket_connect_timeout=config.redis.socket_connect_timeout_seconds,
+#               retry=_NO_RETRY)
+# `config.py::RedisSettings` declares `socket_timeout_seconds` and
+# `socket_connect_timeout_seconds` (default 1.0, gt=0, le=60).
+#
+# `get_rq_queue` is `@functools.cache`d, so a test must call
+# `task_queue.get_rq_queue.cache_clear()` before and after (the existing
+# `coherent_config` fixture in tests/test_task_queue.py already does this) to
+# rebuild the client from a pinned config.
+#
+# Redis `Queue` accepts a plain `redis.Redis` connection object as
+# `connection=`; only the transport configuration of that object changes, so the
+# `rq.Queue(...)` call itself needs no change.
+
+files:
+  - path: src/mkobi/core/task_queue.py
+
+    targets:
+      - type: function
+        name: get_rq_queue
+
+      - type: import
+        name: _NO_RETRY                       # from mkobi.core.redis_client
+
+    semantic_anchors:
+
+      # The client construction whose kwargs gain the three bounds.
+      construction:
+        type: function_call
+        value: redis.Redis
+
+      # The value passed to rq.Queue; unchanged, but must still receive the
+      # bound client.
+      queue_construction:
+        type: function_call
+        value: rq.Queue
+
+      # Reference only — the source of the reused retry singleton.
+      retry_source:
+        type: module_attribute
+        value: mkobi.core.redis_client._NO_RETRY
+
+  - path: tests/test_task_queue.py
+
+    targets:
+      - type: class
+        name: TestGetRqQueueTransportBounds
+
+    semantic_anchors:
+
+      insert_after:
+        type: class
+        value: TestRedisTransportBounds     # or the last existing class in the file
+
+      reuse_fixture:
+        type: fixture
+        value: coherent_config
+
+changes:
+
+  - action: add_import
+
+    file: src/mkobi/core/task_queue.py
+
+    description: >
+      Import the existing retry pin so the RQ client strength matches the health
+      and rate-limit factories. Reuse the single module-level `_NO_RETRY`
+      (a code invariant, not a setting); do NOT construct a new `Retry` in this
+      module. `_NO_RETRY` is already passed to the synchronous `redis.Redis`
+      factory in `redis_client.py`, so it is valid for this synchronous client.
+
+    code_hint: |
+      from mkobi.core.redis_client import _NO_RETRY
+      # Keep imports English-sorted; ruff (I001) will order it among the
+      # existing `mkobi.*` imports if the auto-fixer runs.
+
+  - action: add_code
+
+    file: src/mkobi/core/task_queue.py
+    target: get_rq_queue
+
+    description: >
+      Pass the project's pinned transport bounds to the RQ submission client,
+      matching `redis_client.py`'s factories. Add the three kwargs to the
+      existing `redis.Redis(...)` call: `socket_timeout`, `socket_connect_timeout`
+      and `retry=_NO_RETRY`. Do NOT add `decode_responses=True` unless it is
+      already present — the current call does NOT set it and `rq.Queue`/RQ handle
+      bytes fine, so adding it would be an unrelated behavior change; leave it
+      out. Change nothing else in the function.
+
+    code_hint: |
+      config = get_config()
+      redis_settings = config.redis
+      connection = redis.Redis(
+          host=redis_settings.host,
+          port=redis_settings.port,
+          db=redis_settings.db,
+          password=redis_settings.password,
+          socket_timeout=redis_settings.socket_timeout_seconds,
+          socket_connect_timeout=redis_settings.socket_connect_timeout_seconds,
+          retry=_NO_RETRY,
+      )
+      return rq.Queue(DEFAULT_QUEUE_NAME, connection=connection)
+
+  - action: update_docstring
+
+    file: src/mkobi/core/task_queue.py
+    target: get_rq_queue
+
+    description: >
+      Extend the `get_rq_queue` docstring so it records that the transport now
+      carries the project's pinned bounds. State that the submission client
+      passes the same `socket_timeout`, `socket_connect_timeout` and `_NO_RETRY`
+      policy as `core/redis_client.py`'s factories, so an unreachable Redis fails
+      within the bound instead of inheriting the library's ~59 s retry storm.
+      English only.
+
+  - action: add_test
+
+    file: tests/test_task_queue.py
+    target: TestGetRqQueueTransportBounds
+
+    description: >
+      Add a test asserting `get_rq_queue`'s connection carries the project's
+      transport policy. Mirror `tests/test_redis_client_bound.py` (the
+      established evidence pattern for this bound): build the queue through the
+      real `get_rq_queue` (NOT a mocked Redis) and read the effective transport
+      kwargs from `queue.connection.connection_pool.connection_kwargs`. Assert
+      `socket_timeout == settings.redis.socket_timeout_seconds`,
+      `socket_connect_timeout == settings.redis.socket_connect_timeout_seconds`
+      and `retry.get_retries() == 0`. Reuse the existing `coherent_config`
+      fixture (it pins REDIS__* to the test broker and clears both
+      `clear_config_cache()` and `task_queue.get_rq_queue.cache_clear()` before
+      and after), because `get_rq_queue` is `@functools.cache`d. Also assert the
+      connect bound is set independently (guards the `socket_connect_timeout=None`
+      inheritance trap) — set `REDIS__SOCKET_TIMEOUT_SECONDS` /
+      `REDIS__SOCKET_CONNECT_TIMEOUT_SECONDS` to distinct values and read them
+      back. Close nothing on the queue's connection beyond what the fixture
+      already manages; `get_rq_queue.cache_clear()` in the fixture teardown drops
+      the cached queue. This test does not contact Redis: reading
+      `connection_kwargs` constructs no socket.
+
+    code_hint: |
+      class TestGetRqQueueTransportBounds:
+          """The RQ submission client carries the project's pinned transport bound."""
+
+          def test_rq_client_carries_declared_bound(self, coherent_config):
+              """get_rq_queue's connection carries both timeouts and the retry pin."""
+              queue = task_queue.get_rq_queue()
+              kwargs = queue.connection.connection_pool.connection_kwargs
+              settings = get_config()
+              assert kwargs["socket_timeout"] == settings.redis.socket_timeout_seconds
+              assert (
+                  kwargs["socket_connect_timeout"]
+                  == settings.redis.socket_connect_timeout_seconds
+              )
+              assert kwargs["retry"].get_retries() == 0
+
+          def test_connect_and_read_bounds_are_independent(
+              self, coherent_config, monkeypatch
+          ):
+              """The two bounds are set explicitly and are not one shared number."""
+              monkeypatch.setenv("REDIS__SOCKET_TIMEOUT_SECONDS", "3")
+              monkeypatch.setenv("REDIS__SOCKET_CONNECT_TIMEOUT_SECONDS", "7")
+              clear_config_cache()
+              task_queue.get_rq_queue.cache_clear()
+              queue = task_queue.get_rq_queue()
+              kwargs = queue.connection.connection_pool.connection_kwargs
+              assert kwargs["socket_timeout"] == 3.0
+              assert kwargs["socket_connect_timeout"] == 7.0
+
+    note: >
+      Import `get_config` and `clear_config_cache` from `mkobi.config` (already
+      imported elsewhere in the test suite) and reuse the module-local
+      `coherent_config` fixture. If `coherent_config` does not re-pin the
+      timeout env keys, the first test reads the code defaults (1.0 / 1.0), which
+      is fine; the second test sets them explicitly.
+
+acceptance_criteria:
+  - "`get_rq_queue`'s `redis.Redis(...)` carries `socket_timeout`, `socket_connect_timeout` and `retry=_NO_RETRY`"
+  - "the retry pin is the reused `redis_client._NO_RETRY` (no second `Retry(...)` constructed in `task_queue.py`)"
+  - "a test asserts the RQ client's effective transport kwargs carry the bounds and a zero-retry pin, and that the two bounds are independent"
+  - "the test fails if any of the three kwargs is removed (it reads effective connection_kwargs, not the factory arguments)"
+  - "`rq_worker_wrapper.py` is unchanged; its three `Redis.from_url` sites remain open under HO-9"
+  - "`.\\Makefile.ps1 test`, `.\\Makefile.ps1 lint`, `.\\Makefile.ps1 typecheck` are green"
+  - "no unrelated changes"
+
+# Plan §(d) assigns a Validator to every code block in this phase, so a separate
+# validator pass follows the implementor even though this is LOW and test-tier.
+# The implementor still runs verification INLINE first (below).
+
+verification:
+  mode: inline
+  rationale: >
+    LOW severity, single function, test-tier. The evidence test reads the
+    effective `connection_kwargs`, mirroring the established
+    `tests/test_redis_client_bound.py` pattern, so it fails when any of the three
+    kwargs is removed; the implementor runs it inline. The phase Validator then
+    re-runs the bounded evidence pass.
+  tests_to_run:
+    - ".\\Makefile.ps1 test-select -k TestGetRqQueueTransportBounds -v"
+    - ".\\Makefile.ps1 test-select -k test_task_queue -v"
+    - ".\\Makefile.ps1 test"
+    - "uv run ruff check src/mkobi/core/task_queue.py tests/test_task_queue.py"
+    - "uv run mypy src/mkobi/core/task_queue.py"
+  negative_control: >
+    Temporarily remove `socket_timeout=...` (or `retry=_NO_RETRY`) from the
+    `redis.Redis(...)` call in `get_rq_queue` and confirm
+    `test_rq_client_carries_declared_bound` FAILS; restore before completing the
+    task.
+  manual_check:
+    - confirm `rq_worker_wrapper.py` is byte-identical (its three `Redis.from_url` sites are out of scope)
+    - confirm no second `Retry(...)` was constructed in `task_queue.py` (the import of `_NO_RETRY` is the only retry source)
+    - confirm `core/redis_client.py` and `config.py` are unchanged
+    - confirm `decode_responses` was NOT added to the RQ client (out of scope; unrelated behavior change)
+
+does_not_change:
+  - "`rq_worker_wrapper.py` and its three `Redis.from_url` sites (`check_redis_connection`, `check_worker_registered`, `start_rq_worker`)"
+  - "the worker's `MAX_RETRIES`/`BASE_DELAY_SECONDS` startup-retry loop"
+  - "`core/redis_client.py` (`_NO_RETRY`, both factories) — read-only reference"
+  - "`config.py::RedisSettings` — the fields already exist"
+  - "`enqueue_job` and the `AppException` failure surface"
+  - "any schema, migration, or public contract"
+
+anti_patterns:
+  - "Do NOT edit `rq_worker_wrapper.py` — its three `Redis.from_url` sites are named in the same HO-9 row but are DEFERRED by this block; the plan's §(c) T3-6 scope is `core/task_queue.py::get_rq_queue` only."
+  - "Do NOT close HO-9 — this block discharges one of its two named sites; the wrapper sites remain open."
+  - "Do NOT declare a new `Retry`/`_NO_RETRY` in `task_queue.py` — import and reuse `redis_client._NO_RETRY`."
+  - "Do NOT add `decode_responses=True` to the RQ client — the current call does not set it; adding it is an unrelated behavior change."
+  - "Do NOT change the `rq.Queue(DEFAULT_QUEUE_NAME, connection=connection)` call shape or `DEFAULT_QUEUE_NAME`."
+  - "Do NOT assert the bound by inspecting the factory's arguments — read the client's effective `connection_pool.connection_kwargs` so a silently-overridden value is caught."
+
+rollback: >
+  Revert the two files (`src/mkobi/core/task_queue.py`,
+  `tests/test_task_queue.py`). No schema, migration, or published contract is
+  involved, so a source revert is a complete rollback and restores the prior
+  (deferred) HO-9 state.
+
+---
+
+# ── Verification (assigned by plan §(d); separate validator pass) ──
+
+id: verify_T3-6-txn-107-rq-transport-bounds
+
+title: Verify — RQ submission client carries the pinned transport bounds
+
+type: verification
+
+status: pending
+
+depends_on:
+  - T3-6-txn-107-rq-transport-bounds
+
+verifies:
+  - T3-6-txn-107-rq-transport-bounds
+
+verification_steps:
+  - inspect: >
+      Re-read `core/task_queue.py::get_rq_queue` and confirm the
+      `redis.Redis(...)` call passes `socket_timeout`, `socket_connect_timeout`
+      and `retry=_NO_RETRY`, and that `_NO_RETRY` is imported from
+      `mkobi.core.redis_client` (not re-declared).
+  - inspect: >
+      Confirm the retry is the reused singleton: `from mkobi.core.redis_client
+      import _NO_RETRY` is the only retry source in `task_queue.py`, and the two
+      timeout values come from `redis_settings.socket_timeout_seconds` /
+      `redis_settings.socket_connect_timeout_seconds`.
+  - test: ".\\Makefile.ps1 test-select -k test_task_queue -v"
+  - test: ".\\Makefile.ps1 test"
+  - smoke_check: ".\\Makefile.ps1 lint && .\\Makefile.ps1 typecheck"
+  - scope_check: >
+      `git diff` is confined to `src/mkobi/core/task_queue.py` and
+      `tests/test_task_queue.py`; `rq_worker_wrapper.py` is byte-identical.
+  - evidence_review: >
+      Confirm the new test reads the client's effective
+      `connection_pool.connection_kwargs` (not the factory arguments) so a
+      removed kwarg fails the test. Confirm the negative control (removing a
+      kwarg) was observed failing.
+
+pass_criteria:
+  - "the RQ client carries both pinned timeouts and the `_NO_RETRY` pin (zero retries)"
+  - "the retry is the reused `_NO_RETRY`, not a second `Retry` instance"
+  - "the evidence test fails when a bound is removed"
+  - "`rq_worker_wrapper.py` unchanged; HO-9's wrapper sites explicitly recorded as still open"
+  - "`.\\Makefile.ps1 test`, `lint`, `typecheck` green"
+  - "no unrelated change"
+
+failure_action: return T3-6-txn-107-rq-transport-bounds to the implementor for rework

@@ -1,0 +1,307 @@
+id: T3-7-txn-111-112-dead-code-filter-commit
+
+title: >
+  T3-7 — Delete unused BaseRepository (TXN-111) and give FilterService.create_filter
+  transaction ownership (TXN-112)
+
+status: pending
+
+priority: low
+
+depends_on: []
+
+# ── Plan/Audit report source ──
+source_reference: C:\py_dev\mkobi\.ai\plans\20-db-concurrency-remediation-execution.md
+source_section: "(c) T3-7 — Dead code + filter commit ownership (TXN-111, TXN-112, LOW) — owner decisions 5 & 6"
+source_file: .ai/audit/99-validation/03-db-concurrency-validated-findings.md
+source_blocks:
+  - "TXN-111 — core/base_repository.py is a 204-line generic repository with no importer"
+  - "TXN-112 — FilterService.create_filter has no transaction owner and no production caller"
+code_context_reference: C:\py_dev\mkobi\.ai\plans\_code-context\20-db-concurrency-code-context.md
+code_context_rows:
+  - "TXN-111 (Ready): Delete core/base_repository.py"
+  - "TXN-112 (Ready): keep IFilterService + the placeholder module; add commit ownership to create_filter"
+authority: >
+  The code context (verified HEAD 6a8b52a) overrides every stale line anchor in the source plan.
+  The source plan's TXN-112 corrections are binding: tests/test_filters.py does NOT exist; the
+  blanket "no commit anywhere in filter_service.py" is FALSE; routes/filters.py is a deliberate
+  placeholder, not dead code. Re-derive from the tree; never copy the audit's fenced snippets.
+
+# ── Extra context from plan (verbatim, do not summarize) ──
+extra_context: |
+
+  EXECUTION PLAN §(a), owner decisions 5 & 6 (verbatim):
+    | 5 | TXN-111 | Delete `core/base_repository.py`. |
+    | 6 | TXN-112 | Keep `IFilterService` + the placeholder module; add commit ownership to `create_filter`. |
+
+  EXECUTION PLAN §(c) T3-7 (verbatim scope, change, tests, roles, acceptance):
+    - Semantic scope: delete `core/base_repository.py`; `services/filter_service.py::create_filter`
+      (add commit); keep `api/routes/filters.py` placeholder and `IFilterService`.
+    - Change: delete the unused generic repository; add `await db.commit()` to `create_filter` so the
+      write has an owner (same shape as TXN-102).
+    - Tests: extend `TestFilterServiceIntegration` with a durability assertion if a commit is added.
+    - Roles: Implementor + Validator.
+    - Acceptance: `base_repository.py` gone with no broken import; `create_filter` commits;
+      placeholder module retained.
+
+  CODE CONTEXT T3-7 (verbatim):
+    - TXN-111: `core/base_repository.py` is a 204-line generic repository with no importer.
+      Anchor: `core/base_repository.py::BaseRepository`; contrast `db/repositories/dashboard_repo.py`
+      (per-method `db`).
+    - TXN-112: `FilterService.create_filter` has no transaction owner and no production caller.
+      Anchors: `services/filter_service.py::create_filter`; `api/routes/filters.py` (placeholder);
+      `interfaces/__init__.py::IFilterService`; `api/deps.py::get_filter_service`.
+    - TXN-112 corrections (binding): `tests/test_filters.py` does NOT exist; the blanket
+      "no commit anywhere in filter_service.py" is false (`update_filter`/`delete_filter` do commit);
+      `routes/filters.py` is a deliberate placeholder, not dead code.
+    - Test-coverage note TXN-112: `tests/test_services_integration.py::TestFilterServiceIntegration`
+      currently asserts returned fields only — add a durability assertion if commit is added.
+
+  EXECUTION PLAN §(b) edge 4 (soft ordering, context only — not a real dependency):
+    TXN-102 (T3-1) before TXN-112: same "service write has no transaction owner" shape; the live-endpoint
+    one lands first so the pattern is settled. T3-1 is already complete, so the precedent exists.
+
+# ── Verified facts at planning time (re-check before editing; symbols, never lines) ──
+description: >
+  Two independent, low-risk changes delivered in one block.
+
+  PART A (TXN-111): Delete the dead module `src/mkobi/core/base_repository.py`. It defines
+  `BaseRepository[T: Base]` — a 204-line generic async CRUD repository (get_by_id, get_all, create,
+  update, delete, exists) — and nothing imports, subclasses, or instantiates it. A repository-wide
+  search for `BaseRepository` returns exactly ONE hit: the class definition itself. This contradicts
+  the live repository convention (per-method `db` parameter, e.g. `db/repositories/dashboard_repo.py`),
+  so it is dead code and must be removed. Deletion is the whole change; there is no replacement.
+
+  PART B (TXN-112): `FilterService.create_filter` (in `src/mkobi/services/filter_service.py`) calls
+  `self.filter_repo.create(...)` (which flushes) and returns without committing, so the write has no
+  transaction owner — the same defect shape as TXN-102. Add `await db.commit()` on the success path,
+  after the repository `create` returns and before building/returning the `FilterRead`, mirroring the
+  settled TXN-102 pattern (service owns the unit of work; `api/deps.py::get_db_dependency` is
+  commit-free by contract). Do NOT add commit/rollback to `update_filter` or `delete_filter` — they
+  already commit (and roll back on error); leave them untouched.
+
+  KEEP (deliberate, not dead code): `IFilterService`
+  (`src/mkobi/interfaces/service_interfaces.py::IFilterService`, exported via
+  `src/mkobi/interfaces/__init__.py`), the placeholder module `src/mkobi/api/routes/filters.py`
+  (a six-line module whose content is the docstring recording that the filter CRUD endpoints were
+  deliberately removed), and the DI factory `api/deps.py::get_filter_service`. None of these is deleted
+  or modified.
+
+  CORRECT THE STALE REFERENCES (documentation intent only; these are audit-report references, not
+  project files to edit): the report's `tests/test_filters.py` does not exist — the real callers are
+  `tests/test_services_integration.py::TestFilterServiceIntegration` and
+  `tests/test_deps.py::test_get_filter_service_returns_filter_service`; the blanket "no commit anywhere
+  in filter_service.py" claim is false. Do not create a `tests/test_filters.py`; do not "fix" the
+  non-existent path.
+
+goals:
+  - delete the unused generic repository module so the tree has no dead repository abstraction
+  - give FilterService.create_filter a transaction owner (commit on the success path)
+  - retain IFilterService, the filters placeholder module, and the DI factory unchanged
+  - extend TestFilterServiceIntegration with a durability assertion that fails if the commit is removed
+  - confirm the deletion breaks no import; touch no unrelated file
+
+# ── Files and semantic units ──
+files:
+  - path: src/mkobi/core/base_repository.py
+
+    action: delete_file
+
+    targets:
+      - type: module
+        name: core.base_repository
+      - type: class
+        name: BaseRepository
+
+    semantic_anchors: {}
+
+    notes: >
+      Whole-file deletion. Confirmed at planning time: a search for `BaseRepository` across src/,
+      tests/, alembic/ and docs/ returns exactly one hit — the class definition in this file. No
+      import, subclass, instantiation, or documentation mention exists. If, at implementation time,
+      the search now returns any hit OUTSIDE this file, STOP and report: a new importer appeared and
+      the deletion is no longer safe (do not delete, do not edit the importer — surface it).
+
+  - path: src/mkobi/services/filter_service.py
+
+    targets:
+      - type: class
+        name: FilterService
+      - type: method
+        name: create_filter
+
+    semantic_anchors:
+      # insert AFTER the repository create call that assigns `filter_obj`, i.e. the
+      # `if filter_obj is None:` guard that immediately follows `filter_repo.create(...)`,
+      # and BEFORE the `logger.info("Filter created: ...")` line that precedes the return.
+      insert_after:
+        type: statement
+        value: "if filter_obj is None: raise ValueError(\"Failed to create filter\")"
+      insert_before:
+        type: function_call
+        value: "logger.info"
+
+    notes: >
+      Scope is `create_filter` ONLY. `update_filter` (already commits, rolls back on error) and
+      `delete_filter` (already commits, rolls back on error) are OUT OF SCOPE and must be left
+      byte-identical. The `try/except` inside `create_filter` already re-raises; place the commit on
+      the success path so a repository failure still propagates and is never committed. Keep the
+      commit INSIDE the existing `try` block (after the None-guard) so any failure raised by the
+      commit itself is surfaced by the existing `except Exception` arm.
+
+  - path: tests/test_services_integration.py
+
+    targets:
+      - type: class
+        name: TestFilterServiceIntegration
+      - type: method
+        name: test_create_filter_with_db
+
+    semantic_anchors: {}
+
+    notes: >
+      Strengthen `test_create_filter_with_db` (or add a sibling `test_create_filter_is_durable`)
+      with a fresh-session re-read mirroring the TXN-102 precedent in the same file
+      (TestProcessingConfigServiceIntegration: `async_session_maker` fixture, `select(...)`,
+      `scalar_one_or_none()`). Because a commit now persists outside the SAVEPOINT, the test MUST
+      clean up the committed row through a fresh session (`delete(...)` + `commit()`); the
+      conftest note is explicit that committed rows persist and cleanup is the test's responsibility.
+
+# ── Changes ──
+changes:
+
+  - file: src/mkobi/core/base_repository.py
+    action: delete_file
+    description: >
+      Delete the entire module. No importer exists (verified). This removes 204 lines of unexercised
+      generic CRUD surface and aligns the tree with the live per-method-`db` repository convention
+      (`db/repositories/dashboard_repo.py`).
+    code_hint: |
+      # (no code — whole-file deletion)
+
+  - file: src/mkobi/services/filter_service.py
+    action: add_code
+    description: >
+      Add commit ownership to `create_filter`, same shape as TXN-102
+      (`ProcessingConfigService.upsert`): the service owns the unit of work because
+      `get_db_dependency` is commit-free by contract. Insert the commit after the repository
+      create's None-guard and before the existing "Filter created" log / return.
+    code_hint: |
+      # inside create_filter, on the success path (within the existing try):
+      if filter_obj is None:
+          raise ValueError("Failed to create filter")
+
+      # The service owns the unit of work: the repository flushes, this commit is the
+      # transaction boundary (get_db_dependency is commit-free by contract).
+      await db.commit()
+
+      logger.info(
+          "Filter created: id=%s, name=%s, type=%s",
+          filter_obj.id,
+          filter_obj.name,
+          filter_obj.type,
+      )
+
+  - file: tests/test_services_integration.py
+    action: add_code
+    description: >
+      Extend `TestFilterServiceIntegration` with a durability assertion. A fresh session sees only
+      committed rows, so the re-read returns None if the commit is absent — this is the
+      discarded-write guard. Clean up the now-durable row through a fresh session.
+    code_hint: |
+      async def test_create_filter_with_db(
+          self, filter_service, async_db_session, async_session_maker
+      ):
+          """Test filter creation and its durability.
+
+          A fresh session sees only committed rows, so the re-read below fails (returns None)
+          if the service omits its commit -- the discarded-write guard.
+          """
+          unique_name = f"New Filter {uuid4().hex[:8]}"
+          result = await filter_service.create_filter(
+              name=unique_name,
+              type_="select",
+              config={"field": "status"},
+              db=async_db_session,
+          )
+          assert result is not None
+          assert result.name == unique_name
+
+          async with async_session_maker() as fresh:
+              persisted = (
+                  await fresh.execute(
+                      select(FilterModel.id).where(FilterModel.id == result.id)
+                  )
+              ).scalar_one_or_none()
+          assert persisted == result.id
+
+          # Committed rows survive the async_db_session teardown rollback: clean up fresh.
+          async with async_session_maker() as fresh:
+              await fresh.execute(delete(FilterModel).where(FilterModel.id == result.id))
+              await fresh.commit()
+
+# ── Acceptance criteria ──
+acceptance_criteria:
+  - src/mkobi/core/base_repository.py no longer exists
+  - no broken import after deletion: `rg BaseRepository` across the repo (src tests alembic docs) returns ZERO hits; lint and typecheck pass
+  - FilterService.create_filter commits on the success path (`await db.commit()` present in create_filter)
+  - update_filter and delete_filter are unchanged (they already commit; no edit to either)
+  - IFilterService (interfaces/service_interfaces.py + interfaces/__init__.py export) retained and unmodified
+  - src/mkobi/api/routes/filters.py placeholder module retained and unmodified
+  - api/deps.py::get_filter_service retained and unmodified
+  - tests/test_services_integration.py::TestFilterServiceIntegration asserts durability via a fresh-session re-read, and the assertion fails if the commit is removed (negative control: comment out the commit -> test FAILS; restore)
+  - no tests/test_filters.py is created; the non-existent path is not "fixed"
+  - .\Makefile.ps1 test passes
+  - .\Makefile.ps1 lint passes (ruff)
+  - .\Makefile.ps1 typecheck passes (mypy)
+  - no unrelated files changed (git diff limited to the deleted module + filter_service.py + test_services_integration.py)
+
+# ── Verification (inline for the implementor; block is LOW risk, independent of all others) ──
+verification_steps:
+  - build: "n/a (pure Python; no build step)"
+  - test: ".\Makefile.ps1 test          # full suite (requires test stack: .\Makefile.ps1 test-up)"
+  - test_targeted: ".\Makefile.ps1 test-select -k TestFilterServiceIntegration -v"
+  - test_targeted_2: ".\Makefile.ps1 test-select -k get_filter_service -v"
+  - import_check: "rg -n \"BaseRepository\"   # expect ZERO hits after deletion"
+  - lint: ".\Makefile.ps1 lint"
+  - typecheck: ".\Makefile.ps1 typecheck"
+  - negative_control: >
+      Temporarily comment out `await db.commit()` in create_filter, run
+      `.\Makefile.ps1 test-select -k TestFilterServiceIntegration -v`; the freshness
+      assertion must FAIL. Restore the commit and re-run to green.
+
+pass_criteria:
+  - base_repository.py deleted with no broken import (rg returns zero hits; lint + typecheck green)
+  - create_filter commits; durability test proves a fresh session sees the row and fails without the commit
+  - IFilterService, routes/filters.py placeholder, and api/deps.py::get_filter_service retained, unmodified
+  - update_filter / delete_filter untouched
+  - full suite, lint, and typecheck green; diff limited to the three intended files
+
+failure_action: rework this task (do not touch unrelated files)
+
+does_not_change:
+  - src/mkobi/services/filter_service.py::update_filter
+  - src/mkobi/services/filter_service.py::delete_filter
+  - src/mkobi/interfaces/service_interfaces.py::IFilterService
+  - src/mkobi/interfaces/__init__.py (IFilterService export)
+  - src/mkobi/api/routes/filters.py (placeholder)
+  - src/mkobi/api/deps.py::get_filter_service
+  - src/mkobi/api/deps.py::get_db_dependency
+  - no new tests/test_filters.py
+  - no schema change, no Alembic migration
+
+risk: low
+
+risk_notes: >
+  Two independent, isolated edits. TXN-111 is a pure deletion of a module with zero importers (verified
+  by a repository-wide search); the only failure mode is a newly-appeared importer, which the
+  import_check step detects and the implementor must STOP on. TXN-112 adds a single commit to a method
+  with no production caller (nothing routes to filters; `routes.filters` is not in app.py's
+  include_router set and is not exported by `api/routes/__init__.py`), so the runtime blast radius is
+  confined to tests. No shared lock, no schema change, no migration, no published contract change.
+  No dependency on any other T3 block; T3-1's TXN-102 is already complete, so the commit-ownership
+  precedent is settled.
+
+roles:
+  implementor: 1
+  validator: 1

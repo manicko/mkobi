@@ -1,0 +1,325 @@
+id: T3-4-txn-105-recreate-lock-lifetime
+
+title: Hold the per-name recreate lock across _apply_migrations (TXN-105)
+
+status: pending
+
+priority: medium
+
+# ── Plan/Audit report source ──
+source_reference: C:\py_dev\mkobi\.ai\plans\20-db-concurrency-remediation-execution.md
+source_section: "(c) T3-4 — Recreate lock lifetime (TXN-105, MEDIUM, test-tier)"
+source_file: .ai/audit/99-validation/03-db-concurrency-validated-findings.md
+source_blocks:
+  - "T3-4 — Recreate lock lifetime (TXN-105, MEDIUM, test-tier)"
+code_context: C:\py_dev\mkobi\.ai\plans\_code-context\20-db-concurrency-code-context.md
+
+depends_on: []          # No file prerequisite. Sequencing: runs after T3-3, before T3-5.
+serializes_with:
+  - T3-5                 # T3-5 (TXN-106) also edits db/starter.py; run T3-4 first (edge T3-4 → T3-5).
+
+description: >
+  `DatabaseStarter.recreate_test_database` takes a per-name advisory recreate lock
+  (via `acquire_test_database_recreate_lock`) before the destructive
+  terminate/drop/create, then releases it in a `finally` *before* `_apply_migrations`
+  runs later. Two concurrent recreations of the same database name therefore
+  serialise on the drop/create, but the winner's migration runs unprotected: the
+  migration has its own separate advisory lock (`MIGRATION_ADVISORY_LOCK_KEY = 42`,
+  in `alembic/env.py`), a different key from the recreate lock (derived per name by
+  `test_db_recreate_lock_key`), so neither key excludes the other's work. The
+  loser's migration can then be terminated by the winner's `pg_terminate_backend`
+  sweep.
+
+  Fix: hold the recreate lock across `_apply_migrations` by moving the
+  `_apply_migrations(test_url)` call inside the region guarded by the recreate-lock
+  `try/finally`, so the per-name lock is still held (and the admin connection still
+  open) while the migration runs.
+
+  SCOPE BOUNDARY — this block is confined to the recreate-lock region of
+  `recreate_test_database`. It MUST NOT touch `cleanup_old_logs` or its call site;
+  Block T3-5 (TXN-106) owns those changes to the same file. No unrelated changes.
+
+goals:
+  - "the per-name recreate lock is held for the whole of `_apply_migrations`"
+  - "the admin connection that holds the lock is not released/disposed before the migration completes"
+  - "`tests/test_starter.py` engine-order assertion (grant engine is the second engine created) still passes"
+  - "a test asserts the lock is held across the migration, if feasible"
+  - "no change to `cleanup_old_logs`, `drop_test_database`, or any other method"
+
+# ── Verified code context (HEAD 6a8b52a) ──
+# `recreate_test_database` current structure (semantic, not line-anchored):
+#   1. env gate → name gate → secondary pattern gate  (before any engine)
+#   2. admin_engine = create_async_engine(admin_base_url, isolation_level="AUTOCOMMIT")
+#   3. try: async with admin_engine.connect() as conn:
+#          acquire_test_database_recreate_lock(conn, str(db_name))
+#          try:
+#              pg_terminate_backend(...); DROP DATABASE IF EXISTS; CREATE DATABASE; GRANT CONNECT
+#          finally:
+#              release_test_database_recreate_lock(conn, str(db_name))   # ← lock ends here
+#        then schema grants on a SECOND engine (test_admin_engine, AUTOCOMMIT)
+#        then admin_engine.dispose()
+#   4. await self._apply_migrations(test_url)   # ← migration runs AFTER the lock is released
+#
+# `acquire_test_database_recreate_lock` issues `pg_advisory_lock` (SESSION-scoped)
+# on the caller's autocommit connection, bounded by a transaction-scoped
+# `lock_timeout`. The lock survives until the explicit
+# `release_test_database_recreate_lock(conn, ...)` or until `conn` closes.
+# `_apply_migrations` opens its own Alembic connection and creates no engine.
+
+files:
+  - path: src/mkobi/db/starter.py
+
+    targets:
+      - type: class
+        name: DatabaseStarter
+
+      - type: method
+        name: recreate_test_database
+
+      - type: method
+        name: _apply_migrations          # read-only: confirm it creates no engine
+
+    semantic_anchors:
+
+      # Keep the acquire where it is (after both gates, before the destructive
+      # terminate/drop). Do NOT move the acquire.
+      acquire:
+        type: function_call
+        value: acquire_test_database_recreate_lock
+
+      # The guarded region whose release must now bracket the migration too.
+      guarded_region:
+        type: try_finally
+        release_call: release_test_database_recreate_lock
+
+      # The call that must move INSIDE the guarded region.
+      move_inside:
+        type: function_call
+        value: await self._apply_migrations(test_url)
+
+      # The admin connection the session-scoped lock lives on; it must stay
+      # open (and the engine must not be disposed) until the migration returns.
+      lock_holding_scope:
+        type: with_block
+        value: async with admin_engine.connect() as conn
+
+changes:
+
+  - action: move_code
+
+    description: >
+      Move the `await self._apply_migrations(test_url)` call from after the
+      guarded region (where it currently runs after the lock `finally` and after
+      `admin_engine.dispose()`) to a point inside the region where the per-name
+      recreate lock is still held on the admin connection.
+
+      Placement constraint: `_apply_migrations` must run while (a) the recreate
+      lock acquired on `conn` has not yet been released, and (b) the admin
+      connection `conn` is still open, so the session-scoped `pg_advisory_lock`
+      cannot be released by connection close before the migration completes.
+
+      Preferred placement: within the same `async with admin_engine.connect() as
+      conn:` block, after the terminate/drop/create/GRANT-CONNECT statements, so
+      the migration call sits inside the recreate-lock `try` and before the
+      `finally` that releases the lock. The lock is released only after
+      `_apply_migrations` returns.
+
+    old_location:
+      anchor: after_release
+      description: >
+        The `_apply_migrations(test_url)` call currently sits after the
+        recreate-lock `finally`, after the second (schema-grant) engine block,
+        and after `admin_engine.dispose()`.
+
+    new_location:
+      anchor: inside_guarded_region
+      description: >
+        The `_apply_migrations(test_url)` call must execute while the recreate
+        lock is held on `conn`. The `release_test_database_recreate_lock(conn,
+        str(db_name))` call in the `finally` must run only after the migration
+        has returned.
+
+    code_hint: |
+      # Inside the recreate-lock guarded region, on the same autocommit admin
+      # connection that holds the session-scoped advisory lock, after the
+      # terminate/drop/create/GRANT CONNECT statements and before the finally
+      # that releases the recreate lock:
+      #
+      #     await self._apply_migrations(test_url)
+      #
+      # then the existing finally:
+      #
+      #     finally:
+      #         await release_test_database_recreate_lock(conn, str(db_name))
+
+  - action: preserve_behavior
+
+    description: >
+      Preserve the rest of the method unchanged:
+      - both gates and the acquire position (acquire stays after the gates and
+        before the destructive terminate/drop);
+      - the terminate/drop/create/GRANT CONNECT statement sequence;
+      - the schema-grant block on the second `test_admin_engine` and the explicit
+        `conn.begin()` transaction around the five grants (do NOT move the grants
+        into or out of their transaction);
+      - `admin_engine.dispose()` and the error path's `admin_engine.dispose()`;
+      - log lines ("Recreating test database...", "Test database recreated
+        successfully", migration log lines from `_apply_migrations`).
+
+    code_hint: |
+      # No change required beyond relocating the single _apply_migrations call.
+      # If moving the call inside the admin-conn scope means
+      # admin_engine.dispose() would now run before the migration, reorder so
+      # dispose still happens only after the migration returns, OR keep dispose
+      # where it is and ensure the migration runs on `conn` while it is open.
+      # Do NOT introduce a second advisory lock and do NOT reuse
+      # MIGRATION_ADVISORY_LOCK_KEY.
+
+  - action: update_comment
+
+    description: >
+      Update the recreate-lock comment above `acquire_test_database_recreate_lock`
+      so it states the lock is now held across the migration as well: the lock
+      covers the terminate/drop/create, the GRANT CONNECT, AND the
+      `_apply_migrations` run, and is released only after the migration returns.
+      The existing comment says it is "Released in the finally below, and by
+      connection close as a backstop" — that stays true; add that the release now
+      follows the migration.
+
+    code_hint: |
+      # Mutual exclusion for this database name, acquired after both gates above
+      # and before the destructive terminate/drop below. It is held across the
+      # terminate/drop/create, the GRANT CONNECT, and the _apply_migrations run,
+      # and is released in the finally below only once the migration has
+      # returned; the connection closing remains a backstop. It is keyed by the
+      # name, so differently named test databases do not serialise.
+
+tests_to_run:
+  - "uv run pytest tests/test_starter.py -v"
+  - ".\\Makefile.ps1 test"
+  - ".\\Makefile.ps1 lint"
+  - ".\\Makefile.ps1 typecheck"
+
+test_changes:
+
+  - file: tests/test_starter.py
+    action: verify_and_keep
+    description: >
+      Re-read `TestRecreateTestDatabaseGuards.test_grants_are_issued_inside_one_transaction`
+      and `test_recreates_guarded_test_database` BEFORE editing. Both patch
+      `DatabaseStarter._apply_migrations` with `_noop_apply_migrations`, so the
+      migration itself is inert and creates no engine.
+    assertion_to_preserve: >
+      `assert len(factory.engine_kwargs) >= 2` and
+      `assert factory.engine_kwargs[-1].get("isolation_level") == "AUTOCOMMIT"`
+      (the grant engine is the second engine created) — this must still hold.
+      The migration creates no engine, so relocating it cannot change the engine
+      count or order; if it fails, the relocation accidentally created an engine.
+
+  - file: tests/test_starter.py
+    action: add_test
+    description: >
+      Add a test asserting the recreate lock is held across `_apply_migrations`,
+      if feasible with the existing recording infrastructure. A feasible
+      approach that does not require a live database:
+      - Monkeypatch `starter_module.create_async_engine` with
+        `_RecordingEngineFactory`.
+      - Replace `DatabaseStarter._apply_migrations` with an async recorder that
+        (a) asserts the recreate lock is still held at the moment it runs, and
+        (b) records that it ran.
+      - To observe lock lifetime without a real PostgreSQL session, wrap/patch
+        `release_test_database_recreate_lock` and `_apply_migrations` so the
+        test records the *order* of calls: the migration recorder must run
+        AFTER `acquire_test_database_recreate_lock` and BEFORE
+        `release_test_database_recreate_lock`.
+    code_hint: |
+      # Record call order via monkeypatched coroutines:
+      #   order = []
+      #   async def _record_acquire(conn, name): order.append("acquire")
+      #   async def _record_release(conn, name): order.append("release")
+      #   async def _record_migrate(self, url): order.append("migrate")
+      # monkeypatch starter_module.acquire_test_database_recreate_lock,
+      #            starter_module.release_test_database_recreate_lock,
+      #            DatabaseStarter._apply_migrations
+      # Then:
+      #   asyncio.run(starter.recreate_test_database())
+      #   assert order == ["acquire", "migrate", "release"]
+      # (The recording engine factory stands in for create_async_engine so no
+      #  connection is opened; keep the same config/guard setup the sibling tests
+      #  use — _TEST_DB_URL, _TEST_ADMIN_URL, recreate_test_db=True, and
+      #  _pin_configured_env(monkeypatch, EnvironmentEnum.TEST).)
+    note: >
+      If a pure order-of-calls assertion cannot be made without a live database,
+      keep the ordering assertion at the call-sequence level (as above) rather
+      than opening a real connection; the `_noop_apply_migrations` migration in
+      the sibling tests plus the existing engine-order assertion already cover
+      the "no engine created by the migration" property.
+
+anti_patterns:
+  - "Do NOT edit cleanup_old_logs in db/starter.py — Block T3-5 (TXN-106) owns it."
+  - "Do NOT touch drop_test_database — its lock lifetime is correct and out of scope."
+  - "Do NOT change the acquire position (it stays after both gates, before the terminate/drop)."
+  - "Do NOT add a second advisory lock or reuse MIGRATION_ADVISORY_LOCK_KEY."
+  - "Do NOT move the five schema grants out of (or into) their explicit conn.begin() transaction."
+  - "Do NOT introduce a new engine in the migration path — the engine-order assertion depends on the migration creating none."
+
+acceptance_criteria:
+  - "the per-name recreate lock is held across the whole `_apply_migrations` call (acquire → migrate → release ordering)"
+  - "`release_test_database_recreate_lock` runs only after `_apply_migrations` returns"
+  - "the `tests/test_starter.py` engine-order assertion (grant engine is the second engine created) still passes"
+  - "a test asserts the lock is held across the migration (call-order assertion) — or is documented as infeasible without a live DB"
+  - "`.\\Makefile.ps1 test`, `.\\Makefile.ps1 lint`, `.\\Makefile.ps1 typecheck` are green"
+  - "`cleanup_old_logs`, `drop_test_database`, and all other methods are untouched"
+
+# For this task: verification is INLINE (test-tier, medium risk, confined to one
+# guarded region of one method). The Implementor runs tests_to_run and checks
+# acceptance_criteria before marking complete. The execution plan §(d) assigns a
+# Validator to this block, so a separate validator pass follows the implementor.
+
+does_not_change:
+  - "`cleanup_old_logs` body or call site"
+  - "`drop_test_database`"
+  - "the environment/name/secondary-pattern gates"
+  - "the acquire position or lock key derivation (`test_db_recreate_lock_key`, `db/test_database_lock.py`)"
+  - "`alembic/env.py` and `MIGRATION_ADVISORY_LOCK_KEY`"
+  - "any schema, migration, or public contract"
+
+---
+# ── Verification (assigned by plan §(d); separate validator pass) ──
+
+id: verify_T3-4-txn-105-recreate-lock-lifetime
+
+title: Verify — Hold the per-name recreate lock across _apply_migrations
+
+type: verification
+
+status: pending
+
+depends_on:
+  - T3-4-txn-105-recreate-lock-lifetime
+
+verifies:
+  - T3-4-txn-105-recreate-lock-lifetime
+
+verification_steps:
+  - inspect: >
+      Re-read `DatabaseStarter.recreate_test_database` and confirm the
+      `_apply_migrations(test_url)` call now executes while the recreate lock
+      acquired by `acquire_test_database_recreate_lock(conn, str(db_name))` is
+      still held, and that `release_test_database_recreate_lock(conn, str(db_name))`
+      in the `finally` now runs after the migration returns.
+  - test: ".\\Makefile.ps1 test-select -k test_starter -v"
+  - test: ".\\Makefile.ps1 test"
+  - smoke_check: ".\\Makefile.ps1 lint && .\\Makefile.ps1 typecheck"
+  - scope_check: >
+      Confirm `cleanup_old_logs` and `drop_test_database` are unchanged
+      (git diff limited to the recreate-lock region of `recreate_test_database`).
+
+pass_criteria:
+  - "implementor's acceptance_criteria all hold"
+  - "acquire → migrate → release ordering is proven"
+  - "engine-order assertion still passes"
+  - "`.\\Makefile.ps1 test`, `lint`, `typecheck` green"
+  - "no unrelated change (especially not `cleanup_old_logs`)"
+
+failure_action: return T3-4-txn-105-recreate-lock-lifetime to rework

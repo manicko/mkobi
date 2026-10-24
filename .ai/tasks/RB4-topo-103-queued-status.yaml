@@ -1,0 +1,540 @@
+id: RB4-topo-103-queued-status
+phase: 18-process-architecture
+title: Add QUEUED status to stop the reconciler from failing accepted-but-queued uploads
+findings: [TOPO-103]
+status: ready
+blocked_by: [RB-3]
+depends_on: []
+branch: A
+owner_ruling: "Branch A — distinct QUEUED status. No persisted job id, no new column."
+validation: "Planner-validated against HEAD 2026-10-23. Every anchor below was resolved by reading the file."
+
+summary: >-
+  Implement Branch A (product-owner ruled): add a distinct ProcessingStatus.QUEUED state so an accepted
+  upload that has not yet been picked up by a worker is not mistaken for a failure by the periodic
+  reconciler. The admission path writes QUEUED (not UPLOADED) at commit; the age sweep excludes QUEUED
+  (it stays UPLOADED-only, for backward compatibility with pre-deployment rows); and the worker's
+  PROCESSING transition picks the job up from QUEUED exactly as it did from UPLOADED. UPLOADED is
+  retained in the StrEnum and in valid_transitions() so pre-deployment rows remain valid and the
+  update_to_uploaded service method (test-only caller) keeps working.
+
+why_branch_a: >-
+  Branch A adds a distinct QUEUED status. No new column, no persisted job id, no metadata schema. A
+  PostgreSQL ENUM value-add migration IS required because the status column is a native
+  Enum(ProcessingStatus) (name="processing_status"), but this is an enum-value addition, not a
+  schema-column change — it does not alter the byte-identity ruling at SPEC.md change-log row 3.13,
+  which forbids rewriting already-applied migrations, not adding new ones. The metadata-column variant
+  is REFUTED: no metadata column exists in processing_logs (columns are id, dashboard_id, status,
+  message, started_at, finished_at, error_code) and grep over the model and alembic/versions/ returns
+  nothing.
+
+lifecycle: >-
+  STARTED -> QUEUED -> PROCESSING -> COMPLETED / FAILED. STARTED -> UPLOADED -> PROCESSING is retained
+  for backward compatibility with pre-deployment rows and the update_to_uploaded service method.
+  Terminal states (COMPLETED, FAILED) cannot transition. QUEUED -> FAILED is intentionally NOT in the
+  transition map: no live path reaches it (the worker writes PROCESSING then FAILED via a raw UPDATE in
+  _update_processing_log_status that bypasses _validate_transition), and ageing an accepted, still-queued
+  row to FAILED is the very defect being fixed.
+
+design:
+  status_semantics:
+    STARTED: "Upload admitted, validation in progress. Short-lived — replaced by QUEUED on commit."
+    QUEUED: "File committed to disk and durable, awaiting RQ dequeue / worker pickup. The age sweep
+             excludes this state. progress=0, message='File accepted, awaiting processing. mode=...'."
+    UPLOADED: "Legacy retained state. Not written by new admissions after deployment. Reachable only from
+               pre-deployment rows and from the test-only update_to_uploaded service method (no
+               production caller — verified by grep over src/)."
+    PROCESSING: "Worker has picked the job and is running the CSV pipeline. progress=50."
+    COMPLETED: "Processing finished; aggregates committed. progress=100. Terminal."
+    FAILED: "Processing failed or orphaned. Terminal."
+
+  valid_transitions_new:
+    STARTED: {QUEUED, UPLOADED, FAILED}
+    QUEUED: {PROCESSING}
+    UPLOADED: {PROCESSING, FAILED}
+    PROCESSING: {COMPLETED, FAILED}
+    COMPLETED: set()
+    FAILED: set()
+
+  transition_map_consistency: >-
+    Every member is a key and every target is reachable. Only COMPLETED and FAILED have empty target
+    sets, so test_file_cleanup.py's terminal-state test (valid_transitions() empty-target set ==
+    {COMPLETED, FAILED}) stays green with QUEUED present. _validate_transition treats current == new as a
+    no-op and uses .get(current, set()), so QUEUED's single edge {PROCESSING} is sufficient. The admission
+    path itself calls log_repo.update_status (which does NOT invoke _validate_transition); STARTED -> QUEUED
+    is listed because it is the documented lifecycle and is exercised by update_processing_log. STARTED ->
+    PROCESSING remains absent (still blocked), so test_processing_logs.py::test_invalid_transition_started_to_processing
+    stays green (its docstring becomes stale but the assertion holds).
+
+  backward_compat: >-
+    STARTED -> UPLOADED is kept in valid_transitions() so update_to_uploaded (service method, 5 test
+    call sites in test_processing_logs.py; no production caller) does not break. The admission path
+    (file_processing.py) switches to QUEUED, but update_to_uploaded is NOT deleted.
+
+  sweep_policy: >-
+    mark_orphaned_uploaded_logs_failed keeps its predicate status == UPLOADED AND started_at < cutoff.
+    QUEUED rows are never swept. RATIONALE (corrected from the draft): age alone cannot distinguish a
+    legitimately-queued accepted upload from a row orphaned by a post-commit failure — that inability is
+    the root cause of TOPO-103, and the sweep's signature admits no queue handle. Sweeping QUEUED by age
+    would re-create the false-FAILED defect, so it must not be added.
+    KNOWN RESIDUAL (documented, not fixed here): because file_processing.py commits the QUEUED row at
+    :236 BEFORE the file move (:244) and the enqueue (:263), a failure in either of those two windows
+    leaves a committed QUEUED row with no job that the UPLOADED-only sweep will not reclaim. Both windows
+    raise out of the same synchronous request (the client sees an upload error immediately and does not
+    poll a phantom row) and both leave no usable artefact (the enqueue-failure path unlinks the file at
+    :272; the move-failure path never placed it at the final path), so the residual is a bounded, visibly
+    attributable stuck row, not a silent client stall. Reclaiming it correctly requires precisely the
+    queue handle that Branch B would have provided and that the owner rejected. The stale-horizon comment
+    at data_worker.py:1547-1550 ("a row a consumer is still about to pick up stays UPLOADED") is corrected
+    to say QUEUED; the sweep's own docstring (data_worker.py:535-542) is corrected to describe UPLOADED as
+    the legacy pre-pickup state.
+
+  client_visible_change: >-
+    The status string returned by UploadResponse and the status endpoint changes from 'uploaded' to
+    'queued' for newly accepted uploads. The frontend ProcessingStatus const and tests/enums.test.ts must
+    update in lockstep or the cross-tier parity test fails (it parses enums.py at test time).
+
+implementation_steps:
+
+  step_1_enum_and_transitions:
+    file: src/mkobi/models/enums.py
+    symbol: ProcessingStatus
+    semantic_anchors:
+      - "class ProcessingStatus (members block, lines 61-65)"
+      - "ProcessingStatus.valid_transitions (classmethod, lines 67-80)"
+    changes:
+      - action: add
+        target: "ProcessingStatus members"
+        detail: >-
+          Insert QUEUED = "queued" between UPLOADED and PROCESSING (STARTED, UPLOADED, QUEUED,
+          PROCESSING, COMPLETED, FAILED).
+      - action: update
+        target: "ProcessingStatus.valid_transitions"
+        detail: >-
+          Return exactly:
+          {
+            cls.STARTED: {cls.QUEUED, cls.UPLOADED, cls.FAILED},
+            cls.QUEUED: {cls.PROCESSING},
+            cls.UPLOADED: {cls.PROCESSING, cls.FAILED},
+            cls.PROCESSING: {cls.COMPLETED, cls.FAILED},
+            cls.COMPLETED: set(),
+            cls.FAILED: set(),
+          }
+      - action: update_docstring
+        target: "ProcessingStatus.valid_transitions docstring"
+        old: "State machine: STARTED -> UPLOADED -> PROCESSING -> COMPLETED/FAILED."
+        new: >-
+          "State machine: STARTED -> QUEUED -> PROCESSING -> COMPLETED/FAILED. STARTED -> UPLOADED is
+          retained for backward compatibility with pre-deployment rows and the update_to_uploaded service
+          method; UPLOADED is no longer written by the admission path."
+
+  step_2_migration:
+    file: alembic/versions/<rev>_add_queued_to_processing_status_enum.py
+    action: create_new_forward_migration
+    down_revision: "b2c3d4e5f6a7"
+    head_verification: "uv run alembic heads -> b2c3d4e5f6a7 (head) — confirmed 2026-10-23."
+    upgrade: >-
+      op.execute("ALTER TYPE processing_status ADD VALUE IF NOT EXISTS 'queued' AFTER 'started'")
+    downgrade: >-
+      No-op. PostgreSQL cannot remove an enum value without recreating the type and rewriting every
+      dependent column; a destructive reverse is out of proportion to an additive value. Document the
+      no-op with a comment. (Precedent for a destructive reverse exists at
+      4479eb53fd4e_remove_unused_success_value_from_.py, but that migration removed a value that had to
+      go; this one only adds, so a no-op downgrade is correct and safe.)
+    note: >-
+      ADD VALUE IF NOT EXISTS is idempotent. AFTER 'started' places 'queued' between 'started' and
+      'uploaded', matching the lifecycle order. PostgreSQL 12+ (project uses PG 18) allows ADD VALUE
+      inside a transaction. This is a NEW migration; it does not rewrite an applied one, so the
+      byte-identity ruling is not violated. Generate the revision id with
+      `.\Makefile.ps1 migration-new "add queued to processing_status enum"` and keep the
+      autogenerated file header, then replace the body with the two op.execute calls above.
+
+  step_3_admission_path:
+    file: src/mkobi/services/file_processing.py
+    symbol: "process_upload_with_session admission block"
+    semantic_anchors:
+      - "log_repo.update_status call, lines 219-225"
+      - "commit-at-transaction-boundary comment, lines 227-236"
+      - "post-commit move comment, lines 238-241"
+    changes:
+      - action: update_comment
+        old: "# Update status to UPLOADED after validation"
+        new: "# Update status to QUEUED after validation"
+      - action: update_value
+        old: "status=ProcessingStatus.UPLOADED,"
+        new: "status=ProcessingStatus.QUEUED,"
+      - action: update_value
+        old: 'message=f"File uploaded successfully, awaiting processing. mode={mode}",'
+        new: 'message=f"File accepted, awaiting processing. mode={mode}",'
+      - action: update_comment
+        old: "# leaves a committed UPLOADED row with no file and no job, and a failure"
+        new: "# leaves a committed QUEUED row with no file and no job, and a failure"
+      - action: update_comment
+        old: "# this point, so a move failure leaves a committed UPLOADED row with no file;"
+        new: "# this point, so a move failure leaves a committed QUEUED row with no file;"
+    note: >-
+      Do NOT change the ordering: STARTED log create (:209-214) -> QUEUED update (:220-225) -> commit
+      (:236) -> move (:244) -> enqueue (:263). The commit-before-enqueue ordering and the residual it
+      creates are documented in sweep_policy above; they are not in scope to change here.
+
+  step_4_upload_response:
+    file: src/mkobi/services/data_service.py
+    symbol: "DataService.process_upload — UploadResponse construction"
+    semantic_anchors:
+      - "UploadResponse(...) return, lines 189-196"
+    changes:
+      - action: update_value
+        old: "status=ProcessingStatus.UPLOADED,"
+        new: "status=ProcessingStatus.QUEUED,"
+      - action: update_value
+        old: 'message="File uploaded successfully, processing queued",'
+        new: 'message="File accepted, processing queued",'
+
+  step_5_data_service_progress:
+    file: src/mkobi/services/data_service.py
+    symbol: "DataService.get_processing_status"
+    semantic_anchors:
+      - "progress ternary, line 475"
+    changes:
+      - action: update_comment
+        detail: >-
+          The progress ternary (50 if PROCESSING else 100 if COMPLETED else 0) already yields 0 for
+          QUEUED and UPLOADED. OPTIONAL: add an inline comment stating that QUEUED maps to progress=0
+          ("awaiting processing"). This is a COMMENT-ONLY change; no behaviour change.
+
+  step_6_data_worker_comments:
+    file: src/mkobi/workers/data_worker.py
+    semantic_anchors:
+      - "mark_orphaned_uploaded_logs_failed docstring, lines 535-557"
+      - "stale-horizon tick comment, lines 1543-1550"
+    changes:
+      - action: update_docstring
+        target: "mark_orphaned_uploaded_logs_failed"
+        new: >-
+          "Mark UPLOADED (legacy pre-queue-state) logs older than the stale-processing horizon as FAILED.
+          After this change no live path writes UPLOADED — the pre-pickup state is QUEUED, which this
+          function deliberately never sweeps, because age alone cannot distinguish a still-queued accepted
+          upload from an orphan and ageing a queued row to FAILED is the defect TOPO-103 fixes. The
+          function's purpose is to drain pre-deployment UPLOADED rows and to keep the two
+          disjoint-by-status sweeps sharing one horizon."
+      - action: update_comment
+        old: "# about to pick up stays UPLOADED, while a genuinely stuck consumer's"
+        new: "# about to pick up stays QUEUED, while a genuinely stuck consumer's"
+    note: >-
+      The sweep predicate (status == UPLOADED AND started_at < cutoff) is UNCHANGED in both the
+      session-provided and production branches (:568-579 and :586-597). Do NOT add QUEUED to it.
+
+  step_7_upload_route_status_filter:
+    file: src/mkobi/api/routes/processing_logs.py
+    symbol: "get_logs_endpoint status_filter query parameter"
+    semantic_anchors:
+      - "status_filter Query(...) description, lines 45-48"
+    changes:
+      - action: update_description
+        old: 'description="Filter by status (STARTED, UPLOADED, PROCESSING, SUCCESS, FAILED)",'
+        new: 'description="Filter by status (STARTED, QUEUED, UPLOADED, PROCESSING, COMPLETED, FAILED)",'
+        detail: >-
+          The existing manual description is doubly wrong: it omits QUEUED and lists "SUCCESS", which is
+          not a ProcessingStatus member (the member is COMPLETED). Correct it in the same change.
+    note: >-
+      FastAPI documents the enum from the type; no functional change. This edit is text-only.
+
+  step_8_frontend:
+    changes:
+      - file: frontend/src/shared/types/enums.ts
+        symbol: ProcessingStatus
+        semantic_anchors:
+          - "export const ProcessingStatus, lines 56-62"
+        changes:
+          - action: add_member
+            detail: "Insert QUEUED: 'queued', between UPLOADED and PROCESSING, mirroring the backend order."
+      - file: frontend/src/shared/types/__tests__/enums.test.ts
+        semantic_anchors:
+          - "describe('ProcessingStatus') value assertions, lines 185-192"
+          - "Object.keys length assertion, line 195"
+          - "cross-tier parity test, lines 73-102"
+        changes:
+          - action: add
+            detail: "Add expect(ProcessingStatus.QUEUED).toBe('queued') after the UPLOADED assertion."
+          - action: update
+            old: "expect(Object.keys(ProcessingStatus)).toHaveLength(5)"
+            new: "expect(Object.keys(ProcessingStatus)).toHaveLength(6)"
+          - action: update
+            old: "it('has exactly 5 statuses', () => {"
+            new: "it('has exactly 6 statuses', () => {"
+        note: >-
+          The cross-tier parity test (lines 98-102, `expect(client[family]).toEqual(backend[family])`)
+          parses enums.py at test time and asserts exact object equality. enums.ts and enums.py MUST be
+          updated together or fe-test fails. No other frontend file needs a change (verified by grep for
+          UPLOADED/PROCESSING/COMPLETED/FAILED over frontend/src):
+          - UploadModal.tsx:71,77,87 branches only on 'failed'/'completed'; QUEUED falls through correctly.
+          - uploadApi.ts:53 stops polling only on COMPLETED/FAILED; QUEUED continues polling — correct.
+          - LogViewer.tsx:24 uses Object.values(ProcessingStatus) (auto-includes QUEUED); :35-37 colour
+            defaults to 'warning' for non-completed/non-failed — correct.
+          - api.types.ts:266-270,359,369 type status as ProcessingStatus — picks up QUEUED via the union.
+
+  step_9_tests:
+    backend_update_required:
+      - file: tests/test_e2e_upload.py
+        semantic_anchors:
+          - "comment + assertion at lines 147, 151"
+          - "comment + assertion at lines 229, 238, 240"
+        changes:
+          - 'update comment "Verify processing log created with UPLOADED status" -> "QUEUED status" (line 147)'
+          - 'assert log.status == ProcessingStatus.UPLOADED -> == ProcessingStatus.QUEUED (line 151)'
+          - 'update comment "Upload triggers UPLOADED status" -> "QUEUED status" (line 229)'
+          - 'update comment "Check UPLOADED status after upload" -> "QUEUED status" (line 238)'
+          - 'assert log.status == ProcessingStatus.UPLOADED -> == ProcessingStatus.QUEUED (line 240)'
+      - file: tests/test_data_service.py
+        semantic_anchors:
+          - "test_upload_response / response assertions, lines 115, 118"
+          - "log assertions, lines 124, 126"
+          - "lines 156, 222, 227"
+        changes:
+          - 'assert result.status == ProcessingStatusEnum.UPLOADED -> == ProcessingStatusEnum.QUEUED (115, 156, 222)'
+          - 'assert "File uploaded successfully" in result.message -> assert "File accepted" in result.message (118)'
+          - 'assert log.status == ProcessingStatusEnum.UPLOADED -> == ProcessingStatusEnum.QUEUED (124, 227)'
+          - 'assert "uploaded" in log.message.lower() -> assert "accepted" in log.message.lower() (126)'
+        note: >-
+          Line 126 asserts on the admission message substring; the new message "File accepted, awaiting
+          processing..." contains "accepted" but not "uploaded", so this assertion MUST change.
+
+    backend_unchanged_verified:
+      - file: tests/test_data_service.py
+        range: "TestProcessingStatusLifecycleIntegration ~ lines 443-504"
+        reason: >-
+          Creates logs DIRECTLY with UPLOADED (lines 449, 504) and asserts get_processing_status passes
+          the stored status through (line 474). It tests the status-response mapping, not admission;
+          UPLOADED remains a valid stored state, so this passes unmodified.
+      - file: tests/test_processing_logs.py
+        test: test_update_to_completed (lines 257-273)
+        reason: "Uses STARTED -> UPLOADED -> PROCESSING -> COMPLETED via service methods; STARTED -> UPLOADED is retained. Green unmodified."
+      - file: tests/test_processing_logs.py
+        tests: "TestStateTransitionValidation (lines 475-548)"
+        reason: >-
+          Asserts STARTED->UPLOADED, STARTED->FAILED, UPLOADED->PROCESSING, UPLOADED->FAILED,
+          PROCESSING->COMPLETED, PROCESSING->FAILED valid; STARTED->PROCESSING, STARTED->COMPLETED blocked.
+          All hold with the new map. Green unmodified. (test_invalid_transition_started_to_processing's
+          docstring "must go through UPLOADED" is now stale but not an assertion failure.)
+      - file: tests/test_file_cleanup.py
+        test: "terminal-state invariant (lines 1220-1226)"
+        reason: "Asserts empty-target states == {COMPLETED, FAILED}; QUEUED has {PROCESSING}, so it is excluded. Green unmodified."
+      - file: tests/test_data_worker.py
+        tests: "mark_orphaned_uploaded_logs_failed tests (lines 762-847)"
+        reason: >-
+          CORRECTION: these are MagicMock-session tests. They assert the compiled UPDATE's predicate and
+          cutoff, and the rowcount passthrough — they do NOT plant or read real rows. Unaffected by the
+          admission change. (The draft described them as creating UPLOADED logs; that description is wrong.)
+      - file: tests/test_data_worker.py
+        range: "~2068-2073, ~2168-2173"
+        reason: >-
+          Plant UPLOADED rows directly to drive process_csv_background -> _process_csv_file_async, which
+          writes PROCESSING unconditionally via a raw UPDATE. Unaffected by the admission change.
+      - file: tests/test_processing_config_boundary.py (lines ~158-163)
+      - file: tests/test_data_transformations.py (lines ~1132, ~1381)
+      - file: tests/test_validation_warning_logging.py (line ~54)
+        reason: "All create UPLOADED logs directly, bypassing admission. Unaffected."
+      - file: tests/test_enum_db_consistency.py
+        range: "TestProcessingStatusEnumConsistency, lines 191-242"
+        reason: >-
+          Iterates ALL ProcessingStatus members dynamically: test_processing_status_values_match asserts
+          no Python value is missing in the PG type and no extra PG value exists; test_processing_status_can_insert
+          inserts every member. After the migration adds 'queued', these two tests are the DB-parity guard
+          for QUEUED. No test change needed, but they only pass once the migration is applied (test-fresh).
+
+    backend_update_existing_regression_guard:
+      - file: tests/test_processing_logs.py
+        test: test_marker_shares_the_horizon_and_sweeps_only_its_own_status
+        anchors: "class method, lines 838-893"
+        action: update
+        detail: >-
+          This test ALREADY exists and already proves the sweep spares a stale pre-pickup row: it plants a
+          row aged beyond the horizon with message="queued" and asserts, after
+          mark_orphaned_uploaded_logs_failed(session=async_db_session), that it is still UPLOADED
+          (line 871). Change the planted row's status from ProcessingStatus.UPLOADED to
+          ProcessingStatus.QUEUED (line 862) so it exercises the LIVE pre-pickup state, and rename it to
+          reflect QUEUED. Keep the second half (same row flipped to PROCESSING is swept under a 1-minute
+          horizon) unchanged. This UPDATE supersedes the draft's proposed new
+          test_queued_row_survives_stale_sweep, which would duplicate this guard.
+        rationale: >-
+          A real-DB, row-scoped guard already occupies the exact slot the draft proposed to fill with a
+          new test. Updating the existing test is the minimal, non-duplicating change and keeps one guard.
+
+    backend_add_new:
+      - file: tests/test_processing_logs.py
+        class: TestStateTransitionValidation
+        action: add_new_tests
+        tests:
+          - name: test_valid_transition_started_to_queued
+            detail: "_validate_transition(STARTED, QUEUED) does not raise."
+          - name: test_valid_transition_queued_to_processing
+            detail: "_validate_transition(QUEUED, PROCESSING) does not raise."
+          - name: test_invalid_transition_queued_to_failed
+            detail: "_validate_transition(QUEUED, FAILED) raises AppException with code INVALID_TRANSITION (guards the deliberate absence of the QUEUED->FAILED edge)."
+          - name: test_invalid_transition_queued_to_completed
+            detail: "_validate_transition(QUEUED, COMPLETED) raises AppException with code INVALID_TRANSITION."
+        rationale: >-
+          The transition map gained QUEUED edges; test_processing_logs.py already owns transition-map
+          coverage. These four cases pin the new edges and the deliberate omission.
+
+    frontend:
+      - file: frontend/src/shared/types/__tests__/enums.test.ts
+        note: "Covered in step_8 (value assertion + length 5->6). The cross-tier parity test auto-verifies backend<->frontend alignment."
+
+  step_10_spec:
+    file: docs/SPEC.md
+    action: add_changelog_row
+    detail: >-
+      Add a change-log row (next free 3.x number, dated 2026-10-23) documenting: the new
+      ProcessingStatus.QUEUED state; the STARTED -> QUEUED -> PROCESSING lifecycle; retention of UPLOADED
+      for backward compatibility; the new Alembic migration adding 'queued' to the processing_status
+      PostgreSQL ENUM; the admission path now writing QUEUED at commit before enqueue; and the
+      client-visible status string change from 'uploaded' to 'queued'. Follow the SPEC change-log format
+      exactly (see doc-maintenance-rules.md before editing).
+
+acceptance_criteria:
+  - "ProcessingStatus.QUEUED exists with value 'queued' in src/mkobi/models/enums.py and in frontend/src/shared/types/enums.ts."
+  - "valid_transitions() returns: STARTED->{QUEUED,UPLOADED,FAILED}, QUEUED->{PROCESSING}, UPLOADED->{PROCESSING,FAILED}, PROCESSING->{COMPLETED,FAILED}, COMPLETED->{}, FAILED->{}."
+  - "The admission path creates STARTED, updates to QUEUED, commits, moves, enqueues (order unchanged)."
+  - "UploadResponse.status is ProcessingStatus.QUEUED; message is 'File accepted, processing queued'."
+  - "mark_orphaned_uploaded_logs_failed's predicate is status == UPLOADED AND started_at < cutoff; QUEUED is never matched."
+  - "A QUEUED row older than the horizon survives mark_orphaned_uploaded_logs_failed (regression guard green)."
+  - "The new migration adds 'queued' to the processing_status PG ENUM; alembic heads is the new revision; test_enum_db_consistency passes under test-fresh."
+  - "Cross-tier enum parity (fe-test enums.test.ts) passes with QUEUED present on both sides."
+  - "The migration's downgrade is a documented no-op; no applied migration file is rewritten."
+  - "ruff and mypy pass on the changed backend files; fe-lint passes on the changed frontend files."
+
+files:
+  - path: src/mkobi/models/enums.py
+    targets: [ProcessingStatus, ProcessingStatus.valid_transitions]
+  - path: src/mkobi/services/file_processing.py
+    targets: [process_upload_with_session (admission block, update_status call, commit comment, move comment)]
+  - path: src/mkobi/services/data_service.py
+    targets: [DataService.process_upload (UploadResponse), DataService.get_processing_status (progress ternary comment)]
+  - path: src/mkobi/workers/data_worker.py
+    targets: [mark_orphaned_uploaded_logs_failed (docstring), stale-horizon tick comment]
+  - path: src/mkobi/api/routes/processing_logs.py
+    targets: [get_logs_endpoint status_filter description]
+  - path: alembic/versions/<new>_add_queued_to_processing_status_enum.py
+    targets: [upgrade, downgrade]
+  - path: frontend/src/shared/types/enums.ts
+    targets: [ProcessingStatus]
+  - path: frontend/src/shared/types/__tests__/enums.test.ts
+    targets: [ProcessingStatus value assertions, length assertion, status-count label]
+  - path: tests/test_e2e_upload.py
+    targets: [two post-upload UPLOADED assertions]
+  - path: tests/test_data_service.py
+    targets: [test_upload_response assertions, message-substring assertions]
+  - path: tests/test_processing_logs.py
+    targets: [test_marker_shares_the_horizon_and_sweeps_only_its_own_status, TestStateTransitionValidation new cases]
+  - path: docs/SPEC.md
+    targets: [change-log table]
+
+tests_to_run:
+  host_vs_container_guidance: >-
+    Database-backed suites (test_e2e_upload, test_data_service, test_processing_logs, test_data_worker,
+    test_enum_db_consistency, test_file_cleanup) MUST run in-container via
+    .\Makefile.ps1 test-select. A host `uv run pytest` cannot collect any module whose import graph
+    reaches services/file_processing.py (libmagic missing on the Windows host). Frontend gates are
+    host-native and need a prior fe-install.
+  backend:
+    - '.\Makefile.ps1 test-up            # once per session (test-db :5434, test-redis :6381)'
+    - '.\Makefile.ps1 test-fresh         # recreate schema WITH the new migration; test_enum_db_consistency verifies PG has queued'
+    - '.\Makefile.ps1 test-select tests/test_processing_logs.py tests/test_data_service.py tests/test_e2e_upload.py tests/test_data_worker.py tests/test_enum_db_consistency.py tests/test_file_cleanup.py -v'
+    - '.\Makefile.ps1 test               # full suite (canonical gate) before handoff'
+  quality_backend:
+    - "uv run ruff check src/mkobi/models/enums.py src/mkobi/services/file_processing.py src/mkobi/services/data_service.py src/mkobi/workers/data_worker.py src/mkobi/api/routes/processing_logs.py alembic/versions/<newrev>_add_queued_to_processing_status_enum.py"
+    - "uv run mypy src/mkobi/models/enums.py src/mkobi/services/file_processing.py src/mkobi/services/data_service.py src/mkobi/workers/data_worker.py"
+  frontend:
+    - '.\Makefile.ps1 fe-install        # once, if not already installed'
+    - '.\Makefile.ps1 fe-test           # enums.test.ts value + parity assertions'
+    - '.\Makefile.ps1 fe-lint           # enums.ts type export'
+
+rollout:
+  preconditions:
+    - "Apply the new Alembic migration (ALTER TYPE processing_status ADD VALUE IF NOT EXISTS 'queued' AFTER 'started') in every environment before the new code. ADD VALUE is committed on migration; the new value is usable immediately."
+    - "Verify with: SELECT enumlabel, enumsortorder FROM pg_enum WHERE enumtypid = (SELECT oid FROM pg_type WHERE typname = 'processing_status') ORDER BY enumsortorder;"
+  pre_deploy_reconciliation: >-
+    Before deploying the new code, drain existing UPLOADED rows older than the horizon so the sweep does
+    not flip them during the window where the old code still runs. Idempotent, safe to repeat:
+      UPDATE processing_logs
+      SET status = 'failed',
+          message = 'Pre-deployment reconciliation: orphaned UPLOADED entry',
+          finished_at = NOW()
+      WHERE status = 'uploaded'
+        AND started_at < NOW() - INTERVAL '30 minutes';
+    The 30-minute interval mirrors Settings.stale_processing_timeout_minutes (default 30; do not override
+    in any compose service). Leave in-horizon UPLOADED rows alone — they will be swept normally.
+  code_deploy: >-
+    Deploy the new code. The admission path now writes QUEUED. Any UPLOADED row not reconciled above is
+    swept on the next tick (every 300 s by default) — it is a legacy row, not a live accepted upload.
+  post_deploy:
+    - "Smoke test: upload a file; confirm the processing_logs row is status='queued' before the worker picks it up, then 'processing' -> 'completed'."
+    - "Smoke test: confirm the sweep still targets only UPLOADED (SELECT count(*) FROM processing_logs WHERE status='uploaded' AND started_at < NOW() - INTERVAL '30 minutes';) and never QUEUED."
+    - "Confirm the frontend status endpoint returns 'queued' for a fresh upload and the UI shows a non-error (pending/warning) state."
+  rollback: >-
+    Code rollback is safe: the old code reads/writes UPLOADED only; a 'queued' row written by the new
+    code is inert to the old code's sweep (which matches UPLOADED) and would be stranded. If code rollback
+    is required, first run: UPDATE processing_logs SET status='uploaded' WHERE status='queued'; Then
+    reconcile any over-horizon rows as above. The PostgreSQL enum value 'queued' cannot be removed by the
+    migration downgrade (documented no-op); it is harmless to leave in place.
+
+gates:
+  backend:
+    - ".\\Makefile.ps1 test-fresh"
+    - ".\\Makefile.ps1 test-select tests/test_processing_logs.py tests/test_data_service.py tests/test_e2e_upload.py tests/test_data_worker.py tests/test_enum_db_consistency.py tests/test_file_cleanup.py -v"
+    - "uv run ruff check <changed backend files>"
+    - "uv run mypy <changed backend files>"
+  frontend:
+    - ".\\Makefile.ps1 fe-test"
+    - ".\\Makefile.ps1 fe-lint"
+
+forbidden:
+  - "Do NOT remove ProcessingStatus.UPLOADED from the StrEnum."
+  - "Do NOT remove STARTED -> UPLOADED from valid_transitions()."
+  - "Do NOT delete the update_to_uploaded service method."
+  - "Do NOT add QUEUED to mark_orphaned_uploaded_logs_failed's sweep predicate (that reintroduces the TOPO-103 defect)."
+  - "Do NOT add a rowcount check or a COMMIT to _update_processing_log_status (RB-3 territory)."
+  - "Do NOT change the commit -> move -> enqueue ordering in file_processing.py."
+  - "Do NOT edit app.py, db/session.py, db/advisory_lock.py, or models/enums.py beyond the QUEUED addition and the valid_transitions() map."
+  - "Do NOT rewrite applied migration files (SPEC.md 3.13 byte-identity rule)."
+  - "Do NOT add new settings keys or .env entries."
+  - "Do NOT introduce a persisted job id or a new processing_logs column (Branch B, owner-rejected)."
+
+risks:
+  - id: R-04-1
+    probability: high
+    impact: medium
+    description: "Existing UPLOADED rows older than the horizon are marked FAILED by the sweep if the pre-deploy reconciliation SQL is skipped."
+    mitigation: "The rollout section mandates the pre-deploy reconciliation UPDATE; the UPLOADED-only predicate still handles legacy rows; test the planted-stale-row guard in test_processing_logs.py."
+  - id: R-04-2
+    probability: medium
+    impact: medium
+    description: "Frontend enum drift: the cross-tier parity test parses enums.py at test time and asserts exact equality, so a backend QUEUED without a frontend QUEUED fails fe-test (and vice versa)."
+    mitigation: "enums.ts and enums.py are in the same change set; fe-test gates both."
+  - id: R-04-3
+    probability: low
+    impact: medium
+    description: "test_data_service.py and test_e2e_upload.py assert UPLOADED and a message substring after the admission path; they fail if not updated."
+    mitigation: "The task lists every assertion with exact anchors and old/new values."
+  - id: R-04-4
+    probability: medium
+    impact: low
+    description: "Known residual: a post-commit move failure or post-move enqueue failure leaves a committed QUEUED row that the UPLOADED-only sweep will not reclaim."
+    mitigation: "Bounded and operator-visible: both windows raise out of the same request (immediate client error) and leave no usable artefact. Documented in sweep_policy. Correct reclamation needs the queue handle Branch B would have provided; out of scope under the owner ruling."
+
+out_of_scope:
+  - "Branch B (persisted job id / new processing_logs column). Owner ruled Branch A."
+  - "The metadata-column variant — refuted, no such column exists."
+  - "Sweeping stale QUEUED rows — reintroduces the false-FAILED defect."
+  - "RB-3 territory: _update_processing_log_status commits, _store_aggregates, _run_with_transaction."
+  - "RB-5 territory: dead entry-layer providers."
+  - "Any change to the public upload endpoint's response shape beyond the status string and message."
+
+references:
+  findings: ".ai/audit/99-validation/01-process-architecture-validated-findings.md (TOPO-103)"
+  code_context: ".ai/audit/99-validation/zz-code_context-report.md (Step 4)"
+  execution_plan: ".ai/plans/18-process-architecture-remediation-execution.md (RB-4 block)"
+  spec: "docs/SPEC.md (change-log format; byte-identity rule at row 3.13)"
+  precedent: "alembic/versions/4479eb53fd4e_remove_unused_success_value_from_.py (enum type-recreation; reference only)"
+  migration_head: "b2c3d4e5f6a7_drop_users_email_length_check.py — confirmed HEAD via `uv run alembic heads` on 2026-10-23."

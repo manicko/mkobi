@@ -1,0 +1,409 @@
+id: T4-3_auth_106_107_dead_surface
+
+title: T4-3 — Retire dead AuthService surface and fix register_request rate-limit DI seam (AUTH-106, AUTH-107)
+
+status: pending
+
+priority: low
+
+depends_on:
+  - T4-1_auth_error_contract        # step 1 landed on the branch; serialised per the one-implementor rule
+  - T4-2_auth_102_revocation_seam   # step 2 landed on the branch
+
+# ── Plan/Audit report source (REQUIRED when task originates from a plan or audit) ──
+source_reference: C:\py_dev\mkobi\.ai\plans\21-authentication-remediation-execution.md
+source_section: (c) T4-3 — Dead/divergent surface (AUTH-106, AUTH-107); (a) #3
+source_file: C:\py_dev\mkobi\.ai\audit\99-validation\04-authentication-validated-findings.md
+source_blocks:
+  - "AUTH-106 — Six `AuthService` methods have no production caller, one of them a credential-minting path"
+  - "AUTH-107 — `register_request` takes its rate-limit Redis client from a module call, not the DI dependency the other two auth sites use"
+code_context_reference: C:\py_dev\mkobi\.ai\plans\_code-context\21-authentication-code-context.md
+code_context_note: >
+  `{code_context}` wins over every stale line anchor in the source plan. Authority: verified at
+  HEAD 0a08b7e. The code context corrects AUTH-106's count to 5 dead (not 6) and keeps
+  `get_user_by_id` (live at `api/deps.py`). It also corrects AUTH-107's premise: `tests/conftest.py`'s
+  module-attribute patch does NOT reach the DI dependency (`deps.py` binds the name via a from-import);
+  the DI path is covered by the `app.dependency_overrides[get_redis_client_dependency]` override
+  installed in the `async_client` fixture (`tests/conftest.py`). The fix stands regardless.
+
+description: >
+  Two low-severity surface defects are retired in one block, both confined to the authentication
+  service and the auth routes.
+
+  AUTH-106 — retire the five truly-dead `AuthService` methods that no production path calls:
+  `authenticate_user`, `refresh_token`, `verify_token`, `validate_refresh_token`, `get_user_by_email`.
+  Each is declared `@abc.abstractmethod` on `IAuthService`, so its declaration is removed with it.
+  `get_user_by_id` IS live (`api/deps.py::get_current_user_dependency` reaches it) and must be KEPT
+  with its tests. The census below has been re-derived by reading the sources, not taken from the
+  finding's count.
+
+  AUTH-107 — `api/routes/auth.py::register_request` builds its rate limiter from the module call
+  `redis_client.get_async_redis_client()` instead of the FastAPI DI dependency
+  `Depends(get_redis_client_dependency)` that the other auth sites (`login`, `login/form`, `refresh`,
+  `logout`, `change_password`) use. Add the dependency parameter and pass it to `AsyncRateLimiter`.
+  The `from mkobi.core import redis_client` module import in `api/routes/auth.py` is used ONLY at the
+  register-request site and becomes unused, so it is removed (ruff would otherwise flag F401).
+
+  NOTE — the report's premise for AUTH-107 is FALSE and must not be repeated in the commit message:
+  `tests/conftest.py`'s module-attribute patch does NOT reach the DI dependency (`deps.py` binds
+  `get_async_redis_client` through a from-import, so a module-attribute patch never rebinds it). The
+  DI path is covered by a DIFFERENT mechanism the report does not name: the `async_client` fixture at
+  `tests/conftest.py` installs `app.dependency_overrides[get_redis_client_dependency]` returning
+  `app.state.mock_redis`. The fix itself is unaffected and remains correct.
+
+goals:
+  - delete exactly the 5 dead AuthService methods and their IAuthService declarations; keep get_user_by_id
+  - delete the tests that exercise only the 5 dead methods (and none for get_user_by_id)
+  - make register_request obtain its rate-limit Redis client through Depends(get_redis_client_dependency)
+  - add a test that pins the register-request limiter to the DI-provided client
+  - leave every live route's behaviour unchanged
+
+# ── Verified census (read at HEAD before writing; do not trust the finding's count) ──
+extra_context: |
+  ## AUTH-106 — verified census (source-derived)
+
+  Production callers of each candidate method, from a repository-wide search of `auth_service.<name>` /
+  `<name>(` across `src/`:
+    - authenticate_user       -> 0 production callers   (DEAD)
+    - refresh_token           -> 0 production callers   (DEAD)
+    - verify_token            -> 0 production callers   (DEAD)
+    - validate_refresh_token  -> 0 production callers   (DEAD)
+    - get_user_by_email       -> 0 production callers   (DEAD)
+    - get_user_by_id          -> 1 production caller: `src/mkobi/api/deps.py::get_current_user_dependency`
+                                 (`await auth_service.get_user_by_id(user_id, db)`)  (LIVE — KEEP)
+
+  `api/routes/auth.py` calls the live `core.security.validate_refresh_token` (a module function), NOT
+  `AuthService.validate_refresh_token`; the route never reaches the service wrapper. The service wrapper
+  is therefore dead even though the names collide.
+
+  Interface declarations to REMOVE from `interfaces/service_interfaces.py::IAuthService`:
+    - `authenticate_user`
+    - `refresh_token`
+    - `verify_token`
+    - `validate_refresh_token`
+    - `get_user_by_email`
+  Interface declaration to KEEP: `IAuthService.get_user_by_id`.
+  Do NOT touch `IUserService.get_user_by_id` / `IUserService.get_user_by_email` — those belong to a
+  different interface and are unrelated.
+
+  Tests to DELETE:
+    - `tests/test_auth_service.py` — the 11 methods that exercise only dead code:
+        authenticate_user: test_authenticate_user_success, test_authenticate_user_wrong_password,
+                           test_authenticate_user_not_found
+        verify_token:      test_verify_token_valid, test_verify_token_invalid, test_verify_token_empty,
+                           test_verify_token_expired
+        refresh_token:     test_refresh_token_success, test_refresh_token_new_token_different
+        get_user_by_email: test_get_user_by_email_found, test_get_user_by_email_not_found
+      Also remove the now-empty section banners ("--- authenticate_user tests ---",
+      "--- verify_token tests ---", "--- refresh_token tests ---", "--- get_user_by_email tests ---").
+    - `tests/test_services_integration.py` — test_get_user_by_email_with_db (the only integration test of
+      a dead method).
+
+  Tests to KEEP (they cover the live `get_user_by_id`):
+    - `tests/test_auth_service.py::test_get_user_by_id_found`, `test_get_user_by_id_not_found`
+    - `tests/test_services_integration.py::test_get_user_by_id_with_db`
+    - `tests/test_auth_service.py::test_auth_service_implements_iauth_service` (the ABC-conformance guard;
+      it stays valid because removing abstract declarations keeps the class instantiable and still an
+      `IAuthService`)
+
+  Interface-vs-implementation safety: the ABC declares abstract methods; removing a declaration does NOT
+  break `AuthService` (it simply no longer has to implement them). Removing the implementations is
+  therefore safe once the declarations are gone. Do the two edits together in one task.
+
+  ## AUTH-107 — verified seam
+
+  `src/mkobi/api/routes/auth.py`:
+    - import `from mkobi.core import redis_client`  -> used ONLY by the register_request limiter.
+    - `login` / `login_form` / `refresh` / `logout` / `change_password` already take
+      `redis_client: Any = Depends(get_redis_client_dependency)`.
+    - `register_request` currently: `AsyncRateLimiter(redis_client.get_async_redis_client(), ...)`.
+  Fix: give `register_request` a `redis_client: Any = Depends(get_redis_client_dependency)` parameter and
+  pass `redis_client` (the injected value) to `AsyncRateLimiter`. Then delete the now-unused module import.
+
+  Test wiring facts (needed to design the guard correctly):
+    - `async_client` overrides `get_redis_client_dependency` -> returns `app.state.mock_redis` (a counting
+      `MockRedis`).
+    - The autouse `_auto_mock_redis` and the `strict_redis` fixture patch the MODULE attribute
+      `mkobi.core.redis_client.get_async_redis_client`, which is a DIFFERENT object from
+      `app.state.mock_redis`. After the fix the register-request route draws from the DI override, so the
+      route's limiter client is `app.state.mock_redis`.
+
+files:
+
+  - path: src/mkobi/services/auth_service.py
+    targets:
+      - type: class
+        name: AuthService
+      - type: method
+        name: authenticate_user
+      - type: method
+        name: refresh_token
+      - type: method
+        name: verify_token
+      - type: method
+        name: validate_refresh_token
+      - type: method
+        name: get_user_by_email
+
+  - path: src/mkobi/interfaces/service_interfaces.py
+    targets:
+      - type: class
+        name: IAuthService
+      - type: method
+        name: authenticate_user
+      - type: method
+        name: refresh_token
+      - type: method
+        name: verify_token
+      - type: method
+        name: validate_refresh_token
+      - type: method
+        name: get_user_by_email
+
+  - path: src/mkobi/api/routes/auth.py
+    targets:
+      - type: function
+        name: register_request
+      - type: import
+        name: "from mkobi.core import redis_client"
+
+  - path: tests/test_auth_service.py
+    targets:
+      - type: method
+        name: test_authenticate_user_success
+      - type: method
+        name: test_authenticate_user_wrong_password
+      - type: method
+        name: test_authenticate_user_not_found
+      - type: method
+        name: test_verify_token_valid
+      - type: method
+        name: test_verify_token_invalid
+      - type: method
+        name: test_verify_token_empty
+      - type: method
+        name: test_verify_token_expired
+      - type: method
+        name: test_refresh_token_success
+      - type: method
+        name: test_refresh_token_new_token_different
+      - type: method
+        name: test_get_user_by_email_found
+      - type: method
+        name: test_get_user_by_email_not_found
+
+  - path: tests/test_services_integration.py
+    targets:
+      - type: method
+        name: test_get_user_by_email_with_db
+
+  - path: tests/test_rate_limiting.py
+    targets:
+      - type: class
+        name: TestRateLimitingIntegration
+
+changes:
+
+  - action: delete_code
+    description: >
+      AUTH-106 / auth_service.py — delete the five dead methods from AuthService, together with the
+      section-leading blank lines each leaves behind. Delete: authenticate_user, refresh_token,
+      verify_token, validate_refresh_token, get_user_by_email. Do NOT delete get_user_by_id
+      (it sits between validate_refresh_token and get_user_by_email and is LIVE).
+    code_hint: |
+      # Delete these five definitions in full (signature + docstring + body):
+      #   async def authenticate_user(self, email, password, db) -> UserRead | None: ...
+      #   async def refresh_token(self, user_id, email, role) -> dict[str, Any]: ...
+      #   def verify_token(self, token) -> dict[str, Any] | None: ...
+      #   def validate_refresh_token(self, token) -> dict[str, Any] | None: ...
+      #   async def get_user_by_email(self, email, db) -> UserRead | None: ...
+      # KEEP: async def get_user_by_id(self, user_id, db) -> UserRead | None: ...
+
+  - action: delete_code
+    description: >
+      AUTH-106 / service_interfaces.py — delete the five matching abstract declarations from
+      IAuthService: authenticate_user, refresh_token, verify_token, validate_refresh_token,
+      get_user_by_email. KEEP the get_user_by_id declaration. Do NOT touch IUserService members.
+    code_hint: |
+      # In class IAuthService, delete (each with its @abc.abstractmethod decorator, def, docstring, pass):
+      #   async def authenticate_user(...)
+      #   async def refresh_token(...)
+      #   def verify_token(...)
+      #   def validate_refresh_token(...)
+      #   async def get_user_by_email(...)
+      # KEEP: async def get_user_by_id(self, user_id: UUID, db: AsyncSession) -> UserRead | None
+
+  - action: delete_code
+    description: >
+      AUTH-106 / tests — delete the 11 unit tests that exercise only the dead methods from
+      tests/test_auth_service.py, plus their section banners, and the single integration test
+      test_get_user_by_email_with_db from tests/test_services_integration.py. KEEP all get_user_by_id
+      tests and the IAuthService-conformance test.
+    code_hint: |
+      # tests/test_auth_service.py: remove the 11 test methods listed in `files` and the four
+      #   "--- <method> tests ---" banners that head now-empty groups.
+      # tests/test_services_integration.py: remove test_get_user_by_email_with_db only.
+      # Keep: test_get_user_by_id_found, test_get_user_by_id_not_found, test_get_user_by_id_with_db,
+      #       test_auth_service_implements_iauth_service.
+
+  - action: add_code
+    description: >
+      AUTH-107 / auth.py — add the DI Redis dependency parameter to register_request, mirroring the
+      shape already used by login, login_form, refresh, logout and change_password.
+    semantic_anchors:
+      insert_after:
+        type: function_call
+        value: get_db_dependency
+    code_hint: |
+      async def register_request(
+          request_data: RegistrationRequestCreate,
+          request: Request,
+          auth_service: AuthService = Depends(get_auth_service),
+          db: AsyncSession = Depends(get_db_dependency),
+          redis_client: Any = Depends(get_redis_client_dependency),
+      ) -> RegistrationRequestResponse:
+
+  - action: replace_code
+    description: >
+      AUTH-107 / auth.py — build the register_request limiter from the injected client instead of the
+      module attribute call.
+    semantic_anchors:
+      replace_in_function:
+        type: function_call
+        value: get_async_redis_client
+    code_hint: |
+      # before:
+      #   rate_limiter = AsyncRateLimiter(
+      #       redis_client.get_async_redis_client(),
+      #       fail_closed=get_config().rate_limiter_fail_closed,
+      #   )
+      # after:
+      rate_limiter = AsyncRateLimiter(
+          redis_client,
+          fail_closed=get_config().rate_limiter_fail_closed,
+      )
+
+  - action: delete_code
+    description: >
+      AUTH-107 / auth.py — remove the now-unused module import `from mkobi.core import redis_client`.
+      After the register_request change it has zero remaining references in this module (every other
+      `redis_client` token is a parameter or local name). Leaving it would fail ruff F401.
+    code_hint: |
+      # remove: from mkobi.core import redis_client
+
+  - action: add_code
+    description: >
+      AUTH-107 / tests — add a test pinning the register-request limiter to the DI-provided Redis client.
+      The guard must distinguish the DI path from the module path: override
+      get_redis_client_dependency with a spy, issue one POST /auth/register-request, and assert the spy was
+      used by the limiter (spy saw the limiter's read/INCR/TTL calls) while the module client was not.
+      Place it in TestRateLimitingIntegration in tests/test_rate_limiting.py.
+    code_hint: |
+      # Sketch (implementor may refine the spy surface to the limiter's actual commands):
+      #
+      # async def test_register_request_limiter_uses_injected_redis_dependency(
+      #     self, async_client, async_db_session
+      # ) -> None:
+      #     """The register-request limiter must take its client from the DI dependency.
+      #
+      #     A regression to the module-attribute call would leave the DI client untouched;
+      #     this asserts the DI-provided client is the one the limiter consults.
+      #     """
+      #     from mkobi.api.deps import get_redis_client_dependency
+      #
+      #     di_client = async_client._transport.app.state.mock_redis
+      #     before = dict(di_client._data)
+      #     response = await async_client.post(
+      #         "/auth/register-request",
+      #         json={"email": "di_seam_check@example.com"},
+      #     )
+      #     assert response.status_code in (201, 400, 422, 429)
+      #     # The limiter wrote its counters into the DI client, which classifies it as
+      #     # consumed by the register-request site and not by any other route in this test.
+      #     assert di_client._data != before
+      #     assert any(
+      #         key.startswith("register-request:")
+      #         for key in di_client._data
+      #     ), "the register-request limiter must count against the DI-provided client"
+      #
+      # (The `async_client` fixture already installs
+      #  app.dependency_overrides[get_redis_client_dependency] -> app.state.mock_redis.)
+
+acceptance_criteria:
+  - "The five dead AuthService methods are deleted; IAuthService no longer declares them; get_user_by_id (service + declaration) is retained and unchanged."
+  - "A repository-wide grep for the five deleted names returns no production caller and no surviving test reference. rg 'authenticate_user|verify_token|validate_refresh_token' in src/ and tests/ leaves only auth.py's imported core.security.validate_refresh_token (a different module function) plus its import/usage; rg 'get_user_by_email' in src/ and tests/ returns zero hits."
+  - "tests/test_auth_service.py and tests/test_services_integration.py still contain the three get_user_by_id tests and the IAuthService-conformance test."
+  - "api/routes/auth.py::register_request takes redis_client: Any = Depends(get_redis_client_dependency) and passes it to AsyncRateLimiter; the module import 'from mkobi.core import redis_client' is gone from auth.py."
+  - "A new test proves the register-request limiter draws its client from the DI dependency."
+  - '.\Makefile.ps1 test is green; .\Makefile.ps1 lint and .\Makefile.ps1 typecheck are green; no unrelated change.'
+
+tests_to_run:
+  - '.\Makefile.ps1 test-select -k TestAuthService -v'
+  - '.\Makefile.ps1 test-select -k TestAuthServiceIntegration -v'
+  - '.\Makefile.ps1 test-select -k TestRateLimitingIntegration -v'
+  - '.\Makefile.ps1 test'
+  - '.\Makefile.ps1 lint'
+  - '.\Makefile.ps1 typecheck'
+
+verification_inline: true
+verification_note: >
+  This task carries its own inline verification (implementor runs tests_to_run and checks
+  acceptance_criteria). It does not delete or alter any behaviour on a live route: AUTH-106 removes
+  unreachable surface only, and AUTH-107 is a seam correction that returns the same process-wide client
+  today. The plan still names a separate Validator for the block; that pass is handled at the block level,
+  not by this task file.
+
+rollback: >
+  Plain git revert of the single commit. No schema change, no migration, no runtime state. Reverting
+  restores the five dead methods, their interface declarations, their tests and the module-attribute
+  limiter call.
+
+risks:
+  - "Do NOT delete `get_user_by_id` — it is live at `api/deps.py::get_current_user_dependency`. It sits between two deleted methods; delete by name, not by range."
+  - "Delete each service method and its matching `IAuthService` declaration in the SAME commit; leaving a declaration without an implementation makes `AuthService` abstract and uninstantiable, which breaks every test that constructs it."
+  - "Do NOT touch `IUserService.get_user_by_id` / `IUserService.get_user_by_email` — a different interface, unrelated."
+  - "After the AUTH-107 change, `from mkobi.core import redis_client` in `auth.py` is unused; remove it or ruff F401 fails lint."
+  - "The guard test must key on the DI client (`app.state.mock_redis`), not on `strict_redis`/the autouse module mock, or it will pass under either wiring and prove nothing."
+  - "The report's `conftest` premise for AUTH-107 is false; do not restate it. The DI path is covered by `app.dependency_overrides[get_redis_client_dependency]`."
+
+# ── Block-level verification task (per plan (d): T4-3 Validator = yes) ──
+---
+id: verify_T4-3_auth_106_107_dead_surface
+
+title: Verify — T4-3 dead-surface retirement and register_request DI seam (AUTH-106, AUTH-107)
+
+type: verification
+
+status: pending
+
+depends_on:
+  - T4-3_auth_106_107_dead_surface
+
+verifies:
+  - T4-3_auth_106_107_dead_surface
+
+verification_steps:
+  - census: >
+      `rg "authenticate_user|refresh_token|verify_token|validate_refresh_token|get_user_by_email" src tests`
+      and confirm no remaining reference to `AuthService.<dead>`; confirm `get_user_by_id` is still present
+      in `auth_service.py`, `service_interfaces.py::IAuthService`, and its three tests.
+  - seam: >
+      Inspect `api/routes/auth.py::register_request` — assert it declares
+      `redis_client: Any = Depends(get_redis_client_dependency)`, passes it to `AsyncRateLimiter`, and that
+      `from mkobi.core import redis_client` is absent from the module.
+  - build_lint: '.\Makefile.ps1 lint'
+  - typecheck: '.\Makefile.ps1 typecheck'
+  - test: '.\Makefile.ps1 test'
+  - negative_control: >
+      Re-introduce `redis_client.get_async_redis_client()` in register_request and confirm the new DI-seam
+      test FAILS; restore.
+
+pass_criteria:
+  - 'the five dead methods, their IAuthService declarations and their 12 tests are gone'
+  - 'get_user_by_id and its tests are intact'
+  - 'register_request uses Depends(get_redis_client_dependency) and the module import is gone'
+  - 'the DI-seam test fails under the reverted (module-call) wiring'
+  - 'lint, typecheck and the full suite are green'
+  - 'no unrelated files changed'
+
+failure_action: return T4-3_auth_106_107_dead_surface to rework
