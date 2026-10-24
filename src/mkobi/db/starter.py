@@ -363,8 +363,10 @@ class DatabaseStarter:
                 # The guards prove the name is safe; this proves no other
                 # process is recreating the same name right now. It is keyed by
                 # the name, so differently named test databases do not serialise.
-                # Released in the finally below, and by connection close as a
-                # backstop.
+                # It is held across the terminate/drop/create, the schema
+                # grants, and the _apply_migrations run below, and is released
+                # in the finally only once the migration has returned; the
+                # connection closing remains a backstop.
                 await acquire_test_database_recreate_lock(conn, str(db_name))
                 try:
                     # Terminate existing connections to the target database
@@ -389,51 +391,59 @@ class DatabaseStarter:
                     await conn.execute(
                         DDL("GRANT CONNECT ON DATABASE %(name)s TO mkobi_app", context={"name": quoted_db_name})
                     )
+
+                    # Connect to the new DB to grant schema privileges. The
+                    # engine is created AUTOCOMMIT so the GRANTs would otherwise
+                    # commit one by one; only these five are wrapped in an
+                    # explicit transaction so a half-applied privilege set
+                    # cannot survive. The GRANTs are DDL/DCL and therefore
+                    # transactional in PostgreSQL, so the explicit begin() is
+                    # what makes the set atomic. This block stays under the
+                    # recreate lock (it runs before the migration, which the
+                    # mkobi_app role can only apply once these schema grants
+                    # exist).
+                    test_admin_url = urlunparse((
+                        parsed_admin.scheme,
+                        parsed_admin.netloc,
+                        f"/{db_name}",
+                        None, None, None
+                    ))
+                    test_admin_engine = create_async_engine(test_admin_url, isolation_level="AUTOCOMMIT")
+                    try:
+                        async with test_admin_engine.connect() as grant_conn:
+                            # One explicit transaction around the five grants:
+                            # they either all commit or all roll back, so a
+                            # partial application cannot surface later as a
+                            # permission error whose only trace is a log line.
+                            # The AUTOCOMMIT isolation above governs statements
+                            # issued outside this block; the block itself is a
+                            # real BEGIN ... COMMIT.
+                            async with grant_conn.begin():
+                                # Grant schema privileges
+                                await grant_conn.execute(text("GRANT USAGE, CREATE ON SCHEMA public TO mkobi_app"))
+                                # Grant table and sequence privileges on existing objects
+                                await grant_conn.execute(text("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO mkobi_app"))
+                                # Grant USAGE on all sequences in the schema
+                                await grant_conn.execute(text("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO mkobi_app"))
+                                # Set default privileges for future objects
+                                await grant_conn.execute(text("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mkobi_app"))
+                                await grant_conn.execute(text("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE ON SEQUENCES TO mkobi_app"))
+                    finally:
+                        await test_admin_engine.dispose()
+
+                    # Apply migrations while the per-name recreate lock is still
+                    # held: the migration's own advisory lock is a different key
+                    # (MIGRATION_ADVISORY_LOCK_KEY), so without this the winner's
+                    # terminate sweep could kill the loser's unguarded migration.
+                    await self._apply_migrations(test_url)
                 finally:
                     await release_test_database_recreate_lock(conn, str(db_name))
-
-            # Connect to the new DB to grant schema privileges. The engine is
-            # created AUTOCOMMIT so the GRANTs would otherwise commit one by
-            # one; only these five are wrapped in an explicit transaction so a
-            # half-applied privilege set cannot survive. The GRANTs are DDL/DCL
-            # and therefore transactional in PostgreSQL, so the explicit
-            # begin() is what makes the set atomic.
-            test_admin_url = urlunparse((
-                parsed_admin.scheme,
-                parsed_admin.netloc,
-                f"/{db_name}",
-                None, None, None
-            ))
-            test_admin_engine = create_async_engine(test_admin_url, isolation_level="AUTOCOMMIT")
-            try:
-                async with test_admin_engine.connect() as conn:
-                    # One explicit transaction around the five grants: they
-                    # either all commit or all roll back, so a partial
-                    # application cannot surface later as a permission error
-                    # whose only trace is a log line. The AUTOCOMMIT isolation
-                    # above governs statements issued outside this block; the
-                    # block itself is a real BEGIN ... COMMIT.
-                    async with conn.begin():
-                        # Grant schema privileges
-                        await conn.execute(text("GRANT USAGE, CREATE ON SCHEMA public TO mkobi_app"))
-                        # Grant table and sequence privileges on existing objects
-                        await conn.execute(text("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO mkobi_app"))
-                        # Grant USAGE on all sequences in the schema
-                        await conn.execute(text("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO mkobi_app"))
-                        # Set default privileges for future objects
-                        await conn.execute(text("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mkobi_app"))
-                        await conn.execute(text("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE ON SEQUENCES TO mkobi_app"))
-            finally:
-                await test_admin_engine.dispose()
 
             await admin_engine.dispose()
         except Exception as e:
             logger.error("Failed to recreate test database: %s", e)
             await admin_engine.dispose()
             raise
-
-        # Apply migrations to test database
-        await self._apply_migrations(test_url)
 
         logger.info("Test database recreated successfully")
 

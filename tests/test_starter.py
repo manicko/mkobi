@@ -777,6 +777,61 @@ class TestRecreateTestDatabaseGuards:
         assert factory.calls == []
         assert factory.statements == []
 
+    def test_recreate_lock_is_held_across_migration(self, monkeypatch):
+        """The per-name recreate lock brackets the migration run (TXN-105).
+
+        Records the call order of the acquire, the migration, and the release.
+        The migration must run while the recreate lock is still held and while
+        its admin connection is still open, so the expected order is exactly
+        ``acquire -> migrate -> release``. The recording engine factory stands
+        in for ``create_async_engine``, so no connection is opened and the
+        assertion needs no live database.
+        """
+        factory = _RecordingEngineFactory()
+        monkeypatch.setattr(starter_module, "create_async_engine", factory)
+        _pin_configured_env(monkeypatch, EnvironmentEnum.TEST)
+
+        order: list[str] = []
+
+        async def _record_acquire(conn, name):
+            order.append("acquire")
+
+        async def _record_release(conn, name):
+            order.append("release")
+
+        async def _record_migrate(self, db_url):
+            order.append("migrate")
+
+        monkeypatch.setattr(
+            starter_module,
+            "acquire_test_database_recreate_lock",
+            _record_acquire,
+        )
+        monkeypatch.setattr(
+            starter_module,
+            "release_test_database_recreate_lock",
+            _record_release,
+        )
+        monkeypatch.setattr(
+            DatabaseStarter, "_apply_migrations", _record_migrate
+        )
+
+        starter = DatabaseStarter(
+            DatabaseStarterConfig(
+                test_database_url=_TEST_DB_URL,
+                test_admin_database_url=_TEST_ADMIN_URL,
+                recreate_test_db=True,
+            )
+        )
+
+        import asyncio
+
+        asyncio.run(starter.recreate_test_database())
+
+        # The migration runs under the recreate lock, released only after it
+        # returns; this ordering is the whole point of the fix.
+        assert order == ["acquire", "migrate", "release"], order
+
     @pytest.mark.parametrize("db_name", ["bidb_test", "bidb_test_gw0", "bidb_test_w1", "bidb_test_a1b2c3d4"])
     def test_accepts_convention_names(self, monkeypatch, db_name):
         """Worker-isolated names from conftest's convention are accepted."""
