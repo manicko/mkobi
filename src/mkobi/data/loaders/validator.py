@@ -73,6 +73,10 @@ class DataValidator:
         errors.extend(type_errors)
         warnings.extend(type_warnings)
 
+        # Check finiteness of float metric columns
+        finite_errors = self._validate_finite_values(df)
+        errors.extend(finite_errors)
+
         # Check data quality
         quality_warnings = self._validate_data_quality(df)
         warnings.extend(quality_warnings)
@@ -182,6 +186,41 @@ class DataValidator:
                 warnings.append(warning_msg)
 
         return errors, warnings
+
+    def _validate_finite_values(self, df: pl.DataFrame) -> list[str]:
+        """Check float columns for non-finite values (nan / +/-inf).
+
+        A non-finite value in a float metric column would reach the
+        ARRAY(JSONB) bind verbatim and be rejected by PostgreSQL, so it must
+        be refused before aggregation.
+
+        Args:
+            df: DataFrame to check.
+
+        Returns:
+            list[str]: List of errors (empty if every float value is finite).
+        """
+        errors: list[str] = []
+
+        # Key the scan on the frame's float dtype rather than on
+        # config.column_types, which is commonly empty. is_finite() is False
+        # for both nan and +/-inf, so it covers both non-finite kinds.
+        non_finite_columns = [
+            column
+            for column in df.columns
+            if df[column].dtype in (pl.Float64, pl.Float32)
+            and not df[column].is_finite().all()
+        ]
+
+        if non_finite_columns:
+            error_msg = (
+                "Column(s) contain non-finite values (inf/nan): "
+                f"{', '.join(non_finite_columns)}"
+            )
+            logger.error(error_msg)
+            errors.append(error_msg)
+
+        return errors
 
     def _validate_data_quality(self, df: pl.DataFrame) -> list[str]:
         """Check data quality.

@@ -403,3 +403,55 @@ class TestDataValidatorColumnTypes:
         result = validator.validate(df)
 
         assert any("Unknown expected type" in w for w in result.warnings)
+
+
+class TestDataValidatorFiniteness:
+    """Tests for non-finite (inf/nan) refusal in DataValidator.validate."""
+
+    def test_non_finite_inf_in_metric_column_is_refused(self):
+        """Test inf in a float metric column is refused and named."""
+        df = pl.DataFrame({"revenue": [1.0, float("inf")]})
+        validator = DataValidator()
+        result = validator.validate(df)
+
+        assert result.is_valid is False
+        assert any(
+            "non-finite" in err and "revenue" in err for err in result.errors
+        )
+
+    def test_non_finite_nan_in_metric_column_is_refused(self):
+        """Test nan in a float metric column is refused and named."""
+        df = pl.DataFrame({"revenue": [1.0, float("nan")]})
+        validator = DataValidator()
+        result = validator.validate(df)
+
+        assert result.is_valid is False
+        assert any(
+            "non-finite" in err and "revenue" in err for err in result.errors
+        )
+
+    def test_finite_float_frame_still_passes(self):
+        """Test a frame with only finite float values still validates."""
+        df = pl.DataFrame({"revenue": [1.0, 2.5]})
+        validator = DataValidator()
+        result = validator.validate(df)
+
+        assert result.is_valid is True
+        assert not any("non-finite" in err for err in result.errors)
+
+    def test_only_the_offending_column_is_named(self):
+        """Test only the column holding a non-finite value is named."""
+        df = pl.DataFrame({
+            "revenue": [1.0, float("inf")],
+            "cost": [2.0, 3.0],
+        })
+        validator = DataValidator()
+        result = validator.validate(df)
+
+        assert result.is_valid is False
+        finiteness_errors = [
+            err for err in result.errors if "non-finite" in err
+        ]
+        assert len(finiteness_errors) == 1
+        assert "revenue" in finiteness_errors[0]
+        assert "cost" not in finiteness_errors[0]
