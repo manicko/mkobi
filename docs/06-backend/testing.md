@@ -160,7 +160,7 @@ process's connections or drop another process's database — which is precisely 
 used to do when every process resolved the same `bidb_test`.
 
 The teardown in `pytest_sessionfinish` drops the same name over the same admin
-connection path, and it is **guarded**: the module-level `_test_db_created` flag is set
+connection path via `DatabaseStarter.drop_test_database`, and it is **guarded**: the module-level `_test_db_created` flag is set
 only inside `setup_test_database`, that is, only when this process actually created the
 database. A process that created nothing — a pytest-xdist controller, or a session whose
 selected modules never requested a live database — cannot trigger a drop. A failed drop

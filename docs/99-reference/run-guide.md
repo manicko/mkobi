@@ -63,8 +63,10 @@ jwt:
 
 # Upload
 # No temp_dir key here: without one the field resolves to an absolute
-# platformdirs path (user_data_dir("mkobi", "ZOO")/tmp_uploads). Override it
-# with the UPLOAD__TEMP_DIR environment variable.
+# platformdirs path (user_data_dir("mkobi", "ZOO")/tmp_uploads). Accepted
+# uploads are then moved to the per-user tree
+# (user_cache_dir("mkobi", appauthor=False)/uploads/<user_id>). Override the
+# staging path with UPLOAD__TEMP_DIR.
 upload:
   allowed_file_types:
     - ".csv.gz"

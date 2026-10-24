@@ -112,7 +112,7 @@ row and their notion of "too old" cannot diverge.
 | | `cleanup_stale_temp_files` | `mark_orphaned_uploaded_logs_failed` |
 | --- | --- | --- |
 | Reclaims | **Files** on disk | **Rows** in `processing_logs` |
-| Selects on | `upload_temp_dir.glob("*.csv*")` plus file `st_mtime` | rows with `status = uploaded` and `started_at < cutoff` |
+| Selects on | `upload_temp_dir.glob("*.csv*")` plus file `st_mtime` (legacy flat dir); `user_cache_dir("mkobi", appauthor=False) / "uploads" / <user_id>` per-user subdirs plus the same `*.csv*` glob | rows with `status = uploaded` and `started_at < cutoff` |
 | Reads the database | No — it never consults `processing_logs`, and uses **no record identifier at all** | Yes |
 | Runs | **On the periodic reconciler loop**, on every tick | **On the periodic reconciler loop**, on every tick |
 | Age basis | `STALE_FILE_THRESHOLD_HOURS` (default 24) | `STALE_PROCESSING_TIMEOUT_MINUTES` (default 30) |
@@ -123,10 +123,15 @@ not two. See below.
 
 ### The `*.csv*` glob is an age sweep, not a selector
 
-`cleanup_stale_temp_files` globs `*.csv*` over the whole upload temp directory and takes
-**every** candidate the glob returns. It names no record: it has no task id, no log id and
-no database lookup, so it cannot tell one accepted upload's artefact from another's. That
-is the point — it is an **age** sweep over a directory, not a per-record removal.
+`cleanup_stale_temp_files` globs `*.csv*` over **both** the legacy flat upload temp
+directory and every per-user subdirectory under
+`user_cache_dir("mkobi", appauthor=False) / "uploads"`, and takes **every**
+candidate either glob returns. It names no record: it has no task id, no log id
+and no database lookup, so it cannot tell one accepted upload's artefact from
+another's. That is the point — it is an **age** sweep over directories, not a
+per-record removal. The per-user tree is searched transitively via the same
+`_sweep_directory` helper, so a lost race against a concurrent sweeper is
+classified identically (`FileNotFoundError` → `already_gone`, not an error)
 
 Nothing in the codebase does the opposite any more. `find_task_file`,
 `DataService.trigger_processing` and the `IDataService.trigger_processing` protocol
@@ -230,7 +235,7 @@ Stating these is part of the contract; they are the accepted limits, not oversig
 - **It deletes no files.** The orphan sweep is a single `UPDATE` on `processing_logs`. It flips a row to `failed`; it does not remove anything from disk. An abandoned file is reclaimed only by `cleanup_stale_temp_files`.
 - **A file younger than `STALE_FILE_THRESHOLD_HOURS` survives until a later tick** that finds it past the horizon, even when its row has already been failed. The row and the file have separate horizons.
 - **`cleanup_stale_temp_files` cannot tell a live file from an abandoned one.** It selects on the directory glob plus `st_mtime` and never reads `processing_logs`, so it will delete the input of a run that is still in flight if that file is older than the threshold. The two horizons are deliberately far apart, which is what keeps this from biting.
-- **Only `*.csv*` in the upload temp directory is considered.** A file left anywhere else, or under a name the glob does not match, is outside the sweep entirely.
+- **Only `*.csv*` in the legacy temp dir or the per-user upload tree is considered.** A file left anywhere else, or under a name the glob does not match, is outside the sweep entirely. The sweep covers both the flat `UPLOAD__TEMP_DIR` staging directory and every `<user_id>` subdirectory beneath `user_cache_dir("mkobi", appauthor=False) / "uploads"`.
 - **The row sweep is status-scoped.** It reclaims `uploaded` and `processing` rows only. A row already at `completed` or `failed` is never revisited, so a file left behind by a committed run waits for the file sweep alone.
 - **It cannot tell a stranded row from a merely backlogged one.** On a periodic clock the sweep selects on age alone, so an `uploaded` row the `rq-worker` has not yet picked up — ordinary queue depth, not a crash — passes the horizon and is marked `FAILED`, producing a **transient false failure in the processing history** that the job later overwrites to `PROCESSING` / `COMPLETED`. The horizon bounds **time to first report**, not job lifetime.
 - **Cancellation is not observable to either sweep.** A cancelled run is reclaimed by the worker's own handler at cancellation time; a hard kill is only ever recovered by age.

@@ -456,7 +456,7 @@ to FastAPI at `app:8000`.
   until the application's `/health` probe passes. See
   [Readiness and Start Order](#readiness-and-start-order)
 - **Ports:** `80:80`
-- **Volumes:** `docker/nginx/nginx.conf` (read-only), `frontend/dist` (read-only)
+   - **Volumes:** nginx config template mounted read-only; entrypoint renders `${NGINX_CLIENT_MAX_BODY_SIZE}` into `/tmp/nginx.conf` (tmpfs) and starts nginx with `-c /tmp/nginx.conf` under `read_only: true`
 - **Requires a prior frontend build** — the dist directory is mounted, not built
 - **Security hardening:**
   - `read_only: true` — immutable root filesystem
@@ -855,8 +855,10 @@ without `--env-file .env` fails in exactly the same way.
    coverage.
 
 > **Important:** the dev override sets `read_only: false` on `app` and
-> `rq-worker`, because both stream and process files under
-> `/app/data/tmp_uploads` and share the `app_data` volume. Production keeps
+> `rq-worker`, because both stream files under
+> `/app/data/tmp_uploads` (the `UPLOAD__TEMP_DIR` staging path) and write the
+> per-user temp tree under `user_cache_dir("mkobi", appauthor=False) / "uploads" /
+> <user_id>`, and share the `app_data` volume. Production keeps
 > `read_only: true`.
 
 ### Volume vs tmpfs for Data Directories
@@ -918,20 +920,30 @@ correct ownership for the non-root `app` user.
 
 | Directory | Path (Docker) | Purpose | Lifecycle |
 |-----------|---------------|---------|-----------|
-| `tmp_uploads` | `/app/data/tmp_uploads` | Initial upload streaming, temp storage during processing | Auto-cleanup on success or failure; startup cleanup for stale files |
-| `uploads` | `/app/data/uploads` | Potential permanent file storage | Manual or policy-based cleanup |
+| `tmp_uploads` | `/app/data/tmp_uploads` (staging, `UPLOAD__TEMP_DIR`) | Initial upload streaming, temp storage during processing | Auto-cleanup on success or failure; startup cleanup for stale files |
+| `uploads` (per-user) | `user_cache_dir("mkobi", appauthor=False) / "uploads" / <user_id>` | Per-user temp tree where accepted uploads are moved after commit; the worker reads from here | Cleaned by `cleanup_temp_dir()` after processing completes; stale `*.csv*` files reclaimed by the periodic sweep |
 | `logs` | `/app/data/logs` | Application logs | Rotated, retention by `LOGS_RETENTION_DAYS` |
 
-### Upload Temp Directory
+### Upload Temp Directories
 
-- **Configuration:** `UPLOAD__TEMP_DIR` (defaults to an absolute `platformdirs` path)
-- **Used by:** `src/mkobi/api/routes/upload.py` for streaming uploads
-- **Lifecycle:**
-  1. Initial temp file created with prefix `upload_{uuid}` during streaming
-  2. Renamed to `{log_id}.csv` or `{log_id}.csv.gz` when processing starts
-  3. Deleted after processing completes (success or failure)
-  4. Orphaned files (24h or older) cleaned on startup by
-     `cleanup_stale_temp_files()`
+There are **two** temp topologies, swept for stale files by the same
+`cleanup_stale_temp_files()` function:
+
+- **Staging directory** — `UPLOAD__TEMP_DIR` (defaults to
+  `platformdirs.user_data_dir("mkobi", "ZOO") / "tmp_uploads"`; overridden in
+  Docker to `/app/data/tmp_uploads`). This is where the upload route streams the
+  incoming bytes.
+- **Per-user tree** — `platformdirs.user_cache_dir("mkobi", appauthor=False) /
+  "uploads" / <user_id>`. After the accepting transaction commits, the file is
+  moved here so the worker reads from a path scoped to the owning dashboard's
+  user, and the upload route's `finally` unlinks the staging copy.
+
+**Lifecycle:**
+1. Initial temp file created with prefix `upload_{uuid}` during streaming (staging dir)
+2. On commit, file moved to the per-user tree (`get_user_temp_dir(user_id)`)
+3. Processing task enqueued; the worker reads from the per-user tree
+4. Deleted after processing completes (success or failure)
+5. Orphaned files (24h or older) cleaned by `cleanup_stale_temp_files()`
 
 ### Cleanup Configuration
 

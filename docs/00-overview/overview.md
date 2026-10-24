@@ -50,7 +50,7 @@ A web application for:
 | Testing          | **pytest**                                |
 | Logging          | **Python logging**                        |
 | Env/Deps         | **uv**                                    |
-| Temp Files       | **platformdirs**                          |
+| Temp Files       | **platformdirs** (`user_cache_dir` per-user tree) |
 | ORM              | **SQLAlchemy 2.0 (async)**               |
 | Migrations       | **Alembic**                               |
 | DB Driver        | **asyncpg**                               |

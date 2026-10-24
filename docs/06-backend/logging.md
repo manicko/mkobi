@@ -183,6 +183,30 @@ one process owns the file only when an operator sets the key explicitly in
 
 This requirement exists to ensure consistency across the codebase and to prevent mixed-language code that is difficult to maintain.
 
+## RQ Worker Logging
+
+The RQ worker (`src/mkobi/rq_worker_wrapper.py`) installs the application's logging
+configuration at startup, before any validation or connection check:
+
+```python
+config = get_config()
+setup_logging(
+    log_level=config.log_level,
+    log_file=config.log_file,
+    json_logging=config.logging.json_logging,
+)
+```
+
+This ensures the worker's startup retry and failure paths log through the configured
+handler (JSON or plain) rather than Python's bare `lastResort` handler. RQ's own
+`setup_loghandlers` short-circuits on the resulting root handler, so no idempotence
+guard is needed. `LOGGING__LEVEL` and `LOGGING__JSON_LOGGING` therefore govern the
+worker identically to the application tier.
+
+The same `setup_logging` function is the application's sole call site
+(`app.py`), so both the API process and the worker resolve log format from the
+same `Settings` fields.
+
 ## Cross-References
 
 - [Backend Architecture](architecture.md) — System architecture and layer responsibilities

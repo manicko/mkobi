@@ -330,7 +330,7 @@ The gate certifies two disjoint sets, one per entrypoint, so each process gates 
 
 - Removes orphaned temporary upload files from previous application runs
 - Threshold controlled by `STALE_FILE_THRESHOLD_HOURS` (default: 24 hours)
-- Uses `platformdirs` user data directory for temp file location
+- Sweeps both the legacy flat `upload_temp_dir` and per-user subdirectories under `platformdirs.user_cache_dir("mkobi", appauthor=False) / "uploads"`
 
 ### Step 6: Test Database (test environment only)
 
@@ -563,6 +563,14 @@ each symbol:
 connection only: `MAX_RETRIES = 3`, `BASE_DELAY_SECONDS = 2`, with exponential
 backoff `2 ** attempt` (so 1 s, then 2 s, then fail). This is a *connection*
 retry, not a *job* retry — there is no per-job retry policy.
+
+**Logging at worker startup.** `start_rq_worker` calls `setup_logging` before
+any validation or connection check, so the worker's retry and failure paths log
+through the configured handler (JSON or plain) rather than the bare `lastResort`
+handler. This mirrors the application's sole call site in `app.py` and ensures
+`LOGGING__LEVEL` / `LOGGING__JSON_LOGGING` govern the worker identically to the
+app tier. RQ's own `setup_loghandlers` short-circuits on the resulting root
+handler, so no idempotence guard is needed.
 
 **Worker-liveness TTL.** `WORKER_LIVENESS_TTL_SECONDS = DEFAULT_WORKER_TTL + 60`
 = **420 + 60 = 480 s** (rq 2.9.1, `DEFAULT_WORKER_TTL = 420`). The healthcheck

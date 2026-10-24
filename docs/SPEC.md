@@ -55,7 +55,7 @@ Key principles:
 
 ## Main Data Flow
 
-1. **Upload** — `POST /api/v1/upload/{dashboard_id}` — file saved to temp directory (platformdirs), MIME-type and size validated.
+1. **Upload** — `POST /api/v1/upload/{dashboard_id}` — file streamed to the per-user temp tree under `user_cache_dir("mkobi", appauthor=False) / "uploads" / <user_id>`, MIME-type and size validated.
 2. **Parse** — Polars reads the file (UTF-8), structure validated against processing config.
 3. **Transform** — LoaderConfig transformations applied, custom metrics evaluated.
 4. **Aggregate** — GroupBy, YoY, shares, custom metrics — full recalculation.
@@ -149,7 +149,7 @@ Access is validated on every request via the `dashboard_access` table.
 - **Sanitized database URL logging** — `_apply_migrations()` logs the database URL with `render_as_string(hide_password=True)` to prevent credential leakage in log files.
 - **LRU token cache removed** — `_decode_token_cached` in `permissions.py` delegates straight to `decode_token` with no caching. Caching was removed deliberately: a cached decode would skip the per-request revocation check, so a revoked token could keep working for the cache's lifetime.
 - **User deactivation enforcement** — `is_active` is authoritative on **all three** token paths, not only on the protected gate. `get_current_user_dependency()` re-reads the user on every authenticated request and answers `401` with detail `"User account is deactivated"`; `AuthService.login_user` refuses a deactivated row exactly as it refuses a wrong password, so `POST /auth/login` answers `401` with the shared detail `"Invalid credentials"` and the account cannot be probed for existence; and `POST /auth/refresh` compares the row **after** the Redis marker branch, so a deactivated user whose marker is gone is still refused. See [Backend Architecture](06-backend/architecture.md#account-deactivation-the-database-row-is-authoritative).
-- **Security headers middleware** — `SecurityHeadersMiddleware` in `app.py` sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `X-XSS-Protection: 1; mode=block`, and `Referrer-Policy: strict-origin-when-cross-origin` on every response as defense-in-depth.
+- **Security headers** — `SecurityHeadersMiddleware` in `core/security_headers.py` sets `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and a production `Content-Security-Policy` on every response as defense-in-depth. `X-Frame-Options` is now set to `SAMEORIGIN` by **nginx** only (the application no longer sets it), and `Strict-Transport-Security` is added by nginx in the commented HTTPS server block.
 - **Standardized error format** — All exception handlers (HTTP, validation, AppException) return RFC 7807 Problem Details with a consistent `code` field carrying the `ErrorCode` enum value, enabling programmatic frontend error handling and simplified backend monitoring. See [Error Format](08-security/error-format.md).
 - **Processing config auto-wiring** — The upload pipeline automatically fetches the dashboard's `processing_config` from the database and passes it through to the background worker, ensuring transformations are applied consistently.
 - **Upload response model** — The upload endpoint returns a structured `UploadResponse` model (with `task_id`, `filename`, `dashboard_id`, `status`, `message`, `uploaded_at`) instead of an ad-hoc dict.
@@ -257,6 +257,7 @@ Current values are documented in [Docker Guide](./11-guides/docker.md).
 
 ---
 
+| 3.46    | 2026-10-24 | Remediation commits RB-1 through RB-10 (TOPO-101 through TOPO-114, excluding RB-11/TOPO-106). **Segment-aware SPA catch-all (TOPO-105)** — `SPA_TOP_LEVEL_SEGMENTS = {login, register, dashboards, dashboard, admin, profile}`; only those segments fall through to `index.html`, unknown paths return RFC 7807 404 (`NotFoundException`, no bare `HTTPException`). **Nginx config rendering (TOPO-101)** — entrypoint renders `${NGINX_CLIENT_MAX_BODY_SIZE}` into `/tmp/nginx.conf` (tmpfs) under `read_only: true`, started with `-c /tmp/nginx.conf`. **Worker logging (TOPO-102)** — RQ worker installs `setup_logging` at startup before validation, so `LOGGING__LEVEL`/`LOGGING__JSON_LOGGING` apply to the worker. **Dead auth providers (TOPO-104)** — four unused authorization providers removed from `api/deps.py`. **Manifest cleanup (TOPO-107+114)** — `[project.scripts]` removed, `pandas-stubs` and six unused dev tools removed from `pyproject.toml`; `uv.lock` regenerated. **Test DB drop guarded (TOPO-108)** — `DatabaseStarter.drop_test_database` refuses non-matching names. **Security headers relocated (TOPO-109+110)** — `build_security_headers` + `SecurityHeadersMiddleware` moved to `core/security_headers.py`; user lookup via `AuthService.get_user_by_id`. **Per-user upload tree (TOPO-109+111)** — `process_upload_with_session` takes `user_id: UUID`; files written to `user_cache_dir("mkobi", appauthor=False) / "uploads" / <user_id>`; `cleanup_stale_temp_files` sweeps both the legacy flat dir and the per-user tree. **Frontend dev healthcheck (TOPO-112+113)** — dev `frontend` service healthcheck probes `http://127.0.0.1:5173/`. |
 **Author:** Senior Python Architect
-**Date:** 2026-10-02
-**Version:** 3.45
+**Date:** 2026-10-24
+**Version:** 3.46

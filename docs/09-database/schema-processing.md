@@ -30,7 +30,7 @@ The processing schema contains tables related to data processing: aggregated dat
 
 The system stores only aggregated data — raw CSV files are processed and discarded. The processing pipeline:
 
-1. CSV file uploaded to temporary directory (`platformdirs`)
+1. CSV file uploaded to per-user temp tree under `platformdirs.user_cache_dir("mkobi", appauthor=False) / "uploads" / <user_id>`
 2. File parsed with **Polars**
 3. Data transformed per `processing_configs.settings`
 4. Aggregations computed (groupby, YoY, shares, custom metrics)

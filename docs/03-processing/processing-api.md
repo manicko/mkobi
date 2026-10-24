@@ -34,7 +34,7 @@ The processing API handles CSV file upload, data processing (via Polars), backgr
 
 ### Upload CSV File
 
-Upload a CSV or CSV.gz file to a specific dashboard. The file is saved to a temporary directory (`platformdirs`), read once, and then removed. File history is not retained, and a run that reaches a terminal state leaves nothing on disk to reprocess from — see [Temp File Cleanup](file-cleanup.md#the-terminal-state-rule).
+Upload a CSV or CSV.gz file to a specific dashboard. The file is streamed to the per-user temp tree under `platformdirs.user_cache_dir("mkobi", appauthor=False) / "uploads" / <user_id>`, read once, and then removed. File history is not retained, and a run that reaches a terminal state leaves nothing on disk to reprocess from — see [Temp File Cleanup](file-cleanup.md#the-terminal-state-rule).
 
 | Attribute      | Value                                              |
 | -------------- | -------------------------------------------------- |
@@ -121,7 +121,7 @@ Upload → Parse (Polars) → Transform (processing_config) → Aggregate → Sa
 
 | Stage | Description |
 | ----- | ----------- |
-| **1. Upload** | File saved to temporary directory (`UPLOAD__TEMP_DIR`, defaults to `platformdirs`; see [Docker Guide](../11-guides/docker.md#application-data-directories) for mounted paths). MIME type and size validated; the stored extension is derived from the detector's verdict, not the caller's filename (see [What a stored artefact is called](#what-a-stored-artefact-is-called)). |
+| **1. Upload** | File streamed to per-user temp tree under `platformdirs.user_cache_dir("mkobi", appauthor=False) / "uploads" / <user_id>` (the admission temp dir; see [Docker Guide](../11-guides/docker.md#application-data-directories) for mounted paths). MIME type and size validated; the stored extension is derived from the detector's verdict, not the caller's filename (see [What a stored artefact is called](#what-a-stored-artefact-is-called)). |
 | **2. Parse** | File read using Polars; CSV parsing config (separator, encoding, column_types) applied from `processing_config` |
 | **3. Cast and rename** | `column_types` casts applied per column, then `renames` applied. A `column_types` key naming an absent column is logged and skipped; a `date` declared without a `date_format` is not parsed, and the validator reports the uncast dtype as a warning. |
 | **4. Validate** | `DataValidator.validate(df)` runs **after** the casts and the renames, so it inspects the namespace the frame actually has. `required_columns` naming a post-rename name resolves; a `column_types` check inspects the post-cast dtype. Failures fail the run with `VALIDATION_ERROR`; warnings are carried into the completion message. |
@@ -220,7 +220,8 @@ CSV loading and processing runs asynchronously through a background task queue.
 ### Task Lifecycle
 
 ```
-started → uploaded → processing → completed/failed
+started → queued → processing → completed/failed
+started → uploaded → processing → completed/failed   (legacy: `uploaded` is retained but not written by new admissions)
 ```
 
 The worker's transition to `processing` is committed in its own short
@@ -232,7 +233,8 @@ the row in `processing` for the periodic stale-processing sweep to find.
 | Status | Enum Value | Description |
 | ------ | ----------- | ----------- |
 | Started | `ProcessingStatus.STARTED` | Task created, file upload initiated |
-| Uploaded | `ProcessingStatus.UPLOADED` | File saved to temporary storage, not yet picked up by a worker |
+| Queued | `ProcessingStatus.QUEUED` | File accepted, awaiting worker pickup |
+| Uploaded | `ProcessingStatus.UPLOADED` | Legacy: file saved to temporary storage, not yet picked up by a worker. Retained for backward compatibility; not written by new admissions. |
 | Processing | `ProcessingStatus.PROCESSING` | Pipeline execution in progress |
 | Completed | `ProcessingStatus.COMPLETED` | Processing completed successfully |
 | Failed | `ProcessingStatus.FAILED` | Processing encountered an error |

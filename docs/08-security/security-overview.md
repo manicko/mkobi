@@ -484,14 +484,16 @@ The `core/security.py` module provides `set_secure_cookie()` and `delete_secure_
 
 ## Security Headers Middleware
 
-The FastAPI application includes a `SecurityHeadersMiddleware` that sets defense-in-depth HTTP security headers on every response. While nginx may also set these headers, the application-layer middleware provides protection even when nginx is not deployed or is misconfigured.
+The FastAPI application includes a `SecurityHeadersMiddleware` in `core/security_headers.py` that sets defense-in-depth HTTP security headers on every response. In the deployed production topology, nginx also sets security headers (including `X-Frame-Options: SAMEORIGIN`), so the application-layer middleware is defence-in-depth for tiers where nginx is absent or misconfigured.
 
 | Header | Value | Purpose |
 | --- | --- | --- |
 | `X-Content-Type-Options` | `nosniff` | Prevents MIME-type sniffing attacks |
-| `X-Frame-Options` | `DENY` | Prevents clickjacking by disallowing iframe embedding |
+| `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'` | Restricts resource loading sources (production tier only) |
 | `X-XSS-Protection` | `1; mode=block` | Enables browser XSS filter (legacy browsers) |
 | `Referrer-Policy` | `strict-origin-when-cross-origin` | Limits referrer information leakage on cross-origin requests |
+
+> `X-Frame-Options` is set by **nginx** to `SAMEORIGIN` (not by the application middleware), so it is absent from the application-layer table above. In a non-nginx deployment, iframe protection must be supplied at the edge or via a reverse proxy.
 
 ---
 

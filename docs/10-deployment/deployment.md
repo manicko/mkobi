@@ -96,7 +96,8 @@ FastAPI serves the built React static files directly. This is the simplest produ
 Client → FastAPI (port 8000)
             ├── /api/*    → REST API handlers
             ├── /static/ → React SPA build output (frontend/dist/)
-            └── /         → React SPA index.html
+            ├── /{login|register|dashboards|dashboard|admin|profile}[/*] → React SPA index.html
+            └── unknown paths → RFC 7807 404 NotFoundException
 ```
 
 **Steps:**
@@ -110,7 +111,12 @@ Client → FastAPI (port 8000)
 
 2. **FastAPI configuration:**
 
-    The backend mounts `frontend/dist/` as static files. All non-API routes fall through to the React `index.html` for client-side routing.
+    The backend mounts `frontend/dist/` as static files and serves only the SPA-owned
+top-level segments — `login`, `register`, `dashboards`, `dashboard`, `admin`,
+`profile` (see `src/mkobi/app.py::SPA_TOP_LEVEL_SEGMENTS`) — to the React
+`index.html` for client-side routing. Unknown paths return RFC 7807 `404
+NotFoundException` rather than a fallback HTML page, so a bare `HTTPException` is
+never raised on the catch-all path.
 
 3. **Environment variables required:**
     ```
@@ -181,6 +187,15 @@ mount — that directory is git-ignored twice (`frontend/.gitignore` and a root
 `dist/` rule) and unversioned, so it was never a sound production carrier. What
 the edge serves is therefore determined by the image build, not by whatever
 happens to be on the host. See [B6](#the-client-bundle-ships-inside-the-edge-image).
+
+The nginx service runs with `read_only: true` against a templated config: the
+entrypoint renders `${NGINX_CLIENT_MAX_BODY_SIZE}` into `/tmp/nginx.conf` (a
+tmpfs) at container start and starts nginx with `-c /tmp/nginx.conf`, because the
+image-layer config path is not writable on the immutable root filesystem. Both
+logs stream to stdout/stderr via the standard streams, not to files. The edge
+value defaults to `512m` and exists only to stop a grossly oversized body before
+it is proxied — the application is authoritative for the upload ceiling
+(`UPLOAD__MAX_FILE_SIZE_MB`).
 
 ### Where the API-documentation surface is protected in production
 
