@@ -37,7 +37,7 @@ The system stores only aggregated data — raw CSV files are processed and disca
 5. Results stored in `aggregated_data` (`dims` + `metrics` JSONB)
 6. Temporary file deleted
 
-**JSONB normalization:** `dims` keys are sorted recursively before write operations to ensure deterministic UPSERT conflict detection. PostgreSQL JSONB equality is sensitive to key ordering; without normalization, records with identical semantics but different key insertion orders would be treated as distinct, causing duplicate data.
+**JSONB normalization:** Before writes, `dims` keys are sorted recursively **and** every scalar value is canonicalised to an injective stored form (see [Dimension identity](#dimension-identity) below). Key sorting alone made semantically equal objects render identically for deterministic UPSERT conflict detection; the scalar canonicalisation makes two logically distinct categories never share one stored row identity. PostgreSQL JSONB equality is sensitive to key ordering; without normalization, records with identical semantics but different key insertion orders would be treated as distinct, causing duplicate data.
 
 ---
 
@@ -91,9 +91,31 @@ CREATE TABLE aggregated_data (
   queries, but **the application emits none**: the filter predicates use `->>`
   extraction (`=` for a scalar, `IN (…)` for a list), which does not reach this index.
   Declared and unused — see [Indexes](./indexes.md#4-idx_aggregated_data_dims_gin)
-- `uq_aggregated_data_dashboard_graph_dims` — Unique index on `(dashboard_id, graph_id, dims::text)` for UPSERT conflict detection
+- `uq_aggregated_data_dashboard_graph_dims` — Unique index on `(dashboard_id, graph_id, dims::text)` for UPSERT conflict detection. Row identity treats a JSON `null` dimension value and the empty string `""` as **distinct** (see [Dimension identity](#dimension-identity)).
 
-**JSONB normalization note:** The `dims` column uses recursive key sorting before writes. This ensures that `{"a": 1, "b": 2}` and `{"b": 2, "a": 1}` produce identical JSONB representations, enabling reliable UPSERT operations via the unique index on `dims::text`.
+**JSONB normalization note:** The `dims` column uses recursive key sorting plus injective scalar canonicalisation before writes. Key sorting ensures that `{"a": 1, "b": 2}` and `{"b": 2, "a": 1}` produce identical JSONB representations; canonicalisation ensures that a missing value (JSON `null`) and the empty string `""`, and a non-finite number and the text `"nan"`, are distinct identities. Together they make the unique index on `dims::text` a reliable UPSERT conflict target *and* injective.
+
+### Dimension identity
+
+Row identity on `aggregated_data` is the unique index `uq_aggregated_data_dashboard_graph_dims` over `(dashboard_id, graph_id, dims::text)`, so the canonical form of each dimension value must be **injective** — two logically distinct categories must never share one stored row.
+
+The rule (enforced in `data/storage/manager.py::_canonicalize_dim_scalar` at every write surface, and mirrored at the service layer in `services/aggregation_service.py::_coerce_dim_value`):
+
+| Input | Stored form |
+| --- | --- |
+| `None` (missing) | JSON `null` |
+| non-finite `float` (`nan`, `inf`, `-inf`) | JSON `null` (`math.isfinite` guard) |
+| finite `int` / `float` / `bool` | `str(value)` |
+| `date` / `datetime` | `isoformat()` (keeps the `T` separator) |
+| any other | `str(value)` |
+
+Consequences:
+
+- JSON `null` (missing) and `""` (empty string) are **distinct** identities, so a missing-value group and an empty-string group are two rows.
+- A non-finite number is not a meaningful category and shares the `null` identity; it never renders to the text `"nan"` / `"inf"`, so it cannot collide with a literal text dimension. The `isfinite` guard is defense-in-depth for dimension columns the metric validator does not cover.
+- The read path matches each identity with an explicit **null arm**: `->>` on JSON `null` yields SQL `NULL`, and `NULL = x` / `NULL IN (…)` never match, so each filter predicate is `or_(dims[key].astext <op> value, dims[key].astext.is_(None))`, added only when the filter selects the missing category (`None`). `extract_filter_values` skips `None` (it is not a selectable filter label and must not become the string `"None"`).
+
+**Migration:** The Alembic revision `d4e5f6a7b8c9` (`down_revision = c3d4e5f6a7b8`) backfills existing rows by rewriting top-level `""` dims values to JSON `null`. The backfill is **lossy by necessity**: the pre-fix code destroyed the `None`/`""` and `NaN`/`"nan"` distinctions at write time, so a `""` that once came from a `None` is indistinguishable from a genuine empty string and cannot be recovered. The migration aborts with a named error if the rewrite would collapse two rows of one `(dashboard_id, graph_id)` onto the same identity. See `docs/03-processing/processing-api.md` for the rollout order (backup, migrate, then deploy the code) and the APPEND duplicate risk.
 
 ### UPSERT Expression Index
 
