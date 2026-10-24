@@ -445,7 +445,7 @@ class TestUploadSettings(TestSettingsBase):
         assert settings.upload.max_file_size_mb == 100
         assert FileExtensionEnum.CSV in settings.upload.allowed_extensions
 
-    def test_upload_temp_dir_is_absolute_without_env(self):
+    def test_upload_temp_dir_is_absolute_without_env(self, monkeypatch):
         """The resolved upload temp dir is absolute when no env value is supplied.
 
         Guards the VAL-002 remedy: app.yaml no longer pins a relative
@@ -458,10 +458,26 @@ class TestUploadSettings(TestSettingsBase):
         ``_env_file=None`` neutralises any untracked local ``.env``, whose dotenv
         source outranks the YAML source and cannot be suppressed by
         ``monkeypatch.delenv``.
+
+        ``UPLOAD__TEMP_DIR`` is deleted for this test because the harness itself
+        sets it (TC-5) to a per-run staging path. Left in place, the env source
+        would supply the value and the platformdirs fallback would never be
+        computed -- the test would pass even if the fallback regressed to a
+        relative path. Deleting it makes the fallback genuinely exercised;
+        ``monkeypatch`` restores the harness value on teardown, and the class's
+        ``clean_env`` fixture still restores any other ``UPLOAD__`` variable.
         """
         from pathlib import Path
 
+        monkeypatch.delenv("UPLOAD__TEMP_DIR", raising=False)
+
         resolved = Settings(_env_file=None).upload.temp_dir
+
+        # The value came from the platformdirs fallback, not from the harness's
+        # per-run staging root -- that is what makes this a fallback guard.
+        from tests.conftest import TEST_RUN_ROOT
+
+        assert not resolved.startswith(str(TEST_RUN_ROOT))
         assert Path(resolved).is_absolute()
         assert not resolved.endswith("data/tmp_uploads")
 

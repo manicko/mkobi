@@ -77,8 +77,12 @@ def _configure_upload_staging_isolation() -> None:
     settings-controlled:
 
     1. ``config.upload_temp_dir`` (``Settings.upload.temp_dir``), which
-       ``UPLOAD__TEMP_DIR`` overrides. ``setdefault`` is used so an explicit
-       developer or CI value still wins.
+       ``UPLOAD__TEMP_DIR`` overrides. The override is assigned
+       UNCONDITIONALLY (not ``setdefault``): a developer or CI value pre-set in
+       the environment -- the dev compose ships one to app/rq-worker -- would
+       otherwise win and let the session-end ``max_age_hours=0`` sweep delete
+       CSVs in a real staging directory. The test process must be hermetic, so
+       its value always loses.
     2. an inline ``platformdirs.user_cache_dir("mkobi", appauthor=False)``
        (the per-user tree, also read by ``get_user_temp_dir``). No setting
        controls it, and on Windows ``platformdirs`` resolves it through the
@@ -98,7 +102,7 @@ def _configure_upload_staging_isolation() -> None:
     (TEST_RUN_ROOT / "legacy").mkdir(parents=True, exist_ok=True)
     (TEST_RUN_ROOT / "cache").mkdir(parents=True, exist_ok=True)
 
-    os.environ.setdefault("UPLOAD__TEMP_DIR", str(TEST_RUN_ROOT / "legacy"))
+    os.environ["UPLOAD__TEMP_DIR"] = str(TEST_RUN_ROOT / "legacy")
 
     _session_cache_dir_patch = pytest.MonkeyPatch()
     _session_cache_dir_patch.setattr(
@@ -110,11 +114,14 @@ def _apply_test_environment() -> None:
     """Set the environment variables the test process depends on.
 
     Every variable here is assigned with ``setdefault`` except the two database
-    names, which are assigned unconditionally: ``docker/docker-compose.test.yml``
-    hardcodes ``bidb_test`` for both on the ``test-app`` service, so a
-    ``setdefault`` would always lose and every run would collide on the same
-    database. Both names are set because the database URL used by the health
-    tests is built from ``DATABASE__DBNAME``.
+    names and the upload temp dir, which are assigned unconditionally:
+    ``docker/docker-compose.test.yml`` hardcodes ``bidb_test`` for both database
+    names on the ``test-app`` service, so a ``setdefault`` would always lose and
+    every run would collide on the same database; and a pre-set
+    ``UPLOAD__TEMP_DIR`` must not redirect test writes -- or the session-end
+    sweep -- to a real staging directory (see
+    ``_configure_upload_staging_isolation``). Both database names are set because
+    the database URL used by the health tests is built from ``DATABASE__DBNAME``.
     """
     os.environ.setdefault("ENV", "test")
     os.environ.setdefault("DATABASE__HOST", "localhost")
@@ -190,28 +197,83 @@ def pytest_sessionstart(session):
         )
 
 
+def _resolve_sweep_bases() -> tuple[Path, Path]:
+    """Resolve the two bases ``cleanup_stale_temp_files`` will read.
+
+    Mirrors the sweep's own reads: the legacy flat directory from
+    ``config.upload_temp_dir`` and the per-user tree from the (patched)
+    ``platformdirs.user_cache_dir("mkobi", appauthor=False) / "uploads"``. Kept
+    in one place so the session-end guard below checks exactly what the sweep
+    will touch rather than a re-derived approximation.
+    """
+    import platformdirs
+
+    from mkobi.config import get_config
+
+    legacy_dir = Path(get_config().upload_temp_dir)
+    per_user_base = (
+        Path(platformdirs.user_cache_dir("mkobi", appauthor=False)) / "uploads"
+    )
+    return legacy_dir, per_user_base
+
+
+def _sweep_is_confined() -> tuple[bool, str]:
+    """Report whether both sweep bases are under ``TEST_RUN_ROOT``.
+
+    The session-end sweep runs with ``max_age_hours=0`` -- it deletes every
+    ``*.csv*`` candidate regardless of age. If either base escaped the per-run
+    root (for example a pre-set ``UPLOAD__TEMP_DIR`` survived, or the
+    ``platformdirs`` patch was undone), the sweep would delete files in a real
+    staging directory. This guard makes that impossible: it inspects the same
+    two bases the sweep reads and refuses the sweep when either lies outside
+    ``TEST_RUN_ROOT``.
+
+    Returns:
+        tuple: ``(confined, offending_path)``. ``confined`` is True only when
+            both bases start with ``TEST_RUN_ROOT``; otherwise
+            ``offending_path`` names the first base found outside the root.
+    """
+    run_root = str(TEST_RUN_ROOT)
+    for base in _resolve_sweep_bases():
+        if not str(base).startswith(run_root):
+            return False, str(base)
+    return True, ""
+
+
 def pytest_sessionfinish(session, exitstatus):
     """Clean up temporary files after all tests complete.
 
     This hook ensures that temp files created during tests are cleaned up
     even if tests fail or are interrupted. Deletes all CSV files from the
-    upload temp directory.
+    upload temp directory, but only after the guard proves both bases the
+    sweep reads are confined to this run's staging root.
     """
     import logging
 
     logger = logging.getLogger(__name__)
 
     try:
-        from mkobi.services.file_cleanup import cleanup_stale_temp_files
+        confined, offending = _sweep_is_confined()
+        if not confined:
+            # A base escaped the per-run root: refuse the destructive sweep
+            # rather than delete files in a real staging directory.
+            logger.warning(
+                "Skipping session-end temp cleanup: sweep base %s is outside the "
+                "per-run root %s",
+                offending,
+                TEST_RUN_ROOT,
+            )
+        else:
+            from mkobi.services.file_cleanup import cleanup_stale_temp_files
 
-        # max_age_hours=0 means delete all files immediately regardless of age.
-        # The result is a CleanupResult; read its ``deleted`` count. No ceiling is
-        # enforced here (the sweep applies none), so this session cleanup cannot
-        # inherit an inherited byte/count limit.
-        result = cleanup_stale_temp_files(max_age_hours=0)
+            # max_age_hours=0 means delete all files immediately regardless of
+            # age. The result is a CleanupResult; read its ``deleted`` count. No
+            # ceiling is enforced here (the sweep applies none), so this session
+            # cleanup cannot inherit an inherited byte/count limit.
+            result = cleanup_stale_temp_files(max_age_hours=0)
 
-        if result.deleted > 0:
-            logger.info("Cleaned up %d temp files after test session", result.deleted)
+            if result.deleted > 0:
+                logger.info("Cleaned up %d temp files after test session", result.deleted)
     except Exception as e:
         # Log cleanup failures but don't fail the test session
         logger.warning("Failed to clean up temp files after test session: %s", e)
