@@ -50,8 +50,8 @@ The system implements [RFC 7807 Problem Details for HTTP APIs](https://datatrack
   "type": "https://api.mkobi.com/errors/authentication_failed",
   "title": "Authentication failed",
   "status": 401,
-  "detail": "Token has expired",
-  "code": "TOKEN_EXPIRED"
+  "detail": "Invalid token",
+  "code": "INVALID_TOKEN"
 }
 ```
 
@@ -115,7 +115,6 @@ The system implements [RFC 7807 Problem Details for HTTP APIs](https://datatrack
 | `SERVICE_UNAVAILABLE` | 503 | Service unavailable | General |
 | `RATE_LIMIT_EXCEEDED` | 429 | Rate limit exceeded | General |
 | `AUTHENTICATION_FAILED` | 401 | Authentication failed | Authentication |
-| `TOKEN_EXPIRED` | 401 | Token expired | Authentication |
 | `TOKEN_REVOKED` | 401 | Token revoked | Authentication |
 | `INVALID_TOKEN` | 401 | Invalid token | Authentication |
 | `PERMISSION_DENIED` | 403 | Permission denied | Authorization |
@@ -261,8 +260,6 @@ try {
   
   if (code === ErrorCode.VALIDATION_ERROR) {
     // Handle validation errors with field highlighting
-  } else if (code === ErrorCode.TOKEN_EXPIRED) {
-    // Trigger token refresh flow
   } else if (code === ErrorCode.PERMISSION_DENIED) {
     // Redirect to access request page
   }

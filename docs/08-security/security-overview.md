@@ -527,7 +527,7 @@ indistinguishable from a wrong password because both share the detail `"Invalid 
 
 | Category | HTTP Status | Example Codes |
 | --- | --- | --- |
-| Authentication | `401` | `AUTHENTICATION_FAILED`, `INVALID_TOKEN`, `TOKEN_EXPIRED`, `TOKEN_REVOKED` |
+| Authentication | `401` | `AUTHENTICATION_FAILED`, `INVALID_TOKEN`, `TOKEN_REVOKED` |
 | Authorization | `403` | `PERMISSION_DENIED`, `INSUFFICIENT_PERMISSIONS`, `ACCESS_DENIED` |
 | Not Found | `404` | `NOT_FOUND`, `USER_NOT_FOUND`, `DASHBOARD_NOT_FOUND` |
 | Validation | `422` | `VALIDATION_ERROR`, `INVALID_EMAIL`, `INVALID_PASSWORD` |

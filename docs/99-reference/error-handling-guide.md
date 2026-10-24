@@ -104,8 +104,8 @@ raise AppException(
 raise AuthenticationException("Invalid credentials")
 
 raise AppException(
-    code=ErrorCode.TOKEN_EXPIRED,
-    detail="Access token has expired",
+    code=ErrorCode.INVALID_TOKEN,
+    detail="Invalid access token",
 )
 ```
 
@@ -260,7 +260,6 @@ export function DashboardForm() {
 | Code | HTTP Status | Description |
 |------|-------------|-------------|
 | `AUTHENTICATION_FAILED` | 401 | Authentication failed |
-| `TOKEN_EXPIRED` | 401 | Token expired |
 | `TOKEN_REVOKED` | 401 | Token revoked |
 | `INVALID_TOKEN` | 401 | Invalid token |
 
