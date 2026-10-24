@@ -257,6 +257,13 @@ In development, default credentials are permitted but a warning is logged.
 - `JWT__SECRET_KEY` must be explicitly set in production; `JWTSettings.validate_secret_key`
   refuses any value shorter than 32 characters, and refuses an exact, case-insensitive
   member of `JWTSettings.WEAK_SECRETS`.
+- `JWTSettings.WEAK_SECRETS` lists only the values long enough to reach its membership
+  test: `change_me_use_openssl_rand_hex_32` and `dev-secret-key-for-local-development`.
+  The 32-character length guard owns short values — `password`, `secret`, `admin`,
+  `123456`, `change_me`, `default` and `change_me_in_production` are all below the
+  guard and are refused for their length rather than their membership. The list is not
+  a general weak-word list; a maintainer must not re-add short spellings, because they
+  cannot be reached.
 - `Settings.validate_production_credentials()` adds a production-only refusal for a
   `change_me` prefix on the same field.
 - The base compose file uses `${JWT__SECRET_KEY:?...}`, which aborts interpolation when
@@ -269,6 +276,13 @@ In development, default credentials are permitted but a warning is logged.
 - `Settings.validate_production_credentials()` refuses an exact, case-insensitive member
   of `WEAK_PASSWORDS` and a `change_me` prefix. Outside production both are permitted and
   a warning is logged, which is what allows a convenient development database.
+- `DATABASE__ADMIN_PASSWORD` (the superuser credential used for migrations and
+  test-database administration, supplied as `DATABASE__ADMIN_PASSWORD` in the compose
+  files for `db`/`migrate`) is held to the **same** predicate in production: an exact,
+  case-insensitive member of `WEAK_PASSWORDS`, a `change_me` prefix, empty or
+  whitespace-only, or shorter than 8 characters. The two password rows are symmetric;
+  before this guard the admin field checked only the placeholder prefix and emptiness,
+  so the bare weak member `postgres` and a too-short value passed unexamined.
 - **The name carries two roles in the base compose file.** On `db` and `migrate` it is the
   PostgreSQL **superuser** password (`POSTGRES_PASSWORD` and the migration connection).
   The least-privilege `mkobi_app` role's password is supplied as `MKOBI_APP_PASSWORD` and

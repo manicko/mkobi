@@ -469,6 +469,17 @@ The role is created via an initialization SQL script mounted to `/docker-entrypo
 > service (`app`/`rq-worker` as `mkobi_app`; `db`/`migrate` as `postgres`), so a Compose
 > deployment is unaffected; only a bare/host run relying on the YAML fallback is.
 
+> **Behaviour change (CFG-106).** The production tier now refuses
+> `DATABASE__ADMIN_PASSWORD` at boot when it is an exact weak value (for example
+> `postgres`), carries the `change_me` prefix, is empty, or is shorter than 8
+> characters — the same predicate a sibling password field has always carried. A
+> deployment that sets this field to such a value will refuse at boot after the upgrade.
+> This is the intended direction: it is the **only** remediation in this programme that
+> can make a currently accepted configuration refuse at startup. The shipped Compose
+> files set no `DATABASE__ADMIN_*` key on the `app` service, so no shipped deployment is
+> affected; only an operator who added the field is. To upgrade cleanly, set
+> `DATABASE__ADMIN_PASSWORD` to a strong value of at least 8 characters.
+
 The role definition and all of its grants live in **one referenced artefact**: `docker/init-scripts/shared/app-role-grants.sql`. The init script `docker/init-scripts/01-create-app-role.sh` only supplies the psql variables (`app_password`, `dbname`) and loads it, so the artefact is the single definition and the two cannot drift. The artefact is idempotent: it creates the role only when absent and re-applies credentials and grants on every run.
 
 The schema-level privilege in that artefact is `USAGE` on schema `public`. The test-tier recreation path (`src/mkobi/db/starter.py::recreate_test_database`) grants `USAGE, CREATE` instead. **This difference is deliberate and per-tier**, not drift: the persistent database's migrations run as the `postgres` superuser, which owns every object, so the application role never needs `CREATE` there, while the ephemeral test tier builds its schema under conditions that allow it. The rationale is recorded in the artefact's header. Do not harmonise the two.

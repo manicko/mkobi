@@ -8,12 +8,15 @@ Tests:
 - Source priority
 """
 
+import logging
 import os
+import re
+from collections.abc import Callable
+
 import pytest
 
 from mkobi.config import Settings
 from mkobi.models.enums import EnvironmentEnum, FileExtensionEnum
-import re
 
 
 def _validation_msg(exc_info: pytest.ExceptionInfo) -> str:
@@ -635,6 +638,33 @@ class TestWeakCredentialDetection(TestSettingsBase):
 class TestJWTSecretValidation(TestSettingsBase):
     """Tests for JWT secret key validation and loading."""
 
+    @pytest.mark.parametrize("weak_long_secret", [
+        "dev-secret-key-for-local-development",
+        "change_me_use_openssl_rand_hex_32",
+    ])
+    def test_reachable_weak_jwt_secret_refused_by_membership(
+        self, monkeypatch, weak_long_secret
+    ):
+        """The two reachable WEAK_SECRETS entries are refused by the membership test.
+
+        Both are at least 32 characters, so they pass the length guard and reach
+        the membership test — which is why they are the only entries kept in
+        JWTSettings.WEAK_SECRETS (CFG-105).
+        """
+        monkeypatch.setenv("JWT__SECRET_KEY", weak_long_secret)
+        with pytest.raises(ValueError, match="too common"):
+            Settings()
+
+    def test_short_weak_jwt_secret_refused_by_length_guard(self, monkeypatch):
+        """A short weak JWT secret is refused by the length guard, not membership.
+
+        ``password`` is eight characters; the length guard owns short values, so
+        it fires first and the membership test is never reached.
+        """
+        monkeypatch.setenv("JWT__SECRET_KEY", "password")
+        with pytest.raises(ValueError, match="must be at least 32 characters"):
+            Settings()
+
     def test_short_jwt_secret_rejected(self, monkeypatch):
         """Verify JWT secret shorter than 32 characters is rejected."""
         monkeypatch.setenv("JWT__SECRET_KEY", "tooshort")
@@ -1131,6 +1161,157 @@ class TestProductionCredentialValidation(TestSettingsBase):
         # Should not raise - staging allows weak db credentials
         settings = Settings()
         assert settings.database.password == "CHANGE_ME_GENERATE_STRONG_SECRET"
+
+    def test_weak_db_admin_password_rejected_in_production(self, monkeypatch):
+        """Verify an exact weak db admin password member (postgres) is refused.
+
+        DATABASE__ADMIN_PASSWORD previously carried only a placeholder-prefix and
+        emptiness clause, so the exact weak member `postgres` was accepted at the
+        production tier. It is now refused by is_weak_credential, matching the
+        sibling db_password field.
+        """
+        monkeypatch.setenv("ENV", "production")
+        monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
+        monkeypatch.setenv("DATABASE__ADMIN_PASSWORD", "postgres")
+        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
+        monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
+        from mkobi.config import clear_config_cache
+        clear_config_cache()
+        with pytest.raises(
+            ValueError,
+            match="DATABASE__ADMIN_PASSWORD is a known weak/placeholder value",
+        ):
+            Settings()
+
+    def test_short_db_admin_password_rejected_in_production(self, monkeypatch):
+        """Verify a too-short, non-weak db admin password is refused.
+
+        ``Ab1!x`` is five characters, is not a weak member and carries no
+        placeholder prefix, so only a length floor can refuse it. The field-level
+        guard ``DatabaseSettings.validate_admin_password_strength`` enforces the
+        same ``ADMIN_PASSWORD_MIN_LENGTH`` boundary and runs before the
+        model-level validator, so it is the one that fires here.
+        """
+        monkeypatch.setenv("ENV", "production")
+        monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
+        monkeypatch.setenv("DATABASE__ADMIN_PASSWORD", "Ab1!x")
+        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
+        monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
+        from mkobi.config import clear_config_cache
+        clear_config_cache()
+        with pytest.raises(ValueError, match="at least 8 characters"):
+            Settings()
+
+    def test_strong_db_admin_password_accepted_in_production(self, monkeypatch):
+        """Negative control: a strong db admin password is still accepted.
+
+        CFG-106 is the only change in the roadmap that can make a currently
+        accepted configuration refuse at boot, so this pins the no-over-refusal
+        direction: a value that is neither weak, placeholder, empty nor short
+        must construct successfully.
+        """
+        monkeypatch.setenv("ENV", "production")
+        monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
+        monkeypatch.setenv("DATABASE__ADMIN_PASSWORD", "Str0ngDbAdm1n!")
+        monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+        monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
+        monkeypatch.setenv("CORS_ORIGINS", '["https://production.example.com"]')
+        from mkobi.config import clear_config_cache
+        clear_config_cache()
+        settings = Settings()
+        assert settings.database.admin_password == "Str0ngDbAdm1n!"
+
+
+class TestSecurityWarningSingleSourcing(TestSettingsBase):
+    """Development-tier warnings call the shared credential helpers.
+
+    These pin the CFG-108 change: ``_log_security_warnings`` no longer rebuilds
+    a lowercased membership set inline, so the shipped CHANGE_ME_* values the
+    templates carry are now visible to the development tier's only signal.
+    """
+
+    @staticmethod
+    def _collect_config_warnings() -> tuple[list[str], Callable[[], None]]:
+        """Attach a collector handler to the ``mkobi.config`` logger.
+
+        The application's logging setup runs ``dictConfig`` with
+        ``disable_existing_loggers`` and ``propagate=False`` on every
+        ``mkobi.*`` logger, so ``caplog`` is not reliable in a full session.
+        Returns the collected messages and a restore callable.
+        """
+        config_logger = logging.getLogger("mkobi.config")
+        captured: list[str] = []
+
+        class _Collector(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                captured.append(record.getMessage())
+
+        collector = _Collector(level=logging.WARNING)
+        original_level = config_logger.level
+        was_disabled = config_logger.disabled
+        config_logger.addHandler(collector)
+        config_logger.setLevel(logging.WARNING)
+        config_logger.disabled = False
+
+        def restore() -> None:
+            config_logger.removeHandler(collector)
+            config_logger.setLevel(original_level)
+            config_logger.disabled = was_disabled
+
+        return captured, restore
+
+    def test_change_me_database_password_emits_warning(self, monkeypatch):
+        """A CHANGE_ME_* db password warns in development via the placeholder clause."""
+        monkeypatch.setenv("ENV", "development")
+        monkeypatch.setenv("DATABASE__PASSWORD", "CHANGE_ME_GENERATE_STRONG_SECRET")
+        from mkobi.config import clear_config_cache
+        clear_config_cache()
+        captured, restore = self._collect_config_warnings()
+        try:
+            Settings()
+        finally:
+            restore()
+        assert any(
+            "DATABASE__PASSWORD uses a known weak/placeholder value" in message
+            for message in captured
+        ), captured
+
+    def test_change_me_admin_password_emits_warning(self, monkeypatch):
+        """A CHANGE_ME_* admin password warns in development via the placeholder clause."""
+        monkeypatch.setenv("ENV", "development")
+        monkeypatch.setenv("ADMIN_PASSWORD", "CHANGE_ME_GENERATE_STRONG_PASSWORD")
+        from mkobi.config import clear_config_cache
+        clear_config_cache()
+        captured, restore = self._collect_config_warnings()
+        try:
+            Settings()
+        finally:
+            restore()
+        assert any(
+            "ADMIN_PASSWORD uses a known weak/placeholder value" in message
+            for message in captured
+        ), captured
+
+    def test_exact_weak_database_password_still_warns(self, monkeypatch):
+        """The exact-weak membership branch of the shared helper still warns."""
+        monkeypatch.setenv("ENV", "development")
+        monkeypatch.setenv("DATABASE__PASSWORD", "postgres")
+        from mkobi.config import clear_config_cache
+        clear_config_cache()
+        captured, restore = self._collect_config_warnings()
+        try:
+            Settings()
+        finally:
+            restore()
+        assert any(
+            "DATABASE__PASSWORD uses a known weak/placeholder value" in message
+            for message in captured
+        ), captured
 
 
 

@@ -392,8 +392,13 @@ class JWTSettings(BaseModel):
     access_token_expire_minutes: int = 15
     refresh_token_expire_minutes: int = 10080
 
-    # Weak secrets that should be rejected
-    WEAK_SECRETS: ClassVar[set[str]] = {"password", "secret", "admin", "123456", "change_me", "default", "dev-secret-key-for-local-development", "change_me_in_production", "change_me_use_openssl_rand_hex_32"}
+    # Weak secrets that should be rejected. Values shorter than 32 characters are
+    # refused by the length guard in validate_secret_key before this membership
+    # test runs, so only secrets long enough to reach the test are listed here.
+    WEAK_SECRETS: ClassVar[set[str]] = {
+        "dev-secret-key-for-local-development",
+        "change_me_use_openssl_rand_hex_32",
+    }
 
     @field_validator("secret_key")
     @classmethod
@@ -879,12 +884,19 @@ class Settings(BaseSettings):
                     "DATABASE__PASSWORD is a known placeholder value. "
                     "Set a strong password for production."
                 )
-            # Check the database admin password against the same placeholder
-            # and emptiness clauses. It has no strength guard of its own beyond
-            # the length check, so the shipped CHANGE_ME_* value would otherwise
-            # pass production unexamined.
+            # Check the database admin password against the same clauses the
+            # sibling db_password field carries. The exact-set membership test
+            # stays first for the same reason: an exact weak member keeps its
+            # established message. Without these two clauses the shipped
+            # CHANGE_ME_* value and the bare weak member `postgres` would pass
+            # production unexamined.
             db_admin_password = self.database.admin_password
             if db_admin_password is not None:
+                if is_weak_credential(db_admin_password, WEAK_PASSWORDS):
+                    raise ValueError(
+                        "DATABASE__ADMIN_PASSWORD is a known weak/placeholder value. "
+                        "Set a strong password for production."
+                    )
                 if is_placeholder_credential(db_admin_password):
                     raise ValueError(
                         "DATABASE__ADMIN_PASSWORD is a known placeholder value. "
@@ -893,6 +905,11 @@ class Settings(BaseSettings):
                 if not db_admin_password.strip():
                     raise ValueError(
                         "DATABASE__ADMIN_PASSWORD must not be empty. "
+                        "Set a strong password for production."
+                    )
+                if len(db_admin_password) < ADMIN_PASSWORD_MIN_LENGTH:
+                    raise ValueError(
+                        "DATABASE__ADMIN_PASSWORD is too short. "
                         "Set a strong password for production."
                     )
             # Check JWT secret against known-weak values. The exact-set test
@@ -1026,38 +1043,45 @@ class Settings(BaseSettings):
 
         Checks database password, admin credentials, and JWT secret against known
         weak values and logs warnings. Does not block startup - only alerts developers.
+        Every check routes through the shared helpers so this tier's signal cannot
+        drift from the production guards; the placeholder prefix clause is applied
+        too, which is what makes the shipped CHANGE_ME_* values visible here.
         """
         if self.environment == EnvironmentEnum.PRODUCTION:
             return
 
-        # Check database password against known-weak values
-        if self.database.password:
-            if self.database.password.lower() in {p.lower() for p in WEAK_PASSWORDS}:
-                logger.warning(
-                    "Weak database password detected: DATABASE__PASSWORD uses a known "
-                    "weak/placeholder value. Generate a strong password for production."
-                )
+        # Check database password against known-weak and placeholder values.
+        if self.database.password and (
+            is_weak_credential(self.database.password, WEAK_PASSWORDS)
+            or is_placeholder_credential(self.database.password)
+        ):
+            logger.warning(
+                "Weak database password detected: DATABASE__PASSWORD uses a known "
+                "weak/placeholder value. Generate a strong password for production."
+            )
 
-        # Check admin credentials against known-weak values
-        if self.admin_username.lower() in {u.lower() for u in WEAK_USERNAMES}:
+        # Check admin credentials against known-weak values.
+        if is_weak_credential(self.admin_username, WEAK_USERNAMES):
             logger.warning(
                 "Weak admin username detected: ADMIN_USERNAME uses a known weak value. "
                 "Set a secure username for production use."
             )
 
-        if self.admin_password.lower() in {p.lower() for p in WEAK_PASSWORDS}:
+        if is_weak_credential(self.admin_password, WEAK_PASSWORDS) or \
+                is_placeholder_credential(self.admin_password):
             logger.warning(
                 "Weak admin password detected: ADMIN_PASSWORD uses a known "
                 "weak/placeholder value. Set a secure password for production use."
             )
 
-        # Check JWT secret against known-weak values
-        if self.jwt.secret_key:
-            if self.jwt.secret_key.lower() in {s.lower() for s in JWTSettings.WEAK_SECRETS}:
-                logger.warning(
-                    "Weak JWT secret detected: JWT__SECRET_KEY uses a known "
-                    "weak/placeholder value. Generate a strong secret for production."
-                )
+        # Check JWT secret against known-weak values.
+        if self.jwt.secret_key and is_weak_credential(
+            self.jwt.secret_key, JWTSettings.WEAK_SECRETS
+        ):
+            logger.warning(
+                "Weak JWT secret detected: JWT__SECRET_KEY uses a known "
+                "weak/placeholder value. Generate a strong secret for production."
+            )
 
     @property
     def DATABASE_URL(self) -> str | None:
