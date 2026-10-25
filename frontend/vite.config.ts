@@ -68,13 +68,16 @@ export default defineConfig({
       ],
       reporter: ['text', 'json', 'html'],
       // Re-baselined 2026-10-24 for the full-tree measure (TC-3a, TEST-103).
-      // Previous: 50/40/45/50 read over only the 37/66 imported files
-      // (540/732 statements = 73.77%). With `include` the whole tree is now
-      // measured: 1299 statements / 812 branches / 403 functions / 1226 lines.
-      // Measured totals: statements 43.03% (559/1299), branches 47.29%
-      // (384/812), functions 32.00% (129/403), lines 43.39% (532/1226). Each
-      // floor sits just below its measured value so a real regression fails the
-      // gate while ordinary churn does not.
+      // Previous-previous (imported files only): 50/40/45/50 read over the
+      // 37/66 imported files (540/732 statements = 73.77%). With `include` the
+      // whole tree is measured: 1299 statements / 812 branches / 403 functions
+      // / 1226 lines.
+      // TC-3a baseline: statements 43.03% (559/1299), branches 47.29%
+      // (384/812), functions 32.00% (129/403), lines 43.39% (532/1226).
+      // Re-measured after TC-4's tests: statements 45.72% (594/1299), branches
+      // 48.76% (396/812), functions 33.99% (137/403), lines 46.24% (567/1226).
+      // Each floor sits just below its measured value so a real regression fails
+      // the gate while ordinary churn does not.
       thresholds: {
         statements: 42,
         branches: 47,

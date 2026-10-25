@@ -18,11 +18,10 @@ from pathlib import Path
 
 _TESTS_DIR = Path(__file__).resolve().parent
 
-# Anti-vacuity floor. The suite currently holds 91 ``.py`` files under
-# ``tests/`` (88 root test modules, one each in ``tests/api/`` and
-# ``tests/core/``, plus ``conftest.py``). The floor is set just below that so an
-# empty or badly-scoped walk fails instead of passing silently, while ordinary
-# growth never trips it.
+# Anti-vacuity floor. The suite currently holds 91 test modules (89 root test
+# modules, one each in ``tests/api/`` and ``tests/core/``), plus ``conftest.py``.
+# The floor is set just below that so an empty or badly-scoped walk fails instead
+# of passing silently, while ordinary growth never trips it.
 _MIN_MODULES = 85
 
 
