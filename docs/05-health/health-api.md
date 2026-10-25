@@ -50,19 +50,25 @@ Returns the overall application status and database connectivity state.
 
 **Response** (`503 Service Unavailable`):
 
-Returned when the database is not reachable.
+Returned when the database is not reachable. The body is RFC 9457 Problem
+Details, served with the `application/problem+json` media type, matching every
+other error the API emits (see [Error Format](../08-security/error-format.md));
+the `code` is `SERVICE_UNAVAILABLE`.
 
 ```json
 {
-  "status": "unhealthy",
-  "database": "disconnected"
+  "type": "https://api.mkobi.com/errors/service_unavailable",
+  "title": "Service unavailable",
+  "status": 503,
+  "detail": "Database is not reachable",
+  "code": "SERVICE_UNAVAILABLE"
 }
 ```
 
 **Behavior:**
 - Executes a `SELECT 1` query against the PostgreSQL database to verify connectivity
 - Returns `200` with `"status": "healthy"` if the query succeeds
-- Returns `503` with `"status": "unhealthy"` if the query fails (database unreachable or connection error)
+- Returns `503` with an RFC 9457 Problem Details body if the query fails (database unreachable or connection error)
 - Logs the error at `ERROR` level on failure
 
 ---
@@ -199,7 +205,7 @@ The lease is a load-and-observability optimisation, never a correctness gate: on
 
 #### 2.2 `/health` Is Deliberately Unchanged
 
-`/health` still returns exactly `{"status": "healthy", "database": "connected"}` (or the `503` `unhealthy` variant). It was **not** widened to include the reconciler, and the split is intentional.
+`/health` still returns exactly `{"status": "healthy", "database": "connected"}` on success; its `503` failure body is the RFC 9457 Problem Details document above rather than the former two-key `unhealthy` object (CQ-107). It was **not** widened to include the reconciler, and the split is intentional.
 
 `/health` is what the container healthcheck curls and what `nginx` gates on via `depends_on: app: condition: service_healthy`. If reconciler or lease state fed that endpoint, then during any Redis blip three of the four workers would report unhealthy and the reverse proxy would refuse to start — turning a degraded background sweep into a total outage of the API. `/health` therefore keeps meaning one thing only: *the database is reachable*. Redis is deliberately **not** a key on `/health` either, even though every authenticated request depends on it (revocation reads fail closed, so a Redis outage is what makes `GET /api/v1/auth/me` answer `503`). Everything else belongs on `/health/detailed`, which returns `200` regardless and never withholds a component.
 
@@ -245,14 +251,17 @@ Both `/health` and `/health/detailed` verify database connectivity by executing 
 
 **Failure modes:**
 
-| Condition               | HTTP Status | `database` field      |
-| ----------------------- | ----------- | --------------------- |
+| Condition               | HTTP Status | `/health/detailed` `database.status` |
+| ----------------------- | ----------- | ------------------------------------ |
 | Database unreachable    | 503         | `disconnected`        |
 | Connection pool exhausted | 503       | `disconnected`        |
 | Database does not exist | 503         | `disconnected`        |
 | Normal operation        | 200         | `connected`           |
 
-On failure, the exception is logged server-side at `ERROR` level and the raw driver text is **not** included in the detailed health check response.
+On `/health` a failure answers `503` with the RFC 9457 Problem Details body; on
+`/health/detailed` the `database` component reports `disconnected`. In both
+cases the exception is logged server-side at `ERROR` level and the raw driver
+text is **not** included in the response.
 
 ---
 

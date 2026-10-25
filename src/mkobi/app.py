@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import text
+from starlette.status import HTTP_503_SERVICE_UNAVAILABLE
 
 from mkobi.api import routes
 from mkobi.api.deps import require_admin_role
@@ -28,7 +29,15 @@ from mkobi.core.reconciler_lease import (
     ReconcilerLease,
     ReconcilerStatus,
 )
-from mkobi.models.enums import EnvironmentEnum, LeaseAcquisitionResult, ReconcilerLeaseState
+from mkobi.models.enums import (
+    EnvironmentEnum,
+    ErrorCode,
+    HealthStatus,
+    LeaseAcquisitionResult,
+    ReconcilerLeaseState,
+)
+from mkobi.models.error_response import ErrorResponse
+from mkobi.utils.exceptions import get_error_title
 from mkobi.db.session import get_session
 from mkobi.db.starter import (
     DatabaseStarter,
@@ -325,20 +334,35 @@ def create_app() -> FastAPI:
         """Application health check endpoint.
 
         Verifies database connectivity by executing a simple query.
-        Returns 503 if database is not accessible.
+        Returns 503 if database is not accessible. The 503 body is RFC 9457
+        Problem Details (``application/problem+json``) so a failed probe is
+        shaped like every other error on the surface; the 200 body is
+        deliberately left as the two-key liveness contract that the container
+        healthcheck and nginx gate on (see docs/05-health/health-api.md 2.2).
         """
         try:
             # Quick DB connectivity check
             async with get_session() as db:
                 await db.execute(text("SELECT 1"))
             return JSONResponse(
-                content={"status": "healthy", "database": "connected"}
+                content={
+                    "status": HealthStatus.HEALTHY.value,
+                    "database": HealthStatus.CONNECTED.value,
+                }
             )
         except Exception as e:
             logger.error("Health check failed: %s", e)
+            problem = ErrorResponse(
+                type="https://api.mkobi.com/errors/service_unavailable",
+                title=get_error_title(ErrorCode.SERVICE_UNAVAILABLE),
+                status=HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Database is not reachable",
+                code=ErrorCode.SERVICE_UNAVAILABLE,
+            )
             return JSONResponse(
-                status_code=503,
-                content={"status": "unhealthy", "database": "disconnected"},
+                status_code=HTTP_503_SERVICE_UNAVAILABLE,
+                content=problem.model_dump(),
+                media_type="application/problem+json",
             )
 
     @application.get("/health/detailed", tags=["health"])
@@ -355,7 +379,7 @@ def create_app() -> FastAPI:
         the operationally useful counters are kept.
         """
         health_status: dict[str, Any] = {
-            "status": "healthy",
+            "status": HealthStatus.HEALTHY.value,
             "components": {},
         }
 
@@ -366,16 +390,16 @@ def create_app() -> FastAPI:
             async with get_session() as db:
                 await db.execute(text("SELECT 1"))
             components["database"] = {
-                "status": "connected",
+                "status": HealthStatus.CONNECTED.value,
                 "type": "postgresql",
             }
         except Exception as e:
             # Log the driver text server-side; never echo it in the body. It can
             # carry the host, port and connection string.
             logger.error("Database health check failed: %s", e)
-            health_status["status"] = "unhealthy"
+            health_status["status"] = HealthStatus.UNHEALTHY.value
             components["database"] = {
-                "status": "disconnected",
+                "status": HealthStatus.DISCONNECTED.value,
                 "type": "postgresql",
             }
 
@@ -385,7 +409,11 @@ def create_app() -> FastAPI:
         # path is not disclosed; only the servability verdict.
         _bundle_dir, bundle_available = resolve_frontend_bundle()
         components["static_files"] = {
-            "status": "available" if bundle_available else "unavailable",
+            "status": (
+                HealthStatus.AVAILABLE.value
+                if bundle_available
+                else HealthStatus.UNAVAILABLE.value
+            ),
         }
 
         # Check Redis connectivity. Redis is a hard dependency of every
@@ -399,7 +427,7 @@ def create_app() -> FastAPI:
         try:
             await get_async_redis_client().ping()
             components["redis"] = {
-                "status": "connected",
+                "status": HealthStatus.CONNECTED.value,
                 "type": "redis",
             }
         except Exception as e:
@@ -408,7 +436,7 @@ def create_app() -> FastAPI:
             # text stays in the log, not the body.
             logger.warning("Redis health check failed: %s", e)
             components["redis"] = {
-                "status": "disconnected",
+                "status": HealthStatus.DISCONNECTED.value,
                 "type": "redis",
             }
 
@@ -420,14 +448,18 @@ def create_app() -> FastAPI:
         status_snapshot = getattr(request.app.state, "reconciler_status", None)
         if status_snapshot is None:
             components["stale_processing_reconciler"] = {
-                "status": "not_started",
+                "status": HealthStatus.NOT_STARTED.value,
                 "lease_state": ReconcilerLeaseState.UNKNOWN.value,
                 "last_success_at": None,
             }
         else:
             last_success = status_snapshot.last_success_at
             components["stale_processing_reconciler"] = {
-                "status": "ok" if last_success is not None else "starting",
+                "status": (
+                    HealthStatus.OK.value
+                    if last_success is not None
+                    else HealthStatus.STARTING.value
+                ),
                 "lease_state": status_snapshot.lease_state.value,
                 "last_success_at": last_success.isoformat() if last_success is not None else None,
                 "last_swept_count": status_snapshot.last_swept_count,

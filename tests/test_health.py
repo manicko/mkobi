@@ -54,6 +54,75 @@ class TestHealthEndpoint:
         assert response.json() == {"status": "healthy", "database": "connected"}
 
 
+class TestHealthUnhealthyIsProblemDetails:
+    """The /health 503 body is RFC 9457 (CQ-107).
+
+    A live database fault is impractical to induce against the shared test
+    database, so the failing session is injected through the module-bound
+    ``get_session`` the handler calls. This exercises the handler's real 503
+    branch and the response it returns.
+    """
+
+    async def test_503_body_is_problem_details(
+        self, async_client: AsyncClient, monkeypatch
+    ) -> None:
+        """A database failure answers 503 with the RFC 9457 member set."""
+        import mkobi.app as app_module
+
+        monkeypatch.setattr(
+            app_module, "get_session", _failing_get_session
+        )
+
+        response = await async_client.get(_HEALTH_URL)
+
+        assert response.status_code == 503
+        # The handlers emit application/problem+json for every error; the 503
+        # probe must match (docs/08-security/error-format.md).
+        assert response.headers["content-type"].startswith(
+            "application/problem+json"
+        )
+
+        body = response.json()
+        assert body["type"] == "https://api.mkobi.com/errors/service_unavailable"
+        assert body["title"] == "Service unavailable"
+        assert body["status"] == 503
+        assert body["detail"]
+        assert body["code"] == "SERVICE_UNAVAILABLE"
+
+    async def test_503_body_carries_no_driver_text(
+        self, async_client: AsyncClient, monkeypatch
+    ) -> None:
+        """The raw driver exception text never reaches the probe body."""
+        import mkobi.app as app_module
+
+        monkeypatch.setattr(
+            app_module, "get_session", _failing_get_session
+        )
+
+        response = await async_client.get(_HEALTH_URL)
+
+        assert response.status_code == 503
+        assert "SENTINEL-DRIVER-ENDPOINT-MUST-NOT-LEAK" not in response.text
+
+
+class _FailingSession:
+    """Async session double whose execute raises, modelling a database outage."""
+
+    async def execute(self, *args, **kwargs):
+        raise RuntimeError("SENTINEL-DRIVER-ENDPOINT-MUST-NOT-LEAK")
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+
+def _failing_get_session():
+    """Return a session whose query fails, driving the /health 503 branch."""
+    return _FailingSession()
+
+
 class TestHealthDetailedAuthorisation:
     """SECB-4: /health/detailed requires an administrator."""
 

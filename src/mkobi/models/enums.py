@@ -113,6 +113,35 @@ class ReconcilerLeaseState(StrEnum):
     UNPROTECTED = "unprotected"
 
 
+class HealthStatus(StrEnum):
+    """Health vocabulary for the /health and /health/detailed surface.
+
+    One named home for every status and component-state value the two health
+    handlers publish, so no handler carries a bare status literal.
+
+    The overall-status and component-state values are disjoint facets in
+    practice (an overall status is ``healthy``/``unhealthy``; a component state
+    is one of the connectivity or reconciler values), but they are one closed
+    vocabulary and share one type. The reconciler's ``OK``/``STARTING``/
+    ``NOT_STARTED`` values mirror the ``ReconcilerLeaseState`` family in shape
+    but are a distinct axis: ``ReconcilerLeaseState`` is the *lease election*
+    outcome (whose enum keeps its own ``UNKNOWN``/``HOLDER``/``NOT_HOLDER``/
+    ``UNPROTECTED`` members), while this status reports *liveness* of the sweep
+    loop. They are not folded together because neither is derivable from the
+    other and the endpoint publishes both side by side.
+    """
+
+    HEALTHY = "healthy"
+    UNHEALTHY = "unhealthy"
+    CONNECTED = "connected"
+    DISCONNECTED = "disconnected"
+    AVAILABLE = "available"
+    UNAVAILABLE = "unavailable"
+    OK = "ok"
+    STARTING = "starting"
+    NOT_STARTED = "not_started"
+
+
 class EnvironmentEnum(StrEnum):
     """Application environments."""
 
