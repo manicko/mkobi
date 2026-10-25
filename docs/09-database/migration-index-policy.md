@@ -297,7 +297,7 @@ structurally impossible.
 `.\Makefile.ps1 migration-check` reports **"No new upgrade operations
 detected."** The model metadata and the migrated schema match: the two
 filter-value indexes (`uq_dashboard_filter_values`,
-`idx_dashboard_filter_values_lookup`, both created by revision `000000000002`)
+`idx_dashboard_filter_values_lookup`, both created by the baseline (`alembic/versions/000000000000_initial_schema.py`)
 are declared in `src/mkobi/db/models/dashboard_filter_values.py::__table_args__`,
 so an index that exists in the database but is declared by no model does not
 surface as drift. The one index not declared by a model is

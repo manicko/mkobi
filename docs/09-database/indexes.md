@@ -20,10 +20,10 @@ related:
 ## Overview
 
 This document lists all indexes defined across the 13 database tables (12
-application tables plus Alembic's own `alembic_version`). Indexes are created in
-the initial migration (`alembic/versions/000000000000_initial_migration.py`) and
-through subsequent migrations, and every one of them is declared in the ORM
-models under `src/mkobi/db/models/` so `alembic check` stays clean.
+application tables plus Alembic's own `alembic_version`). Indexes are created in the single baseline migration
+(`alembic/versions/000000000000_initial_schema.py`), and every one of them is
+declared in the ORM models under `src/mkobi/db/models/` so `alembic check` stays
+clean.
 
 **Total indexes:** 37 (measured on the migrated schema; see
 [Model/chain index census](#modelchain-index-census)).
@@ -263,7 +263,7 @@ Indexes declared by a model versus created by the chain: **every index on an
 application table is both created by the chain and declared in a model**, which
 is why `.\Makefile.ps1 migration-check` reports *"No new upgrade operations
 detected."* The two filter-value indexes (`uq_dashboard_filter_values`,
-`idx_dashboard_filter_values_lookup`, both created by revision `000000000002`)
+`idx_dashboard_filter_values_lookup`, both created by the baseline (`alembic/versions/000000000000_initial_schema.py`)
 are declared in `src/mkobi/db/models/dashboard_filter_values.py::__table_args__`.
 The only index not declared by a model is `alembic_version_pkc`, which belongs to
 Alembic's own version table, not to the application schema.

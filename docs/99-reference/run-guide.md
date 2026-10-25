@@ -194,7 +194,7 @@ documented.
 # Forward arguments to pytest verbatim (run `.\Makefile.ps1 test-up` first)
 .\Makefile.ps1 test-select tests/test_dashboards_api.py -v
 
-# Code style check (Invoke-Lint: ruff check src/ tests/ alembic/env.py)
+# Code style check (Invoke-Lint: ruff check src/ tests/ alembic/env.py alembic/versions/)
 .\Makefile.ps1 lint
 
 # Type checking (Invoke-Typecheck: mypy src/ alembic/env.py)
@@ -208,13 +208,18 @@ documented.
 
 The bare-host spellings these targets wrap are:
 
-- lint → `uv run ruff check src/ tests/ alembic/env.py`
+- lint → `uv run ruff check src/ tests/ alembic/env.py alembic/versions/`
 - typecheck → `uv run mypy src/ alembic/env.py`
 
-Both scopes matter and neither may be narrowed. `ruff check .` scans the whole
-tree, including the historical `alembic/versions/` files the gate deliberately
-excludes, and fails on them; `mypy src/mkobi/` drops `alembic/env.py`, which the
-gate includes.
+Both scopes matter and neither may be narrowed. The Ruff lint gate (`Invoke-Lint`)
+now covers `src/ tests/ alembic/env.py alembic/versions/` as a **check-only** pass
+— it never passes `--fix` (auto-fix is reserved for `Invoke-Format`, which runs
+the identical path set with `--fix`) — so `alembic/versions/` is now **in** the
+lint gate, not excluded from it; a whole-tree `ruff check .` scans no code beyond
+what the gate already covers. The mypy scope is unchanged: it type-checks `src/`
+and `alembic/env.py` only, and `exclude = ["alembic/"]` in `pyproject.toml`
+leaves `alembic/versions/` and the rest of `alembic/` **untype-checked by mypy**,
+so the check-only Ruff pass is the only static gate that reaches that directory.
 
 #### Coverage floor
 
