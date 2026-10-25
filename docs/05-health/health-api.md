@@ -107,6 +107,7 @@ Returns the overall application status along with per-component health informati
       "lease_state": "holder",
       "last_success_at": "2026-10-01T07:05:00+00:00",
       "last_swept_count": 0,
+      "last_failed_count": 0,
       "sweep_count": 1,
       "unprotected_ticks": 0
     }
@@ -164,6 +165,7 @@ It is **observability only**. It is not a readiness or correctness signal, and i
 | `lease_state` | `unknown`, `holder`, `not_holder` or `unprotected` |
 | `last_success_at` | ISO-8601 UTC timestamp of the last **completed** sweep, or `null`. It advances even on a tick that marked zero rows, so a frozen value means the loop has died rather than that it had nothing to do |
 | `last_swept_count` | Work items the last completed tick disposed of (may be `0`): processing rows moved to a terminal state **plus** stale temp files removed on the same tick. It is **not** a count of failed rows alone -- a value of `137` may mean 0 rows and 137 files |
+| `last_failed_count` | Stale temp files the last completed tick **failed** to remove -- a genuine `OSError` other than `FileNotFoundError` (`CleanupResult.failed`), possibly `0`. Kept **apart** from `last_swept_count` and **never** summed into it: `record_success` is called as `record_success(swept, failed)`, so `failed` is published as its own field, never folded into the swept total; a failed removal is retried on the next tick, not counted as disposed-of |
 | `sweep_count` | Completed ticks since the process started |
 | `unprotected_ticks` | Completed ticks that ran without holding the lease because Redis was unreachable |
 
@@ -192,6 +194,7 @@ The lease is a load-and-observability optimisation, never a correctness gate: on
       "lease_state": "holder",
       "last_success_at": "2026-10-01T07:05:00+00:00",
       "last_swept_count": 0,
+      "last_failed_count": 0,
       "sweep_count": 1,
       "unprotected_ticks": 0
     }
