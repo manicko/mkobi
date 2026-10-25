@@ -1,8 +1,22 @@
-"""Consolidated initial migration - creates all tables according to ORM models.
+"""Consolidated initial schema - single baseline for the HEAD schema.
 
 Revision ID: 000000000000
 Revises: (base)
-Create Date: 2026-06-02 12:00:00.000000
+Create Date: 2026-10-25 12:00:00.000000
+
+This is the sole base revision of the Alembic chain (``down_revision = None``).
+It reproduces the HEAD schema object-by-object as captured in
+``.ai/tmp/schema-delta-report.md``: 6 enum types, 12 tables, every index
+(including the GIN index and the unique expression index), the
+``update_updated_at_column()`` trigger function and its 4 triggers.
+
+The historical 12-step chain has been collapsed into this file. The
+``processing_status`` enum carries its final value set and order
+(``started, queued, uploaded, processing, completed, failed``); the
+``users_email_length_check`` CHECK constraint and the
+``idx_dashboard_filters_dashboard_id`` index are deliberately absent; and the
+``d4e5f6a7b8c9`` dims data rewrite is omitted, because a fresh database has no
+``aggregated_data`` rows to migrate.
 
 """
 
@@ -19,8 +33,9 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    """Create all tables from scratch according to current ORM models."""
-    # Create enum types using Alembic's proper API (idempotent with checkfirst)
+    """Create the complete HEAD schema from scratch."""
+    # Create enum types using Alembic's proper API (idempotent with checkfirst).
+    # The processing_status value order is significant and must be preserved.
     user_role_enum = ENUM("admin", "editor", "viewer", name="user_role")
     user_role_enum.create(op.get_bind(), checkfirst=True)
 
@@ -37,11 +52,11 @@ def upgrade() -> None:
 
     processing_status_enum = ENUM(
         "started",
+        "queued",
         "uploaded",
         "processing",
-        "success",
-        "failed",
         "completed",
+        "failed",
         name="processing_status",
     )
     processing_status_enum.create(op.get_bind(), checkfirst=True)
@@ -101,7 +116,6 @@ def upgrade() -> None:
     op.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_dashboards_name ON dashboards (name)"
     )
-    # FK indexes (matching ORM __table_args__)
     op.execute(
         "CREATE INDEX IF NOT EXISTS idx_dashboards_layout_id ON dashboards (layout_id)"
     )
@@ -222,12 +236,23 @@ def upgrade() -> None:
             status processing_status NOT NULL,
             message VARCHAR(1000),
             started_at TIMESTAMPTZ,
-            finished_at TIMESTAMPTZ
+            finished_at TIMESTAMPTZ,
+            error_code VARCHAR(50),
+            detail VARCHAR(1000)
         )
         """
     )
     op.execute(
         "CREATE INDEX IF NOT EXISTS idx_processing_logs_dashboard_id ON processing_logs (dashboard_id)"
+    )
+    op.execute(
+        "CREATE INDEX IF NOT EXISTS idx_processing_logs_status_finished_at ON processing_logs (status, finished_at)"
+    )
+    op.execute(
+        "CREATE INDEX IF NOT EXISTS idx_processing_logs_status_started_at ON processing_logs (status, started_at)"
+    )
+    op.execute(
+        "CREATE INDEX IF NOT EXISTS idx_processing_logs_started_at ON processing_logs (started_at)"
     )
 
     # Create registration_requests table
@@ -244,24 +269,26 @@ def upgrade() -> None:
         )
         """
     )
-    # FK index (matching ORM __table_args__)
     op.execute(
         "CREATE INDEX IF NOT EXISTS idx_registration_requests_reviewed_by ON registration_requests (reviewed_by)"
     )
 
-    # Add CHECK constraint for email length
+    # Create dashboard_filter_values table
     op.execute(
         """
-        DO $$ BEGIN
-            IF NOT EXISTS (
-                SELECT 1 FROM pg_constraint 
-                WHERE conname = 'users_email_length_check'
-            ) THEN
-                ALTER TABLE users ADD CONSTRAINT users_email_length_check 
-                CHECK (length(email) <= 255);
-            END IF;
-        END $$;
+        CREATE TABLE IF NOT EXISTS dashboard_filter_values (
+            id BIGSERIAL PRIMARY KEY,
+            dashboard_id UUID NOT NULL REFERENCES dashboards(id) ON DELETE CASCADE,
+            filter_name VARCHAR(255) NOT NULL,
+            filter_value VARCHAR(1024) NOT NULL
+        )
         """
+    )
+    op.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_dashboard_filter_values ON dashboard_filter_values (dashboard_id, filter_name, filter_value)"
+    )
+    op.execute(
+        "CREATE INDEX IF NOT EXISTS idx_dashboard_filter_values_lookup ON dashboard_filter_values (dashboard_id, filter_name)"
     )
 
     # Create trigger function for updated_at
@@ -277,7 +304,7 @@ def upgrade() -> None:
         """
     )
 
-    # Create triggers for tables with updated_at column
+    # Create triggers for tables with an updated_at column
     op.execute("DROP TRIGGER IF EXISTS update_dashboards_updated_at ON dashboards")
     op.execute(
         """
@@ -342,7 +369,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Drop all triggers, tables, and enum types in reverse dependency order."""
+    """Drop all triggers, indexes, tables, and enum types in reverse order."""
     # Drop triggers (must be dropped before the trigger function)
     op.execute("DROP TRIGGER IF EXISTS update_dashboards_updated_at ON dashboards")
     op.execute(
@@ -354,12 +381,13 @@ def downgrade() -> None:
     # Drop trigger function
     op.execute("DROP FUNCTION IF EXISTS update_updated_at_column()")
 
-    # Drop indexes (must be dropped before tables)
+    # Drop FK indexes (must be dropped before their tables)
     op.execute("DROP INDEX IF EXISTS idx_dashboards_layout_id")
     op.execute("DROP INDEX IF EXISTS idx_dashboards_created_by")
     op.execute("DROP INDEX IF EXISTS idx_registration_requests_reviewed_by")
 
     # Drop tables in reverse dependency order (respecting foreign keys)
+    op.execute("DROP TABLE IF EXISTS dashboard_filter_values CASCADE")
     op.execute("DROP TABLE IF EXISTS dashboard_access CASCADE")
     op.execute("DROP TABLE IF EXISTS dashboard_filters CASCADE")
     op.execute("DROP TABLE IF EXISTS filters CASCADE")

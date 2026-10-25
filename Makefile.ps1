@@ -261,11 +261,11 @@ function Invoke-TestShell {
 # because autogenerate and `alembic current` need a real database connection
 # and are not static analysis.
 function Invoke-Lint {
-    docker compose @DevCompose run --rm --no-deps tools ruff check src/ tests/ alembic/env.py
+    docker compose @DevCompose run --rm --no-deps tools ruff check src/ tests/ alembic/env.py alembic/versions/
 }
 
 function Invoke-Format {
-    docker compose @DevCompose run --rm --no-deps tools ruff check --fix src/ tests/ alembic/env.py
+    docker compose @DevCompose run --rm --no-deps tools ruff check --fix src/ tests/ alembic/env.py alembic/versions/
 }
 
 function Invoke-Typecheck {

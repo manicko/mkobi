@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import datetime as dt
-import importlib.util
 import inspect
 import warnings
 from pathlib import Path
-from types import ModuleType
 
 import pytest
 from asyncpg.exceptions import CardinalityViolationError
@@ -1112,62 +1110,6 @@ class TestDimsCanonicalisation:
         assert len(stored) == 1
         assert stored[0] == {"category": "A", "region": None}
 
-    async def test_migration_backfill_upgrade_and_downgrade(
-        self, manager: StorageManager, async_db_session: AsyncSession
-    ) -> None:
-        """T9: the migration's upgrade/downgrade SQL round-trips on real rows.
-
-        A legacy row with a top-level ``""`` dims value is rewritten to JSON
-        ``null`` by the upgrade statement and back to ``""`` by the downgrade
-        statement. This exercises the migration's SQL statements directly, not
-        the full Alembic runner (which conftest applies at schema setup).
-        """
-        dashboard, graph = await self._make_graph(async_db_session, "dp103_backfill")
-
-        # Seed a legacy row exactly as the pre-fix code stored it: a top-level
-        # "" (which may once have been a None) plus an untouched text value.
-        await async_db_session.execute(
-            text(
-                "INSERT INTO aggregated_data (dashboard_id, graph_id, dims, metrics) "
-                "VALUES (:dashboard_id, :graph_id, '{\"region\": \"\", \"keep\": \"x\"}'::jsonb, "
-                "'{\"revenue_sum\": 1}'::jsonb)"
-            ),
-            {"dashboard_id": dashboard.id, "graph_id": graph.id},
-        )
-        await async_db_session.commit()
-
-        migration = _load_migration_module()
-
-        # The migration's ``upgrade()`` runs the guard and the rewrite as two
-        # separate ``op.execute`` calls; asyncpg's prepared-statement path
-        # rejects a multi-command string, so each is executed on its own here.
-        await async_db_session.execute(text(migration._UPGRADE_SQL))
-        await async_db_session.execute(text(migration._UPGRADE_UPDATE_SQL))
-        result = await async_db_session.execute(
-            text(
-                "SELECT jsonb_typeof(dims -> 'region'), dims -> 'keep' "
-                "FROM aggregated_data WHERE dashboard_id = :dashboard_id"
-            ),
-            {"dashboard_id": dashboard.id},
-        )
-        row = result.one()
-        assert row[0] == "null"
-        # A non-empty value is left byte-identical.
-        assert row[1] == "x"
-
-        await async_db_session.execute(text(migration._DOWNGRADE_SQL))
-        result = await async_db_session.execute(
-            text(
-                "SELECT jsonb_typeof(dims -> 'region'), dims -> 'region' "
-                "FROM aggregated_data WHERE dashboard_id = :dashboard_id"
-            ),
-            {"dashboard_id": dashboard.id},
-        )
-        row = result.one()
-        assert row[0] == "string"
-        assert row[1] == ""
-
-
 class TestDistinctDimValues:
     """DP-109: the bounded DISTINCT read behind the APPEND filter-value rebuild.
 
@@ -1353,22 +1295,3 @@ class TestDistinctDimValues:
         assert bounded_values == full_values
         # The value set is exactly the non-null distinct values, once each.
         assert full_values["region"] == ["north", "south"]
-
-
-def _load_migration_module() -> ModuleType:
-    """Import the DP-103 migration module to reach its SQL constants.
-
-    Loaded by path so the test reaches the statements the migration actually
-    ships, not a copy.
-    """
-    migration_path = (
-        Path(__file__).parent.parent
-        / "alembic"
-        / "versions"
-        / "d4e5f6a7b8c9_make_dims_identity_injective.py"
-    )
-    spec = importlib.util.spec_from_file_location("dp103_migration", migration_path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
