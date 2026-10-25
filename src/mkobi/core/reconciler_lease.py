@@ -75,11 +75,12 @@ class ReconcilerStatus:
     lease_state: ReconcilerLeaseState = ReconcilerLeaseState.UNKNOWN
     last_success_at: datetime | None = None
     last_swept_count: int = 0
+    last_failed_count: int = 0
     sweep_count: int = 0
     unprotected_ticks: int = 0
     _last_warning_at: datetime | None = field(default=None, repr=False)
 
-    def record_success(self, swept_count: int) -> None:
+    def record_success(self, swept_count: int, failed_count: int = 0) -> None:
         """Record a completed sweep tick.
 
         Args:
@@ -90,9 +91,16 @@ class ReconcilerStatus:
                 client-visible ``last_swept_count`` on ``/health/detailed``, so
                 the published integer does **not** mean "rows failed": a tick
                 reporting ``137`` may have failed 0 rows and removed 137 files.
+                Its meaning is unchanged by the addition below.
+            failed_count: Stale temp files whose removal raised a real
+                ``OSError`` (``CleanupResult.failed``), possibly 0. Carried in
+                its own ``last_failed_count`` field, published beside
+                ``last_swept_count``, and deliberately **never** summed into
+                ``swept_count``.
         """
         self.last_success_at = datetime.now(UTC)
         self.last_swept_count = swept_count
+        self.last_failed_count = failed_count
         self.sweep_count += 1
         if self.lease_state == ReconcilerLeaseState.UNPROTECTED:
             self.unprotected_ticks += 1

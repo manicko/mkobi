@@ -1681,7 +1681,7 @@ async def start_stale_processing_cleanup_task(
             # race, and ``failed`` is a real removal error.
             files = cleanup_stale_temp_files()
             if status is not None:
-                status.record_success(count + orphaned + files.deleted)
+                status.record_success(count + orphaned + files.deleted, files.failed)
         except Exception as e:
             logger.exception("Error during stale processing cleanup: %s", e)
         if lease is not None and holding:

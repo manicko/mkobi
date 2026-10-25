@@ -393,6 +393,52 @@ class TestReconcilerLoop:
         finally:
             await self._stop(task)
 
+    async def test_tick_publishes_files_failed_in_its_own_field(
+        self, status, setup_test_database
+    ):
+        """The tick's ``files.failed`` reaches ``last_failed_count``, not the sweep.
+
+        The temp-file sweep returns a real ``CleanupResult`` with a non-zero
+        ``failed`` and some ``deleted``. The tick must carry the failure count
+        in its own field while ``last_swept_count`` keeps its "disposed of"
+        meaning -- the failure is never summed into it.
+        """
+        async def sweep(timeout_minutes=5, session=None):
+            return 0
+
+        async def orphan_sweep(timeout_minutes=None, session=None):
+            return 0
+
+        def file_sweep(max_age_hours=None):
+            return CleanupResult(deleted=2, failed=3)
+
+        lease = ReconcilerLease(FakeAsyncRedis())
+        with patch(
+            "mkobi.workers.data_worker.cleanup_stale_processing_logs", new=sweep
+        ):
+            with patch(
+                "mkobi.workers.data_worker.mark_orphaned_uploaded_logs_failed",
+                new=orphan_sweep,
+            ):
+                with patch(
+                    "mkobi.workers.data_worker.cleanup_stale_temp_files",
+                    new=file_sweep,
+                ):
+                    task = asyncio.create_task(
+                        start_stale_processing_cleanup_task(
+                            interval_seconds=0, lease=lease, status=status
+                        )
+                    )
+                    try:
+                        assert await self._run_until(
+                            lambda: status.last_success_at is not None
+                        )
+                    finally:
+                        await self._stop(task)
+
+        assert status.last_failed_count == 3
+        assert status.last_swept_count == 2
+
     async def test_orphan_sweep_runs_on_the_periodic_tick_not_only_at_boot(
         self, status, reconciler_recorder
     ):

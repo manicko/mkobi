@@ -463,6 +463,7 @@ def create_app() -> FastAPI:
                 "lease_state": status_snapshot.lease_state.value,
                 "last_success_at": last_success.isoformat() if last_success is not None else None,
                 "last_swept_count": status_snapshot.last_swept_count,
+                "last_failed_count": status_snapshot.last_failed_count,
                 "sweep_count": status_snapshot.sweep_count,
                 "unprotected_ticks": status_snapshot.unprotected_ticks,
             }

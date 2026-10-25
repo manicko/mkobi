@@ -262,6 +262,61 @@ class TestDetailedHealthReconcilerComponent:
         assert component["last_swept_count"] == 0
         assert component["sweep_count"] >= 1
 
+    async def test_component_reports_failed_count_from_a_sweep_tick(
+        self, async_client: AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        """A tick's failed-removal count is published beside the swept count.
+
+        A tick that records a non-zero failure count must surface it in its own
+        ``last_failed_count`` field, and the failure must NOT be folded into
+        ``last_swept_count``: that field's contract is "work items disposed of".
+        """
+        from datetime import UTC, datetime
+
+        from mkobi.core.reconciler_lease import ReconcilerStatus
+        from mkobi.main import app
+        from mkobi.models.enums import ReconcilerLeaseState
+
+        status = ReconcilerStatus()
+        status.lease_state = ReconcilerLeaseState.HOLDER
+        status.last_success_at = datetime.now(UTC)
+        # 4 work items disposed of, 3 real removal failures this tick.
+        status.record_success(4, failed_count=3)
+        app.state.reconciler_status = status
+
+        response = await async_client.get(
+            _DETAILED_HEALTH_URL, headers=auth_headers
+        )
+        assert response.status_code == 200
+        component = response.json()["components"]["stale_processing_reconciler"]
+        assert component["last_failed_count"] == 3
+        assert component["last_swept_count"] == 4
+        assert component["sweep_count"] >= 1
+
+    async def test_component_reports_zero_failed_count_on_a_clean_tick(
+        self, async_client: AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        """A clean tick surfaces last_failed_count == 0 beside the swept count."""
+        from datetime import UTC, datetime
+
+        from mkobi.core.reconciler_lease import ReconcilerStatus
+        from mkobi.main import app
+        from mkobi.models.enums import ReconcilerLeaseState
+
+        status = ReconcilerStatus()
+        status.lease_state = ReconcilerLeaseState.HOLDER
+        status.last_success_at = datetime.now(UTC)
+        status.record_success(0)
+        app.state.reconciler_status = status
+
+        response = await async_client.get(
+            _DETAILED_HEALTH_URL, headers=auth_headers
+        )
+        assert response.status_code == 200
+        component = response.json()["components"]["stale_processing_reconciler"]
+        assert component["last_failed_count"] == 0
+        assert component["last_swept_count"] == 0
+
 
 class TestDetailedHealthRedisComponent:
     """The redis component reports a degraded Redis without moving liveness."""
