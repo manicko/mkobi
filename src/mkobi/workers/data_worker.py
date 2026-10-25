@@ -1081,9 +1081,31 @@ async def _process_csv_file_async(
             # commit leaves the row and the file with a shared fate (DP-016 first
             # and second halves). Ordered strictly after the commit -- a rollback
             # must not destroy the only copy of the data the aggregates came from.
+            #
+            # The unlink is guarded. It sits inside the ``try:`` whose handler is
+            # ``except BaseException as e:`` below, so an unguarded OSError here
+            # (EROFS, EIO from the read-only-rooted volume) would be caught by
+            # that handler and overwrite the already-committed COMPLETED row with
+            # FAILED -- telling the client its upload failed when the aggregates
+            # were replaced and committed. A failed removal is a removal failure,
+            # not a processing failure: it is a WARNING log line and the run
+            # still returns its successful result. This mirrors the failure-path
+            # unlink's shape in the same function. Catching OSError specifically
+            # (not BaseException) covers exactly the volume/filesystem failure
+            # class without hiding a programming error; the file is left on disk
+            # so the stale-age sweep (``cleanup_stale_temp_files``) reclaims it by
+            # age.
             if file_path.exists():
-                await asyncio.to_thread(file_path.unlink)
-                logger.info("Temp file deleted: %s", file_path)
+                try:
+                    await asyncio.to_thread(file_path.unlink)
+                except OSError:
+                    logger.warning(
+                        "Failed to clean up temp file: %s",
+                        file_path,
+                        exc_info=True,
+                    )
+                else:
+                    logger.info("Temp file deleted: %s", file_path)
             return result
         except BaseException as e:
             # BaseException, not Exception: asyncio.CancelledError inherits

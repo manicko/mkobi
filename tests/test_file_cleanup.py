@@ -1,5 +1,6 @@
 """Tests for file cleanup utilities."""
 import asyncio
+import logging
 import os
 import shutil
 import tempfile
@@ -1002,6 +1003,180 @@ class TestRolledBackMainTransactionLeavesNoLeakedFile:
         # unlink had not run - and the failure path reclaimed it.
         assert observed.get("file_exists_at_commit") is True
         assert list(tmp_path.glob("*.csv*")) == []
+
+
+class TestSuccessPathUnlinkFailureDoesNotFlipTheRow:
+    """A failed success-path unlink must not overwrite the committed COMPLETED row.
+
+    The production branch unlinks the scratch artefact *after* the main
+    transaction has committed ``COMPLETED``. That unlink sits inside a ``try:``
+    whose handler is ``except BaseException as e:``, so an unguarded ``OSError``
+    from the removal (``EROFS``/``EIO`` on the read-only-rooted volume) would be
+    caught there and write ``FAILED`` over the already-committed row -- telling
+    the client its upload failed when its aggregates were replaced and committed
+    successfully (ART-104). The guard makes it a WARNING log line instead.
+
+    Driven through the same production-branch harness used elsewhere in this
+    module: ``db_session=None``, one mock session whose ``begin()`` block exits
+    cleanly (the main transaction "commits"), the status helper and
+    ``_store_aggregates`` patched, and a valid frame returned by the loader.
+    """
+
+    @staticmethod
+    def _write_parsable_task_file(tmp_path: Path) -> tuple[Any, Path]:
+        """Create a task file; the caller patches the loader to return a frame."""
+        task_id = uuid4()
+        task_file = tmp_path / f"{task_id}.csv"
+        task_file.write_bytes(b"category,sales\na,1\n")
+        return task_id, task_file
+
+    @staticmethod
+    def _ok_session() -> MagicMock:
+        """A mock session whose ``begin()`` block commits normally."""
+        session = MagicMock()
+        session.execute = AsyncMock()
+        session.begin = MagicMock()
+        return session
+
+    @staticmethod
+    def _completed_writes(status_mock: AsyncMock) -> list[Any]:
+        """Return the status writes that carried ``ProcessingStatus.COMPLETED``."""
+        return [
+            call.kwargs
+            for call in status_mock.await_args_list
+            if call.kwargs.get("status") == ProcessingStatus.COMPLETED
+        ]
+
+    @staticmethod
+    def _failed_writes(status_mock: AsyncMock) -> list[Any]:
+        """Return the status writes that carried ``ProcessingStatus.FAILED``."""
+        return [
+            call.kwargs
+            for call in status_mock.await_args_list
+            if call.kwargs.get("status") == ProcessingStatus.FAILED
+        ]
+
+    @pytest.mark.asyncio
+    async def test_success_path_unlink_oserror_keeps_row_completed_and_leaves_file_for_the_sweep(
+        self, tmp_path
+    ):
+        """A failed success-path unlink is a WARNING, not a FAILED overwrite.
+
+        The success-path unlink is made to raise ``OSError`` exactly once for the
+        target path by patching the ``pathlib.Path.unlink`` class attribute and
+        delegating to the original for every other path. ``asyncio.to_thread`` is
+        deliberately **not** patched wholesale: ``_process_csv_file_async`` uses
+        it for five other calls (the loader, the transformations, the
+        aggregations, the computed fields, the post-aggregation limit), and a
+        blanket patch would break all of them.
+
+        The WARNING is captured with a handler attached to the worker logger --
+        the same pattern the sweep tests in this module use -- rather than via
+        the ``caplog`` fixture, so the assertion does not depend on pytest's
+        logging-plugin propagation settings.
+        """
+        import pathlib
+
+        import polars as pl
+
+        import mkobi.workers.data_worker as data_worker
+        from mkobi.workers.data_worker import CSVLoader
+
+        task_id, task_file = self._write_parsable_task_file(tmp_path)
+
+        status_mock = AsyncMock(return_value=None)
+        store_mock = AsyncMock(return_value=None)
+        session = self._ok_session()
+
+        @asynccontextmanager
+        async def one_session():
+            yield session
+
+        # Raise OSError on the FIRST unlink of the target only, then delegate to
+        # the real Path.unlink. The counter makes the assertion about the guard's
+        # behaviour, not about a retry.
+        real_unlink = pathlib.Path.unlink
+        calls = {"n": 0}
+
+        def flaky_unlink(self, *args, **kwargs):
+            if self == task_file and calls["n"] == 0:
+                calls["n"] += 1
+                raise OSError("simulated EIO on unlink")
+            return real_unlink(self, *args, **kwargs)
+
+        records: list[logging.LogRecord] = []
+
+        class _Collector(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                records.append(record)
+
+        worker_logger = logging.getLogger("mkobi.workers.data_worker")
+        collector = _Collector(level=logging.DEBUG)
+        original_level = worker_logger.level
+        was_disabled = worker_logger.disabled
+        worker_logger.addHandler(collector)
+        worker_logger.setLevel(logging.DEBUG)
+        worker_logger.disabled = False
+
+        valid_frame = pl.DataFrame({"category": ["a"], "sales": [1]})
+        raised: BaseException | None = None
+        try:
+            with patch(
+                "mkobi.workers.data_worker._update_processing_log_status", new=status_mock
+            ), patch(
+                "mkobi.workers.data_worker._store_aggregates", new=store_mock
+            ), patch(
+                "mkobi.workers.data_worker.get_session", new=one_session
+            ), patch(
+                "mkobi.workers.data_worker.acquire_dashboard_rebuild_lock",
+                new=AsyncMock(),
+            ), patch.object(
+                pathlib.Path, "unlink", flaky_unlink
+            ), patch.object(
+                CSVLoader, "load_csv", return_value=valid_frame
+            ):
+                try:
+                    await data_worker._process_csv_file_async(
+                        file_path_str=str(task_file),
+                        task_id=str(task_id),
+                        dashboard_id_str="00000000-0000-0000-0000-000000000000",
+                        processing_config_dict=None,
+                        mode="overwrite",
+                        db_session=None,
+                    )
+                except BaseException as exc:  # noqa: BLE001 - asserted below
+                    raised = exc
+        finally:
+            worker_logger.removeHandler(collector)
+            worker_logger.setLevel(original_level)
+            worker_logger.disabled = was_disabled
+
+        # The guard swallowed the OSError: the run returns normally rather than
+        # falling into the ``except BaseException`` handler.
+        assert raised is None
+        assert calls["n"] == 1
+
+        # (a) The row stays COMPLETED. No write whose status is FAILED was made
+        # (a FAILED overwrite of the committed row is exactly the finding), and
+        # the terminal write for this task is a single COMPLETED.
+        assert self._failed_writes(status_mock) == []
+        completed_writes = self._completed_writes(status_mock)
+        assert len(completed_writes) == 1
+
+        # (b) The file survives for the sweep: the guard neither deletes nor
+        # forgets the artefact on a failed unlink, so cleanup_stale_temp_files can
+        # reclaim it by age.
+        assert task_file.exists()
+
+        # The guard logged rather than silently swallowing, at WARNING.
+        warnings = [
+            record
+            for record in records
+            if record.levelno == logging.WARNING
+            and "Failed to clean up temp file" in record.getMessage()
+            and str(task_file) in record.getMessage()
+        ]
+        assert warnings, [r.getMessage() for r in records]
 
 
 class TestAcceptedArtefactTerminalStateRule:
