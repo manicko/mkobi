@@ -711,7 +711,7 @@ Only aggregated data is stored. The structure uses a single `aggregated_data` ta
 - [Task Queue](task-queue.md) — Historical record of the in-process queue and its removal
 - [Task Queue Migration](../11-guides/task-queue-migration.md) — The RQ migration decision record and operational documentation
 - [Temp File Cleanup](file-cleanup.md) — Temp file cleanup architecture and the age-based reconciler sweeps
-- [Dashboards API](../02-dashboards/dashboards-api.md) — Dashboard, graph, and filter CRUD
+- [Dashboards API](../02-dashboards/dashboards-api.md) — Dashboard and graph CRUD
 - [Authentication API](../01-auth/auth-api.md) — JWT auth and role definitions
 - [Database Schema](../09-database/schema-core.md) — `aggregated_data`, `processing_configs`, `processing_logs` table definitions
 - [Security Overview](../08-security/security-overview.md) — Rate limiting, MIME-type validation, file size limits

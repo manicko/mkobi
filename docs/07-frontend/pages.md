@@ -375,5 +375,5 @@ The admin panel uses a tabbed interface with 4 sections. Tab state (pagination, 
 - [Frontend Security](frontend-security.md) — Security measures for all pages
 - [Authentication API](../01-auth/auth-api.md) — Backend auth endpoint specs
 - [Processing API](../03-processing/processing-api.md) — Upload, data endpoint specs, and the served `metrics` / `dimensions` / `layout` contract
-- [Dashboards API](../02-dashboards/dashboards-api.md) — Dashboard, graph, and filter CRUD
+- [Dashboards API](../02-dashboards/dashboards-api.md) — Dashboard and graph CRUD
 - [Admin API](../04-admin/admin-api.md) — Admin panel endpoints

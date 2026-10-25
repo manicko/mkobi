@@ -549,6 +549,8 @@ Filters are reusable across dashboards via the `dashboard_filters` many-to-many 
 > `GET /api/v1/dashboards/{dashboard_id}/filter-values` (see *Filter Values*).
 > The entries below are retained only as a historical record of the removed
 > API.
+> See [Database Schema](../09-database/schema-core.md) for the intent behind
+> retaining the `FilterService` service layer.
 
 ### 16. List Filters
 

@@ -914,7 +914,7 @@ All admin API endpoints enforce role-based access control. Requests without the 
 ## Cross-References
 
 - [Authentication API](../01-auth/auth-api.md) — JWT auth, registration request submission, password change
-- [Dashboards API](../02-dashboards/dashboards-api.md) — Dashboard, graph, and filter CRUD
+- [Dashboards API](../02-dashboards/dashboards-api.md) — Dashboard and graph CRUD
 - [Processing API](../03-processing/processing-api.md) — Processing logs, upload, and data endpoints
 - [Database Schema](../09-database/schema-core.md) — `users`, `registration_requests`, `processing_logs` table definitions
 - [Security Overview](../08-security/) — Rate limiting, credential enforcement, CORS

@@ -243,6 +243,15 @@ CREATE TABLE filters (
 **Indexes:**
 - `idx_filters_name` — `UNIQUE` index on `name`
 
+> **Intent note (CQ-101b):** Filter rows are seeded directly — there is no global-filter
+> creation/update/delete HTTP route. The global filter CRUD routes (`GET/POST/PUT/DELETE
+> /api/v1/filters`) were retired as orphaned. The service-layer home for any future
+> filter-management route is deliberately retained: `FilterService` / `IFilterService` /
+> `get_filter_service` (`src/mkobi/services/filter_service.py`,
+> `src/mkobi/api/deps.py`). This layer is kept for future global/saved-filter use cases
+> and must not be treated as dead code. See [Dashboards API](../02-dashboards/dashboards-api.md)
+> for the removal notice.
+
 ---
 
 ## Entity Relationship Diagram (Core)

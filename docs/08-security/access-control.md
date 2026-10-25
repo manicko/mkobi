@@ -123,13 +123,6 @@ Access control is enforced on **all** dashboard-related endpoints, not just data
 | `PUT /api/v1/dashboards/:id` | Admin or editor | Resource-level access check: admin role bypasses; otherwise requires `edit` or `admin` permission on the dashboard |
 | `DELETE /api/v1/dashboards/:id` | Admin only | Admin role required; resource-level access check with admin bypass |
 
-### Filter Endpoints
-
-| Endpoint | Auth Level | Access Check |
-| --- | --- | --- |
-| `GET /api/v1/filters` | Editor+ | Filters are only returned if the user has access to the associated dashboard |
-| `GET /api/v1/filters/:id` | Editor+ | Same as above |
-
 ### Graph Endpoints
 
 | Endpoint | Auth Level | Access Check |
