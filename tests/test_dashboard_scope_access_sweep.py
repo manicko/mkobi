@@ -41,6 +41,32 @@ any module (including an already-exempted router) is a new operation pair and is
 still flagged. ``graphs.py`` / ``layouts.py`` / ``data.py`` are NOT in the census
 at all — their dashboard id is a query parameter or a ``{graph_id}`` path
 parameter, not ``{dashboard_id}``.
+
+FD-4 AUDIT VERDICT (2026-10-25, tracking ID FD-4). All four exempted operations
+were re-verified against their live handler + service paths, not assumed from the
+prior audit. Each refuses a caller without the required grant AND cannot be
+bypassed by a non-owner who merely holds a role: the scope decision rests on
+``check_dashboard_access`` / ``AccessRepository.check_access``, which is keyed
+strictly on ``(user_id, dashboard_id)`` — an unshared dashboard yields no
+permission row, so a non-owner editor/viewer is refused. The only bypass is the
+deliberate, role-gated admin bypass (``user.role == UserRole.ADMIN``); it is not
+reachable by granting a dashboard permission. NO AUTHORIZATION GAP FOUND.
+
+Refusal coverage was re-checked by name: every ``refusing_side_tests`` entry in
+this register still exists and still asserts the refusal (403 with
+``PERMISSION_DENIED``, or the existence-first 404). The known unknown — whether a
+404-for-a-nonexistent-dashboard refusal test exists for ``POST /upload`` — was
+resolved empirically: it is PRESENT as
+``tests/test_upload_api.py::TestUploadCSV::test_upload_nonexistent_dashboard``
+(asserts the existence-first 404 arm of ``DataService._execute_upload`` before any
+access check), so no test was added for it.
+
+MIGRATION POLICY (touch-based). These four operations keep their out-of-band
+enforcement; an entry may move onto the ``Depends`` deps only when its router is
+next touched for another reason (the agreed touch-based strategy). This module
+does NOT force a migration, and ``data_worker.py`` is deliberately NOT given an
+access check — the worker processes already-admitted files, and the upload path
+is the admission gate.
 """
 
 from __future__ import annotations
@@ -99,7 +125,10 @@ EXEMPT_OPERATIONS: tuple[ExemptOperation, ...] = (
         method="GET",
         enforcement_site=(
             "service layer: DashboardService.get_dashboard(user_id, user_role) "
-            "-> access_repo.check_access"
+            "-> existence-first repo.get (None -> 404) then access_repo.check_access "
+            "(None -> PermissionDeniedException -> 403); admin bypass is role-gated "
+            "[FD-4 audited 2026-10-25: enforced via service layer; refusing-side "
+            "covered; ownership cannot bypass; no gap]"
         ),
         refusing_side_tests=(
             "tests/test_dashboards_api.py::TestGetDashboardDetail"
@@ -113,7 +142,13 @@ EXEMPT_OPERATIONS: tuple[ExemptOperation, ...] = (
     ExemptOperation(
         path=f"{API_PREFIX}/dashboards/{DASHBOARD_PATH_PARAM}",
         method="PUT",
-        enforcement_site="inline check_dashboard_access in update_dashboard_endpoint",
+        enforcement_site=(
+            "inline check_dashboard_access in update_dashboard_endpoint (EDIT) "
+            "BEFORE the service call, non-admin only; DASHBOARD_NOT_FOUND 404 for a "
+            "missing dashboard; admin bypass is role-gated "
+            "[FD-4 audited 2026-10-25: enforced via inline check; refusing-side "
+            "covered; ownership cannot bypass; no gap]"
+        ),
         refusing_side_tests=(
             "tests/test_dashboards_api.py::TestUpdateDashboard"
             "::test_update_dashboard_forbidden",
@@ -124,7 +159,13 @@ EXEMPT_OPERATIONS: tuple[ExemptOperation, ...] = (
     ExemptOperation(
         path=f"{API_PREFIX}/dashboards/{DASHBOARD_PATH_PARAM}",
         method="DELETE",
-        enforcement_site="inline check_dashboard_access in delete_dashboard_endpoint",
+        enforcement_site=(
+            "inline check_dashboard_access in delete_dashboard_endpoint (ADMIN) "
+            "BEFORE the service call, non-admin only; DASHBOARD_NOT_FOUND 404 for a "
+            "missing dashboard; admin bypass is role-gated "
+            "[FD-4 audited 2026-10-25: enforced via inline check; refusing-side "
+            "covered; ownership cannot bypass; no gap]"
+        ),
         refusing_side_tests=(
             "tests/test_dashboards_api.py::TestDeleteDashboard"
             "::test_delete_dashboard_forbidden",
@@ -137,10 +178,16 @@ EXEMPT_OPERATIONS: tuple[ExemptOperation, ...] = (
         method="POST",
         enforcement_site=(
             "role gate (EditorUser) plus service layer: DataService._execute_upload "
-            "-> check_dashboard_access(..., EDIT)"
+            "-> existence-first repo.get (None -> DASHBOARD_NOT_FOUND 404) then "
+            "check_dashboard_access(..., EDIT) (False -> DashboardPermissionError "
+            "-> 403); admin bypass is role-gated "
+            "[FD-4 audited 2026-10-25: enforced via role gate + service layer; "
+            "refusing-side covered; ownership cannot bypass; no gap]"
         ),
         refusing_side_tests=(
             "tests/test_upload_api.py::TestUploadCSV::test_upload_no_permission",
+            "tests/test_upload_api.py::TestUploadCSV"
+            "::test_upload_nonexistent_dashboard",
             "tests/test_data_service.py::test_process_upload_no_permission_raises",
         ),
     ),
