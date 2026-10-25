@@ -515,17 +515,48 @@ _TEST_DB_URL = "postgresql+asyncpg://mkobi_app:pw@localhost:5434/bidb_test"
 _TEST_ADMIN_URL = "postgresql+asyncpg://postgres:pw@localhost:5434/postgres"
 
 
-class _ConfiguredEnvironment:
-    """Minimal stand-in exposing only the configured application environment."""
+class _ConfiguredDatabase:
+    """Minimal stand-in exposing only the configured database role name."""
 
-    def __init__(self, environment: EnvironmentEnum) -> None:
+    def __init__(self, user: str) -> None:
+        self.user = user
+
+
+class _ConfiguredEnvironment:
+    """Minimal stand-in exposing the configured tier and application role.
+
+    ``recreate_test_database`` and ``_verify_role_privileges`` read
+    ``get_config().database.user`` to name the application role, so the stand-in
+    carries both fields the production ``Settings`` exposes. The default matches
+    the application role the module's test URLs use.
+    """
+
+    def __init__(
+        self,
+        environment: EnvironmentEnum,
+        user: str = "mkobi_app",
+    ) -> None:
         self.environment = environment
+        self.database = _ConfiguredDatabase(user)
 
 
 def _pin_configured_env(monkeypatch, environment: EnvironmentEnum) -> None:
     """Pin the configured application environment seen by the starter module."""
     monkeypatch.setattr(
         starter_module, "get_config", lambda: _ConfiguredEnvironment(environment)
+    )
+
+
+def _pin_configured_env_role(
+    monkeypatch,
+    user: str,
+    environment: EnvironmentEnum = EnvironmentEnum.DEVELOPMENT,
+) -> None:
+    """Pin the configured environment and application role for the starter."""
+    monkeypatch.setattr(
+        starter_module,
+        "get_config",
+        lambda: _ConfiguredEnvironment(environment, user),
     )
 
 
@@ -896,6 +927,187 @@ class TestStarterDoesNotSweepTempFilesAtBoot:
     def test_startup_does_not_import_the_temp_file_sweep(self):
         """No import of the swept function remains in the starter's imports."""
         assert not hasattr(starter_module, "cleanup_stale_temp_files")
+
+
+class _PrivilegeProbeResult:
+    """Statement result exposing only the ``fetchone`` row under test."""
+
+    def __init__(self, row) -> None:
+        self._row = row
+
+    def fetchone(self):
+        return self._row
+
+
+class _PrivilegeProbeConnection:
+    """Fake connection recording the executed statement and its parameters."""
+
+    def __init__(self, row) -> None:
+        self._row = row
+        self.statements: list[str] = []
+        self.params: list[dict] = []
+
+    async def execute(self, statement, params=None):
+        self.statements.append(str(statement))
+        self.params.append(dict(params or {}))
+        return _PrivilegeProbeResult(self._row)
+
+
+class _PrivilegeProbeConnectContext:
+    """Async context manager yielding the recording probe connection."""
+
+    def __init__(self, connection: _PrivilegeProbeConnection) -> None:
+        self._connection = connection
+
+    async def __aenter__(self) -> _PrivilegeProbeConnection:
+        return self._connection
+
+    async def __aexit__(self, *exc_info) -> bool:
+        return False
+
+
+class _PrivilegeProbeEngine:
+    """Fake engine whose connection records the privilege probe."""
+
+    def __init__(self, row) -> None:
+        self.connection = _PrivilegeProbeConnection(row)
+
+    def connect(self) -> _PrivilegeProbeConnectContext:
+        return _PrivilegeProbeConnectContext(self.connection)
+
+
+class TestVerifyRolePrivileges:
+    """Tests for the least-privilege capability probe (CQ-103).
+
+    The absence of the application role is the condition a mis-provisioned
+    deployment produces; previously it yielded no row and the probe silently
+    reported 'clean'. These tests pin the three outcomes using a fake engine,
+    so no live database is required.
+    """
+
+    def test_absent_role_warns(self, monkeypatch):
+        """A missing role (no row) is warned on, naming the absent role."""
+        _pin_configured_env_role(monkeypatch, "mkobi_app")
+        engine = _PrivilegeProbeEngine(row=None)
+
+        starter = DatabaseStarter(DatabaseStarterConfig())
+        starter._main_engine = engine  # type: ignore[assignment]
+
+        captured, restore = _capture_starter_logs()
+        import asyncio
+
+        try:
+            asyncio.run(starter._verify_role_privileges())
+        finally:
+            restore()
+
+        warnings = [
+            r.getMessage() for r in captured if r.levelno >= 30
+        ]
+        assert any("mkobi_app" in m and "absent" in m for m in warnings), warnings
+
+    def test_createdb_privilege_warns(self, monkeypatch):
+        """A role with CREATEDB is warned on, naming the role."""
+        _pin_configured_env_role(monkeypatch, "mkobi_app")
+        engine = _PrivilegeProbeEngine(row=(True,))
+
+        starter = DatabaseStarter(DatabaseStarterConfig())
+        starter._main_engine = engine  # type: ignore[assignment]
+
+        captured, restore = _capture_starter_logs()
+        import asyncio
+
+        try:
+            asyncio.run(starter._verify_role_privileges())
+        finally:
+            restore()
+
+        warnings = [
+            r.getMessage() for r in captured if r.levelno >= 30
+        ]
+        assert any(
+            "mkobi_app" in m and "CREATEDB" in m for m in warnings
+        ), warnings
+
+    def test_no_createdb_no_warning(self, monkeypatch):
+        """A present role without CREATEDB produces no warning."""
+        _pin_configured_env_role(monkeypatch, "mkobi_app")
+        engine = _PrivilegeProbeEngine(row=(False,))
+
+        starter = DatabaseStarter(DatabaseStarterConfig())
+        starter._main_engine = engine  # type: ignore[assignment]
+
+        captured, restore = _capture_starter_logs()
+        import asyncio
+
+        try:
+            asyncio.run(starter._verify_role_privileges())
+        finally:
+            restore()
+
+        warnings = [
+            r.getMessage() for r in captured if r.levelno >= 30
+        ]
+        assert warnings == [], warnings
+
+    def test_role_name_is_bound_not_interpolated(self, monkeypatch):
+        """The probe binds the configured application role, never admin_user."""
+        _pin_configured_env_role(monkeypatch, "mkobi_app")
+        engine = _PrivilegeProbeEngine(row=(False,))
+
+        starter = DatabaseStarter(DatabaseStarterConfig())
+        starter._main_engine = engine  # type: ignore[assignment]
+
+        import asyncio
+
+        asyncio.run(starter._verify_role_privileges())
+
+        # The role is a bound parameter, so the SQL text carries no literal and
+        # the admin role (postgres) never appears anywhere in this probe.
+        assert engine.connection.params == [{"role": "mkobi_app"}]
+        assert "'mkobi_app'" not in engine.connection.statements[0]
+
+
+class TestGetAlembicRevisionNamesFault:
+    """A failing alembic_version read warns and still returns None (CQ-104)."""
+
+    def test_read_fault_warns_and_returns_none(self, monkeypatch):
+        """An exception during the read logs a warning and returns None.
+
+        The start-up abort that consumes ``None`` is deliberately unchanged;
+        this test pins only the added log record and the preserved ``None``.
+        """
+        _pin_configured_env_role(monkeypatch, "mkobi_app")
+
+        class _RaisingConnectContext:
+            async def __aenter__(self):
+                raise RuntimeError("relation \"alembic_version\" does not exist")
+
+            async def __aexit__(self, *exc_info):
+                return False
+
+        class _RaisingEngine:
+            def connect(self):
+                return _RaisingConnectContext()
+
+        starter = DatabaseStarter(DatabaseStarterConfig())
+        starter._main_engine = _RaisingEngine()  # type: ignore[assignment]
+
+        captured, restore = _capture_starter_logs()
+        import asyncio
+
+        try:
+            result = asyncio.run(starter._get_alembic_revision())
+        finally:
+            restore()
+
+        assert result is None
+        warnings = [
+            r.getMessage() for r in captured if r.levelno >= 30
+        ]
+        assert any(
+            "Could not read alembic_version" in m for m in warnings
+        ), warnings
 
 
 class TestStartupCleanupOldLogs:

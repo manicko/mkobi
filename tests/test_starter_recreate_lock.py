@@ -54,11 +54,28 @@ async def _noop_apply_migrations(self, db_url: str) -> None:
     return None
 
 
-class _ConfiguredEnvironment:
-    """Minimal stand-in exposing only the configured application environment."""
+class _ConfiguredDatabase:
+    """Minimal stand-in exposing the configured application role name."""
 
-    def __init__(self, environment: EnvironmentEnum) -> None:
+    def __init__(self, user: str) -> None:
+        self.user = user
+
+
+class _ConfiguredEnvironment:
+    """Minimal stand-in exposing the configured tier and application role.
+
+    ``recreate_test_database`` reads ``get_config().database.user`` to name the
+    role it grants to (single-home for the application role name), so the stand-in
+    carries both fields the production ``Settings`` exposes.
+    """
+
+    def __init__(
+        self,
+        environment: EnvironmentEnum,
+        user: str = "mkobi_app",
+    ) -> None:
         self.environment = environment
+        self.database = _ConfiguredDatabase(user)
 
 
 class _RecordingTransaction:

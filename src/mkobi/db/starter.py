@@ -8,7 +8,7 @@ Privilege sources differ by tier. The main (development and production)
 database's role privileges are granted by the Docker init scripts under
 ``docker/init-scripts/``, which run once when the PostgreSQL data volume is
 first initialised. This module grants nothing on the main database; the
-``mkobi_app`` grants issued here apply only to a test database this module
+application-role grants issued here apply only to a test database this module
 has just recreated, whose volume does not go through those scripts.
 """
 
@@ -212,7 +212,14 @@ class DatabaseStarter:
                 if row:
                     return cast(str, row[0])
             return None
-        except Exception:
+        except Exception as e:
+            # Name the real fault so the caller's start-up abort, whose remedy
+            # text assumes a missing revision, is not read as the whole story:
+            # a database that cannot be reached or has no alembic_version table
+            # reaches the same abort but needs a different remedy. Returning
+            # None is preserved so start-up ordering and the fatal path are
+            # unchanged.
+            logger.warning("Could not read alembic_version: %s", e)
             return None
 
     async def startup(self) -> None:
@@ -387,9 +394,17 @@ class DatabaseStarter:
                         DDL("CREATE DATABASE %(name)s", context={"name": quoted_db_name})
                     )
 
-                    # Grant mkobi_app CONNECT on the new test database
+                    # Grant CONNECT to the application role on the new test
+                    # database. The role name is read from configuration (the
+                    # application role DatabaseSettings.user); the connection
+                    # here is the admin role, not the granted one. A role name
+                    # is a SQL identifier, so DDL interpolation is used (as for
+                    # the database name) with the name quoted through the
+                    # connection's dialect preparer.
+                    app_role = get_config().database.user
+                    quoted_app_role = conn.dialect.identifier_preparer.quote(app_role)
                     await conn.execute(
-                        DDL("GRANT CONNECT ON DATABASE %(name)s TO mkobi_app", context={"name": quoted_db_name})
+                        DDL("GRANT CONNECT ON DATABASE %(name)s TO %(role)s", context={"name": quoted_db_name, "role": quoted_app_role})
                     )
 
                     # Connect to the new DB to grant schema privileges. The
@@ -400,7 +415,7 @@ class DatabaseStarter:
                     # transactional in PostgreSQL, so the explicit begin() is
                     # what makes the set atomic. This block stays under the
                     # recreate lock (it runs before the migration, which the
-                    # mkobi_app role can only apply once these schema grants
+                    # application role can only apply once these schema grants
                     # exist).
                     test_admin_url = urlunparse((
                         parsed_admin.scheme,
@@ -418,16 +433,27 @@ class DatabaseStarter:
                             # The AUTOCOMMIT isolation above governs statements
                             # issued outside this block; the block itself is a
                             # real BEGIN ... COMMIT.
+                            #
+                            # The role name is the configured application role
+                            # (DatabaseSettings.user), the single home for it,
+                            # never a literal and never the admin role: the admin
+                            # connection already owns the database and needs no
+                            # grant. A role name is a SQL *identifier*, so it is
+                            # quoted through the connection's dialect preparer
+                            # (as quoted_db_name is) rather than bound as a
+                            # value; text() would bind it as the literal $1 and
+                            # PostgreSQL would reject 'TO $1'.
+                            quoted_app_role = grant_conn.dialect.identifier_preparer.quote(app_role)
                             async with grant_conn.begin():
-                                # Grant schema privileges
-                                await grant_conn.execute(text("GRANT USAGE, CREATE ON SCHEMA public TO mkobi_app"))
+                                # Grant schema privileges to the application role
+                                await grant_conn.execute(text(f"GRANT USAGE, CREATE ON SCHEMA public TO {quoted_app_role}"))
                                 # Grant table and sequence privileges on existing objects
-                                await grant_conn.execute(text("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO mkobi_app"))
+                                await grant_conn.execute(text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {quoted_app_role}"))
                                 # Grant USAGE on all sequences in the schema
-                                await grant_conn.execute(text("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO mkobi_app"))
+                                await grant_conn.execute(text(f"GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {quoted_app_role}"))
                                 # Set default privileges for future objects
-                                await grant_conn.execute(text("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mkobi_app"))
-                                await grant_conn.execute(text("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE ON SEQUENCES TO mkobi_app"))
+                                await grant_conn.execute(text(f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {quoted_app_role}"))
+                                await grant_conn.execute(text(f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE ON SEQUENCES TO {quoted_app_role}"))
                     finally:
                         await test_admin_engine.dispose()
 
@@ -696,18 +722,37 @@ class DatabaseStarter:
                 logger.info("Admin user already existed: %s", admin_email)
 
     async def _verify_role_privileges(self) -> None:
-        """Verify mkobi_app does not have excessive privileges (defense-in-depth)."""
+        """Verify the application role does not have excessive privileges.
+
+        Defense-in-depth for least-privilege. The configured application role
+        name is the single home for the name checked here; it is passed as a
+        bound parameter so it can never be read from a drifted literal. The
+        probe is also fail-open on a missing role: an absent role yields no row
+        and previously reported 'clean' by staying silent, which is exactly the
+        condition a mis-provisioned deployment produces, so it is warned on.
+        """
         assert self._main_engine is not None
+        app_role = get_config().database.user
         try:
             async with self._main_engine.connect() as conn:
                 result = await conn.execute(
-                    text("SELECT rolcreatedb FROM pg_roles WHERE rolname = 'mkobi_app'")
+                    text("SELECT rolcreatedb FROM pg_roles WHERE rolname = :role"),
+                    {"role": app_role},
                 )
                 row = result.fetchone()
-                if row and row[0]:
+                if row is None:
                     logger.warning(
-                        "mkobi_app has CREATEDB privilege - violates least-privilege. "
-                        "Run: ALTER ROLE mkobi_app NOCREATEDB;"
+                        "Application role '%s' is absent from pg_roles - "
+                        "least-privilege could not be verified. "
+                        "Provision the role before serving traffic.",
+                        app_role,
+                    )
+                elif row[0]:
+                    logger.warning(
+                        "%s has CREATEDB privilege - violates least-privilege. "
+                        "Run: ALTER ROLE %s NOCREATEDB;",
+                        app_role,
+                        app_role,
                     )
         except Exception as e:
             logger.debug("Could not verify role privileges: %s", e)

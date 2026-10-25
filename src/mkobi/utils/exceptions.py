@@ -75,6 +75,90 @@ _ERROR_CODE_STATUS_MAP: dict[ErrorCode, int] = {
 }
 
 
+# Human-readable title per ErrorCode, hoisted to module level so the
+# vocabulary guard below can compare its key set against ErrorCode at import.
+_ERROR_CODE_TITLE_MAP: dict[ErrorCode, str] = {
+    # General errors
+    ErrorCode.INTERNAL_ERROR: "Internal server error",
+    ErrorCode.SERVICE_UNAVAILABLE: "Service unavailable",
+    ErrorCode.RATE_LIMIT_EXCEEDED: "Rate limit exceeded",
+    # Authentication errors
+    ErrorCode.AUTHENTICATION_FAILED: "Authentication failed",
+    ErrorCode.TOKEN_REVOKED: "Token revoked",
+    ErrorCode.INVALID_TOKEN: "Invalid token",
+    # Authorization errors
+    ErrorCode.PERMISSION_DENIED: "Permission denied",
+    ErrorCode.INSUFFICIENT_PERMISSIONS: "Insufficient permissions",
+    ErrorCode.ACCESS_DENIED: "Access denied",
+    # Resource errors
+    ErrorCode.NOT_FOUND: "Resource not found",
+    ErrorCode.DASHBOARD_NOT_FOUND: "Dashboard not found",
+    ErrorCode.USER_NOT_FOUND: "User not found",
+    ErrorCode.GRAPH_NOT_FOUND: "Graph not found",
+    ErrorCode.FILTER_NOT_FOUND: "Filter not found",
+    ErrorCode.LAYOUT_NOT_FOUND: "Layout not found",
+    ErrorCode.PROCESSING_CONFIG_NOT_FOUND: "Processing config not found",
+    # Validation errors
+    ErrorCode.VALIDATION_ERROR: "Validation error",
+    ErrorCode.INVALID_EMAIL: "Invalid email",
+    ErrorCode.INVALID_PASSWORD: "Invalid password",
+    ErrorCode.MISSING_REQUIRED_FIELD: "Missing required field",
+    ErrorCode.INVALID_FIELD_VALUE: "Invalid field value",
+    # File errors
+    ErrorCode.FILE_UPLOAD_ERROR: "File upload error",
+    ErrorCode.FILE_TOO_LARGE: "File too large",
+    ErrorCode.INVALID_FILE_TYPE: "Invalid file type",
+    ErrorCode.FILE_PROCESSING_ERROR: "File processing error",
+    # Conflict errors
+    ErrorCode.EMAIL_ALREADY_EXISTS: "Email already exists",
+    ErrorCode.FILTER_ALREADY_BOUND: "Filter already bound",
+    ErrorCode.DUPLICATE_RESOURCE: "Duplicate resource",
+    # Processing errors
+    ErrorCode.PROCESSING_FAILED: "Processing failed",
+    ErrorCode.PROCESSING_EMPTY_SELECTION: "No aggregates produced",
+    ErrorCode.PROCESSING_IN_PROGRESS: "Processing in progress",
+    ErrorCode.INVALID_TRANSITION: "Invalid state transition",
+}
+
+
+def _assert_error_vocabulary_is_complete() -> None:
+    """Fail fast at import when the ErrorCode tables drift from the enum.
+
+    Both derived tables (the status map and the title map) must key every
+    ``ErrorCode`` member and nothing else. A member missing from either table
+    is silently served a fallback at request time (HTTP 500 for the status map,
+    the generic ``"Error"`` title for the titles), which is a deployment-time
+    defect reported as the wrong thing. A key that is not a member means a
+    removed code left a stale row behind. Raising at import turns either drift
+    into a start-up failure whose message names the offending members.
+
+    ``assert`` is deliberately not used: ``python -O`` strips assertions, and
+    the whole point is a guard that survives the optimisation flag.
+
+    Raises:
+        RuntimeError: If either table's key set differs from the ``ErrorCode``
+            member set.
+    """
+    expected = set(ErrorCode)
+    status_keys = set(_ERROR_CODE_STATUS_MAP)
+    if status_keys != expected:
+        raise RuntimeError(
+            "ErrorCode status map drift: missing "
+            f"{sorted(c.value for c in expected - status_keys)}, unexpected "
+            f"{sorted(str(c) for c in status_keys - expected)}."
+        )
+    title_keys = set(_ERROR_CODE_TITLE_MAP)
+    if title_keys != expected:
+        raise RuntimeError(
+            "ErrorCode title map drift: missing "
+            f"{sorted(c.value for c in expected - title_keys)}, unexpected "
+            f"{sorted(str(c) for c in title_keys - expected)}."
+        )
+
+
+_assert_error_vocabulary_is_complete()
+
+
 class AppException(Exception):
     """Base application exception.
 
@@ -182,49 +266,7 @@ def get_error_title(code: ErrorCode) -> str:
     Returns:
         A short, human-readable title string.
     """
-    titles: dict[ErrorCode, str] = {
-        # General errors
-        ErrorCode.INTERNAL_ERROR: "Internal server error",
-        ErrorCode.SERVICE_UNAVAILABLE: "Service unavailable",
-        ErrorCode.RATE_LIMIT_EXCEEDED: "Rate limit exceeded",
-        # Authentication errors
-        ErrorCode.AUTHENTICATION_FAILED: "Authentication failed",
-        ErrorCode.TOKEN_REVOKED: "Token revoked",
-        ErrorCode.INVALID_TOKEN: "Invalid token",
-        # Authorization errors
-        ErrorCode.PERMISSION_DENIED: "Permission denied",
-        ErrorCode.INSUFFICIENT_PERMISSIONS: "Insufficient permissions",
-        ErrorCode.ACCESS_DENIED: "Access denied",
-        # Resource errors
-        ErrorCode.NOT_FOUND: "Resource not found",
-        ErrorCode.DASHBOARD_NOT_FOUND: "Dashboard not found",
-        ErrorCode.USER_NOT_FOUND: "User not found",
-        ErrorCode.GRAPH_NOT_FOUND: "Graph not found",
-        ErrorCode.FILTER_NOT_FOUND: "Filter not found",
-        ErrorCode.LAYOUT_NOT_FOUND: "Layout not found",
-        ErrorCode.PROCESSING_CONFIG_NOT_FOUND: "Processing config not found",
-        # Validation errors
-        ErrorCode.VALIDATION_ERROR: "Validation error",
-        ErrorCode.INVALID_EMAIL: "Invalid email",
-        ErrorCode.INVALID_PASSWORD: "Invalid password",
-        ErrorCode.MISSING_REQUIRED_FIELD: "Missing required field",
-        ErrorCode.INVALID_FIELD_VALUE: "Invalid field value",
-        # File errors
-        ErrorCode.FILE_UPLOAD_ERROR: "File upload error",
-        ErrorCode.FILE_TOO_LARGE: "File too large",
-        ErrorCode.INVALID_FILE_TYPE: "Invalid file type",
-        ErrorCode.FILE_PROCESSING_ERROR: "File processing error",
-        # Conflict errors
-        ErrorCode.EMAIL_ALREADY_EXISTS: "Email already exists",
-        ErrorCode.FILTER_ALREADY_BOUND: "Filter already bound",
-        ErrorCode.DUPLICATE_RESOURCE: "Duplicate resource",
-        # Processing errors
-        ErrorCode.PROCESSING_FAILED: "Processing failed",
-        ErrorCode.PROCESSING_EMPTY_SELECTION: "No aggregates produced",
-        ErrorCode.PROCESSING_IN_PROGRESS: "Processing in progress",
-        ErrorCode.INVALID_TRANSITION: "Invalid state transition",
-    }
-    return titles.get(code, "Error")
+    return _ERROR_CODE_TITLE_MAP.get(code, "Error")
 
 
 def add_exception_handlers(app: FastAPI) -> None:
