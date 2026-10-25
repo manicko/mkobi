@@ -218,7 +218,7 @@ class TestPresenceStatesServed:
         _application, client = await client_for_state("correct")
         response = await client.get("/nonexistent-route-zzz")
         assert response.status_code == 404
-        assert response.headers["content-type"].startswith("application/json")
+        assert response.headers["content-type"].startswith("application/problem+json")
         body = response.json()
         assert body["code"] == "NOT_FOUND"
         assert body["type"] == "https://api.mkobi.com/errors/not_found"
@@ -228,7 +228,7 @@ class TestPresenceStatesServed:
         _application, client = await client_for_state("correct")
         response = await client.get("/apifoo")
         assert response.status_code == 404
-        assert response.headers["content-type"].startswith("application/json")
+        assert response.headers["content-type"].startswith("application/problem+json")
         assert response.json()["code"] == "NOT_FOUND"
 
     async def test_root_returns_api_info_when_bundle_absent(

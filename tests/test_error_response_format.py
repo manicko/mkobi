@@ -9,15 +9,14 @@ one-sided and is not used here.
 The ``status`` member is the HTTP status repeated in the body and is asserted
 alongside the status line; ``code`` is the machine-readable ``ErrorCode``.
 
-MEDIA-TYPE FINDING (TEST-106). RFC 9457 registers the
+MEDIA-TYPE FINDING (TEST-106) — CLOSED by FD-1. RFC 9457 registers the
 ``application/problem+json`` media type, and the project's stated error contract
-names it. The production handlers in ``src/mkobi/utils/exceptions.py`` build a
-plain ``JSONResponse`` and therefore serve error bodies as ``application/json``
-today. Because this task is test-only, the media type is asserted at its
-MEASURED value (``application/json``) and the gap is recorded here rather than
-silently widened: the substantive shape assertions (five keys, real 500) are
-unchanged, and a follow-up production change is required to move the wire type
-to ``application/problem+json``.
+names it. The production handlers in ``src/mkobi/utils/exceptions.py`` now build
+their responses with that media type, and the application factory installs
+``install_problem_json_openapi`` so the generated document declares it for every
+error response too. This module therefore asserts the DECLARED media type; the
+substantive shape assertions (five RFC 9457 members, real 500, no stack trace)
+are unchanged.
 """
 
 from httpx import AsyncClient
@@ -30,11 +29,11 @@ from mkobi.utils.exceptions import ErrorCode
 # The RFC 9457 Problem Details members this project ships (no ``error`` member).
 RFC9457_MEMBERS: tuple[str, ...] = ("type", "title", "status", "detail", "code")
 
-# MEASURED wire media type. See the module docstring's MEDIA-TYPE FINDING:
-# RFC 9457 declares ``application/problem+json`` but the shipped handlers serve
-# ``application/json``. Asserting the measured value keeps this a real assertion
-# without a forbidden production change.
-MEASURED_ERROR_MEDIA_TYPE = "application/json"
+# The declared wire media type. The MEDIA-TYPE FINDING is closed: the handlers
+# in ``src/mkobi/utils/exceptions.py`` serve ``application/problem+json`` and the
+# OpenAPI hook declares the same type for every error response, so the constant
+# records what the handlers now serve rather than the old measured gap.
+MEASURED_ERROR_MEDIA_TYPE = "application/problem+json"
 
 
 def _assert_rfc9457_error(
