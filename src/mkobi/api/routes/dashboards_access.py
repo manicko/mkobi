@@ -17,7 +17,8 @@ from mkobi.api.deps import (
     require_dashboard_admin_access,
 )
 from mkobi.api.schemas.responses import admin_responses
-from mkobi.models.access import AccessGrant
+from mkobi.models.access import AccessGrant, AccessGrantResponse
+from mkobi.models.auth import SuccessResponse
 from mkobi.models.enums import ErrorCode
 from mkobi.models.user import UserRead
 from mkobi.services.dashboard_service import DashboardService
@@ -31,6 +32,7 @@ router = APIRouter(tags=["dashboards"])
 
 @router.post(
     "/{dashboard_id}/access",
+    response_model=AccessGrantResponse,
     status_code=status.HTTP_200_OK,
     summary="Grant dashboard access",
     description="Grants user access to dashboard. Managing access to a dashboard requires an `admin` permission on that dashboard or the `admin` role, which bypasses the per-dashboard check; an administrator who is neither owner nor grantee may manage access.",
@@ -42,7 +44,7 @@ async def grant_dashboard_access_endpoint(
     current_user: UserRead = Depends(require_dashboard_admin_access),
     db: AsyncSession = Depends(get_db_dependency),
     dashboard_service: DashboardService = Depends(get_dashboard_service),
-) -> dict[str, Any]:
+) -> AccessGrantResponse:
     """Grant user access to dashboard.
 
     Managing access to a dashboard requires an `admin` permission on that dashboard or the `admin` role, which bypasses the per-dashboard check; an administrator who is neither owner nor grantee may manage access.
@@ -98,12 +100,12 @@ async def grant_dashboard_access_endpoint(
                 access_grant.user_id,
                 access_grant.permission,
             )
-            return {
-                "message": "Access granted",
-                "dashboard_id": str(dashboard_id),
-                "user_id": str(access_grant.user_id),
-                "permission": access_grant.permission,
-            }
+            return AccessGrantResponse(
+                message="Access granted",
+                dashboard_id=str(dashboard_id),
+                user_id=str(access_grant.user_id),
+                permission=access_grant.permission,
+            )
         else:
             raise AppException(
                 code=ErrorCode.DASHBOARD_NOT_FOUND,
@@ -186,6 +188,7 @@ async def get_dashboard_access_endpoint(
 
 @router.delete(
     "/{dashboard_id}/access/{user_id}",
+    response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Revoke dashboard access",
     description="Revokes user's access to a dashboard. Managing access to a dashboard requires an `admin` permission on that dashboard or the `admin` role, which bypasses the per-dashboard check; an administrator who is neither owner nor grantee may manage access.",
@@ -197,7 +200,7 @@ async def revoke_dashboard_access_endpoint(
     current_user: UserRead = Depends(require_dashboard_admin_access),
     db: AsyncSession = Depends(get_db_dependency),
     dashboard_service: DashboardService = Depends(get_dashboard_service),
-) -> dict[str, Any]:
+) -> SuccessResponse:
     """Revoke a user's access to a dashboard.
 
     Args:
@@ -217,7 +220,7 @@ async def revoke_dashboard_access_endpoint(
         )
         await db.commit()
         if result:
-            return {"message": "Access revoked successfully"}
+            return SuccessResponse(message="Access revoked successfully")
         else:
             # Classification: a revoke of a grant that does not exist is a
             # not-found on a sub-resource, not a refusal by permission. The two

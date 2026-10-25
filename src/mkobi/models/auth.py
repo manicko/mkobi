@@ -239,3 +239,53 @@ class SuccessResponse(BaseModel):
             }
         },
     )
+
+
+class TempPasswordResponse(BaseModel):
+    """Response for a one-time temporary password retrieval.
+
+    Names the ``temp_password`` field so the published document describes the
+    credential handle rather than an open object. The handle is deleted from the
+    store after the first successful retrieval.
+    """
+
+    temp_password: str
+
+    model_config = ConfigDict(
+        from_attributes=True,
+        json_schema_extra={
+            "example": {
+                "temp_password": "Xy7#mK2!pQ9",
+            }
+        },
+    )
+
+
+class CredentialIssuedResponse(BaseModel):
+    """Response for a freshly issued temporary credential.
+
+    Shared by the admin password reset and the registration-request approval:
+    both provision a temporary password and return the same handle the caller
+    must present to ``/admin/temp-passwords`` to read it back. ``credential_stored``
+    reports whether the write to the credential store was attempted without a
+    fault; it is ``False`` when the store failed open, in which case
+    ``retrieval_token`` may not be a working handle even though the credential
+    change itself landed.
+    """
+
+    message: str
+    user_id: str
+    retrieval_token: str
+    credential_stored: bool
+
+    model_config = ConfigDict(
+        from_attributes=True,
+        json_schema_extra={
+            "example": {
+                "message": "Password reset successfully",
+                "user_id": "550e8400-e29b-41d4-a716-446655440000",
+                "retrieval_token": "b2f1c9a4e7",
+                "credential_stored": True,
+            }
+        },
+    )

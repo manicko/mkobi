@@ -68,3 +68,25 @@ class FilterRead(FilterBase):
             }
         },
     )
+
+
+class DashboardFilterBindResponse(BaseModel):
+    """Response returned after binding a filter to a dashboard.
+
+    ``bound`` distinguishes a fresh binding (``True``) from one that already
+    existed (``False``); the bind itself is idempotent, so the caller reads the
+    flag rather than the status code to tell the two apart.
+    """
+
+    message: str
+    bound: bool
+
+    model_config = ConfigDict(
+        from_attributes=True,
+        json_schema_extra={
+            "example": {
+                "message": "Filter bound to dashboard",
+                "bound": True,
+            }
+        },
+    )

@@ -23,8 +23,10 @@ from mkobi.models.enums import ErrorCode, RegistrationStatus
 from mkobi.utils.exceptions import AppException
 from mkobi.models.user import UserRead, UserUpdateRequest, UserUpdateActiveRequest
 from mkobi.models.auth import (
+    CredentialIssuedResponse,
     RegistrationRequestItem,
     SuccessResponse,
+    TempPasswordResponse,
     TempPasswordRetrievalRequest,
 )
 from mkobi.services.auth_service import AuthService
@@ -259,6 +261,7 @@ async def update_user_active_admin_endpoint(
 
 @router.post(
     "/users/{user_id}/reset-password",
+    response_model=CredentialIssuedResponse,
     status_code=status.HTTP_200_OK,
     summary="Reset user password (admin)",
     description="Generates a temporary password, sets force_password_change flag.",
@@ -270,7 +273,7 @@ async def reset_user_password_admin_endpoint(
     db: AsyncSession = Depends(get_db_dependency),
     auth_service: AuthService = Depends(get_auth_service),
     redis_client: Any = Depends(get_redis_client_dependency),
-) -> dict[str, Any]:
+) -> CredentialIssuedResponse:
     """Reset user password and return temporary password."""
     from mkobi.config import get_config
 
@@ -329,7 +332,7 @@ async def reset_user_password_admin_endpoint(
             ) from revoke_error
         logger.info("All tokens revoked for password-reset user: id=%s", user_id)
 
-        return result
+        return CredentialIssuedResponse(**result)
     except ValueError as exc:
         logger.warning("Invalid password reset: %s", exc)
         raise AppException(
@@ -385,6 +388,7 @@ async def get_registration_requests_admin_endpoint(
 
 @router.post(
     "/registration-requests/{request_id}/approve",
+    response_model=CredentialIssuedResponse,
     status_code=status.HTTP_200_OK,
     summary="Approve registration request (admin)",
     description="Approves a registration request and creates user. Admin only.",
@@ -396,7 +400,7 @@ async def approve_registration_request_admin_endpoint(
     db: AsyncSession = Depends(get_db_dependency),
     auth_service: AuthService = Depends(get_auth_service),
     repo: RegistrationRequestRepository = Depends(get_registration_request_repository),
-) -> dict[str, Any]:
+) -> CredentialIssuedResponse:
     """Approve registration request (admin endpoint)."""
     logger.info("Admin: approving registration request: id=%s", request_id)
     try:
@@ -436,7 +440,7 @@ async def approve_registration_request_admin_endpoint(
                 detail="Registration request is not pending",
             )
 
-        return result
+        return CredentialIssuedResponse(**result)
     except AppException:
         raise
     except Exception as e:
@@ -515,7 +519,7 @@ async def reject_registration_request_admin_endpoint(
 async def _retrieve_temp_password(
     retrieval_token: str,
     temp_password_store: TempPasswordStore,
-) -> dict[str, str]:
+) -> TempPasswordResponse:
     """Retrieve a temporary password by its retrieval token (one-time, admin only).
 
     Shared body for the deprecated GET and the POST. The caller must already have
@@ -536,11 +540,12 @@ async def _retrieve_temp_password(
             code=ErrorCode.NOT_FOUND,
             detail="Temporary password not found or already retrieved",
         )
-    return {"temp_password": password}
+    return TempPasswordResponse(temp_password=password)
 
 
 @router.get(
     "/temp-passwords/{retrieval_token}",
+    response_model=TempPasswordResponse,
     status_code=status.HTTP_200_OK,
     summary="Retrieve temporary password (admin, deprecated)",
     description=(
@@ -555,7 +560,7 @@ async def retrieve_temp_password_admin_endpoint(
     retrieval_token: str,
     admin_user: AdminUser,
     temp_password_store: TempPasswordStore = Depends(get_temp_password_store),
-) -> dict[str, str]:
+) -> TempPasswordResponse:
     """Retrieve a temporary password by its retrieval token (one-time, admin only).
 
     Deprecated: the handle is carried in the path. Removal is scheduled for
@@ -566,6 +571,7 @@ async def retrieve_temp_password_admin_endpoint(
 
 @router.post(
     "/temp-passwords",
+    response_model=TempPasswordResponse,
     status_code=status.HTTP_200_OK,
     summary="Retrieve temporary password (admin)",
     description=(
@@ -579,6 +585,6 @@ async def retrieve_temp_password_post_admin_endpoint(
     body: TempPasswordRetrievalRequest,
     admin_user: AdminUser,
     temp_password_store: TempPasswordStore = Depends(get_temp_password_store),
-) -> dict[str, str]:
+) -> TempPasswordResponse:
     """Retrieve a temporary password with the handle in the request body."""
     return await _retrieve_temp_password(body.retrieval_token, temp_password_store)

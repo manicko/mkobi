@@ -25,7 +25,9 @@ from mkobi.api.schemas.responses import admin_responses
 from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.filter_repo import FilterRepository
+from mkobi.models.auth import SuccessResponse
 from mkobi.models.enums import ErrorCode
+from mkobi.models.filters import DashboardFilterBindResponse
 from mkobi.models.user import UserRead
 from mkobi.utils.exceptions import AppException
 
@@ -37,6 +39,7 @@ router = APIRouter(tags=["dashboards"])
 
 @router.post(
     "/{dashboard_id}/filters",
+    response_model=DashboardFilterBindResponse,
     status_code=status.HTTP_200_OK,
     summary="Bind filter to dashboard",
     description=(
@@ -53,7 +56,7 @@ async def bind_filter_endpoint(
     filter_repo: FilterRepository = Depends(get_filter_repository),
     dashboard_repo: DashboardRepository = Depends(get_dashboard_repository),
     dashboard_filter_repo: DashboardFilterRepository = Depends(get_dashboard_filter_repository),
-) -> dict[str, Any]:
+) -> DashboardFilterBindResponse:
     """Bind a filter to a dashboard.
 
     Raises:
@@ -87,7 +90,7 @@ async def bind_filter_endpoint(
             dashboard_id=dashboard_id, filter_id=filter_id, db=db
         )
         await db.commit()
-        return {"message": "Filter bound to dashboard", "bound": result}
+        return DashboardFilterBindResponse(message="Filter bound to dashboard", bound=result)
     except AppException:
         raise
     except Exception as e:
@@ -106,6 +109,7 @@ async def bind_filter_endpoint(
 
 @router.delete(
     "/{dashboard_id}/filters/{filter_id}",
+    response_model=SuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Unbind filter from dashboard",
     description=(
@@ -122,7 +126,7 @@ async def unbind_filter_endpoint(
     db: AsyncSession = Depends(get_db_dependency),
     dashboard_repo: DashboardRepository = Depends(get_dashboard_repository),
     dashboard_filter_repo: DashboardFilterRepository = Depends(get_dashboard_filter_repository),
-) -> dict[str, Any]:
+) -> SuccessResponse:
     """Unbind a filter from a dashboard.
 
     Raises:
@@ -155,7 +159,7 @@ async def unbind_filter_endpoint(
                 code=ErrorCode.FILTER_NOT_FOUND,
                 detail="Filter not bound to this dashboard",
             )
-        return {"message": "Filter unbound from dashboard"}
+        return SuccessResponse(message="Filter unbound from dashboard")
     except AppException:
         raise
     except Exception as e:
