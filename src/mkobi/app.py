@@ -456,8 +456,9 @@ def create_app() -> FastAPI:
         }
 
     # Register exception handlers before static files
-    from mkobi.utils.exceptions import add_exception_handlers
+    from mkobi.utils.exceptions import add_exception_handlers, install_problem_json_openapi
     add_exception_handlers(application)
+    install_problem_json_openapi(application)
 
     # Setup static files for React SPA (after all health endpoints)
     _setup_static_files(application)

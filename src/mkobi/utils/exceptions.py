@@ -259,6 +259,7 @@ def add_exception_handlers(app: FastAPI) -> None:
             status_code=exc.status_code,
             content=response.model_dump(),
             headers=filtered_headers if filtered_headers else None,
+            media_type="application/problem+json",
         )
 
     @app.exception_handler(RequestValidationError)
@@ -309,6 +310,7 @@ def add_exception_handlers(app: FastAPI) -> None:
                 **response.model_dump(),
                 "errors": safe_errors,
             },
+            media_type="application/problem+json",
         )
 
     @app.exception_handler(StarletteHTTPException)
@@ -340,6 +342,7 @@ def add_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=exc.status_code,
             content=response.model_dump(),
+            media_type="application/problem+json",
         )
 
     @app.exception_handler(Exception)
@@ -366,4 +369,59 @@ def add_exception_handlers(app: FastAPI) -> None:
             status_code=HTTP_500_INTERNAL_SERVER_ERROR,
             content=response.model_dump(),
             headers=build_security_headers(),
+            media_type="application/problem+json",
         )
+
+
+def install_problem_json_openapi(app: FastAPI) -> None:
+    """Declare error responses as ``application/problem+json`` in the OpenAPI document.
+
+    The error handlers serve RFC 9457 Problem Details bodies with the
+    ``application/problem+json`` media type, but FastAPI documents those
+    responses under ``application/json`` because every ``error_*`` schema in
+    ``mkobi.api.schemas.responses`` is declared with ``model=ErrorResponse``.
+    Rewriting the ``responses`` declarations by hand would either keep
+    advertising ``application/json`` alongside the new type or drop the shared
+    ``ErrorResponse`` component, and it would leave FastAPI's auto-generated 422
+    validation responses (which the same handler serves) declaring
+    ``application/json`` as well.
+
+    This hook renames the media type at document-generation time instead: for
+    every operation response whose status starts with ``4`` or ``5``, the
+    ``application/json`` content key is replaced by
+    ``application/problem+json`` while its schema (typically a ``$ref``) is
+    preserved, so the shared components survive and the document matches the
+    wire. It composes with whatever ``openapi`` callable the application already
+    has and caches the result on ``app.openapi_schema`` as FastAPI does.
+
+    Args:
+        app: The FastAPI application whose document generation is wrapped.
+    """
+    original_openapi = app.openapi
+
+    def custom_openapi() -> dict[str, Any]:
+        cached: dict[str, Any] | None = app.openapi_schema
+        if cached is not None:
+            return cached
+        schema: dict[str, Any] = original_openapi()
+        for path_item in schema.get("paths", {}).values():
+            for operation in path_item.values():
+                if not isinstance(operation, dict):
+                    continue
+                responses = operation.get("responses")
+                if not isinstance(responses, dict):
+                    continue
+                for status, response in responses.items():
+                    if not str(status).startswith(("4", "5")):
+                        continue
+                    if not isinstance(response, dict):
+                        continue
+                    content = response.get("content")
+                    if isinstance(content, dict) and "application/json" in content:
+                        content["application/problem+json"] = content.pop(
+                            "application/json"
+                        )
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = custom_openapi
