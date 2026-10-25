@@ -930,6 +930,84 @@ class TestGraphConfigRoundTrip:
         )
 
 
+class TestGraphNameBoundaryRoutes:
+    """The blank/whitespace graph-name rule holds at the HTTP boundary (CQ-101a).
+
+    The rule is declared on the request models, so it applies to every graph
+    create and update route regardless of which service is wired. ``min_length=1``
+    alone would admit ``"   "``, so the whitespace case is asserted explicitly
+    and separately from the empty-string case.
+    """
+
+    async def _make_dashboard(self, async_db_session: AsyncSession) -> uuid.UUID:
+        """Create and flush a dashboard to own the graphs under test."""
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+
+        dashboard_repo = DashboardRepository()
+        dashboard = await dashboard_repo.create(
+            db=async_db_session,
+            name=f"name-boundary-dashboard-{uuid.uuid4().hex[:8]}",
+            config={"graph_types": ["bar"]},
+        )
+        await async_db_session.flush()
+        return dashboard.id
+
+    @pytest.mark.parametrize("blank_name", ["", "   "])
+    @pytest.mark.parametrize(
+        "path_template", ["/graphs/", "/dashboards/{dashboard_id}/graphs"]
+    )
+    async def test_create_route_refuses_blank_name(
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        path_template: str,
+        blank_name: str,
+    ) -> None:
+        """Both create routes answer a blank or whitespace-only name with 422."""
+        dashboard_id = await self._make_dashboard(async_db_session)
+        response = await authenticated_client.post(
+            path_template.format(dashboard_id=dashboard_id),
+            json={
+                "dashboard_id": str(dashboard_id),
+                "name": blank_name,
+                "type": "bar",
+                "config": {"xaxis": {"title": "X"}},
+                "dimensions": ["category"],
+                "metrics": ["sales"],
+            },
+        )
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert response.json()["code"] == ErrorCode.VALIDATION_ERROR.value
+
+    @pytest.mark.parametrize("blank_name", ["", "   "])
+    async def test_update_route_refuses_blank_name(
+        self,
+        async_db_session: AsyncSession,
+        authenticated_client: AsyncClient,
+        blank_name: str,
+    ) -> None:
+        """The update route answers a blank or whitespace-only name with 422."""
+        dashboard_id = await self._make_dashboard(async_db_session)
+        repo = GraphRepository()
+        graph = await repo.create(
+            db=async_db_session,
+            name="name-boundary-update-target",
+            type=GraphType.BAR,
+            dashboard_id=dashboard_id,
+            config={"xaxis": {"title": "X"}},
+            dimensions=["category"],
+            metrics=["sales"],
+        )
+        await async_db_session.flush()
+
+        response = await authenticated_client.put(
+            f"/graphs/{graph.id}",
+            json={"name": blank_name},
+        )
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert response.json()["code"] == ErrorCode.VALIDATION_ERROR.value
+
+
 class TestDashboardGraphCreateAudience:
     """POST /dashboards/{id}/graphs enforces the per-dashboard grant, not the global role.
 

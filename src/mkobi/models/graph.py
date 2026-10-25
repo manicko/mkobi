@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Any
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from uuid import UUID
 
 from mkobi.models.enums import GraphType
@@ -10,6 +10,30 @@ from mkobi.models.types import GraphConfigDict
 # The keys ``GraphConfigDict`` declares. Computed once from the TypedDict's own
 # annotations so the refusal set cannot drift from the declared vocabulary.
 _DECLARED_GRAPH_CONFIG_KEYS: frozenset[str] = frozenset(GraphConfigDict.__annotations__)
+
+
+def _reject_blank_name(value: str | None) -> str | None:
+    """Refuse a graph name that is empty or whitespace-only.
+
+    ``min_length=1`` on the field rejects ``""`` but admits ``"   "``, so the
+    whitespace case is stated explicitly here. The rule lives on the request
+    models (``GraphBase`` and ``GraphUpdate``) so it holds at the HTTP boundary
+    regardless of which service, if any, is wired behind a route.
+
+    Args:
+        value: The submitted name, or None when the field was omitted on an
+            update model.
+
+    Returns:
+        The name unchanged, including any surrounding whitespace, when it
+        carries at least one non-whitespace character.
+
+    Raises:
+        ValueError: When the name is empty, whitespace-only, or None.
+    """
+    if value is None or not value.strip():
+        raise ValueError("Graph name must not be blank")
+    return value
 
 
 def _reject_unknown_config_keys(config: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -44,7 +68,7 @@ def _reject_unknown_config_keys(config: dict[str, Any] | None) -> dict[str, Any]
 class GraphBase(BaseModel):
     """Base model for charts."""
 
-    name: str
+    name: str = Field(min_length=1)
     type: GraphType
     dashboard_id: UUID
     config: GraphConfigDict
@@ -64,6 +88,16 @@ class GraphBase(BaseModel):
             }
         },
     )
+
+    @field_validator("name")
+    @classmethod
+    def reject_blank_name(cls, value: str) -> str:
+        """Refuse a graph name that is empty or whitespace-only."""
+        result = _reject_blank_name(value)
+        # ``GraphBase.name`` is a required ``str``, so the validator never sees
+        # None; the cast-free assertion documents that invariant.
+        assert result is not None
+        return result
 
 
 class GraphCreate(GraphBase):
@@ -92,7 +126,7 @@ class GraphCreate(GraphBase):
 class GraphUpdate(BaseModel):
     """Model for updating chart."""
 
-    name: str | None = None
+    name: str | None = Field(default=None, min_length=1)
     type: GraphType | None = None
     config: GraphConfigDict | None = None
     dimensions: list[str] | None = None
@@ -111,6 +145,15 @@ class GraphUpdate(BaseModel):
             }
         },
     )
+
+    # ``GraphUpdate`` does not subclass ``GraphBase`` (it carries no
+    # ``dashboard_id`` and every field is optional), so the blank-name rule is
+    # restated here against the same helper rather than inherited.
+    @field_validator("name")
+    @classmethod
+    def reject_blank_name(cls, value: str | None) -> str | None:
+        """Refuse a graph name that is empty or whitespace-only."""
+        return _reject_blank_name(value)
 
     @field_validator("config", mode="before")
     @classmethod

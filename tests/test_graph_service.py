@@ -75,8 +75,14 @@ class TestGraphService:
         mock_db.commit.assert_called_once()
 
     async def test_create_graph_empty_name_raises(self, graph_service, mock_graph_repo, mock_db):
-        """Test graph creation fails with empty name."""
-        data = GraphCreate(
+        """Test graph creation fails with empty name.
+
+        ``GraphCreate`` refuses a blank name at the request boundary, so a blank
+        ``GraphCreate`` can no longer be constructed normally. ``model_construct``
+        builds one bypassing validation to keep exercising the service's own
+        defence, which is still expected to refuse it independently.
+        """
+        data = GraphCreate.model_construct(
             name="",
             type=GraphType.BAR,
             dashboard_id=uuid4(),
