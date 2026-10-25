@@ -7,7 +7,6 @@ dashboard read access control.
 """
 
 import logging
-from typing import cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
@@ -16,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
     get_db_dependency,
-    get_graph_repository,
+    get_graph_service,
     require_dashboard_admin_access,
     require_dashboard_read_access,
 )
@@ -29,10 +28,10 @@ from mkobi.api.schemas.responses import (
     error_429,
     error_500,
 )
-from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.models.enums import ErrorCode
 from mkobi.models.graph import GraphCreate, GraphRead
 from mkobi.models.user import UserRead
+from mkobi.services.graph_service import GraphService
 from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
@@ -65,7 +64,7 @@ async def create_dashboard_graph_endpoint(
     graph: GraphCreate,
     current_user: UserRead = Depends(require_dashboard_admin_access),
     db: AsyncSession = Depends(get_db_dependency),
-    graph_repo: GraphRepository = Depends(get_graph_repository),
+    graph_service: GraphService = Depends(get_graph_service),
 ) -> GraphRead:
     """Create a new graph for a dashboard.
 
@@ -75,6 +74,7 @@ async def create_dashboard_graph_endpoint(
         current_user: Current authenticated user who passed the dashboard
             admin-access gate.
         db: Database session.
+        graph_service: Injected graph service that owns the write.
 
     Returns:
         GraphRead: Model of the created graph.
@@ -94,17 +94,11 @@ async def create_dashboard_graph_endpoint(
     )
 
     try:
-        result = await graph_repo.create(
-            db=db,
-            name=graph.name,
-            type=graph.type,
-            dashboard_id=dashboard_id,
-            config=graph.config,
-            dimensions=graph.dimensions,
-            metrics=graph.metrics,
-        )
-        await db.commit()
-        return cast(GraphRead, GraphRead.model_validate(result))
+        # The path id is authoritative: it is the dashboard whose admin grant
+        # the gate above already checked, so a body id cannot redirect the write.
+        data = graph.model_copy(update={"dashboard_id": dashboard_id})
+        result = await graph_service.create(data, db=db)
+        return result
     except ValueError as e:
         logger.warning("Validation error creating graph: %s", e)
         raise AppException(
@@ -158,7 +152,7 @@ async def get_dashboard_graphs_endpoint(
     dashboard_id: UUID,
     current_user: UserRead = Depends(require_dashboard_read_access),
     db: AsyncSession = Depends(get_db_dependency),
-    graph_repo: GraphRepository = Depends(get_graph_repository),
+    graph_service: GraphService = Depends(get_graph_service),
     skip: int = Query(0, ge=0, description="Number of records to skip for pagination"),
     limit: int = Query(
         100,
@@ -173,6 +167,7 @@ async def get_dashboard_graphs_endpoint(
         dashboard_id: Dashboard ID.
         current_user: Current authenticated user.
         db: Database session.
+        graph_service: Injected graph service.
         skip: Number of records to skip (offset).
         limit: Maximum number of records.
 
@@ -186,10 +181,10 @@ async def get_dashboard_graphs_endpoint(
     logger.info("Getting graphs for dashboard: dashboard_id=%s", dashboard_id)
 
     try:
-        graphs = await graph_repo.get_by_dashboard_id(
-            dashboard_id=dashboard_id, db=db, limit=limit, skip=skip
+        graphs = await graph_service.get_graphs_by_dashboard(
+            dashboard_id, db, limit=limit, skip=skip
         )
-        return [GraphRead.model_validate(g) for g in graphs]
+        return list(graphs)
     except Exception as e:
         logger.error("Error getting graphs for dashboard %s: %s", dashboard_id, e)
         raise AppException(

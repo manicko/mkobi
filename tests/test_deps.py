@@ -23,6 +23,7 @@ from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.registration_request_repo import RegistrationRequestRepository
 from mkobi.db.repositories.user_repo import UserRepository
 from mkobi.models.enums import UserRole
+from mkobi.services.graph_service import GraphService
 
 
 class TestGetDbDependency:
@@ -496,8 +497,10 @@ class TestRepositoryProviderAnnotations:
         )
         data = importlib.import_module("mkobi.api.routes.data")
 
-        # 2. Resolve one narrowed repository parameter per module, exactly as
-        #    FastAPI does while building the dependency graph.
+        # 2. Resolve one narrowed parameter per module, exactly as FastAPI does
+        #    while building the dependency graph. ``dashboards_graphs`` now takes
+        #    the graph service rather than the repository, so its entry pins the
+        #    service annotation the route carries.
         expected = {
             admin.get_registration_requests_admin_endpoint: (
                 "repo",
@@ -508,8 +511,8 @@ class TestRepositoryProviderAnnotations:
                 DashboardFilterRepository,
             ),
             dashboards_graphs.get_dashboard_graphs_endpoint: (
-                "graph_repo",
-                GraphRepository,
+                "graph_service",
+                GraphService,
             ),
             data.get_aggregated_data_endpoint: ("graph_repo", GraphRepository),
         }

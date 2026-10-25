@@ -1008,6 +1008,71 @@ class TestGraphNameBoundaryRoutes:
         assert response.json()["code"] == ErrorCode.VALIDATION_ERROR.value
 
 
+class TestGraphCreateThroughServicePath:
+    """Both create routes succeed and persist a graph through the service path.
+
+    The graph domain is routed through ``GraphService``, whose ``create`` owns the
+    commit. The request's own session is not the proof: it is closed with the
+    request, and the harness overrides the request's session with the test's. A
+    fresh session opened from ``async_session_maker`` is what proves the write is
+    durable, so each case re-reads the row that way and then deletes it.
+    """
+
+    async def _make_dashboard(self, async_db_session: AsyncSession) -> uuid.UUID:
+        """Create and flush a dashboard to own the graph under test."""
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+
+        dashboard_repo = DashboardRepository()
+        dashboard = await dashboard_repo.create(
+            db=async_db_session,
+            name=f"service-path-dashboard-{uuid.uuid4().hex[:8]}",
+            config={"graph_types": ["bar"]},
+        )
+        await async_db_session.flush()
+        return dashboard.id
+
+    @pytest.mark.parametrize(
+        "path_template", ["/graphs/", "/dashboards/{dashboard_id}/graphs"]
+    )
+    async def test_create_success_is_durably_persisted(
+        self,
+        async_db_session: AsyncSession,
+        async_session_maker,
+        authenticated_client: AsyncClient,
+        path_template: str,
+    ) -> None:
+        """A valid create answers 201 and the row is visible to a fresh session."""
+        dashboard_id = await self._make_dashboard(async_db_session)
+        name = f"service-path-graph-{uuid.uuid4().hex[:8]}"
+        body = {
+            "dashboard_id": str(dashboard_id),
+            "name": name,
+            "type": "bar",
+            "config": {"xaxis": {"title": "X"}},
+            "dimensions": ["category"],
+            "metrics": ["sales"],
+        }
+
+        try:
+            response = await authenticated_client.post(
+                path_template.format(dashboard_id=dashboard_id),
+                json=body,
+            )
+            assert response.status_code == status.HTTP_201_CREATED
+            created = response.json()
+            assert created["name"] == name
+            assert created["type"] == GraphType.BAR
+            assert created["dashboard_id"] == str(dashboard_id)
+
+            # The request's session is not the proof of durability: a fresh
+            # session, independent of the request's, must see the committed row.
+            assert await _count_committed_graphs(
+                async_session_maker, dashboard_id, name
+            ) == 1
+        finally:
+            await _delete_committed_graph(async_session_maker, dashboard_id, name)
+
+
 class TestDashboardGraphCreateAudience:
     """POST /dashboards/{id}/graphs enforces the per-dashboard grant, not the global role.
 

@@ -214,6 +214,26 @@ class GraphService(IGraphService):
             dashboard_id, db=db, limit=limit, skip=skip
         )
 
+    async def get_all_graphs(
+        self, db: AsyncSession,
+        limit: int | None = None, skip: int = 0,
+    ) -> list[GraphRead]:
+        """Get all graphs (IGraphService interface method)."""
+        logger.info("Getting all graphs")
+        graph_objs = await self.graph_repo.get_all(db, limit=limit, skip=skip)
+        return [await self._to_read_model(obj) for obj in graph_objs]
+
+    async def get_graphs_by_dashboard_ids(
+        self, dashboard_ids: list[UUID], db: AsyncSession,
+        limit: int | None = None, skip: int = 0,
+    ) -> list[GraphRead]:
+        """Get graphs for a set of dashboards (IGraphService interface method)."""
+        logger.info("Getting graphs for dashboard_ids: count=%d", len(dashboard_ids))
+        graph_objs = await self.graph_repo.get_by_dashboard_ids(
+            dashboard_ids, db, limit=limit, skip=skip
+        )
+        return [await self._to_read_model(obj) for obj in graph_objs]
+
     async def create_graph(
         self,
         dashboard_id: UUID,

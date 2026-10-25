@@ -5,8 +5,6 @@ Access to most operations is restricted and requires authentication.
 Create, update, and delete operations are admin-only.
 """
 
-from typing import Any, cast
-
 import logging
 from uuid import UUID
 
@@ -16,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
     get_db_dependency as get_db,
-    get_graph_repository,
+    get_graph_service,
     get_accessible_dashboard_ids,
     CurrentUser,
     check_dashboard_access,
@@ -37,6 +35,7 @@ from mkobi.models.graph import (
     GraphUpdate,
 )
 from mkobi.models.enums import DashboardPermission, ErrorCode
+from mkobi.services.graph_service import GraphService
 from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
@@ -67,6 +66,7 @@ async def create_graph_endpoint(
     graph: GraphCreate,
     current_user: CurrentUser,
     db: AsyncSession = Depends(get_db),
+    graph_service: GraphService = Depends(get_graph_service),
 ) -> GraphRead:
     """Create a new graph with dashboard access control.
 
@@ -77,6 +77,7 @@ async def create_graph_endpoint(
         graph: Model with data for creating the graph.
         current_user: Current authenticated user.
         db: Database session.
+        graph_service: Injected graph service that owns the write.
 
     Returns:
         GraphRead: Model of the created graph.
@@ -111,18 +112,8 @@ async def create_graph_endpoint(
                 detail="You do not have admin access to this dashboard",
             )
 
-        graph_repo = get_graph_repository()
-        result = await graph_repo.create(
-            db=db,
-            name=graph.name,
-            type=graph.type,
-            dashboard_id=graph.dashboard_id,
-            config=graph.config,
-            dimensions=graph.dimensions,
-            metrics=graph.metrics,
-        )
-        await db.commit()
-        return cast(GraphRead, GraphRead.model_validate(result))
+        result = await graph_service.create(graph, db=db)
+        return result
     except AppException:
         raise
     except ValueError as e:
@@ -166,6 +157,7 @@ async def create_graph_endpoint(
 async def get_graphs_endpoint(
     current_user: CurrentUser,
     db: AsyncSession = Depends(get_db),
+    graph_service: GraphService = Depends(get_graph_service),
     accessible_dashboards: list[UUID] | None = Depends(
         get_accessible_dashboard_ids
     ),
@@ -185,6 +177,7 @@ async def get_graphs_endpoint(
     Args:
         current_user: Current authenticated user.
         db: Database session.
+        graph_service: Injected graph service.
         accessible_dashboards: Dashboard filter, or ``None`` for an admin.
         skip: Number of records to skip (offset).
         limit: Maximum number of records.
@@ -198,17 +191,16 @@ async def get_graphs_endpoint(
     logger.info("Getting graphs for user_id=%s", current_user.id)
 
     try:
-        graph_repo = get_graph_repository()
         # None means the caller holds the admin role and is unrestricted;
         # an empty list means no grant and yields no graphs.
         graphs = (
-            await graph_repo.get_all(db=db, limit=limit, skip=skip)
+            await graph_service.get_all_graphs(db=db, limit=limit, skip=skip)
             if accessible_dashboards is None
-            else await graph_repo.get_by_dashboard_ids(
+            else await graph_service.get_graphs_by_dashboard_ids(
                 accessible_dashboards, db, limit=limit, skip=skip
             )
         )
-        return [GraphRead.model_validate(g) for g in graphs]
+        return list(graphs)
     except Exception as e:
         logger.error("Error getting graphs: %s", e)
         raise AppException(
@@ -236,6 +228,7 @@ async def get_graph_endpoint(
     graph_id: UUID,
     current_user: CurrentUser,
     db: AsyncSession = Depends(get_db),
+    graph_service: GraphService = Depends(get_graph_service),
 ) -> GraphRead:
     """Get graph by ID with access control.
 
@@ -245,6 +238,7 @@ async def get_graph_endpoint(
         graph_id: Graph ID.
         current_user: Current authenticated user.
         db: Database session.
+        graph_service: Injected graph service.
 
     Returns:
         GraphRead: Graph model.
@@ -257,8 +251,7 @@ async def get_graph_endpoint(
     logger.info("Requesting graph: graph_id=%s, user_id=%s", graph_id, current_user.id)
 
     try:
-        graph_repo = get_graph_repository()
-        graph = await graph_repo.get(id=graph_id, db=db)
+        graph = await graph_service.get(graph_id, db=db)
         if graph is None:
             logger.warning("Graph not found: id=%s", graph_id)
             raise AppException(
@@ -284,7 +277,7 @@ async def get_graph_endpoint(
                 detail="You do not have read access to this graph",
             )
 
-        return cast(GraphRead, GraphRead.model_validate(graph))
+        return graph
     except AppException:
         raise
     except Exception as e:
@@ -316,6 +309,7 @@ async def update_graph_endpoint(
     graph_update: GraphUpdate,
     current_user: CurrentUser,
     db: AsyncSession = Depends(get_db),
+    graph_service: GraphService = Depends(get_graph_service),
 ) -> GraphRead:
     """Update graph with dashboard access control.
 
@@ -327,6 +321,7 @@ async def update_graph_endpoint(
         graph_update: Model with new data.
         current_user: Current authenticated user.
         db: Database session.
+        graph_service: Injected graph service that owns the write.
 
     Returns:
         GraphRead: Updated graph model.
@@ -344,9 +339,8 @@ async def update_graph_endpoint(
     )
 
     try:
-        graph_repo = get_graph_repository()
         # Fetch graph first to get dashboard_id
-        existing_graph = await graph_repo.get(id=graph_id, db=db)
+        existing_graph = await graph_service.get(graph_id, db=db)
         if existing_graph is None:
             logger.warning("Graph not found for update: id=%s", graph_id)
             raise AppException(
@@ -372,30 +366,14 @@ async def update_graph_endpoint(
                 detail="You do not have admin access to this graph",
             )
 
-        # Prepare update data
-        update_data: dict[str, Any] = {}
-        if graph_update.name is not None:
-            update_data["name"] = graph_update.name
-        if graph_update.type is not None:
-            update_data["type"] = graph_update.type
-        if graph_update.config is not None:
-            update_data["config"] = graph_update.config
-        if graph_update.dimensions is not None:
-            update_data["dimensions"] = graph_update.dimensions
-        if graph_update.metrics is not None:
-            update_data["metrics"] = graph_update.metrics
-
-        result = await graph_repo.update(
-            graph_id, db, **update_data
-        )
+        result = await graph_service.update(graph_id, graph_update, db=db)
         if result is None:
             logger.warning("Graph not found for update: id=%s", graph_id)
             raise AppException(
                 code=ErrorCode.GRAPH_NOT_FOUND,
                 detail="Graph not found",
             )
-        await db.commit()
-        return cast(GraphRead, GraphRead.model_validate(result))
+        return result
     except ValueError as e:
         logger.warning("Validation error updating graph: %s", e)
         raise AppException(
@@ -431,6 +409,7 @@ async def delete_graph_endpoint(
     graph_id: UUID,
     current_user: CurrentUser,
     db: AsyncSession = Depends(get_db),
+    graph_service: GraphService = Depends(get_graph_service),
 ) -> None:
     """Delete graph with dashboard access control.
 
@@ -441,6 +420,7 @@ async def delete_graph_endpoint(
         graph_id: Graph ID to delete.
         current_user: Current authenticated user.
         db: Database session.
+        graph_service: Injected graph service that owns the write.
 
     Raises:
         AppException 404: If graph not found.
@@ -454,9 +434,8 @@ async def delete_graph_endpoint(
     )
 
     try:
-        graph_repo = get_graph_repository()
         # Fetch graph first to get dashboard_id
-        existing_graph = await graph_repo.get(id=graph_id, db=db)
+        existing_graph = await graph_service.get(graph_id, db=db)
         if existing_graph is None:
             logger.warning("Graph not found for deletion: id=%s", graph_id)
             raise AppException(
@@ -482,14 +461,13 @@ async def delete_graph_endpoint(
                 detail="You do not have admin access to this graph",
             )
 
-        result = await graph_repo.delete(graph_id, db)
+        result = await graph_service.delete(graph_id, db=db)
         if not result:
             logger.warning("Graph not found for deletion: id=%s", graph_id)
             raise AppException(
                 code=ErrorCode.GRAPH_NOT_FOUND,
                 detail="Graph not found",
             )
-        await db.commit()
     except AppException:
         raise
     except Exception as e:

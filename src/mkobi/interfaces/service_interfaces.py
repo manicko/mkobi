@@ -332,6 +332,35 @@ class IGraphService(abc.ABC):
         pass
 
     @abc.abstractmethod
+    async def get_all_graphs(
+        self,
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
+    ) -> list[GraphRead]:
+        """Get all graphs, optionally bounded.
+
+        This is the unrestricted branch of the global collection route, which an
+        administrator reaches; a graph bound to no dashboard is visible here and
+        to nobody else.
+        """
+        pass
+
+    @abc.abstractmethod
+    async def get_graphs_by_dashboard_ids(
+        self,
+        dashboard_ids: list[UUID],
+        db: AsyncSession,
+        limit: int | None = None,
+        skip: int = 0,
+    ) -> list[GraphRead]:
+        """Get graphs for a set of dashboards, optionally bounded.
+
+        An empty ``dashboard_ids`` yields an empty list without a query.
+        """
+        pass
+
+    @abc.abstractmethod
     async def update_graph(
         self,
         graph_id: UUID,
