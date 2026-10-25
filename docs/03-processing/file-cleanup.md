@@ -243,12 +243,17 @@ Stating these is part of the contract; they are the accepted limits, not oversig
 - **The row sweep is status-scoped.** It reclaims `uploaded` and `processing` rows only. A row already at `completed` or `failed` is never revisited, so a file left behind by a committed run waits for the file sweep alone.
 - **It cannot tell a stranded row from a merely backlogged one.** On a periodic clock the sweep selects on age alone, so an `uploaded` row the `rq-worker` has not yet picked up — ordinary queue depth, not a crash — passes the horizon and is marked `FAILED`, producing a **transient false failure in the processing history** that the job later overwrites to `PROCESSING` / `COMPLETED`. The horizon bounds **time to first report**, not job lifetime.
 - **Cancellation is not observable to either sweep.** A cancelled run is reclaimed by the worker's own handler at cancellation time; a hard kill is only ever recovered by age.
-- **A failed removal is not yet a fact with a reader.** `failed` is counted and logged at
-  ERROR with a traceback, and retried on the next tick — but there is **no column on
-  `processing_logs` for it and no persisted record**. Nothing queries it; only the log
-  carries it. The DDL that would make it addressable (`ProcessingLog.cleanup_error`) is
-  **phase 14's** (hand-over **C06-3**) and did not land here. Stated plainly so the
-  `failed` count is not read as an operator-visible ledger.
+- **A failed removal has a reader but is not yet durable.** `failed` is counted and logged
+  at ERROR with a traceback, and retried on the next tick. It now **has a reader**: the
+  count is published as `last_failed_count` on `GET /health/detailed`, in the admin-gated
+  `stale_processing_reconciler` component, alongside `last_swept_count` — a genuine
+  `OSError` other than `FileNotFoundError` (`CleanupResult.failed`), kept apart from the
+  swept total and never summed into it, never read as "rows disposed of". It is still
+  **not persisted**: there is **no column on `processing_logs` for it and no durable
+  record**, so it lives only in the in-process snapshot and the log, not in the database.
+  The DDL that would make it durable (`ProcessingLog.cleanup_error`) is **phase 14's**
+  (hand-over **C06-3**) and did not land here. Stated plainly so the `failed` count is not
+  read as an operator-visible ledger.
 
 ## Configuration
 
