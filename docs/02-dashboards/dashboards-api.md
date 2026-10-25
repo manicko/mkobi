@@ -471,6 +471,7 @@ Admin only.
 | `403`  | Caller is not admin          | Forbidden                    |
 | `409`  | Duplicate name in dashboard  | `Conflict: graph creation failed` |
 | `422`  | Invalid graph type           | Validation error             |
+| `422`  | Blank or whitespace-only `name` | `Graph name must not be blank` |
 
 ---
 

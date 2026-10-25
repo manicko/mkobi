@@ -199,6 +199,11 @@ documented.
 
 # Type checking (Invoke-Typecheck: mypy src/ alembic/env.py)
 .\Makefile.ps1 typecheck
+
+# Aggregate gate (Invoke-Check): lint + typecheck + fe-lint + fe-test + migration-check;
+# accumulates (does NOT stop at the first failure) and exits non-zero if any gate failed.
+# Requires the test stack — migration-check runs against mkobi-test; start it with `test-up`.
+.\Makefile.ps1 check
 ```
 
 The bare-host spellings these targets wrap are:
@@ -221,15 +226,15 @@ puts `--cov-fail-under=65` in `[tool.pytest.ini_options] addopts` but passes **n
 bare `pytest` run measures nothing and enforces no threshold, while `test-all`
 supplies `--cov=src/mkobi` and makes the 65% floor bite.
 
-#### mypy override note
+#### mypy scope note
 
-`pyproject.toml` carries `[[tool.mypy.overrides]] module = ["tests.*"]`, and mypy
-prints `pyproject.toml: note: unused section(s): module = ['tests.*']` on every
-run. It is inert because every invocation the project runs is scoped to `src/`
-(plus `alembic/env.py`) — `tests/` is never type-checked, so no module can match
-the override. It is **not** shadowed by `mkobi.*`; a `mkobi.*` pattern cannot
-match a `tests.*` module at all. The override is left in place because
-`warn_unused_ignores` would object if it were removed.
+mypy is scoped to `src/` and `alembic/env.py` (the `typecheck` target above); `tests/`
+is never type-checked, so no module there can match an override. The stale
+`[[tool.mypy.overrides]] module = ["tests.*"]` entry has been **removed**: with
+`warn_unused_configs = true` it merely printed `note: unused section(s):
+module = ['tests.*']` on every run. The remaining overrides (`mkobi.*`,
+`mkobi.db.models.*`, `mkobi.interfaces.*`) key real modules under `src/`, so
+dropping the dead entry silenced the notice without introducing a new one.
 
 ## Troubleshooting
 

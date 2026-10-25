@@ -108,6 +108,13 @@ declared vocabulary. **An undeclared key is refused by name** at the request bou
 (`422`, naming the key) on `POST /graphs/`, `PUT /graphs/{id}` and
 `POST /dashboards/{id}/graphs`.
 
+The `name` field is guarded by the same boundary rule: an **empty or whitespace-only**
+name — `""`, `"   "`, a tab — is refused with `422` on the same three endpoints
+(`POST /graphs/`, `PUT /graphs/{id}`, `POST /dashboards/{id}/graphs`). `min_length=1`
+rejects the empty string, but it admits `"   "`, so the `_reject_blank_name` validator
+on `GraphBase.name` and `GraphUpdate.name` states the whitespace case explicitly rather
+than letting a blank-named graph reach the store.
+
 ### Consumed keys
 
 | Key | Read by | Effect |
