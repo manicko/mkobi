@@ -23,7 +23,7 @@ from mkobi.core.security import (
 )
 from mkobi.interfaces.repository_interfaces import IRegistrationRequestRepository, IUserRepository
 from mkobi.interfaces.service_interfaces import IAuthService
-from mkobi.utils.validators import validate_password_or_raise
+from mkobi.utils.validators import EMAIL_REGEX, validate_password_or_raise
 from mkobi.models.enums import RegistrationStatus, UserRole
 from mkobi.models.user import UserRead
 
@@ -31,9 +31,6 @@ if TYPE_CHECKING:
     from mkobi.core.temp_password_store import TempPasswordStore
 
 logger = get_logger(__name__)
-
-# Regular expression for email validation
-EMAIL_REGEX = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
 
 # Valid cost-12 bcrypt hash of a fixed non-secret dummy string. Its only purpose
 # is to make the non-existent-email login path perform the same key derivation

@@ -1,7 +1,8 @@
 """Utilities for data validation.
 
-Provides functions for checking email, roles, UUIDs and strings.
-Used for centralized validation throughout the application.
+Provides the email-format pattern and functions for checking roles, UUIDs,
+strings and password strength. Used for centralized validation throughout the
+application.
 """
 
 import logging
@@ -14,32 +15,6 @@ logger = logging.getLogger(__name__)
 
 # Regular expression for email validation
 EMAIL_REGEX = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
-
-
-def validate_email(email: str) -> bool:
-    """Check email address validity.
-
-    Args:
-        email: Email address to validate.
-
-    Returns:
-        True if email is valid, False otherwise.
-
-    Example:
-        >>> validate_email("user@example.com")
-        True
-        >>> validate_email("invalid-email")
-        False
-    """
-    if not email or not isinstance(email, str):
-        logger.warning("Email is empty or not a string")
-        return False
-
-    if not EMAIL_REGEX.match(email):
-        logger.warning("Invalid email format: %s", email)
-        return False
-
-    return True
 
 
 def validate_role(role: str | UserRole) -> bool:
@@ -137,44 +112,6 @@ def validate_string(
         logger.warning(
             "String too long: %s > %s", len(value), max_length
         )
-        return False
-
-    return True
-
-
-def validate_password(password: str, min_length: int = 8) -> bool:
-    """Check password strength.
-
-    Args:
-        password: Password to validate.
-        min_length: Minimum password length.
-
-    Returns:
-        True if password meets requirements, False otherwise.
-
-    Example:
-        >>> validate_password("SecurePass123")
-        True
-        >>> validate_password("short")
-        False
-    """
-    if not password or not isinstance(password, str):
-        logger.warning("Password is empty or not a string")
-        return False
-
-    if len(password) < min_length:
-        logger.warning(
-            "Password too short: %s < %s", len(password), min_length
-        )
-        return False
-
-    # Check for at least one digit and one letter
-    if not re.search(r"\d", password):
-        logger.warning("Password must contain at least one digit")
-        return False
-
-    if not re.search(r"[a-zA-Z]", password):
-        logger.warning("Password must contain at least one letter")
         return False
 
     return True

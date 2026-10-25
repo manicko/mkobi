@@ -1,12 +1,14 @@
 """Tests for validator utility functions.
 
 Tests:
-- Email validation
-- Password validation
+- Password strength validation (including the bcrypt byte budget)
 - Role validation
 - UUID validation
 - String validation
 - raise_if_invalid function
+
+Email-format validation is exercised through ``AuthService`` (see
+``tests/test_auth_service.py``); the shared pattern is ``validators.EMAIL_REGEX``.
 """
 
 import pytest
@@ -14,101 +16,12 @@ import pytest
 from mkobi.models.enums import UserRole
 from mkobi.utils.validators import (
     raise_if_invalid,
-    validate_email,
-    validate_password,
     validate_password_or_raise,
     validate_role,
     validate_string,
     validate_uuid,
 )
 from mkobi.core.security import MAX_PASSWORD_LENGTH
-
-
-class TestValidateEmail:
-    """Tests for validate_email function."""
-
-    def test_validate_valid_email(self):
-        """Test valid email returns True."""
-        assert validate_email("user@example.com") is True
-
-    def test_validate_valid_email_with_subdomain(self):
-        """Test valid email with subdomain returns True."""
-        assert validate_email("user@mail.example.com") is True
-
-    def test_validate_valid_email_with_plus(self):
-        """Test valid email with plus sign returns True."""
-        assert validate_email("user+tag@example.com") is True
-
-    def test_validate_valid_email_with_dots(self):
-        """Test valid email with dots in local part returns True."""
-        assert validate_email("first.last@example.com") is True
-
-    def test_validate_invalid_email_no_at_sign(self):
-        """Test email without @ returns False."""
-        assert validate_email("userexample.com") is False
-
-    def test_validate_invalid_email_no_domain(self):
-        """Test email without domain returns False."""
-        assert validate_email("user@") is False
-
-    def test_validate_invalid_email_no_tld(self):
-        """Test email without TLD returns False."""
-        assert validate_email("user@example") is False
-
-    def test_validate_invalid_email_empty(self):
-        """Test empty email returns False."""
-        assert validate_email("") is False
-
-    def test_validate_invalid_email_none(self):
-        """Test None email returns False."""
-        assert validate_email(None) is False
-
-    def test_validate_invalid_email_not_string(self):
-        """Test non-string email returns False."""
-        assert validate_email(123) is False
-
-    def test_validate_invalid_email_multiple_at_signs(self):
-        """Test email with multiple @ signs returns False."""
-        assert validate_email("user@@example.com") is False
-
-
-class TestValidatePassword:
-    """Tests for validate_password function."""
-
-    def test_validate_valid_password(self):
-        """Test valid password returns True."""
-        assert validate_password("SecurePass123") is True
-
-    def test_validate_valid_password_min_length(self):
-        """Test password with minimum length returns True."""
-        assert validate_password("Abcdefg1") is True
-
-    def test_validate_password_too_short(self):
-        """Test password shorter than minimum returns False."""
-        assert validate_password("Abc1") is False
-
-    def test_validate_password_no_digit(self):
-        """Test password without digit returns False."""
-        assert validate_password("NoDigitsHere") is False
-
-    def test_validate_password_no_letter(self):
-        """Test password without letter returns False."""
-        assert validate_password("12345678") is False
-
-    def test_validate_password_empty(self):
-        """Test empty password returns False."""
-        assert validate_password("") is False
-
-    def test_validate_password_none(self):
-        """Test None password returns False."""
-        assert validate_password(None) is False
-
-    def test_validate_password_custom_min_length(self):
-        """Test password with custom min length validation."""
-        assert validate_password("Short1", min_length=6) is True
-        assert validate_password("Short1", min_length=8) is False
-
-
 
 
 class TestValidateRole:
@@ -264,6 +177,13 @@ class TestValidatePasswordOrRaise:
         with pytest.raises(ValueError) as exc_info:
             validate_password_or_raise("")
         assert "required" in str(exc_info.value).lower()
+
+    def test_min_length_parameter_is_honoured(self):
+        """A custom min_length moves the boundary for the strength rule."""
+        validate_password_or_raise("Short1", min_length=6)  # Should not raise
+        with pytest.raises(ValueError) as exc_info:
+            validate_password_or_raise("Short1", min_length=8)
+        assert "at least" in str(exc_info.value).lower()
 
 
 class TestPasswordByteBudget:
