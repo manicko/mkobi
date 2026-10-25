@@ -504,11 +504,13 @@ def resolve_frontend_bundle() -> tuple[Path, bool]:
 
     The single source of truth for where the built frontend lives and whether it
     can be served. The directory is the configured ``FRONTEND__DIST_DIR``
-    (default ``frontend/dist``) resolved to an absolute path, so the reported
-    location is meaningful regardless of the process working directory. The
-    bundle is servable only when the directory exists *and* carries an
-    ``index.html``, which is exactly the condition the catch-all mount below
-    requires.
+    (default ``frontend/dist``) made absolute by ``Path.resolve()``, which
+    resolves it **against the process working directory** — a relative default
+    therefore depends on where the process was started. The shipped image relies
+    on this: it sets ``WORKDIR /app`` so the relative default resolves to the
+    bundle it copied there. The bundle is servable only when the directory
+    exists *and* carries an ``index.html``, which is exactly the condition the
+    catch-all mount below requires.
 
     Both the mount in :func:`_setup_static_files` and the ``static_files``
     component of ``/health/detailed`` call this one helper, so the route table

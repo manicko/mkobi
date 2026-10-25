@@ -467,11 +467,17 @@ to FastAPI at `app:8000`.
   [Readiness and Start Order](#readiness-and-start-order)
 - **Ports:** `80:80`
    - **Volumes:** nginx config template mounted read-only; entrypoint renders `${NGINX_CLIENT_MAX_BODY_SIZE}` into `/tmp/nginx.conf` (tmpfs) and starts nginx with `-c /tmp/nginx.conf` under `read_only: true`
-- **Requires a prior frontend build** — the dist directory is mounted, not built
+- **Ships the built SPA bundle** — the bundle is baked into the edge image at
+  build time by `COPY --from=frontend-builder /app/frontend/dist
+  /usr/share/nginx/html`, the same stage the app image uses. No host
+  `frontend/dist` directory is mounted, and the build fails when the bundle
+  carries no `index.html`.
 - **Security hardening:**
   - `read_only: true` — immutable root filesystem
-  - `tmpfs` for runtime-writable paths: `/tmp`, `/var/cache/nginx`, `/var/run`,
-    `/var/log/nginx`
+  - `tmpfs` for runtime-writable paths: `/tmp`, `/var/cache/nginx`, `/var/run`
+    (nginx writes cache and PID files there). `/var/log/nginx` is intentionally
+    absent — both logs stream to stdout/stderr, so the directory is not written
+    and needs no `tmpfs` entry.
   - All volumes mounted read-only (`:ro`)
   - Healthcheck verifies an HTTP response, not just config syntax
 
@@ -932,7 +938,7 @@ correct ownership for the non-root `app` user.
 
 | Directory | Path (Docker) | Purpose | Lifecycle |
 |-----------|---------------|---------|-----------|
-| `tmp_uploads` | `/app/data/tmp_uploads` (staging, `UPLOAD__TEMP_DIR`) | Initial upload streaming, temp storage during processing | Auto-cleanup on success or failure; startup cleanup for stale files |
+| `tmp_uploads` | `/app/data/tmp_uploads` (staging, `UPLOAD__TEMP_DIR`) | Initial upload streaming, temp storage during processing | Auto-cleanup on success or failure; stale files reclaimed by the lease-guarded periodic reconciler tick (`STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS`, default 300 s) |
 | `uploads` (per-user) | `user_cache_dir("mkobi", appauthor=False) / "uploads" / <user_id>` | Per-user temp tree where accepted uploads are moved after commit; the worker reads from here | Cleaned by `cleanup_temp_dir()` after processing completes; stale `*.csv*` files reclaimed by the periodic sweep |
 | `logs` | `/app/data/logs` | Application logs | Rotated, retention by `LOGS_RETENTION_DAYS` |
 
@@ -955,7 +961,9 @@ There are **two** temp topologies, swept for stale files by the same
 2. On commit, file moved to the per-user tree (`get_user_temp_dir(user_id)`)
 3. Processing task enqueued; the worker reads from the per-user tree
 4. Deleted after processing completes (success or failure)
-5. Orphaned files (24h or older) cleaned by `cleanup_stale_temp_files()`
+5. Orphaned files (24h or older) reclaimed by `cleanup_stale_temp_files()`, on the
+   lease-guarded periodic reconciler tick (`STALE_PROCESSING_CLEANUP_INTERVAL_SECONDS`,
+   default 300 s) — not at startup
 
 ### Cleanup Configuration
 
