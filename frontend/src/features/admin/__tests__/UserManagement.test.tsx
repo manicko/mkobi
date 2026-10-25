@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { toast } from 'react-hot-toast'
 import type { ReactNode } from 'react'
+import type { AdminUser } from '../../../shared/types/api.types'
 
 // The established admin-UI idiom: hoisted module mocks of the API client and the
 // toast renderer. No MSW / axios-mock-adapter is used anywhere in this suite.
@@ -30,7 +31,7 @@ function renderCellText(value: unknown): string {
 }
 
 const gridProps: {
-  processRowUpdate?: (newRow: Record<string, unknown>, oldRow: Record<string, unknown>) => Promise<Record<string, unknown>>
+  processRowUpdate?: (newRow: AdminUser, oldRow: AdminUser) => Promise<AdminUser>
   onProcessRowUpdateError?: (error: unknown) => void
 } = {}
 
@@ -54,9 +55,9 @@ vi.mock('@mui/x-data-grid', async (importOriginal) => {
       </button>
     ),
     DataGrid: (props: {
-      rows: Array<Record<string, unknown>>
-      columns: Array<{ field: string; renderCell?: (params: { row: Record<string, unknown>; value: unknown; field: string }) => ReactNode }>
-      processRowUpdate?: (newRow: Record<string, unknown>, oldRow: Record<string, unknown>) => Promise<Record<string, unknown>>
+      rows: AdminUser[]
+      columns: Array<{ field: string; renderCell?: (params: { row: AdminUser; value: unknown; field: string }) => ReactNode }>
+      processRowUpdate?: (newRow: AdminUser, oldRow: AdminUser) => Promise<AdminUser>
       onProcessRowUpdateError?: (error: unknown) => void
     }) => {
       gridProps.processRowUpdate = props.processRowUpdate
@@ -69,8 +70,8 @@ vi.mock('@mui/x-data-grid', async (importOriginal) => {
                 {props.columns.map((column) => (
                   <td key={column.field} data-field={column.field}>
                     {column.renderCell
-                      ? column.renderCell({ row, value: row[column.field], field: column.field })
-                      : renderCellText(row[column.field])}
+                      ? column.renderCell({ row, value: (row as unknown as Record<string, unknown>)[column.field], field: column.field })
+                      : renderCellText((row as unknown as Record<string, unknown>)[column.field])}
                   </td>
                 ))}
               </tr>
@@ -84,7 +85,6 @@ vi.mock('@mui/x-data-grid', async (importOriginal) => {
 
 import { getUsers, changeUserRole, deleteUser, resetUserPassword, retrieveTempPassword } from '../api/adminApi'
 import { UserManagement } from '../ui/UserManagement'
-import type { AdminUser } from '../../../shared/types/api.types'
 
 const mockGetUsers = vi.mocked(getUsers)
 const mockChangeUserRole = vi.mocked(changeUserRole)
@@ -150,7 +150,7 @@ describe('UserManagement', () => {
     renderUsers()
     await screen.findByText('editor@example.com')
 
-    const updated = { ...editorUser, role: 'admin' }
+    const updated: AdminUser = { ...editorUser, role: 'admin' }
     await gridProps.processRowUpdate!(updated, editorUser)
 
     await waitFor(() => {
