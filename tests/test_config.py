@@ -442,6 +442,14 @@ class TestAppSettings(TestSettingsBase):
     def test_app_yaml_no_longer_pins_a_version_literal(self):
         """``app.yaml`` does not carry a competing ``app.version`` literal.
 
+        Intentionally source-text: this is a key-absence check on a shipped
+        configuration file, not a resolved-value check. The resolved-version
+        behaviour is asserted separately in this class
+        (``test_app_settings_defaults``, ``test_app_version_default_has_one_source``
+        and ``test_app_version_env_override_wins_over_distribution``), so the
+        behaviour is already covered; this method exists only to catch a
+        competing literal being (re)introduced into the YAML document.
+
         A YAML literal outranks the code default, so any value left here would
         keep the document stale regardless of the distribution. The key must be
         absent, not merely equal.
@@ -1739,59 +1747,32 @@ class TestSecretsFileFieldNameWarning(TestSettingsBase):
 class TestRqWorkerComposeWiring:
     """The rq-worker service must run the wrapper module with a live signal.
 
-    These tests read docker/docker-compose.yml and docker/docker-compose.override.yml
-    directly. They pin that both tiers run the wrapper module as the worker
-    command (so the deployed entry point is the retrying wrapper, not a dead
-    one) and that neither tier's healthcheck is a Redis ping or disabled: the
-    healthcheck observes the worker, not the broker.
+    The compose files are parsed and the assertions read the resolved
+    ``services.rq-worker.command`` and ``services.rq-worker.healthcheck`` values,
+    so what is checked is the configuration the stack runs. They pin that both
+    tiers run the wrapper module as the worker command (so the deployed entry
+    point is the retrying wrapper, not a dead one) and that neither tier's
+    healthcheck is a Redis ping or disabled: the healthcheck observes the worker,
+    not the broker.
     """
-
-    @staticmethod
-    def _compose_files() -> list:
-        from pathlib import Path
-
-        docker_dir = Path(__file__).resolve().parent.parent / "docker"
-        return [
-            docker_dir / "docker-compose.yml",
-            docker_dir / "docker-compose.override.yml",
-        ]
-
-    @staticmethod
-    def _rq_worker_block(text: str) -> str:
-        """Return the rq-worker service block from a compose file's text.
-
-        The block starts at the ``rq-worker:`` key and ends at the next
-        top-level service key (a line beginning with two spaces and a name).
-        """
-        lines = text.splitlines()
-        start = None
-        for index, line in enumerate(lines):
-            if line.rstrip() == "  rq-worker:":
-                start = index
-                break
-        assert start is not None, "rq-worker service not found"
-        block = [lines[start]]
-        for line in lines[start + 1:]:
-            if line.startswith("  ") and not line.startswith("    ") and line.strip():
-                break
-            block.append(line)
-        return "\n".join(block)
 
     def test_worker_command_is_wrapper_module_in_both_tiers(self):
         """The resolved worker command is the wrapper module, never rqworker."""
-        for compose_path in self._compose_files():
-            block = self._rq_worker_block(compose_path.read_text(encoding="utf-8"))
-            assert "mkobi.rq_worker_wrapper" in block, compose_path.name
-            assert "rqworker" not in block, compose_path.name
+        for name in ("base", "override"):
+            command = _service(name, "rq-worker").get("command")
+            rendered = " ".join(command) if isinstance(command, list) else str(command)
+            assert "mkobi.rq_worker_wrapper" in rendered, name
+            assert "rqworker" not in rendered, name
 
     def test_worker_healthcheck_is_not_ping_or_disabled_in_both_tiers(self):
         """The healthcheck is the wrapper check, not a ping and not disabled."""
-        for compose_path in self._compose_files():
-            block = self._rq_worker_block(compose_path.read_text(encoding="utf-8"))
-            assert "disable: true" not in block, compose_path.name
-            assert "Redis(" not in block, compose_path.name
-            assert "redis-cli" not in block, compose_path.name
-            assert "mkobi.rq_worker_wrapper" in block, compose_path.name
+        for name in ("base", "override"):
+            healthcheck = _service(name, "rq-worker").get("healthcheck", {})
+            assert healthcheck.get("disable") is not True, name
+            rendered = str(healthcheck)
+            assert "Redis(" not in rendered, name
+            assert "redis-cli" not in rendered, name
+            assert "mkobi.rq_worker_wrapper" in rendered, name
 
 
 
@@ -1865,61 +1846,53 @@ class TestLogFileNotSetByCompose:
     opened one RotatingFileHandler against the same file when the key was set for
     everyone, so the rotation ceiling was 4 x 6 files x 10 MB ~= 240 MB instead
     of ~150 MB. The setting is not deprecated: ``logging.log_file`` still accepts
-    an explicit operator value in .env and adds the handler. These tests read both
-    compose files directly and pin that neither tier sets the key for app or
-    rq-worker. This is the tripwire that fails if someone re-adds it.
+    an explicit operator value in .env and adds the handler. The compose half
+    parses both files and pins that neither tier gives app or rq-worker a live
+    (non-empty) ``LOGGING__LOG_FILE`` value. This is the tripwire that fails if
+    someone re-adds it.
     """
 
     @staticmethod
-    def _compose_files() -> dict:
-        from pathlib import Path
+    def _env_values(service: dict) -> dict:
+        """Return a service's environment as ``{key: value}`` regardless of shape.
 
-        docker_dir = Path(__file__).resolve().parent.parent / "docker"
-        return {
-            "base": docker_dir / "docker-compose.yml",
-            "override": docker_dir / "docker-compose.override.yml",
-        }
-
-    @staticmethod
-    def _service_block(text: str, service: str) -> str:
-        """Return one top-level service block from a compose file's text."""
-        lines = text.splitlines()
-        start = None
-        for index, line in enumerate(lines):
-            if line.rstrip() == f"  {service}:":
-                start = index
-                break
-        assert start is not None, f"{service} service not found"
-        block = [lines[start]]
-        for line in lines[start + 1:]:
-            if line.startswith("  ") and not line.startswith("    ") and line.strip():
-                break
-            block.append(line)
-        return "\n".join(block)
+        Compose accepts a mapping (``KEY: value``) or a list of ``KEY=value``
+        strings; both are normalised so a live assignment cannot hide by shape.
+        YAML parsing strips comment lines, so a comment mentioning the key cannot
+        be mistaken for an assignment.
+        """
+        environment = service.get("environment")
+        if environment is None:
+            return {}
+        if isinstance(environment, dict):
+            return {str(k): v for k, v in environment.items()}
+        values: dict = {}
+        for entry in environment:
+            key, _, value = str(entry).partition("=")
+            values[key] = value
+        return values
 
     def test_neither_tier_sets_log_file_for_app_or_worker(self) -> None:
-        """LOGGING__LOG_FILE is absent from app and rq-worker in both compose files.
+        """No tier gives app or rq-worker a live LOGGING__LOG_FILE value.
 
         Scope note: the dev override blanks the key for ``app`` with an empty
         value (``LOGGING__LOG_FILE: ""``), which is falsy and therefore adds no
         handler — that is the correct dev posture, not a live writer. The
         rejectable case is a non-empty assignment, which is what the base file
-        set for both services and what the override set for ``rq-worker``.
+        set for both services and what the override set for ``rq-worker``. The
+        parsed effective value is what is checked.
         """
-        for name, compose_path in self._compose_files().items():
-            text = compose_path.read_text(encoding="utf-8")
+        for name in ("base", "override"):
+            services = _load_compose(name)["services"]
             for service in ("app", "rq-worker"):
-                block = self._service_block(text, service)
-                assigns = [
-                    line
-                    for line in block.splitlines()
-                    if "LOGGING__LOG_FILE" in line and not line.strip().startswith("#")
-                ]
-                # A blank assignment creates no handler (falsy) and is allowed.
-                live = [
-                    line for line in assigns if line.split(":", 1)[1].strip() not in ('""', "''")
-                ]
-                assert not live, f"{name}:{service} sets LOGGING__LOG_FILE -> {live}"
+                values = self._env_values(services[service])
+                if "LOGGING__LOG_FILE" in values:
+                    value = values["LOGGING__LOG_FILE"]
+                    # A blank assignment creates no handler (falsy) and is allowed.
+                    assert isinstance(value, str), value
+                    assert value.strip() == "", (
+                        f"{name}:{service} sets a live LOGGING__LOG_FILE -> {value!r}"
+                    )
 
     def test_log_file_setting_still_works_when_supplied_explicitly(
         self, monkeypatch, tmp_path
@@ -1945,55 +1918,25 @@ class TestRateLimiterOverrideWiring:
     The base compose passes ``RATE_LIMITER_FAIL_CLOSED`` to ``app`` and
     ``rq-worker``, but the dev override declared no such key, so a developer
     setting it in ``.env`` had no way to reach the dev tier through the override
-    file. These tests read both compose files directly and pin the key in each
-    dev service block with the same base default.
+    file. The assertions read the parsed ``environment`` value in each service,
+    so the effective posture is what is checked: the key is present and its value
+    carries the ``${RATE_LIMITER_FAIL_CLOSED:-true}`` default form.
     """
-
-    @staticmethod
-    def _compose_files() -> dict:
-        from pathlib import Path
-
-        docker_dir = Path(__file__).resolve().parent.parent / "docker"
-        return {
-            "base": docker_dir / "docker-compose.yml",
-            "override": docker_dir / "docker-compose.override.yml",
-        }
-
-    @staticmethod
-    def _service_block(text: str, service: str) -> str:
-        """Return one top-level service block from a compose file's text."""
-        lines = text.splitlines()
-        start = None
-        for index, line in enumerate(lines):
-            if line.rstrip() == f"  {service}:":
-                start = index
-                break
-        assert start is not None, f"{service} service not found"
-        block = [lines[start]]
-        for line in lines[start + 1:]:
-            if line.startswith("  ") and not line.startswith("    ") and line.strip():
-                break
-            block.append(line)
-        return "\n".join(block)
 
     def test_override_declares_rate_limiter_key_for_app_and_worker(self) -> None:
         """Both dev services declare RATE_LIMITER_FAIL_CLOSED with the base default."""
-        files = self._compose_files()
-        override_text = files["override"].read_text(encoding="utf-8")
-
+        services = _load_compose("override")["services"]
         for service in ("app", "rq-worker"):
-            block = self._service_block(override_text, service)
-            assert "RATE_LIMITER_FAIL_CLOSED" in block, service
-            assert "${RATE_LIMITER_FAIL_CLOSED:-true}" in block, service
+            environment = services[service].get("environment", {})
+            assert "RATE_LIMITER_FAIL_CLOSED" in environment, service
+            assert environment["RATE_LIMITER_FAIL_CLOSED"] == "${RATE_LIMITER_FAIL_CLOSED:-true}", service
 
     def test_base_still_declares_the_key_for_both_services(self) -> None:
         """The base tier keeps the key, so the override matches rather than diverges."""
-        files = self._compose_files()
-        base_text = files["base"].read_text(encoding="utf-8")
-
+        services = _load_compose("base")["services"]
         for service in ("app", "rq-worker"):
-            block = self._service_block(base_text, service)
-            assert "RATE_LIMITER_FAIL_CLOSED" in block, service
+            environment = services[service].get("environment", {})
+            assert "RATE_LIMITER_FAIL_CLOSED" in environment, service
 
 
 class TestQualityGateToolsService:
@@ -2003,10 +1946,21 @@ class TestQualityGateToolsService:
     service, which holds the full credential set (database password, JWT secret,
     admin credentials, Redis password). A gate is the code most likely to run
     against untrusted input, so it must not be able to read those values from its
-    own environment. These tests read docker/docker-compose.override.yml directly
-    and pin two properties: the ``tools`` service declares **no** application
-    credential key, and the Makefile runs the three static-analysis gates against
-    ``tools`` rather than ``app``.
+    own environment. The tests pin two properties: the ``tools`` service declares
+    **no** application credential key, and the Makefile runs the three
+    static-analysis gates against ``tools`` rather than ``app``.
+
+    The compose half (``tools`` existing, being profiled, declaring no
+    credentials, keeping its caches off the working tree) reads the parsed
+    ``services.tools`` mapping, so comments are stripped by the parser and the
+    credential-absence check sees the effective environment only. The Makefile
+    half — ``test_static_analysis_gates_run_on_tools_not_app`` and
+    ``test_database_dependent_gates_stay_on_app`` — is intentionally source-text:
+    the behavioural equivalent is a live Docker run of a Makefile target
+    (``Invoke-Lint`` etc. shell out to ``docker compose run --no-deps tools``),
+    which is out of scope for a unit test. These two are the ONLY guard that the
+    credential-free ``tools`` service actually runs the static-analysis gates, so
+    they read the ``Makefile.ps1`` function bodies verbatim.
 
     The database-dependent migration targets are pinned to ``app`` in the same
     test class as a regression guard: a later cleanup must not quietly move a
@@ -2026,58 +1980,12 @@ class TestQualityGateToolsService:
     )
 
     @staticmethod
-    def _override_path():
-        from pathlib import Path
-
-        return Path(__file__).resolve().parent.parent / "docker" / "docker-compose.override.yml"
-
-    @staticmethod
     def _makefile_path():
-        from pathlib import Path
-
-        return Path(__file__).resolve().parent.parent / "Makefile.ps1"
-
-    @staticmethod
-    def _service_block(text: str, service: str) -> str:
-        """Return one top-level service block from a compose file's text."""
-        lines = text.splitlines()
-        start = None
-        for index, line in enumerate(lines):
-            if line.rstrip() == f"  {service}:":
-                start = index
-                break
-        assert start is not None, f"{service} service not found"
-        block = [lines[start]]
-        for line in lines[start + 1:]:
-            if line.startswith("  ") and not line.startswith("    ") and line.strip():
-                break
-            block.append(line)
-        return "\n".join(block)
-
-    @classmethod
-    def _declared_credentials(cls, block: str) -> list[str]:
-        """Credential keys the block declares as live environment assignments.
-
-        Comment lines are ignored so an explanatory note that mentions a secret
-        name does not count as an assignment.
-        """
-        found: list[str] = []
-        for line in block.splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            for key in cls._APPLICATION_CREDENTIALS:
-                # Match ``KEY:`` / ``KEY=`` at the line's head, so a substring
-                # mention inside another value does not count.
-                if stripped.startswith(f"{key}:") or stripped.startswith(f"{key}="):
-                    found.append(key)
-        return found
+        return _REPO_ROOT / "Makefile.ps1"
 
     def test_tools_service_exists_in_dev_override(self) -> None:
         """The dev override declares a ``tools`` service."""
-        text = self._override_path().read_text(encoding="utf-8")
-        block = self._service_block(text, "tools")
-        assert block, "tools service not found"
+        assert "tools" in _load_compose("override")["services"], "tools service not found"
 
     def test_tools_service_is_profiled_so_up_wait_does_not_block_on_it(self) -> None:
         """The ``tools`` service carries a profile so ``up --wait`` never waits on it.
@@ -2087,33 +1995,43 @@ class TestQualityGateToolsService:
         that never arrives and hits the timeout. Assigning it a ``ci`` profile
         keeps it out of ``up`` while ``docker compose run`` — which the lint /
         format / typecheck Makefile targets use — still starts it explicitly.
+        Asserted against the parsed ``services.tools.profiles`` value.
         """
-        text = self._override_path().read_text(encoding="utf-8")
-        block = self._service_block(text, "tools")
-        assert 'profiles:' in block, "tools service must declare a profiles block"
-        assert '"ci"' in block, "tools service must be in the ci profile"
+        profiles = _service("override", "tools").get("profiles")
+        assert profiles is not None, "tools service must declare a profiles block"
+        assert "ci" in profiles, "tools service must be in the ci profile"
 
     def test_tools_service_declares_no_application_credentials(self) -> None:
-        """Every application credential key is absent from the tools service."""
-        text = self._override_path().read_text(encoding="utf-8")
-        block = self._service_block(text, "tools")
-        declared = self._declared_credentials(block)
-        assert not declared, f"tools declares application credentials: {declared}"
+        """Every application credential key is absent from the tools service.
+
+        Asserted against the parsed ``services.tools.environment`` mapping, which
+        the YAML parser strips of comments, so no comment line can mask or
+        reintroduce a credential key.
+        """
+        declared = set(self._APPLICATION_CREDENTIALS) & _service_env_keys(
+            _service("override", "tools")
+        )
+        assert not declared, f"tools declares application credentials: {sorted(declared)}"
 
     def test_tools_service_keeps_caches_off_the_working_tree(self) -> None:
         """RUFF_CACHE_DIR / MYPY_CACHE_DIR point inside the container, not /app.
 
         The source tree is bind-mounted from the host, so a cache written to the
         working directory would land in the developer's tree. The caches must be
-        redirected to a path outside the mounted tree.
+        redirected to a path outside the mounted tree. Asserted against the parsed
+        ``services.tools.environment`` values.
         """
-        text = self._override_path().read_text(encoding="utf-8")
-        block = self._service_block(text, "tools")
-        assert "RUFF_CACHE_DIR: /tmp/ruff_cache" in block
-        assert "MYPY_CACHE_DIR: /tmp/mypy_cache" in block
+        environment = _service("override", "tools").get("environment", {})
+        assert environment.get("RUFF_CACHE_DIR") == "/tmp/ruff_cache"
+        assert environment.get("MYPY_CACHE_DIR") == "/tmp/mypy_cache"
 
     def test_static_analysis_gates_run_on_tools_not_app(self) -> None:
-        """lint / format / typecheck resolve against ``tools`` in the Makefile."""
+        """lint / format / typecheck resolve against ``tools`` in the Makefile.
+
+        Intentionally source-text: the behavioural equivalent is running the
+        Makefile target (a live ``docker compose run --no-deps tools``), which a
+        unit test does not have.
+        """
         makefile = self._makefile_path().read_text(encoding="utf-8")
         for function in ("Invoke-Lint", "Invoke-Format", "Invoke-Typecheck"):
             body = _function_body(makefile, function)
@@ -2123,6 +2041,8 @@ class TestQualityGateToolsService:
     def test_database_dependent_gates_stay_on_app(self) -> None:
         """migration-new / migration-status keep the credentialed ``app`` service.
 
+        Intentionally source-text: the behavioural equivalent is running the
+        Makefile target against a live database, which a unit test does not have.
         Autogenerate and ``alembic current`` open a real database connection, so
         they are not static analysis and must not move to the credential-free
         runner. This is the regression guard against a later cleanup.
@@ -2159,53 +2079,16 @@ class TestRuntimeBoundaryAndSupervision:
     """OPS-014 / DP-10-12: the hardened boundary spans app, worker and migrator.
 
     ``app`` alone carried ``cap_drop``, ``security_opt`` and ``read_only``.
-    These tests read docker/docker-compose.yml and docker/docker-compose.override.yml
-    directly and pin that ``rq-worker`` and ``migrate`` carry the same capability
-    and privilege-escalation boundary, that ``read_only`` is enabled on the
-    worker (its writes land on the app_data volume and tmpfs /tmp) but *not* on
-    the migrator (whose write surface is the database), that ``app``'s four keys
-    are unchanged, and that the worker healthcheck remains the proof-based
-    registry probe with the retuned DP-10-12 window.
+    The assertions read the parsed service mappings — ``read_only`` as a bool,
+    ``cap_drop`` and ``security_opt`` as lists, ``tmpfs`` as a list — so the
+    effective boundary is what is checked. They pin that ``rq-worker`` and
+    ``migrate`` carry the same capability and privilege-escalation boundary, that
+    ``read_only`` is enabled on the worker (its writes land on the app_data volume
+    and tmpfs /tmp) but *not* on the migrator (whose write surface is the
+    database), that ``app``'s four keys are unchanged, and that the worker
+    healthcheck remains the proof-based registry probe with the retuned DP-10-12
+    window.
     """
-
-    @staticmethod
-    def _compose_files() -> dict:
-        from pathlib import Path
-
-        docker_dir = Path(__file__).resolve().parent.parent / "docker"
-        return {
-            "base": docker_dir / "docker-compose.yml",
-            "override": docker_dir / "docker-compose.override.yml",
-        }
-
-    @staticmethod
-    def _service_block(text: str, service: str) -> str:
-        """Return one top-level service block from a compose file's text."""
-        lines = text.splitlines()
-        start = None
-        for index, line in enumerate(lines):
-            if line.rstrip() == f"  {service}:":
-                start = index
-                break
-        assert start is not None, f"{service} service not found"
-        block = [lines[start]]
-        for line in lines[start + 1:]:
-            if line.startswith("  ") and not line.startswith("    ") and line.strip():
-                break
-            block.append(line)
-        return "\n".join(block)
-
-    @staticmethod
-    def _top_level_key(block: str, key: str) -> str | None:
-        """Value text of a service-level ``key:`` (two-space indent) or None.
-
-        ``read_only: true`` and its false form both match; a nested key (four
-        spaces) does not, which matters for ``healthcheck``'s sub-keys.
-        """
-        for line in block.splitlines():
-            if line.startswith(f"    {key}:"):
-                return line.split(":", 1)[1].strip()
-        return None
 
     def test_rq_worker_and_migrate_carry_the_boundary(self) -> None:
         """The base file gives both services no-new-privileges and cap_drop ALL.
@@ -2214,12 +2097,11 @@ class TestRuntimeBoundaryAndSupervision:
         it rather than repeating it. The override is checked separately below to
         ensure it does not relax the inherited posture.
         """
-        base = self._compose_files()["base"].read_text(encoding="utf-8")
+        services = _load_compose("base")["services"]
         for service in ("rq-worker", "migrate"):
-            block = self._service_block(base, service)
-            assert "no-new-privileges:true" in block, f"base:{service}"
-            assert "cap_drop:" in block, f"base:{service}"
-            assert "- ALL" in block, f"base:{service}"
+            svc = services[service]
+            assert "no-new-privileges:true" in svc.get("security_opt", []), f"base:{service}"
+            assert svc.get("cap_drop") == ["ALL"], f"base:{service}"
 
     def test_dev_override_does_not_relax_the_boundary(self) -> None:
         """The dev override never re-enables privileges or drops the cap_drop.
@@ -2229,22 +2111,20 @@ class TestRuntimeBoundaryAndSupervision:
         tier developers actually run. Pinning the absence of those relaxations is
         the guard.
         """
-        override = self._compose_files()["override"].read_text(encoding="utf-8")
-        worker = self._service_block(override, "rq-worker")
+        worker = _service("override", "rq-worker")
         # read_only must not be flipped off in dev.
-        assert self._top_level_key(worker, "read_only") != "false"
+        assert worker.get("read_only") is not False
         # cap_drop, if present at all, must still contain ALL.
-        if "cap_drop:" in worker:
-            assert "- ALL" in worker
+        cap_drop = worker.get("cap_drop")
+        if cap_drop is not None:
+            assert "ALL" in cap_drop
 
     def test_app_boundary_is_unchanged(self) -> None:
         """app keeps read_only true, cap_drop ALL and no-new-privileges in base."""
-        base = self._compose_files()["base"].read_text(encoding="utf-8")
-        block = self._service_block(base, "app")
-        assert self._top_level_key(block, "read_only") == "true"
-        assert "cap_drop:" in block
-        assert "- ALL" in block
-        assert "no-new-privileges:true" in block
+        svc = _service("base", "app")
+        assert svc.get("read_only") is True
+        assert svc.get("cap_drop") == ["ALL"]
+        assert "no-new-privileges:true" in svc.get("security_opt", [])
 
     def test_rq_worker_is_read_only_with_tmpfs_in_both_tiers(self) -> None:
         """The worker is read-only and covers /tmp with a tmpfs in both tiers.
@@ -2254,36 +2134,29 @@ class TestRuntimeBoundaryAndSupervision:
         covers /app/data, so no tmpfs may be placed over tmp_uploads: a tmpfs
         there would mask the volume and hide the file the app admitted.
         """
-        for name, compose_path in self._compose_files().items():
-            text = compose_path.read_text(encoding="utf-8")
-            block = self._service_block(text, "rq-worker")
-            assert self._top_level_key(block, "read_only") == "true", name
-            assert "tmpfs:" in block, name
-            assert "/tmp:rw,size=128m" in block, name
+        for name in ("base", "override"):
+            svc = _service(name, "rq-worker")
+            assert svc.get("read_only") is True, name
+            assert "/tmp:rw,size=128m" in svc.get("tmpfs", []), name
 
     def test_migrate_does_not_declare_read_only(self) -> None:
         """The migrator writes only SQL, so read_only buys nothing and is absent."""
-        for name, compose_path in self._compose_files().items():
-            text = compose_path.read_text(encoding="utf-8")
-            block = self._service_block(text, "migrate")
-            assert self._top_level_key(block, "read_only") is None, name
+        for name in ("base", "override"):
+            assert _service(name, "migrate").get("read_only") is None, name
 
     def test_worker_healthcheck_is_registry_probe_with_new_window(self) -> None:
         """The probe stays proof-based; the DP-10-12 window is the retuned one."""
-        for name, compose_path in self._compose_files().items():
-            text = compose_path.read_text(encoding="utf-8")
-            block = self._service_block(text, "rq-worker")
-            assert "mkobi.rq_worker_wrapper" in block, name
-            assert "Redis(" not in block, name
-            assert "redis-cli" not in block, name
-            assert "disable: true" not in block, name
-            for key, value in (
-                ("interval", "10s"),
-                ("timeout", "5s"),
-                ("retries", "3"),
-                ("start_period", "60s"),
-            ):
-                assert f"{key}: {value}" in block, f"{name}:{key}"
+        for name in ("base", "override"):
+            healthcheck = _service(name, "rq-worker").get("healthcheck", {})
+            assert healthcheck.get("disable") is not True, name
+            rendered = str(healthcheck)
+            assert "mkobi.rq_worker_wrapper" in rendered, name
+            assert "Redis(" not in rendered, name
+            assert "redis-cli" not in rendered, name
+            assert healthcheck.get("interval") == "10s", name
+            assert healthcheck.get("timeout") == "5s", name
+            assert healthcheck.get("retries") == 3, name
+            assert healthcheck.get("start_period") == "60s", name
 
 
 class TestDevMigrateAlembicMount:
@@ -2303,65 +2176,20 @@ class TestDevMigrateAlembicMount:
     The production ``migrate`` service intentionally has no ``volumes:`` section:
     its image is built fresh from the current source tree at deploy time, so
     migrations are never stale. The guard below therefore targets the dev
-    override only.
+    override only, reading the parsed ``services.<name>.volumes`` list so a
+    comment mentioning a mount cannot be mistaken for the mount itself.
     """
-
-    @staticmethod
-    def _override_path():
-        from pathlib import Path
-
-        return (
-            Path(__file__).resolve().parent.parent
-            / "docker"
-            / "docker-compose.override.yml"
-        )
-
-    @staticmethod
-    def _service_block(text: str, service: str) -> str:
-        """Return one top-level service block from a compose file's text."""
-        lines = text.splitlines()
-        start = None
-        for index, line in enumerate(lines):
-            if line.rstrip() == f"  {service}:":
-                start = index
-                break
-        assert start is not None, f"{service} service not found"
-        block = [lines[start]]
-        for line in lines[start + 1:]:
-            if line.startswith("  ") and not line.startswith("    ") and line.strip():
-                break
-            block.append(line)
-        return "\n".join(block)
-
-    @staticmethod
-    def _volume_entries(block: str) -> list[str]:
-        """Return non-comment volume list items from a service block.
-
-        Filters comment lines so the explanatory comment block above the
-        ``volumes:`` key cannot produce a false positive if the actual mount
-        entry is removed.
-        """
-        entries: list[str] = []
-        for line in block.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("- ") and not stripped.startswith("#"):
-                entries.append(stripped)
-        return entries
 
     def test_dev_migrate_mounts_live_alembic_and_src(self) -> None:
         """The dev override migrate service bind-mounts ../alembic and ../src."""
-        text = self._override_path().read_text(encoding="utf-8")
-        block = self._service_block(text, "migrate")
-        entries = self._volume_entries(block)
+        entries = _service("override", "migrate").get("volumes", [])
         assert any("../alembic:/app/alembic" in e for e in entries), entries
         assert any("../src:/app/src" in e for e in entries), entries
 
     def test_dev_app_and_migrate_share_the_same_live_mounts(self) -> None:
         """Both dev services that need live migrations mount the same host paths."""
-        text = self._override_path().read_text(encoding="utf-8")
         for service in ("migrate", "app"):
-            block = self._service_block(text, service)
-            entries = self._volume_entries(block)
+            entries = _service("override", service).get("volumes", [])
             assert any(
                 "../alembic:/app/alembic" in e for e in entries
             ), f"{service}: {entries}"
