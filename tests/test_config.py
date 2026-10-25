@@ -1134,6 +1134,14 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
     templates instead of restating a list, so a NEW placeholder added to a
     template fails here until it is added to the enum — a template origin cannot
     slip past the guard without the vocabulary knowing about it.
+
+    The two discovery tests are intentionally file-text: discovering the origin
+    tokens from the templates IS the coverage check, and there is no runtime value
+    that enumerates a template's text. They are backed behaviourally by
+    ``test_discovered_placeholders_are_rejected_in_production`` below, which runs
+    the production guard against each discovered origin, so the vocabulary check
+    is not merely a string comparison — every shipped placeholder is proven to be
+    refused at settings construction.
     """
 
     # The template files an operator copies from; each is a source of truth for
@@ -1199,6 +1207,31 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         from mkobi.models.enums import CorsOriginsPlaceholder
 
         assert self._discovered_origins() & CorsOriginsPlaceholder.values()
+
+    def test_discovered_placeholders_are_rejected_in_production(self, monkeypatch) -> None:
+        """Every placeholder origin a template ships is refused in production.
+
+        Behavioural half of the coverage check: the vocabulary being complete is
+        only useful if the production guard actually refuses its members. For each
+        origin discovered in the templates, constructing ``Settings`` with that
+        origin as the only CORS origin at the production tier must raise, so no
+        shipped template can carry a placeholder origin that the runtime accepts.
+        """
+        from mkobi.config import clear_config_cache
+
+        discovered = self._discovered_origins()
+        assert discovered, "discovery found no placeholder origins to exercise"
+
+        for origin in sorted(discovered):
+            monkeypatch.setenv("ENV", "production")
+            monkeypatch.setenv("DATABASE__PASSWORD", "StrongDbP@ssw0rd123!")
+            monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+            monkeypatch.setenv("ADMIN_USERNAME", "prodadmin")
+            monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
+            monkeypatch.setenv("CORS_ORIGINS", f'["{origin}"]')
+            clear_config_cache()
+            with pytest.raises(ValueError, match="Placeholder CORS origins not allowed"):
+                Settings(_env_file=None)
 
     """Tests for production credential validation (database password and JWT secret)."""
 
