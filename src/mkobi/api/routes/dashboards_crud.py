@@ -17,7 +17,8 @@ from mkobi.api.deps import (
     CurrentUser,
     get_db_dependency,
     get_dashboard_service,
-    check_dashboard_access,
+    require_dashboard_admin_access,
+    require_dashboard_write_access,
 )
 from mkobi.api.schemas.responses import (
     admin_responses,
@@ -37,9 +38,10 @@ from mkobi.models.dashboard import (
     DashboardUpdate,
     DashboardSummary,
 )
-from mkobi.models.enums import ErrorCode, UserRole, DashboardPermission
+from mkobi.models.enums import ErrorCode, DashboardPermission
+from mkobi.models.user import UserRead
 from mkobi.services.dashboard_service import DashboardService
-from mkobi.utils.exceptions import AppException, PermissionDeniedException
+from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
 
@@ -320,12 +322,10 @@ async def get_dashboard_endpoint(
             dashboard.name,
         )
         return dashboard
-    except PermissionDeniedException:
-        raise AppException(
-            code=ErrorCode.PERMISSION_DENIED,
-            detail="Access denied",
-        ) from None
     except AppException:
+        # The read refusal for a viewer without a grant is raised by the service
+        # as ``PermissionDeniedException`` (a 403 PERMISSION_DENIED); letting it
+        # propagate keeps that one home rather than re-wrapping it here.
         raise
     except Exception as e:
         logger.error(
@@ -357,7 +357,7 @@ async def get_dashboard_endpoint(
 async def update_dashboard_endpoint(
     dashboard_id: UUID,
     dashboard_update: DashboardUpdate,
-    current_user: CurrentUser,
+    current_user: UserRead = Depends(require_dashboard_write_access),
     db: AsyncSession = Depends(get_db_dependency),
     dashboard_service: DashboardService = Depends(get_dashboard_service),
 ) -> DashboardRead:
@@ -368,7 +368,7 @@ async def update_dashboard_endpoint(
     Args:
         dashboard_id: Dashboard ID to update.
         dashboard_update: Model with new data.
-        current_user: Current authenticated user.
+        current_user: Current authenticated user with write access (gate ensures it).
         db: Database session.
         dashboard_service: Injected dashboard service.
 
@@ -387,30 +387,13 @@ async def update_dashboard_endpoint(
         current_user.id,
     )
 
-    # Check resource-level access: admin role or edit permission on dashboard
-    # Admin users bypass resource-level checks
-    has_edit_access = False
-    if current_user.role != UserRole.ADMIN:
-        has_edit_access = await check_dashboard_access(
-            user_id=current_user.id,
-            dashboard_id=dashboard_id,
-            db=db,
-            required_permission=DashboardPermission.EDIT,
-        )
-        if not has_edit_access:
-            logger.warning(
-                "Access denied for update: user_id=%s, dashboard_id=%s",
-                current_user.id,
-                dashboard_id,
-            )
-            raise AppException(
-                code=ErrorCode.PERMISSION_DENIED,
-                detail="You don't have access to this dashboard",
-            )
-
     try:
-        # Determine user's permission for response
-        user_permission = DashboardPermission.EDIT if current_user.role == UserRole.ADMIN or has_edit_access else DashboardPermission.VIEW
+        # The write-access gate above is the single home for the update refusal.
+        # Every caller that reaches this point therefore holds edit access: an
+        # admin bypasses the resource check and an editor holds the edit grant.
+        # The response permission is recomputed here, after the gate, rather
+        # than before it.
+        user_permission = DashboardPermission.EDIT
 
         updated = await dashboard_service.update_dashboard(
             dashboard_id=dashboard_id,
@@ -458,7 +441,7 @@ async def update_dashboard_endpoint(
 )
 async def delete_dashboard_endpoint(
     dashboard_id: UUID,
-    current_user: CurrentUser,
+    current_user: UserRead = Depends(require_dashboard_admin_access),
     db: AsyncSession = Depends(get_db_dependency),
     dashboard_service: DashboardService = Depends(get_dashboard_service),
 ) -> None:
@@ -468,7 +451,7 @@ async def delete_dashboard_endpoint(
 
     Args:
         dashboard_id: Dashboard ID to delete.
-        current_user: Current authenticated user.
+        current_user: Current authenticated user with admin access (gate ensures it).
         db: Database session.
         dashboard_service: Injected dashboard service.
 
@@ -482,26 +465,6 @@ async def delete_dashboard_endpoint(
         dashboard_id,
         current_user.id,
     )
-
-    # Check resource-level access: system admin role or admin permission on dashboard
-    # System admins bypass resource-level checks
-    if current_user.role != UserRole.ADMIN:
-        has_admin_access = await check_dashboard_access(
-            user_id=current_user.id,
-            dashboard_id=dashboard_id,
-            db=db,
-            required_permission=DashboardPermission.ADMIN,
-        )
-        if not has_admin_access:
-            logger.warning(
-                "Access denied for delete: user_id=%s, dashboard_id=%s",
-                current_user.id,
-                dashboard_id,
-            )
-            raise AppException(
-                code=ErrorCode.PERMISSION_DENIED,
-                detail="Access denied",
-            )
 
     try:
         result = await dashboard_service.delete_dashboard(

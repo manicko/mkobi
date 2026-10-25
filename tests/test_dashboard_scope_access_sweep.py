@@ -32,20 +32,29 @@ NOT registered below: the sweep must fail on them so the gap is visible. TC-1b
 closes them and this module then goes green.
 
 THE EXEMPTION REGISTER (TECH LEAD RULING, 2026-10-24 — CORRECTED BY MEASUREMENT).
-Four further operations carry ``{dashboard_id}`` yet resolve no access dependency
-because they enforce dashboard scope elsewhere — inline in the handler or inside
-a service the handler delegates to. They are recorded below as TRACKED DEBT,
-each entry naming its enforcement site and its refusing-side tests. The register
-is matched by ``(path, method)`` pairs, never by module: a *new* inline check in
-any module (including an already-exempted router) is a new operation pair and is
-still flagged. ``graphs.py`` / ``layouts.py`` / ``data.py`` are NOT in the census
-at all — their dashboard id is a query parameter or a ``{graph_id}`` path
-parameter, not ``{dashboard_id}``.
+Two further operations carry ``{dashboard_id}`` yet resolve no access dependency
+because they enforce dashboard scope elsewhere — inside a service the handler
+delegates to. They are recorded below as TRACKED DEBT, each entry naming its
+enforcement site and its refusing-side tests. The register is matched by
+``(path, method)`` pairs, never by module: a *new* inline check in any module
+(including an already-exempted router) is a new operation pair and is still
+flagged. ``graphs.py`` / ``layouts.py`` / ``data.py`` are NOT in the census at
+all — their dashboard id is a query parameter or a ``{graph_id}`` path parameter,
+not ``{dashboard_id}``.
 
-FD-4 AUDIT VERDICT (2026-10-25, tracking ID FD-4). All four exempted operations
-were re-verified against their live handler + service paths, not assumed from the
-prior audit. Each refuses a caller without the required grant AND cannot be
-bypassed by a non-owner who merely holds a role: the scope decision rests on
+TOUCH-BASED MIGRATION APPLIED (Block 8, 2026-10-25). ``dashboards_crud.py`` was
+touched for CQ-112, so the touch-based policy fired: the PUT and DELETE
+operations of ``/dashboards/{dashboard_id}`` moved their refusals onto the shared
+``require_dashboard_write_access`` / ``require_dashboard_admin_access`` gates. Both
+entries are therefore retired from this register; the shared dependency now
+resolves the access gate. The GET entry stays: its view-level refusal still lives
+in ``DashboardService.get_dashboard`` (the route no longer re-wraps it, but the
+gate is not a ``Depends``), so it remains tracked debt.
+
+FD-4 AUDIT VERDICT (2026-10-25, tracking ID FD-4). Every remaining exempted
+operation was re-verified against its live handler + service path, not assumed
+from the prior audit. Each refuses a caller without the required grant AND cannot
+be bypassed by a non-owner who merely holds a role: the scope decision rests on
 ``check_dashboard_access`` / ``AccessRepository.check_access``, which is keyed
 strictly on ``(user_id, dashboard_id)`` — an unshared dashboard yields no
 permission row, so a non-owner editor/viewer is refused. The only bypass is the
@@ -61,7 +70,7 @@ resolved empirically: it is PRESENT as
 (asserts the existence-first 404 arm of ``DataService._execute_upload`` before any
 access check), so no test was added for it.
 
-MIGRATION POLICY (touch-based). These four operations keep their out-of-band
+MIGRATION POLICY (touch-based). These operations keep their out-of-band
 enforcement; an entry may move onto the ``Depends`` deps only when its router is
 next touched for another reason (the agreed touch-based strategy). This module
 does NOT force a migration, and ``data_worker.py`` is deliberately NOT given an
@@ -137,40 +146,6 @@ EXEMPT_OPERATIONS: tuple[ExemptOperation, ...] = (
             "::test_access_control_no_access",
             "tests/test_refusal_code_normalisation.py::TestDashboardsCrudRefusalCode"
             "::test_get_dashboard_without_access_is_permission_denied",
-        ),
-    ),
-    ExemptOperation(
-        path=f"{API_PREFIX}/dashboards/{DASHBOARD_PATH_PARAM}",
-        method="PUT",
-        enforcement_site=(
-            "inline check_dashboard_access in update_dashboard_endpoint (EDIT) "
-            "BEFORE the service call, non-admin only; DASHBOARD_NOT_FOUND 404 for a "
-            "missing dashboard; admin bypass is role-gated "
-            "[FD-4 audited 2026-10-25: enforced via inline check; refusing-side "
-            "covered; ownership cannot bypass; no gap]"
-        ),
-        refusing_side_tests=(
-            "tests/test_dashboards_api.py::TestUpdateDashboard"
-            "::test_update_dashboard_forbidden",
-            "tests/test_dashboards_api.py::TestUpdateDashboard"
-            "::test_update_dashboard_editor_without_access",
-        ),
-    ),
-    ExemptOperation(
-        path=f"{API_PREFIX}/dashboards/{DASHBOARD_PATH_PARAM}",
-        method="DELETE",
-        enforcement_site=(
-            "inline check_dashboard_access in delete_dashboard_endpoint (ADMIN) "
-            "BEFORE the service call, non-admin only; DASHBOARD_NOT_FOUND 404 for a "
-            "missing dashboard; admin bypass is role-gated "
-            "[FD-4 audited 2026-10-25: enforced via inline check; refusing-side "
-            "covered; ownership cannot bypass; no gap]"
-        ),
-        refusing_side_tests=(
-            "tests/test_dashboards_api.py::TestDeleteDashboard"
-            "::test_delete_dashboard_forbidden",
-            "tests/test_dashboards_api.py::TestDeleteDashboard"
-            "::test_delete_dashboard_editor_without_admin_access",
         ),
     ),
     ExemptOperation(

@@ -523,9 +523,15 @@ async def _retrieve_temp_password(
     """Retrieve a temporary password by its retrieval token (one-time, admin only).
 
     Shared body for the deprecated GET and the POST. The caller must already have
-    passed the admin dependency. Only the first eight characters of the handle are
-    logged, so the full handle never appears in the application access log via a
-    log line.
+    passed the admin dependency.
+
+    Only the first eight characters of the handle are logged, so the application's
+    own access-log record never carries the full handle via a log line. That is a
+    property of the application record only: it holds for the POST operation, where
+    the handle travels in the body and never reaches the request line. The
+    deprecated GET operation carries the handle in the request path, which the nginx
+    edge logs as ``$uri``; the token-prefix truncation above does not cover that
+    (tracked as C04-5).
     """
     logger.info("Admin: retrieving temp password: token=%s...", retrieval_token[:8])
     try:

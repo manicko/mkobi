@@ -23,6 +23,7 @@ from mkobi.api.deps import (
     get_auth_service,
     get_current_user_dependency,
     get_redis_client_dependency,
+    get_user_repository,
     require_admin_role,
     get_db_dependency,
 )
@@ -392,6 +393,7 @@ async def refresh(
     request: Request,
     response: Response,
     session: Annotated[AsyncSession, Depends(get_db_dependency)],
+    user_repo: Annotated[UserRepository, Depends(get_user_repository)],
     redis_client: Any = Depends(get_redis_client_dependency),
 ) -> Token:
     """Token refresh endpoint.
@@ -403,6 +405,7 @@ async def refresh(
         request: Request object to access cookies.
         response: FastAPI Response object to rotate the refresh cookie.
         session: Async database session.
+        user_repo: Injected user repository.
         redis_client: Async Redis client for blacklist check.
 
     Returns:
@@ -483,7 +486,7 @@ async def refresh(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    user = await UserRepository().get(UUID(user_id), session)
+    user = await user_repo.get(UUID(user_id), session)
     if user is None:
         logger.warning("User not found during refresh", extra={"user_id": user_id})
         raise AppException(

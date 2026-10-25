@@ -69,6 +69,20 @@ class TestGraphUpdateNameBoundary:
         model = GraphUpdate.model_validate({"type": "line"})
         assert model.name is None
 
+    def test_explicit_null_name_is_refused(self) -> None:
+        """An explicit ``name: null`` is refused, unlike an omitted name.
+
+        The field is ``str | None`` and defaults to ``None``, yet the blank-name
+        validator runs whenever ``name`` is *present* in the body. An explicit
+        ``null`` therefore reaches the validator and is refused, while an omitted
+        ``name`` never runs it and keeps the partial-update default. Pinning this
+        asymmetry stops a later change from silently widening or narrowing the
+        update contract.
+        """
+        with pytest.raises(ValidationError) as exc_info:
+            GraphUpdate.model_validate({"name": None})
+        assert "blank" in str(exc_info.value)
+
     def test_valid_name_is_accepted(self) -> None:
         """A non-blank name validates on update."""
         model = GraphUpdate.model_validate({"name": "Updated"})
