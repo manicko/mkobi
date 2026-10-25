@@ -99,7 +99,9 @@ function Show-Help {
     Write-Host "  typecheck      Mypy"
     Write-Host "  fe-lint        ESLint"
     Write-Host "  fe-test        Vitest with coverage"
-    Write-Host "  check          Aggregate gate: lint + typecheck + fe-lint + fe-test"
+    Write-Host "  check          Aggregate gate: runs lint + typecheck + fe-lint + fe-test + migration-check;"
+    Write-Host "                 accumulates (does NOT stop at the first failure) and exits non-zero if any gate failed."
+    Write-Host "                 Requires the test stack (migration-check runs against mkobi-test); start it with 'test-up'."
     Write-Host ""
     Write-Host "Database:" -ForegroundColor Yellow
     Write-Host "  migrate        Run alembic upgrade head (one-shot migrate service)"
@@ -278,14 +280,39 @@ function Invoke-FeTest {
     npm --prefix frontend run test
 }
 
+# The aggregate gate ACCUMULATES: it runs every gate, reports each gate's own
+# output, and exits non-zero if any gate failed. It does NOT return at the first
+# failure, so one run surfaces every broken gate instead of one per fix cycle.
+# This is a workflow change for contributors: a red `check` may report more than
+# one failing gate, and the process exit code is the verdict for the whole set.
+#
+# Invoke-MigrationCheck is part of the aggregate, so `check` now requires the
+# mkobi-test compose stack (start it once per session with `test-up`); the
+# drift check runs against bidb_test, never the shared dev database.
+#
+# Invoke-Test is deliberately NOT chained here. Its omission is owned by phase 09
+# (recorded as VAL-08-007): the full suite's place in an automated gate is a
+# phase-09 decision. Do not "fix" it back into this list.
 function Invoke-Check {
+    $failed = @()
     Invoke-Lint
-    if ($LASTEXITCODE -ne 0) { return }
+    if ($LASTEXITCODE -ne 0) { $failed += 'lint' }
     Invoke-Typecheck
-    if ($LASTEXITCODE -ne 0) { return }
+    if ($LASTEXITCODE -ne 0) { $failed += 'typecheck' }
     Invoke-FeLint
-    if ($LASTEXITCODE -ne 0) { return }
+    if ($LASTEXITCODE -ne 0) { $failed += 'fe-lint' }
     Invoke-FeTest
+    if ($LASTEXITCODE -ne 0) { $failed += 'fe-test' }
+    Invoke-MigrationCheck
+    if ($LASTEXITCODE -ne 0) { $failed += 'migration-check' }
+    if ($failed.Count -gt 0) {
+        Write-Host ""
+        Write-Host "check failed: $($failed -join ', ')" -ForegroundColor Red
+        $global:LASTEXITCODE = 1
+        return
+    }
+    Write-Host ""
+    Write-Host "check passed: lint, typecheck, fe-lint, fe-test, migration-check" -ForegroundColor Green
 }
 
 # ---------------------------------------------------------------------------
