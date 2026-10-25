@@ -18,11 +18,19 @@ related:
 
 ## Overview
 
-All API error responses follow the RFC 7807 Problem Details format with extensions. This provides a consistent, machine-readable structure that enables programmatic error handling on the frontend while delivering human-readable messages for debugging.
+All API error responses follow the RFC 7807 Problem Details format, served with the
+`application/problem+json` media type, with extensions. This provides a consistent,
+machine-readable structure that enables programmatic error handling on the frontend
+while delivering human-readable messages for debugging.
 
 ## RFC 7807 Compliance
 
-The system implements [RFC 7807 Problem Details for HTTP APIs](https://datatracker.ietf.org/doc/html/rfc7807) with the following standard fields plus extensions:
+The system implements [RFC 7807 Problem Details for HTTP APIs](https://datatracker.ietf.org/doc/html/rfc7807)
+with the following standard fields plus extensions. All error responses are served with
+the `application/problem+json` media type. The generated OpenAPI document declares the
+same media type for every 4xx/5xx response (including auto-generated 422s) via
+`install_problem_json_openapi(app)` in `src/mkobi/utils/exceptions.py`, while the
+response body schema remains a `$ref` to the shared `ErrorResponse` model.
 
 ### Standard Fields
 
@@ -189,8 +197,9 @@ This ensures consistent formatting even for unanticipated error conditions.
 | --- | --- | --- |
 | `ErrorCode` enum | `src/mkobi/models/enums.py` | Central error code definitions |
 | `AppException` | `src/mkobi/utils/exceptions.py` | Base exception class |
-| `ErrorResponse` | `src/mkobi/utils/exceptions.py` | Pydantic response model |
+| `ErrorResponse` | `src/mkobi/models/error_response.py` | Pydantic response model |
 | `add_exception_handlers` | `src/mkobi/utils/exceptions.py` | FastAPI handler registration |
+| `install_problem_json_openapi` | `src/mkobi/utils/exceptions.py` | Declares `application/problem+json` for 4xx/5xx in the OpenAPI document |
 
 ### Frontend Components
 

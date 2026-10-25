@@ -18,12 +18,13 @@ related:
 
 ## Purpose
 
-This guide provides practical examples for implementing error handling in both backend (FastAPI) and frontend (React) code. All API errors follow RFC 7807 Problem Details format with ErrorCode extensions.
+This guide provides practical examples for implementing error handling in both backend (FastAPI) and frontend (React) code. All API errors follow RFC 7807 Problem Details format, served with the `application/problem+json` media type, with ErrorCode extensions.
 
 ## Main Concepts
 
 - All API errors use `AppException` with `ErrorCode` enum values
 - Backend exceptions are handled by `add_exception_handlers(app)` in `src/mkobi/utils/exceptions.py`
+- The OpenAPI document declares `application/problem+json` for all 4xx/5xx responses (including auto-generated 422s) via `install_problem_json_openapi(app)` in `src/mkobi/utils/exceptions.py`
 - Frontend errors are extracted via `extractApiError()` in `frontend/src/shared/api/errorHandler.ts`
 - Error messages are localized via `getErrorMessage()` in `frontend/src/shared/api/errorMessages.ts`
 
