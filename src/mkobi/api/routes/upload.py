@@ -41,7 +41,7 @@ from mkobi.models.data import (
     ProcessingStatusResponse,
     UploadResponse,
 )
-from mkobi.models.enums import ErrorCode, UploadMode
+from mkobi.models.enums import ErrorCode, FileExtensionEnum, UploadMode
 from mkobi.services.data_service import DataService
 from mkobi.utils.exceptions import AppException, get_error_title
 from mkobi.utils.file_utils import get_user_temp_dir
@@ -122,6 +122,29 @@ def _handle_value_error(error: Exception) -> NoReturn:
         ) from error
 
 
+def _staging_extension(filename: str) -> str:
+    """Return the staging-file suffix for an in-flight upload.
+
+    The suffix is the admission-consistent extension the file will be stored
+    under when admitted (``.csv`` or ``.csv.gz``), derived from the caller's own
+    suffix ONLY as a membership predicate against the allowed extensions. A name
+    that is not one of the allowed suffixes falls back to ``.csv``. Both values
+    match the sweep's ``*.csv*`` glob, so a rejected upload's in-flight file is
+    reclaimable.
+
+    The caller's basename never becomes a path component: the returned value is
+    one of exactly two literals from ``FileExtensionEnum``. Because no
+    caller-controlled string reaches the path, no byte-length cap is needed --
+    do not add one.
+    """
+    lowered = filename.lower()
+    for ext in FileExtensionEnum.allowed_values():
+        candidate = f".{ext.lower()}"
+        if lowered.endswith(candidate):
+            return candidate
+    return f".{FileExtensionEnum.CSV.value}"
+
+
 @router.post(
     "/{dashboard_id}",
     response_model=UploadResponse,
@@ -200,11 +223,18 @@ async def upload_file_endpoint(
         filename = file.filename or "unknown"
         sanitized_filename = Path(filename).name
 
-        # Create temporary file path with unique name. The per-user tree keeps
-        # each user's in-flight uploads isolated; get_user_temp_dir creates the
-        # directory (mkdir(parents=True, exist_ok=True)), so no explicit mkdir.
+        # Create temporary file path with unique name. The name is built from the
+        # upload's own identity (a fresh uuid4) and an admission-consistent
+        # suffix drawn from ``FileExtensionEnum``; the caller's basename is used
+        # only as a suffix predicate and never becomes a path component. There is
+        # therefore no caller-controlled path component and no byte-length cap is
+        # required. The per-user tree keeps each user's in-flight uploads
+        # isolated; get_user_temp_dir creates the directory
+        # (mkdir(parents=True, exist_ok=True)), so no explicit mkdir.
         upload_dir = get_user_temp_dir(current_user.id)
-        temp_file_path = upload_dir / f"upload_{uuid4()}_{sanitized_filename}"
+        temp_file_path = upload_dir / (
+            f"upload_{uuid4()}{_staging_extension(filename)}"
+        )
 
         try:
             # Stream file in chunks to reduce memory pressure
@@ -264,7 +294,17 @@ async def upload_file_endpoint(
             # temp_file_path no longer exists if process_upload succeeded (file was moved)
             if temp_file_path.exists():
                 logger.info("Cleaning up temp file after failed upload", extra={"path": str(temp_file_path)})
-                temp_file_path.unlink(missing_ok=True)
+                try:
+                    temp_file_path.unlink(missing_ok=True)
+                except OSError:
+                    # A failed tidy-up is a log line, never an HTTP status: an
+                    # exception raised in `finally` would replace the classified
+                    # exception already in flight.
+                    logger.warning(
+                        "Failed to clean up temp file: %s",
+                        temp_file_path,
+                        exc_info=True,
+                    )
 
     except AppException as e:
         # Re-raise AppException to let global handler format it with error_code

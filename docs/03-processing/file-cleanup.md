@@ -95,11 +95,15 @@ The residual runs the other way:
 | commit and move | a committed `uploaded` row with **no file** and no job | the orphan sweep (row) |
 | move and enqueue | a file at a final path with **no job**; the enqueue handler unlinks the moved file, so the file is normally gone | the orphan sweep (row); `cleanup_stale_temp_files` (file) |
 
-A failure **before** the commit is simpler: the file is still at the streamed temp path
-(`upload_<uuid4>_<original name>`, whose extension is still checked against the allowed
-extensions at admission, so it still matches the sweep's `*.csv*` glob), and the upload
-route's `finally` unlinks it. If the process dies before that `finally` runs, the file
-survives until the age-based sweep reaches it.
+A failure **before** the commit is simpler: the file is still at the
+streamed staging path, named from the upload's own identity
+(`upload_{uuid4()}{ext}`) — the caller's basename is never a path
+component; `ext` is one of the allowed `FileExtensionEnum` values
+(`.csv` or `.csv.gz`), so **every** in-flight name matches the sweep's
+`*.csv*` glob, including a file whose upload is later rejected — and
+the upload route's `finally` unlinks it. If the process dies before
+that `finally` runs, the file survives until the age-based sweep
+reaches it.
 
 So an abandoned accepted input is reclaimed on two independent horizons, by two
 different mechanisms, and **the sweep reclaims the row, not the file**.

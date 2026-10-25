@@ -1,9 +1,10 @@
 """Tests for file upload API endpoints with side effect verification."""
+import errno
 import gzip
 import tempfile
 from pathlib import Path
 from collections.abc import Generator
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import status
@@ -15,7 +16,7 @@ from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.user_repo import UserRepository
-from mkobi.models.enums import DashboardPermission, UploadMode
+from mkobi.models.enums import DashboardPermission, MimeTypeEnum, UploadMode
 import uuid
 
 
@@ -973,7 +974,7 @@ class TestTempFileCleanup:
         """Verify temp file is removed from the user temp dir after processing.
 
         The processing flow:
-        1. File uploaded to temp location (upload_{uuid}_{filename})
+        1. File uploaded to temp location (upload_{uuid4()}{ext})
         2. File moved to final location ({task_id}.csv*)
         3. Background processing runs and deletes the final file
         """
@@ -1221,3 +1222,198 @@ class TestTempFileCleanup:
             )
         finally:
             csv_path.unlink(missing_ok=True)
+
+
+class TestStagingNameIsArtefactIdentity:
+    """The staging name derives from the upload's identity, never the caller's basename.
+
+    Pins ART-102 (the producer side) and ART-105 (an over-long basename no
+    longer reaches the path). The ART-102 assertions are made against the
+    sweep's *own* selector -- ``file_cleanup._sweep_directory`` globs ``*.csv*``
+    -- rather than a duplicated string literal, so the test fails if the
+    producer and the reclaimer ever disagree again.
+    """
+
+    @staticmethod
+    def _staging_name(filename: str) -> str:
+        """Return the staging file name the route would produce for ``filename``."""
+        from mkobi.api.routes.upload import _staging_extension
+
+        return f"upload_{uuid4()}{_staging_extension(filename)}"
+
+    @staticmethod
+    def _is_seen_by_the_sweep(directory: Path, name: str) -> bool:
+        """Whether the sweep's own selector reclaims a file named ``name``.
+
+        Writes the file under ``directory`` and drives the reclaimer's
+        per-directory selector with an immediate-cleanup threshold; the file is
+        visible iff the sweep globs it and deletes it.
+        """
+        from mkobi.services.file_cleanup import _sweep_directory
+
+        target = directory / name
+        target.write_bytes(b"a,b\n1,2\n")
+        # A large ``current_time`` makes every candidate older than the
+        # zero-second cutoff, so a name the glob cannot see is the only reason a
+        # file would survive.
+        result = _sweep_directory(directory, cutoff_seconds=0, current_time=1e12)
+        return result.deleted == 1 and not target.exists()
+
+    @pytest.mark.parametrize(
+        "client_basename",
+        ["report", "report.txt", "unknown", "", "..", "aggregate.xlsx"],
+    )
+    def test_non_csv_basename_yields_a_sweep_visible_name(
+        self, client_basename: str, tmp_path: Path
+    ) -> None:
+        """A client basename without a .csv suffix still produces a sweep-visible name."""
+        name = self._staging_name(client_basename)
+
+        assert name.startswith("upload_")
+        assert self._is_seen_by_the_sweep(tmp_path, name), (
+            f"the sweep cannot see the produced staging name: {name!r}"
+        )
+
+    @pytest.mark.parametrize(
+        "client_basename",
+        ["report.csv", "report.csv.gz", "report", "", ".."],
+    )
+    def test_every_admitted_extension_produces_a_sweep_visible_name(
+        self, client_basename: str, tmp_path: Path
+    ) -> None:
+        """The producer derives an extension from the closed vocabulary for every case.
+
+        Covers both admitted extension outcomes by driving the producer with a
+        ``.csv`` basename and with a ``.csv.gz`` basename, and asserts each
+        produced name -- including the safe default for a suffix-less name -- is
+        matched by the sweep's own glob selector.
+        """
+        name = self._staging_name(client_basename)
+
+        assert self._is_seen_by_the_sweep(tmp_path, name), (
+            f"the sweep cannot see the produced staging name: {name!r}"
+        )
+
+    @pytest.mark.parametrize("mime", list(MimeTypeEnum))
+    def test_staging_extension_is_within_the_sweep_glob_for_every_admitted_mime(
+        self, mime: MimeTypeEnum, tmp_path: Path
+    ) -> None:
+        """Every admitted MIME type maps to a staging suffix the sweep glob matches.
+
+        The admitted MIME is not known at staging time, so the producer derives
+        the suffix from the caller's own suffix. For each admitted MIME the
+        caller's suffix that reaches it is driven through the producer, and the
+        produced name is asserted against the sweep's own selector -- not read
+        from the enum and compared to itself.
+        """
+        admitted_suffix = f".{mime.extension.value}"
+        name = self._staging_name(f"upload{admitted_suffix}")
+
+        assert name.endswith(admitted_suffix)
+        assert self._is_seen_by_the_sweep(tmp_path, name), (
+            f"the sweep cannot see the name produced for MIME {mime.value!r}: {name!r}"
+        )
+
+    @pytest.fixture
+    async def staged_dashboard(self, async_db_session) -> Dashboard:
+        """Create a dashboard for the route-level staging tests."""
+        repo = DashboardRepository()
+        dashboard = await repo.create(
+            db=async_db_session,
+            name=f"staging_name_{uuid.uuid4().hex[:8]}",
+            description="Dashboard for staging-name tests",
+        )
+        await async_db_session.commit()
+        return dashboard
+
+    async def test_over_long_client_basename_does_not_500(
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session,
+        test_user: dict,
+        staged_dashboard: Dashboard,
+        valid_csv_content: bytes,
+        per_user_upload_tree: Path,
+    ) -> None:
+        """A legal multipart filename over 211 bytes no longer answers 500 (ART-105).
+
+        The basename no longer reaches the path, so the request proceeds to the
+        normal admission outcome: valid CSV bytes are accepted (201). It must not
+        be the blanket-handler 500.
+        """
+        access_repo = AccessRepository()
+        await access_repo.grant_access(
+            db=async_db_session,
+            user_id=test_user["id"],
+            dashboard_id=staged_dashboard.id,
+            permission=DashboardPermission.EDIT,
+        )
+        await async_db_session.commit()
+
+        over_long_name = "a" * 300 + ".csv"
+
+        with tempfile.NamedTemporaryFile(mode="wb", suffix=".csv", delete=False) as f:
+            f.write(valid_csv_content)
+            csv_path = Path(f.name)
+
+        try:
+            with open(csv_path, "rb") as f:
+                response = await authenticated_client.post(
+                    f"/upload/{staged_dashboard.id}",
+                    files={"file": (over_long_name, f, "text/csv")},
+                )
+
+            assert response.status_code != status.HTTP_500_INTERNAL_SERVER_ERROR
+            assert response.status_code == status.HTTP_201_CREATED, response.text
+        finally:
+            csv_path.unlink(missing_ok=True)
+
+    async def test_finally_unlink_oserror_preserves_the_classified_status(
+        self,
+        authenticated_client: AsyncClient,
+        async_db_session,
+        test_user: dict,
+        staged_dashboard: Dashboard,
+        per_user_upload_tree: Path,
+    ) -> None:
+        """A failing finally-unlink keeps the original RFC 7807 class (VAL-06-015).
+
+        Wrong-MIME content is admitted to fail with INVALID_FILE_TYPE (415), and
+        the route's ``finally`` unlink is made to raise a real ``OSError``
+        (``EROFS``). The classified 415 must survive; without the guard the
+        ``finally`` exception would replace it and the blanket handler would
+        answer 500.
+        """
+        access_repo = AccessRepository()
+        await access_repo.grant_access(
+            db=async_db_session,
+            user_id=test_user["id"],
+            dashboard_id=staged_dashboard.id,
+            permission=DashboardPermission.EDIT,
+        )
+        await async_db_session.commit()
+
+        with tempfile.NamedTemporaryFile(mode="wb", suffix=".csv", delete=False) as f:
+            # Plain text without CSV structure: detected as text/plain -> 415.
+            f.write(b"plain text content without csv structure")
+            fake_csv_path = Path(f.name)
+
+        real_unlink = Path.unlink
+
+        def _raise_erofs(self, *args, **kwargs):
+            raise OSError(errno.EROFS, "read-only file system", str(self))
+
+        try:
+            with open(fake_csv_path, "rb") as f:
+                with patch.object(Path, "unlink", _raise_erofs):
+                    response = await authenticated_client.post(
+                        f"/upload/{staged_dashboard.id}",
+                        files={"file": ("test.csv", f, "text/csv")},
+                    )
+
+            assert response.status_code == status.HTTP_415_UNSUPPORTED_MEDIA_TYPE
+            body = response.json()
+            assert body["code"] == "INVALID_FILE_TYPE"
+            assert body["status"] == status.HTTP_415_UNSUPPORTED_MEDIA_TYPE
+        finally:
+            real_unlink(fake_csv_path, missing_ok=True)
