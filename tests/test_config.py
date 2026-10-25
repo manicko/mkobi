@@ -12,11 +12,55 @@ import logging
 import os
 import re
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
+import yaml
 
 from mkobi.config import Settings
 from mkobi.models.enums import EnvironmentEnum, FileExtensionEnum
+
+# Repository root, resolved from this file's location (tests/test_config.py).
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_DOCKER_DIR = _REPO_ROOT / "docker"
+
+# Every compose file whose services these tests pin. Parsed as YAML so the
+# assertions read the EFFECTIVE value the stack resolves (what actually ships)
+# instead of a whitespace-sensitive text slice.
+_COMPOSE_FILES = {
+    "base": _DOCKER_DIR / "docker-compose.yml",
+    "override": _DOCKER_DIR / "docker-compose.override.yml",
+    "test": _DOCKER_DIR / "docker-compose.test.yml",
+}
+
+
+def _load_compose(name: str) -> dict:
+    """Return the parsed compose document for a key of ``_COMPOSE_FILES``.
+
+    ``yaml.safe_load`` treats ``${VAR}`` interpolations and YAML anchors as
+    plain data, so the traversal sees the written configuration, and comment
+    lines are stripped by the parser rather than by a hand-written filter.
+    """
+    return yaml.safe_load(_COMPOSE_FILES[name].read_text(encoding="utf-8"))
+
+
+def _service(name: str, service_name: str) -> dict:
+    """Return the parsed ``services.<service_name>`` mapping of a compose file."""
+    return _load_compose(name)["services"][service_name]
+
+
+def _service_env_keys(service: dict) -> set:
+    """Return the environment keys a parsed service declares.
+
+    Compose accepts both a mapping (``KEY: value``) and a list of ``KEY=value``
+    strings; both shapes are handled so a key cannot hide by shape.
+    """
+    environment = service.get("environment")
+    if environment is None:
+        return set()
+    if isinstance(environment, dict):
+        return set(environment.keys())
+    return {entry.split("=", 1)[0] for entry in environment}
 
 
 def _validation_msg(exc_info: pytest.ExceptionInfo) -> str:
@@ -1721,12 +1765,14 @@ class TestRqWorkerComposeWiring:
 class TestLocallyBuiltImageIdentity:
     """OPS-016/OPS-015(b): every locally-built service carries a real image tag.
 
-    These tests read docker/docker-compose.yml and docker/docker-compose.override.yml
-    directly. Without an ``image:`` coordinate the built services run as bare
-    ``:latest`` and there is no artefact a rollback can select. The tag must not
-    be ``latest`` (not selectable), and the base file and the dev override must
-    agree exactly, otherwise the artefact identity silently changes between
-    tiers. This is the tripwire that fails if someone removes the key.
+    The compose files are parsed with ``yaml.safe_load`` and the assertions read
+    the resolved ``services.<name>.image`` value, so what is checked is the
+    coordinate the stack resolves rather than a text slice near it. Without an
+    ``image:`` coordinate the built services run as bare ``:latest`` and there is
+    no artefact a rollback can select. The tag must not be ``latest`` (not
+    selectable), and the base file and the dev override must agree exactly,
+    otherwise the artefact identity silently changes between tiers. This is the
+    tripwire that fails if someone removes the key.
     """
 
     # The services that build locally (the db/redis services pull a public
@@ -1736,62 +1782,29 @@ class TestLocallyBuiltImageIdentity:
     # rather than by the ``mkobi/``-prefix rule here.
     _LOCALLY_BUILT = ("migrate", "app", "rq-worker")
 
-    @staticmethod
-    def _compose_files() -> dict:
-        from pathlib import Path
-
-        docker_dir = Path(__file__).resolve().parent.parent / "docker"
-        return {
-            "base": docker_dir / "docker-compose.yml",
-            "override": docker_dir / "docker-compose.override.yml",
-        }
-
-    @staticmethod
-    def _service_block(text: str, service: str) -> str:
-        """Return one top-level service block from a compose file's text."""
-        lines = text.splitlines()
-        start = None
-        for index, line in enumerate(lines):
-            if line.rstrip() == f"  {service}:":
-                start = index
-                break
-        assert start is not None, f"{service} service not found"
-        block = [lines[start]]
-        for line in lines[start + 1:]:
-            if line.startswith("  ") and not line.startswith("    ") and line.strip():
-                break
-            block.append(line)
-        return "\n".join(block)
-
-    @staticmethod
-    def _image_line(block: str) -> str | None:
-        """Return the ``image:`` line of a service block, or None if absent."""
-        for line in block.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("image:"):
-                return stripped
-        return None
-
     def test_every_locally_built_service_declares_an_image(self) -> None:
         """Both tiers declare an image coordinate for each locally-built service."""
-        for name, compose_path in self._compose_files().items():
-            text = compose_path.read_text(encoding="utf-8")
+        for name in ("base", "override"):
+            services = _load_compose(name)["services"]
             for service in self._LOCALLY_BUILT:
-                block = self._service_block(text, service)
-                image_line = self._image_line(block)
-                assert image_line is not None, f"{name}:{service} has no image:"
-                assert image_line != "image: latest", f"{name}:{service}"
+                image = services[service].get("image")
+                assert image is not None, f"{name}:{service} has no image coordinate"
+                assert image.strip(), f"{name}:{service} declares an empty image"
 
     def test_image_tag_is_not_latest(self) -> None:
-        """The tag is never a bare 'latest': latest is not a selectable rollback."""
-        for name, compose_path in self._compose_files().items():
-            text = compose_path.read_text(encoding="utf-8")
+        """The tag is never a bare 'latest': latest is not a selectable rollback.
+
+        The resolved value must carry a ``:``-separated tag that is not
+        ``latest``, and the repository is the local store, so an honest local
+        ``mkobi/``-namespaced name.
+        """
+        for name in ("base", "override"):
+            services = _load_compose(name)["services"]
             for service in self._LOCALLY_BUILT:
-                image_line = self._image_line(self._service_block(text, service))
-                assert image_line is not None, f"{name}:{service}"
-                assert ":latest" not in image_line, f"{name}:{service} -> {image_line}"
-                # The repository is the local store, so an honest local name.
-                assert image_line.startswith("image: mkobi/"), f"{name}:{service}"
+                image = services[service].get("image")
+                assert image is not None, f"{name}:{service}"
+                assert not image.endswith(":latest"), f"{name}:{service} -> {image}"
+                assert image.startswith("mkobi/"), f"{name}:{service} -> {image}"
 
     def test_base_and_override_image_coordinates_agree(self) -> None:
         """The dev override declares the identical image value as the base file.
@@ -1801,13 +1814,12 @@ class TestLocallyBuiltImageIdentity:
         would diverge, and a rollback would select an artefact that no longer
         matches the service definition.
         """
-        files = self._compose_files()
-        base_text = files["base"].read_text(encoding="utf-8")
-        override_text = files["override"].read_text(encoding="utf-8")
+        base_images = _load_compose("base")["services"]
+        override_images = _load_compose("override")["services"]
 
         for service in self._LOCALLY_BUILT:
-            base_image = self._image_line(self._service_block(base_text, service))
-            override_image = self._image_line(self._service_block(override_text, service))
+            base_image = base_images[service].get("image")
+            override_image = override_images[service].get("image")
             assert base_image is not None, f"base:{service}"
             assert override_image is not None, f"override:{service}"
             assert base_image == override_image, f"{service}: {base_image} != {override_image}"
@@ -2326,13 +2338,23 @@ class TestBuildInputPinning:
     """OPS-016 (integrity half): every build input resolves to a pinned digest.
 
     A build that is not reproducible is not a build that can be rolled back to.
-    These tests read docker/Dockerfile and all three compose files directly and
-    pin three properties: every external base image is digest-pinned (an internal
-    stage reference is allowed, since it resolves within the same Dockerfile);
-    the ``uv`` installer is downloaded and checksum-verified rather than piped
-    straight to a shell; and all three locally-built services (``migrate``,
-    ``app``, ``rq-worker``) receive the same ``UV_VERSION`` value, so no service
-    builds from a different input than its peers.
+    The class pins three properties: every external base image is digest-pinned
+    (an internal stage reference is allowed, since it resolves within the same
+    Dockerfile); the ``uv`` installer is downloaded and checksum-verified rather
+    than piped straight to a shell; and all three locally-built services
+    (``migrate``, ``app``, ``rq-worker``) receive the same ``UV_VERSION`` value,
+    so no service builds from a different input than its peers.
+
+    Intentionally source-text (no behavioural equivalent): the Dockerfile half —
+    ``test_every_external_from_is_digest_pinned`` and
+    ``test_uv_installer_is_checksum_verified``. A behavioural equivalent would
+    have to build the image (``docker build``) and inspect the resolved base
+    layers; the Dockerfile's ``FROM`` digests and the ``UV_INSTALLER_SHA256``
+    ordering are not observable at runtime without that build, so they stay
+    assertions against the Dockerfile text. The compose half —
+    ``test_compose_images_are_digest_pinned`` and
+    ``test_all_built_services_receive_the_same_uv_version`` — reads the parsed
+    YAML instead, asserting the resolved ``image`` and ``build.args`` values.
     """
 
     # The digest form accepted: ``name[:tag]@sha256:<64 hex>``.
@@ -2340,9 +2362,7 @@ class TestBuildInputPinning:
 
     @staticmethod
     def _docker_dir():
-        from pathlib import Path
-
-        return Path(__file__).resolve().parent.parent / "docker"
+        return _DOCKER_DIR
 
     def _dockerfile_text(self) -> str:
         return (self._docker_dir() / "Dockerfile").read_text(encoding="utf-8")
@@ -2369,9 +2389,11 @@ class TestBuildInputPinning:
     def test_every_external_from_is_digest_pinned(self) -> None:
         """No external base image is left on a floating tag.
 
-        An internal stage reference (a name declared by another ``FROM ... AS``)
-        is not an external input and is allowed. Anything else must carry a
-        resolved ``@sha256:`` digest or the build is not reproducible.
+        Intentionally source-text: resolving a ``FROM`` digest requires building
+        the image, so this asserts the Dockerfile text. An internal stage
+        reference (a name declared by another ``FROM ... AS``) is not an external
+        input and is allowed. Anything else must carry a resolved ``@sha256:``
+        digest or the build is not reproducible.
         """
         text = self._dockerfile_text()
         stages = self._stage_names(text)
@@ -2385,42 +2407,35 @@ class TestBuildInputPinning:
     def test_compose_images_are_digest_pinned(self) -> None:
         """Every external ``image:`` in the three compose files is digest-pinned.
 
-        Locally-built services carry a repository-local tag (``mkobi/...``) that
-        is built, never pulled, so the digest rule does not apply to them. Every
+        Asserted against the parsed ``services.<name>.image`` value, so what is
+        checked is the reference the stack resolves, not a text slice. A
+        locally-built service carries a repository-local tag (``mkobi/...``) that
+        is built, never pulled, so the digest rule does not apply to it. Every
         other image is pulled from a registry and must be pinned.
         """
-        for compose_path in self._compose_files().values():
-            text = compose_path.read_text(encoding="utf-8")
-            for line in text.splitlines():
-                stripped = line.strip()
-                if not stripped.startswith("image:") or stripped.startswith("#"):
+        for name in _COMPOSE_FILES:
+            services = _load_compose(name)["services"]
+            for service_name, service in services.items():
+                value = service.get("image")
+                if value is None:
                     continue
-                value = stripped.split(":", 1)[1].strip()
                 # Locally-built artefact: tag is overridable and never pulled.
                 if value.startswith("mkobi/"):
                     continue
                 assert self._DIGEST_RE.search(value), (
-                    f"{compose_path.name}: unpinned image: {value}"
+                    f"{name}:{service_name}: unpinned image: {value}"
                 )
-
-    @staticmethod
-    def _compose_files() -> dict:
-        from pathlib import Path
-
-        docker_dir = Path(__file__).resolve().parent.parent / "docker"
-        return {
-            "base": docker_dir / "docker-compose.yml",
-            "override": docker_dir / "docker-compose.override.yml",
-            "test": docker_dir / "docker-compose.test.yml",
-        }
 
     def test_uv_installer_is_checksum_verified(self) -> None:
         """The uv installer is fetched to a file and verified, never piped to sh.
 
-        An unverified ``curl | sh`` executes whatever the URL returns; pinning
-        ``UV_VERSION`` pins only the path, not the bytes. The build must download,
-        check a pinned SHA-256 and run the installer only on a match, and it must
-        fail closed on a mismatch.
+        Intentionally source-text: the checksum-ordering guarantee is a property
+        of the Dockerfile's build instructions, observable only by reading them
+        (a build would consume the pin, not report it). An unverified
+        ``curl | sh`` executes whatever the URL returns; pinning ``UV_VERSION``
+        pins only the path, not the bytes. The build must download, check a
+        pinned SHA-256 and run the installer only on a match, and it must fail
+        closed on a mismatch.
         """
         text = self._dockerfile_text()
         # The old pipe-to-shell form must be gone entirely.
@@ -2433,48 +2448,44 @@ class TestBuildInputPinning:
         run_index = text.index("sh /tmp/uv-install.sh")
         assert check_index < run_index, "checksum check must precede installer run"
 
+    @staticmethod
+    def _uv_version_arg(service: dict) -> str | None:
+        """Return the service's ``UV_VERSION`` build-arg value, parsed from YAML.
+
+        Compose accepts ``args`` as a list of ``KEY=value`` strings or as a
+        mapping; both shapes are read so the value cannot hide by shape.
+        """
+        build = service.get("build")
+        if not isinstance(build, dict):
+            return None
+        args = build.get("args")
+        if args is None:
+            return None
+        if isinstance(args, dict):
+            return args.get("UV_VERSION")
+        for entry in args:
+            key, _, value = str(entry).partition("=")
+            if key.strip() == "UV_VERSION":
+                return value.strip()
+        return None
+
     def test_all_built_services_receive_the_same_uv_version(self) -> None:
         """migrate, app and rq-worker pass an identical UV_VERSION build arg.
 
-        The defect was divergence: ``app`` passed an explicit ``UV_VERSION`` while
+        Asserted against the parsed ``build.args.UV_VERSION`` value, so the
+        effective build input is compared rather than a text slice. The defect
+        was divergence: ``app`` passed an explicit ``UV_VERSION`` while
         ``migrate`` and ``rq-worker`` passed none and silently fell back to the
         Dockerfile default. One mechanism must govern all three.
         """
-        base_text = self._compose_files()["base"].read_text(encoding="utf-8")
-        override_text = self._compose_files()["override"].read_text(encoding="utf-8")
-
-        def uv_arg(block: str) -> str | None:
-            for line in block.splitlines():
-                stripped = line.strip()
-                if stripped.startswith("- UV_VERSION="):
-                    return stripped.split("=", 1)[1].strip()
-            return None
-
-        for name, text in (("base", base_text), ("override", override_text)):
+        for name in ("base", "override"):
+            services = _load_compose(name)["services"]
             values = set()
             for service in ("migrate", "app", "rq-worker"):
-                block = self._service_block(text, service)
-                value = uv_arg(block)
+                value = self._uv_version_arg(services[service])
                 assert value is not None, f"{name}:{service} declares no UV_VERSION arg"
                 values.add(value)
             assert len(values) == 1, f"{name}: UV_VERSION diverges across services: {values}"
-
-    @staticmethod
-    def _service_block(text: str, service: str) -> str:
-        """Return one top-level service block from a compose file's text."""
-        lines = text.splitlines()
-        start = None
-        for index, line in enumerate(lines):
-            if line.rstrip() == f"  {service}:":
-                start = index
-                break
-        assert start is not None, f"{service} service not found"
-        block = [lines[start]]
-        for line in lines[start + 1:]:
-            if line.startswith("  ") and not line.startswith("    ") and line.strip():
-                break
-            block.append(line)
-        return "\n".join(block)
 
 
 class TestEdgeLogStreamAndSizeBound:
