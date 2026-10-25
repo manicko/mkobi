@@ -2495,36 +2495,28 @@ class TestEdgeLogStreamAndSizeBound:
     tmpfs mounted at /var/log/nginx, so ``docker compose logs nginx`` never saw a
     line and the files vanished with the container; and ``client_max_body_size``
     was a bare ``100m`` literal tied to the backend only by a comment, so changing
-    the application ceiling silently diverged from the edge. These tests read the
-    edge template and the compose file directly and pin the wiring: both log
-    destinations target the standard streams, the ceiling is a template
-    placeholder fed by an environment key, and the access log uses a
+    the application ceiling silently diverged from the edge. The tests pin the
+    wiring: both log destinations target the standard streams, the ceiling is a
+    template placeholder fed by an environment key, and the access log uses a
     query-redacting ``log_format`` that the render script's explicit substitution
     list leaves intact.
+
+    The compose half — ``test_nginx_service_feeds_the_size_bound_key`` — reads the
+    parsed ``services.nginx.environment`` value, so it asserts the effective key
+    the service feeds the template. The template half
+    (``test_both_log_destinations_are_the_standard_streams``,
+    ``test_client_max_body_size_is_a_placeholder_not_a_literal``,
+    ``test_access_log_format_redacts_the_query_string``) and the render-script half
+    (``test_render_script_substitution_list_is_explicit``) are intentionally
+    source-text: their behavioural equivalent requires a running nginx (or a full
+    ``envsubst`` render under the stock entrypoint), which a unit test does not
+    have. ``nginx.conf`` is not a YAML document, so ``yaml.safe_load`` does not
+    apply; the template text is the effective configuration.
     """
 
     @staticmethod
     def _docker_dir():
-        from pathlib import Path
-
-        return Path(__file__).resolve().parent.parent / "docker"
-
-    @staticmethod
-    def _service_block(text: str, service: str) -> str:
-        """Return one top-level service block from a compose file's text."""
-        lines = text.splitlines()
-        start = None
-        for index, line in enumerate(lines):
-            if line.rstrip() == f"  {service}:":
-                start = index
-                break
-        assert start is not None, f"{service} service not found"
-        block = [lines[start]]
-        for line in lines[start + 1:]:
-            if line.startswith("  ") and not line.startswith("    ") and line.strip():
-                break
-            block.append(line)
-        return "\n".join(block)
+        return _DOCKER_DIR
 
     def _template_text(self) -> str:
         return (self._docker_dir() / "nginx" / "nginx.conf.template").read_text(
@@ -2534,9 +2526,10 @@ class TestEdgeLogStreamAndSizeBound:
     def test_both_log_destinations_are_the_standard_streams(self) -> None:
         """The edge streams to stdout/stderr, not to files under /var/log/nginx.
 
-        OPS-006: a log file on the tmpfs never reaches ``docker logs`` and is
-        destroyed with the container, so the operator loses the only record of
-        what the edge served.
+        Intentionally source-text (nginx.conf is not YAML; the effective config is
+        this text). OPS-006: a log file on the tmpfs never reaches ``docker logs``
+        and is destroyed with the container, so the operator loses the only record
+        of what the edge served.
         """
         text = self._template_text()
         assert "access_log /dev/stdout mkobi_redacted;" in text
@@ -2548,8 +2541,11 @@ class TestEdgeLogStreamAndSizeBound:
     def test_client_max_body_size_is_a_placeholder_not_a_literal(self) -> None:
         """OPS-013: the ceiling resolves from the environment, not a bare literal.
 
-        A bare ``100m`` cannot follow the application ceiling. The template must
-        carry the placeholder so the rendered value comes from the environment.
+        Intentionally source-text: the placeholder is what the render script
+        substitutes at container start, so the rendered value only exists in a
+        running nginx. A bare ``100m`` cannot follow the application ceiling; the
+        template must carry the placeholder so the rendered value comes from the
+        environment.
         """
         text = self._template_text()
         assert "client_max_body_size ${NGINX_CLIENT_MAX_BODY_SIZE};" in text
@@ -2559,23 +2555,33 @@ class TestEdgeLogStreamAndSizeBound:
             assert "${NGINX_CLIENT_MAX_BODY_SIZE}" in line, line
 
     def test_nginx_service_feeds_the_size_bound_key(self) -> None:
-        """The nginx service declares the environment key that fills the template."""
-        base_text = (self._docker_dir() / "docker-compose.yml").read_text(
-            encoding="utf-8"
-        )
-        block = self._service_block(base_text, "nginx")
-        assert "NGINX_CLIENT_MAX_BODY_SIZE" in block
-        assert "${NGINX_CLIENT_MAX_BODY_SIZE:-" in block
+        """The nginx service declares the environment key that fills the template.
+
+        Asserted against the parsed ``services.nginx.environment`` mapping, so the
+        effective key the service feeds the template is what is checked. The value
+        carries the ``${NGINX_CLIENT_MAX_BODY_SIZE:-<default>}`` interpolation
+        with a non-empty default, so the key always resolves at container start.
+        """
+        service = _service("base", "nginx")
+        environment = service.get("environment", {})
+        assert "NGINX_CLIENT_MAX_BODY_SIZE" in environment
+        value = environment["NGINX_CLIENT_MAX_BODY_SIZE"]
+        assert value.startswith("${NGINX_CLIENT_MAX_BODY_SIZE:-"), value
+        assert value.endswith("}"), value
+        # The default is non-empty, so the rendered ceiling is never blank.
+        assert value[len("${NGINX_CLIENT_MAX_BODY_SIZE:-"):-1], value
 
     def test_render_script_substitution_list_is_explicit(self) -> None:
         """AZ-14: the render script must not run a bare ``envsubst``.
 
-        A bare ``envsubst`` with no variable list substitutes *every* ``$VAR``,
-        which would blank nginx's own runtime variables (``$uri``, ``$status``,
-        ``$remote_addr``, ...) in the ``log_format`` and every other directive
-        that uses them -- a log format that renders blank fields and looks fine.
-        The substitution list must name exactly the template placeholder, so
-        nginx variables survive rendering verbatim.
+        Intentionally source-text: the substitution list is a property of the
+        entrypoint script that only takes effect inside a running container. A
+        bare ``envsubst`` with no variable list substitutes *every* ``$VAR``, which
+        would blank nginx's own runtime variables (``$uri``, ``$status``,
+        ``$remote_addr``, ...) in the ``log_format`` and every other directive that
+        uses them -- a log format that renders blank fields and looks fine. The
+        substitution list must name exactly the template placeholder, so nginx
+        variables survive rendering verbatim.
         """
         script = (
             self._docker_dir() / "nginx" / "entrypoint-render.sh"
@@ -2591,9 +2597,10 @@ class TestEdgeLogStreamAndSizeBound:
     def test_access_log_format_redacts_the_query_string(self) -> None:
         """AZ-14: a ``log_format`` exists, is attached, and logs ``$uri`` only.
 
-        ``$request_uri`` carries the query string, where a ``filters=`` payload
-        can hold user-supplied filter values. The format must use ``$uri`` (path
-        only) and must not use ``$request_uri`` anywhere.
+        Intentionally source-text: the log format's effect is only observable in a
+        running nginx. ``$request_uri`` carries the query string, where a
+        ``filters=`` payload can hold user-supplied filter values. The format must
+        use ``$uri`` (path only) and must not use ``$request_uri`` anywhere.
         """
         text = self._template_text()
         assert "log_format" in text
