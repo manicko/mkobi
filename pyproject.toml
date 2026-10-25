@@ -174,11 +174,6 @@ ignore_errors = true
 module = ["mkobi.interfaces.*"]
 ignore_errors = true
 
-[[tool.mypy.overrides]]
-module = ["tests.*"]
-disallow_any_generics = false
-warn_return_any = false
-
 
 [tool.pytest.ini_options]
 minversion = "8.0"
