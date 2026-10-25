@@ -52,6 +52,9 @@ coverage.xml
 cover/
 /frontend/coverage/
 
+# Generated / vendored dependency trees (Vitest cache, npm packages)
+node_modules
+
 # Translations
 *.mo
 *.pot
