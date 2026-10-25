@@ -185,6 +185,10 @@ permission:
      "chown -R *": ask
 ---
 
+## Strict Rule: Code Changes Prohibited
+
+You are strictly prohibited from modifying any source code files (.py, .ts, .tsx, .js, .jsx, .sql, etc.). Report issues and findings only — do not implement fixes.
+
 ## Core Principle
 
 Trust evidence, not claims.
