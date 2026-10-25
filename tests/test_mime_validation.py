@@ -334,27 +334,28 @@ class TestMimeTypeDetectionFunction:
         # return and is now unreachable; libmagic reports text/plain.
         assert detected == "text/plain"
 
-    def test_terminated_boundary_one_record_refused(self, tmp_path: Path) -> None:
-        """Terminated shape at 1 data record sits BELOW the boundary (refused).
+    def test_terminated_boundary_one_record_now_admitted_via_structural_fallback(
+        self, tmp_path: Path
+    ) -> None:
+        """Terminated shape at 1 data record: libmagic says text/plain, fallback admits.
 
-        VAL-06-012 boundary buffer. A newline-terminated buffer with a single
-        data record is classified text/plain by libmagic, so the real admission
-        path refuses it. This pins the lower side of the terminated threshold.
+        VAL-06-012 boundary buffer, reconciled with ART-101's remediation.
+        libmagic still reports text/plain for ``b"name,value\\nfoo,1\\n"`` (the
+        residual threshold this module pins is unchanged), but the structural
+        fallback in ``validate_mime_type`` re-checks it with Polars and admits it
+        as TEXT_CSV because it parses to >= 2 comma-separated columns.
         """
-        from mkobi.models.enums import ErrorCode
+        from mkobi.models.enums import MimeTypeEnum
         from mkobi.services.file_processing import (
             detect_mime_type_from_content,
             validate_mime_type,
         )
-        from mkobi.utils.exceptions import AppException
 
         csv_file = tmp_path / "one_record.csv"
         csv_file.write_bytes(b"name,value\nfoo,1\n")
 
         assert detect_mime_type_from_content(csv_file) == "text/plain"
-        with pytest.raises(AppException) as exc_info:
-            validate_mime_type(csv_file)
-        assert exc_info.value.code == ErrorCode.INVALID_FILE_TYPE
+        assert validate_mime_type(csv_file) == MimeTypeEnum.TEXT_CSV
 
     def test_terminated_boundary_two_records_admitted(self, tmp_path: Path) -> None:
         """Terminated shape at 2 data records sits AT the boundary (admitted).
@@ -375,24 +376,43 @@ class TestMimeTypeDetectionFunction:
         assert detect_mime_type_from_content(csv_file) == "text/csv"
         assert validate_mime_type(csv_file) == MimeTypeEnum.TEXT_CSV
 
-    def test_unterminated_boundary_two_records_refused(self, tmp_path: Path) -> None:
-        """Unterminated shape at 2 data records sits BELOW the boundary (refused).
+    def test_unterminated_boundary_two_records_now_admitted_via_structural_fallback(
+        self, tmp_path: Path
+    ) -> None:
+        """Unterminated shape at 2 data records: libmagic says text/plain, fallback admits.
 
-        VAL-06-012 boundary buffer. Without a trailing newline, two data records
-        are still text/plain, so the real admission path refuses it. This is the
-        lower side of the unterminated threshold.
+        VAL-06-012 boundary buffer, reconciled with ART-101's remediation.
+        libmagic still reports text/plain without a trailing newline, but the
+        structural fallback admits it as TEXT_CSV (>= 2 comma-separated columns).
         """
-        from mkobi.models.enums import ErrorCode
+        from mkobi.models.enums import MimeTypeEnum
         from mkobi.services.file_processing import (
             detect_mime_type_from_content,
             validate_mime_type,
         )
-        from mkobi.utils.exceptions import AppException
 
         csv_file = tmp_path / "unterminated_two.csv"
         csv_file.write_bytes(b"name,value\nfoo,1\nbar,2")
 
         assert detect_mime_type_from_content(csv_file) == "text/plain"
+        assert validate_mime_type(csv_file) == MimeTypeEnum.TEXT_CSV
+
+    def test_comma_free_plain_text_still_refused(self, tmp_path: Path) -> None:
+        """A comma-free text/plain buffer is still refused (the gate is not loosened).
+
+        ART-101 regression. The structural fallback only admits input that
+        parses to >= 2 comma-separated columns. A plain-prose buffer with no
+        commas parses to one column, so it stays a refusal and escapes as
+        ``AppException(ErrorCode.INVALID_FILE_TYPE)`` — preserving the deliberate
+        "plain text without csv structure" rejection.
+        """
+        from mkobi.models.enums import ErrorCode
+        from mkobi.services.file_processing import validate_mime_type
+        from mkobi.utils.exceptions import AppException
+
+        csv_file = tmp_path / "plain_text.csv"
+        csv_file.write_bytes(b"hello world\nfoo bar\nbaz qux\n")
+
         with pytest.raises(AppException) as exc_info:
             validate_mime_type(csv_file)
         assert exc_info.value.code == ErrorCode.INVALID_FILE_TYPE

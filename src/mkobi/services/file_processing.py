@@ -9,6 +9,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import magic
+import polars as pl
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.config import get_config
@@ -46,6 +47,24 @@ def detect_mime_type_from_content(file_path: Path) -> str:
     return detected_mime or "application/octet-stream"
 
 
+def _is_structurally_csv(file_path: Path) -> bool:
+    """Structural CSV check via Polars.
+
+    libmagic reports text/plain for valid CSVs that are small or lack a
+    trailing newline. This helper confirms whether the bytes are structurally
+    CSV by attempting a lightweight pl.read_csv parse with n_rows=10 and
+    raise_if_empty=False.
+
+    Admission requires at least two columns; a single-column parse is plain
+    text, not CSV.
+    """
+    try:
+        df = pl.read_csv(file_path, n_rows=10, raise_if_empty=False)
+    except pl.exceptions.PolarsError:
+        return False
+    return bool(df.shape[1] >= 2)
+
+
 def validate_mime_type(file_path: Path) -> MimeTypeEnum:
     """Validate MIME-type of uploaded file by detecting from content.
 
@@ -71,6 +90,12 @@ def validate_mime_type(file_path: Path) -> MimeTypeEnum:
 
     allowed_mime_types = MimeTypeEnum.allowed_values()
     if detected_mime not in allowed_mime_types:
+        if detected_mime == "text/plain" and _is_structurally_csv(file_path):
+            logger.info(
+                "MIME fallback admitted text/plain as CSV: %s",
+                file_path.name,
+            )
+            return MimeTypeEnum.TEXT_CSV
         logger.error(
             "Invalid MIME-type detected: %s. Allowed: %s",
             detected_mime,
