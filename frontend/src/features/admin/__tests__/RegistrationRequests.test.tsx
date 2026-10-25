@@ -1,0 +1,207 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { toast } from 'react-hot-toast'
+
+// The established admin-UI idiom: a hoisted module mock of the admin API client
+// plus a mocked toast renderer. No MSW / axios-mock-adapter is used anywhere in
+// this suite.
+vi.mock('../api/adminApi', () => ({
+  getRegistrationRequests: vi.fn(),
+  approveRequest: vi.fn(),
+  rejectRequest: vi.fn(),
+  retrieveTempPassword: vi.fn(),
+}))
+
+vi.mock('react-hot-toast', () => ({
+  toast: { error: vi.fn(), success: vi.fn() },
+}))
+
+import {
+  getRegistrationRequests,
+  approveRequest,
+  rejectRequest,
+  retrieveTempPassword,
+} from '../api/adminApi'
+import { RegistrationRequests } from '../ui/RegistrationRequests'
+import type { RegistrationRequestItem } from '../../../shared/types/api.types'
+
+const mockListRequests = vi.mocked(getRegistrationRequests)
+const mockApproveRequest = vi.mocked(approveRequest)
+const mockRejectRequest = vi.mocked(rejectRequest)
+const mockRetrieveTempPassword = vi.mocked(retrieveTempPassword)
+const mockToast = vi.mocked(toast)
+
+// Both the approve and the retrieval steps travel through React Query's
+// mutationFn, which appends a context argument after the variables. The first
+// argument is the row id the component actually passes.
+const firstArg = <T,>(fn: { mock: { calls: unknown[][] } }): T => fn.mock.calls[0]?.[0] as T
+
+const RETRIEVAL_TOKEN = 'retrieval-token-abc'
+const TEMP_PASSWORD = 'Tmp-Passw0rd!42'
+
+const pendingRequest: RegistrationRequestItem = {
+  id: 'req-1',
+  email: 'pending@example.com',
+  status: 'pending',
+  created_at: '2026-01-02T10:00:00Z',
+}
+
+const approvedRequest: RegistrationRequestItem = {
+  id: 'req-2',
+  email: 'approved@example.com',
+  status: 'approved',
+  created_at: '2026-01-01T09:00:00Z',
+}
+
+function renderAdmin() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <RegistrationRequests />
+    </QueryClientProvider>,
+  )
+}
+
+describe('RegistrationRequests', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('renders the pending requests after the list loads', async () => {
+    mockListRequests.mockResolvedValue([pendingRequest, approvedRequest])
+
+    renderAdmin()
+
+    expect(await screen.findByText('pending@example.com')).toBeInTheDocument()
+    expect(screen.getByText('approved@example.com')).toBeInTheDocument()
+    // Status cells render their chip labels.
+    expect(screen.getByText('pending')).toBeInTheDocument()
+    expect(screen.getByText('approved')).toBeInTheDocument()
+  })
+
+  it('only renders the Approve/Reject actions on rows whose status is pending', async () => {
+    mockListRequests.mockResolvedValue([pendingRequest, approvedRequest])
+
+    renderAdmin()
+    const pendingRow = (await screen.findByText('pending@example.com')).closest('[role="row"]')
+    const approvedRow = screen.getByText('approved@example.com').closest('[role="row"]')
+    expect(pendingRow).not.toBeNull()
+    expect(approvedRow).not.toBeNull()
+
+    // The pending row exposes both admin actions...
+    expect(within(pendingRow as HTMLElement).getByRole('menuitem', { name: 'Approve' })).toBeInTheDocument()
+    expect(within(pendingRow as HTMLElement).getByRole('menuitem', { name: 'Reject' })).toBeInTheDocument()
+    // ...while the already-approved row exposes neither.
+    expect(within(approvedRow as HTMLElement).queryByRole('menuitem', { name: 'Approve' })).not.toBeInTheDocument()
+    expect(within(approvedRow as HTMLElement).queryByRole('menuitem', { name: 'Reject' })).not.toBeInTheDocument()
+  })
+
+  it('runs the approve flow: ConfirmDialog → approveRequest → result dialog shows the token', async () => {
+    const user = userEvent.setup()
+    mockListRequests.mockResolvedValue([pendingRequest])
+    mockApproveRequest.mockResolvedValue({
+      message: 'ok',
+      user_id: 'user-1',
+      retrieval_token: RETRIEVAL_TOKEN,
+    })
+    mockRetrieveTempPassword.mockResolvedValue({ temp_password: TEMP_PASSWORD })
+
+    renderAdmin()
+
+    // Open the confirmation from the row action.
+    await user.click(await screen.findByRole('menuitem', { name: 'Approve' }))
+
+    const confirmDialog = await screen.findByRole('dialog')
+    expect(within(confirmDialog).getByText('Approve Registration Request')).toBeInTheDocument()
+    expect(within(confirmDialog).getByText(/pending@example\.com/)).toBeInTheDocument()
+
+    // Confirming calls the API with the row's id.
+    await user.click(within(confirmDialog).getByRole('button', { name: 'Approve' }))
+    await waitFor(() => {
+      expect(mockApproveRequest).toHaveBeenCalled()
+    })
+    expect(firstArg<string>(mockApproveRequest)).toBe('req-1')
+
+    // The retrieval step is offered, and retrieving surfaces the temp password.
+    const retrieveDialog = await screen.findByRole('dialog')
+    expect(within(retrieveDialog).getByText('Retrieve Password')).toBeInTheDocument()
+    await user.click(within(retrieveDialog).getByRole('button', { name: 'Show Password' }))
+
+    await waitFor(() => {
+      expect(mockRetrieveTempPassword).toHaveBeenCalled()
+    })
+    expect(firstArg<string>(mockRetrieveTempPassword)).toBe(RETRIEVAL_TOKEN)
+    const resultDialog = await screen.findByRole('dialog')
+    expect(within(resultDialog).getByText('Password Reset')).toBeInTheDocument()
+    expect(within(resultDialog).getByDisplayValue(TEMP_PASSWORD)).toBeInTheDocument()
+    expect(mockToast.success).toHaveBeenCalled()
+  })
+
+  it('shows an error toast when the approve request fails', async () => {
+    const user = userEvent.setup()
+    mockListRequests.mockResolvedValue([pendingRequest])
+    mockApproveRequest.mockRejectedValue(new Error('boom'))
+
+    renderAdmin()
+
+    await user.click(await screen.findByRole('menuitem', { name: 'Approve' }))
+    const confirmDialog = await screen.findByRole('dialog')
+    await user.click(within(confirmDialog).getByRole('button', { name: 'Approve' }))
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalledWith('Failed to approve request')
+    })
+    // No retrieval offered on failure.
+    expect(screen.queryByText('Retrieve Password')).not.toBeInTheDocument()
+  })
+
+  it('reports the retrieval failure inline when the temp password cannot be fetched', async () => {
+    const user = userEvent.setup()
+    mockListRequests.mockResolvedValue([pendingRequest])
+    mockApproveRequest.mockResolvedValue({
+      message: 'ok',
+      user_id: 'user-1',
+      retrieval_token: RETRIEVAL_TOKEN,
+    })
+    mockRetrieveTempPassword.mockRejectedValue(new Error('expired'))
+
+    renderAdmin()
+
+    await user.click(await screen.findByRole('menuitem', { name: 'Approve' }))
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Approve' }),
+    )
+    const retrieveDialog = await screen.findByRole('dialog')
+    await user.click(within(retrieveDialog).getByRole('button', { name: 'Show Password' }))
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalledWith('Password expired or already retrieved')
+    })
+    expect(
+      await within(screen.getByRole('dialog')).findByText('Password expired or already retrieved.'),
+    ).toBeInTheDocument()
+  })
+
+  it('rejects a pending request through the ConfirmDialog', async () => {
+    const user = userEvent.setup()
+    mockListRequests.mockResolvedValue([pendingRequest])
+    mockRejectRequest.mockResolvedValue(undefined)
+
+    renderAdmin()
+
+    await user.click(await screen.findByRole('menuitem', { name: 'Reject' }))
+    const confirmDialog = await screen.findByRole('dialog')
+    expect(within(confirmDialog).getByText('Reject Registration Request')).toBeInTheDocument()
+
+    await user.click(within(confirmDialog).getByRole('button', { name: 'Reject' }))
+    await waitFor(() => {
+      expect(mockRejectRequest).toHaveBeenCalled()
+    })
+    expect(firstArg<string>(mockRejectRequest)).toBe('req-1')
+    expect(mockToast.success).toHaveBeenCalledWith('Request rejected successfully')
+  })
+})
