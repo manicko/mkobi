@@ -12,7 +12,7 @@ vi.mock('react-hot-toast', () => ({
   },
 }))
 
-import type { Token } from '../types/api.types'
+import type { Token } from '../../types/api.types'
 import { axiosInstance } from '../axiosInstance'
 import { ErrorCode } from '../../types/enums'
 import {
