@@ -235,6 +235,10 @@ Representative sizing evidence (no CSV parsing):35 files total352,112,434 compre
 
 Compatibility boundary: reupload_required refuses managed APPEND until explicit clear-data removes incompatible bases and advances epoch. Clear-data follows the existing EDIT upload/OVERWRITE capability; B06 provides destructive confirmation. Installed RQ2.9.1 features, not unverified3.0-only documentation, control delivery implementation.
 
+## B04 preparation
+
+[Preparatory query audit](./_code-context/theiss-b04-query-context.md) identifies capped-before-grouping reads, unconditional legacy predicates, absent managed calculations/unavailable values, ISO comparison gaps and generation consistency. Refresh accepted B02/B03 interfaces before Researcher and Planner choose the implementation. B04 owns contextual managed options alongside chart queries; B05 consumes the resulting contract. No query implementation or runtime acceptance yet.
+
 ## Verification ledger
 
 - Stage0: independent static audit returned; context preserved in linked artifact.
