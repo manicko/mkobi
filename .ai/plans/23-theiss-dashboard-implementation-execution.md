@@ -12,9 +12,9 @@ Use existing APPEND UPSERT once per merged multi-file batch: replace matching ex
 
 | Block | Deliverable | Dependencies | Risk / agents | Status |
 |---|---|---|---|---|
-| B01 | Trusted resource contracts, Theiss definitions, package-data inclusion and pure canonical preparation | Initial audit | Moderate: initial Auditor + Planner, then Implementor | In progress |
-| B02 | Activated binding/state, stable IDs, atomic provisioning and managed-write guards | B01 | High: Auditor -> Researcher -> Planner -> Validator -> Implementor | Pending |
-| B03 | Durable multi-file batch, period-only warning, atomic APPEND publication, progress/cleanup and data-only reset | B02 | High: all five agents sequentially | Pending |
+| B01 | Trusted resource contracts, Theiss definitions, package-data inclusion and pure canonical preparation | Initial audit | Moderate: initial Auditor + Planner, then Implementor | Accepted, `85b21f11` |
+| B02 | Activated binding/state, stable IDs, atomic provisioning and managed-write guards | B01 | High: Auditor -> Researcher -> Planner -> Validator -> Implementor | Implementation in progress |
+| B03 | Durable multi-file batch, period-only warning, atomic APPEND publication, progress/cleanup and data-only reset | B02 | High: all five agents sequentially | Scoped research |
 | B04 | Server-side chart queries, filtering/folding/regrouping and all11 calculations | B03 | High: all five agents sequentially | Pending |
 | B05 | Generic managed dashboard layout, filters and all11 chart presentations | B04 | Moderate: scoped Auditor + Planner; Researcher for runtime uncertainty; Validator if legacy paths change | Pending |
 | B06 | Batch upload UI, Load/Cancel warning, truthful progress and clear-data action | B03, B05 | High: all five agents sequentially | Pending |
@@ -78,6 +78,9 @@ files:
   - path: pyproject.toml
     targets:
       - {type: config, name: tool.setuptools.package-data}
+  - path: frontend/src/shared/types/enums.ts
+    targets:
+      - {type: constant, name: SERVER_ONLY_FAMILIES classification only}
   - path: tests/dashboard_packages/test_resource_contracts.py
   - path: tests/dashboard_packages/test_theiss_preprocessing.py
 changes:
@@ -198,9 +201,41 @@ Auditor, 2026-10-26. Examined activation state, stable identities, provisioning 
 
 Researcher handoff: select minimal transaction/ownership/state paths; decide exact scatter migration timing from B02 activation scope. Verification still needed: rollback after late child failure, concurrent sync/delete, no-op and rename identity, shared-object guard coverage, authorization, binding round trips and data compatibility transitions. Docker services were already healthy per coordinator; no new runtime verification was required for this static audit.
 
+### B02 context_r - selected implementation path
+
+Independent Researcher returned this selection after the scoped audit. Static research only; implementation and runtime checks are pending. Composing committing CRUD services fails atomicity; adding transaction switches throughout legacy CRUD is broader than needed. Select a dedicated commit-free provisioning service over existing flush-only repositories, retaining ordinary CRUD contracts.
+
+1. Authenticated HTTP route owns one commit/rollback in its existing auth-autobegun session; no blind `db.begin()`, nested commits or savepoint substitution. Lock target dashboard, reload authoritative state and hold through commit. Coordinate deletion and ordinary managed-state writes with the same boundary.
+2. Trusted registry HTTP preview/create/sync; B01 CLI remains validation-only. Creation requires system ADMIN; target preview/sync requires dashboard ADMIN with system bypass, rechecked in the service. Preview is write-free; apply recomputes its diff under lock. Preserve ACLs and creator attribution.
+3. Declare optional typed binding and separate data state in dashboard schemas/serialization. Binding: definition/processor identity and version, validated full snapshot, full/data-contract fingerprints, definition revision and local/runtime UUID maps. Data state: published revision, reset epoch, published contract fingerprint and empty/compatible/reupload-required status. Serialize JSON mode and replace full JSONB config; prevent ordinary forged/erased state.
+4. Verify runtime objects on no-op; preserve IDs, ACLs, revisions, epoch and data. Presentation changes preserve compatible data. Eligibility/mapping/processor/grain/base changes advance epoch and mark reupload-required after explicit invalidation acknowledgement; incompatible reads are refused. Actual reupload/reset belongs B03.
+5. Persist local ID maps, initially UUID5 from dashboard/package/entity/local-key. Titles/versions are not identity. Dashboard-owned namespaced filter/layout objects isolate instances. Rename retained rows, never delete/recreate retained graphs. Preserve other dashboards' objects.
+6. Dimension controls use supported legacy filter types with canonical-field resolution through the managed binding; runtime option keys remain Filter.name. Preserve unmanaged name-based behavior. Measure, display folding, profile year and threshold retain typed scope and are not unconditional row predicates; RANGE remains retired.
+7. Cover direct/alias graph and processing writes, dashboard config/layout changes, shared filter/layout mutations and service-bypassing bind/unbind routes. Inspect all references, protect owned names and prevent cross-dashboard attachment. Reject managed ingestion through legacy admission/worker until B03, including generic jobs queued before activation.
+8. B02 adds GraphType.SCATTER via forward Alembic migration without changing baseline, plus cross-tier parity. Persist all11 actual graph rows. Keep full semantics in typed snapshot and project only declared host graph/processing keys; coupled graph config schemas must remain aligned.
+
+Required checks: late-child rollback from another session; authorization/autobegin; concurrent sync/delete/generic writes; no-op/rename/name swaps preserving data/access; JSON round trips and forgery prevention; all shared/direct/alias guard paths; canonical options; queued generic-job rejection; incompatible reads; forward migration on existing DB. Planner resolves exact B01 interface integration; Validator must accept before implementation.
+
+### B02 pre-implementation validation
+
+Independent Validator: **GO WITH CONCRETE CHANGES**, static review only. B01 accepted commit satisfies its prerequisite; B02 code remains gated until corrections are revalidated.
+
+1. Own `api/routes/filter_values.py::get_filter_values_endpoint` and preserve AppException before the generic exception handler; prove incompatible options produce the intended RFC7807 response without stale values.
+2. Specify request-scoped actor injection into guards through DI, preserve unmanaged permissions, recheck effective authorization after locks, and explicitly refresh identity-map state (`refresh`/`populate_existing`). Exercise objects loaded before waiting, then activation/authorization changes.
+3. Managed deletion must capture verified ownership and remove only now-unreferenced mapped filters/layout in the same transaction. Preserve unrelated/shared objects; prove late-failure rollback.
+4. Explicitly reuse existing ErrorCodes, or own both exception status/title maps and frontend parity for additions. The import-time vocabulary guard prevents unmapped members.
+
+Use independent root database sessions for durable rollback/concurrency evidence; the ordinary savepoint fixture is insufficient. Planner incorporated all four corrections. Revalidation found one remaining semantic-anchor typo, corrected both occurrences to `_ERROR_CODE_TITLE_MAP`; the independent Validator then returned **GO**. B02 implementation started only after that GO and accepted B01 commit.
+
+## B03 preparation
+
+[Preparatory independent audit](./_code-context/theiss-b03-ingestion-context.md) records staging visibility, durable delivery/QUEUED gaps, one-publication correctness, progress attribution, bounded preparation, cleanup ownership, period warning and reset-epoch seams. Static evidence only; Researcher is selecting the bounded implementation path. B02 interfaces must be refreshed after its accepted commit.
+
 ## Verification ledger
 
 - Stage0: independent static audit returned; context preserved in linked artifact.
+- Initial execution plan and audit context committed as `370e452`.
 - Environment: test-db/test-redis started successfully and healthy; no production data changed.
-- B01: implementation started; checks and commit pending.
+- B01 accepted and committed as `85b21f11`: 53 focused backend tests passed in2.01s; scoped Ruff and mypy passed (7files); CLI validated11charts/8controls/4measures; frontend enum parity26passed; git diff --check passed. Resource-only server classifications and the pre-existing missing HealthStatus classification were the only frontend edits. Null/value checks remain lazy until collection; schema errors are immediate. No real exports or runtime integration changed.
+- B02: independent Auditor/Researcher/Planner completed; corrected [THEISS-B02.yaml](../tasks/THEISS-B02.yaml) received independent pre-implementation GO. The single Implementor started B02; runtime acceptance and commit remain pending.
 - Final validation and real-data acceptance have not run. Do not claim the dashboard operational until B07/V01 pass.

@@ -1,0 +1,539 @@
+id: THEISS-B02
+title: Activate dashboard packages atomically with stable identities and managed-write protection
+status: pending
+priority: high
+depends_on:
+  - THEISS-B01
+blocked_by:
+  - THEISS-B01 acceptance and commit
+  - B02 independent pre-implementation Validator approval
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B02 preparation, context_a and selected Researcher context_r
+specification_reference: C:/py_dev/mkobi/.ai/problems/01_theiss_real_data_dashboard_spec.md
+
+description: >
+  Add authenticated preview and atomic create/sync operations for trusted dashboard
+  packages. Persist the complete activated definition, stable runtime mappings and
+  separate data compatibility state in the existing dashboard JSONB configuration.
+  Protect package-owned entities against generic mutations and prevent legacy uploads
+  from publishing into managed dashboards.
+
+goals:
+  - Persist all eleven real Theiss graph rows, including scatter.
+  - Preserve runtime identities, permissions and compatible data across synchronization.
+  - Make activation failure atomic across every child entity and binding.
+  - Close direct, indirect, alias and concurrent mutation bypasses.
+  - Establish explicit contracts for B03 publication and B04 reads without implementing them.
+
+extra_context:
+  prerequisites:
+    - Read AGENTS.md and the Implementor column of .codex/agent-permissions.md.
+    - Read the final specification, B02 context_a and selected context_r.
+    - Consume accepted B01 models and registry from commit 85b21f11; do not replace their contracts speculatively.
+    - Check Docker test-db/test-redis health before checks; coordinator reports ports 5434/6381.
+    - One Implementor at a time; parent owns exact-file commits.
+  ownership:
+    - You are not alone in the codebase; preserve other agents' and users' changes.
+    - Do not edit plans, existing audit files, unrelated task files, .gitignore or .kilo.
+    - Preserve installed React19/MUI9 and all unrelated user deletions.
+  supported_operations:
+    - Create a new managed dashboard from a trusted package.
+    - Sync an already managed dashboard bound to the same package key.
+    - Reject adoption of unmanaged dashboards and cross-package rebinding.
+  non_goals:
+    - Durable batches, overlap warning, clear-data endpoint or publication implementation.
+    - Chart query calculations, cascading options or chart rendering.
+    - Real-data import, startup seeding or provisioning CLI.
+    - Broad CRUD transaction redesign or dependency upgrades.
+    - Editing the initial schema migration.
+    - Product documentation changes; record implemented contract details for D01.
+
+files:
+  - path: src/mkobi/models/dashboard_package.py
+    targets:
+      - {type: class, name: DashboardPackageBinding}
+      - {type: class, name: DashboardPackageRuntimeIds}
+      - {type: class, name: DashboardPackageDataState}
+      - {type: class, name: DashboardPackagePreviewRequest}
+      - {type: class, name: DashboardPackageApplyRequest}
+      - {type: class, name: DashboardPackagePreview}
+      - {type: class, name: DashboardPackageApplyResult}
+  - path: src/mkobi/models/dashboard.py
+    targets:
+      - {type: class, name: _DashboardConfigBase}
+      - {type: class, name: DashboardConfig}
+      - {type: class, name: DashboardWriteConfig}
+  - path: src/mkobi/models/enums.py
+    targets:
+      - {type: class, name: GraphType}
+      - {type: class, name: ErrorCode}
+      - {type: module, name: package lifecycle StrEnum vocabulary}
+  - path: src/mkobi/utils/exceptions.py
+    targets:
+      - {type: module, name: _ERROR_CODE_STATUS_MAP}
+      - {type: module, name: _ERROR_CODE_TITLE_MAP}
+      - {type: module, name: error vocabulary completeness guard}
+  - path: src/mkobi/services/dashboard_package_service.py
+    targets:
+      - {type: class, name: DashboardPackageService}
+      - {type: method, name: DashboardPackageService.preview}
+      - {type: method, name: DashboardPackageService.apply}
+  - path: src/mkobi/services/managed_dashboard_guard.py
+    targets:
+      - {type: class, name: ManagedDashboardGuard}
+      - {type: method, name: ManagedDashboardGuard.__init__}
+      - {type: module, name: managed ownership, compatibility and canonical-field helpers}
+  - path: src/mkobi/interfaces/service_interfaces.py
+    targets:
+      - {type: class, name: IDashboardPackageService}
+  - path: src/mkobi/interfaces/repository_interfaces.py
+    targets:
+      - {type: class, name: ILayoutRepository}
+  - path: src/mkobi/db/repositories/layout_repo.py
+    targets:
+      - {type: class, name: LayoutRepository}
+      - {type: method, name: LayoutRepository.get_dashboard_ids_for_layout}
+  - path: src/mkobi/api/routes/dashboard_packages.py
+    targets:
+      - {type: function, name: preview_dashboard_package_endpoint}
+      - {type: function, name: apply_dashboard_package_endpoint}
+  - path: src/mkobi/api/routes/dashboards.py
+    targets:
+      - {type: module, name: combined dashboard router}
+  - path: src/mkobi/api/deps.py
+    targets:
+      - {type: function, name: get_managed_dashboard_guard}
+      - {type: function, name: get_dashboard_package_service}
+      - {type: function, name: get_dashboard_service}
+      - {type: function, name: get_graph_service}
+      - {type: function, name: get_filter_service}
+      - {type: function, name: get_layout_service}
+      - {type: function, name: get_processing_config_service}
+      - {type: function, name: get_filter_values_service}
+      - {type: function, name: get_data_service}
+  - path: src/mkobi/services/dashboard_service.py
+    targets:
+      - {type: method, name: DashboardService.create_dashboard}
+      - {type: method, name: DashboardService.update_dashboard}
+      - {type: method, name: DashboardService.delete_dashboard}
+      - {type: method, name: DashboardService._dashboard_to_read}
+  - path: src/mkobi/services/graph_service.py
+    targets:
+      - {type: method, name: GraphService.create}
+      - {type: method, name: GraphService.update}
+      - {type: method, name: GraphService.delete}
+      - {type: method, name: GraphService.create_graph}
+      - {type: method, name: GraphService.update_graph}
+      - {type: method, name: GraphService.delete_graph}
+  - path: src/mkobi/services/filter_service.py
+    targets:
+      - {type: method, name: FilterService.create_filter}
+      - {type: method, name: FilterService.update_filter}
+      - {type: method, name: FilterService.delete_filter}
+  - path: src/mkobi/services/layout_service.py
+    targets:
+      - {type: method, name: LayoutService.create_layout}
+      - {type: method, name: LayoutService.update_layout}
+      - {type: method, name: LayoutService.delete_layout}
+  - path: src/mkobi/services/processing_config_service.py
+    targets:
+      - {type: method, name: ProcessingConfigService.upsert}
+      - {type: method, name: ProcessingConfigService.delete}
+      - {type: class, name: ProcessingConfigService legacy mutation aliases}
+  - path: src/mkobi/api/routes/dashboards_filters.py
+    targets:
+      - {type: function, name: bind_filter_endpoint}
+      - {type: function, name: unbind_filter_endpoint}
+  - path: src/mkobi/services/data_service.py
+    targets:
+      - {type: method, name: DataService._execute_upload}
+      - {type: method, name: DataService._get_aggregated_data_with_session}
+      - {type: method, name: DataService.get_bounded_aggregated_data}
+      - {type: method, name: DataService.count_dashboard_aggregated_data}
+      - {type: method, name: DataService._get_available_metrics_with_session}
+      - {type: method, name: DataService._get_available_dimensions_with_session}
+      - {type: method, name: DataService.validate_filter_values}
+  - path: src/mkobi/services/filter_values_service.py
+    targets:
+      - {type: method, name: FilterValuesService.get_filter_values}
+  - path: src/mkobi/api/routes/filter_values.py
+    targets:
+      - {type: function, name: get_filter_values_endpoint}
+  - path: src/mkobi/services/aggregation_service.py
+    targets:
+      - {type: method, name: AggregationService.aggregate_for_dashboard}
+      - {type: method, name: AggregationService.extract_filter_values}
+  - path: src/mkobi/workers/data_worker.py
+    targets:
+      - {type: function, name: _process_csv_file_async}
+      - {type: function, name: _store_aggregates}
+  - path: alembic/versions/000000000001_add_scatter_graph_type.py
+    targets:
+      - {type: function, name: upgrade}
+      - {type: function, name: downgrade}
+  - path: frontend/src/shared/types/enums.ts
+    targets:
+      - {type: module, name: GraphType and package lifecycle enum mirrors}
+  - path: frontend/src/shared/types/api.types.ts
+    targets:
+      - {type: module, name: DashboardConfig and typed package lifecycle contracts}
+  - path: frontend/src/shared/types/__tests__/enums.test.ts
+    targets:
+      - {type: module, name: GraphType and enum parity assertions}
+  - path: tests/dashboard_packages/test_package_lifecycle.py
+  - path: tests/dashboard_packages/test_package_provisioning_api.py
+  - path: tests/dashboard_packages/test_package_managed_guards.py
+  - path: tests/dashboard_packages/test_package_concurrency.py
+  - path: tests/dashboard_packages/test_package_data_boundaries.py
+  - path: tests/dashboard_packages/test_scatter_migration.py
+
+read_only_dependencies:
+  - src/mkobi/dashboard_packages/models.py
+  - src/mkobi/dashboard_packages/registry.py
+  - src/mkobi/dashboard_packages/theiss/
+  - src/mkobi/db/advisory_lock.py
+  - src/mkobi/db/repositories/dashboard_repo.py
+  - src/mkobi/db/repositories/graph_repo.py
+  - src/mkobi/db/repositories/filter_repo.py
+  - src/mkobi/db/repositories/processing_config_repo.py
+  - src/mkobi/db/repositories/dashboard_filter_repo.py
+  - src/mkobi/db/repositories/access_repo.py
+  - src/mkobi/core/permissions.py
+  - src/mkobi/models/types.py
+  - src/mkobi/models/graph.py
+  - src/mkobi/api/routes/graphs.py
+  - src/mkobi/api/routes/dashboards_graphs.py
+  - src/mkobi/api/routes/data.py
+  - src/mkobi/api/routes/upload.py
+
+changes:
+  - action: add_contracts
+    description: >
+      Declare optional package_binding and separate package_data_state in the shared
+      dashboard config schema. Binding contains package key/schema/version,
+      processor key/version, complete validated DashboardPackageDefinition snapshot,
+      deterministic full fingerprint, deterministic data-contract fingerprint,
+      definition revision and typed local-key-to-runtime-UUID maps. Data state contains
+      published revision, reset epoch, published contract fingerprint and
+      empty/compatible/reupload_required status. Preserve tolerant legacy filter reads.
+      Use model_dump(mode="json") and replace the complete JSONB value; do not depend
+      on in-place nested JSON tracking. Mirror contracts in TypeScript.
+
+  - action: define_error_contract
+    description: >
+      Reuse existing ErrorCode values for authorization, missing dashboards and
+      ordinary validation failures. Add exactly one lifecycle-specific error code,
+      DASHBOARD_PACKAGE_DATA_INCOMPATIBLE, for refusing stale aggregate/options reads;
+      map it to HTTP 409 and title "Dashboard data requires reupload" in
+      _ERROR_CODE_STATUS_MAP and _ERROR_CODE_TITLE_MAP. Maintain the exceptions module's import-time
+      error-vocabulary completeness guard and the frontend ErrorCode mirror/parity
+      assertions. Do not add other lifecycle codes without a demonstrated contract need.
+      In get_filter_values_endpoint, propagate AppException before the generic Exception
+      handler so the intended RFC 7807 code/status survives the HTTP boundary.
+
+  - action: add_forward_migration
+    description: >
+      Add GraphType.SCATTER and the matching frontend value. Add a forward revision
+      extending PostgreSQL graph_type after the existing baseline. Leave the baseline
+      unchanged and retain existing enum labels and data. Avoid rebuilding the enum
+      on downgrade or silently recoding scatter rows; make any irreversible enum
+      retention explicit. Test upgrade from an existing baseline database, followed
+      by scatter insertion in a later transaction.
+
+  - action: add_preview
+    description: >
+      Add POST /dashboards/packages/{package_key}/preview and
+      POST /dashboards/packages/{package_key}/apply, registered before conflicting
+      dashboard UUID routes. Requests select only a trusted registry key, optional
+      target dashboard UUID and necessary operation fields; never accept executable
+      paths, arbitrary definitions or processor imports from the caller.
+      Preview validates the complete resource and computes an inspectable semantic
+      diff without persistent writes, including create/update/remove operations,
+      identity preservation, compatibility impact and required acknowledgement.
+      Preview with no target and create require system-admin rights. Target preview
+      and sync require dashboard-admin rights with the existing system-admin bypass.
+      The service repeats authorization for direct callers.
+
+  - action: add_atomic_provisioning
+    description: >
+      Implement a dedicated commit-free DashboardPackageService over existing
+      flush-only repositories, including creator ADMIN grant. Never compose legacy
+      committing mutation services. The HTTP apply boundary owns the single commit
+      and rollback on the session already autobegun by authentication/read queries;
+      do not enter a naive db.begin(), commit a nested transaction or use a savepoint
+      to mask internal commits. Acquire the existing dashboard rebuild advisory lock
+      before authoritative target reload and retain it through HTTP commit.
+      Revalidate target existence, binding, permission and diff under that lock.
+      Force authoritative ORM freshness after acquiring the lock with explicit
+      refresh or a populate_existing query for the dashboard and any already-loaded
+      affected objects; repository.get alone can return stale identity-map objects.
+      A create request chooses its dashboard UUID before deriving child identities.
+      Reject unmanaged target adoption and cross-package rebinding.
+
+  - action: reconcile_stable_entities
+    description: >
+      Derive initial child UUIDs with UUID5 from a fixed namespace plus dashboard UUID,
+      package key, entity kind and immutable local key. Persist and reuse maps.
+      Reconcile graphs by mapped UUID, never mutable title/name. Rename and title
+      swaps must survive unique dashboard/name constraints without deleting and
+      recreating graph rows. Use transaction-local collision-safe intermediate names
+      when needed. Use dashboard-owned filter/layout names
+      pkg.<dashboard_uuid>.<local_key>. Resolve only mapped, verified owned entities;
+      reject identity collisions or ownership drift. Do not mutate another
+      dashboard's objects. Diff removals explicitly and include their data impact;
+      never infer that unknown unrelated objects should be deleted.
+      Reapply verifies actual runtime objects rather than trusting fingerprint
+      equality alone. A true no-op performs no definition/state rewrite and
+      preserves IDs, ACLs, attribution, revisions, epoch and data.
+
+  - action: project_host_contracts
+    description: >
+      Persist all eleven graph rows using BAR for declared bar capabilities and
+      SCATTER for scatter. Keep complete presentation/calculation/scope semantics in
+      the typed root snapshot; project only already declared host graph config keys.
+      Do not inject arbitrary chart dictionaries into GraphConfigDict.
+      A newly necessary host key requires coordinated GraphConfigDict and
+      GraphConfigModel changes and review; report the need before expanding scope.
+      Persist processing settings as a valid existing host projection while keeping
+      the canonical package processing contract in the snapshot.
+      Project dimension-backed filters only through supported legacy types.
+      Preserve measure, numeric threshold, brand display grouping and scoped control
+      semantics in the typed snapshot; never restore RANGE or turn them into
+      unconditional row predicates.
+
+  - action: track_compatibility
+    description: >
+      Compute the full fingerprint from canonical JSON of the entire validated
+      definition. Compute the data-contract fingerprint from ingestion and retained
+      base semantics, including eligibility, source/canonical mappings and parsing,
+      processor/version, retained grain, chart base dimensions and additive measure
+      bases. Exclude mutable labels/layout/presentation from that projection.
+      Presentation-only sync advances definition revision while preserving published
+      data, options, published revision and reset epoch.
+      Data-contract changes require an explicit apply request acknowledgement before
+      any writes. Accepted changes advance definition revision and reset epoch and
+      mark existing published data reupload_required; retain the published contract
+      fingerprint so stale data cannot masquerade as current. A new instance starts
+      empty with no published contract. Do not implement reset/publication here.
+      Refuse incompatible aggregate, metric/dimension and option reads with
+      AppException/ErrorCode instead of serving old values or reporting false empty data.
+
+  - action: protect_mutation_boundaries
+    description: >
+      Add shared commit-free ownership/guard logic, called inside existing mutation
+      transactions before writes. Coordinate dashboard-scoped mutations and deletion
+      with the same advisory lock; reload authoritative state after acquisition.
+      Reject package-owned config/layout/graph/processing edits through generic
+      services, aliases and every HTTP entry path, including system-admin callers.
+      Ordinary create/update cannot forge, replace, clear or omit-away binding/state.
+      Preserve ACL operations and ordinary unmanaged CRUD.
+      Guard global filter/layout updates and deletes against every referencing managed
+      dashboard, not one layout reference. Add plural layout-reference repository
+      enumeration and interface contract. Check reserved owned-name creation and
+      rename, direct repository-based bind/unbind routes, and cross-dashboard
+      attachment of owned filters/layouts. Multi-dashboard locks use a deterministic
+      UUID order, with references rechecked before mutation. No permission or guard
+      check made solely before waiting on a lock is authoritative.
+
+  - action: inject_request_actor
+    description: >
+      Make ManagedDashboardGuard.__init__ accept actor_user_id: UUID | None together
+      with the injected repositories it needs. Add request-scoped
+      get_managed_dashboard_guard(current_user=Depends(get_current_user_dependency),
+      repositories=Depends(...)); it passes only current_user.id as the actor identity,
+      not a trusted snapshot of role/permissions. Wire that same request guard through
+      get_dashboard_service, get_graph_service, get_filter_service, get_layout_service,
+      get_processing_config_service, get_filter_values_service and get_data_service,
+      and into the direct bind/unbind endpoints. Place dependency factories after
+      their authentication dependency definitions as necessary to avoid forward name
+      evaluation problems. Mutation service constructors accept an optional injected
+      guard without breaking existing positional constructor arguments.
+      Preserve existing direct-service unmanaged compatibility: when no request actor
+      is supplied, existing unmanaged service calls retain their previous behavior;
+      protected package operations still reject missing actor identity. HTTP callers
+      always receive the authenticated request guard. After lock acquisition, reload
+      effective user role/active state and applicable dashboard ACL using fresh queries,
+      then repeat the operation's existing authorization requirement. Preserve each
+      unmanaged operation's existing permission level; do not raise editor operations
+      to dashboard-admin merely because the guard now has an actor. Package create
+      still requires system admin and same-package target sync dashboard admin with
+      system-admin bypass. Do not trust authorization computed before a lock wait.
+
+  - action: clean_owned_globals_on_delete
+    description: >
+      Under DashboardService.delete_dashboard's coordination lock, freshly load and
+      verify the managed binding and capture its mapped owned filter/layout references
+      before deleting the dashboard. After dashboard deletion/relationship flush,
+      enumerate all remaining references and delete only those captured, verified
+      package-owned global filter/layout objects that are now unreferenced. Preserve
+      every unrelated object and every still-shared object. Perform dashboard deletion,
+      owned-global cleanup and the existing service commit in the same transaction;
+      any late failure rolls all of them back. Never infer ownership from name alone.
+
+  - action: resolve_canonical_fields
+    description: >
+      Resolve a managed filter's runtime name to its canonical dimension via the
+      activated snapshot/runtime mapping wherever grouping or option extraction needs
+      a column. Keep the runtime filter name as option-storage/address identity.
+      Preserve existing unmanaged name-based behavior; do not globally reinterpret
+      every legacy config.field. Exercise both aggregate grouping and option
+      extraction with namespaced filters. This is field resolution only, not B04
+      query folding or cascading option behavior.
+
+  - action: fence_legacy_uploads
+    description: >
+      Until B03 provides managed ingestion, reject managed dashboards at legacy upload
+      admission before processing-log/job creation. Independently recheck authoritative
+      binding under the worker's dashboard rebuild lock before aggregate clearing,
+      upsert or option writes. A generic job queued before activation must fail safely
+      after activation. Keep existing processing failure reporting and file cleanup;
+      no managed data/options may be partially modified.
+
+implementation_order:
+  - step: 1
+    unit: Typed lifecycle contracts, canonical fingerprint helpers and scatter migration.
+    blocked_by: B01 accepted contracts.
+  - step: 2
+    unit: Commit-free guards, complete shared-reference lookup and canonical-field resolution.
+    blocked_by: Step 1.
+  - step: 3
+    unit: Preview/reconciliation service, stable identities and compatibility transitions.
+    blocked_by: Steps 1 and 2.
+  - step: 4
+    unit: Authenticated HTTP entry points, DI and one route-owned commit/rollback.
+    blocked_by: Step 3.
+  - step: 5
+    unit: Generic mutation guards, deletion coordination, incompatible reads and upload fencing.
+    blocked_by: Steps 2 through 4.
+  - step: 6
+    unit: Focused interaction tests, regressions, lint/type checks and parent handoff.
+    blocked_by: Step 5.
+  - step: 7
+    unit: Independent B02 verification.
+    blocked_by: Step 6 and parent exact-file commit.
+
+test_matrix:
+  - area: Atomicity and transaction ownership
+    cases:
+      - Auth/read-autobegun request successfully applies without nested transaction errors.
+      - Inject a late child/binding failure after earlier flushes; a separate session sees no partial changes.
+      - Preview creates no dashboard, child, ACL, processing or binding rows.
+      - Direct service apply remains uncommitted until its caller commits.
+      - Durable atomicity/rollback and concurrency tests use independent root database sessions, not the standard async_db_session savepoint fixture.
+      - Late injected failure during owned-global deletion cleanup restores dashboard, relationships, filters and layout as observed from an independent session.
+  - area: Authorization
+    cases:
+      - System admin can create; editor, viewer and unrelated users cannot.
+      - Dashboard admin can preview/sync its same-package instance.
+      - System-admin bypass works for target operations.
+      - Service direct callers cannot bypass authorization.
+      - Unmanaged adoption and cross-package rebinding are rejected.
+  - area: Identity and state
+    cases:
+      - Initial Theiss activation persists eleven graphs and complete mappings.
+      - Identical reapply preserves IDs, ACLs, attribution, data, revision and epoch.
+      - Rename and two-name swap preserve graph UUIDs and associated aggregates.
+      - Presentation-only sync preserves published compatibility and data.
+      - Changed eligibility/mapping/processor/grain/base requires acknowledgement before writes.
+      - Acknowledged incompatible sync advances epoch and blocks stale data/options reads.
+      - Read/write JSON round trips retain typed snapshot, UUID maps and state.
+      - Missing or altered runtime objects cannot be reported as a successful no-op.
+  - area: Managed boundaries
+    cases:
+      - Generic config replacement cannot forge, remove or erase metadata.
+      - Graph CRUD, legacy aliases and nested dashboard graph route reject managed writes.
+      - Processing upsert/delete aliases reject managed writes.
+      - Direct bind/unbind rejects package drift.
+      - Shared filter/layout mutation checks a managed reference even when it is not the first reference.
+      - Reserved-name creation/rename and cross-dashboard attachment are rejected.
+      - Equivalent unmanaged operations and ACL updates retain existing behavior.
+      - Dashboard deletion removes only verified mapped owned globals with zero remaining references; shared and unrelated globals survive.
+  - area: Coordination
+    cases:
+      - Concurrent syncs serialize without lost revisions or duplicate children.
+      - Sync versus deletion serializes and reloads target existence.
+      - Generic mutation waiting behind activation observes managed state and rejects.
+      - Locks remain held until commit and release after rollback.
+      - Objects loaded before a lock wait are refreshed after activation; stale identity-map binding values cannot permit generic mutation.
+      - Role/ACL changes committed while a request waits are observed by post-lock authorization, while original unmanaged permission levels remain valid.
+  - area: Data boundary integration
+    cases:
+      - Namespaced filter name resolves to canonical grouping/option column.
+      - Unmanaged filters retain name-based behavior.
+      - Managed legacy upload admission creates no job.
+      - Generic job queued before activation is blocked under the worker lock before data writes.
+      - Failure preserves prior aggregates/options and performs existing cleanup.
+      - HTTP filter-options request against incompatible data returns RFC 7807 DASHBOARD_PACKAGE_DATA_INCOMPATIBLE with HTTP 409 and never returns stored options.
+  - area: Migration and frontend contract
+    cases:
+      - Existing baseline rows survive forward migration.
+      - Scatter graph insertion succeeds after migration commit.
+      - Fresh head migration and existing baseline-to-head migration both work.
+      - Frontend enum parity and typed lifecycle contracts build successfully.
+
+acceptance_criteria:
+  - Every test-matrix behavior is demonstrated by focused automated tests.
+  - All eleven graph definitions are activated atomically with real scatter storage.
+  - Runtime identity is independent of mutable titles.
+  - No-op and compatible presentation sync preserve existing data and ACLs.
+  - Incompatible definitions cannot expose stale aggregates or options.
+  - Generic routes, aliases, direct binding paths and queued legacy jobs cannot bypass ownership.
+  - PostgreSQL coordination covers authoritative reload through commit.
+  - API errors use AppException, ErrorCode and RFC 7807.
+  - No production data import, broad transaction refactor or unrelated file change occurs.
+  - All required checks pass; parent records actual commands, outcomes and commit.
+
+tests_to_run:
+  - docker compose -f docker/docker-compose.test.yml ps
+  - uv run pytest tests/dashboard_packages -q
+  - uv run pytest tests/test_dashboards_api.py tests/test_dashboard_access.py tests/test_dashboards_access_api.py tests/test_dashboards_filters_api.py tests/test_dashboard_scope_access_sweep.py -q
+  - uv run pytest tests/test_graph_service.py tests/test_graphs.py tests/test_layout_service.py tests/test_layouts.py tests/test_filter_persistence.py tests/test_processing_config_boundary.py -q
+  - uv run pytest tests/test_data_service.py tests/test_data_worker.py tests/test_aggregation_service.py tests/test_filter_values_consistency.py tests/test_data_endpoint.py tests/test_upload_api.py tests/test_advisory_lock.py -q
+  - uv run ruff check src/mkobi/models src/mkobi/services src/mkobi/interfaces src/mkobi/api src/mkobi/db/repositories/layout_repo.py src/mkobi/workers/data_worker.py alembic/versions/000000000001_add_scatter_graph_type.py tests/dashboard_packages
+  - uv run mypy src/mkobi/models src/mkobi/services src/mkobi/interfaces src/mkobi/api src/mkobi/db/repositories/layout_repo.py src/mkobi/workers/data_worker.py
+  - uv run python -m mkobi.dashboard_packages validate theiss
+  - npm run test -- --run src/shared/types/__tests__/enums.test.ts
+  - npm run build
+  - npm run lint
+
+verification_notes:
+  - Run npm commands from frontend; run backend commands from the repository root.
+  - Use isolated test databases for migration rehearsal; never upgrade the user's live database.
+  - Run listed regression groups once after the final relevant changes; repeat only for subsequent changes/failures.
+  - Report baseline failures separately with evidence; do not weaken checks or claim success.
+  - No tests were run by this Planner.
+
+risk_gates:
+  - B01 must be accepted and committed before B02 implementation starts.
+  - Independent Validator must approve this high-risk task before implementation.
+  - If accepted B01 resource contracts cannot be projected into declared host models, return the exact mismatch to the parent before broadening schemas.
+  - If repository/session behavior prevents one atomic route-owned transaction, stop and return concrete evidence; do not introduce internal commits or savepoints.
+  - Do not add speculative schema, batch or query subsystems to resolve a local boundary issue.
+
+commit:
+  type: feat
+  scope: dashboard-packages
+  description: add atomic package activation and managed lifecycle guards
+  owner: parent coordinator
+
+---
+id: VERIFY-THEISS-B02
+title: Verify atomic dashboard package activation and managed boundaries
+type: verification
+status: pending
+depends_on:
+  - THEISS-B02
+verifies:
+  - THEISS-B02
+verification_steps:
+  - review: Check the final diff against the exact B02 ownership and non-goals.
+  - review: Trace each mutation entry path to a lock-protected authoritative guard.
+  - review: Verify route commit ownership and absence of committing service composition.
+  - test: Inspect actual focused test results, especially separate-session rollback and concurrent races.
+  - test: Inspect existing-database forward migration evidence and frontend build/enum parity.
+  - review: Confirm no real data, unrelated deletions, dependencies or user files were changed.
+pass_criteria:
+  - All B02 acceptance criteria have concrete evidence.
+  - Remaining work is explicitly assigned to B03/B04/B05/D01 rather than claimed complete.
+  - No unresolved atomicity, identity, authorization or managed-write bypass remains.
+failure_action: Return THEISS-B02 to the single Implementor for scoped repair and revalidation.

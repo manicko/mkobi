@@ -23,6 +23,8 @@ The specification matches the existing architecture. The Theiss resource, cohere
 
 Critical risks: independent member publication, pre-group limits, nested commits, dropped or bypassable managed state, and stale queued publication after reset.
 
+B02 scoped-audit clarification: DashboardService.create_dashboard is commit-free and its creation route commits; update/delete do commit. Authentication/read queries autobegin sessions, so provisioning must participate in the route-owned transaction rather than blindly entering another begin block.
+
 Bounded B01: resource schemas/registry/package-data and pure Theiss canonicalization/arithmetic fixture contracts may proceed without changing upload/query endpoints. This does not yet deliver an operational dashboard.
 
 Later investigations: provisioning transaction composition/shared-filter identity; batch persistence/recovery/staging; snapshot/reset fencing; grouped queries; frontend integration. Keep each investigation bounded to its execution block.
