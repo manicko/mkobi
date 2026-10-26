@@ -1423,8 +1423,11 @@ class TestCorsOriginsPlaceholdersCoverTemplates(TestSettingsBase):
         fires at staging because staging carries the production guard set.
         """
         monkeypatch.setenv("ENV", "staging")
+        monkeypatch.setenv("ADMIN_USERNAME", "stageadmin")
+        monkeypatch.setenv("ADMIN_PASSWORD", "StrongP@ss1")
         monkeypatch.setenv("DATABASE__PASSWORD", "postgres")
         monkeypatch.setenv("JWT__SECRET_KEY", "strong-jwt-secret-key-32-characters-long!")
+        monkeypatch.setenv("CORS_ORIGINS", '["https://staging.example.com"]')
         from mkobi.config import clear_config_cache
         clear_config_cache()
         with pytest.raises(
