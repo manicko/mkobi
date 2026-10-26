@@ -229,7 +229,11 @@ Use independent root database sessions for durable rollback/concurrency evidence
 
 ## B03 preparation
 
-[Preparatory independent audit](./_code-context/theiss-b03-ingestion-context.md) records staging visibility, durable delivery/QUEUED gaps, one-publication correctness, progress attribution, bounded preparation, cleanup ownership, period warning and reset-epoch seams. Static evidence only; Researcher is selecting the bounded implementation path. B02 interfaces must be refreshed after its accepted commit.
+[Preparatory independent audit](./_code-context/theiss-b03-ingestion-context.md) records staging visibility, durable delivery/QUEUED gaps, one-publication correctness, progress attribution, bounded preparation, cleanup ownership, period warning and reset-epoch seams. [Selected research path](./_code-context/theiss-b03-ingestion-research.md): narrow batch/member tables with durable delivery and execution fencing, configured shared staging, bounded serial preparation outside the dashboard lock, one APPEND publication, date-only Load/Cancel and atomic epoch-reset cleanup. Exact B02 interfaces must be refreshed after its accepted commit before detailed planning/validation.
+
+Representative sizing evidence (no CSV parsing):35 files total352,112,434 compressed bytes (335.8MiB); one representative gzip reaches EOF at116,349,395 expanded bytes (110.96MiB), exceeding the current100MiB ceiling. The bounded byte-only probe read no other file contents. Batch member count64 and compressed total512MiB accommodate observed inventory; expanded/intermediate/runtime capacities remain measured/configurable gates before real import. Do not extrapolate representative coverage or weaken gzip validation.
+
+Compatibility boundary: reupload_required refuses managed APPEND until explicit clear-data removes incompatible bases and advances epoch. Clear-data follows the existing EDIT upload/OVERWRITE capability; B06 provides destructive confirmation. Installed RQ2.9.1 features, not unverified3.0-only documentation, control delivery implementation.
 
 ## Verification ledger
 
