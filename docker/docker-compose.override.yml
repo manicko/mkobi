@@ -289,8 +289,10 @@ services:
     # Real worker signal in the dev tier: the registry check, not a Redis ping.
     # It confirms a live, freshly-heartbeating worker is registered; it does not
     # inspect the consumed queue name (pinned by the shared DEFAULT_QUEUE_NAME).
-    # Window matches the base file (DP-10-12): interval 10s / timeout 5s /
-    # retries 3 / start_period 60s, worst-case detection 95s wall.
+    # Window matches the base file (DP-10-12): interval 10s / timeout 10s /
+    # retries 3 / start_period 60s, worst-case detection 100s wall. The timeout
+    # was raised from 5s to 10s so the full mkobi import (~6.5s) completes within
+    # the probe window.
     healthcheck:
       test:
         - "CMD"
@@ -298,7 +300,7 @@ services:
         - "-c"
         - "from mkobi.rq_worker_wrapper import main; main()"
       interval: 10s
-      timeout: 5s
+      timeout: 10s
       retries: 3
       start_period: 60s
 

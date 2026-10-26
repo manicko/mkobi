@@ -2154,7 +2154,7 @@ class TestRuntimeBoundaryAndSupervision:
             assert "Redis(" not in rendered, name
             assert "redis-cli" not in rendered, name
             assert healthcheck.get("interval") == "10s", name
-            assert healthcheck.get("timeout") == "5s", name
+            assert healthcheck.get("timeout") == "10s", name
             assert healthcheck.get("retries") == 3, name
             assert healthcheck.get("start_period") == "60s", name
 

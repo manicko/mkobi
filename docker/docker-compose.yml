@@ -322,13 +322,16 @@ services:
         - "-c"
         - "from mkobi.rq_worker_wrapper import main; main()"
       # DP-10-12: worst-case detection = interval * retries + timeout +
-      # start_period. Old (30s/10s/3/40s) = 30*3 + 10 + 40 = 130s. New
-      # (10s/5s/3/60s) = 10*3 + 5 + 60 = 95s wall, i.e. 35s after the 60s grace
-      # period the migrate dependency chain can consume. The period is kept at
-      # 60s so it still covers the slowest real startup; the probe stays
-      # registry-based (proof of a live worker), only the window is retuned.
+      # start_period. (10s/10s/3/60s) = 10*3 + 10 + 60 = 100s wall, i.e. 40s
+      # after the 60s grace period the migrate dependency chain can consume.
+      # The timeout was raised from 5s to 10s because the healthcheck imports the
+      # full mkobi package (Polars, Redis, RQ, ...) whose cold import takes ~6.5s;
+      # 5s killed the probe before it could reach the registry check. The interval
+      # is kept at 10s (the old DP-10-12 value) and start_period at 60s so the
+      # window still covers the slowest real startup; the probe stays
+      # registry-based (proof of a live worker).
       interval: 10s
-      timeout: 5s
+      timeout: 10s
       retries: 3
       start_period: 60s
     deploy:

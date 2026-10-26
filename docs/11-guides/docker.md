@@ -707,7 +707,7 @@ file is the build context for all of them; there is no `docker/.dockerignore`.
 | `db` | `pg_isready -U postgres -d bidb` | |
 | `app` | `curl -f http://localhost:8000/health` | `start_period: 40s`; inherited by the dev override, so `up --wait` gates on it in development too |
 | `redis` | `redis-cli ping` | |
-| `rq-worker` | Python one-liner: `from mkobi.rq_worker_wrapper import main; main()` | A registry probe against `rq:workers` with a fresh-heartbeat check, not a broker ping; window `interval 10s / timeout 5s / retries 3 / start_period 60s`. Kept identically in the dev override — the override disables nothing. |
+| `rq-worker` | Python one-liner: `from mkobi.rq_worker_wrapper import main; main()` | A registry probe against `rq:workers` with a fresh-heartbeat check, not a broker ping; window `interval 10s / timeout 10s / retries 3 / start_period 60s`. The timeout accommodates the full `mkobi` package import (~6.5s). Kept identically in the dev override — the override disables nothing. |
 | `nginx` | `wget --spider -q http://localhost/` | Verifies nginx is serving, not merely config-valid |
 
 The dev override no longer disables the `app` healthcheck, so
