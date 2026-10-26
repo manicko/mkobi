@@ -48,6 +48,7 @@ export const sharedErrorMessages: Record<ErrorCode, string> = {
   [ErrorCode.DUPLICATE_RESOURCE]: 'Duplicate resource',
   // Processing errors
   [ErrorCode.PROCESSING_FAILED]: 'Data processing failed',
+  [ErrorCode.PROCESSING_EMPTY_SELECTION]: 'No data produced for one or more charts',
   [ErrorCode.PROCESSING_IN_PROGRESS]: 'Data processing already in progress',
   [ErrorCode.INVALID_TRANSITION]: 'This status change is not allowed',
 }

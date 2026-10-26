@@ -12,6 +12,7 @@ vi.mock('react-hot-toast', () => ({
   },
 }))
 
+import type { Token } from '../types/api.types'
 import { axiosInstance } from '../axiosInstance'
 import { ErrorCode } from '../../types/enums'
 import {
@@ -166,7 +167,7 @@ describe('401 refresh and replay', () => {
     const { axiosInstance } = await import('../axiosInstance')
     const { registerRefreshHandler } = await import('../refreshHandler')
 
-    const handler = vi.fn(() => Promise.resolve({ access_token: 'new-token' }))
+    const handler = vi.fn(() => Promise.resolve({ access_token: 'new-token', token_type: 'bearer' }))
     registerRefreshHandler(handler)
 
     const { calls } = install401ThenSuccessAdapter(axiosInstance, { ok: true })
@@ -191,7 +192,7 @@ describe('401 refresh and replay', () => {
     registerRefreshHandler(
       vi.fn(
         () =>
-          new Promise<{ access_token: string }>((_resolve, reject) => {
+          new Promise<Token>((_resolve, reject) => {
             rejectRefresh = () => reject(new Error('refresh failed'))
           }),
       ),
@@ -247,8 +248,9 @@ describe('401 refresh and replay', () => {
     let releaseRefresh: (() => void) | undefined
     const handler = vi.fn(
       () =>
-        new Promise<{ access_token: string }>((resolve) => {
-          releaseRefresh = () => resolve({ access_token: 'new-token' })
+        new Promise<Token>((resolve) => {
+          releaseRefresh = () =>
+            resolve({ access_token: 'new-token', token_type: 'bearer' })
         }),
     )
     registerRefreshHandler(handler)
