@@ -62,6 +62,9 @@ include = ["mkobi", "mkobi.*"]
 exclude = ["tests/.pytest_cache*"]
 namespaces = false
 
+[tool.setuptools.package-data]
+"mkobi.dashboard_packages.theiss" = ["*.json"]
+
 # Black configuration
 [tool.black]
 line-length = 88

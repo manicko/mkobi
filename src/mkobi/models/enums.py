@@ -344,3 +344,97 @@ class CorsOriginsPlaceholder(StrEnum):
     def values(cls) -> frozenset[str]:
         """Return the placeholder origins as a set for membership tests."""
         return frozenset(member.value for member in cls)
+
+
+class PackageChartKind(StrEnum):
+    """Declarative capabilities; independent of runtime GraphType support."""
+
+    STACKED_BAR = "stacked_bar"
+    SHARE_BAR = "share_bar"
+    GROUPED_BAR = "grouped_bar"
+    BAR_LINE = "bar_line"
+    SCATTER = "scatter"
+
+
+class PackageControlKind(StrEnum):
+    """Controls described by packaged definitions."""
+
+    SELECT = "select"
+    MULTISELECT = "multiselect"
+    DATE_INTERVAL = "date_interval"
+    SEGMENTED = "segmented"
+    NUMBER = "number"
+
+
+class PackageScope(StrEnum):
+    """Semantic scope of a resource control."""
+
+    GLOBAL = "global"
+    PROFILE = "profile"
+    CHART = "chart"
+
+
+class PackageBindingKind(StrEnum):
+    """Distinguish row predicates from query and display state."""
+
+    ROW = "row"
+    MEASURE = "measure"
+    DISPLAY_GROUP = "display_group"
+    PARAMETER = "parameter"
+
+
+class PackageParser(StrEnum):
+    """Allowed canonical source conversions."""
+
+    TEXT = "text"
+    DATE = "date"
+    DECIMAL = "decimal"
+    ELIGIBILITY = "eligibility"
+
+
+class PackageMeasureFamily(StrEnum):
+    """Rating families with invariant raw/standard duration bases."""
+
+    ORDINARY = "ordinary"
+    SALES = "sales"
+
+
+class PackagePeriodPolicy(StrEnum):
+    """Effective chart period and comparison semantics."""
+
+    CALENDAR_YEAR = "calendar_year"
+    ISO_WEEK_PREVIOUS_YEAR = "iso_week_previous_year"
+    PROFILE_YEAR = "profile_year"
+    CURRENT_ISO_YTD = "current_iso_ytd"
+
+
+class PackageDenominator(StrEnum):
+    """Calculation population after applicable row filters and display folding."""
+
+    NONE = "none"
+    ELIGIBLE_YEAR = "eligible_year"
+    DISPLAY_GROUP = "display_group"
+    QUALIFYING_WEEKS = "qualifying_weeks"
+
+
+class PackageDefaultPolicy(StrEnum):
+    """Data-dependent defaults without fixed historical values."""
+
+    ALL = "all"
+    LOADED_RANGE = "loaded_range"
+    REQUIRE_CHOICE = "require_choice"
+    LATEST_YEAR = "latest_year"
+
+
+class PackageLabelMode(StrEnum):
+    """Visible segment label calculation."""
+
+    ABSOLUTE = "absolute"
+    PERCENT = "percent"
+
+
+class PackageSummaryKind(StrEnum):
+    """Required per-period scatter summaries over displayed groups."""
+
+    MEAN_AWW = "mean_aww"
+    MEAN_ACTIVE_WEEKS = "mean_active_weeks"

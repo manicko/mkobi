@@ -101,6 +101,18 @@ export const SERVER_ONLY_FAMILIES = [
   'AggregationFunctionEnum',
   'FilterOperatorEnum',
   'CorsOriginsPlaceholder',
+  'HealthStatus',
+  'PackageChartKind',
+  'PackageControlKind',
+  'PackageScope',
+  'PackageBindingKind',
+  'PackageParser',
+  'PackageMeasureFamily',
+  'PackagePeriodPolicy',
+  'PackageDenominator',
+  'PackageDefaultPolicy',
+  'PackageLabelMode',
+  'PackageSummaryKind',
 ] as const
 
 /**
