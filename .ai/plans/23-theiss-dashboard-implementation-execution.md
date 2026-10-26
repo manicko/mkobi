@@ -1,0 +1,206 @@
+# Theiss dashboard implementation execution
+
+Date: 2026-10-26. Source: [agreed specification](../problems/01_theiss_real_data_dashboard_spec.md), committed in `1dc285d`. Workflow: `.agents/skills/implement-plan-multiagent/references/workflow.md`. All business rules are resolved. Parent is orchestrator only, implementation is delegated, and communication is English.
+
+## Controlling context
+
+[Initial independent audit](./_code-context/theiss-dashboard-implementation-code-context.md) was returned as text and preserved by the coordinator. Static observations are not runtime acceptance. The existing DB entity remains the dashboard identity. Preserve actual installed React19/MUI9 dependencies. Test database/Redis are running on5434/6381. Do not restore unrelated deleted audits/plans or change user task files/.gitignore/.kilo.
+
+Use existing APPEND UPSERT once per merged multi-file batch: replace matching exact keys, insert new keys, retain absent old keys. Only date-period overlap produces Load/Cancel. No tuple ledgers, source/hash conflicts, completeness audit, preview-token workflow or automatic partition replacement. Keep exact raw channel in aggregate identity and merge display-channel suffixes at query time. One shared year controls G05-G10. All11 charts and confirmed formulas/summary edge cases remain required.
+
+## Execution order and progress
+
+| Block | Deliverable | Dependencies | Risk / agents | Status |
+|---|---|---|---|---|
+| B01 | Trusted resource contracts, Theiss definitions, package-data inclusion and pure canonical preparation | Initial audit | Moderate: initial Auditor + Planner, then Implementor | In progress |
+| B02 | Activated binding/state, stable IDs, atomic provisioning and managed-write guards | B01 | High: Auditor -> Researcher -> Planner -> Validator -> Implementor | Pending |
+| B03 | Durable multi-file batch, period-only warning, atomic APPEND publication, progress/cleanup and data-only reset | B02 | High: all five agents sequentially | Pending |
+| B04 | Server-side chart queries, filtering/folding/regrouping and all11 calculations | B03 | High: all five agents sequentially | Pending |
+| B05 | Generic managed dashboard layout, filters and all11 chart presentations | B04 | Moderate: scoped Auditor + Planner; Researcher for runtime uncertainty; Validator if legacy paths change | Pending |
+| B06 | Batch upload UI, Load/Cancel warning, truthful progress and clear-data action | B03, B05 | High: all five agents sequentially | Pending |
+| B07 | Installed packaging/API-worker compatibility, deployment and real-data UI acceptance | B02-B06 | High: all five agents sequentially | Pending |
+| D01 | Affected documentation, separate commit | B07 | docs-specialist | Pending |
+| V01 | Independent final validation; fixes and revalidation if needed | D01 | Validator | Pending |
+
+Maximum two active subagents; one implementor at a time. Parent performs exact-file commits because Implementor has read-only Git access. Before each high-risk implementation, independent Validator reviews the Planner's task. Later paths remain research gates: composable provisioning transactions, shared filter identity/field mapping, persisted scatter migration, durable batch/RQ recovery, grouped query boundaries and measured import limits. Do not implement speculative alternatives in B01.
+
+## B01 semantic task
+
+Planner's bounded handoff; first block changes no existing HTTP/database/worker/frontend behavior. Implementation agent owns only the files below. Actual verification and commit must be recorded before acceptance.
+
+```yaml
+id: THEISS-B01
+title: Add dashboard resource contracts and Theiss canonical preparation
+status: in_progress
+priority: high
+depends_on: []
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B01 resource and canonical-source foundations
+description: >
+  Add isolated, validated packaged dashboard definitions and trusted pure
+  Theiss preprocessing. Do not activate dashboards or change existing
+  HTTP, database, worker, upload or frontend behavior.
+goals:
+  - Load trusted packaged definitions independently of working directory.
+  - Validate stable identities, references, measure bindings and scopes.
+  - Define all11 charts without claiming current host support.
+  - Prepare eligible canonical Polars data without losing source identity.
+files:
+  - path: src/mkobi/dashboard_packages/__init__.py
+  - path: src/mkobi/dashboard_packages/models.py
+    targets:
+      - {type: class, name: DashboardPackageDefinition}
+      - {type: class, name: DashboardPackageManifest}
+      - {type: class, name: PackageProcessingDefinition}
+      - {type: class, name: PackageChartDefinition}
+      - {type: class, name: PackageFilterDefinition}
+      - {type: class, name: PackageLayoutDefinition}
+  - path: src/mkobi/dashboard_packages/registry.py
+    targets:
+      - {type: function, name: load_dashboard_package}
+      - {type: function, name: get_preprocessor}
+  - path: src/mkobi/dashboard_packages/__main__.py
+    targets:
+      - {type: function, name: main}
+  - path: src/mkobi/dashboard_packages/theiss/__init__.py
+  - path: src/mkobi/dashboard_packages/theiss/preprocessing.py
+    targets:
+      - {type: function, name: prepare_source}
+  - path: src/mkobi/dashboard_packages/theiss/manifest.json
+  - path: src/mkobi/dashboard_packages/theiss/processing.json
+  - path: src/mkobi/dashboard_packages/theiss/metrics.json
+  - path: src/mkobi/dashboard_packages/theiss/charts.json
+  - path: src/mkobi/dashboard_packages/theiss/filters.json
+  - path: src/mkobi/dashboard_packages/theiss/layout.json
+  - path: src/mkobi/models/enums.py
+    targets:
+      - {type: module, name: additive resource-specific StrEnum vocabulary}
+  - path: pyproject.toml
+    targets:
+      - {type: config, name: tool.setuptools.package-data}
+  - path: tests/dashboard_packages/test_resource_contracts.py
+  - path: tests/dashboard_packages/test_theiss_preprocessing.py
+changes:
+  - action: add_code
+    description: >
+      Strict Pydantic v2 resource models distinguish local identity, canonical
+      field, label and scope. Validate duplicate IDs, dangling references and
+      measure/source relationships. Use fixed trusted registry mappings and
+      importlib.resources; reject unsafe paths/module requests. Preserve
+      existing GraphType/FilterType values and database enums.
+  - action: add_resource
+    description: >
+      Define Theiss G01-G11, the four confirmed measure labels/default, six
+      pictured controls, numeric AWW threshold and one shared profile year.
+      Encode Competitor eligibility, brand display folding, duration family
+      ratio, ISO-YTD and displayed-group summary rules. Use p4 duration
+      design beside ad type. No bank brands or historical example values.
+  - action: add_code
+    description: >
+      Pure typed Polars preparation, preferably LazyFrame to LazyFrame.
+      Verify required columns; retain normalized Competitor=yes only; use
+      clean brand/category/advertiser; parse dates and decimal-comma ratings;
+      preserve four supplied sums, duration zero and exact source_channel;
+      derive display channel by first-space-parenthesis suffix removal.
+      Keep audiences separate. QuantitySum is optional diagnostic data and
+      never multiplies ratings. Fail explicitly on malformed retained values,
+      rather than coercing to zero. Keep HTTP/DB out of preprocessing.
+  - action: add_code
+    description: >
+      Read-only validation CLI python -m mkobi.dashboard_packages validate
+      theiss; no provisioning. English diagnostics, no print(), pandas,
+      eval or untrusted executable imports.
+  - action: update_config
+    description: >
+      Explicit setuptools JSON package data. No dependency, Docker or startup
+      changes. Installed wheel/API-worker verification belongs to B07.
+acceptance_criteria:
+  - Package loads independently of current working directory.
+  - Exactly11 unique chart IDs and four confirmed measures; default RtgPerSum.
+  - Unsafe/unknown resources and processors fail without code execution.
+  - Duplicate IDs and dangling references fail validation.
+  - Only yes rows survive; clean fields never fall back to raw fields.
+  - Four decimal-comma measures parse independently without rescaling.
+  - Raw channel variants remain distinct internally and merge in display labels.
+  - Duration zero and zero standardized values survive.
+  - Audiences remain separate; QuantitySum never multiplies ratings.
+  - Invalid retained dates/numerics/required columns fail explicitly.
+  - Valid zero-eligible input yields an empty result.
+  - Existing upload/query/DB/frontend behavior remains unchanged.
+tests_to_run:
+  - uv run pytest tests/dashboard_packages/test_resource_contracts.py tests/dashboard_packages/test_theiss_preprocessing.py -q
+  - uv run ruff check src/mkobi/dashboard_packages src/mkobi/models/enums.py tests/dashboard_packages
+  - uv run mypy src/mkobi/dashboard_packages src/mkobi/models/enums.py
+  - uv run python -m mkobi.dashboard_packages validate theiss
+commit:
+  type: feat
+  scope: dashboard-resources
+  description: add Theiss resource and canonical source contracts
+```
+
+Use independent synthetic fixtures with distinct ordinary/standardized/Sales values, excluded rows, zero duration, channel variants, malformed values and multiple audiences. No full real-file scan or query engine in B01. Report an actual Polars compatibility uncertainty rather than opportunistically changing pipeline scope.
+
+## B02 preparation
+
+Pending scoped audit, research, detailed task and independent validation. Ownership of this section may be delegated; source implementation remains B01-only until its handoff and commit.
+
+### B02 context_a — scoped static audit
+
+Auditor, 2026-10-26. Examined activation state, stable identities, provisioning transaction seams, shared ownership and managed mutation boundaries. Findings below are B02 acceptance gaps against the agreed lifecycle, not claims of runtime failures. No source changes, tests, real-data reads or B03 design work.
+
+**B02-binding-state — HIGH, mandatory correctness, [SPEC-DEVIATION].**
+- `src/mkobi/models/dashboard.py::_DashboardConfigBase` declares only graph_types, filters, aggregations, charts, title and description; DashboardConfig and DashboardWriteConfig share it. Undeclared binding/state is ignored.
+- `src/mkobi/services/dashboard_service.py::DashboardService.create_dashboard` reconstructs DashboardConfig then persists `config_obj.model_dump()`; `_dashboard_to_read` reconstructs DashboardConfig again. Both seams require declared binding/state for reliable round trips.
+- `DashboardService.update_dashboard` validates a config dict but passes the original data onward to the repository; read serialization can therefore conceal metadata still present in JSONB. Treat read/write preservation and activation authorization as separate checks.
+- Ordinary DashboardCreate/Update must not forge, replace, detach or erase an activated binding when submitting a whole config. Preserve tolerant legacy filter reads; numeric package controls are not permission to restore the retired generic range filter.
+- The existing `db/models/dashboard.py::Dashboard.config` JSONB is the storage seam. Required durable facts include activated definition identity/fingerprint/snapshot, runtime identity mappings and data compatibility state; future publication/reset consumers need explicit state contracts.
+- Benefit: prevents silently unmanaged or semantically stale instances. Effort: medium; priority: required for B02 acceptance.
+
+**B02-transaction — HIGH, mandatory atomicity, [SPEC-DEVIATION].**
+- `GraphRepository`, `FilterRepository`, `LayoutRepository` and `DashboardRepository` expose create/update/delete with flush and no commit. `ProcessingConfigRepository.create/update/delete` does likewise; its key is dashboard_id.
+- `DashboardFilterRepository.bind_filter/unbind_filter` flush without committing. `AccessRepository.grant_access` executes a conflict-tolerant upsert and reread without commit. These participate in a caller-owned transaction.
+- Correction to stage0: `DashboardService.create_dashboard` itself does **not** commit; `api/routes/dashboards_crud.py::create_dashboard_endpoint` commits after the service returns. DashboardService.update_dashboard/delete_dashboard do commit.
+- GraphService.create/update/delete, FilterService.create_filter/update_filter/delete_filter, LayoutService.create_layout/update_layout/delete_layout and ProcessingConfigService.upsert/delete commit internally. Existing aliases delegate to these methods.
+- `db/session.py::get_session` and `get_db` do not commit on exit. Nested service commits cannot be undone by a later provisioning failure; preview must remain write-free.
+- `db/advisory_lock.py::acquire_dashboard_rebuild_lock` owns no transaction and requires the caller's active transaction. Auth/read queries autobegin a session; blindly entering `db.begin()` afterward fails. Current DashboardService.delete_dashboard does not acquire this coordination lock.
+- Benefit: prevents partially activated graphs/filters/layout/settings and deletion races. Effort: medium; priority: required for B02 acceptance. Researcher chooses transaction ownership without broad CRUD redesign.
+
+**B02-stable-identities — HIGH, mandatory data preservation, [SPEC-DEVIATION].**
+- `db/models/graphs.py::Graph` has random UUIDs and unique `(dashboard_id, name)`; it has no stable package-local key. `GraphRepository.get_by_name_and_dashboard` is a lookup by mutable name, not reconciliation identity.
+- `Graph.aggregated_data` uses delete-orphan cascade. Delete/recreate on rename risks removing graph data and violates stable identity requirements.
+- `Filter` has UUID plus globally unique name, while Layout names are globally unique and layouts can be shared. Persisted local-ID mappings/ownership are absent; repeated identical sync and rename behavior require explicit acceptance fixtures.
+- No-op reapply must preserve IDs, access grants, owners and compatible data. Eligibility/mapping/grain/base changes must mark old data incompatible; presentation-only changes cannot indiscriminately clear it.
+- Benefit: preserves saved references/data across definition updates. Effort: medium; priority: required for B02 acceptance.
+
+**B02-managed-guards — HIGH, mandatory integrity, [SPEC-DEVIATION].**
+- Dashboard mutation seam: `DashboardService.update_dashboard` (including config and layout_id), plus coordinated `delete_dashboard`. Authorization alone does not protect package-owned fields.
+- Graph seams: `GraphService.create/update/delete`; both `api/routes/graphs.py` CRUD and `dashboards_graphs.py::create_dashboard_graph_endpoint` reach them. Legacy create_graph/update_graph/delete_graph aliases delegate here.
+- Global filter seams: `FilterService.update_filter/delete_filter`; creation becomes relevant when attaching or claiming managed identity. A shared filter mutation must account for every bound managed dashboard.
+- Additional service-bypassing seams: `api/routes/dashboards_filters.py::bind_filter_endpoint/unbind_filter_endpoint` invoke repositories and commit directly. Service-only guards miss these paths.
+- Layout seams: `LayoutService.update_layout/delete_layout`, plus DashboardService layout reassignment. Layout creation alone does not alter an existing managed dashboard.
+- Processing seams: `ProcessingConfigService.upsert/delete`; create_processing_config/update_processing_config/delete_processing_config delegate here. Existing HTTP edit permission is broader than package definition ownership.
+- `DashboardFilterRepository.get_filter_dashboards` already enumerates every affected dashboard. `LayoutRepository.get_dashboard_id_for_layout` uses `.limit(1)` and is insufficient for guarding every shared layout reference.
+- Benefit: prevents direct or indirect drift under an unchanged fingerprint, including system-admin CRUD. Effort: medium; priority: required for B02 acceptance. Preserve ordinary unmanaged CRUD.
+
+**B02-filter-ownership — HIGH, mandatory correctness dependency, [SPEC-DEVIATION].**
+- `db/models/filters.py::Filter` is explicitly global/reusable with unique name. `FilterService._validate_filter_config` requires config.field, but `services/aggregation_service.py::AggregationService.aggregate_for_dashboard` groups by `[f.name for f in dashboard_filters]`.
+- `workers/data_worker.py::_store_aggregates` likewise obtains filter names for option extraction; options are stored/addressed by filter_name. Namespacing a filter name while only setting config.field will lose the intended dimension/options in existing paths.
+- Ownership choices for Researcher: share globally canonical filters only when definitions are compatible, with cross-dashboard guards; or isolate package/instance names and explicitly resolve canonical fields wherever aggregation/options require them. Neither path is already complete.
+- Package controls for measure, display-brand grouping, profile year and threshold cannot all become unconditional legacy row/grouping filters; their declared scope/binding must survive activation.
+- Benefit: avoids cross-instance configuration changes and missing dimensions. Effort: medium; priority: resolve before provisioning implementation; defer query/batch algorithms to their blocks.
+
+**B02-schema-authorization — HIGH, mandatory rollout correctness, [SPEC-DEVIATION].**
+- `models/enums.py::GraphType` and initial PostgreSQL `graph_type` contain bar/line/pie/table only. All11 real graph rows include G11 scatter, so scatter must be supported by a forward migration before provisioning persists that row; B02 owns this if it promises complete activation. Do not modify the baseline or disguise scatter as a bar. Renderer support remains B05.
+- `models/graph.py::GraphBase.config` uses GraphConfigDict; GraphCreate/Update reject unknown keys and GraphRead projects the declared type. Arbitrary package chart definitions cannot round-trip there unchanged; `models/types.py::GraphConfigDict` and GraphConfigModel are coupled contracts. A separate declared dashboard snapshot is an available existing JSONB seam, not an implemented solution.
+- `api/deps.py::AdminUser` gates dashboard creation; the creator receives DashboardPermission.ADMIN in DashboardService.create_dashboard. `require_dashboard_admin_access` plus `core/permissions.py::check_dashboard_access` already support dashboard-admin rights and system-admin bypass for target updates.
+- created_by is attribution, not the existing permission mechanism. A CLI requires explicit authenticated/administrative actor semantics; direct DB access must not silently bypass the new operation's access contract. No provisioning entry point currently exists.
+- Benefit: prevents enum insertion failures and unauthorized activation. Effort: medium; priority: required before complete B02 activation.
+
+Researcher handoff: select minimal transaction/ownership/state paths; decide exact scatter migration timing from B02 activation scope. Verification still needed: rollback after late child failure, concurrent sync/delete, no-op and rename identity, shared-object guard coverage, authorization, binding round trips and data compatibility transitions. Docker services were already healthy per coordinator; no new runtime verification was required for this static audit.
+
+## Verification ledger
+
+- Stage0: independent static audit returned; context preserved in linked artifact.
+- Environment: test-db/test-redis started successfully and healthy; no production data changed.
+- B01: implementation started; checks and commit pending.
+- Final validation and real-data acceptance have not run. Do not claim the dashboard operational until B07/V01 pass.
