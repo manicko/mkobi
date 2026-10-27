@@ -1,6 +1,7 @@
 id: THEISS-B03-B
 title: Prepare and merge checked managed-batch daily bases
-status: in_progress
+status: completed
+implementation_commit: 96895c44
 priority: high
 depends_on:
   - THEISS-B03-A
@@ -248,13 +249,12 @@ commit:
 ---
 id: THEISS-B03-C
 title: Integrate managed batch lifecycle, atomic publication and reset
-status: blocked
+status: in_progress
 priority: high
 depends_on:
   - THEISS-B03-A
   - THEISS-B03-B
-blocked_by:
-  - VALIDATE-THEISS-B03-C
+readiness: Independent Validator GO after accepted B API and option/lock-timeout corrections, 2026-10-27.
 source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
 source_section: B03 lifecycle integration
 context_references:
@@ -266,8 +266,8 @@ description: >
   API/service/worker operations, one atomic publication, period-only decisions,
   data-only reset and bounded durable recovery/cleanup. Follow the selected
   publication lease handoff and actual-writer namespace mutex. A is accepted at
-  fbeb9eb4; B signatures below are provisional until its accepted commit is refreshed
-  and independent C Validator GO is recorded.
+  fbeb9eb4 and B at96895c44. B signatures below were refreshed against the accepted
+  implementation; independent C Validator GO is still mandatory.
 goals:
   - Accept complete fixed input sets durably before queue transport.
   - Publish merged exact keys, options, state and terminal history in one transaction.
@@ -300,6 +300,12 @@ files:
     targets:
       - {type: class, name: BatchStaging}
       - {type: module, name: stable cross-process namespace mutex and bounded owned traversal}
+  - path: src/mkobi/services/managed_dashboard_guard.py
+    targets:
+      - {type: method, name: ManagedDashboardGuard.lock_dashboard}
+  - path: src/mkobi/db/advisory_lock.py
+    targets:
+      - {type: function, name: acquire_dashboard_rebuild_lock}
   - path: src/mkobi/services/ingestion_batch_service.py
     targets:
       - {type: class, name: IngestionBatchService}
@@ -332,6 +338,7 @@ files:
   - path: tests/dashboard_packages/test_batch_namespace_cleanup.py
   - path: tests/dashboard_packages/test_batch_repository.py
   - path: tests/dashboard_packages/test_batch_staging.py
+  - path: tests/test_advisory_lock.py
   - path: tests/test_config.py
 non_goals:
   - No frontend batch UI, managed chart queries or real export import/clear operation.
@@ -346,13 +353,17 @@ integration_contracts:
     - A transport expects mkobi.workers.ingestion_batch_worker.process_ingestion_batch(str(batch_id),generation), without kwargs.
     - confirm_load advances generation and invalidates preparation; confirmation must reprepare rather than reuse retired manifests.
     - enter_publication locks the batch row; complete_publication completes all required members in caller transaction.
-  provisional_b:
-    - prepare_batch(admission,claim,staging,settings,on_member_prepared=callback,check_cancelled=callback) returns PreparedBatch.
-    - PreparedBatch contains identity, members, final graphs, source/eligible/excluded/final-aggregate counts, incoming_dates and intermediate measurements.
-    - PreparedMember.preparation is the accepted BatchPreparation projection for record_prepared_member.
-    - iter_prepared_graph_chunks(prepared,staging,chunk_rows) yields graph UUID and bounded tuple records with JSON-safe dims/metrics.
-    - Before running B start only the first member; each prepared callback records that member and starts the next ordered member in one short fenced transaction.
-    - Bridge synchronous B callbacks to the worker loop with bounded waits and independent sessions; no DB/RQ import or B algorithm change is required.
+  accepted_b:
+    implementation_commit: 96895c44
+    contracts:
+      - prepare_batch(admission,claim,staging,settings,*,on_member_prepared=None,check_cancelled=None) returns PreparedBatch.
+      - PreparedBatch(batch_id,generation,token,members,graphs,counts,incoming_dates,intermediate_rows,intermediate_bytes).
+      - PreparedMember(member_id,preparation,graphs) exposes the accepted BatchPreparation projection for record_prepared_member.
+      - PreparedGraph(chart_id,graph_id,dimensions,measure_ids,parts) contains PreparedGraphPart(reference,generation,token,rows,bytes).
+      - iter_prepared_graph_chunks(prepared,staging,chunk_rows) yields PreparedGraphChunk(graph_id UUID,records tuple) with JSON-safe dims and finite metrics.
+      - get_preprocessor(key,version=None) supports explicit frozen version lookup while retaining default legacy callers.
+      - Before running B start only the first member; each prepared callback records that member and starts the next ordered member in one short fenced transaction.
+      - Bridge synchronous B callbacks to the worker loop with bounded waits and independent sessions; no DB/RQ import or B algorithm change is required.
 public_operations:
   - action: create
     method: POST
@@ -415,6 +426,19 @@ changes:
       page50, max100 recovery/cleanup candidates each per tick, cleanup200 entries
       or5s per pass. Reuse execution_lease_seconds for cleanup lease; validate
       lock<=statement and statement+margin<lease and heartbeat+margin<lease.
+      Existing acquire_dashboard_rebuild_lock already accepts timeout_ms but
+      ManagedDashboardGuard.lock_dashboard currently does not forward it and
+      therefore reinstalls the legacy database lock timeout. Add an optional
+      keyword-only timeout_ms to lock_dashboard and forward an explicit supplied
+      value to acquire_dashboard_rebuild_lock. All C coordinated callers pass
+      managed db_lock_timeout_seconds*1000 (default5000); preserve the existing
+      no-override branch and legacy configured default for every other caller.
+      Install C's statement timeout before lock acquisition and never let the
+      helper overwrite C's explicit5s lock bound with the legacy default. Keep
+      helper commit-free and advisory-key/SQLSTATE behavior unchanged; its existing
+      explicit override path needs no redesign. Verify effective PostgreSQL
+      current_setting('lock_timeout') after guard acquisition and a real bounded
+      contended guard wait, plus legacy-default regression.
   - action: explicit_transaction_and_authorization_ownership
     description: >
       IngestionBatchService owns documented short lifecycle commits around
@@ -502,6 +526,13 @@ changes:
       fields and owned names in the SAME transaction; do not apply display-brand,
       rating/threshold/profile controls as ingestion predicates. Use bounded distinct
       reads with explicit overflow refusal, never silently truncated option success.
+      Derive profile-year option values from persisted canonical dims.date
+      (calendar year), never dims.year, because B daily retained grain does not
+      persist year. Resolve the package's profile-year control/owned option
+      identity from the frozen snapshot and runtime mapping, retain all represented
+      years and apply explicit option-overflow refusal. No missing dims.year read
+      may silently produce an empty year selector. Add an integrated publication
+      and options-read assertion with eligible dates in two calendar years.
       Replace complete dashboard config JSON to persist COMPATIBLE status, current
       contract and next revision. Data/options/state/result/member+batch COMPLETED
       commit once. Entirely zero-eligible input completes with source=N/excluded=N,
@@ -552,7 +583,7 @@ changes:
       finish_cleanup still wins its live token, with namespace mutex retained through
       claim finish. Never remove stable lock metadata or rewrite historical success.
 implementation_order:
-  - Refresh accepted B signatures and require independent C Validator GO.
+  - Use accepted B96895c44 signatures above and require independent C Validator GO.
   - Add public contracts/interfaces, narrow repository queries/renewal and finite timing/pass settings.
   - Add stable cross-process namespace lock and bounded cleanup primitives with independent-process tests.
   - Add service multi-phase admission/status/decision/clear ownership and DI/router exports/registration.
@@ -573,6 +604,7 @@ test_matrix:
       - Two real synthetic file members100+150 replace old exact-key100 with250 while old absent keys and other periods survive.
       - A failed second member and injected late aggregate/option/completion failure preserve previous data/options/state/result as read from an independent root session.
       - All four bases/eleven graph grains, raw channels/audiences and owned canonical options survive the actual service-worker path.
+      - Profile-year options read after publication contain both represented calendar years derived from dims.date despite no persisted dims.year.
       - Zero-eligible batch preserves nonzero historical data/options/revision with source=N/excluded=N result counts.
       - Historical result counts remain unchanged after subsequent uploads and clear; first/next/clear revisions follow contract.
   - area: Warning, clear and freshness races
@@ -585,6 +617,7 @@ test_matrix:
     cases:
       - Several same-session renewal cycles permit a publication longer than one lease without partial commits or reliance on external heartbeat.
       - Blocked external heartbeat shutdown is bounded before batch-row entry; lease expiry during a chunk and late completion failure rollback all data/options/revision/result.
+      - C guard passes explicit5000ms through advisory acquisition and retains it afterward; contended wait honors the C bound while legacy callers retain their default.
       - Admission-before-write, rename-before-record, acceptance-before-enqueue and lost-enqueue-response windows recover or expire finitely with ownership intact.
       - Duplicate/late worker and expired-but-unrevoked writer cannot publish/update; renewal-before-revocation and reverse ordering have one authoritative winner.
       - Pending/running queue state and live DB execution lease are protected; missing/terminal jobs and finite attempts/absolute expiry follow selected recovery.
@@ -609,10 +642,10 @@ tests_to_run:
   - docker compose -f docker/docker-compose.test.yml ps
   - uv run pytest tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_recovery.py tests/dashboard_packages/test_batch_namespace_cleanup.py -q
   - uv run pytest tests/dashboard_packages/test_batch_repository.py tests/dashboard_packages/test_batch_staging.py tests/dashboard_packages/test_batch_transport.py tests/dashboard_packages/test_batch_preparation.py tests/dashboard_packages/test_batch_lazy_loader.py -q
-  - uv run pytest tests/test_upload_api.py tests/test_mime_admission_contract.py tests/test_upload_error_classification.py tests/test_data_worker.py tests/test_file_cleanup.py tests/test_storage_set_based_write.py tests/test_filter_values_consistency.py tests/test_task_queue.py tests/test_config.py -q
+  - uv run pytest tests/test_upload_api.py tests/test_mime_admission_contract.py tests/test_upload_error_classification.py tests/test_data_worker.py tests/test_file_cleanup.py tests/test_storage_set_based_write.py tests/test_filter_values_consistency.py tests/test_task_queue.py tests/test_advisory_lock.py tests/test_config.py -q
   - uv run pytest tests/dashboard_packages/test_package_concurrency.py tests/dashboard_packages/test_package_data_boundaries.py tests/dashboard_packages/test_package_provisioning_api.py -q
-  - uv run ruff check src/mkobi/models/ingestion_batch.py src/mkobi/interfaces src/mkobi/db/repositories/ingestion_batch_repo.py src/mkobi/db/repositories/aggregated_data_repo.py src/mkobi/config.py src/mkobi/utils/batch_staging.py src/mkobi/services/ingestion_batch_service.py src/mkobi/services/ingestion_batch_reconciliation.py src/mkobi/api/routes/ingestion_batches.py src/mkobi/api/routes/__init__.py src/mkobi/api/deps.py src/mkobi/app.py src/mkobi/workers/ingestion_batch_worker.py src/mkobi/workers/data_worker.py tests/dashboard_packages tests/test_config.py
-  - uv run mypy src/mkobi/models/ingestion_batch.py src/mkobi/interfaces src/mkobi/db/repositories/ingestion_batch_repo.py src/mkobi/db/repositories/aggregated_data_repo.py src/mkobi/config.py src/mkobi/utils/batch_staging.py src/mkobi/services/ingestion_batch_service.py src/mkobi/services/ingestion_batch_reconciliation.py src/mkobi/api/routes/ingestion_batches.py src/mkobi/api/deps.py src/mkobi/app.py src/mkobi/workers/ingestion_batch_worker.py src/mkobi/workers/data_worker.py
+  - uv run ruff check src/mkobi/models/ingestion_batch.py src/mkobi/interfaces src/mkobi/db/repositories/ingestion_batch_repo.py src/mkobi/db/repositories/aggregated_data_repo.py src/mkobi/config.py src/mkobi/utils/batch_staging.py src/mkobi/services/managed_dashboard_guard.py src/mkobi/db/advisory_lock.py src/mkobi/services/ingestion_batch_service.py src/mkobi/services/ingestion_batch_reconciliation.py src/mkobi/api/routes/ingestion_batches.py src/mkobi/api/routes/__init__.py src/mkobi/api/deps.py src/mkobi/app.py src/mkobi/workers/ingestion_batch_worker.py src/mkobi/workers/data_worker.py tests/dashboard_packages tests/test_config.py
+  - uv run mypy src/mkobi/models/ingestion_batch.py src/mkobi/interfaces src/mkobi/db/repositories/ingestion_batch_repo.py src/mkobi/db/repositories/aggregated_data_repo.py src/mkobi/config.py src/mkobi/utils/batch_staging.py src/mkobi/services/managed_dashboard_guard.py src/mkobi/db/advisory_lock.py src/mkobi/services/ingestion_batch_service.py src/mkobi/services/ingestion_batch_reconciliation.py src/mkobi/api/routes/ingestion_batches.py src/mkobi/api/deps.py src/mkobi/app.py src/mkobi/workers/ingestion_batch_worker.py src/mkobi/workers/data_worker.py
   - uv run python -m mkobi.dashboard_packages validate theiss
 verification_notes:
   - Set test Redis port6381 as in accepted A checks; isolate test database, queue/job IDs and filesystem roots.
@@ -622,7 +655,7 @@ verification_notes:
   - Existing baseline failures require evidence and separate reporting; no weakened bounds or claims of unrun success.
   - Planner ran no tests and read no real supplied export.
 risk_gates:
-  - Accepted B signature refresh and independent C Validator GO are mandatory before implementation.
+  - Accepted A/B signatures satisfy dependency refresh; independent C Validator GO remains mandatory before implementation.
   - Preserve selected namespace mutex and same-session publication renewal; return concrete incompatibility before redesign.
   - If content MIME/helper or timeout integration requires an unowned production edit, report exact semantic need before widening ownership.
   - Reuse existing ErrorCodes; new codes require explicit status/title/frontend parity ownership before approval.
