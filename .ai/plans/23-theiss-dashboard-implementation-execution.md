@@ -14,7 +14,7 @@ Use existing APPEND UPSERT once per merged multi-file batch: replace matching ex
 |---|---|---|---|---|
 | B01 | Trusted resource contracts, Theiss definitions, package-data inclusion and pure canonical preparation | Initial audit | Moderate: initial Auditor + Planner, then Implementor | Accepted, `85b21f11` |
 | B02 | Activated binding/state, stable IDs, atomic provisioning and managed-write guards | B01 | High: Auditor -> Researcher -> Planner -> Validator -> Implementor | Accepted `61908b58` + repair `1f78cbd3` |
-| B03 | Durable multi-file batch, period-only warning, atomic APPEND publication, progress/cleanup and data-only reset | B02 | High: all five agents sequentially | Scoped research |
+| B03 | Durable multi-file batch, period-only warning, atomic APPEND publication, progress/cleanup and data-only reset | B02 | High: all five agents sequentially | A implementation after independent GO; B/C pending |
 | B04 | Server-side chart queries, filtering/folding/regrouping and all11 calculations | B03 | High: all five agents sequentially | Pending |
 | B05 | Generic managed dashboard layout, filters and all11 chart presentations | B04 | Moderate: scoped Auditor + Planner; Researcher for runtime uncertainty; Validator if legacy paths change | Pending |
 | B06 | Batch upload UI, Load/Cancel warning, truthful progress and clear-data action | B03, B05 | High: all five agents sequentially | Pending |
@@ -234,6 +234,28 @@ Use independent root database sessions for durable rollback/concurrency evidence
 Representative sizing evidence (no CSV parsing):35 files total352,112,434 compressed bytes (335.8MiB); one representative gzip reaches EOF at116,349,395 expanded bytes (110.96MiB), exceeding the current100MiB ceiling. The bounded byte-only probe read no other file contents. Batch member count64 and compressed total512MiB accommodate observed inventory; expanded/intermediate/runtime capacities remain measured/configurable gates before real import. Do not extrapolate representative coverage or weaken gzip validation.
 
 Compatibility boundary: reupload_required refuses managed APPEND until explicit clear-data removes incompatible bases and advances epoch. Clear-data follows the existing EDIT upload/OVERWRITE capability; B06 provides destructive confirmation. Installed RQ2.9.1 features, not unverified3.0-only documentation, control delivery implementation.
+
+### B03 semantic execution tasks
+
+Planner,2026-10-27. Accepted B02 dependency refresh and the appended accepted-B02 section of the research memo are controlling context. No new business questions. The missing historical `.ai/builders/build.bat` remains a stale command; test services were confirmed healthy by the coordinator. No tests or real-file processing were performed by Planner.
+
+Execution DAG: accepted B02 -> **A durable foundations** -> **B checked preparation** -> **C lifecycle integration** -> **independent B03 verification** -> B04. One implementor at a time; every high-risk handoff requires independent Validator GO. Separate commits are permitted for each slice, but B03 remains incomplete until C and integrated verification pass.
+
+[Independent dependency refresh](./_code-context/theiss-b03-dependency-refresh.md) was completed before the refreshed research. B03-A independent readiness review returned GO_WITH_CHANGES for explicit lifecycle/membership/deletion predicates and authoritative PostgreSQL expiry/lease fencing. Planner incorporated both corrections, including renewal/revocation race orders. Narrow independent revalidation returned **GO** on2026-10-27. One Implementor then started A; no runtime acceptance is implied by readiness approval.
+
+- [THEISS-B03-A](../tasks/THEISS-B03-A.yaml) is the immediately executable handoff after Validator GO: typed frozen context; two durable tables/migration; commit-free fenced repository; finite settings; safe owned staging; unique delivery/inspection in the existing RQ transport boundary. No route/worker/reconciler activates unfinished ingestion. The task includes a lifecycle/operation matrix, PostgreSQL wall-clock expiry/lease guards, immutable accepted membership, deletion-safe ownership and both renewal/revocation race orders.
+- [THEISS-B03-B and C contracts](../tasks/THEISS-B03-remaining.yaml) preserve dependency boundaries. B owns checked lazy serial preparation, generation-owned bounded parts and globally unique exact-key merge; it publishes no dashboard data. C owns access-checked admission/decision/status/reset routes/service, worker heartbeat/publication and existing-loop recovery/cleanup integration. Refresh accepted preceding symbols and expand each exact handoff before its Validator review; these outlines do not authorize skipping that gate.
+- The same remaining-task artifact defines `VERIFY-THEISS-B03`: independent rollback, crash-window, stale-worker, confirmation/reset, truthful-progress and cleanup verification. A partial accepted slice is not operational dashboard acceptance.
+
+Selected configurable development refusal limits are64 members,512MiB compressed batch,100MiB expanded per member and total,128MiB intermediates,250000 aggregate rows,2000-row chunks,900-second job timeout,120-second admission/execution leases,20-second heartbeat,86400-second lifetime and3 attempts. These deliberately reject the measured110.96MiB representative. B07 must measure and record actual full-export overrides; no64-times-expanded capacity is inferred.
+
+Revision contract for later integration: first nonempty publication starts at1, later publication increments; clear advances revision and reset_epoch, sets EMPTY and clears the published-contract fingerprint without rewinding revision to null. A zero-eligible APPEND publishes no data change. All public operations check dashboard access; VIEW reads status and EDIT admits/decides/cancels/clears. When both locks are needed, dashboard coordination precedes the batch row. All timing/fencing and identity predicates remain authoritative at the final database write.
+
+### B03 refreshed research handoff, 2026-10-27
+
+[Accepted-B02 seam and installed-runtime research](./_code-context/theiss-b03-ingestion-research.md#accepted-b02-refresh-and-executable-handoff-2026-10-27) confirms the existing selected design and records precise transport/Polars/freshness contracts. Implement B03 through three dependency-ordered semantic slices: B03a durable schema/repository/transport/settings/staging foundations; B03b checked bounded serial preparation and exact-key regrouping; B03c service/API/worker/reconciler/warning/reset integration. Each needs a Planner task and independent high-risk pre-implementation review; only one implementor runs at a time. Separate commits do not constitute B03 acceptance until independent complete cross-slice verification passes.
+
+Keep real-export sizing and API-worker container visibility as B07 measured gates. Existing100MiB expanded-member defaults knowingly reject the measured representative until explicit measured overrides; finite development refusal limits are not an export-capacity promise. Parent must preserve missing historical builder command as an environment limitation, not an executed check.
 
 ## B04 preparation
 

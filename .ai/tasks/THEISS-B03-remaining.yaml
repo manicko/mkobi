@@ -1,0 +1,163 @@
+id: THEISS-B03-B
+title: Prepare and merge checked managed-batch daily bases
+status: blocked
+priority: high
+depends_on:
+  - THEISS-B03-A
+blocked_by:
+  - VALIDATE-THEISS-B03-B
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B03 checked serial preparation
+description: >
+  Implement the selected checked lazy loader and serial bounded preparation,
+  producing generation-owned Parquet parts and immutable preparation statistics.
+  No dashboard aggregates/options are written in this item. Refresh exact accepted
+  A symbol names and expand this handoff before its independent validation.
+files:
+  - path: src/mkobi/data/loaders/loader.py
+    targets:
+      - {type: class, name: CSVLoader}
+  - path: src/mkobi/data/processing/package_batch.py
+    targets:
+      - {type: module, name: checked serial member preparation and global exact-key merge}
+  - path: src/mkobi/models/ingestion_batch.py
+    targets:
+      - {type: module, name: typed preparation artifacts/statistics}
+  - path: tests/dashboard_packages/test_batch_preparation.py
+contracts:
+  - Preserve existing full gzip EOF/expanded-size/malformed validation, including concatenated gzip members.
+  - Scan required source fields as strings and invoke only the trusted frozen processor/version; never a caller-supplied module.
+  - Catch deferred reader and narrow Polars panic failures at execution as well as schema discovery.
+  - Keep B01 retained-value validation barriers; malformed retained values cannot vanish under downstream projections.
+  - Prepare required members serially outside the dashboard lock and outside the async event loop.
+  - Retain each graph's daily canonical grain plus raw source_channel and audience, using all four unchanged measure IDs.
+  - Do not fold brands/channels, compute shares/Av/AWW, use _sum names or multiply ratings by QuantitySum during ingestion.
+  - Reduce each member into generation-owned parts, then globally regroup all incoming exact keys before database chunks.
+  - Global merged exact keys are unique across all output chunks; incoming100+150 becomes250 before any APPEND.
+  - Localize Polars1.41.2 collect_batches instability; use explicit streaming engine/chunk size and test installed behavior.
+  - Enforce cumulative expanded bytes/intermediate rows/bytes and finite chunks without collecting all raw/member/merged rows.
+  - Record immutable source/eligible/excluded/aggregate counts and incoming canonical dates; PREPARED is not published completion.
+  - No stale generation may overwrite new output or delete shared originals.
+acceptance_criteria:
+  - Independent synthetic multi-file fixtures prove100+150=>250 with distinct four measures, excluded rows and separate raw channels/audiences.
+  - Duration zero survives; invalid retained dates/numerics/schema and malformed gzip fail explicitly.
+  - Valid zero-eligible members/batches produce empty preparation without a destructive dataset operation.
+  - Every configured budget has a focused refusal test and leaves recoverable owned artifacts.
+  - Existing CSVLoader/preprocessing regressions pass and no aggregate database writes occur.
+verification:
+  - Focused preparation, loader and B01 preprocessing tests plus scoped Ruff/mypy.
+  - Exact test commands/accepted A symbols are expanded before VALIDATE-THEISS-B03-B.
+commit:
+  type: feat
+  scope: ingestion-batches
+  description: prepare and merge bounded managed batch bases
+  owner: parent coordinator
+
+---
+id: THEISS-B03-C
+title: Integrate managed batch lifecycle, atomic publication and reset
+status: blocked
+priority: high
+depends_on:
+  - THEISS-B03-A
+  - THEISS-B03-B
+blocked_by:
+  - VALIDATE-THEISS-B03-C
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B03 lifecycle integration
+description: >
+  Connect accepted foundation and preparation through service/API/worker and
+  the existing periodic reconciliation loop. Implement date-only decisions,
+  atomic APPEND and data-only reset. Refresh accepted A/B semantic interfaces
+  and expand exact route/DI/repository ownership before independent validation.
+files:
+  - path: src/mkobi/services/ingestion_batch_service.py
+    targets:
+      - {type: module, name: authorized admission/decision/status/reset lifecycle}
+  - path: src/mkobi/api/routes/ingestion_batches.py
+    targets:
+      - {type: module, name: dashboard-scoped managed batch routes}
+  - path: src/mkobi/api/deps.py
+    targets:
+      - {type: module, name: request-scoped batch service dependencies}
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - {type: module, name: generation claim, heartbeat, preparation and atomic publication}
+  - path: src/mkobi/services/ingestion_batch_reconciliation.py
+    targets:
+      - {type: module, name: durable delivery/lease recovery and ownership-aware cleanup}
+  - path: src/mkobi/workers/data_worker.py
+    targets:
+      - {type: function, name: start_stale_processing_cleanup_task}
+  - path: src/mkobi/app.py
+    targets:
+      - {type: module, name: router registration}
+contracts:
+  - Create fixed declared batch membership, stream members into server-owned staging and finalize only complete inventory.
+  - Persist ADMITTING ownership before filesystem writes; atomic close/rename before durable QUEUED acceptance/delivery intent.
+  - Preserve MIME/extension/rate and compressed/expanded bounds; filenames never locate artifacts.
+  - Redis failure preserves accepted inputs and durable delivery; transport work and preparation hold no SQL lock/transaction.
+  - Claim current generation with random token, renew from a separate session, and fence every member/status/result/publication write.
+  - Observe Redis outside locks; CAS against the observed generation/state so stale reconciliation cannot revoke newer work.
+  - Matching pending/running jobs are protected regardless of age; an unexpired DB execution lease also wins over missing Redis state.
+  - Revoke expired claim before finite redelivery; completed DB outcome wins over transport uncertainty.
+  - Acquire dashboard coordination before batch-row lock whenever both are needed; heartbeat/reconciler batch-only transactions finish first.
+  - Under publication lock refresh target, binding/runtime maps/processor/fingerprints/epoch and frozen uploader's effective EDIT authorization.
+  - Refuse stale definition/epoch and REUPLOAD_REQUIRED; preserve both existing legacy managed-upload guards.
+  - Check uncapped distinct incoming versus published canonical dates; any intersection is the sole Load/Cancel warning.
+  - Record confirmation revision and repeat only that date warning if concurrent publication changes the revision and overlap remains.
+  - Cancel publishes nothing; no hashes, tuple ledgers, audience/channel conflicts or whole-period deletion are introduced.
+  - Publish globally unique merged chunks using existing StorageManager.save_aggregates with APPEND under one transaction/commit.
+  - Rebuild options from accumulated retained bases using owned-name/canonical-field mapping in that same transaction.
+  - Data/options/state/revision/immutable historical result/COMPLETED batch and member outcome commit together.
+  - Entirely zero-eligible APPEND changes no aggregate/options/data revision and never clears prior data.
+  - First nonempty publication sets revision1; later publication increments prior revision; clear uses previous-or-zero plus1 and advances epoch.
+  - Clear removes aggregates/options/observed date state, sets EMPTY and clears published-contract fingerprint while retaining revision generation.
+  - Clear preserves UUID/binding/graphs/filters/ACLs; older accepted batches cannot refill it after reset wins the lock.
+  - VIEW reads status; EDIT admits/confirms/cancels/clears; direct service paths recheck authorization and foreign batch/dashboard membership.
+  - Public status exposes safe display names/preparation phases and operation counts, never server paths or raw exceptions.
+  - Terminal/expired cleanup is DB-owned, concurrent-sweeper safe and retryable; success stays success when deletion fails.
+  - Protect active queued/running/waiting inputs until explicit expiry and fence before removing owned artifacts.
+acceptance_criteria:
+  - Independent-session tests prove failed member/late publication failure preserves previous data/options and complete outcome rollback.
+  - Durable crash-window tests cover admission, acceptance-before-enqueue, duplicate/late execution, lease expiry and missing accepted inputs.
+  - Confirmation/concurrent publication/reset races recheck fresh state and never resurrect cleared data.
+  - Fresh effective user/ACL changes after lock waits are enforced.
+  - 100+150 incoming replaces old exact-key100 with250, preserves absent old keys and leaves history stable after later upload/reset.
+  - No status marks all members completed before publication commit; cleanup failures are observable without rewriting publication success.
+  - Scoped API RFC7807/permissions, worker, reconciler, upload/storage/package regressions and Ruff/mypy pass.
+verification:
+  - Expand exact route/service/repository/registering units and commands from accepted A/B before VALIDATE-THEISS-B03-C.
+  - Use independent root sessions for durable rollback/races and real Redis for delivery integration.
+  - B07 retains actual container shared-path and full real-export capacity/UI acceptance gates.
+commit:
+  type: feat
+  scope: ingestion-batches
+  description: integrate atomic managed batch ingestion and reset
+  owner: parent coordinator
+
+---
+id: VERIFY-THEISS-B03
+title: Verify complete managed batch ingestion across B03 slices
+type: verification
+status: blocked
+depends_on:
+  - THEISS-B03-A
+  - THEISS-B03-B
+  - THEISS-B03-C
+verifies:
+  - THEISS-B03-A
+  - THEISS-B03-B
+  - THEISS-B03-C
+verification_steps:
+  - review: Check frozen context, durable delivery ownership, complete state transitions and all stale-token fences.
+  - review: Trace checked preparation through globally unique daily merged keys into one atomic APPEND transaction.
+  - test: Independently exercise member failure, publication rollback, confirmation/reset races and concurrent reconciliation.
+  - review: Verify truthful progress/historical counts and protected retryable cleanup.
+  - review: Verify scoped permissions/RFC7807 and preserved legacy behavior.
+  - review: Confirm no real-export capacity, container visibility, query or UI acceptance is claimed prematurely.
+pass_criteria:
+  - All B03 behavior has concrete integrated evidence and no unresolved correctness/security blocker remains.
+  - B04 can consume exact measure daily bases and published revision/epoch semantics.
+  - B06 can consume stable access-checked batch/decision/status/reset contracts.
+failure_action: Return scoped defects to the single Implementor, validate locally and independently revalidate before B03 acceptance.

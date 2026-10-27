@@ -1,0 +1,311 @@
+id: THEISS-B03-A
+title: Add durable managed-batch persistence and fenced delivery primitives
+status: in_progress
+priority: high
+depends_on:
+  - THEISS-B02
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B03 durable ingestion foundation
+context_references:
+  - .ai/plans/_code-context/theiss-b03-ingestion-context.md
+  - .ai/plans/_code-context/theiss-b03-ingestion-research.md
+description: >
+  Add the two selected durable batch/member tables, typed frozen execution
+  context, finite managed-import settings, commit-free repository primitives and
+  a purpose-built idempotent RQ transport boundary. Do not activate an HTTP,
+  worker or reconciler ingestion path in this item. This is the first dependency
+  of B03, not acceptance of complete managed ingestion.
+goals:
+  - Persist accepted membership, artifact ownership and immutable definition context.
+  - Make duplicate delivery and stale execution writes independently rejectable.
+  - Preserve historical outcomes and cleanup ownership after target deletion.
+  - Keep all RQ imports and broker-specific states in core.task_queue.
+files:
+  - path: src/mkobi/models/enums.py
+    targets:
+      - {type: module, name: managed batch/member/cleanup/delivery StrEnum vocabulary}
+  - path: src/mkobi/models/ingestion_batch.py
+    targets:
+      - {type: module, name: typed immutable frozen context and lifecycle operation contracts}
+  - path: src/mkobi/db/models/ingestion_batch.py
+    targets:
+      - {type: class, name: IngestionBatch}
+      - {type: class, name: IngestionBatchMember}
+  - path: src/mkobi/db/models/__init__.py
+    targets:
+      - {type: module, name: explicit model registration}
+  - path: src/mkobi/interfaces/repository_interfaces.py
+    targets:
+      - {type: class, name: IIngestionBatchRepository}
+  - path: src/mkobi/db/repositories/ingestion_batch_repo.py
+    targets:
+      - {type: class, name: IngestionBatchRepository}
+  - path: src/mkobi/config.py
+    targets:
+      - {type: class, name: managed batch settings}
+      - {type: class, name: Settings}
+  - path: src/mkobi/core/task_queue.py
+    targets:
+      - {type: module, name: managed batch ensure-delivery and inspect-delivery helpers}
+  - path: src/mkobi/utils/batch_staging.py
+    targets:
+      - {type: module, name: server-owned batch/member/generation staging paths}
+  - path: alembic/versions/000000000002_add_ingestion_batches.py
+    targets:
+      - {type: function, name: upgrade}
+      - {type: function, name: downgrade}
+  - path: frontend/src/shared/types/enums.ts
+    targets:
+      - {type: constant, name: SERVER_ONLY_FAMILIES}
+  - path: tests/dashboard_packages/test_batch_repository.py
+  - path: tests/dashboard_packages/test_batch_migration.py
+  - path: tests/dashboard_packages/test_batch_transport.py
+  - path: tests/dashboard_packages/test_batch_staging.py
+  - path: tests/test_config.py
+  - path: tests/test_task_queue.py
+non_goals:
+  - No public batch routes, admission streaming, CSV processing or publication.
+  - No worker/reconciler activation, clear-data implementation or frontend upload UI.
+  - No changes to existing enqueue_job behavior or legacy upload paths.
+  - No generic outbox, parallel member jobs, source ledger or arbitrary JSON mutation API.
+  - No real-data import or claim that conservative limits admit the full supplied export.
+changes:
+  - action: add_lifecycle_contracts
+    description: >
+      Define strict Pydantic v2 frozen context containing original dashboard and
+      uploader UUIDs, the validated complete DashboardPackageBinding and accepted
+      reset_epoch. Restore JSONB snapshots through JSON-mode validation as B02
+      does; serialize UUIDs/dates/enums in JSON mode. Retain full fingerprints,
+      processor/version and runtime mappings; never load a new registry definition
+      as the accepted snapshot. Define typed execution claim identity as batch ID,
+      delivery generation and random execution token. Counts and measured sizes are
+      nonnegative; required member count and order are bounded and fixed at admission.
+  - action: add_two_tables
+    description: >
+      Store batch identity, nullable live dashboard/uploader references, frozen
+      original identities/context, immutable expected membership, lifecycle state,
+      timestamps/admission deadline/absolute expiry, incoming dates, warning and
+      confirmation revision, historical result counts and safe structured error,
+      persisted delivery generation/job ID/attempts, execution token/lease deadline,
+      and independently retryable cleanup status. Store member identity, batch
+      identity, unique ordinal, display-only filename, immutable server-owned
+      original artifact reference, generation-owned prepared artifact references,
+      compressed/expanded measurements, source/eligible/excluded counts and
+      preparation status/error. Do not derive historical result counts from live
+      aggregates. Keep rows/owned artifact locators after dashboard or user deletion
+      using SET NULL live references plus frozen original identities; member rows
+      may cascade only when their retained batch row is explicitly removed after
+      cleanup. Add necessary checks/uniqueness and bounded recovery-query indexes.
+      Follow project enum persistence conventions; do not alter baseline revisions.
+  - action: add_commit_free_repository
+    description: >
+      Provide typed create/read, admission accept/fail/expiry, delivery inspection
+      candidate reads, queued-generation claim, lease renewal, fenced member
+      preparation/result updates, warning/confirmation/cancel transitions,
+      publication-entry/completion, terminal failure, expired-lease revocation and
+      delivery-generation advancement, and cleanup claim/result primitives.
+      Methods flush or execute only; the caller owns commit/rollback. Mutations
+      check expected lifecycle/generation/token in the database and return a lost
+      claim result without overwriting anything when the predicate fails. A stale
+      worker cannot update a member by member ID alone. Reconciliation revokes
+      the old token atomically before queueing a new generation; renew/revoke races
+      have one winner. Terminal outcomes and published counts are immutable;
+      cleanup outcomes remain updateable without rewriting successful publication.
+      Final publication completion participates in its caller's aggregate
+      transaction. Do not use a read-then-unconditional-update CAS substitute.
+  - action: add_finite_settings
+    description: >
+      Add one dedicated managed-batch settings group without changing legacy
+      UploadSettings limits. Expose positive finite member count, per-member and
+      total compressed/expanded bytes, intermediate row/byte budgets, processing
+      chunk rows, explicit RQ timeout, finite attempts, admission timeout, absolute
+      lifetime, execution lease and heartbeat interval. Use selected research
+      defaults and validate relations such as heartbeat shorter than lease,
+      admission timeout no longer than lifetime, and chunk rows within row budget.
+      The selected member-count/compressed-total defaults are 64 and 512MiB.
+      Conservative expanded/intermediate/runtime defaults are development guards,
+      not full-export capacity claims; measured real-import overrides remain B07.
+      Existing environment/YAML/_FILE settings precedence continues to work.
+      Selected immediate defaults are 64 members, 512MiB compressed batch,
+      100MiB expanded member and total, 128MiB total intermediates, 250000 total
+      aggregate rows, 2000-row chunks, 900-second job timeout, 120-second
+      admission/execution leases, 20-second heartbeat, 86400-second lifetime and
+      3 attempts. Preserve the existing compressed per-member upload ceiling.
+  - action: add_owned_staging_paths
+    description: >
+      Resolve only beneath UploadSettings.temp_dir/batches/<batch UUID>. Derive
+      original, partial and generation-owned output paths from validated server
+      UUIDs/generation identifiers; client filenames are display text only. Reject
+      absolute/relative traversal, escaped/symlink-resolved paths and references
+      outside the owned batch/generation root before writes or deletion. Keep
+      immutable originals separate from generation outputs. Provide bounded
+      path/atomic-rename/removal primitives; DB ownership and cleanup decisions
+      belong to C. Do not add an independent age sweep or change legacy paths.
+  - action: add_transport_primitives
+    description: >
+      Keep all RQ logic in core.task_queue and preserve existing enqueue_job.
+      Add typed async ensure/inspect helpers that run synchronous Redis work off
+      the event loop, use DEFAULT_QUEUE_NAME, explicit persisted job_id,
+      unique=True and finite job_timeout, and enqueue only trusted worker function
+      identity plus batch UUID/delivery generation. A duplicate enqueue must inspect
+      stored callable, queue and exact arguments before reporting matching delivery.
+      Return normalized missing/pending/running/terminal results after identity
+      verification; mismatched identity is an explicit typed failure.
+      broker failures and unknown/unverifiable state must never masquerade as a
+      missing or terminal job. Matching pending/running jobs are preserved at any
+      age. Preserve bounded zero-retry Redis settings and sanitized AppException
+      errors. Do not implement DB reconciliation inside the transport.
+  - action: keep_enum_parity
+    description: >
+      Explicitly classify new internal enum families in SERVER_ONLY_FAMILIES until
+      a later public status contract has a client consumer. Reuse existing ErrorCode
+      members; any necessary addition requires explicit parent review of status/title
+      maps and frontend parity before scope expands.
+implementation_order:
+  - Typed lifecycle vocabulary, frozen context and finite settings.
+  - ORM models, model registration and forward migration from 000000000001.
+  - Repository interface and commit-free conditional transition implementation.
+  - RQ ensure/inspect boundary preserving the existing submission contract.
+  - Focused durable repository/migration/Redis/config checks and exact-file handoff.
+lifecycle_transition_matrix:
+  vocabulary:
+    batch: [ADMITTING, QUEUED, PREPARING, AWAITING_CONFIRMATION, PUBLISHING, COMPLETED, FAILED, CANCELLED, EXPIRED]
+    member: [DECLARED, UPLOADED, PREPARING, PREPARED, COMPLETED, FAILED]
+    cleanup: [PENDING, RUNNING, FAILED, COMPLETED]
+  authoritative_time: >
+    PostgreSQL current wall-clock time is authoritative for absolute expiry,
+    admission and execution/cleanup leases. Every live admission/claim/renewal,
+    member write, warning/confirmation and publication operation requires
+    expires_at strictly in the future. Every execution write and renewal also
+    requires the currently stored lease strictly in the future; expiry alone
+    rejects the write even before any reconciler revokes the token. Never revive
+    an expired lease. Terminal cleanup is exempt from batch expiry but requires
+    its own valid cleanup claim. Do not use a transaction-start timestamp as a
+    substitute for the advancing wall clock in a long publication transaction.
+  operations:
+    - operation: create_admission
+      guard: No existing batch; create ADMITTING and all ordered DECLARED members atomically with immutable original identities/context.
+      effect: Set admission deadline/absolute expiry and initial delivery generation; no execution token or published result.
+    - operation: record_uploaded_member
+      guard: ADMITTING, expected member DECLARED, unexpired admission deadline and absolute lifetime, live target/uploader references.
+      effect: Transition member to UPLOADED once with measured immutable original locator; no membership additions/deletions/reordering.
+    - operation: accept_admission
+      guard: ADMITTING with every fixed required member UPLOADED; lock batch and inspect all required members under the same transaction; both deadlines live.
+      effect: Freeze accepted membership and originals, transition QUEUED, persist deterministic job ID/generation; all later inventory mutation is refused.
+    - operation: claim_execution
+      guard: QUEUED, exact expected delivery generation/job identity, no active token, absolute lifetime live and attempts below cap.
+      effect: Transition PREPARING, increment attempt count, issue random token and lease; member PREPARING/PREPARED output references from older generations become invalid and cannot be reused implicitly.
+    - operation: renew_execution_or_record_preparation
+      guard: PREPARING or PUBLISHING as appropriate, exact generation/token, unexpired current lease and lifetime; member writes additionally match member/batch and current-generation artifact ownership.
+      effect: Renew within lifetime or transition current member UPLOADED to PREPARING to PREPARED; preserve immutable original inputs and terminal outcomes.
+    - operation: await_confirmation
+      guard: PREPARING or PUBLISHING with current live generation/token, all members PREPARED and live absolute lifetime.
+      effect: Transition AWAITING_CONFIRMATION, record incoming dates/warning revision, clear execution token and lease; preserve owned prepared references for cleanup.
+    - operation: confirm_load
+      guard: AWAITING_CONFIRMATION, expected current delivery generation/warning revision, live lifetime and live target/uploader references; authorization/date recomputation belongs to C.
+      effect: Record confirmed revision, advance delivery generation/job ID, transition QUEUED, clear token/lease and invalidate older-generation preparation outputs for execution.
+    - operation: enter_or_complete_publication
+      guard: Enter from PREPARING only after all required members PREPARED; complete from PUBLISHING; both require exact current generation/token, live lease/lifetime and nonnull live dashboard/uploader references.
+      effect: Enter PUBLISHING; completion changes all required members and batch to COMPLETED and writes immutable operation result/counts atomically in caller publication transaction; clear token/lease.
+    - operation: fail_cancel_or_expire
+      guard: Expected nonterminal state and generation; current token required when execution exists. Cancel is admissible in ADMITTING/QUEUED/PREPARING/AWAITING_CONFIRMATION; PUBLISHING is not directly cancellable. Expiry requires elapsed absolute/admission deadline as appropriate.
+      effect: Set FAILED/CANCELLED/EXPIRED, clear active token/lease, invalidate generation outputs for execution and retain owned locators for cleanup. Never replace an existing terminal outcome/counts.
+    - operation: revoke_and_redeliver
+      guard: Match observed generation, state, token and exact lease deadline; expired execution lease required if a token exists; successful concurrent renewal invalidates the observation. Queued missing/terminal transport decisions also match observed generation/state with no new live claim.
+      effect: Atomically revoke token/lease before advance; queue a new generation/job ID within attempts/lifetime, or terminally fail/expire at bounds. Invalidate old output references without deleting originals.
+    - operation: claim_and_finish_cleanup
+      guard: Batch terminal with no execution token; PENDING/FAILED cleanup claims become RUNNING using a separate random cleanup token/finite lease. Results match that current live token; expired cleanup lease reclamation matches observed token/deadline.
+      effect: Set cleanup COMPLETED or FAILED with safe diagnostics only; never rewrite batch outcome, published result/counts or retained original ownership before successful removal.
+  deletion_handling: >
+    SET NULL live references never erase frozen original identities or owned
+    artifact references. Entry/completion of publication refuses deleted target
+    or uploader even when all other claim predicates match. Cleanup remains
+    possible. No repository operation may mutate frozen context or accepted
+    membership through an unrestricted patch dictionary.
+test_matrix:
+  - area: Durable membership and transaction ownership
+    cases:
+      - A committed admission reloads the complete frozen definition and fixed ordered members.
+      - Invalid/duplicate member ordinals and negative sizes/counts are refused.
+      - Uncommitted repository writes disappear on rollback as observed from an independent root session.
+      - Target/user deletion retains batch cleanup ownership and frozen identity without allowing publication.
+  - area: Fencing and recovery primitives
+    cases:
+      - Two independent sessions claim one queued generation; exactly one obtains the execution token.
+      - Revocation versus renewal has one authoritative winner; old-token batch and member writes affect zero rows.
+      - A new delivery generation rejects previous-generation claims and preserves immutable originals.
+      - Terminal success cannot be replaced by late failure or historical-count recalculation.
+      - Cleanup retry can update cleanup state while preserving successful batch outcome.
+      - Fenced publication completion rolls back with a late caller-transaction failure.
+      - Expired-but-unrevoked execution cannot renew, update any member or enter/complete publication.
+      - Independent sessions exercise renewal-before-revocation and revocation-before-renewal; stale observed deadline never revokes a renewed claim.
+      - Accepted membership/original references cannot be added, removed, reordered or replaced; generation advance invalidates old prepared outputs.
+      - Deletion SET NULL prevents publication entry/completion while preserving cleanup and historical result ownership.
+  - area: Transport and compatibility
+    cases:
+      - Real Redis unique enqueue with one persisted identity produces one matching job under concurrent submissions.
+      - Duplicate job with mismatched callable/arguments/queue is reported as identity mismatch.
+      - Missing, pending, running and terminal jobs are normalized accurately; unknown and broker-failure cases do not trigger a false missing result.
+      - Explicit timeout/job ID/unique option and trusted arguments reach the installed RQ2.9.1 transport.
+      - Existing enqueue_job regressions remain unchanged.
+  - area: Migration and configuration
+    cases:
+      - Upgrade isolated database from 000000000001 retains existing dashboard/graph/access rows and creates both tables.
+      - Fresh head migration and rollback of only the new revision are coherent.
+      - Configuration rejects nonpositive/unbounded budgets and inconsistent lease/heartbeat/deadline values.
+      - Existing settings loading and frontend enum parity continue to pass.
+      - Server-owned staging paths reject traversal/escape and isolate output generations while preserving originals.
+acceptance_criteria:
+  - Every listed behavior has focused automated evidence.
+  - Repository methods never commit, publish aggregates or call Redis.
+  - No route, worker, cleanup scheduler or startup path activates unfinished managed ingestion.
+  - Snapshot, immutable ownership and generation/token checks survive independent-session races.
+  - Real Redis uniqueness is verified against the installed pinned RQ version.
+  - Existing legacy submission and upload behavior is unchanged.
+  - The implementor reports actual changed files, commands, outcomes and baseline failures.
+tests_to_run:
+  - docker compose -f docker/docker-compose.test.yml ps
+  - uv run pytest tests/dashboard_packages/test_batch_repository.py tests/dashboard_packages/test_batch_migration.py tests/dashboard_packages/test_batch_transport.py tests/dashboard_packages/test_batch_staging.py tests/test_task_queue.py tests/test_config.py -q
+  - uv run pytest tests/dashboard_packages/test_package_lifecycle.py tests/dashboard_packages/test_package_concurrency.py tests/dashboard_packages/test_resource_contracts.py -q
+  - uv run ruff check src/mkobi/models/ingestion_batch.py src/mkobi/models/enums.py src/mkobi/db/models/ingestion_batch.py src/mkobi/db/repositories/ingestion_batch_repo.py src/mkobi/interfaces/repository_interfaces.py src/mkobi/config.py src/mkobi/core/task_queue.py src/mkobi/utils/batch_staging.py alembic/versions/000000000002_add_ingestion_batches.py tests/dashboard_packages/test_batch_repository.py tests/dashboard_packages/test_batch_migration.py tests/dashboard_packages/test_batch_transport.py tests/dashboard_packages/test_batch_staging.py tests/test_config.py tests/test_task_queue.py
+  - uv run mypy src/mkobi/models/ingestion_batch.py src/mkobi/db/models/ingestion_batch.py src/mkobi/db/repositories/ingestion_batch_repo.py src/mkobi/interfaces/repository_interfaces.py src/mkobi/config.py src/mkobi/core/task_queue.py src/mkobi/utils/batch_staging.py
+  - npm run test -- --run src/shared/types/__tests__/enums.test.ts
+  - npm run build
+  - npm run lint
+verification_notes:
+  - Run npm commands from frontend; backend commands run from repository root.
+  - Migration and durable CAS evidence use isolated databases/independent root sessions, not only savepoint fixtures.
+  - Use unique test queue/job IDs and remove only created test jobs; never empty the shared Redis queue.
+  - Docker test services were confirmed healthy by coordinator; missing .ai/builders/build.bat is a recorded stale command.
+  - No production database upgrade or real export processing is authorized by this task.
+  - Planner ran no tests.
+risk_gates:
+  - Independent Validator GO is mandatory before implementation.
+  - Any unresolved settings default or lifecycle contract in the refreshed research returns to parent before coding.
+  - Do not hide missing atomicity by internal commits, savepoints or stale identity-map checks.
+  - B03 remains incomplete until B, C and the independent integrated verification pass.
+commit:
+  type: feat
+  scope: ingestion-batches
+  description: add durable batch state and fenced delivery primitives
+  owner: parent coordinator
+
+---
+id: VALIDATE-THEISS-B03-A
+title: Review durable ingestion foundation before implementation
+type: verification
+status: complete
+result: Independent GO after lifecycle and authoritative deadline corrections, 2026-10-27.
+depends_on:
+  - THEISS-B02
+verifies:
+  - THEISS-B03-A
+verification_steps:
+  - review: Verify schema/ownership retention and frozen typed context against accepted B02.
+  - review: Verify database CAS, lease revocation and immutable terminal semantics.
+  - review: Verify transport matching/unknown-state handling and installed RQ compatibility.
+  - review: Verify exact ownership, finite settings and meaningful test isolation.
+pass_criteria:
+  - No unresolved correctness, architecture, authorization or recovery-contract defect remains.
+  - The next implementor task is independently executable and activates no partial ingestion path.
+failure_action: Return concrete corrections to Planner and require revalidation before implementation.
