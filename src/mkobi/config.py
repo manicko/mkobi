@@ -620,12 +620,24 @@ class ManagedBatchSettings(BaseModel):
     heartbeat_seconds: int = Field(default=20, gt=0)
     lifetime_seconds: int = Field(default=86_400, gt=0)
     max_attempts: int = Field(default=3, gt=0)
+    db_statement_timeout_seconds: int = Field(default=30, gt=0)
+    db_lock_timeout_seconds: int = Field(default=5, gt=0)
+    lease_safety_margin_seconds: int = Field(default=10, gt=0)
+    reconciliation_page_size: int = Field(default=50, gt=0)
+    recovery_candidates_per_tick: int = Field(default=100, gt=0)
+    cleanup_candidates_per_tick: int = Field(default=100, gt=0)
+    cleanup_entries_per_pass: int = Field(default=200, gt=0)
+    cleanup_pass_seconds: int = Field(default=5, gt=0)
 
     @model_validator(mode="after")
     def coherent_limits(self) -> "ManagedBatchSettings":
-        """Reject bounds that cannot form a valid managed execution."""
+        """Reject bounds that cannot leave a safe live publication lease."""
         if not self.heartbeat_seconds < self.execution_lease_seconds < self.lifetime_seconds:
             raise ValueError("Heartbeat must be shorter than lease and lease shorter than lifetime")
+        if self.db_lock_timeout_seconds > self.db_statement_timeout_seconds:
+            raise ValueError("Lock timeout cannot exceed statement timeout")
+        if max(self.db_statement_timeout_seconds, self.heartbeat_seconds) + self.lease_safety_margin_seconds >= self.execution_lease_seconds:
+            raise ValueError("Statement and heartbeat bounds must leave a lease safety margin")
         if self.admission_timeout_seconds > self.lifetime_seconds:
             raise ValueError("Admission timeout cannot exceed lifetime")
         if self.chunk_rows > self.max_aggregate_rows:
@@ -635,7 +647,6 @@ class ManagedBatchSettings(BaseModel):
         if self.max_member_expanded_bytes > self.max_total_expanded_bytes:
             raise ValueError("Member expanded limit cannot exceed total")
         return self
-
 
 class DataSettings(BaseModel):
     """Aggregate-read bounds for the dashboard response.

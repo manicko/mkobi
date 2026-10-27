@@ -1,16 +1,18 @@
-"""Closed contracts for durable managed ingestion; no public routes yet."""
+"""Closed public and internal contracts for durable managed ingestion."""
 
 from datetime import date, datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from mkobi.models.dashboard_package import DashboardPackageBinding
+from mkobi.models.dashboard_package import DashboardPackageBinding, DashboardPackageDataState
 from mkobi.models.enums import (
     ErrorCode,
     FileExtensionEnum,
     IngestionBatchStatus,
     IngestionDeliveryStatus,
+    IngestionMemberStatus,
+    IngestionCleanupStatus,
 )
 
 
@@ -179,3 +181,61 @@ class PreparedAggregateRecord(BatchContract):
 class PreparedGraphChunk(BatchContract):
     graph_id: UUID
     records: tuple[PreparedAggregateRecord, ...]
+
+class BatchInput(BatchContract):
+    """A client may declare only a display name and a supported input kind."""
+
+    filename: str = Field(min_length=1, max_length=255)
+    extension: FileExtensionEnum
+
+    @model_validator(mode="after")
+    def supported_input(self) -> "BatchInput":
+        if self.extension not in (FileExtensionEnum.CSV, FileExtensionEnum.CSV_GZ):
+            raise ValueError("Batch inputs must be CSV or CSV.gz")
+        if not self.filename.lower().endswith("." + self.extension.value.lstrip(".")):
+            raise ValueError("Filename must match declared input kind")
+        if any(c in self.filename for c in ("/", "\\", "\0")) or self.filename in (".", ".."):
+            raise ValueError("Filename must be a display basename")
+        return self
+
+
+class BatchCreateRequest(BatchContract):
+    members: tuple[BatchInput, ...] = Field(min_length=1, max_length=64)
+
+
+class BatchLoadRequest(BatchContract):
+    generation: int = Field(ge=1)
+    warning_revision: int = Field(ge=0)
+
+
+class BatchMemberStatus(BatchContract):
+    id: UUID
+    ordinal: int
+    filename: str
+    extension: FileExtensionEnum
+    status: "IngestionMemberStatus"
+    counts: BatchCounts | None = None
+    error: BatchFailure | None = None
+
+
+class BatchStatus(BatchContract):
+    id: UUID
+    dashboard_id: UUID
+    generation: int
+    status: IngestionBatchStatus
+    members: tuple[BatchMemberStatus, ...]
+    uploaded_members: int
+    prepared_members: int
+    progress: int = Field(ge=0, le=100)
+    warning_revision: int | None = None
+    incoming_dates: tuple[date, ...] = ()
+    cleanup_status: "IngestionCleanupStatus"
+    cleanup_error: BatchFailure | None = None
+    error: BatchFailure | None = None
+    result: BatchPublicationResult | None = None
+    delivery_uncertain: bool | None = None
+
+
+class BatchClearResult(BatchContract):
+    dashboard_id: UUID
+    data_state: "DashboardPackageDataState"

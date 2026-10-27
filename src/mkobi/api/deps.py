@@ -16,6 +16,8 @@ import logging
 from typing import TYPE_CHECKING, Annotated, Any, cast
 
 from fastapi import Depends, Request
+from mkobi.services.ingestion_batch_service import IngestionBatchService
+from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.services.dashboard_package_service import DashboardPackageService
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -81,6 +83,8 @@ __all__ = [
     "get_dashboard_service",
     "get_managed_dashboard_guard",
     "get_dashboard_package_service",
+    "get_ingestion_batch_repository",
+    "get_ingestion_batch_service",
     "CurrentUser",
     "AdminUser",
     "EditorUser",
@@ -750,6 +754,18 @@ def get_managed_dashboard_guard(
         layout_repo=layout_repo,
     )
 
+
+def get_ingestion_batch_repository() -> IngestionBatchRepository:
+    """Commit-free durable managed ingestion persistence."""
+    return IngestionBatchRepository()
+
+
+def get_ingestion_batch_service(
+    guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
+    repository: IngestionBatchRepository = Depends(get_ingestion_batch_repository),
+) -> IngestionBatchService:
+    """Authenticated managed lifecycle service owns short phase commits."""
+    return IngestionBatchService(guard, repository)
 
 def get_dashboard_package_service(
     guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),

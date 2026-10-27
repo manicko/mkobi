@@ -1,0 +1,280 @@
+"""Bounded fail-open-safe delivery recovery and durable namespace cleanup."""
+
+import asyncio
+import logging
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from mkobi.config import Settings, get_config
+from mkobi.core.task_queue import ensure_batch_delivery, inspect_batch_delivery
+from mkobi.db.models.ingestion_batch import IngestionBatch
+from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+from mkobi.db.session import get_async_sessionlocal
+from mkobi.models.enums import (
+    ErrorCode,
+    IngestionBatchStatus as State,
+    IngestionDeliveryStatus as Delivery,
+)
+from mkobi.models.ingestion_batch import BatchFailure, CleanupClaim, RecoveryObservation
+from mkobi.services.ingestion_batch_service import install_timeouts, observation
+from mkobi.utils.batch_staging import BatchStaging
+from mkobi.utils.exceptions import AppException
+
+logger = logging.getLogger(__name__)
+
+
+class IngestionBatchReconciler:
+    """Candidate cursors rotate between bounded ticks; SQL CAS owns correctness."""
+
+    def __init__(self, config: Settings | None = None) -> None:
+        self.config = config or get_config()
+        self.repo = IngestionBatchRepository()
+        self.recovery_after: tuple[datetime, UUID] | None = None
+        self.cleanup_after: tuple[datetime, UUID] | None = None
+
+    async def _deliver(
+        self, batch_id: UUID, maker: async_sessionmaker[AsyncSession]
+    ) -> None:
+        async with maker() as db:
+            await install_timeouts(db, self.config)
+            batch = await self.repo.get(batch_id, db)
+            if batch is None or batch.status != State.QUEUED:
+                return
+            generation, job_id = batch.generation, batch.job_id
+        await ensure_batch_delivery(
+            batch_id, generation, job_id, self.config.managed_batch.job_timeout_seconds
+        )
+
+    async def recover(
+        self, candidate: IngestionBatch, maker: async_sessionmaker[AsyncSession]
+    ) -> None:
+        observed = observation(candidate)
+        async with maker() as db:
+            await install_timeouts(db, self.config)
+            now = await db.scalar(select(func.clock_timestamp()))
+            expired = candidate.expires_at <= now or (
+                candidate.status == State.ADMITTING
+                and candidate.admission_deadline <= now
+            )
+            if expired:
+                await self.repo.expire(observed, db)
+                await db.commit()
+                return
+        if candidate.lease_deadline is not None and candidate.lease_deadline > now:
+            return
+        if candidate.status not in (State.QUEUED, State.PREPARING, State.PUBLISHING):
+            return
+        if observed.token is not None:
+            await self._redeliver(observed, maker)
+            return
+        transport = await inspect_batch_delivery(
+            candidate.id, candidate.generation, candidate.job_id
+        )
+        if transport.status in (Delivery.PENDING, Delivery.RUNNING):
+            return
+        if transport.status == Delivery.MISSING:
+            await self._deliver(candidate.id, maker)
+        elif transport.status == Delivery.TERMINAL:
+            await self._redeliver(observed, maker)
+
+    async def _redeliver(
+        self, observed: RecoveryObservation, maker: async_sessionmaker[AsyncSession]
+    ) -> None:
+        async with maker() as db:
+            await install_timeouts(db, self.config)
+            won = await self.repo.revoke_and_redeliver(
+                observed, self.config.managed_batch, db
+            )
+            await db.commit()
+        if won:
+            await self._deliver(observed.batch_id, maker)
+
+    async def _finish(
+        self,
+        claim: CleanupClaim,
+        maker: async_sessionmaker[AsyncSession],
+        detail: str | None = None,
+    ) -> bool:
+        async with maker() as db:
+            await install_timeouts(db, self.config)
+            result = await self.repo.finish_cleanup(
+                claim,
+                db,
+                BatchFailure(code=ErrorCode.FILE_PROCESSING_ERROR, detail=detail)
+                if detail
+                else None,
+            )
+            await db.commit()
+            return result
+
+    async def cleanup(
+        self, candidate: IngestionBatch, maker: async_sessionmaker[AsyncSession]
+    ) -> bool:
+        async with maker() as db:
+            await install_timeouts(db, self.config)
+            claim = await self.repo.claim_cleanup(
+                candidate.id,
+                self.config.managed_batch.execution_lease_seconds,
+                db,
+                observed_token=candidate.cleanup_token,
+                observed_deadline=candidate.cleanup_deadline,
+            )
+            await db.commit()
+        if claim is None:
+            return False
+        staging = BatchStaging(self.config.upload.temp_dir, candidate.id)
+        loop = asyncio.get_running_loop()
+
+        async def renew() -> None:
+            async with maker() as db:
+                await install_timeouts(db, self.config)
+                live = await self.repo.renew_cleanup(
+                    claim, self.config.managed_batch.execution_lease_seconds, db
+                )
+                await db.commit()
+                if not live:
+                    raise AppException(
+                        ErrorCode.INVALID_TRANSITION, detail="Cleanup ownership elapsed"
+                    )
+
+        def check_live() -> None:
+            future = asyncio.run_coroutine_threadsafe(renew(), loop)
+            try:
+                future.result(
+                    timeout=self.config.managed_batch.db_statement_timeout_seconds + 1
+                )
+            except BaseException:
+                future.cancel()
+                raise
+
+        try:
+            with staging.namespace_lock() as acquired:
+                if not acquired:
+                    await self._finish(
+                        claim,
+                        maker,
+                        "Batch artifacts are still in use; cleanup will retry",
+                    )
+                    return False
+                async with maker() as db:
+                    await install_timeouts(db, self.config)
+                    live = await self.repo.renew_cleanup(
+                        claim, self.config.managed_batch.execution_lease_seconds, db
+                    )
+                    await db.commit()
+                if not live:
+                    return False
+                removal = asyncio.create_task(
+                    asyncio.to_thread(
+                        staging.cleanup_pass,
+                        self.config.managed_batch.cleanup_entries_per_pass,
+                        self.config.managed_batch.cleanup_pass_seconds,
+                        check_live,
+                    )
+                )
+                try:
+                    complete = await asyncio.shield(removal)
+                except asyncio.CancelledError:
+                    while not removal.done():
+                        try:
+                            await asyncio.shield(removal)
+                        except asyncio.CancelledError:
+                            continue
+                    removal.result()
+                    raise
+                return (
+                    await self._finish(
+                        claim,
+                        maker,
+                        None
+                        if complete
+                        else "Bounded cleanup pass is incomplete; cleanup will retry",
+                    )
+                    and complete
+                )
+        except Exception:
+            logger.warning(
+                "Managed batch cleanup failed: batch_id=%s", candidate.id, exc_info=True
+            )
+            await self._finish(
+                claim, maker, "Batch artifacts could not be removed; cleanup will retry"
+            )
+            return False
+
+    async def tick(
+        self, maker: async_sessionmaker[AsyncSession] | None = None
+    ) -> tuple[int, int]:
+        maker = maker or await get_async_sessionlocal()
+        async with maker() as db:
+            await install_timeouts(db, self.config)
+            upper = await db.scalar(select(func.clock_timestamp()))
+        recovered, cleaned = 0, 0
+        for cleanup in (False, True):
+            cap = (
+                self.config.managed_batch.cleanup_candidates_per_tick
+                if cleanup
+                else self.config.managed_batch.recovery_candidates_per_tick
+            )
+            after = self.cleanup_after if cleanup else self.recovery_after
+            processed = 0
+            while processed < cap:
+                async with maker() as db:
+                    await install_timeouts(db, self.config)
+                    query = (
+                        self.repo.cleanup_candidates
+                        if cleanup
+                        else self.repo.recovery_candidates
+                    )
+                    candidates = await query(
+                        db,
+                        min(
+                            self.config.managed_batch.reconciliation_page_size,
+                            cap - processed,
+                        ),
+                        after=after,
+                        upper=upper,
+                    )
+                if not candidates:
+                    after = None
+                    break
+                for candidate in candidates:
+                    after = (candidate.updated_at, candidate.id)
+                    processed += 1
+                    try:
+                        if cleanup:
+                            cleaned += int(await self.cleanup(candidate, maker))
+                        else:
+                            await self.recover(candidate, maker)
+                            recovered += 1
+                    except AppException as exc:
+                        logger.warning(
+                            "Managed batch reconciliation deferred: batch_id=%s",
+                            candidate.id,
+                            exc_info=True,
+                        )
+                        if exc.code == ErrorCode.INVALID_TRANSITION:
+                            async with maker() as db:
+                                await install_timeouts(db, self.config)
+                                await self.repo.fail(
+                                    observation(candidate),
+                                    BatchFailure(
+                                        code=ErrorCode.INVALID_TRANSITION,
+                                        detail="Managed batch delivery identity mismatch",
+                                    ),
+                                    db,
+                                )
+                                await db.commit()
+                    except Exception:
+                        logger.warning(
+                            "Managed batch reconciliation deferred: batch_id=%s",
+                            candidate.id,
+                            exc_info=True,
+                        )
+            if cleanup:
+                self.cleanup_after = after
+            else:
+                self.recovery_after = after
+        return recovered, cleaned

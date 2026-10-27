@@ -47,72 +47,33 @@ def detect_mime_type_from_content(file_path: Path) -> str:
     return detected_mime or "application/octet-stream"
 
 
-def _is_structurally_csv(file_path: Path) -> bool:
-    """Structural CSV check via Polars.
-
-    libmagic reports text/plain for valid CSVs that are small or lack a
-    trailing newline. This helper confirms whether the bytes are structurally
-    CSV by attempting a lightweight pl.read_csv parse with n_rows=10 and
-    raise_if_empty=False.
-
-    Admission requires at least two columns; a single-column parse is plain
-    text, not CSV.
-    """
+def _is_structurally_csv(file_path: Path, csv_separator: str = ",") -> bool:
+    """Recognize bounded CSV structure using a trusted configured separator."""
     try:
-        df = pl.read_csv(file_path, n_rows=10, raise_if_empty=False)
+        df = pl.read_csv(file_path, separator=csv_separator, n_rows=10, raise_if_empty=False)
     except pl.exceptions.PolarsError:
         return False
     return bool(df.shape[1] >= 2)
 
-
-def validate_mime_type(file_path: Path) -> MimeTypeEnum:
-    """Validate MIME-type of uploaded file by detecting from content.
-
-    Uses python-magic to detect the actual MIME type from file bytes,
-    preventing MIME type spoofing attacks.
-
-    Returns the detector's verdict rather than ``None`` so the caller can
-    derive the stored artefact's extension from it: under D-06-P = (a) the
-    stored name is derived from the bytes at admission, never from the
-    client-supplied filename.
-
-    Args:
-        file_path: Path to the uploaded file to validate.
-
-    Returns:
-        MimeTypeEnum: The detected and admitted MIME type.
-
-    Raises:
-        AppException: With ``ErrorCode.INVALID_FILE_TYPE`` if the detected
-            MIME type is not in the allowed list.
-    """
+def validate_mime_type(file_path: Path, *, csv_separator: str = ",") -> MimeTypeEnum:
+    """Detect content using libmagic; allow plain text only with valid CSV structure."""
     detected_mime = detect_mime_type_from_content(file_path)
-
     allowed_mime_types = MimeTypeEnum.allowed_values()
     if detected_mime not in allowed_mime_types:
-        if detected_mime == "text/plain" and _is_structurally_csv(file_path):
-            logger.info(
-                "MIME fallback admitted text/plain as CSV: %s",
-                file_path.name,
-            )
+        if detected_mime == "text/plain" and _is_structurally_csv(file_path, csv_separator):
+            logger.info("MIME fallback admitted text/plain as CSV: %s", file_path.name)
             return MimeTypeEnum.TEXT_CSV
-        logger.error(
-            "Invalid MIME-type detected: %s. Allowed: %s",
-            detected_mime,
-            allowed_mime_types,
-        )
-        raise AppException(
-            code=ErrorCode.INVALID_FILE_TYPE,
-            detail=f"Detected MIME type {detected_mime} not allowed",
-        )
+        logger.error("Invalid MIME-type detected: %s. Allowed: %s", detected_mime, allowed_mime_types)
+        raise AppException(code=ErrorCode.INVALID_FILE_TYPE,
+                           detail=f"Detected MIME type {detected_mime} not allowed")
     return MimeTypeEnum(detected_mime)
-
 
 def validate_file(
     file_path: Path,
     filename: str | None,
     content_type: str | None,
     max_file_size: int,
+    *, csv_separator: str = ",",
 ) -> tuple[int, MimeTypeEnum]:
     """Validate uploaded file.
 
@@ -145,7 +106,8 @@ def validate_file(
         raise ValueError("File content is empty")
 
     # 2. Check MIME-type from file content (prevents spoofing)
-    detected_mime = validate_mime_type(file_path)
+    detected_mime = (validate_mime_type(file_path) if csv_separator == ","
+                     else validate_mime_type(file_path, csv_separator=csv_separator))
 
     # 3. Check file format
     config = get_config()

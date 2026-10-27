@@ -1,0 +1,570 @@
+"""Access-checked lifecycle; this service owns short commits and durable admission."""
+
+import asyncio
+import logging
+import time
+from collections.abc import AsyncIterable
+from datetime import date
+from uuid import UUID, uuid4
+from typing import cast
+
+from sqlalchemy import select, text
+from sqlalchemy.orm import raiseload
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from mkobi.config import Settings, get_config
+from mkobi.core import redis_client
+from mkobi.core.security import AsyncRateLimiter
+from mkobi.core.task_queue import ensure_batch_delivery
+from mkobi.db.models.dashboard import Dashboard
+from mkobi.db.models.graphs import Graph
+from mkobi.db.models.filters import Filter
+from mkobi.db.models.layout import Layout
+from mkobi.db.models.processing_configs import ProcessingConfig
+from mkobi.db.models.ingestion_batch import IngestionBatch
+from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
+from mkobi.db.repositories.dashboard_filter_values_repo import (
+    DashboardFilterValuesRepository,
+)
+from mkobi.interfaces.repository_interfaces import IIngestionBatchRepository
+from mkobi.interfaces.service_interfaces import IIngestionBatchService
+from mkobi.models.dashboard_package import (
+    DashboardPackageBinding,
+    DashboardPackageDataState,
+)
+from mkobi.models.enums import (
+    DashboardPermission,
+    ErrorCode,
+    FileExtensionEnum,
+    IngestionBatchStatus as State,
+    IngestionMemberStatus as MemberState,
+    PackageDataStatus,
+)
+from mkobi.models.ingestion_batch import (
+    BatchAdmission,
+    BatchClearResult,
+    BatchCounts,
+    BatchCreateRequest,
+    BatchFailure,
+    BatchLoadRequest,
+    BatchMemberDeclaration,
+    BatchMemberStatus,
+    BatchPublicationResult,
+    BatchStatus,
+    FrozenBatchContext,
+    RecoveryObservation,
+)
+from mkobi.services.dashboard_package_service import (
+    _graph_projection,
+    _filter_projection,
+    _processing_projection,
+)
+from mkobi.services.file_processing import validate_file
+from mkobi.services.managed_dashboard_guard import (
+    ManagedDashboardGuard,
+    owned_name,
+    package_binding,
+    package_data_state,
+)
+from mkobi.utils.batch_staging import BatchStaging
+from mkobi.utils.exceptions import AppException
+
+logger = logging.getLogger(__name__)
+
+
+def observation(batch: IngestionBatch) -> RecoveryObservation:
+    """Capture every mutable execution fence before leaving a short transaction."""
+    return RecoveryObservation(
+        batch_id=batch.id,
+        generation=batch.generation,
+        status=batch.status,
+        token=batch.execution_token,
+        lease_deadline=batch.lease_deadline,
+    )
+
+
+def require_transition(won: bool) -> None:
+    if not won:
+        raise AppException(
+            ErrorCode.INVALID_TRANSITION,
+            detail="Batch state changed or its deadline elapsed",
+        )
+
+
+async def install_timeouts(db: AsyncSession, config: Settings) -> None:
+    """Bound every managed transaction, including waits before dashboard coordination."""
+    for name, value in (
+        ("statement_timeout", config.managed_batch.db_statement_timeout_seconds),
+        ("lock_timeout", config.managed_batch.db_lock_timeout_seconds),
+    ):
+        await db.execute(
+            text("SELECT set_config(:name, :value, true)"),
+            {"name": name, "value": f"{value * 1000}ms"},
+        )
+
+
+class IngestionBatchService(IIngestionBatchService):
+    """Routes must not commit again; no SQL transaction spans streaming or Redis."""
+
+    def __init__(
+        self,
+        guard: ManagedDashboardGuard,
+        repository: IIngestionBatchRepository | None = None,
+        config: Settings | None = None,
+    ) -> None:
+        self.guard = guard
+        self.repo = repository or IngestionBatchRepository()
+        self.config = config or get_config()
+
+    async def managed_target(
+        self,
+        dashboard_id: UUID,
+        db: AsyncSession,
+        *,
+        lock: bool = False,
+        frozen: FrozenBatchContext | None = None,
+    ) -> Dashboard:
+        await install_timeouts(db, self.config)
+        if lock:
+            target = await self.guard.lock_dashboard(
+                dashboard_id,
+                db,
+                authorize=False,
+                timeout_ms=self.config.managed_batch.db_lock_timeout_seconds * 1000,
+                load_relationships=False,
+            )
+        else:
+            target = await db.scalar(
+                select(Dashboard)
+                .where(Dashboard.id == dashboard_id)
+                .options(raiseload("*"))
+                .execution_options(populate_existing=True)
+            )
+        await self.guard.authorize(
+            db, dashboard_id, DashboardPermission.EDIT, required=True
+        )
+        if target is None:
+            raise AppException(
+                ErrorCode.DASHBOARD_NOT_FOUND, detail="Dashboard not found"
+            )
+        binding = package_binding(target.config)
+        state = package_data_state(target.config)
+        if binding is None:
+            raise AppException(
+                ErrorCode.VALIDATION_ERROR, detail="A managed dashboard is required"
+            )
+        if state.status == PackageDataStatus.REUPLOAD_REQUIRED or (
+            state.published_contract_fingerprint is not None
+            and state.published_contract_fingerprint
+            != binding.data_contract_fingerprint
+        ):
+            raise AppException(
+                ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE,
+                detail="Clear incompatible dashboard data before uploading",
+            )
+        if frozen and (
+            binding != frozen.binding or state.reset_epoch != frozen.reset_epoch
+        ):
+            raise AppException(
+                ErrorCode.INVALID_TRANSITION,
+                detail="Accepted dashboard definition or data epoch changed",
+            )
+        await self._verify_runtime(target, binding, db)
+        return target
+
+    async def _verify_runtime(
+        self, target: Dashboard, binding: DashboardPackageBinding, db: AsyncSession
+    ) -> None:
+        """Inspect only definition rows; never traverse retained data relationships."""
+        expected_graphs = _graph_projection(binding.snapshot)
+        expected_filters = _filter_projection(binding.snapshot, target.id)
+        require_transition(set(binding.runtime_ids.graphs) == set(expected_graphs))
+        require_transition(set(binding.runtime_ids.filters) == set(expected_filters))
+        require_transition(set(binding.runtime_ids.layouts) == {"layout"})
+        for key, fields in expected_graphs.items():
+            row = (
+                await db.execute(
+                    select(
+                        Graph.id,
+                        Graph.dashboard_id,
+                        Graph.name,
+                        Graph.type,
+                        Graph.dimensions,
+                        Graph.metrics,
+                        Graph.config,
+                    ).where(Graph.id == binding.runtime_ids.graphs[key])
+                )
+            ).one_or_none()
+            require_transition(
+                row is not None
+                and row.dashboard_id == target.id
+                and all(getattr(row, name) == value for name, value in fields.items())
+            )
+        for key, fields in expected_filters.items():
+            identity = binding.runtime_ids.filters[key]
+            row = (
+                await db.execute(
+                    select(Filter.name, Filter.type, Filter.config).where(
+                        Filter.id == identity
+                    )
+                )
+            ).one_or_none()
+            require_transition(
+                row is not None
+                and all(getattr(row, name) == value for name, value in fields.items())
+            )
+            require_transition(
+                set(
+                    await self.guard.dashboard_filter_repo.get_filter_dashboards(
+                        identity, db
+                    )
+                )
+                == {target.id}
+            )
+        layout_id = binding.runtime_ids.layouts["layout"]
+        layout = (
+            await db.execute(
+                select(Layout.name, Layout.definition).where(Layout.id == layout_id)
+            )
+        ).one_or_none()
+        require_transition(
+            target.layout_id == layout_id
+            and layout is not None
+            and layout.name == owned_name(target.id, "layout")
+            and layout.definition == binding.snapshot.layout.model_dump(mode="json")
+        )
+        processing = await db.scalar(
+            select(ProcessingConfig.settings).where(
+                ProcessingConfig.dashboard_id == target.id
+            )
+        )
+        require_transition(processing == _processing_projection(binding.snapshot))
+
+    async def _batch(
+        self,
+        dashboard_id: UUID,
+        batch_id: UUID,
+        db: AsyncSession,
+        permission: DashboardPermission = DashboardPermission.EDIT,
+    ) -> IngestionBatch:
+        await install_timeouts(db, self.config)
+        await self.guard.authorize(db, dashboard_id, permission, required=True)
+        batch = await self.repo.get(batch_id, db)
+        if batch is None or batch.dashboard_id != dashboard_id:
+            raise AppException(ErrorCode.NOT_FOUND, detail="Ingestion batch not found")
+        return batch
+
+    async def status(
+        self, dashboard_id: UUID, batch_id: UUID, db: AsyncSession
+    ) -> BatchStatus:
+        batch = await self._batch(dashboard_id, batch_id, db, DashboardPermission.VIEW)
+        members = await self.repo.members(batch_id, db)
+        uploaded = sum(m.status != MemberState.DECLARED for m in members)
+        prepared = sum(
+            m.status in (MemberState.PREPARED, MemberState.COMPLETED) for m in members
+        )
+        payload = BatchStatus(
+            id=batch.id,
+            dashboard_id=dashboard_id,
+            generation=batch.generation,
+            status=batch.status,
+            uploaded_members=uploaded,
+            prepared_members=prepared,
+            progress=100
+            if batch.status == State.COMPLETED
+            else min(99, (uploaded + prepared) * 99 // (2 * len(members))),
+            members=tuple(
+                BatchMemberStatus(
+                    id=m.id,
+                    ordinal=m.ordinal,
+                    filename=m.filename,
+                    extension=FileExtensionEnum.CSV_GZ
+                    if m.original_reference.endswith(".csv.gz")
+                    else FileExtensionEnum.CSV,
+                    status=m.status,
+                    counts=BatchCounts.model_validate(m.counts) if m.counts else None,
+                    error=BatchFailure.model_validate(m.error) if m.error else None,
+                )
+                for m in members
+            ),
+            incoming_dates=tuple(date.fromisoformat(d) for d in batch.incoming_dates),
+            warning_revision=batch.warning_revision,
+            cleanup_status=batch.cleanup_status,
+            cleanup_error=BatchFailure.model_validate(batch.cleanup_error)
+            if batch.cleanup_error
+            else None,
+            error=BatchFailure.model_validate(batch.error) if batch.error else None,
+            result=BatchPublicationResult.model_validate(batch.result)
+            if batch.result
+            else None,
+        )
+        await db.commit()
+        return payload
+
+    async def create(
+        self, dashboard_id: UUID, request: BatchCreateRequest, db: AsyncSession
+    ) -> BatchStatus:
+        try:
+            target = await self.managed_target(dashboard_id, db, lock=True)
+            binding = package_binding(target.config)
+            assert binding is not None and self.guard.actor_user_id is not None
+            admission = BatchAdmission(
+                id=uuid4(),
+                context=FrozenBatchContext(
+                    dashboard_id=dashboard_id,
+                    uploader_id=self.guard.actor_user_id,
+                    binding=binding,
+                    reset_epoch=package_data_state(target.config).reset_epoch,
+                ),
+                members=tuple(
+                    BatchMemberDeclaration(
+                        id=uuid4(),
+                        ordinal=i,
+                        filename=m.filename,
+                        extension=m.extension,
+                    )
+                    for i, m in enumerate(request.members)
+                ),
+            )
+            await self.repo.create_admission(admission, self.config.managed_batch, db)
+            await db.commit()
+        except BaseException:
+            await db.rollback()
+            raise
+        return await self.status(dashboard_id, admission.id, db)
+
+    async def upload_member(
+        self,
+        dashboard_id: UUID,
+        batch_id: UUID,
+        member_id: UUID,
+        chunks: AsyncIterable[bytes],
+        content_type: str | None,
+        db: AsyncSession,
+    ) -> BatchStatus:
+        batch = await self._batch(dashboard_id, batch_id, db)
+        members = await self.repo.members(batch_id, db)
+        member = next((m for m in members if m.id == member_id), None)
+        if member is None:
+            raise AppException(ErrorCode.NOT_FOUND, detail="Ingestion member not found")
+        require_transition(await self.repo.admission_is_live(batch_id, member_id, db))
+        deadline = min(batch.admission_deadline, batch.expires_at)
+        reference, filename = member.original_reference, member.filename
+        separator = FrozenBatchContext.model_validate(
+            batch.context
+        ).binding.snapshot.processing.delimiter
+        await db.commit()
+        limiter = AsyncRateLimiter(
+            redis_client.get_async_redis_client(),
+            fail_closed=self.config.rate_limiter_fail_closed,
+        )
+        allowed, retry = await limiter.check_rate_limit(
+            f"upload:{self.guard.actor_user_id}", max_attempts=100, ttl=3600
+        )
+        if not allowed:
+            raise AppException(
+                ErrorCode.RATE_LIMIT_EXCEEDED,
+                detail="Rate limit exceeded for uploads",
+                headers={"Retry-After": str(retry)} if retry else None,
+            )
+        staging = BatchStaging(self.config.upload.temp_dir, batch_id)
+        while True:
+            with staging.namespace_lock() as acquired:
+                if acquired:
+                    try:
+                        await self._batch(dashboard_id, batch_id, db)
+                        require_transition(
+                            await self.repo.admission_is_live(batch_id, member_id, db)
+                        )
+                        current = await self.repo.members(batch_id, db)
+                        total = sum(m.compressed_bytes or 0 for m in current)
+                        await db.commit()
+                        partial = reference + ".partial"
+                        path = staging.create_parent(partial)
+                        size = 0
+                        with path.open("xb") as output:
+                            async with asyncio.timeout(
+                                max(0.001, deadline.timestamp() - time.time())
+                            ):
+                                async for chunk in chunks:
+                                    if len(chunk) > 8192:
+                                        raise AppException(
+                                            ErrorCode.VALIDATION_ERROR,
+                                            detail="Upload chunks must be bounded",
+                                        )
+                                    size += len(chunk)
+                                    if (
+                                        size
+                                        > min(
+                                            self.config.max_file_size,
+                                            self.config.managed_batch.max_member_compressed_bytes,
+                                        )
+                                        or total + size
+                                        > self.config.managed_batch.max_total_compressed_bytes
+                                    ):
+                                        raise AppException(
+                                            ErrorCode.FILE_TOO_LARGE,
+                                            detail="Managed batch compressed input limit exceeded",
+                                        )
+                                    output.write(chunk)
+                        try:
+                            _, detected = validate_file(
+                                path,
+                                filename,
+                                content_type,
+                                self.config.managed_batch.max_member_compressed_bytes,
+                                csv_separator=separator,
+                            )
+                        except ValueError as exc:
+                            raise AppException(
+                                ErrorCode.VALIDATION_ERROR, detail="Invalid batch input"
+                            ) from exc
+                        expected = (
+                            FileExtensionEnum.CSV_GZ
+                            if reference.endswith(".csv.gz")
+                            else FileExtensionEnum.CSV
+                        )
+                        if detected.extension != expected:
+                            raise AppException(
+                                ErrorCode.INVALID_FILE_TYPE,
+                                detail="Declared input kind does not match file content",
+                            )
+                        staging.publish_partial(partial, reference)
+                        await self._batch(dashboard_id, batch_id, db)
+                        require_transition(
+                            await self.repo.record_uploaded_member(
+                                batch_id, member_id, size, db
+                            )
+                        )
+                        await db.commit()
+                    except BaseException:
+                        await db.rollback()
+                        raise
+                    break
+            if time.time() >= deadline.timestamp():
+                raise AppException(
+                    ErrorCode.INVALID_TRANSITION,
+                    detail="Batch admission deadline elapsed",
+                )
+            await asyncio.sleep(0.05)
+        return await self.status(dashboard_id, batch_id, db)
+
+    async def _deliver(
+        self, dashboard_id: UUID, batch_id: UUID, db: AsyncSession
+    ) -> BatchStatus:
+        payload = await self.status(dashboard_id, batch_id, db)
+        uncertain = False
+        try:
+            from mkobi.models.ingestion_batch import batch_job_id
+
+            await ensure_batch_delivery(
+                batch_id,
+                payload.generation,
+                batch_job_id(batch_id, payload.generation),
+                self.config.managed_batch.job_timeout_seconds,
+            )
+        except AppException:
+            logger.warning(
+                "Managed batch delivery remains uncertain: batch_id=%s",
+                batch_id,
+                exc_info=True,
+            )
+            uncertain = True
+        return cast(
+            BatchStatus, payload.model_copy(update={"delivery_uncertain": uncertain})
+        )
+
+    async def finalize(
+        self, dashboard_id: UUID, batch_id: UUID, db: AsyncSession
+    ) -> BatchStatus:
+        try:
+            await self.managed_target(dashboard_id, db, lock=True)
+            batch = await self._batch(dashboard_id, batch_id, db)
+            frozen = FrozenBatchContext.model_validate(batch.context)
+            await self.managed_target(dashboard_id, db, frozen=frozen)
+            require_transition(await self.repo.accept_admission(batch_id, db))
+            await db.commit()
+        except BaseException:
+            await db.rollback()
+            raise
+        return await self._deliver(dashboard_id, batch_id, db)
+
+    async def load(
+        self,
+        dashboard_id: UUID,
+        batch_id: UUID,
+        request: BatchLoadRequest,
+        db: AsyncSession,
+    ) -> BatchStatus:
+        try:
+            await self.managed_target(dashboard_id, db, lock=True)
+            batch = await self._batch(dashboard_id, batch_id, db)
+            await self.managed_target(
+                dashboard_id,
+                db,
+                frozen=FrozenBatchContext.model_validate(batch.context),
+            )
+            require_transition(
+                await self.repo.confirm_load(
+                    batch_id, request.generation, request.warning_revision, db
+                )
+            )
+            await db.commit()
+        except BaseException:
+            await db.rollback()
+            raise
+        return await self._deliver(dashboard_id, batch_id, db)
+
+    async def cancel(
+        self, dashboard_id: UUID, batch_id: UUID, db: AsyncSession
+    ) -> BatchStatus:
+        try:
+            batch = await self._batch(dashboard_id, batch_id, db)
+            require_transition(await self.repo.cancel(observation(batch), db))
+            await db.commit()
+        except BaseException:
+            await db.rollback()
+            raise
+        return await self.status(dashboard_id, batch_id, db)
+
+    async def clear(self, dashboard_id: UUID, db: AsyncSession) -> BatchClearResult:
+        try:
+            await install_timeouts(db, self.config)
+            target = await self.guard.lock_dashboard(
+                dashboard_id,
+                db,
+                authorize=False,
+                timeout_ms=self.config.managed_batch.db_lock_timeout_seconds * 1000,
+                load_relationships=False,
+            )
+            await self.guard.authorize(
+                db, dashboard_id, DashboardPermission.EDIT, required=True
+            )
+            if target is None:
+                raise AppException(
+                    ErrorCode.DASHBOARD_NOT_FOUND, detail="Dashboard not found"
+                )
+            if package_binding(target.config) is None:
+                raise AppException(
+                    ErrorCode.VALIDATION_ERROR, detail="A managed dashboard is required"
+                )
+            previous = package_data_state(target.config)
+            state = DashboardPackageDataState(
+                status=PackageDataStatus.EMPTY,
+                published_revision=(previous.published_revision or 0) + 1,
+                reset_epoch=previous.reset_epoch + 1,
+            )
+            await AggregatedDataRepository().delete_by_dashboard_id(dashboard_id, db)
+            await DashboardFilterValuesRepository().clear_dashboard_values(
+                dashboard_id, db
+            )
+            target.config = {
+                **target.config,
+                "package_data_state": state.model_dump(mode="json"),
+            }
+            await db.commit()
+            return BatchClearResult(dashboard_id=dashboard_id, data_state=state)
+        except BaseException:
+            await db.rollback()
+            raise

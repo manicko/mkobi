@@ -249,3 +249,36 @@ class TestLockTimeoutDoesNotLeak:
         finally:
             await waiter.close()
 
+
+@pytest.mark.asyncio
+async def test_managed_guard_explicit_timeout_and_legacy_default(async_session_maker):
+    from mkobi.config import get_config
+    from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+    guard = ManagedDashboardGuard()
+    identity = uuid4()
+    async with async_session_maker() as db:
+        await guard.lock_dashboard(identity, db, authorize=False, timeout_ms=5000, load_relationships=False)
+        assert await db.scalar(text("SELECT current_setting('lock_timeout')")) == "5s"
+        await db.rollback()
+        await guard.lock_dashboard(identity, db, authorize=False)
+        milliseconds = get_config().database.lock_timeout_ms
+        actual = await db.scalar(text("SELECT current_setting('lock_timeout')::interval"))
+        assert actual.total_seconds() == milliseconds / 1000
+        await db.rollback()
+
+
+@pytest.mark.asyncio
+async def test_managed_guard_contended_wait_honors_explicit_bound(async_session_maker):
+    import time
+    from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+    identity = uuid4()
+    async with async_session_maker() as holder, async_session_maker() as waiting:
+        await acquire_dashboard_rebuild_lock(holder, identity)
+        started = time.monotonic()
+        with pytest.raises(DBAPIError):
+            await ManagedDashboardGuard().lock_dashboard(identity, waiting, authorize=False,
+                timeout_ms=5000, load_relationships=False)
+        elapsed = time.monotonic() - started
+        assert 4.8 <= elapsed < 8
+        await waiting.rollback()
+        await holder.rollback()

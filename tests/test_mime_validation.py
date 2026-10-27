@@ -482,3 +482,19 @@ class TestValidateMimeType:
             validate_mime_type(elf_file)
         assert exc_info.value.code == ErrorCode.INVALID_FILE_TYPE
         assert "Detected MIME type" in exc_info.value.detail
+
+class TestConfiguredCsvSeparator:
+    def test_small_semicolon_csv_uses_explicit_trusted_separator(self, tmp_path):
+        from mkobi.services.file_processing import validate_file
+        path = tmp_path / "small.csv"
+        path.write_text("field;value\nalpha;beta\n", encoding="utf-8")
+        size, mime = validate_file(path, "small.csv", "image/png", 1024, csv_separator=";")
+        assert size > 0 and mime.extension.value == "csv"
+
+    def test_plain_single_column_is_still_refused(self, tmp_path):
+        from mkobi.services.file_processing import validate_file
+        from mkobi.utils.exceptions import AppException
+        path = tmp_path / "spoof.csv"
+        path.write_text("plain text without delimiters\n", encoding="utf-8")
+        with pytest.raises(AppException):
+            validate_file(path, "spoof.csv", "text/csv", 1024, csv_separator=";")

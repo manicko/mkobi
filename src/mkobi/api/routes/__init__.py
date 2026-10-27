@@ -1,6 +1,7 @@
 """API routes package."""
 
 from mkobi.api.routes import (
+    ingestion_batches,
     admin,
     auth,
     client_errors,
@@ -20,6 +21,7 @@ from mkobi.api.routes import (
 )
 
 __all__ = [
+    "ingestion_batches",
     "admin",
     "auth",
     "client_errors",

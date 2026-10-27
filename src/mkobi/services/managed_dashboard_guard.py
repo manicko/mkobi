@@ -4,6 +4,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.orm import raiseload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.db.advisory_lock import acquire_dashboard_rebuild_lock
@@ -99,17 +100,21 @@ class ManagedDashboardGuard:
     async def lock_dashboard(
         self, dashboard_id: UUID, db: AsyncSession,
         permission: DashboardPermission = DashboardPermission.ADMIN,
-        *, authorize: bool = True,
+        *, authorize: bool = True, timeout_ms: int | None = None,
+        load_relationships: bool = True,
     ) -> Dashboard | None:
-        """Authoritative reload follows lock acquisition, never the reverse."""
-        await acquire_dashboard_rebuild_lock(db, dashboard_id)
-        dashboard = await db.scalar(select(Dashboard).where(
-            Dashboard.id == dashboard_id
-        ).execution_options(populate_existing=True))
+        """Authoritative reload follows bounded coordination, never the reverse."""
+        if timeout_ms is None:
+            await acquire_dashboard_rebuild_lock(db, dashboard_id)
+        else:
+            await acquire_dashboard_rebuild_lock(db, dashboard_id, timeout_ms=timeout_ms)
+        query = select(Dashboard).where(Dashboard.id == dashboard_id)
+        if not load_relationships:
+            query = query.options(raiseload("*"))
+        dashboard = await db.scalar(query.execution_options(populate_existing=True))
         if authorize:
             await self.authorize(db, dashboard_id, permission, required=False)
         return dashboard
-
     @staticmethod
     def reject_reserved_name(name: str | None) -> None:
         """Reserve the complete owned namespace even for system administrators."""

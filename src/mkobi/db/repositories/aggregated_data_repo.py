@@ -35,6 +35,7 @@ the behaviour changed.
 """
 
 import logging
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -96,6 +97,21 @@ class AggregatedDataRepository(IAggregatedDataRepository):
     write path is :class:`mkobi.data.storage.manager.StorageManager`.
     Implements IAggregatedDataRepository interface.
     """
+    async def represented_dates_for_graph(
+        self, dashboard_id: UUID, graph_id: UUID, db: AsyncSession,
+        incoming_dates: tuple[date, ...],
+    ) -> set[date]:
+        """Query all candidate dates in bounded predicates without display limits."""
+        model = aggregated_data_model.AggregatedData
+        value = model.dims["date"].astext
+        represented: set[date] = set()
+        for offset in range(0, len(incoming_dates), 1000):
+            rows = await db.scalars(select(value).where(
+                model.dashboard_id == dashboard_id, model.graph_id == graph_id,
+                value.in_([d.isoformat() for d in incoming_dates[offset:offset + 1000]]),
+            ).distinct())
+            represented.update(date.fromisoformat(row) for row in rows)
+        return represented
     async def bulk_insert(
         self,
         db: AsyncSession,

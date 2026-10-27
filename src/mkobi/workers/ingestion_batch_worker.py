@@ -1,0 +1,534 @@
+"""Fenced managed execution, actual-writer ownership and atomic publication."""
+
+import asyncio
+import logging
+import threading
+import time
+from collections.abc import Coroutine, Iterator
+from concurrent.futures import TimeoutError as FutureTimeout
+from typing import Any, cast
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from mkobi.config import Settings, get_config
+from mkobi.data.processing.package_batch import (
+    prepare_batch,
+    iter_prepared_graph_chunks,
+)
+from mkobi.data.storage.manager import StorageManager
+from mkobi.db.models.aggregated_data import AggregatedData
+from mkobi.db.models.ingestion_batch import IngestionBatch
+from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
+from mkobi.db.repositories.dashboard_filter_values_repo import (
+    DashboardFilterValuesRepository,
+)
+from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+from mkobi.db.session import dispose_engine, get_async_sessionlocal
+from mkobi.models.dashboard_package import DashboardPackageDataState
+from mkobi.models.enums import (
+    ErrorCode,
+    IngestionMemberStatus as MemberState,
+    PackageDataStatus,
+)
+from mkobi.models.ingestion_batch import (
+    BatchAdmission,
+    BatchFailure,
+    BatchMemberDeclaration,
+    BatchPublicationResult,
+    ExecutionClaim,
+    FrozenBatchContext,
+    PreparedBatch,
+    PreparedMember,
+)
+from mkobi.models.enums import FileExtensionEnum
+from mkobi.services.ingestion_batch_service import (
+    IngestionBatchService,
+    install_timeouts,
+    observation,
+    require_transition,
+)
+from mkobi.services.managed_dashboard_guard import (
+    ManagedDashboardGuard,
+    owned_name,
+    package_data_state,
+)
+from mkobi.utils.batch_staging import BatchStaging
+from mkobi.utils.exceptions import AppException
+
+logger = logging.getLogger(__name__)
+
+
+def process_ingestion_batch(batch_id: str, generation: int) -> None:
+    """The trusted RQ callable; one loop also owns engine disposal."""
+
+    async def run() -> None:
+        try:
+            await run_ingestion_batch(UUID(batch_id), generation)
+        finally:
+            await dispose_engine()
+
+    asyncio.run(run())
+
+
+async def drain_thread[T](task: asyncio.Task[T], stop: threading.Event) -> T:
+    """Preserve cancellation while draining the actual writer and its native mutex."""
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        stop.set()
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+            except BaseException:
+                break
+        try:
+            task.result()
+        except BaseException:
+            pass
+        raise
+
+
+async def execution_heartbeat(
+    claim: ExecutionClaim,
+    maker: async_sessionmaker[AsyncSession],
+    config: Settings,
+    stopped: asyncio.Event,
+    cancelled: threading.Event,
+) -> None:
+    repo = IngestionBatchRepository()
+    try:
+        while not stopped.is_set():
+            try:
+                await asyncio.wait_for(
+                    stopped.wait(), config.managed_batch.heartbeat_seconds
+                )
+                return
+            except TimeoutError:
+                pass
+            async with asyncio.timeout(
+                config.managed_batch.db_statement_timeout_seconds + 1
+            ):
+                async with maker() as db:
+                    await install_timeouts(db, config)
+                    require_transition(
+                        await repo.renew_execution(
+                            claim, config.managed_batch.execution_lease_seconds, db
+                        )
+                    )
+                    batch = await repo.get(claim.batch_id, db)
+                    assert batch is not None
+                    context = FrozenBatchContext.model_validate(batch.context)
+                    service = IngestionBatchService(
+                        ManagedDashboardGuard(context.uploader_id), repo, config
+                    )
+                    await service.managed_target(
+                        context.dashboard_id, db, frozen=context
+                    )
+                    await db.commit()
+    except BaseException:
+        cancelled.set()
+        raise
+
+
+async def stop_heartbeat(
+    task: asyncio.Task[None], stopped: asyncio.Event, config: Settings
+) -> None:
+    """Join before taking the publication row lock; database waits are bounded."""
+    stopped.set()
+    try:
+        await asyncio.wait_for(
+            asyncio.shield(task), config.managed_batch.db_statement_timeout_seconds + 2
+        )
+    except TimeoutError:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        raise AppException(
+            ErrorCode.PROCESSING_FAILED,
+            detail="Execution heartbeat did not stop safely",
+        ) from None
+
+
+async def renew_publication(
+    claim: ExecutionClaim, db: AsyncSession, config: Settings
+) -> None:
+    """Same-session renewal never revives an expired execution lease."""
+    require_transition(
+        await IngestionBatchRepository().renew_execution(
+            claim, config.managed_batch.execution_lease_seconds, db
+        )
+    )
+
+
+async def rebuild_options(
+    admission: BatchAdmission, claim: ExecutionClaim, db: AsyncSession, config: Settings
+) -> None:
+    """Retain all canonical option values, with explicit cardinality refusal."""
+    binding, dashboard_id = admission.context.binding, admission.context.dashboard_id
+    repo = DashboardFilterValuesRepository()
+    limit = config.data.max_filter_dim_values
+    for control in binding.snapshot.filters:
+        if control.field is None or control.id not in binding.runtime_ids.filters:
+            continue
+        field = "date" if control.field == "year" else control.field
+        chart = next(
+            (c for c in binding.snapshot.charts if field in c.dimensions), None
+        )
+        if chart is None:
+            raise AppException(
+                ErrorCode.VALIDATION_ERROR,
+                detail="Imported option has no retained base",
+            )
+        value = AggregatedData.dims[field].astext
+        if control.field == "year":
+            value = func.substr(AggregatedData.dims["date"].astext, 1, 4)
+        await renew_publication(claim, db, config)
+        values = list(
+            await db.scalars(
+                select(value)
+                .where(
+                    AggregatedData.dashboard_id == dashboard_id,
+                    AggregatedData.graph_id == binding.runtime_ids.graphs[chart.id],
+                    value.is_not(None),
+                )
+                .distinct()
+                .order_by(value)
+                .limit(limit + 1)
+            )
+        )
+        if len(values) > limit:
+            raise AppException(
+                ErrorCode.VALIDATION_ERROR,
+                detail="Imported filter option cardinality exceeds limit",
+            )
+        await renew_publication(claim, db, config)
+        await repo.save_filter_values(
+            dashboard_id,
+            owned_name(dashboard_id, control.id),
+            [str(v) for v in values],
+            db,
+        )
+        await renew_publication(claim, db, config)
+
+
+def next_chunk[T](iterator: Iterator[T]) -> tuple[bool, T | None]:
+    try:
+        return True, next(iterator)
+    except StopIteration:
+        return False, None
+
+
+async def publish_prepared(
+    admission: BatchAdmission,
+    claim: ExecutionClaim,
+    prepared: PreparedBatch,
+    staging: BatchStaging,
+    maker: async_sessionmaker[AsyncSession],
+    config: Settings,
+    heartbeat: asyncio.Task[None],
+    heartbeat_stop: asyncio.Event,
+) -> None:
+    """Aggregate, option, revision and completion changes commit exactly once."""
+    repo = IngestionBatchRepository()
+    service = IngestionBatchService(
+        ManagedDashboardGuard(admission.context.uploader_id), repo, config
+    )
+    async with maker() as db:
+        try:
+            target = await service.managed_target(
+                admission.context.dashboard_id, db, lock=True, frozen=admission.context
+            )
+            await stop_heartbeat(heartbeat, heartbeat_stop, config)
+            await renew_publication(claim, db, config)
+            batch = await repo.get(claim.batch_id, db)
+            assert batch is not None
+            state, binding = (
+                package_data_state(target.config),
+                admission.context.binding,
+            )
+            base = next(
+                c
+                for c in binding.snapshot.charts
+                if c.dimensions == binding.snapshot.processing.base_grain
+            )
+            overlap = await AggregatedDataRepository().represented_dates_for_graph(
+                target.id,
+                binding.runtime_ids.graphs[base.id],
+                db,
+                prepared.incoming_dates,
+            )
+            await renew_publication(claim, db, config)
+            if overlap and batch.confirmed_revision != (state.published_revision or 0):
+                require_transition(
+                    await repo.await_confirmation(
+                        claim, tuple(sorted(overlap)), state.published_revision or 0, db
+                    )
+                )
+                await db.commit()
+                return
+            require_transition(await repo.enter_publication(claim, db))
+            revision = state.published_revision
+            if prepared.counts.eligible_rows:
+                await store_prepared(prepared, staging, target.id, claim, db, config)
+                await rebuild_options(admission, claim, db, config)
+                revision = (revision or 0) + 1
+                target.config = {
+                    **target.config,
+                    "package_data_state": DashboardPackageDataState(
+                        status=PackageDataStatus.COMPATIBLE,
+                        published_revision=revision,
+                        reset_epoch=state.reset_epoch,
+                        published_contract_fingerprint=binding.data_contract_fingerprint,
+                    ).model_dump(mode="json"),
+                }
+            await renew_publication(claim, db, config)
+            deadline = await db.scalar(
+                select(IngestionBatch.lease_deadline).where(
+                    IngestionBatch.id == claim.batch_id
+                )
+            )
+            require_transition(
+                await repo.complete_publication(
+                    claim,
+                    BatchPublicationResult(
+                        counts=prepared.counts,
+                        published_revision=revision,
+                        incoming_dates=prepared.incoming_dates,
+                    ),
+                    db,
+                )
+            )
+            now = await db.scalar(select(func.clock_timestamp()))
+            require_transition(deadline is not None and now < deadline)
+            await db.commit()
+        except BaseException:
+            await db.rollback()
+            raise
+
+
+async def run_ingestion_batch(
+    batch_id: UUID,
+    generation: int,
+    *,
+    maker: async_sessionmaker[AsyncSession] | None = None,
+    config: Settings | None = None,
+) -> None:
+    """Claim first, prepare off-loop without a SQL transaction, then publish atomically."""
+    config = config or get_config()
+    maker = maker or await get_async_sessionlocal()
+    repo = IngestionBatchRepository()
+    async with maker() as db:
+        await install_timeouts(db, config)
+        claim = await repo.claim_execution(
+            batch_id, generation, config.managed_batch, db
+        )
+        await db.commit()
+        if claim is None:
+            return
+        batch = await repo.get(batch_id, db)
+        assert batch is not None
+        context = FrozenBatchContext.model_validate(batch.context)
+        members = await repo.members(batch_id, db)
+        admission = BatchAdmission(
+            id=batch_id,
+            context=context,
+            members=tuple(
+                BatchMemberDeclaration(
+                    id=m.id,
+                    ordinal=m.ordinal,
+                    filename=m.filename,
+                    extension=FileExtensionEnum.CSV_GZ
+                    if m.original_reference.endswith(".csv.gz")
+                    else FileExtensionEnum.CSV,
+                )
+                for m in members
+            ),
+        )
+        await db.commit()
+    loop = asyncio.get_running_loop()
+    cancelled, heartbeat_stop = threading.Event(), asyncio.Event()
+    heartbeat = asyncio.create_task(
+        execution_heartbeat(claim, maker, config, heartbeat_stop, cancelled)
+    )
+    staging = BatchStaging(config.upload.temp_dir, batch_id)
+    deadline = time.monotonic() + config.managed_batch.job_timeout_seconds
+
+    async def progress(member: PreparedMember | None) -> None:
+        async with maker() as db:
+            await install_timeouts(db, config)
+            service = IngestionBatchService(
+                ManagedDashboardGuard(context.uploader_id), repo, config
+            )
+            await service.managed_target(context.dashboard_id, db, frozen=context)
+            require_transition(
+                await repo.renew_execution(
+                    claim, config.managed_batch.execution_lease_seconds, db
+                )
+            )
+            index = 0
+            if member is not None:
+                require_transition(
+                    await repo.record_prepared_member(
+                        claim, member.member_id, member.preparation, db
+                    )
+                )
+                index = next(
+                    i + 1
+                    for i, m in enumerate(admission.members)
+                    if m.id == member.member_id
+                )
+            if index < len(admission.members):
+                require_transition(
+                    await repo.start_member(claim, admission.members[index].id, db)
+                )
+            await db.commit()
+
+    def bridge(operation: Coroutine[Any, Any, None]) -> None:
+        future = asyncio.run_coroutine_threadsafe(operation, loop)
+        try:
+            future.result(timeout=config.managed_batch.db_statement_timeout_seconds + 2)
+        except FutureTimeout:
+            future.cancel()
+            cancelled.set()
+            raise AppException(
+                ErrorCode.PROCESSING_FAILED,
+                detail="Managed preparation progress timed out",
+            ) from None
+
+    def check_cancelled() -> None:
+        if cancelled.is_set() or time.monotonic() >= deadline:
+            raise AppException(
+                ErrorCode.PROCESSING_FAILED,
+                detail="Managed execution stopped or timed out",
+            )
+
+    def prepare_owned() -> PreparedBatch:
+        while True:
+            check_cancelled()
+            with staging.namespace_lock() as acquired:
+                if acquired:
+                    bridge(progress(None))
+                    return cast(
+                        PreparedBatch,
+                        prepare_batch(
+                            admission,
+                            claim,
+                            staging,
+                            config.managed_batch,
+                            on_member_prepared=lambda member: bridge(progress(member)),
+                            check_cancelled=check_cancelled,
+                        ),
+                    )
+            cancelled.wait(0.05)
+
+    writer: asyncio.Task[PreparedBatch] | None = None
+    try:
+        async with asyncio.timeout(config.managed_batch.job_timeout_seconds):
+            writer = asyncio.create_task(asyncio.to_thread(prepare_owned))
+            prepared = await drain_thread(writer, cancelled)
+            await publish_prepared(
+                admission,
+                claim,
+                prepared,
+                staging,
+                maker,
+                config,
+                heartbeat,
+                heartbeat_stop,
+            )
+    except BaseException as exc:
+        cancelled.set()
+        if writer is not None and not writer.done():
+            await drain_thread(writer, cancelled)
+        logger.warning(
+            "Managed batch execution stopped: batch_id=%s", batch_id, exc_info=True
+        )
+        async with maker() as db:
+            await install_timeouts(db, config)
+            batch = await repo.get(batch_id, db)
+            if (
+                batch is not None
+                and batch.generation == generation
+                and batch.execution_token == claim.token
+            ):
+                failure = BatchFailure(
+                    code=exc.code
+                    if isinstance(exc, AppException)
+                    else ErrorCode.PROCESSING_FAILED,
+                    detail="Managed batch could not be processed",
+                )
+                for member in await repo.members(batch_id, db):
+                    if member.status == MemberState.PREPARING:
+                        await repo.record_member_failure(claim, member.id, failure, db)
+                await repo.fail(observation(batch), failure, db)
+                await db.commit()
+        if isinstance(exc, asyncio.CancelledError):
+            raise
+    finally:
+        cancelled.set()
+        if not heartbeat.done():
+            try:
+                await stop_heartbeat(heartbeat, heartbeat_stop, config)
+            except Exception:
+                logger.warning(
+                    "Managed heartbeat shutdown failed: batch_id=%s",
+                    batch_id,
+                    exc_info=True,
+                )
+        else:
+            await asyncio.gather(heartbeat, return_exceptions=True)
+
+
+async def store_prepared(
+    prepared: PreparedBatch,
+    staging: BatchStaging,
+    dashboard_id: UUID,
+    claim: ExecutionClaim,
+    db: AsyncSession,
+    config: Settings,
+) -> None:
+    """Release SQL locks before draining an overdue native reader on any failure."""
+    iterator = iter_prepared_graph_chunks(
+        prepared, staging, config.managed_batch.chunk_rows
+    )
+    reader = None
+    try:
+        while True:
+            await renew_publication(claim, db, config)
+            reader = asyncio.create_task(asyncio.to_thread(next_chunk, iterator))
+            async with asyncio.timeout(
+                config.managed_batch.db_statement_timeout_seconds
+            ):
+                exists, chunk = await asyncio.shield(reader)
+            if not exists:
+                break
+            assert chunk is not None
+            await renew_publication(claim, db, config)
+            await StorageManager(db).save_aggregates(
+                dashboard_id,
+                [
+                    {
+                        "graph_id": chunk.graph_id,
+                        "dims": record.dims,
+                        "metrics": record.metrics,
+                    }
+                    for record in chunk.records
+                ],
+                clear_old=False,
+            )
+            await renew_publication(claim, db, config)
+    except BaseException:
+        await db.rollback()
+        if reader is not None:
+            while not reader.done():
+                try:
+                    await asyncio.shield(reader)
+                except asyncio.CancelledError:
+                    continue
+            reader.exception()
+        raise
+    finally:
+        iterator.close()

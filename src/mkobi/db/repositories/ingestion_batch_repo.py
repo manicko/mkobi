@@ -154,6 +154,18 @@ class IngestionBatchRepository(IIngestionBatchRepository):
             ),
         )
 
+    async def admission_is_live(
+        self, batch_id: UUID, member_id: UUID, db: AsyncSession
+    ) -> bool:
+        """Revalidate admission after acquiring actual filesystem ownership."""
+        return bool(await db.scalar(select(exists(select(Batch.id).where(
+            Batch.id == batch_id, Batch.status == State.ADMITTING,
+            Batch.admission_deadline > func.clock_timestamp(), self._live(),
+            exists(select(Member.id).where(
+                Member.batch_id == batch_id, Member.id == member_id,
+                Member.status == MemberState.DECLARED,
+            )),
+        )))))
     async def record_uploaded_member(
         self, batch_id: UUID, member_id: UUID, compressed_bytes: int, db: AsyncSession
     ) -> bool:
@@ -572,9 +584,12 @@ class IngestionBatchRepository(IIngestionBatchRepository):
         limit: int = 100,
         *,
         after: tuple[datetime, UUID] | None = None,
+        upper: datetime | None = None,
     ) -> list[Batch]:
         self._positive(limit)
         predicate = Batch.status.not_in(TERMINAL)
+        if upper is not None:
+            predicate = and_(predicate, Batch.updated_at <= upper)
         if after is not None:
             predicate = and_(
                 predicate,
@@ -598,11 +613,14 @@ class IngestionBatchRepository(IIngestionBatchRepository):
         limit: int = 100,
         *,
         after: tuple[datetime, UUID] | None = None,
+        upper: datetime | None = None,
     ) -> list[Batch]:
         self._positive(limit)
         predicate = and_(
             Batch.status.in_(TERMINAL), Batch.cleanup_status != Cleanup.COMPLETED
         )
+        if upper is not None:
+            predicate = and_(predicate, Batch.updated_at <= upper)
         if after is not None:
             predicate = and_(
                 predicate,
@@ -659,6 +677,17 @@ class IngestionBatchRepository(IIngestionBatchRepository):
             CleanupClaim(batch_id=batch_id, token=token) if batch is not None else None
         )
 
+    async def renew_cleanup(
+        self, claim: CleanupClaim, lease_seconds: int, db: AsyncSession
+    ) -> bool:
+        """An expired or replaced cleanup token cannot be revived."""
+        self._positive(lease_seconds)
+        return await self._change(db, and_(
+            Batch.id == claim.batch_id, Batch.status.in_(TERMINAL),
+            Batch.cleanup_status == Cleanup.RUNNING,
+            Batch.cleanup_token == claim.token,
+            Batch.cleanup_deadline > func.clock_timestamp(),
+        ), cleanup_deadline=func.clock_timestamp() + timedelta(seconds=lease_seconds)) is not None
     async def finish_cleanup(
         self, claim: CleanupClaim, db: AsyncSession, failure: BatchFailure | None = None
     ) -> bool:

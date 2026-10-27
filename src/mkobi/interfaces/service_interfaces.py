@@ -5,11 +5,13 @@ Defines contracts for all services in the system.
 
 import abc
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
+from collections.abc import AsyncIterable
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mkobi.models.ingestion_batch import BatchCreateRequest, BatchLoadRequest, BatchStatus, BatchClearResult
 from mkobi.models.dashboard import DashboardRead, DashboardSummary
 from mkobi.models.dashboard_package import (
     DashboardPackagePreviewRequest, DashboardPackagePreview,
@@ -28,6 +30,17 @@ from mkobi.models.types import (
 )
 from mkobi.models.user import UserRead
 
+
+class IIngestionBatchService(Protocol):
+    """Access-checked managed lifecycle; the service owns its short commits."""
+
+    async def create(self, dashboard_id: UUID, request: "BatchCreateRequest", db: AsyncSession) -> "BatchStatus": ...
+    async def status(self, dashboard_id: UUID, batch_id: UUID, db: AsyncSession) -> "BatchStatus": ...
+    async def upload_member(self, dashboard_id: UUID, batch_id: UUID, member_id: UUID, chunks: AsyncIterable[bytes], content_type: str | None, db: AsyncSession) -> "BatchStatus": ...
+    async def finalize(self, dashboard_id: UUID, batch_id: UUID, db: AsyncSession) -> "BatchStatus": ...
+    async def load(self, dashboard_id: UUID, batch_id: UUID, request: "BatchLoadRequest", db: AsyncSession) -> "BatchStatus": ...
+    async def cancel(self, dashboard_id: UUID, batch_id: UUID, db: AsyncSession) -> "BatchStatus": ...
+    async def clear(self, dashboard_id: UUID, db: AsyncSession) -> "BatchClearResult": ...
 
 class IAuthService(abc.ABC):
     """Authentication service interface."""

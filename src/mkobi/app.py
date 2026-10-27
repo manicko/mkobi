@@ -322,6 +322,7 @@ def create_app() -> FastAPI:
     application.include_router(routes.dashboards.router, prefix=API_PREFIX)
     application.include_router(routes.graphs.router, prefix=API_PREFIX)
     application.include_router(routes.layouts.router, prefix=API_PREFIX)
+    application.include_router(routes.ingestion_batches.router, prefix=API_PREFIX)
     application.include_router(routes.upload.router, prefix=API_PREFIX)
     application.include_router(routes.data.router, prefix=API_PREFIX)
     application.include_router(routes.client_errors.router, prefix=API_PREFIX)

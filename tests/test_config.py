@@ -2549,3 +2549,20 @@ class TestManagedBatchSettings:
         assert settings.upload.max_file_size_mb == 100
         assert settings.managed_batch.max_members == 64
         assert settings.managed_batch.max_total_expanded_bytes == 100 * 1024**2
+
+@pytest.mark.parametrize("field", ["db_statement_timeout_seconds", "db_lock_timeout_seconds", "lease_safety_margin_seconds", "reconciliation_page_size", "recovery_candidates_per_tick", "cleanup_candidates_per_tick", "cleanup_entries_per_pass", "cleanup_pass_seconds"])
+@pytest.mark.parametrize("value", [0, -1, float("inf"), float("nan")])
+def test_managed_batch_lifecycle_bounds_are_positive_and_finite(field, value):
+    from mkobi.config import ManagedBatchSettings
+    with pytest.raises(ValueError):
+        ManagedBatchSettings(**{field: value})
+
+@pytest.mark.parametrize("values", [
+    {"db_lock_timeout_seconds": 31},
+    {"db_statement_timeout_seconds": 110},
+    {"heartbeat_seconds": 110},
+])
+def test_managed_batch_timeouts_leave_live_lease_safety_margin(values):
+    from mkobi.config import ManagedBatchSettings
+    with pytest.raises(ValueError):
+        ManagedBatchSettings(**values)

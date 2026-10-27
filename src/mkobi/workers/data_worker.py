@@ -1635,6 +1635,8 @@ async def start_stale_processing_cleanup_task(
     # that is not the holder retries acquisition each tick. Re-acquiring with
     # SET NX while already holding would fail against this replica's own key, so
     # the two paths must not share the NX call.
+    from mkobi.services.ingestion_batch_reconciliation import IngestionBatchReconciler
+    managed_reconciler = IngestionBatchReconciler()
     holding = lease.is_holder if lease is not None else False
     while True:
         try:
@@ -1711,6 +1713,7 @@ async def start_stale_processing_cleanup_task(
             # files removed exactly once), ``already_gone`` is a benign lost
             # race, and ``failed`` is a real removal error.
             files = cleanup_stale_temp_files()
+            await managed_reconciler.tick()
             if status is not None:
                 status.record_success(count + orphaned + files.deleted, files.failed)
         except Exception as e:

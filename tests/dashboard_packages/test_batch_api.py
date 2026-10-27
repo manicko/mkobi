@@ -1,0 +1,299 @@
+"""ASGI admission and safe managed lifecycle response contracts."""
+
+import gzip
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select, update
+
+from mkobi.api.deps import get_db_dependency, get_ingestion_batch_service
+from mkobi.api.routes.ingestion_batches import router
+from mkobi.db.models.access import DashboardAccess
+from mkobi.db.models.user import User
+from mkobi.models.enums import DashboardPermission, UserRole, ErrorCode
+from mkobi.services.ingestion_batch_service import IngestionBatchService
+from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+from mkobi.utils.exceptions import AppException, add_exception_handlers
+from tests.dashboard_packages import test_batch_publication as publication
+from tests.dashboard_packages.test_batch_preparation import input_bytes
+from tests.dashboard_packages.test_theiss_preprocessing import source_row
+
+managed_case = publication.managed_case
+package_env = publication.package_env
+
+
+@pytest.fixture
+async def api_case(managed_case):
+    maker, service, activated, _ = managed_case
+    app = FastAPI()
+    add_exception_handlers(app)
+    app.include_router(router)
+
+    async def database():
+        async with maker() as db:
+            await db.scalar(
+                select(User.id).where(User.id == service.guard.actor_user_id)
+            )
+            yield db
+
+    app.dependency_overrides[get_db_dependency] = database
+    app.dependency_overrides[get_ingestion_batch_service] = lambda: service
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        yield client, f"/dashboards/{activated.dashboard_id}", managed_case
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+async def test_asgi_create_upload_finalize_status_cancel_clear_and_safe_payload(
+    api_case, compressed
+):
+    client, base, case = api_case
+    extension = "csv.gz" if compressed else "csv"
+    created = await client.post(
+        base + "/ingestion-batches",
+        json={"members": [{"filename": "small." + extension, "extension": extension}]},
+    )
+    assert created.status_code == 201, created.text
+    value = created.json()
+    batch = base + "/ingestion-batches/" + value["id"]
+    member = batch + "/members/" + value["members"][0]["id"]
+    payload = input_bytes([source_row()])
+    uploaded = await client.put(
+        member,
+        files={
+            "file": (
+                "untrusted-name.csv",
+                gzip.compress(payload) if compressed else payload,
+                "image/jpeg",
+            )
+        },
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    assert uploaded.json()["uploaded_members"] == 1
+    assert (
+        await client.put(member, files={"file": ("again.csv", payload)})
+    ).status_code == 400
+    finalized = await client.post(batch + "/finalize")
+    assert finalized.status_code == 202 and finalized.json()["status"] == "queued"
+    assert (await client.get(batch)).status_code == 200
+    assert (await client.post(batch + "/cancel")).json()["status"] == "cancelled"
+    assert (
+        await client.post(
+            batch + "/load", json={"generation": 1, "warning_revision": 0}
+        )
+    ).status_code == 400
+    cleared = await client.delete(base + "/data")
+    assert (
+        cleared.status_code == 200 and cleared.json()["data_state"]["reset_epoch"] == 1
+    )
+    serialized = finalized.text
+    for private in (
+        "original_reference",
+        "prepared_references",
+        "execution_token",
+        "context",
+        str(case[3].upload.temp_dir),
+    ):
+        assert private not in serialized
+
+
+async def test_foreign_batch_member_and_closed_request_contracts(api_case):
+    client, base, _ = api_case
+    assert (
+        await client.post(
+            base + "/ingestion-batches",
+            json={
+                "members": [
+                    {"filename": "x.csv", "extension": "csv", "id": str(uuid4())}
+                ]
+            },
+        )
+    ).status_code == 422
+    assert (
+        await client.post(
+            base + "/ingestion-batches",
+            json={"members": [{"filename": "../x.csv", "extension": "csv"}]},
+        )
+    ).status_code == 422
+    created = (
+        await client.post(
+            base + "/ingestion-batches",
+            json={"members": [{"filename": "x.csv", "extension": "csv"}]},
+        )
+    ).json()
+    batch = base + "/ingestion-batches/" + created["id"]
+    foreign = await client.get(
+        f"/dashboards/{uuid4()}/ingestion-batches/" + created["id"]
+    )
+    assert foreign.status_code == 404 and foreign.json()["code"] == ErrorCode.NOT_FOUND
+    response = await client.put(
+        batch + "/members/" + str(uuid4()), files={"file": ("x.csv", b"a,b\n1,2\n")}
+    )
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "restriction", ["view", "unrelated", "inactive", "forced", "actorless"]
+)
+async def test_service_authorization_is_fresh_for_every_operation(
+    managed_case, restriction
+):
+    from mkobi.models.ingestion_batch import BatchCreateRequest, BatchInput
+
+    maker, service, activated, config = managed_case
+    request = BatchCreateRequest(
+        members=(BatchInput(filename="x.csv", extension="csv"),)
+    )
+    async with maker() as db:
+        batch = await service.create(activated.dashboard_id, request, db)
+        actor = service.guard.actor_user_id
+        if restriction == "actorless":
+            restricted = IngestionBatchService(ManagedDashboardGuard(), config=config)
+        else:
+            restricted = service
+            if restriction in ("view", "unrelated"):
+                await db.execute(
+                    update(User).where(User.id == actor).values(role=UserRole.VIEWER)
+                )
+                await db.execute(
+                    update(DashboardAccess)
+                    .where(DashboardAccess.user_id == actor)
+                    .values(permission=DashboardPermission.VIEW)
+                )
+                if restriction == "unrelated":
+                    from sqlalchemy import delete
+
+                    await db.execute(
+                        delete(DashboardAccess).where(DashboardAccess.user_id == actor)
+                    )
+            else:
+                await db.execute(
+                    update(User)
+                    .where(User.id == actor)
+                    .values(**{
+                        "is_active"
+                        if restriction == "inactive"
+                        else "force_password_change": restriction == "forced"
+                    })
+                )
+            await db.commit()
+        if restriction == "view":
+            assert (
+                await restricted.status(activated.dashboard_id, batch.id, db)
+            ).id == batch.id
+        else:
+            with pytest.raises(AppException):
+                await restricted.status(activated.dashboard_id, batch.id, db)
+            await db.rollback()
+        for operation in (
+            lambda: restricted.create(activated.dashboard_id, request, db),
+            lambda: restricted.finalize(activated.dashboard_id, batch.id, db),
+            lambda: restricted.cancel(activated.dashboard_id, batch.id, db),
+            lambda: restricted.clear(activated.dashboard_id, db),
+        ):
+            with pytest.raises(AppException) as caught:
+                await operation()
+            assert caught.value.code == ErrorCode.PERMISSION_DENIED
+            await db.rollback()
+
+
+@pytest.mark.parametrize("kind", ["spoof", "mismatch", "overflow", "rate"])
+async def test_actual_admission_limits_mime_and_rate_policy(
+    api_case, monkeypatch, kind
+):
+    client, base, case = api_case
+    created = (
+        await client.post(
+            base + "/ingestion-batches",
+            json={"members": [{"filename": "x.csv", "extension": "csv"}]},
+        )
+    ).json()
+    if kind == "overflow":
+        case[3].managed_batch.max_member_compressed_bytes = 5
+    if kind == "rate":
+
+        async def limited(*args, **kwargs):
+            return False, 12
+
+        monkeypatch.setattr(
+            "mkobi.services.ingestion_batch_service.AsyncRateLimiter.check_rate_limit",
+            limited,
+        )
+    data = (
+        b"\x89PNG\r\n\x1a\n"
+        if kind == "spoof"
+        else gzip.compress(input_bytes([source_row()]))
+        if kind == "mismatch"
+        else input_bytes([source_row()])
+    )
+    path = base + "/ingestion-batches/" + created["id"]
+    response = await client.put(
+        path + "/members/" + created["members"][0]["id"],
+        files={"file": ("x.csv", data, "text/csv")},
+    )
+    assert (
+        response.status_code
+        == {"spoof": 415, "mismatch": 415, "overflow": 413, "rate": 429}[kind]
+    ), response.text
+    assert response.json()["code"] and response.json()["status"] == response.status_code
+    assert (await client.get(path)).json()["uploaded_members"] == 0
+
+
+async def test_http_load_serializes_current_warning_generation(api_case):
+    client, base, case = api_case
+    await publication.run(case, await publication.admit(case, [[source_row()]]))
+    warning = await publication.run(
+        case, await publication.admit(case, [[source_row(targetAudience="Other")]])
+    )
+    path = base + "/ingestion-batches/" + str(warning.id)
+    refused = await client.post(
+        path + "/load",
+        json={
+            "generation": warning.generation + 1,
+            "warning_revision": warning.warning_revision,
+        },
+    )
+    assert (
+        refused.status_code == 400
+        and refused.json()["code"] == ErrorCode.INVALID_TRANSITION
+    )
+    accepted = await client.post(
+        path + "/load",
+        json={
+            "generation": warning.generation,
+            "warning_revision": warning.warning_revision,
+        },
+    )
+    assert accepted.status_code == 202, accepted.text
+    assert accepted.json()["generation"] == warning.generation + 1
+    assert (
+        accepted.json()["status"] == "queued"
+        and accepted.json()["prepared_members"] == 0
+    )
+
+async def test_cancelled_admission_rolls_back_owned_transaction_and_lock(managed_case, monkeypatch):
+    import asyncio
+    from sqlalchemy import text
+    from mkobi.db.advisory_lock import dashboard_rebuild_lock_key
+    from mkobi.db.models.ingestion_batch import IngestionBatch
+    from mkobi.models.ingestion_batch import BatchCreateRequest, BatchInput
+    maker, service, activated, _ = managed_case
+    identities = []
+    original = service.repo.create_admission
+    async def interrupted(admission, *args):
+        await original(admission, *args)
+        identities.append(admission.id)
+        raise asyncio.CancelledError
+    monkeypatch.setattr(service.repo, "create_admission", interrupted)
+    async with maker() as db:
+        with pytest.raises(asyncio.CancelledError):
+            await service.create(activated.dashboard_id,
+                BatchCreateRequest(members=(BatchInput(filename="x.csv", extension="csv"),)), db)
+        assert not db.in_transaction()
+    async with maker() as observer:
+        assert await observer.get(IngestionBatch, identities[0]) is None
+        assert await observer.scalar(text("SELECT pg_try_advisory_xact_lock(:key)"),
+            {"key": dashboard_rebuild_lock_key(activated.dashboard_id)})
