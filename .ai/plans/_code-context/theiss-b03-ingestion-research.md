@@ -113,3 +113,41 @@ Public responses expose display names, member preparation state, batch phase and
 3. **B03c lifecycle integration:** access-checked service/DI/routes, worker claim/heartbeat and atomic publication, period-only decisions, clear/reset, delivery/lease reconciliation and terminal/expired cleanup on the existing periodic loop. Tests prove transaction rollback, durable crash windows, duplicate/late workers, fresh authorization, revised confirmation, concurrent reset/publication, retryable cleanup and historical truthful results.
 
 These are implementation sequencing units inside B03, not additional product requirements. Keep one implementor at a time; Planner creates semantic tasks, Validator reviews each high-risk handoff, and each locally verified slice can be committed independently. B03 is accepted only after B03c and independent cross-slice verification prove its complete behavior. B04/B06/B07 remain separate scope.
+
+## B03-C integration decisions, 2026-10-27
+
+Narrow refresh against accepted A (`fbeb9eb4`) and B's preparation contracts. Static proof only; no tests, real files or source edits. Prior durable-table/serial-preparation/one-APPEND design remains selected.
+
+### Publication lease and lock boundary
+
+HIGH source proof: `IngestionBatchRepository._claim` permits PREPARING and PUBLISHING, always requires current token/generation, DB-clock live lease, live target/actor and batch lifetime. `enter_publication` takes the batch-row lock through the publication transaction; external heartbeat updates then wait behind that same row. `complete_publication` still requires a live lease, so relying on an external heartbeat during a long publication can deadlock teardown or guarantee late failure.
+
+Select this sequence: keep the separate-session heartbeat running through preparation and dashboard-lock acquisition. After dashboard coordination is acquired, stop and join the bounded heartbeat before taking the batch row via `enter_publication`. Renew execution through the SAME publication session immediately before entry and between bounded aggregate/option operations. Renewals are visible to the transaction and the row lock excludes recovery; a reconciler using an old expired deadline rechecks after the publisher commits/rolls back and cannot revoke a completed outcome. Do not release the dashboard lock or commit partial publication to expose heartbeat updates.
+
+Use finite per-statement/lock timeouts shorter than remaining lease margin, plus the overall job timeout. If iteration, a DB statement, final CAS or lease renewal outlives the deadline, fail/rollback the complete data/options/state/result transaction. Do not renew an already expired lease or waive `_claim` during completion. After rollback, use a fresh observed claim for fenced failure/recovery; stale workers do not overwrite terminal state. Required tests force several renewal cycles, a blocked heartbeat shutdown, lease expiry during a chunk and late completion failure, proving no partial aggregate/option/revision/result commit.
+
+### Artifact ownership versus actual late writers
+
+A persists original/member subtotal references; B additionally emits globally merged and partial files. Recorded member references therefore cannot be a complete cleanup inventory. Cancelling an `asyncio.to_thread` await does not stop its thread; a terminal cleaner can otherwise delete a root before a still-running writer recreates it.
+
+Select one narrow, stable, per-batch filesystem namespace mutex, outside the removable root: `UploadSettings.temp_dir/batch_locks/<batch UUID>.lock`. This is server lock metadata, never uploaded input or raw-data retention. Keep the lock inode/file with durable batch history; deleting/replacing it introduces a split-inode lock race. No extra database table, queue framework or dependency is needed.
+
+Every actual admission/preparation writer acquires the mutex, then revalidates its ADMITTING deadline/current execution claim using a short DB transaction BEFORE creating directories/writing. It retains the mutex for its entire actual writing lifetime. The guard belongs inside the synchronous preparation closure, so cancelling an outer async await cannot release it while its thread still writes. On normal async cancellation, set B's cooperative cancellation event and shield/drain the actual writer future before releasing resources. Process death closes its file descriptor. A waiting old/new invocation must revalidate after acquiring the mutex; terminal/stale work cannot recreate a cleaned root. If acquiring a busy writer mutex is retried, bound that wait by admission/job limits while maintaining the applicable DB heartbeat.
+
+Cleaner first commits its terminal DB cleanup claim, then tries the same namespace mutex without blocking. Busy means an observable retryable cleanup outcome; it does not delete anything or rewrite publication success. Once acquired, no accepted writer can create late artifacts, so enumerate the entire validated owned namespace, including unregistered merged/partial paths. Keep DB locks out of filesystem operations. Preserve dashboard-before-batch ordering for transactions needing both.
+
+Localize platform primitives in BatchStaging: Unix `fcntl.flock(LOCK_EX | LOCK_NB)` and Windows `msvcrt.locking(LK_NBLCK, 1)` over a stable descriptor/byte region. [Python flock documentation](https://docs.python.org/3/library/fcntl.html#fcntl.flock) documents nonblocking exclusive locks; [Python msvcrt documentation](https://docs.python.org/3/library/msvcrt.html#msvcrt.locking) documents nonblocking byte-region locking. Their shared-filesystem enforcement in the deployed API/worker volume remains a B07 runtime gate, not a claim from these APIs.
+
+Cleanup runs bounded entry/time passes over the known originals/generations/token shape, validating every absolute target stays in the immutable owned root; never follow directory symlinks or use unbounded recursive deletion. A partial pass retains retryable cleanup responsibility. Add narrow cleanup-lease renewal CAS between bounded operations/passes if needed; do not renew a replaced/expired cleanup token. Complete only after the namespace is empty and `finish_cleanup` still wins its live token. Keep the mutex held until filesystem work/claim finish ends; no global lock file deletion. Failed removal preserves ownership for later reconciliation.
+
+Required independent-process tests cover writer-vs-cleaner exclusion, process-death release, stale writer waiting until terminal cleanup then refusing any mkdir, cancelled to_thread continuing while cleaner refuses deletion, unregistered merged/partial cleanup, busy/error/expired-claim retry and preservation of another batch/generation sentinel. Run Windows locally and Linux in the available test container; B07 adds the actual shared-volume API/worker check.
+
+### Other C handoff anchors
+
+- Service enforces VIEW for status and EDIT for admission/decision/cancel/clear, plus batch-to-dashboard membership; repeat fresh uploader ACL/binding/runtime/processor/epoch checks under publication coordination.
+- Persist ADMITTING ownership before managed streaming; commit complete QUEUED delivery intent before Redis. No SQL transaction/lock is held during transport or preparation.
+- Worker callable/args must match A's transport expectation exactly: `mkobi.workers.ingestion_batch_worker.process_ingestion_batch(str(batch_id), generation)` without kwargs.
+- Confirmation uses A's generation advance and invalidation, then reparses/prepares; do not reuse retired output manifests. Warning remains only the uncapped incoming/published canonical-date intersection and revision comparison.
+- Add a graph-scoped, uncapped canonical-date lookup; current StorageManager distinct-dimension helper lacks a graph argument. Derive options as strings under owned filter names/canonical fields from accumulated retained bases; keep them in the one publication transaction.
+- Entirely zero-eligible APPEND completes with immutable source/excluded counts and the current nullable revision, changing no aggregates/options/data state/revision.
+- Register new route exports in `api/routes/__init__.py`, request DI and public service/contracts as required; periodic integration remains `workers/data_worker.py::start_stale_processing_cleanup_task` using bounded candidate keyset pagination.

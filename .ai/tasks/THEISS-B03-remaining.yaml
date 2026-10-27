@@ -257,71 +257,376 @@ blocked_by:
   - VALIDATE-THEISS-B03-C
 source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
 source_section: B03 lifecycle integration
+context_references:
+  - .ai/plans/_code-context/theiss-b03-c-integration-context.md
+  - .ai/plans/_code-context/theiss-b03-ingestion-research.md
+  - .ai/tasks/THEISS-B03-A.yaml
 description: >
-  Connect accepted foundation and preparation through service/API/worker and
-  the existing periodic reconciliation loop. Implement date-only decisions,
-  atomic APPEND and data-only reset. Refresh accepted A/B semantic interfaces
-  and expand exact route/DI/repository ownership before independent validation.
+  Connect accepted durable batch state and checked preparation through authorized
+  API/service/worker operations, one atomic publication, period-only decisions,
+  data-only reset and bounded durable recovery/cleanup. Follow the selected
+  publication lease handoff and actual-writer namespace mutex. A is accepted at
+  fbeb9eb4; B signatures below are provisional until its accepted commit is refreshed
+  and independent C Validator GO is recorded.
+goals:
+  - Accept complete fixed input sets durably before queue transport.
+  - Publish merged exact keys, options, state and terminal history in one transaction.
+  - Prevent stale jobs and late filesystem writers from defeating clear/cancel/cleanup.
+  - Expose truthful access-checked batch and member status for B06.
 files:
+  - path: src/mkobi/models/ingestion_batch.py
+    targets:
+      - {type: module, name: closed public admission/member/status/decision/clear contracts}
+  - path: src/mkobi/interfaces/service_interfaces.py
+    targets:
+      - {type: class, name: IIngestionBatchService}
+  - path: src/mkobi/interfaces/repository_interfaces.py
+    targets:
+      - {type: class, name: IIngestionBatchRepository}
+      - {type: class, name: IAggregatedDataRepository}
+  - path: src/mkobi/db/repositories/ingestion_batch_repo.py
+    targets:
+      - {type: method, name: admission_is_live}
+      - {type: method, name: renew_cleanup}
+      - {type: method, name: recovery_candidates}
+      - {type: method, name: cleanup_candidates}
+  - path: src/mkobi/db/repositories/aggregated_data_repo.py
+    targets:
+      - {type: method, name: represented_dates_for_graph}
+  - path: src/mkobi/config.py
+    targets:
+      - {type: class, name: ManagedBatchSettings}
+  - path: src/mkobi/utils/batch_staging.py
+    targets:
+      - {type: class, name: BatchStaging}
+      - {type: module, name: stable cross-process namespace mutex and bounded owned traversal}
   - path: src/mkobi/services/ingestion_batch_service.py
     targets:
-      - {type: module, name: authorized admission/decision/status/reset lifecycle}
+      - {type: class, name: IngestionBatchService}
   - path: src/mkobi/api/routes/ingestion_batches.py
     targets:
-      - {type: module, name: dashboard-scoped managed batch routes}
+      - {type: module, name: dashboard-scoped batch routes and streaming adapter}
+  - path: src/mkobi/api/routes/__init__.py
+    targets:
+      - {type: module, name: ingestion_batches route export}
   - path: src/mkobi/api/deps.py
     targets:
-      - {type: module, name: request-scoped batch service dependencies}
+      - {type: function, name: get_ingestion_batch_repository}
+      - {type: function, name: get_ingestion_batch_service}
+  - path: src/mkobi/app.py
+    targets:
+      - {type: function, name: create_app router registration}
   - path: src/mkobi/workers/ingestion_batch_worker.py
     targets:
-      - {type: module, name: generation claim, heartbeat, preparation and atomic publication}
+      - {type: function, name: process_ingestion_batch}
+      - {type: module, name: async execution heartbeat and atomic publication}
   - path: src/mkobi/services/ingestion_batch_reconciliation.py
     targets:
-      - {type: module, name: durable delivery/lease recovery and ownership-aware cleanup}
+      - {type: module, name: bounded delivery/lease reconciliation and terminal cleanup}
   - path: src/mkobi/workers/data_worker.py
     targets:
       - {type: function, name: start_stale_processing_cleanup_task}
-  - path: src/mkobi/app.py
-    targets:
-      - {type: module, name: router registration}
-contracts:
-  - Create fixed declared batch membership, stream members into server-owned staging and finalize only complete inventory.
-  - Persist ADMITTING ownership before filesystem writes; atomic close/rename before durable QUEUED acceptance/delivery intent.
-  - Preserve MIME/extension/rate and compressed/expanded bounds; filenames never locate artifacts.
-  - Redis failure preserves accepted inputs and durable delivery; transport work and preparation hold no SQL lock/transaction.
-  - Claim current generation with random token, renew from a separate session, and fence every member/status/result/publication write.
-  - Observe Redis outside locks; CAS against the observed generation/state so stale reconciliation cannot revoke newer work.
-  - Matching pending/running jobs are protected regardless of age; an unexpired DB execution lease also wins over missing Redis state.
-  - Revoke expired claim before finite redelivery; completed DB outcome wins over transport uncertainty.
-  - Acquire dashboard coordination before batch-row lock whenever both are needed; heartbeat/reconciler batch-only transactions finish first.
-  - Under publication lock refresh target, binding/runtime maps/processor/fingerprints/epoch and frozen uploader's effective EDIT authorization.
-  - Refuse stale definition/epoch and REUPLOAD_REQUIRED; preserve both existing legacy managed-upload guards.
-  - Check uncapped distinct incoming versus published canonical dates; any intersection is the sole Load/Cancel warning.
-  - Record confirmation revision and repeat only that date warning if concurrent publication changes the revision and overlap remains.
-  - Cancel publishes nothing; no hashes, tuple ledgers, audience/channel conflicts or whole-period deletion are introduced.
-  - Publish globally unique merged chunks using existing StorageManager.save_aggregates with APPEND under one transaction/commit.
-  - Rebuild options from accumulated retained bases using owned-name/canonical-field mapping in that same transaction.
-  - Data/options/state/revision/immutable historical result/COMPLETED batch and member outcome commit together.
-  - Entirely zero-eligible APPEND changes no aggregate/options/data revision and never clears prior data.
-  - First nonempty publication sets revision1; later publication increments prior revision; clear uses previous-or-zero plus1 and advances epoch.
-  - Clear removes aggregates/options/observed date state, sets EMPTY and clears published-contract fingerprint while retaining revision generation.
-  - Clear preserves UUID/binding/graphs/filters/ACLs; older accepted batches cannot refill it after reset wins the lock.
-  - VIEW reads status; EDIT admits/confirms/cancels/clears; direct service paths recheck authorization and foreign batch/dashboard membership.
-  - Public status exposes safe display names/preparation phases and operation counts, never server paths or raw exceptions.
-  - Terminal/expired cleanup is DB-owned, concurrent-sweeper safe and retryable; success stays success when deletion fails.
-  - Protect active queued/running/waiting inputs until explicit expiry and fence before removing owned artifacts.
+  - path: tests/dashboard_packages/test_batch_api.py
+  - path: tests/dashboard_packages/test_batch_publication.py
+  - path: tests/dashboard_packages/test_batch_recovery.py
+  - path: tests/dashboard_packages/test_batch_namespace_cleanup.py
+  - path: tests/dashboard_packages/test_batch_repository.py
+  - path: tests/dashboard_packages/test_batch_staging.py
+  - path: tests/test_config.py
+non_goals:
+  - No frontend batch UI, managed chart queries or real export import/clear operation.
+  - No migration or new table, outbox, source ledger, hash conflicts or parallel member jobs.
+  - No changes to legacy APPEND meaning, managed legacy-upload guards or B calculation/validation semantics.
+  - No global queue deletion, unbounded filesystem recursion or generic distributed-lock framework.
+  - Deployment shared-volume and full-export capacities remain B07 measured acceptance.
+integration_contracts:
+  accepted_a:
+    - Freeze/reload BatchAdmission and FrozenBatchContext from retained server-owned rows, never HTTP definitions or paths.
+    - Use current generation/token/live DB-clock lease predicates for every execution and member write.
+    - A transport expects mkobi.workers.ingestion_batch_worker.process_ingestion_batch(str(batch_id),generation), without kwargs.
+    - confirm_load advances generation and invalidates preparation; confirmation must reprepare rather than reuse retired manifests.
+    - enter_publication locks the batch row; complete_publication completes all required members in caller transaction.
+  provisional_b:
+    - prepare_batch(admission,claim,staging,settings,on_member_prepared=callback,check_cancelled=callback) returns PreparedBatch.
+    - PreparedBatch contains identity, members, final graphs, source/eligible/excluded/final-aggregate counts, incoming_dates and intermediate measurements.
+    - PreparedMember.preparation is the accepted BatchPreparation projection for record_prepared_member.
+    - iter_prepared_graph_chunks(prepared,staging,chunk_rows) yields graph UUID and bounded tuple records with JSON-safe dims/metrics.
+    - Before running B start only the first member; each prepared callback records that member and starts the next ordered member in one short fenced transaction.
+    - Bridge synchronous B callbacks to the worker loop with bounded waits and independent sessions; no DB/RQ import or B algorithm change is required.
+public_operations:
+  - action: create
+    method: POST
+    path: /dashboards/{dashboard_id}/ingestion-batches
+    permission: EDIT
+    result: 201 status projection with server batch/member IDs and fixed declared filenames/extensions.
+    behavior: Validate managed compatible binding and current actor; server generates identities and freezes context/membership before any filesystem write. Request cannot select definition/processor/artifact paths or UUIDs.
+  - action: upload_member
+    method: PUT
+    path: /dashboards/{dashboard_id}/ingestion-batches/{batch_id}/members/{member_id}
+    permission: EDIT
+    result: 200 updated status projection.
+    behavior: Stream one multipart file into its declared server member slot; only live ADMITTING and DECLARED membership is writable. Refuse replacement after finalized original/UPLOADED state.
+  - action: finalize
+    method: POST
+    path: /dashboards/{dashboard_id}/ingestion-batches/{batch_id}/finalize
+    permission: EDIT
+    result: 202 durable QUEUED status even when delivery is temporarily uncertain.
+    behavior: Accept only complete validated UPLOADED membership, commit queue identity before Redis, then attempt unique delivery; broker outage preserves ownership and is observable for reconciliation.
+  - action: status
+    method: GET
+    path: /dashboards/{dashboard_id}/ingestion-batches/{batch_id}
+    permission: VIEW
+    result: 200 closed safe status/member/cleanup/result projection.
+    behavior: Expose uploaded/prepared counts, real phase and immutable operation result; no server paths, frozen definition, tokens, raw errors or live aggregate-derived historical counts. Progress cannot reach100 before COMPLETED.
+  - action: load
+    method: POST
+    path: /dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load
+    permission: EDIT
+    result: 202 queued status after matching current generation and warning_revision.
+    behavior: Only AWAITING_CONFIRMATION accepts Load; record ordinary revision acknowledgement, advance generation, commit before transport and reprepare. No preview-token or replacement protocol.
+  - action: cancel
+    method: POST
+    path: /dashboards/{dashboard_id}/ingestion-batches/{batch_id}/cancel
+    permission: EDIT
+    result: 200 terminal cancellation status when admissible.
+    behavior: Use observed state/generation/token CAS in A's cancellable states; do not cancel PUBLISHING directly or rewrite a terminal result. Actual active writer retains its mutex until it exits.
+  - action: clear
+    method: DELETE
+    path: /dashboards/{dashboard_id}/data
+    permission: EDIT
+    result: 200 dashboard ID and new revision/epoch/EMPTY state.
+    behavior: Clear data/options/observed dates under dashboard coordination; preserve dashboard/binding/graphs/filters/ACLs. B06 owns user destructive confirmation.
+changes:
+  - action: narrow_repository_and_settings_extensions
+    description: >
+      Keep all repositories commit-free. Add admission_is_live for post-mutex
+      admission/member/deadline/live-reference checks, and renew_cleanup with
+      terminal-state/current cleanup-token/unexpired DB-clock deadline CAS.
+      Extend candidate reads with an optional captured sweep upper timestamp in
+      addition to existing (updated_at,id) keyset; updated rows cannot re-enter the
+      same sweep indefinitely. Add represented_dates_for_graph scoped by both
+      dashboard and one verified frozen base graph, using allowlisted canonical
+      date. Return exact represented incoming-date intersection without display
+      limits; bounded candidate-query chunks or streaming are permitted, silent
+      LIMIT truncation is not. No live-graph/unscoped duplicate families are summed.
+      Add only finite ManagedBatchSettings fields needed for DB statement/lock
+      timeout, lease safety margin, reconciliation page/tick bounds and cleanup
+      entry/time pass bounds. Defaults are statement30s, lock5s, lease margin10s,
+      page50, max100 recovery/cleanup candidates each per tick, cleanup200 entries
+      or5s per pass. Reuse execution_lease_seconds for cleanup lease; validate
+      lock<=statement and statement+margin<lease and heartbeat+margin<lease.
+  - action: explicit_transaction_and_authorization_ownership
+    description: >
+      IngestionBatchService owns documented short lifecycle commits around
+      admission/file/decision/clear phases; routes do not also commit. It accepts
+      the auth-autobegun request session without blind db.begin/savepoint use and
+      releases it before streaming/transport. Repositories and pure B remain
+      commit-free. Worker owns claim/progress/heartbeat commits separately, then
+      exactly one final publication transaction. API layer adapts UploadFile into
+      a bounded async byte stream; service does not import FastAPI. Repeat fresh
+      required=True guard authorization for direct service calls; VIEW reads status
+      and EDIT changes state. Check batch belongs to supplied dashboard and live
+      member belongs to batch before disclosure. Creation/finalization/clear and
+      publication recheck managed binding/state under dashboard lock, then batch
+      row when both are needed. An actorless guard or cached user role is never
+      authorization. Refuse REUPLOAD_REQUIRED until explicit clear, unmanaged
+      targets and stale frozen epoch/definition/runtime/processor identities.
+  - action: durable_admission_streaming
+    description: >
+      Persist ADMITTING and all declarations before any mkdir/write. Use only
+      UploadSettings.temp_dir/batches server paths and acquire the stable namespace
+      mutex before rechecking admission/member/deadline in a short transaction.
+      Release SQL locks/transaction before streaming, hold the mutex throughout
+      actual writes, enforce actual compressed member/total counts per8KiB chunk,
+      preserve existing per-user upload rate limit/fail-closed policy and reuse
+      content MIME/extension validation. Declared CSV/gzip kind must agree with
+      detected content before final original is accepted; neither header nor client
+      filename locates data. Close and atomically rename an owned partial before
+      record_uploaded_member succeeds. Never overwrite finalized originals.
+      All members must be UPLOADED before finalization; full checked archive/schema
+      preparation remains B before publication. A crash in incomplete admission
+      expires/cleans finitely; accepted queue intent survives failed/lost enqueue.
+      On failure/abort close uploads/handles and preserve durable cleanup ownership;
+      do not copy legacy unconditional deletion of accepted artifacts.
+  - action: actual_writer_namespace_mutex
+    description: >
+      Localize a stable per-batch OS mutex in BatchStaging at configured
+      temp_dir/batch_locks/<batch UUID>.lock, outside the removable root. Validate
+      lock-root identity and initialize a stable byte region without truncating or
+      replacing existing lock metadata. Use nonblocking fcntl.flock on Unix and
+      msvcrt.locking on Windows; keep the descriptor for the actual writer lifetime.
+      Never unlink/recreate lock metadata with retained batch history. Admission
+      and preparation writers acquire this mutex before any batch-directory write,
+      then revalidate their live DB fence. Preparation's lock guard and DB-fence
+      callback belong inside its actual synchronous thread closure. A waiting
+      invocation rechecks after lock acquisition; stale/terminal work cannot mkdir
+      after cleanup. Bound busy acquisition by admission/job deadlines while keeping
+      execution heartbeat live. On cooperative cancellation set B's stop event,
+      shield/drain the actual writer future and any offloaded admission writes before
+      releasing mutex/resources; cancelling to_thread await alone does not stop I/O.
+  - action: execution_and_heartbeat
+    description: >
+      Implement the exact trusted synchronous worker callable using one event loop
+      and dispose its engine in that loop as legacy worker does. Claim current
+      queued generation and commit before any preparation; a duplicate/late
+      invocation that cannot claim returns without touching artifacts/results.
+      Run B off-loop under namespace ownership, with a separate-session bounded
+      execution heartbeat and fenced progress bridge. Lost lease/permission/epoch
+      causes cooperative stop; no member COMPLETED state precedes publication.
+      Keep heartbeat alive during preparation and dashboard-lock acquisition.
+      After dashboard coordination is held, stop/join the bounded external
+      heartbeat BEFORE acquiring the batch row through enter_publication.
+      Heartbeat DB work has finite lock/statement waits, so shutdown cannot wait
+      forever behind another row holder. No transaction is held during CSV or Redis.
+  - action: one_atomic_publication_with_live_lease
+    description: >
+      Under dashboard coordination freshly reload active uploader authorization,
+      target/binding/full definition+processor fingerprints/runtime mappings and
+      reset_epoch. Renew claim in the SAME publication session immediately before
+      enter_publication and between bounded aggregate/option operations. Once the
+      batch row is locked, never rely on external heartbeat commits. Use transaction
+      local statement/lock timeouts below remaining lease safety margin, parameterized
+      through SQLAlchemy. Bound off-loop Parquet-chunk waits too. If a chunk,
+      statement, renewal or completion exceeds the live lease, rollback everything;
+      never revive expired claims, waive A _claim or commit partial work for heartbeat.
+      Select the first frozen chart whose dimensions equal common base_grain for
+      uncapped date-presence queries; graph ownership/runtime ID is verified.
+      Any incoming/published canonical-date intersection is the only warning.
+      Without matching confirmation revision, await_confirmation and commit only
+      warning/progress state, not data. If revision changed after Load, recompute
+      and return the same warning when overlap remains. No overlap publishes normally.
+      Adapt each B chunk into dictionaries containing graph_id UUID/dims/metrics and
+      call StorageManager.save_aggregates(clear_old=False). All merged exact keys
+      are unique globally, so100+150 replaces old100 with250 and absent old keys
+      remain. Rebuild imported options from accumulated retained bases via canonical
+      fields and owned names in the SAME transaction; do not apply display-brand,
+      rating/threshold/profile controls as ingestion predicates. Use bounded distinct
+      reads with explicit overflow refusal, never silently truncated option success.
+      Replace complete dashboard config JSON to persist COMPATIBLE status, current
+      contract and next revision. Data/options/state/result/member+batch COMPLETED
+      commit once. Entirely zero-eligible input completes with source=N/excluded=N,
+      zero eligible/aggregate rows and current nullable revision, changing no prior
+      dataset/options/state/revision. Close/drain bounded iterators on failure.
+  - action: coordinated_clear_and_failure
+    description: >
+      Clear locks/reloads/re-authorizes dashboard EDIT, deletes only its imported
+      aggregate/options/observed-date state, sets EMPTY, clears published-contract
+      fingerprint and advances reset_epoch and (old revision or0)+1. Preserve all
+      runtime identities/configuration/access. No synchronous enumeration or file
+      deletion runs under this data transaction; old workers fail epoch checks.
+      Initial nonempty publication revision is1, later publications increment.
+      After publication rollback use a fresh RecoveryObservation for fenced failure
+      or leave expired/replaced work to reconciliation; stale errors never overwrite
+      a terminal outcome. Sanitize client errors through existing ErrorCode and
+      AppException/RFC7807; log raw driver/path details only on server.
+  - action: durable_bounded_reconciliation
+    description: >
+      Integrate one bounded managed tick into existing
+      start_stale_processing_cleanup_task, preserving legacy sweeps and reporting.
+      Capture DB sweep upper timestamp, page with (updated_at,id), and enforce
+      fixed per-tick candidate caps even if rows update. Expire elapsed ADMITTING
+      deadline or absolute lifetime through CAS. Preserve live execution leases
+      regardless of Redis state, and matching pending/running jobs regardless of
+      queue age. For QUEUED missing jobs ensure same persisted identity; terminal
+      RQ without terminal DB outcome revokes/advances generation through A CAS and
+      redelivers within attempts/lifetime. Observe Redis outside SQL locks and
+      recheck exact observed status/generation/token/deadline before mutation.
+      Identity mismatch is explicit safe failure/diagnostic; broker outage is
+      retryable uncertainty and never deletion. Terminal DB success wins over
+      transport uncertainty. Correctness cannot depend on the existing Redis
+      coordinator, which deliberately fails open across replicas.
+  - action: terminal_owned_cleanup
+    description: >
+      Commit a terminal batch cleanup claim first; then try namespace mutex without
+      blocking. Busy means observable retryable cleanup failure, no file removal and
+      no publication-result rewrite. Once acquired, enumerate the whole validated
+      batch namespace, including unregistered merged and .partial outputs, using
+      known originals/generations/token shape and bounded entry/time passes.
+      Do not follow directory symlinks or delete escaped/other-batch targets; unsafe
+      shapes/removal errors retain responsibility and safe diagnostics. Validate
+      absolute ownership before each native unlink/rmdir; no unbounded recursive
+      delete. CAS-renew the same live cleanup token between bounded operations,
+      without holding SQL locks during filesystem work. An expired/replaced cleanup
+      token stops work and cannot be renewed; reclamation matches observed deadline.
+      Partial pass remains retryable. Complete only when namespace is empty and
+      finish_cleanup still wins its live token, with namespace mutex retained through
+      claim finish. Never remove stable lock metadata or rewrite historical success.
+implementation_order:
+  - Refresh accepted B signatures and require independent C Validator GO.
+  - Add public contracts/interfaces, narrow repository queries/renewal and finite timing/pass settings.
+  - Add stable cross-process namespace lock and bounded cleanup primitives with independent-process tests.
+  - Add service multi-phase admission/status/decision/clear ownership and DI/router exports/registration.
+  - Add exact worker callable, bounded heartbeat/progress bridge and atomic lease-renewed publication.
+  - Add bounded delivery/lease recovery and namespace-safe terminal cleanup on existing periodic tick.
+  - Run focused integrated race/rollback/API tests and applicable legacy/package regressions, lint/types.
+  - Commit current work item only; independently verify complete B03 before acceptance.
+test_matrix:
+  - area: API contracts and authorization
+    cases:
+      - ASGI create/upload/finalize/status/Load/Cancel/clear responses serialize; missing/foreign dashboard or member IDs cannot disclose state or mutate another batch.
+      - VIEW reads status, EDIT operates and viewer/unrelated/inactive/forced-password actors fail; direct service calls enforce the same checks.
+      - MIME spoofing, unsupported format, actual compressed overflow and per-user rate limit fail before accepted membership; accepted inputs survive Redis outage.
+      - Public payloads contain safe filenames/counts only, with no server locators, frozen context, execution tokens or raw exceptions.
+      - Progress100 and all COMPLETED members require publication commit, including zero-eligible success.
+  - area: Atomic numeric publication and revision
+    cases:
+      - Two real synthetic file members100+150 replace old exact-key100 with250 while old absent keys and other periods survive.
+      - A failed second member and injected late aggregate/option/completion failure preserve previous data/options/state/result as read from an independent root session.
+      - All four bases/eleven graph grains, raw channels/audiences and owned canonical options survive the actual service-worker path.
+      - Zero-eligible batch preserves nonzero historical data/options/revision with source=N/excluded=N result counts.
+      - Historical result counts remain unchanged after subsequent uploads and clear; first/next/clear revisions follow contract.
+  - area: Warning, clear and freshness races
+    cases:
+      - Any incoming date overlap warns regardless of audience/channel; disjoint dates skip warning; Cancel publishes nothing.
+      - Load advances generation and reprepares; a newer publication revision repeats only the same overlap warning when necessary.
+      - Clear-versus-publication in both lock orders never resurrects data after clear wins and preserves entity/graphs/ACLs.
+      - Definition/epoch/runtime/processor mismatch and fresh ACL/user changes while waiting for lock prevent stale publication.
+  - area: Lease handoff and durable recovery
+    cases:
+      - Several same-session renewal cycles permit a publication longer than one lease without partial commits or reliance on external heartbeat.
+      - Blocked external heartbeat shutdown is bounded before batch-row entry; lease expiry during a chunk and late completion failure rollback all data/options/revision/result.
+      - Admission-before-write, rename-before-record, acceptance-before-enqueue and lost-enqueue-response windows recover or expire finitely with ownership intact.
+      - Duplicate/late worker and expired-but-unrevoked writer cannot publish/update; renewal-before-revocation and reverse ordering have one authoritative winner.
+      - Pending/running queue state and live DB execution lease are protected; missing/terminal jobs and finite attempts/absolute expiry follow selected recovery.
+      - Concurrent fail-open sweepers and stale broker observations cannot duplicate publication or replace a newer token; bounded keyset pages terminate under updated_at changes.
+  - area: Actual writer exclusion and cleanup
+    cases:
+      - Independent processes prove writer/cleaner exclusion, process-death lock release and stable lock identity on Windows and Linux.
+      - A stale writer waiting through terminal cleanup rechecks DB then refuses every mkdir/write.
+      - Cancelling an outer to_thread await while its actual writer continues leaves cleaner busy; cooperative stop/drain releases only after writer exit.
+      - Cleaner finds unregistered merged/partial files; busy/removal failure/expired cleanup claim/partial pass retains retryable responsibility.
+      - Cleanup renewal matches live token/deadline; another batch/generation sentinel and symlink targets are preserved.
+      - Publication remains COMPLETED with immutable counts when cleanup fails and later succeeds.
 acceptance_criteria:
-  - Independent-session tests prove failed member/late publication failure preserves previous data/options and complete outcome rollback.
-  - Durable crash-window tests cover admission, acceptance-before-enqueue, duplicate/late execution, lease expiry and missing accepted inputs.
-  - Confirmation/concurrent publication/reset races recheck fresh state and never resurrect cleared data.
-  - Fresh effective user/ACL changes after lock waits are enforced.
-  - 100+150 incoming replaces old exact-key100 with250, preserves absent old keys and leaves history stable after later upload/reset.
-  - No status marks all members completed before publication commit; cleanup failures are observable without rewriting publication success.
-  - Scoped API RFC7807/permissions, worker, reconciler, upload/storage/package regressions and Ruff/mypy pass.
-verification:
-  - Expand exact route/service/repository/registering units and commands from accepted A/B before VALIDATE-THEISS-B03-C.
-  - Use independent root sessions for durable rollback/races and real Redis for delivery integration.
-  - B07 retains actual container shared-path and full real-export capacity/UI acceptance gates.
+  - Every matrix behavior has focused concrete evidence, including independent root-session transactions and independent-process OS lock tests.
+  - No data/options/revision/terminal completion split commit or stale execution write remains.
+  - No terminal cleaner can report success while an unfenced actual writer can recreate the namespace.
+  - Every public operation enforces appropriate current dashboard permission and RFC7807 errors.
+  - Accepted inputs/progress/history remain durable through broker, worker and cleanup failures.
+  - B04/B06 receive stable retained bases/revision and batch/status/decision/reset contracts.
+  - No real-data import or actual user's dashboard clear is performed; B07 deployment/real UI gates remain explicit.
+tests_to_run:
+  - docker compose -f docker/docker-compose.test.yml ps
+  - uv run pytest tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_batch_recovery.py tests/dashboard_packages/test_batch_namespace_cleanup.py -q
+  - uv run pytest tests/dashboard_packages/test_batch_repository.py tests/dashboard_packages/test_batch_staging.py tests/dashboard_packages/test_batch_transport.py tests/dashboard_packages/test_batch_preparation.py tests/dashboard_packages/test_batch_lazy_loader.py -q
+  - uv run pytest tests/test_upload_api.py tests/test_mime_admission_contract.py tests/test_upload_error_classification.py tests/test_data_worker.py tests/test_file_cleanup.py tests/test_storage_set_based_write.py tests/test_filter_values_consistency.py tests/test_task_queue.py tests/test_config.py -q
+  - uv run pytest tests/dashboard_packages/test_package_concurrency.py tests/dashboard_packages/test_package_data_boundaries.py tests/dashboard_packages/test_package_provisioning_api.py -q
+  - uv run ruff check src/mkobi/models/ingestion_batch.py src/mkobi/interfaces src/mkobi/db/repositories/ingestion_batch_repo.py src/mkobi/db/repositories/aggregated_data_repo.py src/mkobi/config.py src/mkobi/utils/batch_staging.py src/mkobi/services/ingestion_batch_service.py src/mkobi/services/ingestion_batch_reconciliation.py src/mkobi/api/routes/ingestion_batches.py src/mkobi/api/routes/__init__.py src/mkobi/api/deps.py src/mkobi/app.py src/mkobi/workers/ingestion_batch_worker.py src/mkobi/workers/data_worker.py tests/dashboard_packages tests/test_config.py
+  - uv run mypy src/mkobi/models/ingestion_batch.py src/mkobi/interfaces src/mkobi/db/repositories/ingestion_batch_repo.py src/mkobi/db/repositories/aggregated_data_repo.py src/mkobi/config.py src/mkobi/utils/batch_staging.py src/mkobi/services/ingestion_batch_service.py src/mkobi/services/ingestion_batch_reconciliation.py src/mkobi/api/routes/ingestion_batches.py src/mkobi/api/deps.py src/mkobi/app.py src/mkobi/workers/ingestion_batch_worker.py src/mkobi/workers/data_worker.py
+  - uv run python -m mkobi.dashboard_packages validate theiss
+verification_notes:
+  - Set test Redis port6381 as in accepted A checks; isolate test database, queue/job IDs and filesystem roots.
+  - Run independent-process namespace tests on Windows and in Linux test-app; skip is not cross-platform proof.
+  - Do not flush shared Redis or upgrade/use the user's production database.
+  - Run scope-appropriate tests once after final changes; repeat only for defects or new changes.
+  - Existing baseline failures require evidence and separate reporting; no weakened bounds or claims of unrun success.
+  - Planner ran no tests and read no real supplied export.
+risk_gates:
+  - Accepted B signature refresh and independent C Validator GO are mandatory before implementation.
+  - Preserve selected namespace mutex and same-session publication renewal; return concrete incompatibility before redesign.
+  - If content MIME/helper or timeout integration requires an unowned production edit, report exact semantic need before widening ownership.
+  - Reuse existing ErrorCodes; new codes require explicit status/title/frontend parity ownership before approval.
+  - Final B03 acceptance requires independent integrated validation, followed by scoped fixes and revalidation if needed.
 commit:
   type: feat
   scope: ingestion-batches
