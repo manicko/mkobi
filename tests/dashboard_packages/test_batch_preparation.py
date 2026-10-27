@@ -1,0 +1,430 @@
+"""Synthetic bounded preparation and complete exact-key merge checks."""
+
+import csv
+import gzip
+import io
+import json
+from datetime import date
+import polars as pl
+from uuid import uuid4
+
+import pytest
+from mkobi.config import ManagedBatchSettings
+from mkobi.dashboard_packages.registry import load_dashboard_package
+from mkobi.data.processing.package_batch import (
+    prepare_batch,
+    iter_prepared_graph_chunks,
+)
+from mkobi.models.dashboard_package import (
+    DashboardPackageBinding,
+    DashboardPackageRuntimeIds,
+    definition_fingerprints,
+)
+from mkobi.models.enums import ErrorCode, FileExtensionEnum
+from mkobi.models.ingestion_batch import (
+    BatchAdmission,
+    BatchMemberDeclaration,
+    ExecutionClaim,
+    FrozenBatchContext,
+)
+from mkobi.utils.batch_staging import BatchStaging
+from mkobi.utils.exceptions import AppException
+from mkobi.data.processing import package_batch
+from tests.dashboard_packages.test_theiss_preprocessing import source_row
+
+
+def input_bytes(rows):
+    text = io.StringIO(newline="")
+    writer = csv.DictWriter(
+        text, fieldnames=list(rows[0]), delimiter=";", lineterminator="\n"
+    )
+    writer.writeheader()
+    writer.writerows(rows)
+    return text.getvalue().encode("utf-8")
+
+
+def batch_input(tmp_path, member_rows, compressed=False):
+    definition = load_dashboard_package("theiss")
+    full, data = definition_fingerprints(definition)
+    m = definition.manifest
+    binding = DashboardPackageBinding(
+        package_key=m.key,
+        schema_version=m.schema_version,
+        version=m.version,
+        processor_key=m.processor,
+        processor_version=m.processor_version,
+        snapshot=definition,
+        fingerprint=full,
+        data_contract_fingerprint=data,
+        definition_revision=1,
+        runtime_ids=DashboardPackageRuntimeIds(
+            graphs={c.id: uuid4() for c in definition.charts}
+        ),
+    )
+    admission = BatchAdmission(
+        id=uuid4(),
+        context=FrozenBatchContext(
+            dashboard_id=uuid4(), uploader_id=uuid4(), binding=binding, reset_epoch=0
+        ),
+        members=tuple(
+            BatchMemberDeclaration(
+                id=uuid4(),
+                ordinal=i,
+                filename=f"display{i}.csv",
+                extension=FileExtensionEnum.CSV_GZ
+                if compressed
+                else FileExtensionEnum.CSV,
+            )
+            for i in range(len(member_rows))
+        ),
+    )
+    claim = ExecutionClaim(batch_id=admission.id, generation=1, token=uuid4())
+    staging = BatchStaging(tmp_path, admission.id)
+    for member, rows in zip(admission.members, member_rows, strict=True):
+        payload = input_bytes(rows)
+        staging.create_parent(member.original_reference).write_bytes(
+            gzip.compress(payload) if compressed else payload
+        )
+    return admission, claim, staging
+
+
+def test_actual_polars_subtotal_global_merge_parquet_round_trip(tmp_path):
+    inputs = batch_input(
+        tmp_path,
+        [[source_row(RtgPerSum="100")], [source_row(RtgPerSum="150")]],
+        compressed=True,
+    )
+    result = prepare_batch(*inputs, ManagedBatchSettings(chunk_rows=1))
+    chunks = list(iter_prepared_graph_chunks(result, inputs[2], 1))
+    assert len(result.graphs) == len(chunks) == 11
+    assert result.counts.source_rows == result.counts.eligible_rows == 2
+    assert result.counts.aggregate_rows == 11
+    assert result.intermediate_rows == 33
+    assert all(c.records[0].metrics["RtgPerSum"] == 250 for c in chunks)
+
+
+def test_all_graph_grains_four_measures_variants_and_truthful_counts(tmp_path):
+    inputs = batch_input(
+        tmp_path,
+        [
+            [
+                source_row(
+                    RtgPerSum="100",
+                    StandRtgPerSum="40",
+                    SalesRtgPerSum="200",
+                    StandSalesRtgPerSum="80",
+                    adStandardDuration="0",
+                ),
+                source_row(Competitor="no", RtgPerSum="999", researchDate="broken"),
+                source_row(
+                    targetAudience="Other",
+                    tvCompanyName="Channel (Internet)",
+                    RtgPerSum="7",
+                ),
+                source_row(
+                    targetAudience="Adults",
+                    tvCompanyName="Channel (Internet)",
+                    RtgPerSum="9",
+                ),
+                source_row(
+                    targetAudience="Other",
+                    tvCompanyName="Channel (Network)",
+                    RtgPerSum="13",
+                ),
+            ],
+            [
+                source_row(
+                    RtgPerSum="150",
+                    StandRtgPerSum="30",
+                    SalesRtgPerSum="450",
+                    StandSalesRtgPerSum="90",
+                    adStandardDuration="0",
+                ),
+                source_row(researchDate="2024-01-04", RtgPerSum="11"),
+            ],
+        ],
+        compressed=True,
+    )
+    admission, _, staging = inputs
+    notifications = []
+    result = prepare_batch(
+        *inputs,
+        ManagedBatchSettings(chunk_rows=1),
+        on_member_prepared=notifications.append,
+    )
+    assert (
+        result.counts.source_rows == 7
+        and result.counts.eligible_rows == 6
+        and result.counts.excluded_rows == 1
+    )
+    assert len(result.graphs) == 11 and len(notifications) == 2
+    assert result.incoming_dates == (date(2024, 1, 3), date(2024, 1, 4))
+    assert sum(m.preparation.counts.source_rows for m in result.members) == 7
+    assert (
+        sum(m.preparation.intermediate_bytes for m in result.members)
+        < result.intermediate_bytes
+    )
+    graphs = {graph.graph_id: graph for graph in result.graphs}
+    seen, matches = set(), []
+    for chunk in iter_prepared_graph_chunks(result, staging, 1):
+        assert len(chunk.records) == 1
+        graph = graphs[chunk.graph_id]
+        assert (
+            chunk.graph_id
+            == admission.context.binding.runtime_ids.graphs[graph.chart_id]
+        )
+        for record in chunk.records:
+            key = (chunk.graph_id, json.dumps(record.dims, sort_keys=True))
+            assert key not in seen
+            seen.add(key)
+            assert set(record.dims) == set(graph.dimensions)
+            assert record.dims["brand"] == "Clean brand"
+            json.dumps(record.model_dump(), allow_nan=False)
+            if (
+                record.dims["date"] == "2024-01-03"
+                and record.dims["audience"] == "Adults"
+                and record.dims["source_channel"] == "Channel (Network)"
+            ):
+                matches.append(record)
+                assert record.metrics == {
+                    "RtgPerSum": 250.0,
+                    "StandRtgPerSum": 70.0,
+                    "SalesRtgPerSum": 650.0,
+                    "StandSalesRtgPerSum": 170.0,
+                }
+                if graph.chart_id == "duration-mix":
+                    assert record.dims["duration_seconds"] == 0
+                if "prime_status" in record.dims:
+                    assert record.dims["prime_status"] == "Unknown"
+    assert len(matches) == 11 and len(seen) == result.counts.aggregate_rows == 55
+    for member in result.members:
+        assert member.preparation.references == tuple(
+            p.reference for graph in member.graphs for p in graph.parts
+        )
+    assert all(
+        staging.resolve(m.original_reference).exists() for m in admission.members
+    )
+
+
+def test_zero_eligible_preserves_source_counts_and_explicit_empty_outputs(tmp_path):
+    inputs = batch_input(
+        tmp_path, [[source_row(Competitor="no", researchDate="bad", RtgPerSum="bad")]]
+    )
+    result = prepare_batch(*inputs, ManagedBatchSettings())
+    assert result.counts.source_rows == result.counts.excluded_rows == 1
+    assert result.counts.eligible_rows == result.counts.aggregate_rows == 0
+    assert len(result.graphs) == 11 and all(not graph.parts for graph in result.graphs)
+    assert (
+        len(result.members[0].graphs) == 11
+        and result.members[0].preparation.counts.source_rows == 1
+    )
+    assert (
+        result.intermediate_rows == result.intermediate_bytes == 0
+        and result.incoming_dates == ()
+    )
+    assert list(iter_prepared_graph_chunks(result, inputs[2], 1)) == []
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"Competitor": "maybe"},
+        {"researchDate": "2024-02-31"},
+        {"adTypeName": ""},
+        {"StandSalesRtgPerSum": "invalid"},
+        {"adStandardDuration": "invalid"},
+        {"StandRtgPerSum": "inf"},
+    ],
+)
+def test_invalid_retained_fields_cannot_be_projected_away(tmp_path, changes):
+    inputs = batch_input(tmp_path, [[source_row(**changes)]])
+    with pytest.raises(AppException) as raised:
+        prepare_batch(*inputs, ManagedBatchSettings())
+    assert raised.value.code == ErrorCode.VALIDATION_ERROR
+    assert not list(inputs[2].root.rglob("*.parquet"))
+
+
+def test_missing_required_schema_and_unknown_version_fail_before_output(tmp_path):
+    row = source_row()
+    del row["adTypeName"]
+    inputs = batch_input(tmp_path, [[row]])
+    with pytest.raises(AppException):
+        prepare_batch(*inputs, ManagedBatchSettings())
+    admission, claim, staging = batch_input(tmp_path / "version", [[source_row()]])
+    binding = admission.context.binding.model_copy(deep=True)
+    binding.processor_version = 99
+    binding.snapshot.manifest.processor_version = 99
+    admission = admission.model_copy(
+        update={"context": admission.context.model_copy(update={"binding": binding})}
+    )
+    with pytest.raises(AppException, match="Unsupported frozen processor version"):
+        prepare_batch(admission, claim, staging, ManagedBatchSettings())
+    assert not list(staging.root.rglob("*.parquet"))
+
+
+@pytest.mark.parametrize(
+    "budget",
+    [
+        "max_members",
+        "member_compressed",
+        "total_compressed",
+        "member_expanded",
+        "total_expanded",
+        "max_aggregate_rows",
+        "max_intermediate_bytes",
+    ],
+)
+def test_cumulative_budgets_refuse_and_preserve_originals(tmp_path, budget):
+    inputs = batch_input(
+        tmp_path, [[source_row()], [source_row(RtgPerSum="150")]], compressed=True
+    )
+    admission, _, staging = inputs
+    compressed = staging.resolve(admission.members[0].original_reference).stat().st_size
+    expanded = len(input_bytes([source_row()]))
+    values = {"chunk_rows": 1}
+    if budget == "max_members":
+        values["max_members"] = 1
+    elif budget == "member_compressed":
+        values["max_member_compressed_bytes"] = compressed - 1
+    elif budget == "total_compressed":
+        values.update(
+            max_member_compressed_bytes=compressed,
+            max_total_compressed_bytes=compressed,
+        )
+    elif budget == "member_expanded":
+        values["max_member_expanded_bytes"] = expanded - 1
+    elif budget == "total_expanded":
+        values.update(
+            max_member_expanded_bytes=expanded, max_total_expanded_bytes=expanded
+        )
+    elif budget == "max_aggregate_rows":
+        values["max_aggregate_rows"] = 22
+    else:
+        values["max_intermediate_bytes"] = 10
+    with pytest.raises(AppException) as raised:
+        prepare_batch(*inputs, ManagedBatchSettings(**values))
+    assert raised.value.code == ErrorCode.FILE_TOO_LARGE
+    assert all(
+        staging.resolve(m.original_reference).exists() for m in admission.members
+    )
+    assert not list(staging.root.rglob("*.partial"))
+    assert sum(p.stat().st_size for p in staging.root.rglob("*.parquet")) <= values.get(
+        "max_intermediate_bytes", 128 * 1024**2
+    )
+
+
+def test_write_failure_closes_partial_and_preserves_other_execution(
+    tmp_path, monkeypatch
+):
+    inputs = batch_input(tmp_path, [[source_row()]])
+    staging = inputs[2]
+    sentinel = staging.generation_reference(2, uuid4(), "sentinel.parquet")
+    staging.create_parent(sentinel).write_bytes(b"protected")
+
+    def broken_write(frame, stream, **kwargs):
+        stream.write(b"partial")
+        raise OSError("Synthetic disk failure")
+
+    monkeypatch.setattr(pl.DataFrame, "write_parquet", broken_write)
+    with pytest.raises(OSError, match="Synthetic disk failure"):
+        prepare_batch(*inputs, ManagedBatchSettings())
+    assert staging.resolve(sentinel).read_bytes() == b"protected"
+    assert not list(staging.root.rglob("*.partial"))
+    assert staging.resolve(inputs[0].members[0].original_reference).exists()
+
+
+def test_byte_accounting_includes_partial_attempts_without_refund():
+    budget = package_batch._Budget(
+        ManagedBatchSettings(max_intermediate_bytes=10), None
+    )
+    stream = io.BytesIO()
+    writer = package_batch._BoundedWriter(stream, budget)
+    writer.write(b"123456")
+    stream.seek(0)
+    stream.truncate(0)
+    with pytest.raises(AppException) as raised:
+        writer.write(b"12345")
+    assert raised.value.code == ErrorCode.FILE_TOO_LARGE
+    assert budget.bytes == 6 and stream.getvalue() == b""
+
+
+def test_identity_mismatch_missing_original_and_cancellation(tmp_path):
+    admission, claim, staging = batch_input(tmp_path, [[source_row()]])
+    with pytest.raises(AppException):
+        prepare_batch(
+            admission,
+            claim.model_copy(update={"batch_id": uuid4()}),
+            staging,
+            ManagedBatchSettings(),
+        )
+    with pytest.raises(AppException):
+        prepare_batch(
+            admission, claim, BatchStaging(tmp_path, uuid4()), ManagedBatchSettings()
+        )
+
+    def cancelled():
+        raise RuntimeError("Cancelled by caller")
+
+    with pytest.raises(RuntimeError, match="Cancelled by caller"):
+        prepare_batch(
+            admission, claim, staging, ManagedBatchSettings(), check_cancelled=cancelled
+        )
+    staging.resolve(admission.members[0].original_reference).unlink()
+    with pytest.raises(FileNotFoundError):
+        prepare_batch(admission, claim, staging, ManagedBatchSettings())
+
+
+def test_intermediate_bytes_include_subtotals_and_global_merge(tmp_path):
+    original = batch_input(
+        tmp_path / "measure", [[source_row()], [source_row(RtgPerSum="150")]]
+    )
+    measured = prepare_batch(*original, ManagedBatchSettings(chunk_rows=1))
+    expected = sum(part.bytes for graph in measured.graphs for part in graph.parts)
+    expected += sum(
+        part.bytes
+        for member in measured.members
+        for graph in member.graphs
+        for part in graph.parts
+    )
+    assert expected == measured.intermediate_bytes
+    assert expected == sum(
+        p.stat().st_size for p in original[2].root.rglob("*.parquet")
+    )
+    limited = batch_input(
+        tmp_path / "limited", [[source_row()], [source_row(RtgPerSum="150")]]
+    )
+    with pytest.raises(AppException) as raised:
+        prepare_batch(
+            *limited,
+            ManagedBatchSettings(chunk_rows=1, max_intermediate_bytes=expected - 1),
+        )
+    assert raised.value.code == ErrorCode.FILE_TOO_LARGE
+    assert (
+        sum(p.stat().st_size for p in limited[2].root.rglob("*.parquet"))
+        <= expected - 1
+    )
+    assert not list(limited[2].root.rglob("*.partial"))
+
+
+def test_nonfinite_group_sum_refused(tmp_path):
+    inputs = batch_input(
+        tmp_path, [[source_row(RtgPerSum="1e308"), source_row(RtgPerSum="1e308")]]
+    )
+    with pytest.raises(AppException) as raised:
+        prepare_batch(*inputs, ManagedBatchSettings())
+    assert raised.value.code == ErrorCode.VALIDATION_ERROR
+
+
+def test_narrow_parquet_writer_panic_is_typed(tmp_path, monkeypatch):
+    from polars.exceptions import PanicException
+
+    inputs = batch_input(tmp_path, [[source_row()]])
+
+    def panicking_write(*args, **kwargs):
+        raise PanicException("Synthetic writer panic")
+
+    monkeypatch.setattr(pl.DataFrame, "write_parquet", panicking_write)
+    with pytest.raises(AppException) as raised:
+        prepare_batch(*inputs, ManagedBatchSettings())
+    assert raised.value.code == ErrorCode.INVALID_FILE_TYPE
+    assert not list(inputs[2].root.rglob("*.partial"))

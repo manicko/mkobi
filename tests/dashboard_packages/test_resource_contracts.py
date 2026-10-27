@@ -142,3 +142,19 @@ def test_invalid_control_defaults_raise_validation_errors(control_index, default
     data["filters"][control_index]["default"] = default
     with pytest.raises(ValidationError):
         DashboardPackageDefinition.model_validate_json(json.dumps(data))
+
+
+def test_processor_lookup_pins_exact_version_and_preserves_default(monkeypatch):
+    from mkobi.dashboard_packages import registry
+    default = registry.get_preprocessor("theiss_v1")
+    assert registry.get_preprocessor("theiss_v1", 1) is default
+    with pytest.raises(ValueError, match="version"):
+        registry.get_preprocessor("theiss_v1", 99)
+    seen = []
+    lookup = registry.get_preprocessor
+    def recorded(key, version=None):
+        seen.append((key, version))
+        return lookup(key, version)
+    monkeypatch.setattr(registry, "get_preprocessor", recorded)
+    registry.load_dashboard_package("theiss")
+    assert seen == [("theiss_v1", 1)]

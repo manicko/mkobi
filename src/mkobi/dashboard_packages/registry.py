@@ -16,11 +16,13 @@ from mkobi.dashboard_packages.theiss.preprocessing import prepare_source
 Preprocessor = Callable[[pl.LazyFrame], pl.LazyFrame]
 
 
-def get_preprocessor(key: str) -> Preprocessor:
-    """Resolve only reviewed processor keys, without dynamic imports or eval."""
+def get_preprocessor(key: str, version: int | None = None) -> Preprocessor:
+    """Resolve only the exact reviewed processor version, never an executable path."""
     if key != "theiss_v1":
         raise ValueError(f"Unknown trusted preprocessor: {key!r}")
-    return prepare_source
+    if version is not None and version != 1:
+        raise ValueError(f"Unknown trusted preprocessor version: {key!r} version {version}")
+    return cast(Preprocessor, prepare_source)
 
 
 def load_dashboard_package(key: str) -> DashboardPackageDefinition:
@@ -33,7 +35,7 @@ def load_dashboard_package(key: str) -> DashboardPackageDefinition:
     )
     if manifest.key != key:
         raise ValueError("Manifest key does not match its registered package")
-    get_preprocessor(manifest.processor)
+    get_preprocessor(manifest.processor, manifest.processor_version)
     documents: dict[str, object] = {"manifest": manifest.model_dump(mode="json")}
     for role, filename in manifest.files.model_dump().items():
         documents[role] = json.loads(root.joinpath(filename).read_text(encoding="utf-8"))

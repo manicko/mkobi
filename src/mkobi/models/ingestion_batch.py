@@ -131,3 +131,51 @@ def batch_job_id(batch_id: UUID, generation: int) -> str:
     if generation < 1:
         raise ValueError("Delivery generation must be positive")
     return f"managed-batch-{batch_id}-{generation}"
+
+
+class PreparedGraphPart(BatchContract):
+    """One bounded completed file, owned by exactly one execution."""
+
+    reference: str
+    generation: int = Field(ge=1)
+    token: UUID
+    rows: int = Field(ge=1)
+    bytes: int = Field(ge=1)
+
+
+class PreparedGraph(BatchContract):
+    chart_id: str
+    graph_id: UUID
+    dimensions: tuple[str, ...]
+    measure_ids: tuple[str, ...]
+    parts: tuple[PreparedGraphPart, ...]
+
+
+class PreparedMember(BatchContract):
+    member_id: UUID
+    preparation: BatchPreparation
+    graphs: tuple[PreparedGraph, ...]
+
+
+class PreparedBatch(BatchContract):
+    batch_id: UUID
+    generation: int = Field(ge=1)
+    token: UUID
+    members: tuple[PreparedMember, ...]
+    graphs: tuple[PreparedGraph, ...]
+    counts: BatchCounts
+    incoming_dates: tuple[date, ...]
+    intermediate_rows: int = Field(ge=0)
+    intermediate_bytes: int = Field(ge=0)
+
+
+class PreparedAggregateRecord(BatchContract):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    dims: dict[str, str | int | float | bool | None]
+    metrics: dict[str, float]
+
+
+class PreparedGraphChunk(BatchContract):
+    graph_id: UUID
+    records: tuple[PreparedAggregateRecord, ...]

@@ -8,6 +8,7 @@ import asyncio
 import gzip
 import logging
 import zlib
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
@@ -237,6 +238,60 @@ class CSVLoader:
         except Exception as e:
             logger.error("Error loading file %s: %s", file_path, e)
             raise ValueError(f"Failed to load file {file_path}: {e}") from e
+
+    def checked_scan(
+        self,
+        file_path: Path,
+        *,
+        separator: str = ",",
+        encoding: str = "utf8",
+        has_header: bool = True,
+    ) -> tuple[pl.LazyFrame, int]:
+        """Validate the entire input before returning an uncollected text source.
+
+        Unlike the legacy scan builder, this boundary never collects raw rows.
+        Gzip validation reaches every member's EOF within the exact byte ceiling.
+        """
+        try:
+            if not file_path.exists():
+                raise FileNotFoundError(f"File not found: {file_path}")
+            if self._is_gzip_file(file_path):
+                expanded = self._measure_decompressed_size(file_path, self.config.max_file_size)
+            else:
+                self._validate_file_size(file_path)
+                expanded = file_path.stat().st_size
+            aliases = {"utf-8": "utf8", "utf-8-sig": "utf8", "utf8-lossy": "utf8-lossy", "utf8": "utf8"}
+            if encoding not in aliases:
+                raise ValueError("Unsupported managed CSV encoding")
+            source = pl.scan_csv(file_path, separator=separator, encoding=aliases[encoding],
+                                 has_header=has_header, infer_schema=False)
+            names = set(source.collect_schema().names())
+            if set(self.config.required_columns) - names:
+                raise ValueError("Missing required managed source columns")
+            return source, expanded
+        except (_PolarsPanicException, *_MALFORMED_ARCHIVE_ERRORS) as exc:
+            raise AppException(code=ErrorCode.INVALID_FILE_TYPE, detail="Invalid managed CSV archive or reader input") from exc
+        except (pl.exceptions.PolarsError, ValueError) as exc:
+            raise AppException(code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed CSV source") from exc
+
+    @staticmethod
+    def checked_batches(source: pl.LazyFrame, chunk_rows: int) -> Generator[pl.DataFrame, None, None]:
+        """Keep deferred parser/validation errors inside the checked boundary."""
+        if chunk_rows <= 0:
+            raise ValueError("Managed chunk size must be positive")
+        iterator = None
+        try:
+            iterator = source.collect_batches(chunk_size=chunk_rows, engine="streaming")
+            yield from iterator
+        except (_PolarsPanicException, *_MALFORMED_ARCHIVE_ERRORS) as exc:
+            raise AppException(code=ErrorCode.INVALID_FILE_TYPE, detail="Invalid managed CSV archive or reader input") from exc
+        except (pl.exceptions.PolarsError, ValueError) as exc:
+            raise AppException(code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed source values") from exc
+        finally:
+            if iterator is not None:
+                close = getattr(iterator, "close", None)
+                if close is not None:
+                    close()
 
     def load(self, file_path: Path) -> pl.DataFrame:
         """Load CSV file and return DataFrame.
