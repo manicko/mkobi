@@ -11,6 +11,10 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.models.dashboard import DashboardRead, DashboardSummary
+from mkobi.models.dashboard_package import (
+    DashboardPackagePreviewRequest, DashboardPackagePreview,
+    DashboardPackageApplyRequest, DashboardPackageApplyResult,
+)
 from mkobi.models.data import ProcessingResultData, ProcessingResult, ProcessingStatusResponse, UploadResponse
 from mkobi.models.enums import UploadMode, UserRole, DashboardPermission
 from mkobi.models.filters import FilterRead, FilterUpdate
@@ -723,4 +727,22 @@ class ILayoutService(abc.ABC):
         Returns:
             List of layout models.
         """
+        pass
+
+
+class IDashboardPackageService(abc.ABC):
+    """Trusted package operations participate in the caller-owned transaction."""
+
+    @abc.abstractmethod
+    async def preview(
+        self, package_key: str, request: DashboardPackagePreviewRequest, db: AsyncSession,
+    ) -> DashboardPackagePreview:
+        """Validate and inspect without persistent writes."""
+        pass
+
+    @abc.abstractmethod
+    async def apply(
+        self, package_key: str, request: DashboardPackageApplyRequest, db: AsyncSession,
+    ) -> DashboardPackageApplyResult:
+        """Reconcile atomically without committing."""
         pass

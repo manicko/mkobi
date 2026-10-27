@@ -340,6 +340,13 @@ class ILayoutRepository(IRepository):
         pass
 
     @abc.abstractmethod
+    async def get_dashboard_ids_for_layout(
+        self, layout_id: UUID, db: AsyncSession
+    ) -> list[UUID]:
+        """Enumerate every reference for lock-protected shared-object mutation."""
+        pass
+
+    @abc.abstractmethod
     async def get_layouts_by_dashboard_ids(
         self, dashboard_ids: list[UUID], db: AsyncSession,
         limit: int | None = None, skip: int = 0,

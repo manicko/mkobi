@@ -8,7 +8,7 @@ import asyncio
 import logging
 from datetime import datetime, timedelta, UTC
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from uuid import UUID
 
@@ -150,6 +150,7 @@ def _map_processing_error_to_code(error: BaseException) -> str:
 # machine-readable class goes in ``ProcessingLog.error_code``; the full text
 # stays in the operator log (``logger.exception`` at each failure site).
 _FAILURE_MESSAGE_BY_CODE: dict[ErrorCode, str] = {
+    ErrorCode.PERMISSION_DENIED: "Processing failed: dashboard does not accept legacy uploads",
     ErrorCode.PROCESSING_FAILED: "Processing failed",
     ErrorCode.PROCESSING_EMPTY_SELECTION: "Processing failed: no aggregates produced for one or more charts",
     ErrorCode.PROCESSING_IN_PROGRESS: "Processing failed: another run holds the dashboard",
@@ -1260,6 +1261,14 @@ async def _store_aggregates(
     from mkobi.services.aggregation_service import AggregationService
     from mkobi.db.repositories.dashboard_filter_values_repo import DashboardFilterValuesRepository
 
+    from mkobi.services.managed_dashboard_guard import (
+        ManagedDashboardGuard, canonical_filter_fields, package_binding,
+    )
+
+    guard = ManagedDashboardGuard()
+    dashboard = await guard.legacy_upload(dashboard_id, db_session)
+    fields = canonical_filter_fields(package_binding(dashboard.config), dashboard_id) if dashboard else {}
+
     # Helper to convert ORM Graph to GraphRead
     def _to_graph_read(g: Graph) -> GraphRead:
         return GraphRead(
@@ -1334,7 +1343,7 @@ async def _store_aggregates(
     # Use AggregationService for per-chart GROUP BY aggregation
     agg_service = AggregationService()
     records = await agg_service.aggregate_for_dashboard(
-        df, graph_reads, filter_reads, metric_agg=metric_agg
+        df, graph_reads, filter_reads, metric_agg=metric_agg, canonical_fields=fields
     )
 
     # Convert records to StorageManager format
@@ -1408,7 +1417,7 @@ async def _store_aggregates(
         if mode == UploadMode.APPEND:
             distinct_values = await manager.get_distinct_dim_values(
                 dashboard_id,
-                filter_names,
+                [fields.get(name, name) for name in filter_names],
                 limit=get_config().data.max_filter_dim_values,
             )
             combined_records = [
@@ -1419,7 +1428,7 @@ async def _store_aggregates(
         else:
             combined_records = records
 
-        filter_values = await agg_service.extract_filter_values(combined_records, filter_names)
+        filter_values = await agg_service.extract_filter_values(combined_records, filter_names, canonical_fields=fields)
         for fname, fvalues in filter_values.items():
             if fvalues:
                 # Persist filter labels as text; the filter value column is
@@ -1439,7 +1448,7 @@ async def _store_aggregates(
     # figure for this run (DP-106): the number of aggregate rows stored, not the
     # post-transform frame height. Return it so the caller can thread it into
     # the completion message and the returned rows_processed.
-    return processed
+    return cast(int, processed)
 
 
 async def process_csv_background(

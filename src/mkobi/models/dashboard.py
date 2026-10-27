@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from uuid import UUID
 
 from mkobi.models.enums import DashboardPermission, GraphType
+from mkobi.models.dashboard_package import DashboardPackageBinding, DashboardPackageDataState
 from mkobi.models.layout import LayoutRead
 
 
@@ -63,6 +64,8 @@ class _DashboardConfigBase[T](BaseModel):
     would reject.
     """
 
+    package_binding: DashboardPackageBinding | None = None
+    package_data_state: DashboardPackageDataState | None = None
     graph_types: list[GraphType]
     filters: list[T] | None = None
     aggregations: list[dict[str, Any]] | None = None

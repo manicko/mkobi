@@ -1,0 +1,228 @@
+"""Commit-free coordination, ownership and compatibility checks for managed instances."""
+
+from typing import Any, cast
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from mkobi.db.advisory_lock import acquire_dashboard_rebuild_lock
+from mkobi.db.models.access import DashboardAccess
+from mkobi.db.models.dashboard import Dashboard
+from mkobi.db.models.user import User
+from mkobi.db.repositories.dashboard_repo import DashboardRepository
+from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
+from mkobi.db.repositories.filter_repo import FilterRepository
+from mkobi.db.repositories.layout_repo import LayoutRepository
+from mkobi.interfaces.repository_interfaces import (
+    IDashboardRepository, IFilterRepository, ILayoutRepository,
+)
+from mkobi.models.dashboard_package import DashboardPackageBinding, DashboardPackageDataState
+from mkobi.models.enums import DashboardPermission, ErrorCode, PackageDataStatus, UserRole
+from mkobi.utils.exceptions import AppException
+
+
+def package_binding(config: dict[str, Any] | None) -> DashboardPackageBinding | None:
+    """Revalidate stored JSON via JSON mode, including strict B01 resource models."""
+    import json
+
+    value = config.get("package_binding") if isinstance(config, dict) else None
+    return DashboardPackageBinding.model_validate_json(json.dumps(value)) if value else None
+
+
+def package_data_state(config: dict[str, Any] | None) -> DashboardPackageDataState:
+    """Read the separate publication state without inventing a published contract."""
+    value = config.get("package_data_state") if isinstance(config, dict) else None
+    return cast(DashboardPackageDataState, DashboardPackageDataState.model_validate(value or {}))
+
+
+def owned_name(dashboard_id: UUID, local_key: str) -> str:
+    """Global host objects belong to a specific dashboard namespace."""
+    return f"pkg.{dashboard_id}.{local_key}"
+
+
+def canonical_filter_fields(binding: DashboardPackageBinding | None, dashboard_id: UUID) -> dict[str, str]:
+    """Resolve only mapped names; legacy config.field has no global new interpretation."""
+    if binding is None:
+        return {}
+    return {
+        owned_name(dashboard_id, item.id): item.field
+        for item in binding.snapshot.filters
+        if item.id in binding.runtime_ids.filters and item.field is not None
+    }
+
+
+class ManagedDashboardGuard:
+    """Share the rebuild lock through the caller's eventual commit or rollback."""
+
+    def __init__(
+        self,
+        actor_user_id: UUID | None = None,
+        dashboard_repo: IDashboardRepository | None = None,
+        dashboard_filter_repo: DashboardFilterRepository | None = None,
+        filter_repo: IFilterRepository | None = None,
+        layout_repo: ILayoutRepository | None = None,
+    ) -> None:
+        self.actor_user_id = actor_user_id
+        self.dashboard_repo = dashboard_repo or DashboardRepository()
+        self.dashboard_filter_repo = dashboard_filter_repo or DashboardFilterRepository()
+        self.filter_repo = filter_repo or FilterRepository()
+        self.layout_repo = layout_repo or LayoutRepository()
+
+    async def authorize(
+        self, db: AsyncSession, dashboard_id: UUID | None = None,
+        permission: DashboardPermission = DashboardPermission.ADMIN,
+        *, required: bool = True,
+    ) -> None:
+        """Column queries bypass stale ORM identity-map user and ACL snapshots."""
+        if self.actor_user_id is None:
+            if required:
+                raise AppException(code=ErrorCode.PERMISSION_DENIED, detail="Authenticated actor required")
+            return
+        row = (await db.execute(select(User.role, User.is_active, User.force_password_change).where(
+            User.id == self.actor_user_id
+        ))).one_or_none()
+        if row is None or not row.is_active or row.force_password_change:
+            raise AppException(code=ErrorCode.PERMISSION_DENIED, detail="Active authorized actor required")
+        if row.role == UserRole.ADMIN:
+            return
+        if dashboard_id is not None:
+            effective = await db.scalar(select(DashboardAccess.permission).where(
+                DashboardAccess.user_id == self.actor_user_id,
+                DashboardAccess.dashboard_id == dashboard_id,
+            ))
+            levels = {DashboardPermission.VIEW: 0, DashboardPermission.EDIT: 1, DashboardPermission.ADMIN: 2}
+            if effective is not None and levels[effective] >= levels[permission]:
+                return
+        raise AppException(code=ErrorCode.PERMISSION_DENIED, detail="Insufficient package or dashboard permission")
+
+    async def lock_dashboard(
+        self, dashboard_id: UUID, db: AsyncSession,
+        permission: DashboardPermission = DashboardPermission.ADMIN,
+        *, authorize: bool = True,
+    ) -> Dashboard | None:
+        """Authoritative reload follows lock acquisition, never the reverse."""
+        await acquire_dashboard_rebuild_lock(db, dashboard_id)
+        dashboard = await db.scalar(select(Dashboard).where(
+            Dashboard.id == dashboard_id
+        ).execution_options(populate_existing=True))
+        if authorize:
+            await self.authorize(db, dashboard_id, permission, required=False)
+        return dashboard
+
+    @staticmethod
+    def reject_reserved_name(name: str | None) -> None:
+        """Reserve the complete owned namespace even for system administrators."""
+        if isinstance(name, str) and name.startswith("pkg."):
+            raise AppException(code=ErrorCode.PERMISSION_DENIED, detail="Package-owned names are reserved")
+
+    @staticmethod
+    def reject_metadata(config: dict[str, Any] | None) -> None:
+        """Generic configuration cannot supply lifecycle state, including explicit nulls."""
+        if config and any(config.get(key) is not None for key in ("package_binding", "package_data_state")):
+            raise AppException(code=ErrorCode.PERMISSION_DENIED, detail="Package metadata requires package apply")
+
+    async def mutation(
+        self, dashboard_id: UUID, db: AsyncSession,
+        permission: DashboardPermission = DashboardPermission.ADMIN,
+    ) -> Dashboard | None:
+        """Protect all generic dashboard-owned mutations, including legacy aliases."""
+        dashboard = await self.lock_dashboard(dashboard_id, db, permission)
+        if dashboard is not None and package_binding(dashboard.config) is not None:
+            raise AppException(code=ErrorCode.PERMISSION_DENIED, detail="Use package apply to change managed definitions")
+        return dashboard
+
+    async def global_mutation(
+        self, object_id: UUID, db: AsyncSession, *, layout: bool = False,
+        name: str | None = None,
+    ) -> None:
+        """Inspect every shared reference and acquire dashboard locks in UUID order."""
+        self.reject_reserved_name(name)
+        repo = self.layout_repo if layout else self.filter_repo
+        obj = await repo.get(object_id, db)
+        if obj is not None:
+            await db.refresh(obj)
+            self.reject_reserved_name(obj.name)
+        references = (
+            await self.layout_repo.get_dashboard_ids_for_layout(object_id, db) if layout
+            else await self.dashboard_filter_repo.get_filter_dashboards(object_id, db)
+        )
+        for dashboard_id in sorted(set(references), key=str):
+            await self.mutation(dashboard_id, db)
+        current = (
+            await self.layout_repo.get_dashboard_ids_for_layout(object_id, db) if layout
+            else await self.dashboard_filter_repo.get_filter_dashboards(object_id, db)
+        )
+        if set(current) != set(references):
+            raise AppException(code=ErrorCode.VALIDATION_ERROR, detail="References changed; retry mutation")
+        await self.authorize(db, required=False)
+
+    async def attachment(self, object_id: UUID | None, db: AsyncSession, *, layout: bool = False) -> None:
+        """Owned globals cannot be attached through generic dashboard/binding operations."""
+        if object_id is None:
+            return
+        obj = await (self.layout_repo if layout else self.filter_repo).get(object_id, db)
+        if obj is not None:
+            await db.refresh(obj)
+            self.reject_reserved_name(obj.name)
+
+    async def readable(self, dashboard_id: UUID, db: AsyncSession) -> None:
+        """Never serve stale aggregates or options under an incompatible definition."""
+        dashboard = await db.scalar(select(Dashboard).where(
+            Dashboard.id == dashboard_id
+        ).execution_options(populate_existing=True))
+        if dashboard is None:
+            return
+        binding = package_binding(dashboard.config)
+        state = package_data_state(dashboard.config)
+        if binding and (
+            state.status == PackageDataStatus.REUPLOAD_REQUIRED
+            or (state.published_contract_fingerprint is not None
+                and state.published_contract_fingerprint != binding.data_contract_fingerprint)
+        ):
+            raise AppException(code=ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE,
+                               detail="Dashboard data requires reupload")
+
+    async def legacy_upload(self, dashboard_id: UUID, db: AsyncSession) -> Dashboard | None:
+        """Used at admission and independently under the worker rebuild lock."""
+        dashboard = await db.scalar(select(Dashboard).where(
+            Dashboard.id == dashboard_id
+        ).execution_options(populate_existing=True))
+        if dashboard is not None:
+            if package_binding(dashboard.config) is not None:
+                raise AppException(code=ErrorCode.PERMISSION_DENIED,
+                                   detail="Managed dashboard ingestion is not available through legacy uploads")
+        return dashboard
+
+    async def capture_owned_globals(self, dashboard: Dashboard, db: AsyncSession) -> tuple[list[UUID], list[UUID]]:
+        """Capture only mapped objects verified against their instance ownership."""
+        binding = package_binding(dashboard.config)
+        filters: list[UUID] = []
+        layouts: list[UUID] = []
+        if binding is not None:
+            await self.authorize(db, dashboard.id)
+            for mapping, repo, captured in (
+                (binding.runtime_ids.filters, self.filter_repo, filters),
+                (binding.runtime_ids.layouts, self.layout_repo, layouts),
+            ):
+                for key, object_id in mapping.items():
+                    obj = await repo.get(object_id, db)
+                    if obj is None:
+                        continue
+                    await db.refresh(obj)
+                    if obj.name != owned_name(dashboard.id, key):
+                        raise AppException(code=ErrorCode.VALIDATION_ERROR, detail="Package ownership drift")
+                    captured.append(object_id)
+        return filters, layouts
+
+    async def cleanup_owned_globals(
+        self, captured: tuple[list[UUID], list[UUID]], db: AsyncSession,
+    ) -> None:
+        """Delete only captured owned globals with no remaining references; caller commits."""
+        filters, layouts = captured
+        for object_id in filters:
+            if not await self.dashboard_filter_repo.get_filter_dashboards(object_id, db):
+                await self.filter_repo.delete(object_id, db)
+        for object_id in layouts:
+            if not await self.layout_repo.get_dashboard_ids_for_layout(object_id, db):
+                await self.layout_repo.delete(object_id, db)

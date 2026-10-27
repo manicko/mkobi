@@ -20,6 +20,7 @@ from mkobi.interfaces.service_interfaces import IFilterService
 from mkobi.models.enums import FilterType
 from mkobi.models.filters import FilterRead, FilterUpdate
 from mkobi.models.types import FilterConfigDict
+from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 
 logger = logging.getLogger(__name__)
 
@@ -31,12 +32,13 @@ class FilterService(IFilterService):
     Uses injected FilterRepository for data access.
     """
 
-    def __init__(self, filter_repo: IFilterRepository) -> None:
+    def __init__(self, filter_repo: IFilterRepository, guard: ManagedDashboardGuard | None = None) -> None:
         """Initialize service with injected repository.
 
         Args:
             filter_repo: Filter repository instance implementing IFilterRepository.
         """
+        self.guard = guard or ManagedDashboardGuard(filter_repo=filter_repo)
         self.filter_repo = filter_repo
         logger.debug("FilterService initialized with injected repository")
 
@@ -61,6 +63,8 @@ class FilterService(IFilterService):
         Raises:
             ValueError: If validation fails.
         """
+        self.guard.reject_reserved_name(name)
+        await self.guard.authorize(db, required=False)
         self._validate_filter_type(type_)
         self._validate_filter_name(name)
         self._validate_filter_config(config)
@@ -185,6 +189,7 @@ class FilterService(IFilterService):
         Returns:
             FilterRead or None if not found.
         """
+        await self.guard.global_mutation(filter_id, db, name=updates.name)
         # Check if filter exists
         existing = await self.filter_repo.get(filter_id, db=db)
         if existing is None:
@@ -246,6 +251,7 @@ class FilterService(IFilterService):
         Returns:
             bool: True if deletion successful.
         """
+        await self.guard.global_mutation(filter_id, db)
         try:
             result = await self.filter_repo.delete(filter_id, db)
             await db.commit()

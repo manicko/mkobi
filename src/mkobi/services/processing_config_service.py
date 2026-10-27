@@ -15,6 +15,8 @@ from mkobi.interfaces.repository_interfaces import IProcessingConfigRepository
 from mkobi.interfaces.service_interfaces import IProcessingConfigService
 from mkobi.models.processing_configs import ProcessingConfigRead
 from mkobi.models.types import ProcessingSettingsModel
+from mkobi.models.enums import DashboardPermission
+from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 
 logger = logging.getLogger(__name__)
 
@@ -22,12 +24,13 @@ logger = logging.getLogger(__name__)
 class ProcessingConfigService(IProcessingConfigService):
     """Processing configuration management service."""
 
-    def __init__(self, config_repo: IProcessingConfigRepository) -> None:
+    def __init__(self, config_repo: IProcessingConfigRepository, guard: ManagedDashboardGuard | None = None) -> None:
         """Initialize service with injected repository.
 
         Args:
             config_repo: Processing config repository instance.
         """
+        self.guard = guard or ManagedDashboardGuard()
         self.config_repo = config_repo
         logger.info("ProcessingConfigService initialized with injected repository")
 
@@ -159,6 +162,7 @@ class ProcessingConfigService(IProcessingConfigService):
         The create/update is committed before this method returns, so the
         caller's request session can close without discarding the write.
         """
+        await self.guard.mutation(dashboard_id, db, DashboardPermission.EDIT)
         logger.info("Upsert config: dashboard_id=%s", dashboard_id)
 
         # Merge metric_agg into settings
@@ -236,6 +240,7 @@ class ProcessingConfigService(IProcessingConfigService):
             True if deletion successful. The removal is committed before this
             method returns on the success path; a not-found delete is a no-op.
         """
+        await self.guard.mutation(dashboard_id, db, DashboardPermission.EDIT)
         logger.info("Deleting config: dashboard_id=%s", dashboard_id)
 
         result: bool = await self.config_repo.delete(dashboard_id, db)

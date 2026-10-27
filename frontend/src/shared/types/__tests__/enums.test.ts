@@ -13,6 +13,9 @@ import {
   FileUploadStatus,
   ErrorCode,
   BarmodeEnum,
+  PackageDataStatus,
+  PackageDiffAction,
+  PackageEntityKind,
   SERVER_ONLY_FAMILIES,
   CLIENT_ONLY_FAMILIES,
 } from '../enums'
@@ -84,6 +87,9 @@ describe('cross-tier enum parity', () => {
     FileUploadStatus,
     ErrorCode,
     BarmodeEnum,
+  PackageDataStatus,
+  PackageDiffAction,
+  PackageEntityKind,
   }
   const mirrored = mirroredFamilies(backend, client)
   const serverOnly = Object.keys(backend).filter((name) => !(name in client))
@@ -149,8 +155,8 @@ describe('GraphType', () => {
     expect(GraphType.TABLE).toBe('table')
   })
 
-  it('has exactly 4 types', () => {
-    expect(Object.keys(GraphType)).toHaveLength(4)
+  it('has exactly 5 types', () => {
+    expect(Object.keys(GraphType)).toHaveLength(5)
   })
 })
 

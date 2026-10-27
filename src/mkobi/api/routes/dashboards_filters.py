@@ -18,6 +18,7 @@ from mkobi.api.deps import (
     get_dashboard_filter_repository,
     get_dashboard_repository,
     get_filter_repository,
+    get_managed_dashboard_guard,
     require_dashboard_admin_access,
     require_dashboard_read_access,
 )
@@ -25,6 +26,7 @@ from mkobi.api.schemas.responses import admin_responses
 from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.db.repositories.filter_repo import FilterRepository
+from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.models.auth import SuccessResponse
 from mkobi.models.enums import ErrorCode
 from mkobi.models.filters import DashboardFilterBindResponse
@@ -56,6 +58,7 @@ async def bind_filter_endpoint(
     filter_repo: FilterRepository = Depends(get_filter_repository),
     dashboard_repo: DashboardRepository = Depends(get_dashboard_repository),
     dashboard_filter_repo: DashboardFilterRepository = Depends(get_dashboard_filter_repository),
+    guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
 ) -> DashboardFilterBindResponse:
     """Bind a filter to a dashboard.
 
@@ -71,7 +74,8 @@ async def bind_filter_endpoint(
         filter_id,
     )
     try:
-        dashboard = await dashboard_repo.get(dashboard_id, db)
+        dashboard = await guard.mutation(dashboard_id, db)
+        await guard.attachment(filter_id, db)
         if dashboard is None:
             raise AppException(
                 code=ErrorCode.DASHBOARD_NOT_FOUND,
@@ -92,8 +96,10 @@ async def bind_filter_endpoint(
         await db.commit()
         return DashboardFilterBindResponse(message="Filter bound to dashboard", bound=result)
     except AppException:
+        await db.rollback()
         raise
     except Exception as e:
+        await db.rollback()
         logger.error(
             "Error binding filter to dashboard dashboard_id=%s, filter_id=%s: %s",
             dashboard_id,
@@ -126,6 +132,7 @@ async def unbind_filter_endpoint(
     db: AsyncSession = Depends(get_db_dependency),
     dashboard_repo: DashboardRepository = Depends(get_dashboard_repository),
     dashboard_filter_repo: DashboardFilterRepository = Depends(get_dashboard_filter_repository),
+    guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
 ) -> SuccessResponse:
     """Unbind a filter from a dashboard.
 
@@ -142,7 +149,8 @@ async def unbind_filter_endpoint(
         filter_id,
     )
     try:
-        dashboard = await dashboard_repo.get(dashboard_id, db)
+        dashboard = await guard.mutation(dashboard_id, db)
+        await guard.attachment(filter_id, db)
         if dashboard is None:
             raise AppException(
                 code=ErrorCode.DASHBOARD_NOT_FOUND,
@@ -161,8 +169,10 @@ async def unbind_filter_endpoint(
             )
         return SuccessResponse(message="Filter unbound from dashboard")
     except AppException:
+        await db.rollback()
         raise
     except Exception as e:
+        await db.rollback()
         logger.error(
             "Error unbinding filter from dashboard dashboard_id=%s, filter_id=%s: %s",
             dashboard_id,

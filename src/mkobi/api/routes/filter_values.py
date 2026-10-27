@@ -93,6 +93,8 @@ async def get_filter_values_endpoint(
         return FilterValuesResponse(
             filter_name=filter_name, values=values, total_values=total_values
         )
+    except AppException:
+        raise
     except Exception:
         logger.error(
             "Error getting filter values: dashboard_id=%s, filter_name=%s",

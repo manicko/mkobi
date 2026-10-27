@@ -25,6 +25,7 @@ export const GraphType = {
   LINE: 'line',
   PIE: 'pie',
   TABLE: 'table',
+  SCATTER: 'scatter',
 } as const
 
 export type GraphType = (typeof GraphType)[keyof typeof GraphType]
@@ -166,6 +167,30 @@ export const ErrorCode = {
   PROCESSING_EMPTY_SELECTION: 'PROCESSING_EMPTY_SELECTION',
   PROCESSING_IN_PROGRESS: 'PROCESSING_IN_PROGRESS',
   INVALID_TRANSITION: 'INVALID_TRANSITION',
+  DASHBOARD_PACKAGE_DATA_INCOMPATIBLE: 'DASHBOARD_PACKAGE_DATA_INCOMPATIBLE',
 } as const
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode]
+
+export const PackageDataStatus = {
+  EMPTY: 'empty',
+  COMPATIBLE: 'compatible',
+  REUPLOAD_REQUIRED: 'reupload_required',
+} as const
+export type PackageDataStatus = (typeof PackageDataStatus)[keyof typeof PackageDataStatus]
+
+export const PackageDiffAction = {
+  CREATE: 'create',
+  UPDATE: 'update',
+  REMOVE: 'remove',
+} as const
+export type PackageDiffAction = (typeof PackageDiffAction)[keyof typeof PackageDiffAction]
+
+export const PackageEntityKind = {
+  DASHBOARD: 'dashboard',
+  GRAPH: 'graph',
+  FILTER: 'filter',
+  LAYOUT: 'layout',
+  PROCESSING: 'processing',
+} as const
+export type PackageEntityKind = (typeof PackageEntityKind)[keyof typeof PackageEntityKind]

@@ -47,6 +47,7 @@ _ERROR_CODE_STATUS_MAP: dict[ErrorCode, int] = {
     # Resource errors
     ErrorCode.NOT_FOUND: HTTP_404_NOT_FOUND,
     ErrorCode.DASHBOARD_NOT_FOUND: HTTP_404_NOT_FOUND,
+    ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE: HTTP_409_CONFLICT,
     ErrorCode.USER_NOT_FOUND: HTTP_404_NOT_FOUND,
     ErrorCode.GRAPH_NOT_FOUND: HTTP_404_NOT_FOUND,
     ErrorCode.FILTER_NOT_FOUND: HTTP_404_NOT_FOUND,
@@ -93,6 +94,7 @@ _ERROR_CODE_TITLE_MAP: dict[ErrorCode, str] = {
     # Resource errors
     ErrorCode.NOT_FOUND: "Resource not found",
     ErrorCode.DASHBOARD_NOT_FOUND: "Dashboard not found",
+    ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE: "Dashboard data requires reupload",
     ErrorCode.USER_NOT_FOUND: "User not found",
     ErrorCode.GRAPH_NOT_FOUND: "Graph not found",
     ErrorCode.FILTER_NOT_FOUND: "Filter not found",

@@ -13,9 +13,11 @@ Typical usage scenarios:
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
 from fastapi import Depends, Request
+from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
+from mkobi.services.dashboard_package_service import DashboardPackageService
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import UUID
@@ -77,6 +79,8 @@ __all__ = [
     "require_dashboard_write_access",
     "require_dashboard_admin_access",
     "get_dashboard_service",
+    "get_managed_dashboard_guard",
+    "get_dashboard_package_service",
     "CurrentUser",
     "AdminUser",
     "EditorUser",
@@ -291,7 +295,7 @@ def get_dashboard_filter_values_repository() -> IDashboardFilterValuesRepository
     from mkobi.db.repositories.dashboard_filter_values_repo import (
         DashboardFilterValuesRepository,
     )
-    return DashboardFilterValuesRepository()
+    return cast(IDashboardFilterValuesRepository, DashboardFilterValuesRepository())
 
 
 # --- Dependency Injection for services ---
@@ -330,136 +334,6 @@ def get_user_service(
     from mkobi.services.user_service import UserService
 
     return UserService(user_repo)
-
-
-def get_dashboard_service(
-    dashboard_repo: DashboardRepository = Depends(get_dashboard_repository),
-    access_repo: AccessRepository = Depends(get_access_repository),
-) -> DashboardService:
-    """DI factory for dashboard service.
-
-    Args:
-        dashboard_repo: Injected dashboard repository.
-        access_repo: Injected access repository.
-
-    Returns:
-        DashboardService: Dashboard service implementation.
-    """
-    from mkobi.services.dashboard_service import DashboardService
-    return DashboardService(dashboard_repo, access_repo)
-
-
-def get_filter_service(
-    filter_repo: FilterRepository = Depends(get_filter_repository),
-) -> FilterService:
-    """DI factory for filter service.
-
-    Args:
-        filter_repo: Injected filter repository.
-
-    Returns:
-        FilterService: Filter service implementation.
-    """
-    from mkobi.services.filter_service import FilterService
-    return FilterService(filter_repo)
-
-
-def get_layout_service(
-    layout_repo: LayoutRepository = Depends(get_layout_repository),
-) -> LayoutService:
-    """DI factory for layout service.
-
-    Args:
-        layout_repo: Injected layout repository.
-
-    Returns:
-        LayoutService: Layout service implementation.
-    """
-    from mkobi.services.layout_service import LayoutService
-    return LayoutService(layout_repo)
-
-
-def get_graph_service(
-    graph_repo: GraphRepository = Depends(get_graph_repository),
-) -> GraphService:
-    """DI factory for graph service.
-
-    Args:
-        graph_repo: Injected graph repository.
-
-    Returns:
-        GraphService: Graph service implementation.
-    """
-    from mkobi.services.graph_service import GraphService
-    return GraphService(graph_repo)
-
-
-def get_filter_values_service(
-    filter_values_repo: IDashboardFilterValuesRepository = Depends(get_dashboard_filter_values_repository),
-) -> FilterValuesService:
-    """DI factory for filter values service.
-
-    Args:
-        filter_values_repo: Injected dashboard filter values repository.
-
-    Returns:
-        FilterValuesService: Filter values service implementation.
-    """
-    from mkobi.services.filter_values_service import FilterValuesService
-    return FilterValuesService(repo=filter_values_repo)
-
-
-def get_processing_config_service(
-    config_repo: ProcessingConfigRepository = Depends(get_processing_config_repository),
-) -> ProcessingConfigService:
-    """DI factory for processing config service.
-
-    Args:
-        config_repo: Injected processing config repository.
-
-    Returns:
-        ProcessingConfigService: Processing config service implementation.
-    """
-    from mkobi.services.processing_config_service import ProcessingConfigService
-    return ProcessingConfigService(config_repo)
-
-
-def get_processing_log_service(
-    log_repo: ProcessingLogRepository = Depends(get_processing_log_repository),
-) -> ProcessingLogService:
-    """DI factory for processing log service.
-
-    Args:
-        log_repo: Injected processing log repository.
-
-    Returns:
-        ProcessingLogService: Processing log service implementation.
-    """
-    from mkobi.services.processing_log_service import ProcessingLogService
-    return ProcessingLogService(log_repo)
-
-
-def get_data_service(
-    agg_repo: AggregatedDataRepository = Depends(get_aggregated_data_repository),
-    log_repo: ProcessingLogRepository = Depends(get_processing_log_repository),
-    graph_repo: GraphRepository = Depends(get_graph_repository),
-    config_service: ProcessingConfigService = Depends(get_processing_config_service),
-    dashboard_repo: DashboardRepository = Depends(get_dashboard_repository),
-) -> DataService:
-    """DI factory for data service.
-
-    Args:
-        agg_repo: Injected aggregated data repository.
-        log_repo: Injected processing log repository.
-        graph_repo: Injected graph repository.
-        config_service: Injected processing config service.
-        dashboard_repo: Injected dashboard repository for existence checks.
-
-    Returns:
-        DataService: Data service implementation.
-    """
-    from mkobi.services.data_service import DataService
-    return DataService(agg_repo, log_repo, graph_repo, config_service, dashboard_repo)
 
 
 # --- Authentication ---
@@ -858,6 +732,167 @@ async def require_dashboard_admin_access(
             detail="You do not have admin access to this dashboard",
         )
     return user
+
+
+def get_managed_dashboard_guard(
+    current_user: UserRead = Depends(get_current_user_dependency),
+    dashboard_repo: DashboardRepository = Depends(get_dashboard_repository),
+    dashboard_filter_repo: DashboardFilterRepository = Depends(get_dashboard_filter_repository),
+    filter_repo: FilterRepository = Depends(get_filter_repository),
+    layout_repo: LayoutRepository = Depends(get_layout_repository),
+) -> ManagedDashboardGuard:
+    """Inject actor identity; authorization is freshly queried after coordination."""
+    return ManagedDashboardGuard(
+        actor_user_id=current_user.id,
+        dashboard_repo=dashboard_repo,
+        dashboard_filter_repo=dashboard_filter_repo,
+        filter_repo=filter_repo,
+        layout_repo=layout_repo,
+    )
+
+
+def get_dashboard_package_service(
+    guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
+) -> DashboardPackageService:
+    """Build the commit-free authenticated package lifecycle service."""
+    return DashboardPackageService(guard)
+
+
+def get_dashboard_service(
+    dashboard_repo: DashboardRepository = Depends(get_dashboard_repository),
+    access_repo: AccessRepository = Depends(get_access_repository),
+    guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
+) -> DashboardService:
+    """DI factory for dashboard service.
+
+    Args:
+        dashboard_repo: Injected dashboard repository.
+        access_repo: Injected access repository.
+
+    Returns:
+        DashboardService: Dashboard service implementation.
+    """
+    from mkobi.services.dashboard_service import DashboardService
+    return DashboardService(dashboard_repo, access_repo, guard=guard)
+
+
+def get_filter_service(
+    filter_repo: FilterRepository = Depends(get_filter_repository),
+    guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
+) -> FilterService:
+    """DI factory for filter service.
+
+    Args:
+        filter_repo: Injected filter repository.
+
+    Returns:
+        FilterService: Filter service implementation.
+    """
+    from mkobi.services.filter_service import FilterService
+    return FilterService(filter_repo, guard=guard)
+
+
+def get_layout_service(
+    layout_repo: LayoutRepository = Depends(get_layout_repository),
+    guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
+) -> LayoutService:
+    """DI factory for layout service.
+
+    Args:
+        layout_repo: Injected layout repository.
+
+    Returns:
+        LayoutService: Layout service implementation.
+    """
+    from mkobi.services.layout_service import LayoutService
+    return LayoutService(layout_repo, guard=guard)
+
+
+def get_graph_service(
+    graph_repo: GraphRepository = Depends(get_graph_repository),
+    guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
+) -> GraphService:
+    """DI factory for graph service.
+
+    Args:
+        graph_repo: Injected graph repository.
+
+    Returns:
+        GraphService: Graph service implementation.
+    """
+    from mkobi.services.graph_service import GraphService
+    return GraphService(graph_repo, guard=guard)
+
+
+def get_filter_values_service(
+    filter_values_repo: IDashboardFilterValuesRepository = Depends(get_dashboard_filter_values_repository),
+    guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
+) -> FilterValuesService:
+    """DI factory for filter values service.
+
+    Args:
+        filter_values_repo: Injected dashboard filter values repository.
+
+    Returns:
+        FilterValuesService: Filter values service implementation.
+    """
+    from mkobi.services.filter_values_service import FilterValuesService
+    return FilterValuesService(repo=filter_values_repo, guard=guard)
+
+
+def get_processing_config_service(
+    config_repo: ProcessingConfigRepository = Depends(get_processing_config_repository),
+    guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
+) -> ProcessingConfigService:
+    """DI factory for processing config service.
+
+    Args:
+        config_repo: Injected processing config repository.
+
+    Returns:
+        ProcessingConfigService: Processing config service implementation.
+    """
+    from mkobi.services.processing_config_service import ProcessingConfigService
+    return ProcessingConfigService(config_repo, guard=guard)
+
+
+def get_processing_log_service(
+    log_repo: ProcessingLogRepository = Depends(get_processing_log_repository),
+) -> ProcessingLogService:
+    """DI factory for processing log service.
+
+    Args:
+        log_repo: Injected processing log repository.
+
+    Returns:
+        ProcessingLogService: Processing log service implementation.
+    """
+    from mkobi.services.processing_log_service import ProcessingLogService
+    return ProcessingLogService(log_repo)
+
+
+def get_data_service(
+    agg_repo: AggregatedDataRepository = Depends(get_aggregated_data_repository),
+    log_repo: ProcessingLogRepository = Depends(get_processing_log_repository),
+    graph_repo: GraphRepository = Depends(get_graph_repository),
+    config_service: ProcessingConfigService = Depends(get_processing_config_service),
+    dashboard_repo: DashboardRepository = Depends(get_dashboard_repository),
+    guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
+) -> DataService:
+    """DI factory for data service.
+
+    Args:
+        agg_repo: Injected aggregated data repository.
+        log_repo: Injected processing log repository.
+        graph_repo: Injected graph repository.
+        config_service: Injected processing config service.
+        dashboard_repo: Injected dashboard repository for existence checks.
+
+    Returns:
+        DataService: Data service implementation.
+    """
+    from mkobi.services.data_service import DataService
+    return DataService(agg_repo, log_repo, graph_repo, config_service, dashboard_repo, guard=guard)
 
 
 async def get_accessible_dashboard_ids(

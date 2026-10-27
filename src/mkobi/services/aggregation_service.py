@@ -101,6 +101,7 @@ class AggregationService:
         graphs: list[GraphRead],
         dashboard_filters: list[FilterRead],
         metric_agg: AggregationFunctionEnum | str = "sum",
+        canonical_fields: dict[str, str] | None = None,
     ) -> list[dict[str, Any]]:
         """Aggregate data for each graph in dashboard.
 
@@ -119,7 +120,8 @@ class AggregationService:
         """
         agg_enum = _resolve_metric_agg(metric_agg)
         agg_name = agg_enum.value
-        dashboard_filter_dim_names = [f.name for f in dashboard_filters]
+        field_names = canonical_fields or {}
+        dashboard_filter_dim_names = [field_names.get(f.name, f.name) for f in dashboard_filters]
         results: list[dict[str, Any]] = []
 
         for graph in graphs:
@@ -187,6 +189,7 @@ class AggregationService:
         self,
         aggregated_records: list[dict[str, Any]],
         dashboard_filter_names: list[str],
+        canonical_fields: dict[str, str] | None = None,
     ) -> dict[str, list[str | int | float | bool]]:
         """Extract distinct values for each filter dimension from aggregated records.
 
@@ -206,6 +209,7 @@ class AggregationService:
             Dict with {filter_name: [sorted unique values preserving native types]},
             excluding null values.
         """
+        field_names = canonical_fields or {}
         # Initialize sets for each filter name
         value_sets: dict[str, set[Any]] = {
             name: set() for name in dashboard_filter_names
@@ -217,8 +221,9 @@ class AggregationService:
         for record in aggregated_records:
             dims = record.get("dims", {})
             for filter_name in dashboard_filter_names:
-                if filter_name in dims:
-                    value = dims[filter_name]
+                column = field_names.get(filter_name, filter_name)
+                if column in dims:
+                    value = dims[column]
                     if value is not None:
                         value_sets[filter_name].add(value)
 

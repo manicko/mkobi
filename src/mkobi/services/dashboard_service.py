@@ -8,6 +8,7 @@ permission checking, and logging.
 Implements IDashboardService interface for dependency injection.
 """
 
+import json
 import logging
 from typing import Any, cast
 from uuid import UUID
@@ -28,6 +29,7 @@ from mkobi.models.dashboard import (
 from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
 from mkobi.models.layout import LayoutRead
 from mkobi.utils.exceptions import AppException, PermissionDeniedException
+from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +71,7 @@ class DashboardService(IDashboardService):
         self,
         dashboard_repo: IDashboardRepository,
         access_repo: IAccessRepository,
+        guard: ManagedDashboardGuard | None = None,
     ) -> None:
         """Initialize service with injected repositories.
 
@@ -76,6 +79,7 @@ class DashboardService(IDashboardService):
             dashboard_repo: Dashboard repository instance.
             access_repo: Access repository instance.
         """
+        self.guard = guard or ManagedDashboardGuard(dashboard_repo=dashboard_repo)
         self.dashboard_repo = dashboard_repo
         self.access_repo = access_repo
         logger.debug("DashboardService initialized with injected repositories")
@@ -106,6 +110,9 @@ class DashboardService(IDashboardService):
             ValueError: If configuration is incorrect.
             SQLAlchemyError: On database error.
         """
+        self.guard.reject_metadata(config)
+        await self.guard.authorize(db, required=False)
+        await self.guard.attachment(layout_id, db, layout=True)
         config_obj = DashboardConfig(**config)
         self._validate_config(config_obj)
 
@@ -313,6 +320,7 @@ class DashboardService(IDashboardService):
         Returns:
             DashboardRead or None if not found.
         """
+        await self.guard.mutation(dashboard_id, db, DashboardPermission.EDIT)
         if update_data is None:
             data = {}
         elif hasattr(update_data, "model_dump"):
@@ -331,6 +339,10 @@ class DashboardService(IDashboardService):
                 "No data for dashboard update: dashboard_id=%s", dashboard_id
             )
             return None
+
+        self.guard.reject_metadata(data.get("config"))
+        if "layout_id" in data:
+            await self.guard.attachment(data["layout_id"], db, layout=True)
 
         # Validate configuration if provided
         config_to_validate = data.get("config")
@@ -356,19 +368,20 @@ class DashboardService(IDashboardService):
         dashboard_id: UUID,
         db: AsyncSession,
     ) -> bool:
-        """Delete dashboard.
-
-        Args:
-            dashboard_id: Dashboard ID.
-            db: Async database session.
-
-        Returns:
-            bool: True if deletion successful.
-        """
-        result = await self.dashboard_repo.delete(dashboard_id, db)
-        await db.commit()
-        return bool(result)
-
+        """Delete a dashboard and its verified unreferenced owned globals atomically."""
+        try:
+            dashboard = await self.guard.lock_dashboard(dashboard_id, db)
+            if dashboard is None:
+                return False
+            captured = await self.guard.capture_owned_globals(dashboard, db)
+            result = await self.dashboard_repo.delete(dashboard_id, db)
+            await db.flush()
+            await self.guard.cleanup_owned_globals(captured, db)
+            await db.commit()
+            return bool(result)
+        except Exception:
+            await db.rollback()
+            raise
     async def get_all_dashboards(
         self,
         db: AsyncSession,
@@ -564,7 +577,7 @@ class DashboardService(IDashboardService):
         if config_data is None or config_data == {}:
             config = DashboardConfig(graph_types=["bar"])
         else:
-            config = DashboardConfig(**config_data)
+            config = DashboardConfig.model_validate_json(json.dumps(config_data))
 
         # Use default permission if not provided
         perm_value = permission if permission is not None else DashboardPermission.VIEW

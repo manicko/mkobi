@@ -14,9 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mkobi.interfaces.repository_interfaces import IGraphRepository
 from mkobi.interfaces.service_interfaces import IGraphService
 from mkobi.models.graph import GraphCreate, GraphRead, GraphUpdate
-from mkobi.models.enums import GraphType
+from mkobi.models.enums import DashboardPermission, GraphType
 from mkobi.db.models import graphs as graph_model
 
+
+from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 
 logger = logging.getLogger(__name__)
 
@@ -28,12 +30,14 @@ class GraphService(IGraphService):
     for data access.
     """
 
-    def __init__(self, graph_repo: IGraphRepository) -> None:
+    def __init__(self, graph_repo: IGraphRepository, guard: ManagedDashboardGuard | None = None) -> None:
         """Initialize service with injected repository.
 
         Args:
             graph_repo: Graph repository instance implementing IGraphRepository.
         """
+        self.guard = guard or ManagedDashboardGuard()
+
         self.graph_repo = graph_repo
         logger.info(
             "GraphService initialized with injected repository"
@@ -88,6 +92,7 @@ class GraphService(IGraphService):
         Raises:
             ValueError: On incorrect data.
         """
+        await self.guard.mutation(data.dashboard_id, db, DashboardPermission.EDIT)
         logger.info(
             "Creating graph: name=%s, dashboard_id=%s", data.name, data.dashboard_id
         )
@@ -141,6 +146,10 @@ class GraphService(IGraphService):
         Returns:
             GraphRead or None if not found.
         """
+        existing = await self.graph_repo.get(graph_id, db)
+        if existing is not None:
+            await self.guard.mutation(existing.dashboard_id, db, DashboardPermission.EDIT)
+            await db.refresh(existing)
         logger.info("Updating graph: id=%s", graph_id)
 
         update_data: dict[str, Any] = {}
@@ -173,6 +182,10 @@ class GraphService(IGraphService):
         Returns:
             True if deletion successful, False if not found.
         """
+        existing = await self.graph_repo.get(graph_id, db)
+        if existing is not None:
+            await self.guard.mutation(existing.dashboard_id, db, DashboardPermission.EDIT)
+            await db.refresh(existing)
         logger.info("Deleting graph: id=%s", graph_id)
 
         result: bool = await self.graph_repo.delete(graph_id, db)

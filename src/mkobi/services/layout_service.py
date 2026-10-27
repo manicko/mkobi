@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mkobi.interfaces.repository_interfaces import ILayoutRepository
 from mkobi.interfaces.service_interfaces import ILayoutService
 from mkobi.models.layout import LayoutRead, LayoutUpdate
+from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 
 
 logger = logging.getLogger(__name__)
@@ -24,12 +25,13 @@ logger = logging.getLogger(__name__)
 class LayoutService(ILayoutService):
     """Layout management service implementing ILayoutService."""
 
-    def __init__(self, layout_repo: ILayoutRepository) -> None:
+    def __init__(self, layout_repo: ILayoutRepository, guard: ManagedDashboardGuard | None = None) -> None:
         """Initialize service with injected repository.
 
         Args:
             layout_repo: Layout repository instance implementing ILayoutRepository.
         """
+        self.guard = guard or ManagedDashboardGuard(layout_repo=layout_repo)
         self.layout_repo = layout_repo
         logger.debug("LayoutService initialized with injected repository")
 
@@ -56,6 +58,8 @@ class LayoutService(ILayoutService):
                 the database is the only detector and there is no TOCTOU
                 window.
         """
+        self.guard.reject_reserved_name(name)
+        await self.guard.authorize(db, required=False)
         logger.info("Creating layout: name=%s", name)
 
         try:
@@ -129,6 +133,7 @@ class LayoutService(ILayoutService):
         Returns:
             LayoutRead: Updated layout model, or None if not found.
         """
+        await self.guard.global_mutation(layout_id, db, layout=True, name=update_data.name)
         logger.info("Updating layout: layout_id=%s", layout_id)
 
         # Check existence
@@ -177,6 +182,7 @@ class LayoutService(ILayoutService):
         Returns:
             True if deletion successful, False if not found.
         """
+        await self.guard.global_mutation(layout_id, db, layout=True)
         logger.info("Deleting layout: layout_id=%s", layout_id)
 
         try:

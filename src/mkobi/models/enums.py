@@ -29,6 +29,7 @@ class GraphType(StrEnum):
     LINE = "line"
     PIE = "pie"
     TABLE = "table"
+    SCATTER = "scatter"
 
 
 class FilterType(StrEnum):
@@ -266,6 +267,32 @@ class FilterOperatorEnum(StrEnum):
     LTE = "<="
 
 
+class PackageDataStatus(StrEnum):
+    """Compatibility of the last published package dataset."""
+
+    EMPTY = "empty"
+    COMPATIBLE = "compatible"
+    REUPLOAD_REQUIRED = "reupload_required"
+
+
+class PackageDiffAction(StrEnum):
+    """Semantic reconciliation operations."""
+
+    CREATE = "create"
+    UPDATE = "update"
+    REMOVE = "remove"
+
+
+class PackageEntityKind(StrEnum):
+    """Kinds addressed by package reconciliation."""
+
+    DASHBOARD = "dashboard"
+    GRAPH = "graph"
+    FILTER = "filter"
+    LAYOUT = "layout"
+    PROCESSING = "processing"
+
+
 class ErrorCode(StrEnum):
     """Centralized error codes for all API errors.
 
@@ -291,6 +318,7 @@ class ErrorCode(StrEnum):
     # Resource errors
     NOT_FOUND = "NOT_FOUND"
     DASHBOARD_NOT_FOUND = "DASHBOARD_NOT_FOUND"
+    DASHBOARD_PACKAGE_DATA_INCOMPATIBLE = "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE"
     USER_NOT_FOUND = "USER_NOT_FOUND"
     GRAPH_NOT_FOUND = "GRAPH_NOT_FOUND"
     FILTER_NOT_FOUND = "FILTER_NOT_FOUND"

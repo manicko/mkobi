@@ -11,6 +11,7 @@ export type PartialErrorMessages = Partial<Record<ErrorCode, string>>
  * Used as fallback for codes not defined in feature-specific maps.
  */
 export const sharedErrorMessages: Record<ErrorCode, string> = {
+  [ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE]: 'Dashboard data requires reupload',
   // General errors
   [ErrorCode.INTERNAL_ERROR]: 'Internal server error',
   [ErrorCode.SERVICE_UNAVAILABLE]: 'Service temporarily unavailable',

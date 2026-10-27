@@ -237,6 +237,15 @@ class LayoutRepository(ILayoutRepository):
             )
             raise
 
+    async def get_dashboard_ids_for_layout(
+        self, layout_id: UUID, db: AsyncSession
+    ) -> list[UUID]:
+        """Enumerate all references; the singular legacy helper is insufficient for writes."""
+        from mkobi.db.models.dashboard import Dashboard
+
+        result = await db.execute(select(Dashboard.id).where(Dashboard.layout_id == layout_id))
+        return list(result.scalars().all())
+
     async def get_layouts_by_dashboard_ids(
         self, dashboard_ids: list[UUID], db: AsyncSession,
         limit: int | None = None, skip: int = 0,

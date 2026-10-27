@@ -23,6 +23,7 @@ from mkobi.interfaces.repository_interfaces import (
 from mkobi.interfaces.service_interfaces import IDataService, IProcessingConfigService
 from mkobi.models.data import ProcessingResultData, ProcessingResult, ProcessingStatusResponse, UploadResponse
 from mkobi.models.enums import DashboardPermission, ErrorCode, FilterType, ProcessingStatus, UploadMode
+from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.services.file_processing import process_upload_with_session
 from mkobi.utils.exceptions import AppException
 
@@ -74,6 +75,7 @@ class DataService(IDataService):
         graph_repo: IGraphRepository,
         config_service: IProcessingConfigService | None = None,
         dashboard_repo: IDashboardRepository | None = None,
+        guard: ManagedDashboardGuard | None = None,
     ) -> None:
         """Initialize service with injected repositories.
 
@@ -84,6 +86,7 @@ class DataService(IDataService):
             config_service: Optional processing config service for fetching configs.
             dashboard_repo: Optional dashboard repository for existence checks.
         """
+        self.guard = guard or ManagedDashboardGuard(dashboard_repo=dashboard_repo)
         self.agg_repo = agg_repo
         self.log_repo = log_repo
         self.graph_repo = graph_repo
@@ -170,6 +173,8 @@ class DataService(IDataService):
                 detail="user_id is required to process an upload",
             )
 
+        await self.guard.legacy_upload(dashboard_id, db)
+
         # Fetch processing config if config_service is available
         processing_config: dict[str, Any] | None = None
         if self.config_service is not None:
@@ -245,6 +250,7 @@ class DataService(IDataService):
         Returns:
             List of aggregated data records.
         """
+        await self.guard.readable(dashboard_id, db)
         records = await self.agg_repo.get_by_graph_id(
             graph_id, db, dashboard_id=dashboard_id, filters=filters,
         )
@@ -287,6 +293,7 @@ class DataService(IDataService):
             bounded records, the true untruncated row count, the served metric
             keys, and the served dimension keys -- in that order.
         """
+        await self.guard.readable(dashboard_id, db)
         records = await self.agg_repo.get_by_graph_id_limited(
             graph_id, db, max_rows, dashboard_id=dashboard_id, filters=filters,
         )
@@ -309,6 +316,7 @@ class DataService(IDataService):
         db: AsyncSession,
     ) -> int:
         """Return the dashboard-wide true, untruncated aggregate row count."""
+        await self.guard.readable(dashboard_id, db)
         return await self.agg_repo.count_by_dashboard_id(dashboard_id, db)
 
     async def validate_filter_values(
@@ -346,6 +354,7 @@ class DataService(IDataService):
         not covered for a non-browser client, and is recorded as a bound rather
         than a closed hole.
         """
+        await self.guard.readable(dashboard_id, db)
         declared = await self._declared_filter_types(dashboard_id, db)
         if not declared or not filters:
             return
@@ -428,6 +437,7 @@ class DataService(IDataService):
         self, dashboard_id: UUID, db: AsyncSession,
     ) -> list[str]:
         """Collect metric names from all graphs in a dashboard."""
+        await self.guard.readable(dashboard_id, db)
         graphs = await self.graph_repo.get_by_dashboard_id(dashboard_id, db)
         metrics: set[str] = set()
         for graph in graphs:
@@ -445,6 +455,7 @@ class DataService(IDataService):
         self, dashboard_id: UUID, db: AsyncSession,
     ) -> list[str]:
         """Collect dimension names from all graphs in a dashboard."""
+        await self.guard.readable(dashboard_id, db)
         graphs = await self.graph_repo.get_by_dashboard_id(dashboard_id, db)
         dimensions: set[str] = set()
         for graph in graphs:

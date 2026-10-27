@@ -1,3 +1,4 @@
+import type { PackageDataStatus, PackageDiffAction, PackageEntityKind } from './enums'
 import type { UserRole, DashboardPermission, GraphType, FilterType, ProcessingStatus, RegistrationStatus, BarmodeEnum } from './enums'
 import type { Data } from 'react-plotly.js'
 import { ErrorCode } from './enums'
@@ -101,6 +102,8 @@ export interface UploadResponse {
 }
 
 export interface DashboardConfig {
+  package_binding?: DashboardPackageBinding | null
+  package_data_state?: DashboardPackageDataState | null
   graph_types: GraphType[]
   filters?: DashboardFilterConfig[]
   aggregations?: DashboardAggregationConfig[]
@@ -371,4 +374,230 @@ export interface LogFilters {
   status_filter?: ProcessingStatus
   date_from?: string
   date_to?: string
+}
+
+// Activated package contracts mirror the validated server snapshot.
+export type AggregationFunctionEnum = 'sum' | 'mean' | 'count' | 'min' | 'max' | 'median' | 'std' | 'var' | 'first' | 'last'
+
+export interface DashboardPackageBinding {
+  package_key: string
+  schema_version: number
+  version: string
+  processor_key: string
+  processor_version: number
+  snapshot: DashboardPackageDefinition
+  fingerprint: string
+  data_contract_fingerprint: string
+  definition_revision: number
+  runtime_ids: DashboardPackageRuntimeIds
+}
+
+export interface DashboardPackageChange {
+  entity: PackageEntityKind
+  local_key: string
+  action: PackageDiffAction
+  runtime_id?: string | null
+  preserves_identity?: boolean
+  data_impact?: boolean
+}
+
+export interface DashboardPackageDataState {
+  published_revision?: number | null
+  reset_epoch?: number
+  published_contract_fingerprint?: string | null
+  status?: PackageDataStatus
+}
+
+export interface DashboardPackageDefinition {
+  manifest: DashboardPackageManifest
+  processing: PackageProcessingDefinition
+  metrics: PackageMetricsDefinition
+  charts: Array<PackageChartDefinition>
+  filters: Array<PackageFilterDefinition>
+  layout: PackageLayoutDefinition
+}
+
+export interface DashboardPackageManifest {
+  key: string
+  schema_version: number
+  version: string
+  title: string
+  processor: string
+  processor_version: number
+  required_capabilities: Array<string>
+  files: PackageResourceFiles
+}
+
+export interface DashboardPackagePreview {
+  package_key: string
+  dashboard_id: string | null
+  fingerprint: string
+  data_contract_fingerprint: string
+  changes: Array<DashboardPackageChange>
+  requires_acknowledgement: boolean
+  definition_revision: number
+}
+
+export interface DashboardPackageRuntimeIds {
+  graphs?: Record<string, string>
+  filters?: Record<string, string>
+  layouts?: Record<string, string>
+}
+export type OrientationEnum = 'v' | 'h'
+export type PackageBindingKind = 'row' | 'measure' | 'display_group' | 'parameter'
+
+export interface PackageChartDefinition {
+  id: string
+  code: string
+  title: string
+  kind: PackageChartKind
+  orientation: OrientationEnum
+  period: PackagePeriodPolicy
+  dimensions: Array<string>
+  measure_ids: Array<string>
+  segment_field?: string | null
+  denominator: PackageDenominator
+  segment_labels: PackageLabelMode
+  show_totals?: boolean
+  show_duration_average?: boolean
+  previous_year_total_line?: boolean
+  prior_to_current_arrows?: boolean
+  missing_comparison?: string
+  scatter?: PackageScatterDefinition | null
+}
+export type PackageChartKind = 'stacked_bar' | 'share_bar' | 'grouped_bar' | 'bar_line' | 'scatter'
+export type PackageControlKind = 'select' | 'multiselect' | 'date_interval' | 'segmented' | 'number'
+export type PackageDefaultPolicy = 'all' | 'loaded_range' | 'require_choice' | 'latest_year'
+export type PackageDenominator = 'none' | 'eligible_year' | 'display_group' | 'qualifying_weeks'
+
+export interface PackageDurationFamily {
+  family: PackageMeasureFamily
+  raw_measure: string
+  standard_measure: string
+}
+
+export interface PackageFilterDefinition {
+  id: string
+  label: string
+  kind: PackageControlKind
+  binding: PackageBindingKind
+  field?: string | null
+  parameter?: string | null
+  scope: PackageScope
+  chart_ids: Array<string>
+  required?: boolean
+  multiple?: boolean
+  default?: string | number | Array<string> | null
+  default_policy?: PackageDefaultPolicy | null
+  minimum?: number | null
+  options_from_data?: boolean
+  exclude_own_selection_from_options?: boolean
+  empty_means_all?: boolean
+  unselected_label?: string | null
+  select_all_and_clear?: boolean
+  synchronized_slider?: boolean
+}
+export type PackageLabelMode = 'absolute' | 'percent'
+
+export interface PackageLayoutDefinition {
+  top_filter_ids: Array<string>
+  sections: Array<PackageLayoutSection>
+  stack_on_narrow_screens: boolean
+}
+
+export interface PackageLayoutSection {
+  id: string
+  chart_ids: Array<string>
+  filter_ids: Array<string>
+}
+
+export interface PackageMeasureDefinition {
+  id: string
+  label: string
+  field: string
+  family: PackageMeasureFamily
+  standardized: boolean
+  reduction: AggregationFunctionEnum
+}
+export type PackageMeasureFamily = 'ordinary' | 'sales'
+
+export interface PackageMetricsDefinition {
+  default: string
+  measures: Array<PackageMeasureDefinition>
+  duration_scale_seconds: number
+  duration_families: Array<PackageDurationFamily>
+}
+export type PackageParser = 'text' | 'date' | 'decimal' | 'eligibility'
+export type PackagePeriodPolicy = 'calendar_year' | 'iso_week_previous_year' | 'profile_year' | 'current_iso_ytd'
+
+export interface PackageProcessingDefinition {
+  delimiter: string
+  encoding: string
+  decimal_separator: string
+  date_format: string
+  fields: Array<PackageSourceField>
+  derived_fields: Array<string>
+  base_grain: Array<string>
+  eligibility_field: string
+  eligibility_value: string
+  channel_suffix: string
+  unknown_prime_values: Array<string>
+  unknown_prime_label: string
+  ratings_are_supplied_sums: boolean
+  multiply_ratings_by_quantity: boolean
+  preserve_zero_duration: boolean
+}
+
+export interface PackageResourceFiles {
+  processing: string
+  metrics: string
+  charts: string
+  filters: string
+  layout: string
+}
+
+export interface PackageScatterDefinition {
+  threshold_filter: string
+  threshold_comparison: string
+  numerator: string
+  pool_before_threshold: boolean
+  zero_qualifying_weeks: string
+  summaries: Array<PackageSummaryKind>
+  summary_population: string
+  others_counted_once: boolean
+  exclude_undefined_aww: boolean
+  include_zero_week_counts: boolean
+  focal_highlight: boolean
+  business_timezone: string
+  include_current_partial_week: boolean
+  current_rows_through_reference_date: boolean
+  previous_year_through_matching_iso_week: boolean
+  missing_period: string
+}
+export type PackageScope = 'global' | 'profile' | 'chart'
+
+export interface PackageSourceField {
+  source: string
+  field: string
+  parser: PackageParser
+  required?: boolean
+}
+export type PackageSummaryKind = 'mean_aww' | 'mean_active_weeks'
+
+export interface DashboardPackageApplyResult {
+  dashboard_id: string
+  changed: boolean
+  binding: DashboardPackageBinding
+  data_state: DashboardPackageDataState
+  preview: DashboardPackagePreview
+}
+
+export interface DashboardPackagePreviewRequest {
+  dashboard_id?: string | null
+}
+
+export interface DashboardPackageApplyRequest {
+  dashboard_id?: string | null
+  name?: string | null
+  acknowledge_data_invalidation?: boolean
 }
