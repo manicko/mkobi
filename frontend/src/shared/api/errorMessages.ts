@@ -12,6 +12,7 @@ export type PartialErrorMessages = Partial<Record<ErrorCode, string>>
  */
 export const sharedErrorMessages: Record<ErrorCode, string> = {
   [ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE]: 'Dashboard data requires reupload',
+  [ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT]: 'Dashboard data changed; refresh the dashboard',
   // General errors
   [ErrorCode.INTERNAL_ERROR]: 'Internal server error',
   [ErrorCode.SERVICE_UNAVAILABLE]: 'Service temporarily unavailable',

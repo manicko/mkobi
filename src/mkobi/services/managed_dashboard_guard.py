@@ -42,6 +42,32 @@ def owned_name(dashboard_id: UUID, local_key: str) -> str:
     return f"pkg.{dashboard_id}.{local_key}"
 
 
+def assert_readable_configuration(
+    config: dict[str, Any] | None,
+) -> None:
+    """Refuse serving stale aggregates/options under an incompatible definition.
+
+    This is the pure compatibility condition behind
+    :meth:`ManagedDashboardGuard.readable`: it inspects only the stored config
+    and raises the same ``DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`` when the published
+    data state is incompatible with the activated binding. Factoring it out lets
+    the managed query snapshot re-check the identical condition against a
+    scalar-loaded config without duplicating the rule, while
+    :meth:`readable` keeps its exact exception and status for its legacy
+    callers. It reads nothing from the session, so it holds no lock and performs
+    no I/O.
+    """
+    binding = package_binding(config)
+    state = package_data_state(config)
+    if binding and (
+        state.status == PackageDataStatus.REUPLOAD_REQUIRED
+        or (state.published_contract_fingerprint is not None
+            and state.published_contract_fingerprint != binding.data_contract_fingerprint)
+    ):
+        raise AppException(code=ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE,
+                           detail="Dashboard data requires reupload")
+
+
 def canonical_filter_fields(binding: DashboardPackageBinding | None, dashboard_id: UUID) -> dict[str, str]:
     """Resolve only mapped names; legacy config.field has no global new interpretation."""
     if binding is None:
@@ -178,15 +204,7 @@ class ManagedDashboardGuard:
         ).execution_options(populate_existing=True))
         if dashboard is None:
             return
-        binding = package_binding(dashboard.config)
-        state = package_data_state(dashboard.config)
-        if binding and (
-            state.status == PackageDataStatus.REUPLOAD_REQUIRED
-            or (state.published_contract_fingerprint is not None
-                and state.published_contract_fingerprint != binding.data_contract_fingerprint)
-        ):
-            raise AppException(code=ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE,
-                               detail="Dashboard data requires reupload")
+        assert_readable_configuration(dashboard.config)
 
     async def legacy_upload(self, dashboard_id: UUID, db: AsyncSession) -> Dashboard | None:
         """Used at admission and independently under the worker rebuild lock."""

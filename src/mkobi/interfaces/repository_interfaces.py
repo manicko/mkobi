@@ -554,3 +554,55 @@ class IProcessingLogRepository(abc.ABC):
     ) -> bool:
         """Delete processing logs by dashboard ID."""
         pass
+
+
+
+class IDashboardQueryRepository(Protocol):
+    """Commit-free scalar/CTE reduction boundary for managed dashboard queries.
+
+    Every method reduces a single verified mapped graph inside the caller's
+    Repeatable Read snapshot and never opens, commits or rolls back a session.
+    The ``scope`` argument is a pre-validated row scope whose JSONB keys are
+    server-allowlisted; client values are always bound.
+    """
+
+    async def observed_range(
+        self, graph_id: UUID, dashboard_id: UUID, audience: "str | None", db: AsyncSession,
+    ) -> "tuple[date | None, date | None, int]": ...
+
+    async def annual_totals(
+        self, graph_id: UUID, dashboard_id: UUID, scope: Any, db: AsyncSession,
+    ) -> "list[tuple[int, str, str | None, float]]": ...
+
+    async def annual_shares(
+        self, graph_id: UUID, dashboard_id: UUID, scope: Any, db: AsyncSession,
+    ) -> "list[tuple[int, str, str | None, float, float]]": ...
+
+    async def weekly_current(
+        self, graph_id: UUID, dashboard_id: UUID, scope: Any, db: AsyncSession,
+    ) -> "list[tuple[int, int, str, str | None, float]]": ...
+
+    async def weekly_prior(
+        self, graph_id: UUID, dashboard_id: UUID, scope: Any,
+        iso_pairs: "tuple[tuple[int, int], ...]", db: AsyncSession,
+    ) -> "dict[tuple[int, int], float]": ...
+
+    async def profile_segments(
+        self, graph_id: UUID, dashboard_id: UUID, scope: Any,
+        segment_key: str, db: AsyncSession,
+    ) -> "list[tuple[str, str | None, str, float, float]]": ...
+
+    async def duration_family_totals(
+        self, graph_id: UUID, dashboard_id: UUID, scope: Any,
+        raw_measure: str, standard_measure: str, db: AsyncSession,
+    ) -> "dict[tuple[str, str | None], tuple[float, float]]": ...
+
+    async def option_values(
+        self, graph_id: UUID, dashboard_id: UUID, dim_key: str, context: Any,
+        exclude_values: "tuple[str, ...]", db: AsyncSession,
+    ) -> list[str]: ...
+
+    async def scatter_weekly(
+        self, graph_id: UUID, dashboard_id: UUID, scope: Any, window_start: date,
+        window_end: date, iso_year: int, db: AsyncSession,
+    ) -> "list[tuple[str, str | None, int, float]]": ...

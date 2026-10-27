@@ -13,6 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.models.ingestion_batch import BatchCreateRequest, BatchLoadRequest, BatchStatus, BatchClearResult
 from mkobi.models.dashboard import DashboardRead, DashboardSummary
+from mkobi.models.dashboard_query import (
+    DashboardPackageQueryRequest,
+    DashboardPackageQueryResponse,
+)
 from mkobi.models.dashboard_package import (
     DashboardPackagePreviewRequest, DashboardPackagePreview,
     DashboardPackageApplyRequest, DashboardPackageApplyResult,
@@ -741,6 +745,14 @@ class ILayoutService(abc.ABC):
             List of layout models.
         """
         pass
+
+
+class IDashboardQueryService(Protocol):
+    """One coherent managed generation through a dedicated snapshot."""
+
+    async def query(
+        self, dashboard_id: UUID, request: DashboardPackageQueryRequest,
+    ) -> DashboardPackageQueryResponse: ...
 
 
 class IDashboardPackageService(abc.ABC):

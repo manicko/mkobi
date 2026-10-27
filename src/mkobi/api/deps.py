@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from mkobi.db.repositories.access_repo import AccessRepository
     from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
     from mkobi.db.repositories.dashboard_filter_repo import DashboardFilterRepository
+    from mkobi.db.repositories.dashboard_query_repo import DashboardQueryRepository
     from mkobi.db.repositories.dashboard_repo import DashboardRepository
     from mkobi.db.repositories.filter_repo import FilterRepository
     from mkobi.db.repositories.graph_repo import GraphRepository
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from mkobi.db.repositories.registration_request_repo import RegistrationRequestRepository
     from mkobi.services.auth_service import AuthService
     from mkobi.services.dashboard_service import DashboardService
+    from mkobi.services.dashboard_query_service import DashboardQueryService
     from mkobi.services.data_service import DataService
     from mkobi.services.filter_service import FilterService
     from mkobi.services.filter_values_service import FilterValuesService
@@ -85,6 +87,8 @@ __all__ = [
     "get_dashboard_package_service",
     "get_ingestion_batch_repository",
     "get_ingestion_batch_service",
+    "get_dashboard_query_repository",
+    "get_dashboard_query_service",
     "CurrentUser",
     "AdminUser",
     "EditorUser",
@@ -758,6 +762,26 @@ def get_managed_dashboard_guard(
 def get_ingestion_batch_repository() -> IngestionBatchRepository:
     """Commit-free durable managed ingestion persistence."""
     return IngestionBatchRepository()
+
+
+def get_dashboard_query_repository() -> DashboardQueryRepository:
+    """Commit-free scalar/CTE reduction repository for managed queries."""
+    from mkobi.db.repositories.dashboard_query_repo import DashboardQueryRepository
+    return DashboardQueryRepository()
+
+
+def get_dashboard_query_service(
+    guard: ManagedDashboardGuard = Depends(get_managed_dashboard_guard),
+    repository: DashboardQueryRepository = Depends(get_dashboard_query_repository),
+) -> DashboardQueryService:
+    """Actor-bound managed query service; it owns its own Repeatable Read snapshot.
+
+    The guard carries the authenticated actor UUID taken from the auth request
+    session. The service builds its dedicated query session from the default
+    factory, so a direct caller cannot substitute an arbitrary auth session.
+    """
+    from mkobi.services.dashboard_query_service import DashboardQueryService
+    return DashboardQueryService(guard, repository=repository)
 
 
 def get_ingestion_batch_service(

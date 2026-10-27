@@ -342,6 +342,11 @@ class ErrorCode(StrEnum):
     EMAIL_ALREADY_EXISTS = "EMAIL_ALREADY_EXISTS"
     FILTER_ALREADY_BOUND = "FILTER_ALREADY_BOUND"
     DUPLICATE_RESOURCE = "DUPLICATE_RESOURCE"
+    # A recoverable cache-generation conflict: the caller requested a published
+    # generation that no longer matches the current one. Distinct from
+    # DASHBOARD_PACKAGE_DATA_INCOMPATIBLE (real retained-semantics drift): a
+    # stale client simply refetches the whole dashboard under the new generation.
+    DASHBOARD_PACKAGE_GENERATION_CONFLICT = "DASHBOARD_PACKAGE_GENERATION_CONFLICT"
 
     # Processing errors
     PROCESSING_FAILED = "PROCESSING_FAILED"
@@ -509,3 +514,49 @@ class IngestionDeliveryStatus(StrEnum):
     PENDING = "pending"
     RUNNING = "running"
     TERMINAL = "terminal"
+
+
+class DashboardQueryGroupKind(StrEnum):
+    """Collision-free display group identity for managed chart results.
+
+    A real selected clean brand named ``OTHERS`` is ``kind=BRAND`` with
+    ``value=OTHERS``; every unselected brand is pooled into one ``kind=OTHERS``
+    group whose ``value`` is null. Identifying a group solely by its visible
+    label would let those two collide.
+    """
+
+    BRAND = "brand"
+    OTHERS = "others"
+
+
+class DashboardQueryRowStatus(StrEnum):
+    """Availability of one chart's calculated rows within a generation."""
+
+    COMPLETE = "complete"
+    EMPTY = "empty"
+    OUTPUT_LIMIT = "output_limit"
+    UNAVAILABLE = "unavailable"
+
+
+class DashboardQueryCoverage(StrEnum):
+    """How far observed stored rows can be trusted as evidence of data."""
+
+    OBSERVED_ONLY = "observed_only"
+
+
+class DashboardQueryValueReason(StrEnum):
+    """Why a nullable numerical value is unavailable.
+
+    A known numerical zero is never represented by one of these: it is a real
+    ``0``. Each reason names a distinct condition so the client can distinguish
+    "no data at all" from "a zero denominator" from "an undefined ratio".
+    """
+
+    NO_DATA = "no_data"
+    NO_CURRENT_DATA = "no_current_data"
+    NO_PRIOR_DATA = "no_prior_data"
+    ZERO_DENOMINATOR = "zero_denominator"
+    NO_QUALIFYING_WEEKS = "no_qualifying_weeks"
+    NO_DEFINED_AWW = "no_defined_aww"
+    MISSING_ISO_WEEK = "missing_iso_week"
+    OUTPUT_LIMIT = "output_limit"

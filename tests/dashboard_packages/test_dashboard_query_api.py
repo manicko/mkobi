@@ -1,0 +1,152 @@
+"""HTTP surface for the managed package-query route.
+
+The route adds no logic: it takes the authenticated actor UUID from the request
+session, delegates to the managed service and lets ``AppException`` propagate to
+the RFC 7807 handler. These tests exercise the serialized response, the closed
+request validation (422), the RFC 7807 generation conflict (409) with safe
+details and the reviewed coverage metadata.
+"""
+
+from __future__ import annotations
+
+from uuid import uuid4
+
+from datetime import datetime, UTC
+
+import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import delete
+
+from mkobi.api.deps import get_current_user_dependency, get_dashboard_query_service
+from mkobi.api.routes.dashboard_queries import router as query_router
+from mkobi.db.models.aggregated_data import AggregatedData
+from mkobi.db.models.dashboard import Dashboard
+from mkobi.db.models.filters import Filter
+from mkobi.db.models.layout import Layout
+from mkobi.db.models.user import User
+from mkobi.models.enums import ErrorCode, UserRole
+from mkobi.models.user import UserRead
+from mkobi.utils.exceptions import add_exception_handlers
+from tests.dashboard_packages import query_fixtures as fx
+
+pytestmark = pytest.mark.usefixtures("setup_test_database")
+
+
+@pytest.fixture
+async def api_env(async_session_maker):
+    actor = uuid4()
+    async with async_session_maker() as db:
+        db.add(User(id=actor, email=f"{actor}@api.example.com",
+                    password_hash="unused", role=UserRole.ADMIN))
+        await db.commit()
+    result = await fx.activated(async_session_maker, actor)
+    await fx.seed_bases(async_session_maker, result)
+    service = fx.build_service(async_session_maker, actor)
+    app = FastAPI()
+    add_exception_handlers(app)
+    app.include_router(query_router)
+    app.dependency_overrides[get_dashboard_query_service] = lambda: service
+    user = UserRead(
+        id=actor, email=f"{actor}@api.example.com", role=UserRole.ADMIN,
+        is_active=True, created_at=datetime.now(tz=UTC),
+    )
+    app.dependency_overrides[get_current_user_dependency] = lambda: user
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        yield client, async_session_maker, actor, service, result
+    async with async_session_maker() as db:
+        await db.execute(delete(AggregatedData).where(
+            AggregatedData.dashboard_id == result.dashboard_id))
+        await db.execute(delete(Dashboard).where(Dashboard.id == result.dashboard_id))
+        await db.execute(delete(Filter).where(Filter.name.startswith(f"pkg.{result.dashboard_id}.")))
+        await db.execute(delete(Layout).where(Layout.name.startswith(f"pkg.{result.dashboard_id}.")))
+        await db.execute(delete(User).where(User.id == actor))
+        await db.commit()
+
+
+async def test_post_package_query_returns_one_generation(api_env):
+    """A successful request returns one generation with charts and coverage."""
+    client, _, _, _, result = api_env
+    body = {"audience": fx.AUDIENCE, "display_brands": ["A", "B"]}
+    response = await client.post(f"/dashboards/{result.dashboard_id}/package-query", json=body)
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["generation"]["package_key"] == "theiss"
+    assert len(payload["charts"]) == 11
+    assert payload["coverage"]["coverage"] == "observed_only"
+    assert payload["coverage"]["observed_start"] == "2025-01-06"
+    assert payload["total_returned_rows"] == sum(c["returned_row_count"] for c in payload["charts"])
+
+
+async def test_missing_audience_is_422(api_env):
+    """A chart query without audience is refused by closed validation (422)."""
+    client, _, _, _, result = api_env
+    response = await client.post(f"/dashboards/{result.dashboard_id}/package-query", json={})
+    assert response.status_code == 422
+
+
+async def test_unknown_field_is_422(api_env):
+    """An unknown request key is refused by the closed model."""
+    client, _, _, _, result = api_env
+    response = await client.post(
+        f"/dashboards/{result.dashboard_id}/package-query",
+        json={"audience": fx.AUDIENCE, "graph_id": str(uuid4())},
+    )
+    assert response.status_code == 422
+
+
+async def test_generation_conflict_is_rfc7807_409(api_env):
+    """A stale expected generation returns the new 409 code, not incompatible."""
+    client, _, _, _, result = api_env
+    body = {
+        "audience": fx.AUDIENCE, "chart_ids": [fx.chart_id_for(result.binding.snapshot, "G01")],
+        "expected_generation": {
+            "published_revision": 1, "reset_epoch": 0, "definition_revision": 1,
+            "fingerprint": result.binding.fingerprint,
+        },
+    }
+    response = await client.post(f"/dashboards/{result.dashboard_id}/package-query", json=body)
+    assert response.status_code == 409
+    assert response.headers["content-type"].startswith("application/problem+json")
+    payload = response.json()
+    assert payload["code"] == ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT
+    assert payload["details"]["actual"]["published_revision"] is None
+    assert payload["details"]["expected"]["published_revision"] == 1
+
+
+async def test_incompatible_data_is_distinct_409(api_env):
+    """Real retained-semantics drift yields the incompatible code, not conflict."""
+    client, maker, _, _, result = api_env
+    async with maker() as db:
+        dashboard = await db.get(Dashboard, result.dashboard_id)
+        dashboard.config = {**dashboard.config, "package_data_state": {"status": "reupload_required"}}
+        await db.commit()
+    response = await client.post(
+        f"/dashboards/{result.dashboard_id}/package-query",
+        json={"audience": fx.AUDIENCE, "chart_ids": []},
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE
+
+
+async def test_unknown_dashboard_is_404(api_env):
+    """A missing dashboard returns 404 through the RFC 7807 handler."""
+    client, _, _, _, _ = api_env
+    response = await client.post(
+        f"/dashboards/{uuid4()}/package-query",
+        json={"audience": fx.AUDIENCE, "chart_ids": []},
+    )
+    assert response.status_code == 404
+    assert response.json()["code"] == ErrorCode.DASHBOARD_NOT_FOUND
+
+
+async def test_options_only_request_without_audience(api_env):
+    """An options-only request (empty chart_ids) needs no audience and returns pages."""
+    client, _, _, _, result = api_env
+    body = {"chart_ids": [], "options": [{"control_id": "brand", "offset": 0, "limit": 2}]}
+    response = await client.post(f"/dashboards/{result.dashboard_id}/package-query", json=body)
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["charts"] == []
+    assert payload["options"][0]["control_id"] == "brand"
+    assert payload["options"][0]["total_count"] == 2

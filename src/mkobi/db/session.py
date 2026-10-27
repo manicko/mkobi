@@ -110,6 +110,44 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
         yield db
 
 
+@asynccontextmanager
+async def get_dashboard_query_session() -> AsyncGenerator[AsyncSession, None]:
+    """Yield a fresh session whose connection runs at REPEATABLE READ.
+
+    A managed dashboard query must return one coherent generation: the binding,
+    the data state, graph ownership and every chart/option read must observe a
+    single PostgreSQL snapshot even while a concurrent publication or clear
+    commits. The default pooled session joins whatever transaction it is first
+    used for; a request-wide snapshot requires an explicit isolation level set
+    on a fresh connection **before its first SQL statement**.
+
+    ``isolation_level`` is passed as a connection execution option, which is how
+    SQLAlchemy's asyncpg dialect selects the transaction isolation level for
+    this session only. It shares the existing pool and engine and changes no
+    global engine setting, so every other caller (including the request's
+    already-autobegun auth session) keeps its own isolation untouched. The
+    optional readonly flag is deliberately never set.
+
+    The session is rolled back and closed on every exit path, so a managed query
+    releases its transaction promptly on success, error or cancellation and
+    never commits.
+
+    Yields:
+        AsyncSession: A fresh session on a REPEATABLE READ connection.
+    """
+    SessionLocal = await get_async_sessionlocal()
+    db = SessionLocal()
+    try:
+        # Attach the connection with the isolation level set before any SQL runs.
+        await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        yield db
+    finally:
+        try:
+            await db.rollback()
+        finally:
+            await db.close()
+
+
 async def init_db() -> None:
     """Create all tables defined in the models.
 

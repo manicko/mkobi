@@ -68,6 +68,7 @@ _ERROR_CODE_STATUS_MAP: dict[ErrorCode, int] = {
     ErrorCode.EMAIL_ALREADY_EXISTS: HTTP_409_CONFLICT,
     ErrorCode.FILTER_ALREADY_BOUND: HTTP_409_CONFLICT,
     ErrorCode.DUPLICATE_RESOURCE: HTTP_409_CONFLICT,
+    ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT: HTTP_409_CONFLICT,
     # Processing errors
     ErrorCode.PROCESSING_FAILED: HTTP_500_INTERNAL_SERVER_ERROR,
     ErrorCode.PROCESSING_EMPTY_SELECTION: HTTP_500_INTERNAL_SERVER_ERROR,
@@ -115,6 +116,7 @@ _ERROR_CODE_TITLE_MAP: dict[ErrorCode, str] = {
     ErrorCode.EMAIL_ALREADY_EXISTS: "Email already exists",
     ErrorCode.FILTER_ALREADY_BOUND: "Filter already bound",
     ErrorCode.DUPLICATE_RESOURCE: "Duplicate resource",
+    ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT: "Dashboard generation changed",
     # Processing errors
     ErrorCode.PROCESSING_FAILED: "Processing failed",
     ErrorCode.PROCESSING_EMPTY_SELECTION: "No aggregates produced",

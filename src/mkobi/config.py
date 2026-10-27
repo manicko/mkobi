@@ -678,6 +678,12 @@ class DataSettings(BaseModel):
     # it is intentionally far above any real filter cardinality, so it caps a
     # runaway without truncating a genuine value set.
     max_filter_dim_values: int = Field(default=10_000, ge=1)
+    # Wall-clock ceiling for one managed package-query operation, applied as a
+    # transaction-local ``statement_timeout``. A managed query runs every chart
+    # and option page inside one Repeatable Read snapshot; this bounds the whole
+    # operation rather than any single raw-row read. A timeout returns a
+    # reviewed SERVICE_UNAVAILABLE and never a partially calculated response.
+    managed_query_timeout_seconds: int = Field(default=30, gt=0)
 
 
 class FrontendSettings(BaseModel):

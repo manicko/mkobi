@@ -172,6 +172,7 @@ export const ErrorCode = {
   PROCESSING_IN_PROGRESS: 'PROCESSING_IN_PROGRESS',
   INVALID_TRANSITION: 'INVALID_TRANSITION',
   DASHBOARD_PACKAGE_DATA_INCOMPATIBLE: 'DASHBOARD_PACKAGE_DATA_INCOMPATIBLE',
+  DASHBOARD_PACKAGE_GENERATION_CONFLICT: 'DASHBOARD_PACKAGE_GENERATION_CONFLICT',
 } as const
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode]
@@ -198,3 +199,44 @@ export const PackageEntityKind = {
   PROCESSING: 'processing',
 } as const
 export type PackageEntityKind = (typeof PackageEntityKind)[keyof typeof PackageEntityKind]
+
+/**
+ * Managed-query display group identity, mirroring the backend
+ * ``DashboardQueryGroupKind`` (``src/mkobi/models/enums.py``). A real selected
+ * brand named ``OTHERS`` is ``BRAND`` with ``value`` ``OTHERS``; the pooled
+ * unselected group is ``OTHERS`` with a null value.
+ */
+export const DashboardQueryGroupKind = {
+  BRAND: 'brand',
+  OTHERS: 'others',
+} as const
+export type DashboardQueryGroupKind = (typeof DashboardQueryGroupKind)[keyof typeof DashboardQueryGroupKind]
+
+export const DashboardQueryRowStatus = {
+  COMPLETE: 'complete',
+  EMPTY: 'empty',
+  OUTPUT_LIMIT: 'output_limit',
+  UNAVAILABLE: 'unavailable',
+} as const
+export type DashboardQueryRowStatus = (typeof DashboardQueryRowStatus)[keyof typeof DashboardQueryRowStatus]
+
+export const DashboardQueryCoverage = {
+  OBSERVED_ONLY: 'observed_only',
+} as const
+export type DashboardQueryCoverage = (typeof DashboardQueryCoverage)[keyof typeof DashboardQueryCoverage]
+
+/**
+ * Why a nullable managed-query value is unavailable, mirroring the backend
+ * ``DashboardQueryValueReason``. A known numerical zero is never one of these.
+ */
+export const DashboardQueryValueReason = {
+  NO_DATA: 'no_data',
+  NO_CURRENT_DATA: 'no_current_data',
+  NO_PRIOR_DATA: 'no_prior_data',
+  ZERO_DENOMINATOR: 'zero_denominator',
+  NO_QUALIFYING_WEEKS: 'no_qualifying_weeks',
+  NO_DEFINED_AWW: 'no_defined_aww',
+  MISSING_ISO_WEEK: 'missing_iso_week',
+  OUTPUT_LIMIT: 'output_limit',
+} as const
+export type DashboardQueryValueReason = (typeof DashboardQueryValueReason)[keyof typeof DashboardQueryValueReason]

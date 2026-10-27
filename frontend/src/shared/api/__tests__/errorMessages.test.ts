@@ -119,6 +119,10 @@ describe('sharedErrorMessages', () => {
     expect(sharedErrorMessages[ErrorCode.INVALID_TRANSITION]).toBeDefined()
   })
 
+  it('contains the managed generation conflict message', () => {
+    expect(sharedErrorMessages[ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT]).toBeDefined()
+  })
+
   it('all messages are in English', () => {
     const cyrillicPattern = /[а-яё]/i
     Object.values(sharedErrorMessages).forEach((message) => {

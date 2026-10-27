@@ -1,0 +1,421 @@
+"""Closed request, generation, scope, row and option contracts for managed dashboard queries.
+
+The managed query surface is deliberately one route returning one coherent
+generation: an activated resource definition snapshot, the current published
+data state and every requested chart/option page, all read inside a single
+Repeatable Read snapshot. These models are the wire and internal boundary: no
+unconstrained ``Any`` payload escapes, every numerical output rejects
+NaN/infinity, and an unavailable value is ``null`` paired with an explicit
+:class:`DashboardQueryValueReason`.
+
+A known numerical zero is always a real ``0``; the reasons exist only for
+genuinely unavailable values (no data, a zero denominator, an undefined
+average, a missing ISO week). See
+``.ai/problems/01_theiss_real_data_dashboard_spec.md`` for the confirmed rules.
+"""
+
+from datetime import date
+from typing import Annotated
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from mkobi.models.enums import (
+    DashboardQueryCoverage,
+    DashboardQueryGroupKind,
+    DashboardQueryRowStatus,
+    DashboardQueryValueReason,
+    PackageBindingKind,
+    PackageChartKind,
+    PackageControlKind,
+    PackageDefaultPolicy,
+    PackageDenominator,
+    PackageMeasureFamily,
+    PackagePeriodPolicy,
+    PackageScope,
+)
+
+# Request bounds. They mirror the accepted payload conventions: 256 characters
+# per value matches ``models/data.py::MAX_FILTER_VALUE_LENGTH``; the count bounds
+# cap a single request well below any realistic dashboard size.
+MAX_CHART_IDS = 64
+MAX_OPTION_CONTROLS = 8
+MAX_SELECTION_VALUES = 10_000
+MAX_VALUE_LENGTH = 256
+MAX_REQUEST_BYTES = 1024 * 1024
+MAX_OPTION_PAGE_LIMIT = 200
+DEFAULT_OPTION_PAGE_LIMIT = 100
+
+Finite = Annotated[float, Field(allow_inf_nan=False)]
+NonNegativeFinite = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+BoundedValue = Annotated[str, Field(min_length=1, max_length=MAX_VALUE_LENGTH)]
+
+
+class QueryContract(BaseModel):
+    """Closed, frozen contract: unknown keys and coercion are refused."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+
+class ExpectedGeneration(QueryContract):
+    """The complete generation a client expects, compared all-or-none.
+
+    A ``None`` ``published_revision`` means "no data has been published yet",
+    which is deliberately distinct from revision ``1`` (the first publication).
+    The value is complete or absent; a partial object is refused by the closed
+    model, so a stale client cannot accidentally match a half-filled request.
+    """
+
+    published_revision: int | None = Field(default=None, ge=1)
+    reset_epoch: int = Field(ge=0)
+    definition_revision: int = Field(ge=1)
+    fingerprint: str = Field(min_length=1)
+
+
+class QueryDateInterval(QueryContract):
+    """Inclusive typed date interval; reversed or half-specified is refused."""
+
+    start: date
+    end: date
+
+    @model_validator(mode="after")
+    def ordered(self) -> "QueryDateInterval":
+        if self.start > self.end:
+            raise ValueError("date interval start must not be after end")
+        return self
+
+
+class QueryOptionControl(QueryContract):
+    """One requested option page; the caller addresses a known control id."""
+
+    control_id: BoundedValue
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(
+        default=DEFAULT_OPTION_PAGE_LIMIT, ge=1, le=MAX_OPTION_PAGE_LIMIT
+    )
+
+
+class DashboardPackageQueryRequest(QueryContract):
+    """One bounded request for charts and/or contextual option discovery.
+
+    ``chart_ids`` omitted means "all charts"; an empty list means "no charts"
+    (an options-only discovery request). ``audience`` is required for any chart
+    query and may be omitted only for an options-only request. Every other field
+    is optional and resolves to the frozen resource default.
+    """
+
+    chart_ids: list[BoundedValue] | None = Field(
+        default=None, max_length=MAX_CHART_IDS
+    )
+    measure: BoundedValue | None = None
+    audience: BoundedValue | None = None
+    category: BoundedValue | None = None
+    advertisers: list[BoundedValue] = Field(
+        default_factory=list, max_length=MAX_SELECTION_VALUES
+    )
+    date_interval: QueryDateInterval | None = None
+    display_brands: list[BoundedValue] = Field(
+        default_factory=list, max_length=MAX_SELECTION_VALUES
+    )
+    profile_year: int | None = None
+    active_week_threshold: NonNegativeFinite | None = None
+    options: list[QueryOptionControl] = Field(
+        default_factory=list, max_length=MAX_OPTION_CONTROLS
+    )
+    expected_generation: ExpectedGeneration | None = None
+
+    @model_validator(mode="after")
+    def unique_references(self) -> "DashboardPackageQueryRequest":
+        """Reject duplicate chart/control references and half-query requests."""
+        if self.chart_ids is not None and len(self.chart_ids) != len(
+            set(self.chart_ids)
+        ):
+            raise ValueError("chart_ids must not repeat")
+        if len(self.options) != len({item.control_id for item in self.options}):
+            raise ValueError("option control ids must not repeat")
+        charts_requested = self.chart_ids is None or bool(self.chart_ids)
+        if charts_requested and self.audience is None:
+            raise ValueError("audience is required for any chart query")
+        return self
+
+
+class QueryChartSelection(QueryContract):
+    """Resolved single chart selection shared by the plan and the response."""
+
+    chart_id: str
+    code: str
+    title: str
+    kind: PackageChartKind
+    period: PackagePeriodPolicy
+    denominator: PackageDenominator
+    segment_field: str | None = None
+
+
+class TypedValue(QueryContract):
+    """A nullable finite number paired with the reason it is unavailable.
+
+    ``value`` is set only when a number could be calculated (including a real
+    known ``0``). When ``value`` is ``None``, ``reason`` names the condition.
+    The two are mutually exclusive by construction.
+    """
+
+    value: Finite | None = None
+    reason: DashboardQueryValueReason | None = None
+
+    @model_validator(mode="after")
+    def value_xor_reason(self) -> "TypedValue":
+        has_value = self.value is not None
+        has_reason = self.reason is not None
+        if has_value and has_reason:
+            raise ValueError("a typed value cannot carry both value and reason")
+        if not has_value and not has_reason:
+            raise ValueError("a typed value requires a value or an unavailable reason")
+        return self
+
+    @classmethod
+    def of(cls, value: float | None) -> "TypedValue":
+        """Build a present value or an unavailable one with a reason."""
+        if value is None:
+            return cls(reason=DashboardQueryValueReason.NO_DATA)
+        return cls(value=value)
+
+    @classmethod
+    def unavailable(cls, reason: DashboardQueryValueReason) -> "TypedValue":
+        """Build an explicitly unavailable value."""
+        return cls(reason=reason)
+
+
+class GroupIdentity(QueryContract):
+    """Collision-free display group identity.
+
+    ``id`` is ``brand:<exact name>`` for a real brand (including a brand whose
+    visible label is literally ``OTHERS``) and ``others`` for the single pooled
+    group. ``value`` is the exact brand name for :attr:`DashboardQueryGroupKind.BRAND`
+    and ``None`` for :attr:`DashboardQueryGroupKind.OTHERS`.
+    """
+
+    kind: DashboardQueryGroupKind
+    value: str | None = None
+    id: str
+    label: str
+
+    @model_validator(mode="after")
+    def consistent_identity(self) -> "GroupIdentity":
+        expected_id = "others" if self.kind == DashboardQueryGroupKind.OTHERS else f"brand:{self.value}"
+        if self.id != expected_id:
+            raise ValueError("group identity id does not match kind/value")
+        if self.kind == DashboardQueryGroupKind.OTHERS and self.value is not None:
+            raise ValueError("pooled others group must not carry a brand value")
+        if self.kind == DashboardQueryGroupKind.BRAND and self.value is None:
+            raise ValueError("brand group requires an exact brand value")
+        return self
+
+    @classmethod
+    def others(cls, label: str) -> "GroupIdentity":
+        """The single pooled unselected-brand group."""
+        return cls(kind=DashboardQueryGroupKind.OTHERS, value=None, id="others", label=label)
+
+    @classmethod
+    def brand(cls, value: str) -> "GroupIdentity":
+        """A separately displayed selected brand, keyed by its exact value."""
+        return cls(kind=DashboardQueryGroupKind.BRAND, value=value, id=f"brand:{value}", label=value)
+
+
+class TypedRow(QueryContract):
+    """One calculated output row: a dimension key plus typed numerical values."""
+
+    key: dict[str, str | int | None] = Field(default_factory=dict)
+    values: dict[str, TypedValue] = Field(default_factory=dict)
+
+
+class ComparisonLine(QueryContract):
+    """A prior-period comparison value attached to one displayed row."""
+
+    key: dict[str, str | int | None] = Field(default_factory=dict)
+    values: dict[str, TypedValue] = Field(default_factory=dict)
+
+
+class ChartAnnotation(QueryContract):
+    """A bounded per-chart annotation (for example a duration average)."""
+
+    key: str
+    value: TypedValue
+
+
+class ScatterPoint(QueryContract):
+    """One displayed group's year-specific scatter endpoint.
+
+    ``x`` (qualifying weeks) and ``y`` (average weekly weight) are nullable; an
+    undefined AWW has no numerical ``y`` at all, so no point is fabricated at
+    zero. ``active_weeks`` stays a known count even when AWW is undefined.
+    """
+
+    group: GroupIdentity
+    iso_year: int
+    x: TypedValue
+    y: TypedValue
+    active_weeks: TypedValue
+
+
+class ScatterSummary(QueryContract):
+    """One per-year arithmetic-mean summary over displayed groups."""
+
+    iso_year: int
+    mean_aww: TypedValue
+    mean_active_weeks: TypedValue
+
+
+class ChartResult(QueryContract):
+    """One chart's complete typed result within the generation.
+
+    A complete chart carries ``rows``; an ``OUTPUT_LIMIT`` chart carries only
+    ``true_row_count`` and no rows, comparisons, annotations or summaries, so a
+    partial ratio or population mean can never be served.
+    """
+
+    chart_id: str
+    status: DashboardQueryRowStatus
+    scope: "QueryScope"
+    groups: list[GroupIdentity] = Field(default_factory=list)
+    rows: list[TypedRow] = Field(default_factory=list)
+    comparisons: list[ComparisonLine] = Field(default_factory=list)
+    annotations: list[ChartAnnotation] = Field(default_factory=list)
+    scatter_points: list[ScatterPoint] = Field(default_factory=list)
+    scatter_summaries: list[ScatterSummary] = Field(default_factory=list)
+    true_row_count: int = Field(default=0, ge=0)
+    returned_row_count: int = Field(default=0, ge=0)
+    unavailable_reason: DashboardQueryValueReason | None = None
+
+    @model_validator(mode="after")
+    def limit_carries_no_payload(self) -> "ChartResult":
+        if self.status == DashboardQueryRowStatus.OUTPUT_LIMIT:
+            if self.rows or self.comparisons or self.annotations or self.scatter_points or self.scatter_summaries:
+                raise ValueError("an output-limited chart carries no partial payload")
+            if self.unavailable_reason != DashboardQueryValueReason.OUTPUT_LIMIT:
+                raise ValueError("an output-limited chart must carry OUTPUT_LIMIT")
+            if self.true_row_count == 0:
+                raise ValueError("an output-limited chart must carry its true count")
+        return self
+
+
+class QueryScope(QueryContract):
+    """The effective row/profile/ISO scope one chart was calculated under."""
+
+    audience: str | None = None
+    category: str | None = None
+    advertisers: list[str] = Field(default_factory=list)
+    date_start: date | None = None
+    date_end: date | None = None
+    profile_year: int | None = None
+    iso_year: int | None = None
+    iso_week_start: int | None = None
+    iso_week_end: int | None = None
+    current_partial_week: bool = False
+    active_week_threshold: float | None = None
+
+
+class CoverageMetadata(QueryContract):
+    """Observed eligible-range evidence, never a source-completeness claim."""
+
+    coverage: DashboardQueryCoverage = DashboardQueryCoverage.OBSERVED_ONLY
+    observed_start: date | None = None
+    observed_end: date | None = None
+    observed_date_count: int = Field(default=0, ge=0)
+    observed_gaps: bool = False
+
+
+class OptionValue(QueryContract):
+    """One option candidate with its exact stable identity."""
+
+    value: BoundedValue
+    label: str
+
+
+class SelectedValueValidity(QueryContract):
+    """Validity of the currently selected values against the complete relation."""
+
+    control_id: str
+    valid: list[str] = Field(default_factory=list)
+    invalid: list[str] = Field(default_factory=list)
+
+
+class OptionPage(QueryContract):
+    """One control's bounded page plus its complete-relation totals."""
+
+    control_id: str
+    total_count: int = Field(ge=0)
+    offset: int = Field(ge=0)
+    limit: int = Field(ge=1)
+    values: list[OptionValue] = Field(default_factory=list)
+    validity: SelectedValueValidity | None = None
+
+
+class OptionControl(QueryContract):
+    """A declared control's effective context and resolved default."""
+
+    control_id: str
+    label: str
+    kind: PackageControlKind
+    scope: PackageScope
+    binding: PackageBindingKind
+    default_policy: PackageDefaultPolicy | None = None
+    default: str | float | list[str] | None = None
+    multiple: bool = False
+    required: bool = False
+
+
+class DashboardQueryGeneration(QueryContract):
+    """The one complete generation every result in a response belongs to."""
+
+    dashboard_id: UUID
+    package_key: str
+    schema_version: int
+    version: str
+    definition_revision: int = Field(ge=1)
+    data_contract_fingerprint: str
+    fingerprint: str
+    published_revision: int | None = Field(default=None, ge=1)
+    reset_epoch: int = Field(ge=0)
+
+
+class DashboardMeasures(QueryContract):
+    """The frozen measure vocabulary and the resolved selection."""
+
+    selected: str
+    selected_label: str
+    family: PackageMeasureFamily
+    standardized: bool
+    catalog: list["MeasureOption"] = Field(default_factory=list)
+
+
+class MeasureOption(QueryContract):
+    """One allowlisted measure choice from the frozen resource."""
+
+    id: str
+    label: str
+    family: PackageMeasureFamily
+    standardized: bool
+
+
+class QueryContext(QueryContract):
+    """Resource/measure/control defaults and context shared by all results."""
+
+    measures: "DashboardMeasures"
+    controls: list[OptionControl] = Field(default_factory=list)
+    business_timezone: str
+    reference_date: date
+
+
+class DashboardPackageQueryResponse(QueryContract):
+    """The complete managed query response: one generation, all results."""
+
+    generation: DashboardQueryGeneration
+    context: "QueryContext"
+    charts: list[ChartResult] = Field(default_factory=list)
+    options: list[OptionPage] = Field(default_factory=list)
+    coverage: CoverageMetadata = Field(default_factory=CoverageMetadata)
+    total_returned_rows: int = Field(default=0, ge=0)
+    output_limit_reached: bool = False
+
+
+DashboardPackageQueryResponse.model_rebuild()

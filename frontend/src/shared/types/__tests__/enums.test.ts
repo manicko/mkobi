@@ -16,6 +16,10 @@ import {
   PackageDataStatus,
   PackageDiffAction,
   PackageEntityKind,
+  DashboardQueryGroupKind,
+  DashboardQueryRowStatus,
+  DashboardQueryCoverage,
+  DashboardQueryValueReason,
   SERVER_ONLY_FAMILIES,
   CLIENT_ONLY_FAMILIES,
 } from '../enums'
@@ -90,6 +94,10 @@ describe('cross-tier enum parity', () => {
   PackageDataStatus,
   PackageDiffAction,
   PackageEntityKind,
+  DashboardQueryGroupKind,
+  DashboardQueryRowStatus,
+  DashboardQueryCoverage,
+  DashboardQueryValueReason,
   }
   const mirrored = mirroredFamilies(backend, client)
   const serverOnly = Object.keys(backend).filter((name) => !(name in client))
