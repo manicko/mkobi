@@ -4,6 +4,7 @@ from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.dashboard_filter_values import DashboardFilterValue
 from mkobi.db.models.filters import Filter
 from mkobi.db.models.graphs import Graph
+from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
 from mkobi.db.models.layout import Layout
 from mkobi.db.models.processing_configs import ProcessingConfig
 from mkobi.db.models.processing_logs import ProcessingLog
@@ -17,6 +18,8 @@ __all__ = [
     "DashboardFilterValue",
     "Filter",
     "Graph",
+    "IngestionBatch",
+    "IngestionBatchMember",
     "Layout",
     "ProcessingConfig",
     "ProcessingLog",

@@ -603,6 +603,40 @@ class UploadSettings(BaseModel):
         super().__init__(**data)
 
 
+class ManagedBatchSettings(BaseModel):
+    """Finite development refusal limits; full-export capacity is measured separately."""
+
+    max_members: int = Field(default=64, ge=1, le=64)
+    max_member_compressed_bytes: int = Field(default=100 * 1024**2, gt=0)
+    max_total_compressed_bytes: int = Field(default=512 * 1024**2, gt=0)
+    max_member_expanded_bytes: int = Field(default=100 * 1024**2, gt=0)
+    max_total_expanded_bytes: int = Field(default=100 * 1024**2, gt=0)
+    max_intermediate_bytes: int = Field(default=128 * 1024**2, gt=0)
+    max_aggregate_rows: int = Field(default=250_000, gt=0)
+    chunk_rows: int = Field(default=2_000, gt=0)
+    job_timeout_seconds: int = Field(default=900, gt=0)
+    admission_timeout_seconds: int = Field(default=120, gt=0)
+    execution_lease_seconds: int = Field(default=120, gt=0)
+    heartbeat_seconds: int = Field(default=20, gt=0)
+    lifetime_seconds: int = Field(default=86_400, gt=0)
+    max_attempts: int = Field(default=3, gt=0)
+
+    @model_validator(mode="after")
+    def coherent_limits(self) -> "ManagedBatchSettings":
+        """Reject bounds that cannot form a valid managed execution."""
+        if not self.heartbeat_seconds < self.execution_lease_seconds < self.lifetime_seconds:
+            raise ValueError("Heartbeat must be shorter than lease and lease shorter than lifetime")
+        if self.admission_timeout_seconds > self.lifetime_seconds:
+            raise ValueError("Admission timeout cannot exceed lifetime")
+        if self.chunk_rows > self.max_aggregate_rows:
+            raise ValueError("Chunk rows cannot exceed aggregate row budget")
+        if self.max_member_compressed_bytes > self.max_total_compressed_bytes:
+            raise ValueError("Member compressed limit cannot exceed total")
+        if self.max_member_expanded_bytes > self.max_total_expanded_bytes:
+            raise ValueError("Member expanded limit cannot exceed total")
+        return self
+
+
 class DataSettings(BaseModel):
     """Aggregate-read bounds for the dashboard response.
 
@@ -723,6 +757,7 @@ class Settings(BaseSettings):
 
     # --- Upload ---
     upload: UploadSettings = UploadSettings()
+    managed_batch: ManagedBatchSettings = Field(default_factory=ManagedBatchSettings)
 
     # --- Data ---
     data: DataSettings = DataSettings()

@@ -466,3 +466,46 @@ class PackageSummaryKind(StrEnum):
 
     MEAN_AWW = "mean_aww"
     MEAN_ACTIVE_WEEKS = "mean_active_weeks"
+
+
+class IngestionBatchStatus(StrEnum):
+    """Durable managed ingestion lifecycle."""
+
+    ADMITTING = "admitting"
+    QUEUED = "queued"
+    PREPARING = "preparing"
+    AWAITING_CONFIRMATION = "awaiting_confirmation"
+    PUBLISHING = "publishing"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
+
+
+class IngestionMemberStatus(StrEnum):
+    """Preparation is separate from committed publication."""
+
+    DECLARED = "declared"
+    UPLOADED = "uploaded"
+    PREPARING = "preparing"
+    PREPARED = "prepared"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class IngestionCleanupStatus(StrEnum):
+    """Independently retryable owned artifact cleanup."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class IngestionDeliveryStatus(StrEnum):
+    """Verified broker observations; outages never mean missing."""
+
+    MISSING = "missing"
+    PENDING = "pending"
+    RUNNING = "running"
+    TERMINAL = "terminal"

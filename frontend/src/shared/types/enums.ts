@@ -90,6 +90,10 @@ export type BarmodeEnum = (typeof BarmodeEnum)[keyof typeof BarmodeEnum]
  * not an undocumented absence.
  */
 export const SERVER_ONLY_FAMILIES = [
+  'IngestionBatchStatus',
+  'IngestionMemberStatus',
+  'IngestionCleanupStatus',
+  'IngestionDeliveryStatus',
   'LeaseAcquisitionResult',
   'ReconcilerLeaseState',
   'EnvironmentEnum',

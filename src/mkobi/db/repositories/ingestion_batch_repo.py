@@ -1,0 +1,686 @@
+"""Commit-free, database-fenced managed batch lifecycle operations."""
+
+from datetime import date, datetime, timedelta
+from typing import Any, cast
+from uuid import UUID, uuid4
+
+from sqlalchemy import and_, exists, func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
+
+from mkobi.config import ManagedBatchSettings
+from mkobi.db.models.ingestion_batch import (
+    IngestionBatch as Batch,
+    IngestionBatchMember as Member,
+)
+from mkobi.interfaces.repository_interfaces import IIngestionBatchRepository
+from mkobi.models.enums import (
+    IngestionBatchStatus as State,
+    IngestionCleanupStatus as Cleanup,
+    IngestionMemberStatus as MemberState,
+)
+from mkobi.models.ingestion_batch import (
+    BatchAdmission,
+    BatchFailure,
+    BatchPreparation,
+    BatchPublicationResult,
+    CleanupClaim,
+    ExecutionClaim,
+    RecoveryObservation,
+    batch_job_id,
+)
+
+TERMINAL = (State.COMPLETED, State.FAILED, State.CANCELLED, State.EXPIRED)
+EXECUTING = (State.PREPARING, State.PUBLISHING)
+
+
+class IngestionBatchRepository(IIngestionBatchRepository):
+    """Every operation leaves commit/rollback to its caller."""
+
+    async def get(self, batch_id: UUID, db: AsyncSession) -> Batch | None:
+        return cast(
+            Batch | None,
+            await db.scalar(
+                select(Batch)
+                .where(Batch.id == batch_id)
+                .execution_options(populate_existing=True)
+            ),
+        )
+
+    async def members(self, batch_id: UUID, db: AsyncSession) -> list[Member]:
+        return list(
+            await db.scalars(
+                select(Member)
+                .where(Member.batch_id == batch_id)
+                .order_by(Member.ordinal)
+                .execution_options(populate_existing=True)
+            )
+        )
+
+    async def create_admission(
+        self,
+        admission: BatchAdmission,
+        settings: ManagedBatchSettings,
+        db: AsyncSession,
+    ) -> Batch:
+        if len(admission.members) > settings.max_members:
+            raise ValueError("Managed batch member limit exceeded")
+        now = await db.scalar(select(func.clock_timestamp()))
+        batch = Batch(
+            id=admission.id,
+            dashboard_id=admission.context.dashboard_id,
+            uploader_id=admission.context.uploader_id,
+            context=admission.context.model_dump(mode="json"),
+            expected_members=len(admission.members),
+            status=State.ADMITTING,
+            created_at=now,
+            updated_at=now,
+            admission_deadline=now
+            + timedelta(seconds=settings.admission_timeout_seconds),
+            expires_at=now + timedelta(seconds=settings.lifetime_seconds),
+            generation=1,
+            job_id=batch_job_id(admission.id, 1),
+            attempts=0,
+            incoming_dates=[],
+            cleanup_status=Cleanup.PENDING,
+        )
+        db.add(batch)
+        await db.flush()
+        db.add_all([
+            Member(
+                id=m.id,
+                batch_id=batch.id,
+                ordinal=m.ordinal,
+                filename=m.filename,
+                original_reference=m.original_reference,
+                status=MemberState.DECLARED,
+                prepared_references=[],
+                retired_references=[],
+            )
+            for m in admission.members
+        ])
+        await db.flush()
+        return batch
+
+    @staticmethod
+    def _live() -> ColumnElement[bool]:
+        return and_(
+            Batch.expires_at > func.clock_timestamp(),
+            Batch.dashboard_id.is_not(None),
+            Batch.uploader_id.is_not(None),
+        )
+
+    @staticmethod
+    def _claim(claim: ExecutionClaim) -> ColumnElement[bool]:
+        return and_(
+            Batch.id == claim.batch_id,
+            Batch.generation == claim.generation,
+            Batch.execution_token == claim.token,
+            Batch.status.in_(EXECUTING),
+            Batch.lease_deadline > func.clock_timestamp(),
+            IngestionBatchRepository._live(),
+        )
+
+    @staticmethod
+    def _ready(status: MemberState) -> ColumnElement[bool]:
+        return and_(
+            select(func.count())
+            .select_from(Member)
+            .where(Member.batch_id == Batch.id)
+            .scalar_subquery()
+            == Batch.expected_members,
+            ~exists(
+                select(Member.id).where(
+                    Member.batch_id == Batch.id, Member.status != status
+                )
+            ),
+        )
+
+    async def _change(
+        self, db: AsyncSession, predicate: ColumnElement[bool], **values: Any
+    ) -> Batch | None:
+        statement = (
+            update(Batch)
+            .where(predicate)
+            .values(updated_at=func.clock_timestamp(), **values)
+            .returning(Batch)
+        )
+        return cast(
+            Batch | None,
+            await db.scalar(
+                statement.execution_options(
+                    synchronize_session=False, populate_existing=True
+                )
+            ),
+        )
+
+    async def record_uploaded_member(
+        self, batch_id: UUID, member_id: UUID, compressed_bytes: int, db: AsyncSession
+    ) -> bool:
+        if compressed_bytes < 0:
+            raise ValueError("Compressed size must be nonnegative")
+        predicate = and_(
+            Batch.id == batch_id,
+            Batch.status == State.ADMITTING,
+            Batch.admission_deadline > func.clock_timestamp(),
+            self._live(),
+        )
+        if await self._change(db, predicate) is None:
+            return False
+        identity = await db.scalar(
+            update(Member)
+            .where(
+                Member.batch_id == batch_id,
+                Member.id == member_id,
+                Member.status == MemberState.DECLARED,
+                exists(select(Batch.id).where(predicate)),
+            )
+            .values(status=MemberState.UPLOADED, compressed_bytes=compressed_bytes)
+            .returning(Member.id)
+        )
+        return identity is not None
+
+    async def accept_admission(self, batch_id: UUID, db: AsyncSession) -> bool:
+        return (
+            await self._change(
+                db,
+                and_(
+                    Batch.id == batch_id,
+                    Batch.status == State.ADMITTING,
+                    Batch.admission_deadline > func.clock_timestamp(),
+                    self._live(),
+                    self._ready(MemberState.UPLOADED),
+                ),
+                status=State.QUEUED,
+            )
+            is not None
+        )
+
+    async def claim_execution(
+        self,
+        batch_id: UUID,
+        generation: int,
+        settings: ManagedBatchSettings,
+        db: AsyncSession,
+    ) -> ExecutionClaim | None:
+        token = uuid4()
+        batch = await self._change(
+            db,
+            and_(
+                Batch.id == batch_id,
+                Batch.status == State.QUEUED,
+                Batch.generation == generation,
+                Batch.job_id == batch_job_id(batch_id, generation),
+                Batch.execution_token.is_(None),
+                Batch.attempts < settings.max_attempts,
+                self._live(),
+            ),
+            status=State.PREPARING,
+            attempts=Batch.attempts + 1,
+            execution_token=token,
+            lease_deadline=func.least(
+                Batch.expires_at,
+                func.clock_timestamp()
+                + timedelta(seconds=settings.execution_lease_seconds),
+            ),
+        )
+        if batch is None:
+            return None
+        return ExecutionClaim(batch_id=batch_id, generation=generation, token=token)
+
+    async def renew_execution(
+        self, claim: ExecutionClaim, lease_seconds: int, db: AsyncSession
+    ) -> bool:
+        self._positive(lease_seconds)
+        return (
+            await self._change(
+                db,
+                self._claim(claim),
+                lease_deadline=func.least(
+                    Batch.expires_at,
+                    func.clock_timestamp() + timedelta(seconds=lease_seconds),
+                ),
+            )
+            is not None
+        )
+
+    async def start_member(
+        self, claim: ExecutionClaim, member_id: UUID, db: AsyncSession
+    ) -> bool:
+        if (
+            await self._change(
+                db, and_(self._claim(claim), Batch.status == State.PREPARING)
+            )
+            is None
+        ):
+            return False
+        return (
+            await db.scalar(
+                update(Member)
+                .where(
+                    Member.batch_id == claim.batch_id,
+                    Member.id == member_id,
+                    Member.status == MemberState.UPLOADED,
+                    exists(select(Batch.id).where(self._claim(claim))),
+                )
+                .values(
+                    status=MemberState.PREPARING,
+                    preparation_generation=claim.generation,
+                )
+                .returning(Member.id)
+            )
+            is not None
+        )
+
+    async def record_prepared_member(
+        self,
+        claim: ExecutionClaim,
+        member_id: UUID,
+        preparation: BatchPreparation,
+        db: AsyncSession,
+    ) -> bool:
+        prefix = f"generations/{claim.generation}/{claim.token}/"
+        if any(
+            not ref.startswith(prefix)
+            or not ref[len(prefix) :]
+            or any(c in ref[len(prefix) :] for c in ("/", "\\", ":"))
+            or ref[len(prefix) :] in (".", "..")
+            for ref in preparation.references
+        ):
+            raise ValueError("Prepared artifacts must belong to the current execution")
+        if (
+            await self._change(
+                db, and_(self._claim(claim), Batch.status == State.PREPARING)
+            )
+            is None
+        ):
+            return False
+        return (
+            await db.scalar(
+                update(Member)
+                .where(
+                    Member.batch_id == claim.batch_id,
+                    Member.id == member_id,
+                    Member.status == MemberState.PREPARING,
+                    Member.preparation_generation == claim.generation,
+                    exists(select(Batch.id).where(self._claim(claim))),
+                )
+                .values(
+                    status=MemberState.PREPARED,
+                    prepared_references=list(preparation.references),
+                    expanded_bytes=preparation.expanded_bytes,
+                    intermediate_bytes=preparation.intermediate_bytes,
+                    counts=preparation.counts.model_dump(mode="json"),
+                )
+                .returning(Member.id)
+            )
+            is not None
+        )
+
+    async def record_member_failure(
+        self,
+        claim: ExecutionClaim,
+        member_id: UUID,
+        failure: BatchFailure,
+        db: AsyncSession,
+    ) -> bool:
+        if (
+            await self._change(
+                db, and_(self._claim(claim), Batch.status == State.PREPARING)
+            )
+            is None
+        ):
+            return False
+        return (
+            await db.scalar(
+                update(Member)
+                .where(
+                    Member.batch_id == claim.batch_id,
+                    Member.id == member_id,
+                    Member.status.in_((MemberState.UPLOADED, MemberState.PREPARING)),
+                    exists(select(Batch.id).where(self._claim(claim))),
+                )
+                .values(
+                    status=MemberState.FAILED, error=failure.model_dump(mode="json")
+                )
+                .returning(Member.id)
+            )
+            is not None
+        )
+
+    async def await_confirmation(
+        self,
+        claim: ExecutionClaim,
+        incoming_dates: tuple[date, ...],
+        revision: int,
+        db: AsyncSession,
+    ) -> bool:
+        if revision < 0:
+            raise ValueError("Warning revision must be nonnegative")
+        return (
+            await self._change(
+                db,
+                and_(self._claim(claim), self._ready(MemberState.PREPARED)),
+                status=State.AWAITING_CONFIRMATION,
+                incoming_dates=[d.isoformat() for d in incoming_dates],
+                warning_revision=revision,
+                execution_token=None,
+                lease_deadline=None,
+            )
+            is not None
+        )
+
+    async def _invalidate_outputs(self, batch_id: UUID, db: AsyncSession) -> None:
+        await db.execute(
+            update(Member)
+            .where(
+                Member.batch_id == batch_id,
+                Member.status.in_((
+                    MemberState.PREPARING,
+                    MemberState.PREPARED,
+                    MemberState.FAILED,
+                )),
+            )
+            .values(
+                status=MemberState.UPLOADED,
+                preparation_generation=None,
+                retired_references=Member.retired_references
+                + Member.prepared_references,
+                prepared_references=[],
+                expanded_bytes=None,
+                intermediate_bytes=None,
+                counts=None,
+                error=None,
+            )
+        )
+
+    async def confirm_load(
+        self, batch_id: UUID, generation: int, warning_revision: int, db: AsyncSession
+    ) -> bool:
+        batch = await self._change(
+            db,
+            and_(
+                Batch.id == batch_id,
+                Batch.status == State.AWAITING_CONFIRMATION,
+                Batch.generation == generation,
+                Batch.warning_revision == warning_revision,
+                self._live(),
+            ),
+            status=State.QUEUED,
+            confirmed_revision=warning_revision,
+            generation=generation + 1,
+            job_id=batch_job_id(batch_id, generation + 1),
+            execution_token=None,
+            lease_deadline=None,
+        )
+        if batch is None:
+            return False
+        await self._invalidate_outputs(batch_id, db)
+        return True
+
+    async def enter_publication(self, claim: ExecutionClaim, db: AsyncSession) -> bool:
+        return (
+            await self._change(
+                db,
+                and_(
+                    self._claim(claim),
+                    Batch.status == State.PREPARING,
+                    self._ready(MemberState.PREPARED),
+                ),
+                status=State.PUBLISHING,
+            )
+            is not None
+        )
+
+    async def complete_publication(
+        self, claim: ExecutionClaim, result: BatchPublicationResult, db: AsyncSession
+    ) -> bool:
+        batch = await self._change(
+            db,
+            and_(
+                self._claim(claim),
+                Batch.status == State.PUBLISHING,
+                self._ready(MemberState.PREPARED),
+            ),
+            status=State.COMPLETED,
+            result=result.model_dump(mode="json"),
+            finished_at=func.clock_timestamp(),
+            execution_token=None,
+            lease_deadline=None,
+        )
+        if batch is None:
+            return False
+        await db.execute(
+            update(Member)
+            .where(Member.batch_id == claim.batch_id)
+            .values(status=MemberState.COMPLETED)
+        )
+        return True
+
+    async def fail(
+        self, observation: RecoveryObservation, failure: BatchFailure, db: AsyncSession
+    ) -> bool:
+        return await self._terminal(observation, State.FAILED, db, failure)
+
+    async def cancel(self, observation: RecoveryObservation, db: AsyncSession) -> bool:
+        return await self._terminal(observation, State.CANCELLED, db)
+
+    async def expire(self, observation: RecoveryObservation, db: AsyncSession) -> bool:
+        return await self._terminal(observation, State.EXPIRED, db)
+
+    async def _terminal(
+        self,
+        observation: RecoveryObservation,
+        status: State,
+        db: AsyncSession,
+        failure: BatchFailure | None = None,
+    ) -> bool:
+        predicate = and_(
+            Batch.id == observation.batch_id,
+            Batch.generation == observation.generation,
+            Batch.status == observation.status,
+            Batch.execution_token == observation.token,
+            Batch.lease_deadline == observation.lease_deadline,
+            Batch.status.not_in(TERMINAL),
+        )
+        if status == State.CANCELLED:
+            predicate = and_(
+                predicate,
+                Batch.status != State.PUBLISHING,
+                Batch.expires_at > func.clock_timestamp(),
+            )
+        elif status == State.EXPIRED:
+            predicate = and_(
+                predicate,
+                or_(
+                    Batch.expires_at <= func.clock_timestamp(),
+                    and_(
+                        Batch.status == State.ADMITTING,
+                        Batch.admission_deadline <= func.clock_timestamp(),
+                    ),
+                ),
+            )
+        elif observation.token is not None:
+            predicate = and_(
+                predicate,
+                Batch.lease_deadline > func.clock_timestamp(),
+                Batch.expires_at > func.clock_timestamp(),
+            )
+        batch = await self._change(
+            db,
+            predicate,
+            status=status,
+            error=failure.model_dump(mode="json") if failure else None,
+            finished_at=func.clock_timestamp(),
+            execution_token=None,
+            lease_deadline=None,
+        )
+        # Clearing the execution token fences all outputs while retaining their
+        # locators and member diagnostics for cleanup and historical progress.
+        return batch is not None
+
+    async def revoke_and_redeliver(
+        self,
+        observation: RecoveryObservation,
+        settings: ManagedBatchSettings,
+        db: AsyncSession,
+    ) -> bool:
+        predicate = and_(
+            Batch.id == observation.batch_id,
+            Batch.generation == observation.generation,
+            Batch.status == observation.status,
+            Batch.execution_token == observation.token,
+            Batch.lease_deadline == observation.lease_deadline,
+            Batch.status.in_((State.QUEUED, *EXECUTING)),
+        )
+        if observation.token is not None:
+            predicate = and_(predicate, Batch.lease_deadline <= func.clock_timestamp())
+        else:
+            predicate = and_(predicate, Batch.status == State.QUEUED)
+        # The UPDATE takes the row lock and re-evaluates the observed claim after waits.
+        batch = await self._change(db, predicate)
+        if batch is None:
+            return False
+        now = await db.scalar(select(func.clock_timestamp()))
+        if batch.expires_at <= now or batch.attempts >= settings.max_attempts:
+            status = State.EXPIRED if batch.expires_at <= now else State.FAILED
+            await self._change(
+                db,
+                predicate,
+                status=status,
+                execution_token=None,
+                lease_deadline=None,
+                finished_at=func.clock_timestamp(),
+            )
+        else:
+            generation = observation.generation + 1
+            await self._change(
+                db,
+                predicate,
+                status=State.QUEUED,
+                generation=generation,
+                job_id=batch_job_id(batch.id, generation),
+                execution_token=None,
+                lease_deadline=None,
+            )
+        await self._invalidate_outputs(batch.id, db)
+        return True
+
+    async def recovery_candidates(
+        self,
+        db: AsyncSession,
+        limit: int = 100,
+        *,
+        after: tuple[datetime, UUID] | None = None,
+    ) -> list[Batch]:
+        self._positive(limit)
+        predicate = Batch.status.not_in(TERMINAL)
+        if after is not None:
+            predicate = and_(
+                predicate,
+                or_(
+                    Batch.updated_at > after[0],
+                    and_(Batch.updated_at == after[0], Batch.id > after[1]),
+                ),
+            )
+        return list(
+            await db.scalars(
+                select(Batch)
+                .where(predicate)
+                .order_by(Batch.updated_at, Batch.id)
+                .limit(limit)
+            )
+        )
+
+    async def cleanup_candidates(
+        self,
+        db: AsyncSession,
+        limit: int = 100,
+        *,
+        after: tuple[datetime, UUID] | None = None,
+    ) -> list[Batch]:
+        self._positive(limit)
+        predicate = and_(
+            Batch.status.in_(TERMINAL), Batch.cleanup_status != Cleanup.COMPLETED
+        )
+        if after is not None:
+            predicate = and_(
+                predicate,
+                or_(
+                    Batch.updated_at > after[0],
+                    and_(Batch.updated_at == after[0], Batch.id > after[1]),
+                ),
+            )
+        return list(
+            await db.scalars(
+                select(Batch)
+                .where(predicate)
+                .order_by(Batch.updated_at, Batch.id)
+                .limit(limit)
+            )
+        )
+
+    async def claim_cleanup(
+        self,
+        batch_id: UUID,
+        lease_seconds: int,
+        db: AsyncSession,
+        *,
+        observed_token: UUID | None = None,
+        observed_deadline: datetime | None = None,
+    ) -> CleanupClaim | None:
+        self._positive(lease_seconds)
+        available = Batch.cleanup_status.in_((Cleanup.PENDING, Cleanup.FAILED))
+        if observed_token is not None and observed_deadline is not None:
+            available = or_(
+                available,
+                and_(
+                    Batch.cleanup_status == Cleanup.RUNNING,
+                    Batch.cleanup_token == observed_token,
+                    Batch.cleanup_deadline == observed_deadline,
+                    Batch.cleanup_deadline <= func.clock_timestamp(),
+                ),
+            )
+        token = uuid4()
+        batch = await self._change(
+            db,
+            and_(
+                Batch.id == batch_id,
+                Batch.status.in_(TERMINAL),
+                Batch.execution_token.is_(None),
+                available,
+            ),
+            cleanup_status=Cleanup.RUNNING,
+            cleanup_token=token,
+            cleanup_deadline=func.clock_timestamp() + timedelta(seconds=lease_seconds),
+            cleanup_error=None,
+        )
+        return (
+            CleanupClaim(batch_id=batch_id, token=token) if batch is not None else None
+        )
+
+    async def finish_cleanup(
+        self, claim: CleanupClaim, db: AsyncSession, failure: BatchFailure | None = None
+    ) -> bool:
+        return (
+            await self._change(
+                db,
+                and_(
+                    Batch.id == claim.batch_id,
+                    Batch.status.in_(TERMINAL),
+                    Batch.cleanup_status == Cleanup.RUNNING,
+                    Batch.cleanup_token == claim.token,
+                    Batch.cleanup_deadline > func.clock_timestamp(),
+                ),
+                cleanup_status=Cleanup.FAILED if failure else Cleanup.COMPLETED,
+                cleanup_token=None,
+                cleanup_deadline=None,
+                cleanup_error=failure.model_dump(mode="json") if failure else None,
+            )
+            is not None
+        )
+
+    @staticmethod
+    def _positive(value: int) -> None:
+        if value <= 0:
+            raise ValueError("Operation limit must be positive")

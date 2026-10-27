@@ -2520,3 +2520,32 @@ class TestLogsRetentionDefaultHasOneSource:
             "logs_retention_days"
         ].default == LOGS_RETENTION_DAYS_DEFAULT
 
+
+class TestManagedBatchSettings:
+    """Managed limits are finite refusal guards independent of legacy uploads."""
+
+    @pytest.mark.parametrize("field", ["max_members", "max_member_compressed_bytes", "max_total_compressed_bytes", "max_member_expanded_bytes", "max_total_expanded_bytes", "max_intermediate_bytes", "max_aggregate_rows", "chunk_rows", "job_timeout_seconds", "admission_timeout_seconds", "execution_lease_seconds", "heartbeat_seconds", "lifetime_seconds", "max_attempts"])
+    @pytest.mark.parametrize("value", [0, -1, float("inf"), float("nan")])
+    def test_rejects_unbounded_or_nonpositive(self, field, value):
+        from mkobi.config import ManagedBatchSettings
+        with pytest.raises(ValueError):
+            ManagedBatchSettings(**{field: value})
+
+    @pytest.mark.parametrize("values", [
+        {"heartbeat_seconds": 120}, {"execution_lease_seconds": 86400},
+        {"admission_timeout_seconds": 86401}, {"chunk_rows": 250001},
+        {"max_member_compressed_bytes": 1024**3}, {"max_member_expanded_bytes": 101 * 1024**2},
+    ])
+    def test_rejects_incoherent_limits(self, values):
+        from mkobi.config import ManagedBatchSettings
+        with pytest.raises(ValueError):
+            ManagedBatchSettings(**values)
+
+    def test_nested_environment_override_preserves_legacy_settings(self, monkeypatch):
+        from mkobi.config import Settings
+        monkeypatch.setenv("MANAGED_BATCH__JOB_TIMEOUT_SECONDS", "600")
+        settings = Settings()
+        assert settings.managed_batch.job_timeout_seconds == 600
+        assert settings.upload.max_file_size_mb == 100
+        assert settings.managed_batch.max_members == 64
+        assert settings.managed_batch.max_total_expanded_bytes == 100 * 1024**2
