@@ -1,6 +1,6 @@
 id: THEISS-B03-A
 title: Add durable managed-batch persistence and fenced delivery primitives
-status: in_progress
+status: completed
 priority: high
 depends_on:
   - THEISS-B02

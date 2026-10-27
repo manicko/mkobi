@@ -1,19 +1,19 @@
 id: THEISS-B03-B
 title: Prepare and merge checked managed-batch daily bases
-status: blocked
+status: in_progress
 priority: high
 depends_on:
   - THEISS-B03-A
-blocked_by:
-  - VALIDATE-THEISS-B03-B
+readiness: Independent Validator GO after accepted A signature refresh and zero-eligible correction, 2026-10-27.
 source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
 source_section: B03 checked serial preparation
 description: >
   Implement the selected checked lazy loader and serial bounded preparation,
   producing generation-owned Parquet parts and immutable preparation statistics.
   No dashboard aggregates/options are written in this item. The accepted frozen
-  definition supplies every chart grain and measure. This handoff uses provisional
-  A symbols; refresh their accepted signatures before independent Validator GO.
+  definition supplies every chart grain and measure. A contracts were refreshed
+  from accepted implementation fbeb9eb4; this handoff still requires its own
+  independent Validator GO before implementation.
 context_references:
   - .ai/plans/_code-context/theiss-b03-ingestion-research.md
   - .ai/plans/_code-context/theiss-b03-dependency-refresh.md
@@ -44,14 +44,33 @@ files:
   - path: tests/dashboard_packages/test_batch_lazy_loader.py
   - path: tests/dashboard_packages/test_resource_contracts.py
   - path: tests/test_data_csv_loader.py
-provisional_a_interfaces:
-  - FrozenBatchContext(binding,dashboard_id,uploader_id,reset_epoch).
-  - BatchAdmission(id,context,ordered tuple BatchMemberDeclaration).
-  - ExecutionClaim(batch_id,generation,token).
-  - BatchCounts(source_rows,eligible_rows,excluded_rows,aggregate_rows).
-  - BatchPreparation(references,expanded_bytes,intermediate_bytes,counts).
-  - Settings.managed_batch with ManagedBatchSettings selected refusal defaults.
-  - BatchStaging(temp_dir,batch_id), safe relative resolve/create_parent/publish_partial/remove and generation_reference(generation,token,filename).
+accepted_a_interfaces:
+  implementation_commit: fbeb9eb4
+  contracts:
+    - FrozenBatchContext(dashboard_id,uploader_id,binding,reset_epoch).
+    - BatchAdmission(id,context,members tuple[BatchMemberDeclaration,...]) with contiguous ordered unique member identities.
+    - BatchMemberDeclaration(id,ordinal,filename,extension) computes original_reference; it accepts no caller-provided locator.
+    - ExecutionClaim(batch_id,generation,token).
+    - BatchCounts(source_rows,eligible_rows,excluded_rows,aggregate_rows) requires eligible_rows+excluded_rows=source_rows.
+    - BatchPreparation(references tuple[str,...],expanded_bytes,intermediate_bytes,counts).
+    - Settings.managed_batch is ManagedBatchSettings with selected finite refusal defaults.
+    - BatchStaging(temp_dir,batch_id) exposes temp_root/base/root and safe resolve/create_parent/publish_partial/remove.
+    - BatchStaging.generation_reference(generation,token,filename) is static and returns generations/<generation>/<token>/<single server filename>.
+  settings_fields:
+    - max_members
+    - max_member_compressed_bytes
+    - max_total_compressed_bytes
+    - max_member_expanded_bytes
+    - max_total_expanded_bytes
+    - max_intermediate_bytes
+    - max_aggregate_rows
+    - chunk_rows
+  adapter_constraints:
+    - Resolve each original exclusively as staging.resolve(member.original_reference); filename is never a locator.
+    - BatchStaging roots are immutable identities; reject staging.root != staging.base / str(admission.id) and claim.batch_id != admission.id.
+    - Use create_parent and publish_partial with same-parent references; final names cannot replace existing files and temporary names end .partial.
+    - Every prepared reference passed to A record_prepared_member must be a flat filename beneath the exact claim generation/token prefix.
+    - B returns immutable preparation projections; only C calls repository record_prepared_member(claim,member_id,preparation,db).
 non_goals:
   - No ORM/repository/service/API/worker/scheduler changes and no database session dependency.
   - No publication, filter-option rebuild, Load/Cancel decisions, clear-data or revision mutation.
@@ -95,6 +114,13 @@ changes:
       field meanings. Metadata contains only bounded artifact references and counts,
       never a full aggregate-record payload. Empty graph outputs are explicit,
       not absent required-graph success claims.
+      Prepared-member output carries member_id plus its BatchPreparation projection
+      and typed per-graph part metadata. The projection references only that
+      member's subtotal parts, expanded_bytes measures its original input, counts
+      count its source/eligible/excluded population once, and aggregate_rows counts
+      that member's emitted graph subtotals. Prepared-batch counts sum member source
+      populations once while aggregate_rows counts final unique graph/dims keys.
+      Batch-level intermediate_bytes additionally includes globally merged parts.
   - action: prepare_serial_daily_bases
     description: >
       Implement synchronous prepare_batch over immutable admission/context, current
@@ -145,13 +171,18 @@ changes:
       Dates serialize ISO strings and duration zero remains numeric. No duplicate
       exact key may cross returned chunks. Return final unique aggregate_rows in
       operation statistics, distinct from cumulative intermediate row accounting.
-      For zero-eligible input preserve source_rows=N and excluded_rows=N, with eligible_rows=aggregate_rows=0, empty dates and an explicit empty
-      outputs without any data clear or implied publication. Optional synchronous
+      Chunk graph identity remains the frozen runtime UUID; only dims/metrics must
+      already be JSON-safe. C adapts each bounded chunk into existing storage
+      dictionaries containing graph_id UUID, dims and metrics and passes
+      clear_old=False. B imports no StorageManager or database module.
+      For zero-eligible input preserve source_rows=N and excluded_rows=N, with
+      eligible_rows=aggregate_rows=0, empty dates and explicit empty outputs
+      without any data clear or implied publication. Optional synchronous
       typed progress/cancellation hooks may report completed member preparation and
       halt between bounded steps; they must not introduce DB/RQ imports or mark
       publication completed. C owns all authoritative token/lease checks.
 implementation_order:
-  - Refresh accepted A contract signatures and record any mismatch before Validator GO.
+  - Use refreshed accepted A signatures at fbeb9eb4; record any later drift before Validator GO.
   - Add checked lazy source boundary and exact processor-version selection with preserved legacy contracts.
   - Add immutable prepared artifact/statistics contracts using accepted A models.
   - Implement serial grouped member preparation, cumulative budgets and owned atomic parts.
@@ -203,7 +234,7 @@ verification_notes:
   - Report actual Polars runtime results and baseline failures without weakening validation or silently collecting full frames.
   - Planner ran no tests and makes no streaming memory guarantee from static API evidence.
 risk_gates:
-  - A must be accepted/committed and its provisional signatures refreshed before B Validator GO.
+  - A accepted/committed fbeb9eb4 satisfies the prerequisite; independent B Validator GO is still mandatory.
   - Independent Validator reviews this high-risk handoff before implementation.
   - Return a concrete installed-Polars incompatibility to parent; do not substitute eager full-frame collection or new dependencies.
   - Return any required B01 processor semantic/schema change rather than modifying accepted rules opportunistically.
