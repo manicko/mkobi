@@ -1,0 +1,716 @@
+"""Synthetic service-to-worker publication through independent root sessions."""
+
+import gzip
+import pytest
+from sqlalchemy import delete, select
+from mkobi.config import get_config
+from mkobi.db.models.ingestion_batch import IngestionBatch
+from mkobi.db.models.aggregated_data import AggregatedData
+from mkobi.db.models.dashboard import Dashboard
+from mkobi.db.repositories.dashboard_filter_values_repo import (
+    DashboardFilterValuesRepository,
+)
+from mkobi.models.enums import FileExtensionEnum, IngestionBatchStatus as State
+from mkobi.models.ingestion_batch import BatchCreateRequest, BatchInput
+from mkobi.services.ingestion_batch_service import IngestionBatchService
+from mkobi.services.managed_dashboard_guard import (
+    ManagedDashboardGuard,
+    owned_name,
+    package_data_state,
+)
+from mkobi.workers.ingestion_batch_worker import run_ingestion_batch
+from tests.dashboard_packages import test_package_lifecycle as lifecycle
+from tests.dashboard_packages.test_batch_preparation import input_bytes
+from tests.dashboard_packages.test_theiss_preprocessing import source_row
+
+package_env = lifecycle.package_env
+
+
+@pytest.fixture
+async def managed_case(package_env, tmp_path, monkeypatch):
+    maker, actor, _ = package_env
+    activated = await lifecycle.activate(package_env)
+    config = get_config().model_copy(deep=True)
+    config.upload.temp_dir = str(tmp_path)
+    service = IngestionBatchService(ManagedDashboardGuard(actor), config=config)
+
+    async def deliver(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_service.ensure_batch_delivery", deliver
+    )
+    try:
+        yield maker, service, activated, config
+    finally:
+        async with maker() as db:
+            await db.execute(
+                delete(IngestionBatch).where(
+                    IngestionBatch.context["dashboard_id"].astext
+                    == str(activated.dashboard_id)
+                )
+            )
+            await db.commit()
+
+
+async def admit(case, rows):
+    maker, service, activated, _ = case
+    async with maker() as db:
+        status = await service.create(
+            activated.dashboard_id,
+            BatchCreateRequest(
+                members=tuple(
+                    BatchInput(
+                        filename=f"member{i}.csv.gz", extension=FileExtensionEnum.CSV_GZ
+                    )
+                    for i in range(len(rows))
+                )
+            ),
+            db,
+        )
+        for member, records in zip(status.members, rows, strict=True):
+            payload = gzip.compress(input_bytes(records))
+
+            async def chunks(data=payload):
+                for offset in range(0, len(data), 8192):
+                    yield data[offset : offset + 8192]
+
+            await service.upload_member(
+                activated.dashboard_id,
+                status.id,
+                member.id,
+                chunks(),
+                "application/gzip",
+                db,
+            )
+        return await service.finalize(activated.dashboard_id, status.id, db)
+
+
+async def status_of(case, batch_id):
+    maker, service, activated, _ = case
+    async with maker() as db:
+        return await service.status(activated.dashboard_id, batch_id, db)
+
+
+async def run(case, batch):
+    maker, _, _, config = case
+    await run_ingestion_batch(batch.id, batch.generation, maker=maker, config=config)
+    return await status_of(case, batch.id)
+
+
+async def snapshot(case):
+    maker, _, activated, _ = case
+    async with maker() as db:
+        rows = (
+            await db.execute(
+                select(
+                    AggregatedData.graph_id, AggregatedData.dims, AggregatedData.metrics
+                )
+                .where(AggregatedData.dashboard_id == activated.dashboard_id)
+                .order_by(AggregatedData.id)
+            )
+        ).all()
+        dashboard = await db.get(Dashboard, activated.dashboard_id)
+        values = await DashboardFilterValuesRepository().get_filter_values(
+            activated.dashboard_id,
+            owned_name(activated.dashboard_id, "profile-year"),
+            db,
+        )
+        return rows, package_data_state(dashboard.config), values
+
+
+async def test_synthetic_service_worker_two_members_publish_all_graphs_and_years(
+    managed_case, monkeypatch
+):
+    import sys
+
+    errors = []
+    monkeypatch.setattr(
+        "mkobi.workers.ingestion_batch_worker.logger.warning",
+        lambda *a, **k: errors.append(sys.exception()),
+    )
+    batch = await admit(
+        managed_case,
+        [
+            [source_row(RtgPerSum="100")],
+            [
+                source_row(RtgPerSum="150"),
+                source_row(researchDate="2025-01-15", RtgPerSum="7"),
+            ],
+        ],
+    )
+    assert batch.status == State.QUEUED and batch.progress < 100
+    result = await run(managed_case, batch)
+    assert not errors, repr(errors)
+    assert result.status == State.COMPLETED
+    assert result.progress == 100 and result.prepared_members == 2
+    assert all(m.status == "completed" for m in result.members)
+    assert result.result.counts.source_rows == 3
+    rows, state, years = await snapshot(managed_case)
+    assert len(rows) == 22
+    assert {row.metrics["RtgPerSum"] for row in rows} == {250, 7}
+    assert years == ["2024", "2025"]
+    assert state.published_revision == 1
+    assert all("year" not in row.dims for row in rows)
+
+
+async def test_overlap_load_reprepares_upserts_once_and_preserves_absent_keys(
+    managed_case,
+):
+    from mkobi.models.ingestion_batch import BatchLoadRequest
+
+    maker, service, activated, _ = managed_case
+    first = await run(
+        managed_case,
+        await admit(
+            managed_case,
+            [
+                [
+                    source_row(RtgPerSum="100"),
+                    source_row(brandName_clean="Retained", RtgPerSum="8"),
+                    source_row(researchDate="2023-01-01", RtgPerSum="9"),
+                ]
+            ],
+        ),
+    )
+    incoming = await admit(
+        managed_case, [[source_row(RtgPerSum="100")], [source_row(RtgPerSum="150")]]
+    )
+    warned = await run(managed_case, incoming)
+    assert warned.status == State.AWAITING_CONFIRMATION and warned.progress < 100
+    before = await snapshot(managed_case)
+    async with maker() as db:
+        queued = await service.load(
+            activated.dashboard_id,
+            incoming.id,
+            BatchLoadRequest(
+                generation=warned.generation, warning_revision=warned.warning_revision
+            ),
+            db,
+        )
+    assert queued.generation == warned.generation + 1 and queued.prepared_members == 0
+    completed = await run(managed_case, queued)
+    rows, state, _ = await snapshot(managed_case)
+    assert completed.status == State.COMPLETED and state.published_revision == 2
+    assert {r.metrics["RtgPerSum"] for r in rows} == {250, 8, 9}
+    assert len(rows) == len(before[0]) == 33
+    assert (await status_of(managed_case, first.id)).result == first.result
+
+
+@pytest.mark.parametrize(
+    "failure", ["member", "aggregate", "options", "completion", "lease"]
+)
+async def test_any_late_failure_rolls_back_all_publication_state(
+    managed_case, monkeypatch, failure
+):
+    from datetime import timedelta
+    from sqlalchemy import func, update
+    from mkobi.workers import ingestion_batch_worker as worker
+    from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+
+    await run(managed_case, await admit(managed_case, [[source_row()]]))
+    before = await snapshot(managed_case)
+    new = source_row(researchDate="2025-01-01")
+    batch = await admit(
+        managed_case,
+        [[new], [new | {"RtgPerSum": "bad" if failure == "member" else "1"}]],
+    )
+    original = worker.StorageManager.save_aggregates
+    calls = 0
+
+    async def save(store, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        result = await original(store, *args, **kwargs)
+        if failure == "aggregate" and calls == 2:
+            raise RuntimeError("injected aggregate failure")
+        if failure == "lease":
+            await store.db.execute(
+                update(IngestionBatch)
+                .where(IngestionBatch.id == batch.id)
+                .values(lease_deadline=func.clock_timestamp() - timedelta(seconds=1))
+            )
+        return result
+
+    async def fail_options(*args, **kwargs):
+        raise RuntimeError("injected option failure")
+
+    async def fail_complete(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(worker.StorageManager, "save_aggregates", save)
+    if failure == "options":
+        monkeypatch.setattr(worker, "rebuild_options", fail_options)
+    if failure == "completion":
+        monkeypatch.setattr(
+            IngestionBatchRepository, "complete_publication", fail_complete
+        )
+    result = await run(managed_case, batch)
+    assert (
+        result.status == State.FAILED
+        and result.result is None
+        and result.progress < 100
+    )
+    assert await snapshot(managed_case) == before
+
+
+async def test_zero_eligible_preserves_data_and_immutable_history_after_clear(
+    managed_case,
+):
+    maker, service, activated, _ = managed_case
+    first = await run(managed_case, await admit(managed_case, [[source_row()]]))
+    before = await snapshot(managed_case)
+    empty = await run(
+        managed_case,
+        await admit(
+            managed_case, [[source_row(Competitor="no", researchDate="broken")]]
+        ),
+    )
+    assert (
+        empty.status == State.COMPLETED
+        and empty.result.counts.source_rows == empty.result.counts.excluded_rows == 1
+    )
+    assert empty.result.counts.eligible_rows == empty.result.counts.aggregate_rows == 0
+    assert await snapshot(managed_case) == before
+    async with maker() as db:
+        cleared = await service.clear(activated.dashboard_id, db)
+    assert (
+        cleared.data_state.published_revision == 2
+        and cleared.data_state.reset_epoch == 1
+    )
+    rows, state, years = await snapshot(managed_case)
+    assert not rows and not years and state.status == "empty"
+    assert (await status_of(managed_case, first.id)).result == first.result
+
+
+async def test_timed_out_reader_releases_database_locks_before_drain(
+    managed_case, monkeypatch
+):
+    import asyncio
+    import threading
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    maker, service, activated, config = managed_case
+    config.managed_batch.db_statement_timeout_seconds = 1
+    config.managed_batch.db_lock_timeout_seconds = 1
+    batch = await admit(managed_case, [[source_row()]])
+    entered, release = threading.Event(), threading.Event()
+    original = worker.iter_prepared_graph_chunks
+
+    def blocked(*args):
+        entered.set()
+        release.wait(8)
+        yield from original(*args)
+
+    monkeypatch.setattr(worker, "iter_prepared_graph_chunks", blocked)
+    execution = asyncio.create_task(run(managed_case, batch))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        await asyncio.sleep(1.3)
+        assert not execution.done()
+        async with maker() as db:
+            cleared = await asyncio.wait_for(
+                service.clear(activated.dashboard_id, db), 2
+            )
+        assert cleared.data_state.reset_epoch == 1
+    finally:
+        release.set()
+    assert (await execution).status == State.FAILED
+    assert not (await snapshot(managed_case))[0]
+
+
+async def test_same_session_renewals_support_publication_longer_than_one_lease(
+    managed_case, monkeypatch
+):
+    import asyncio
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    _, _, _, config = managed_case
+    config.managed_batch = config.managed_batch.model_copy(
+        update={
+            "db_statement_timeout_seconds": 1,
+            "db_lock_timeout_seconds": 1,
+            "lease_safety_margin_seconds": 1,
+            "heartbeat_seconds": 1,
+            "execution_lease_seconds": 3,
+        }
+    )
+    batch = await admit(managed_case, [[source_row()]])
+    original = worker.StorageManager.save_aggregates
+    calls = 0
+
+    async def slow(store, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0.35)
+        return await original(store, *args, **kwargs)
+
+    monkeypatch.setattr(worker.StorageManager, "save_aggregates", slow)
+    completed = await run(managed_case, batch)
+    assert completed.status == State.COMPLETED and calls == 11
+    assert completed.result.published_revision == 1
+
+
+async def test_heartbeat_and_target_freshness_never_select_retained_aggregate_rows(
+    managed_case,
+):
+    from sqlalchemy import event
+    from mkobi.workers.ingestion_batch_worker import execution_heartbeat
+    import asyncio
+    import threading
+    from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+
+    maker, service, activated, config = managed_case
+    await run(managed_case, await admit(managed_case, [[source_row()]]))
+    queued = await admit(managed_case, [[source_row(researchDate="2025-01-01")]])
+    async with maker() as db:
+        claim = await IngestionBatchRepository().claim_execution(
+            queued.id, queued.generation, config.managed_batch, db
+        )
+        await db.commit()
+    statements = []
+
+    def observe(connection, cursor, statement, parameters, context, executemany):
+        statements.append(statement.lower())
+
+    engine = maker.kw["bind"].sync_engine
+    event.listen(engine, "before_cursor_execute", observe)
+    try:
+        async with maker() as db:
+            await service.managed_target(activated.dashboard_id, db, lock=True)
+            await db.rollback()
+        config.managed_batch.heartbeat_seconds = 1
+        stop = asyncio.Event()
+        heartbeat = asyncio.create_task(
+            execution_heartbeat(claim, maker, config, stop, threading.Event())
+        )
+        await asyncio.sleep(1.2)
+        stop.set()
+        await heartbeat
+    finally:
+        event.remove(engine, "before_cursor_execute", observe)
+    assert statements and not any(
+        "from aggregated_data" in statement for statement in statements
+    )
+
+
+async def test_managed_preview_and_target_freshness_never_select_retained_aggregates(
+    managed_case,
+):
+    from sqlalchemy import event
+    from mkobi.models.dashboard_package import (
+        DashboardPackageApplyRequest,
+        DashboardPackagePreviewRequest,
+    )
+    from mkobi.services.dashboard_package_service import DashboardPackageService
+
+    maker, service, activated, _ = managed_case
+    await run(managed_case, await admit(managed_case, [[source_row()]]))
+    retained = await snapshot(managed_case)
+    assert retained[0], "a retained aggregate row must exist to surface a selectin load"
+    package = DashboardPackageService(ManagedDashboardGuard(service.guard.actor_user_id))
+    statements = []
+
+    def observe(connection, cursor, statement, parameters, context, executemany):
+        statements.append(statement.lower())
+
+    engine = maker.kw["bind"].sync_engine
+    event.listen(engine, "before_cursor_execute", observe)
+    try:
+        async with maker() as db:
+            preview = await package.preview(
+                "theiss", DashboardPackagePreviewRequest(dashboard_id=activated.dashboard_id), db
+            )
+            await db.rollback()
+        assert preview.dashboard_id == activated.dashboard_id
+        async with maker() as db:
+            applied = await package.apply(
+                "theiss", DashboardPackageApplyRequest(dashboard_id=activated.dashboard_id), db
+            )
+            await db.rollback()
+        assert applied.changed is False and applied.binding is not None
+    finally:
+        event.remove(engine, "before_cursor_execute", observe)
+    assert statements and not any(
+        "from aggregated_data" in statement for statement in statements
+    )
+
+
+async def test_changed_revision_repeats_only_period_warning_and_cancel_preserves_data(
+    managed_case,
+):
+    from mkobi.models.ingestion_batch import BatchLoadRequest
+
+    maker, service, activated, _ = managed_case
+    await run(managed_case, await admit(managed_case, [[source_row()]]))
+    warning = await run(
+        managed_case,
+        await admit(
+            managed_case,
+            [[source_row(targetAudience="Another", tvCompanyName="Another")]],
+        ),
+    )
+    assert warning.status == State.AWAITING_CONFIRMATION
+    async with maker() as db:
+        loaded = await service.load(
+            activated.dashboard_id,
+            warning.id,
+            BatchLoadRequest(
+                generation=warning.generation, warning_revision=warning.warning_revision
+            ),
+            db,
+        )
+    await run(
+        managed_case,
+        await admit(managed_case, [[source_row(researchDate="2025-01-01")]]),
+    )
+    warned_again = await run(managed_case, loaded)
+    assert (
+        warned_again.status == State.AWAITING_CONFIRMATION
+        and warned_again.warning_revision == 2
+    )
+    before = await snapshot(managed_case)
+    async with maker() as db:
+        cancelled = await service.cancel(activated.dashboard_id, warning.id, db)
+    assert cancelled.status == State.CANCELLED
+    assert await snapshot(managed_case) == before
+
+
+@pytest.mark.parametrize("clear_first", [True, False])
+async def test_clear_and_publication_both_lock_orders_never_resurrect_data(
+    managed_case, monkeypatch, clear_first
+):
+    import asyncio
+    import threading
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    maker, service, activated, _ = managed_case
+    batch = await admit(managed_case, [[source_row()]])
+    release = threading.Event()
+    prepared = threading.Event()
+    stored = asyncio.Event()
+    proceed = asyncio.Event()
+    original_prepare = worker.prepare_batch
+
+    def paused_prepare(*args, **kwargs):
+        result = original_prepare(*args, **kwargs)
+        prepared.set()
+        release.wait(8)
+        return result
+
+    original_save = worker.StorageManager.save_aggregates
+
+    async def paused_save(store, *args, **kwargs):
+        result = await original_save(store, *args, **kwargs)
+        stored.set()
+        await proceed.wait()
+        return result
+
+    monkeypatch.setattr(
+        worker,
+        "prepare_batch" if clear_first else "unused",
+        paused_prepare,
+        raising=False,
+    )
+    if not clear_first:
+        monkeypatch.setattr(worker.StorageManager, "save_aggregates", paused_save)
+    execution = asyncio.create_task(run(managed_case, batch))
+
+    async def clear():
+        async with maker() as db:
+            return await service.clear(activated.dashboard_id, db)
+
+    try:
+        if clear_first:
+            assert await asyncio.to_thread(prepared.wait, 5)
+            cleared = await clear()
+        else:
+            await asyncio.wait_for(stored.wait(), 5)
+            clearing = asyncio.create_task(clear())
+            await asyncio.sleep(0.1)
+            assert not clearing.done()
+            proceed.set()
+            cleared = await clearing
+    finally:
+        release.set()
+        proceed.set()
+    result = await execution
+    assert result.status == (State.FAILED if clear_first else State.COMPLETED)
+    rows, state, years = await snapshot(managed_case)
+    assert not rows and not years and state.reset_epoch == 1 and state.status == "empty"
+    assert cleared.data_state == state
+
+
+@pytest.mark.parametrize("change", ["definition", "processor", "runtime", "epoch"])
+async def test_frozen_definition_runtime_processor_and_epoch_refuse_stale_batch(
+    managed_case, change
+):
+    maker, _, activated, _ = managed_case
+    batch = await admit(managed_case, [[source_row()]])
+    async with maker() as db:
+        dashboard = await db.get(Dashboard, activated.dashboard_id)
+        config = dict(dashboard.config)
+        if change == "epoch":
+            state = dict(config.get("package_data_state", {}))
+            state["reset_epoch"] = 1
+            config["package_data_state"] = state
+        else:
+            binding = dict(config["package_binding"])
+            if change == "definition":
+                binding["definition_revision"] += 1
+            elif change == "processor":
+                binding["processor_version"] = "999"
+            else:
+                from uuid import uuid4
+
+                runtime = dict(binding["runtime_ids"])
+                runtime["graphs"] = {
+                    **runtime["graphs"],
+                    next(iter(runtime["graphs"])): str(uuid4()),
+                }
+                binding["runtime_ids"] = runtime
+            config["package_binding"] = binding
+        dashboard.config = config
+        await db.commit()
+    result = await run(managed_case, batch)
+    assert result.status == State.FAILED and result.result is None
+    assert not (await snapshot(managed_case))[0]
+
+
+async def test_fresh_user_revocation_while_waiting_for_dashboard_lock_blocks_publication(
+    managed_case, monkeypatch
+):
+    import asyncio
+    from sqlalchemy import update
+    from mkobi.db.models.user import User
+    from mkobi.db.advisory_lock import acquire_dashboard_rebuild_lock
+    from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+
+    maker, service, activated, _ = managed_case
+    batch = await admit(managed_case, [[source_row()]])
+    reached = asyncio.Event()
+    original = ManagedDashboardGuard.lock_dashboard
+
+    async def waiting(guard, *args, **kwargs):
+        reached.set()
+        return await original(guard, *args, **kwargs)
+
+    monkeypatch.setattr(ManagedDashboardGuard, "lock_dashboard", waiting)
+    async with maker() as holder:
+        await acquire_dashboard_rebuild_lock(holder, activated.dashboard_id)
+        execution = asyncio.create_task(
+            run_ingestion_batch(
+                batch.id, batch.generation, maker=maker, config=managed_case[3]
+            )
+        )
+        await asyncio.wait_for(reached.wait(), 5)
+        async with maker() as db:
+            await db.execute(
+                update(User)
+                .where(User.id == service.guard.actor_user_id)
+                .values(is_active=False)
+            )
+            await db.commit()
+        await holder.rollback()
+        await execution
+    async with maker() as db:
+        current = await IngestionBatchRepository().get(batch.id, db)
+        assert current.status == State.FAILED and current.result is None
+    assert not (await snapshot(managed_case))[0]
+
+
+async def test_completion_that_returns_after_live_deadline_rolls_back(managed_case, monkeypatch):
+    import asyncio
+    from sqlalchemy import func
+    from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+    from mkobi.services.ingestion_batch_reconciliation import IngestionBatchReconciler
+    maker, _, _, config = managed_case
+    await run(managed_case, await admit(managed_case, [[source_row()]]))
+    before = await snapshot(managed_case)
+    config.managed_batch = config.managed_batch.model_copy(update={
+        "db_statement_timeout_seconds": 1, "db_lock_timeout_seconds": 1,
+        "lease_safety_margin_seconds": 1, "heartbeat_seconds": 1, "execution_lease_seconds": 3})
+    batch = await admit(managed_case, [[source_row(researchDate="2025-01-01")]])
+    original = IngestionBatchRepository.complete_publication
+    async def late(repo, *args, **kwargs):
+        result = await original(repo, *args, **kwargs)
+        await asyncio.sleep(3.1)
+        return result
+    monkeypatch.setattr(IngestionBatchRepository, "complete_publication", late)
+    result = await run(managed_case, batch)
+    assert result.status == State.PREPARING and result.result is None
+    assert await snapshot(managed_case) == before
+    async with maker() as db:
+        current = await IngestionBatchRepository().get(batch.id, db)
+        assert current.lease_deadline <= await db.scalar(select(func.clock_timestamp()))
+    async def deliver(*args):
+        return None
+    monkeypatch.setattr("mkobi.services.ingestion_batch_reconciliation.ensure_batch_delivery", deliver)
+    await IngestionBatchReconciler(config).recover(current, maker)
+    recovered = await status_of(managed_case, batch.id)
+    assert recovered.status == State.QUEUED and recovered.generation == batch.generation + 1
+    assert await snapshot(managed_case) == before
+
+async def test_blocked_external_heartbeat_shutdown_is_bounded(managed_case, monkeypatch):
+    import asyncio
+    import threading
+    import time
+    from sqlalchemy.exc import DBAPIError
+    from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+    from mkobi.workers.ingestion_batch_worker import execution_heartbeat, stop_heartbeat
+    maker, _, _, config = managed_case
+    batch = await admit(managed_case, [[source_row()]])
+    config.managed_batch.db_statement_timeout_seconds = 1
+    config.managed_batch.db_lock_timeout_seconds = 1
+    config.managed_batch.heartbeat_seconds = 1
+    repo = IngestionBatchRepository()
+    async with maker() as db:
+        claim = await repo.claim_execution(batch.id, 1, config.managed_batch, db)
+        await db.commit()
+    reached = asyncio.Event()
+    original = IngestionBatchRepository.renew_execution
+    async def attempting(repository, *args, **kwargs):
+        reached.set()
+        return await original(repository, *args, **kwargs)
+    monkeypatch.setattr(IngestionBatchRepository, "renew_execution", attempting)
+    stop, cancelled = asyncio.Event(), threading.Event()
+    async with maker() as holder:
+        await holder.execute(select(IngestionBatch.id).where(IngestionBatch.id == batch.id).with_for_update())
+        heartbeat = asyncio.create_task(execution_heartbeat(claim, maker, config, stop, cancelled))
+        await asyncio.wait_for(reached.wait(), 3)
+        started = time.monotonic()
+        with pytest.raises(DBAPIError):
+            await stop_heartbeat(heartbeat, stop, config)
+        assert time.monotonic() - started < 3 and cancelled.is_set()
+        await holder.rollback()
+    current = await status_of(managed_case, batch.id)
+    assert current.status == State.PREPARING and current.result is None
+    assert not (await snapshot(managed_case))[0]
+
+
+async def test_option_overflow_refuses_complete_publication(managed_case):
+    config = managed_case[3]
+    config.data.max_filter_dim_values = 1
+    batch = await admit(managed_case, [[source_row(), source_row(targetAudience="Other")]])
+    result = await run(managed_case, batch)
+    assert result.status == State.FAILED and result.result is None
+    rows, state, years = await snapshot(managed_case)
+    assert not rows and not years and state.published_revision is None
+
+async def test_represented_dates_query_is_graph_scoped_and_uncapped(managed_case):
+    from datetime import date, timedelta
+    from sqlalchemy import insert
+    from mkobi.db.repositories.aggregated_data_repo import AggregatedDataRepository
+    maker, _, activated, config = managed_case
+    dates = tuple(date(2020, 1, 1) + timedelta(days=i) for i in range(1101))
+    graphs = list(activated.binding.runtime_ids.graphs.values())
+    async with maker() as db:
+        await db.execute(insert(AggregatedData), [
+            {"dashboard_id": activated.dashboard_id, "graph_id": graphs[0],
+             "dims": {"date": d.isoformat()}, "metrics": {"RtgPerSum": 1}} for d in dates[:-1]])
+        await db.execute(insert(AggregatedData), [{"dashboard_id": activated.dashboard_id,
+            "graph_id": graphs[1], "dims": {"date": dates[-1].isoformat()}, "metrics": {"RtgPerSum": 1}}])
+        await db.commit()
+        config.data.max_rows_total = config.data.max_rows_per_graph = 1
+        actual = await AggregatedDataRepository().represented_dates_for_graph(activated.dashboard_id, graphs[0], db, dates)
+    assert actual == set(dates[:-1]) and dates[-1] not in actual

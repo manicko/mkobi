@@ -3,10 +3,16 @@
 from typing import Any, cast
 from uuid import UUID, uuid4, uuid5
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.dashboard_packages.models import DashboardPackageDefinition
 from mkobi.dashboard_packages.registry import load_dashboard_package
+from mkobi.db.models.dashboard import Dashboard
+from mkobi.db.models.filters import Filter
+from mkobi.db.models.graphs import Graph
+from mkobi.db.models.layout import Layout
+from mkobi.db.models.processing_configs import ProcessingConfig
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.db.repositories.processing_config_repo import ProcessingConfigRepository
@@ -34,6 +40,17 @@ PACKAGE_RUNTIME_NAMESPACE = UUID("14aac124-d472-518d-807c-7157d1066b1c")
 def runtime_id(dashboard_id: UUID, package_key: str, kind: str, local_key: str) -> UUID:
     """Derive initial identities from immutable package-local keys."""
     return uuid5(PACKAGE_RUNTIME_NAMESPACE, f"{dashboard_id}:{package_key}:{kind}:{local_key}")
+
+
+# Freshness inspection reads only the columns ownership/diffing needs. Selecting an
+# ORM entity would trigger its selectin relationships, materializing retained
+# aggregates (Graph.aggregated_data) and the dashboards that own them.
+_GRAPH_DIFF_COLUMNS = (
+    Graph.dashboard_id, Graph.name, Graph.type, Graph.dimensions, Graph.metrics, Graph.config,
+)
+_FILTER_DIFF_COLUMNS = (Filter.name, Filter.type, Filter.config)
+_LAYOUT_DIFF_COLUMNS = (Layout.name, Layout.definition)
+_PROCESSING_DIFF_COLUMNS = (ProcessingConfig.settings,)
 
 
 def _graph_projection(definition: DashboardPackageDefinition) -> dict[str, dict[str, Any]]:
@@ -104,7 +121,7 @@ class DashboardPackageService(IDashboardPackageService):
         if dashboard_id is None:
             await self.guard.authorize(db)
             return None
-        dashboard = await self.guard.lock_dashboard(dashboard_id, db, authorize=False)
+        dashboard = await self.guard.lock_dashboard(dashboard_id, db, authorize=False, load_relationships=False)
         await self.guard.authorize(db, dashboard_id)
         if dashboard is None:
             raise AppException(code=ErrorCode.DASHBOARD_NOT_FOUND, detail="Dashboard not found")
@@ -122,55 +139,69 @@ class DashboardPackageService(IDashboardPackageService):
         ids = old.runtime_ids.model_copy(deep=True) if old else DashboardPackageRuntimeIds()
         changes: list[DashboardPackageChange] = []
         expected_groups = (
-            (PackageEntityKind.GRAPH, ids.graphs, self.graph_repo, _graph_projection(definition)),
-            (PackageEntityKind.FILTER, ids.filters, self.filter_repo, _filter_projection(definition, dashboard_id)),
-            (PackageEntityKind.LAYOUT, ids.layouts, self.layout_repo,
+            (PackageEntityKind.GRAPH, ids.graphs, _GRAPH_DIFF_COLUMNS, _graph_projection(definition)),
+            (PackageEntityKind.FILTER, ids.filters, _FILTER_DIFF_COLUMNS,
+             _filter_projection(definition, dashboard_id)),
+            (PackageEntityKind.LAYOUT, ids.layouts, _LAYOUT_DIFF_COLUMNS,
              {"layout": {"name": owned_name(dashboard_id, "layout"), "definition": definition.layout.model_dump(mode="json")}}),
         )
-        for kind, mapping, repo, expected in expected_groups:
+        keys = {
+            PackageEntityKind.GRAPH: Graph.id,
+            PackageEntityKind.FILTER: Filter.id,
+            PackageEntityKind.LAYOUT: Layout.id,
+        }
+        for kind, mapping, columns, expected in expected_groups:
+            key_column = keys[kind]
             if len(set(mapping.values())) != len(mapping):
                 raise AppException(code=ErrorCode.VALIDATION_ERROR, detail="Duplicate runtime identities")
             for key in list(mapping):
                 if key not in expected:
-                    obj = await repo.get(mapping[key], db)
-                    if obj is not None:
-                        await db.refresh(obj)
-                        self._verify_owned(obj, kind, dashboard_id, key)
+                    row = await self._runtime_row(columns, key_column == mapping[key], db)
+                    if row is not None:
+                        self._verify_owned(row, kind, dashboard_id, key)
                     changes.append(DashboardPackageChange(entity=kind, local_key=key,
                         action=PackageDiffAction.REMOVE, runtime_id=mapping[key],
                         data_impact=kind == PackageEntityKind.GRAPH))
             for key, fields in expected.items():
                 existed = key in mapping
                 identity = mapping.setdefault(key, runtime_id(dashboard_id, definition.manifest.key, kind, key))
-                obj = await repo.get(identity, db)
-                if obj is not None:
-                    await db.refresh(obj)
+                row = await self._runtime_row(columns, key_column == identity, db)
+                if row is not None:
                     if not existed:
                         raise AppException(code=ErrorCode.VALIDATION_ERROR, detail="Runtime identity collision")
-                    self._verify_owned(obj, kind, dashboard_id, key)
-                differs = obj is None or any(getattr(obj, name) != value for name, value in fields.items())
-                if kind == PackageEntityKind.FILTER and obj is not None:
+                    self._verify_owned(row, kind, dashboard_id, key)
+                differs = row is None or any(getattr(row, name) != value for name, value in fields.items())
+                if kind == PackageEntityKind.FILTER and row is not None:
                     refs = await self.bind_repo.get_filter_dashboards(identity, db)
                     if set(refs) - {dashboard_id}:
                         raise AppException(code=ErrorCode.VALIDATION_ERROR, detail="Package filter ownership drift")
                     differs = differs or dashboard_id not in refs
                 if kind == PackageEntityKind.LAYOUT and old:
-                    dashboard = await self.dashboard_repo.get(dashboard_id, db)
-                    differs = differs or dashboard is None or dashboard.layout_id != identity
+                    layout_id = await db.scalar(
+                        select(Dashboard.layout_id).where(Dashboard.id == dashboard_id)
+                    )
+                    differs = differs or layout_id != identity
                     refs = await self.layout_repo.get_dashboard_ids_for_layout(identity, db)
                     if set(refs) - {dashboard_id}:
                         raise AppException(code=ErrorCode.VALIDATION_ERROR, detail="Package layout ownership drift")
                 if differs:
                     changes.append(DashboardPackageChange(entity=kind, local_key=key,
-                        action=PackageDiffAction.CREATE if obj is None else PackageDiffAction.UPDATE,
+                        action=PackageDiffAction.CREATE if row is None else PackageDiffAction.UPDATE,
                         runtime_id=identity))
-        config = await self.processing_repo.get(dashboard_id, db) if old else None
-        if config is not None:
-            await db.refresh(config)
+        config = (
+            await self._runtime_row(_PROCESSING_DIFF_COLUMNS,
+                                    ProcessingConfig.dashboard_id == dashboard_id, db)
+            if old else None
+        )
         if config is None or config.settings != _processing_projection(definition):
             changes.append(DashboardPackageChange(entity=PackageEntityKind.PROCESSING,
                 local_key="processing", action=PackageDiffAction.CREATE if config is None else PackageDiffAction.UPDATE))
         return changes, ids
+
+    @staticmethod
+    async def _runtime_row(columns: tuple[Any, ...], key: Any, db: AsyncSession) -> Any:
+        """Column-only freshness read; relationship loading would pull retained aggregates."""
+        return (await db.execute(select(*columns).where(key))).one_or_none()
 
     @staticmethod
     def _verify_owned(obj: Any, kind: PackageEntityKind, dashboard_id: UUID, key: str) -> None:
@@ -216,7 +247,7 @@ class DashboardPackageService(IDashboardPackageService):
         dashboard = await self._target(package_key, request.dashboard_id, db)
         dashboard_id = request.dashboard_id or uuid4()
         if dashboard is None:
-            await self.guard.lock_dashboard(dashboard_id, db, authorize=False)
+            await self.guard.lock_dashboard(dashboard_id, db, authorize=False, load_relationships=False)
             await self.guard.authorize(db)
         preview, ids = await self._preview(definition, dashboard, dashboard_id, db)
         if preview.requires_acknowledgement and not request.acknowledge_data_invalidation:
