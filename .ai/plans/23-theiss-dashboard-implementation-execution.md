@@ -257,6 +257,12 @@ Revision contract for later integration: first nonempty publication starts at1, 
 
 Keep real-export sizing and API-worker container visibility as B07 measured gates. Existing100MiB expanded-member defaults knowingly reject the measured representative until explicit measured overrides; finite development refusal limits are not an export-capacity promise. Parent must preserve missing historical builder command as an environment limitation, not an executed check.
 
+### B03-B preparation handoff
+
+The B document in [remaining B03 tasks](../tasks/THEISS-B03-remaining.yaml) now specifies the checked lazy loader, minimal version-aware trusted processor lookup, immutable preparation metadata, serial per-graph daily reduction, cumulative subtotal-plus-merge budgets, globally unique exact-key Parquet merge and bounded publication-record iterator. It owns only those preparation/contract modules and focused tests; it writes no database data. Existing eager loader contracts and B01 validation barriers remain preserved.
+
+Current A names were inspected while implementation was in progress: `FrozenBatchContext`, `BatchAdmission`, `ExecutionClaim`, `BatchCounts`, `BatchPreparation`, `ManagedBatchSettings` and `BatchStaging`. They remain provisional until A acceptance and final signature refresh. B is blocked on accepted A and its own independent Validator GO. Installed Polars1.41.2 grouped streaming/Parquet behavior is an Implementor runtime proof, not a static guarantee. No tests or real exports were run/read by Planner.
+
 ## B04 preparation
 
 [Preparatory query audit](./_code-context/theiss-b04-query-context.md) identifies capped-before-grouping reads, unconditional legacy predicates, absent managed calculations/unavailable values, ISO comparison gaps and generation consistency. Refresh accepted B02/B03 interfaces before Researcher and Planner choose the implementation. B04 owns contextual managed options alongside chart queries; B05 consumes the resulting contract. No query implementation or runtime acceptance yet.
