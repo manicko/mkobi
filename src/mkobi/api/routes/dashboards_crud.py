@@ -167,6 +167,8 @@ async def create_dashboard_endpoint(
             result.name,
         )
         return result
+    except AppException:
+        raise
     except ValueError as e:
         logger.warning("Validation error creating dashboard: %s", e)
         raise AppException(

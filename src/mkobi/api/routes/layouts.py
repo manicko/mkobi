@@ -105,6 +105,8 @@ async def create_layout_endpoint(
             db=db,
         )
         return result
+    except AppException:
+        raise
     except ValueError as e:
         logger.warning("Validation error creating layout: %s", e)
         raise AppException(

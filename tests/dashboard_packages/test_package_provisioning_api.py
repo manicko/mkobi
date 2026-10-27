@@ -3,16 +3,22 @@
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from mkobi.api.routes.dashboard_packages import apply_dashboard_package_endpoint
 from mkobi.api import deps
 from mkobi.api.routes.dashboards import router as dashboard_router
 from mkobi.api.routes.graphs import router as graph_router
+from mkobi.api.routes.layouts import router as layout_router
+from mkobi.db.models.access import DashboardAccess
 from mkobi.db.models.dashboard import Dashboard
+from mkobi.db.models.filters import Filter
+from mkobi.db.models.graphs import Graph
+from mkobi.db.models.layout import Layout
+from mkobi.db.models.processing_configs import ProcessingConfig
 from mkobi.db.models.user import User
 from mkobi.models.dashboard_package import DashboardPackageApplyRequest, DashboardPackagePreviewRequest
-from mkobi.models.enums import DashboardPermission, UserRole
+from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
 from mkobi.models.user import UserRead
 from mkobi.services.dashboard_package_service import DashboardPackageService
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
@@ -124,3 +130,83 @@ async def test_http_managed_mutation_paths_reject_system_admin(package_env, oper
             response = await client.put(f"/dashboards/{dashboard_id}", json={"config": {"graph_types": ["bar"]}})
     assert response.status_code == 403, response.text
     assert response.json()["code"] == "PERMISSION_DENIED"
+
+
+@pytest.mark.parametrize("operation", ["reserved_layout", "dashboard_package_state"])
+async def test_http_create_guards_preserve_problem_details_without_writes(package_env, operation):
+    maker, actor, service = package_env
+    tables = (Dashboard, Layout, Graph, Filter, DashboardAccess, ProcessingConfig)
+    async with maker() as db:
+        current_user = UserRead.model_validate(await db.get(User, actor))
+        before = [await db.scalar(select(func.count()).select_from(table)) for table in tables]
+    app = FastAPI()
+    add_exception_handlers(app)
+    app.include_router(dashboard_router)
+    app.include_router(layout_router)
+
+    async def session():
+        async with maker() as db:
+            yield db
+
+    app.dependency_overrides[deps.get_db_dependency] = session
+    app.dependency_overrides[deps.get_current_user_dependency] = lambda: current_user
+    app.dependency_overrides[deps.get_managed_dashboard_guard] = lambda: service.guard
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        if operation == "reserved_layout":
+            response = await client.post("/layouts", json={"name": "pkg.reserved.layout", "definition": {}})
+        else:
+            response = await client.post("/dashboards/", json={
+                "name": "Forged managed dashboard",
+                "config": {"graph_types": ["bar"], "package_data_state": {"status": "empty", "reset_epoch": 0}},
+            })
+    assert response.status_code == 403, response.text
+    assert response.headers["content-type"].startswith("application/problem+json")
+    problem = response.json()
+    assert problem["code"] == ErrorCode.PERMISSION_DENIED
+    assert problem["status"] == 403
+    assert {"type", "title", "detail"}.issubset(problem)
+    async with maker() as observer:
+        after = [await observer.scalar(select(func.count()).select_from(table)) for table in tables]
+    assert after == before
+
+
+async def test_http_package_preview_apply_and_noop_serialize_complete_contract(package_env):
+    maker, actor, service = package_env
+    async with maker() as db:
+        current_user = UserRead.model_validate(await db.get(User, actor))
+    app = FastAPI()
+    add_exception_handlers(app)
+    app.include_router(dashboard_router)
+
+    async def session():
+        async with maker() as db:
+            yield db
+
+    app.dependency_overrides[deps.get_db_dependency] = session
+    app.dependency_overrides[deps.get_current_user_dependency] = lambda: current_user
+    app.dependency_overrides[deps.get_managed_dashboard_guard] = lambda: service.guard
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        preview = await client.post("/dashboards/packages/theiss/preview", json={})
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["dashboard_id"] is None
+        assert len([change for change in preview.json()["changes"] if change["entity"] == "graph"]) == 11
+        async with maker() as observer:
+            assert not list(await observer.scalars(select(Dashboard).where(Dashboard.created_by == actor)))
+        applied = await client.post("/dashboards/packages/theiss/apply", json={"name": "HTTP managed instance"})
+        assert applied.status_code == 200, applied.text
+        activated = applied.json()
+        assert activated["changed"] is True
+        assert len(activated["binding"]["snapshot"]["charts"]) == 11
+        assert len(activated["binding"]["runtime_ids"]["graphs"]) == 11
+        assert activated["data_state"]["status"] == "empty"
+        request = {"dashboard_id": activated["dashboard_id"]}
+        target_preview = await client.post("/dashboards/packages/theiss/preview", json=request)
+        assert target_preview.status_code == 200, target_preview.text
+        assert target_preview.json()["changes"] == []
+        noop = await client.post("/dashboards/packages/theiss/apply", json=request)
+        assert noop.status_code == 200, noop.text
+        assert noop.json()["changed"] is False
+        assert noop.json()["binding"] == activated["binding"]
+    async with maker() as observer:
+        dashboard = await observer.get(Dashboard, activated["dashboard_id"])
+        assert dashboard.config["package_binding"] == activated["binding"]
