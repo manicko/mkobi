@@ -1080,6 +1080,133 @@ A caller outside that audience receives `403` whether or not the dashboard exist
 
 ---
 
+## Managed Dashboard Query
+
+A managed dashboard — one whose `dashboard.config` carries an activated
+`package_binding` — does not serve charts through the legacy
+`GET /data/aggregated` fan-in. Instead it answers every requested chart and
+contextual option page in **one** request, computed inside a single
+`REPEATABLE READ` snapshot so the returned "generation" describes one coherent
+data state. The resource definition (the binding snapshot) and the published
+data state are both read inside that snapshot; a concurrent publish or clear
+cannot interleave with a calculation.
+
+### 33. Calculate Managed Dashboard Charts and Contextual Options
+
+| Attribute      | Value                                                              |
+| -------------- | ------------------------------------------------------------------ |
+| **Method**     | `POST`                                                             |
+| **Path**       | `/api/v1/dashboards/{dashboard_id}/package-query`                   |
+| **Auth level** | `VIEW` (re-checked inside the snapshot by `ManagedDashboardGuard`) |
+
+The authenticated actor's UUID is the sole input taken from the request
+session; the managed query never reads or commits that session's transaction.
+
+**Path parameters:**
+
+| Parameter       | Type | Description              |
+| --------------- | ---- | ------------------------ |
+| `dashboard_id`  | UUID | Target dashboard ID      |
+
+**Request body** (`DashboardPackageQueryRequest`, all fields closed and frozen):
+
+| Field                  | Type                             | Default | Description |
+| ---------------------- | -------------------------------- | ------- | ----------- |
+| `chart_ids`            | `list[str] \| null`              | `null`  | `null` = all charts; `[]` = options-only discovery. Duplicates refused (422). Max 64. |
+| `measure`              | `str \| null`                    | `null`  | Selected measure id; resolves to the resource default. |
+| `audience`             | `str \| null`                    | `null`  | **Required** when any chart is requested. |
+| `category`             | `str \| null`                    | `null`  | Row category filter. |
+| `advertisers`          | `list[str]`                      | `[]`    | Advertiser membership filter. Max 10,000 values. |
+| `date_interval`        | `QueryDateInterval \| null`      | `null`  | Inclusive `{start, end}` date pair; reversed refused (422). |
+| `display_brands`       | `list[str]`                      | `[]`    | Brands pooled as `BRAND`; unselected folded into pooled `OTHERS`. Max 10,000. |
+| `profile_year`         | `int \| null`                    | `null`  | ISO year for profile-period charts. |
+| `active_week_threshold`| `float \| null`                  | `null`  | Non-negative threshold for scatter active-week qualification. |
+| `options`              | `list[QueryOptionControl]`       | `[]`    | Contextual paged option discovery requests. Max 8. |
+| `expected_generation`  | `ExpectedGeneration \| null`     | `null`  | Stale-client cache guard (see below). |
+
+Each `QueryOptionControl` carries `control_id` (1–256 chars), `offset` (≥ 0), and `limit` (1–200).
+
+**Generation / snapshot semantics:**
+
+Every request may carry `expected_generation`:
+
+```json
+{
+  "published_revision": 3,
+  "reset_epoch": 0,
+  "definition_revision": 2,
+  "fingerprint": "sha256-of-resource-snapshot"
+}
+```
+
+The service computes the **actual** generation from the binding and data state it
+observes inside its own `REPEATABLE READ` snapshot, then compares all four
+fields. If any differ the response is `409`
+`DASHBOARD_PACKAGE_GENERATION_CONFLICT` — a recoverable cache conflict — and
+the client **refetches the whole dashboard under the new generation**. This is
+distinct from `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` (also 409), which means the
+retained data is genuinely incompatible with the activated definition and a
+reupload is required. The generation-conflict path never returns a partially
+calculated response.
+
+**Snapshot lifecycle:**
+
+The endpoint opens a fresh session via `get_dashboard_query_session()` in
+`src/mkobi/db/session.py`. That helper sets `REPEATABLE READ` on a connection
+*before its first SQL statement*, shares the existing pool and engine, and
+changes no global engine setting. The session is rolled back and closed on
+every exit path — it never commits. A transaction-local
+`statement_timeout` (see `managed_query_timeout_seconds` in
+[Configuration](../06-backend/configuration.md#environment-variables)) bounds the whole
+operation; a timeout surfaces as `503` `SERVICE_UNAVAILABLE`, never a partial
+result.
+
+**Response** (`200 OK` — `DashboardPackageQueryResponse`): one coherent generation:
+
+| Field                  | Type                          | Description |
+| ---------------------- | ----------------------------- | ----------- |
+| `generation`           | `DashboardQueryGeneration`    | The single generation every result belongs to. |
+| `context`              | `QueryContext`                | Frozen measure vocabulary, declared controls, business timezone, reference date. |
+| `charts`               | `list[ChartResult]`           | Per-chart calculated rows, comparisons, annotations, scatter points/summaries. |
+| `options`              | `list[OptionPage]`            | Paged contextual option candidates plus selected-value validity. |
+| `coverage`             | `CoverageMetadata`            | Observed-only date range and gap evidence (never a source-completeness claim). |
+| `total_returned_rows`  | `int`                         | Sum of rows placed across all complete charts. |
+| `output_limit_reached` | `bool`                        | True if any chart was output-limited. |
+
+Each `ChartResult` carries a `DashboardQueryRowStatus` (`complete`, `empty`,
+`output_limit`, `unavailable`) — see
+[Database Enums](../09-database/enums.md#19-dashboardqueryrowstatus). A
+`complete` chart carries its typed rows; an `output_limit` chart carries only
+its `true_row_count` and no partial payload, so a partial ratio or population
+mean can never be served. Every numerical value is a `TypedValue` that is either
+a finite number (a real `0` is a real `0`) or `null` paired with a
+`DashboardQueryValueReason` such as `no_data`, `no_current_data`,
+`no_prior_data`, `zero_denominator`, `no_qualifying_weeks`,
+ `no_defined_aww`, `missing_iso_week`, `output_limit` — see
+ [Database Enums](../09-database/enums.md#21-dashboardqueryvaluereason).
+
+**Error responses:**
+
+| Status | Condition                                      | Error code                               | Detail |
+| ------ | ---------------------------------------------- | ---------------------------------------- | ------ |
+| `403`  | Actor lacks `VIEW` (checked in-snapshot)       | `ACCESS_DENIED` / `PERMISSION_DENIED`    | Insufficient package or dashboard permission |
+| `404`  | Dashboard not found                            | `DASHBOARD_NOT_FOUND`                    | Dashboard not found |
+| `409`  | Expected generation no longer matches current  | `DASHBOARD_PACKAGE_GENERATION_CONFLICT`  | Dashboard generation changed |
+| `409`  | Retained data incompatible with definition     | `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`    | Dashboard data requires reupload |
+| `422`  | No activated package binding                   | `VALIDATION_ERROR`                       | Managed dashboard query requires an activated package |
+| `422`  | Unknown chart/control reference or malformed payload | `VALIDATION_ERROR`               | Request validation failed |
+| `503`  | Statement timeout or backend unavailable       | `SERVICE_UNAVAILABLE`                    | Service unavailable |
+
+> **The two 409 codes are intentionally distinct.** `DASHBOARD_PACKAGE_GENERATION_CONFLICT`
+> is a recoverable stale-client condition: refetch under the new generation.
+> `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` is an unrecoverable data-state condition:
+> the published aggregates cannot be served under the activated definition until the
+> data is reuploaded. See the
+> [Conflict Errors table](../08-security/error-format.md#errorcode-reference-table)
+> for the full distinction.
+
+---
+
 ## Data Access Pattern
 
 Aggregated data is served through the data endpoints (see [Data API](../03-processing/processing-api.md) and [Data Flow](../00-overview/data-flow.md)). The typical flow:
@@ -1308,4 +1435,6 @@ The `check_dashboard_access` function verifies the user's permission against the
 - [Processing API](../03-processing/processing-api.md) — Upload, processing triggers, and aggregated data retrieval
 - [Security Overview](../08-security/) — CORS, rate limiting, credential enforcement
 - [Frontend Pages](../07-frontend/pages.md) — UI pages consuming the dashboards API
-- [Database Enums](../09-database/enums.md) — `GraphType`, `FilterType` StrEnum definitions
+- [Database Enums](../09-database/enums.md) — `GraphType`, `FilterType`, and managed-query StrEnums (`DashboardQueryGroupKind`, `DashboardQueryRowStatus`, `DashboardQueryCoverage`, `DashboardQueryValueReason`)
+- [Configuration](../06-backend/configuration.md) — `DATA__MANAGED_QUERY_TIMEOUT_SECONDS` snapshot timeout
+- [Error Format](../08-security/error-format.md) — RFC 7807 error codes, including `DASHBOARD_PACKAGE_GENERATION_CONFLICT` and `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`

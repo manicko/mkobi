@@ -310,6 +310,8 @@ export function DashboardForm() {
 | `EMAIL_ALREADY_EXISTS` | 409 | Email already exists |
 | `FILTER_ALREADY_BOUND` | 409 | Filter already bound |
 | `DUPLICATE_RESOURCE` | 409 | Duplicate resource |
+| `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` | 409 | Dashboard data requires reupload (retained data incompatible with definition) |
+| `DASHBOARD_PACKAGE_GENERATION_CONFLICT` | 409 | Dashboard generation changed (stale client expected generation) |
 
 ### Processing Errors
 

@@ -162,3 +162,4 @@ CSV data → AggregationService.aggregate_for_dashboard()
 * [Processing Configuration](../03-processing/processing-api.md) — Upload, processing pipeline, and data endpoints
 * [Security Overview](../08-security/security-overview.md) — Rate limiting, file upload security, credential enforcement
 * [Task Queue](../03-processing/task-queue.md) — Historical record of the in-process queue and its removal
+* [Managed Dashboard Query](../02-dashboards/dashboards-api.md#33-calculate-managed-dashboard-charts-and-contextual-options) — Managed package-query endpoint, REPEATABLE READ snapshot, and generation semantics

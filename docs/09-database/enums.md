@@ -22,7 +22,7 @@ related:
 
 All fixed values in the system are defined as `StrEnum` classes in `src/mkobi/models/enums.py`. StrEnum members are string-valued, making them directly serializable and compatible with PostgreSQL ENUM types.
 
-**Total StrEnum classes:** 20
+**Total StrEnum classes:** 24
 
 ---
 
@@ -50,6 +50,10 @@ All fixed values in the system are defined as `StrEnum` classes in `src/mkobi/mo
 | 18 | `LeaseAcquisitionResult` | `acquired`, `not_acquired`, `unreachable`       | —                     | Redis reconciler lease acquisition |
 | 19 | `ReconcilerLeaseState`   | `unknown`, `holder`, `not_holder`, `unprotected` | —                    | Redis reconciler lease reporting  |
 | 20 | `ErrorCode`              | `UPPER_SNAKE_CASE` API error codes              | —                     | RFC 7807 error responses          |
+| 21 | `DashboardQueryGroupKind` | `brand`, `others` | — | Managed chart display groups |
+| 22 | `DashboardQueryRowStatus` | `complete`, `empty`, `output_limit`, `unavailable` | — | Managed chart result availability |
+| 23 | `DashboardQueryCoverage` | `observed_only` | — | Managed query coverage reporting |
+| 24 | `DashboardQueryValueReason` | `no_data`, `no_current_data`, `no_prior_data`, `zero_denominator`, `no_qualifying_weeks`, `no_defined_aww`, `missing_iso_week`, `output_limit` | — | Why a managed-query value is unavailable |
 
 ---
 
@@ -411,6 +415,107 @@ class ComponentSize(StrEnum):
 
 ---
 
+### 18. `DashboardQueryGroupKind`
+
+Defines collision-free display group identity for managed dashboard chart results.
+A real selected brand **named** `OTHERS` is `kind=BRAND` with `value=OTHERS`; every
+unselected brand is pooled into one `kind=OTHERS` group whose `value` is `null`.
+Identifying a group solely by its visible label would let those two collide.
+
+```python
+class DashboardQueryGroupKind(StrEnum):
+    BRAND = "brand"
+    OTHERS = "others"
+```
+
+| Value     | Description |
+| --------- | ----------- |
+| `brand`   | A separately displayed selected brand; `value` carries the exact brand name. |
+| `others`  | The single pooled unselected-brand group; `value` is `null`. |
+
+**Not a PostgreSQL ENUM** — used in the managed package-query response
+(`src/mkobi/models/dashboard_query.py`). The frontend mirrors it in
+`frontend/src/shared/types/enums.ts` as `DashboardQueryGroupKind`.
+
+---
+
+### 19. `DashboardQueryRowStatus`
+
+Defines the availability of one chart's calculated rows within a generation.
+
+```python
+class DashboardQueryRowStatus(StrEnum):
+    COMPLETE = "complete"
+    EMPTY = "empty"
+    OUTPUT_LIMIT = "output_limit"
+    UNAVAILABLE = "unavailable"
+```
+
+| Value          | Description |
+| -------------- | ----------- |
+| `complete`     | All rows calculated and returned (may be bounded by the output limit, in which case `output_limit` applies instead). |
+| `empty`        | No rows matched the scope; carries `true_row_count` / `returned_row_count` = 0 and no payload. |
+| `output_limit` | The true row count exceeds the output budget; carries only the true count and **no** partial payload, so a partial ratio or population mean is never served. |
+| `unavailable`  | The chart could not be calculated at all within the generation. |
+
+**Not a PostgreSQL ENUM** — used in the managed package-query response (`src/mkobi/models/dashboard_query.py`). The frontend mirrors it in
+`frontend/src/shared/types/enums.ts` as `DashboardQueryRowStatus`.
+
+---
+
+### 20. `DashboardQueryCoverage`
+
+Defines how far observed stored rows can be trusted as evidence of data.
+
+```python
+class DashboardQueryCoverage(StrEnum):
+    OBSERVED_ONLY = "observed_only"
+```
+
+| Value           | Description |
+| --------------- | ----------- |
+| `observed_only` | Coverage metadata reports only the observed date range, distinct-date count and gap flag. This is **evidence of rows observed**, never a source-completeness claim. |
+
+**Not a PostgreSQL ENUM** — used in the managed package-query response (`src/mkobi/models/dashboard_query.py`). The frontend mirrors it in
+`frontend/src/shared/types/enums.ts` as `DashboardQueryCoverage`.
+
+---
+
+### 21. `DashboardQueryValueReason`
+
+Defines why a nullable numerical value is unavailable in managed query results.
+A known numerical zero is **never** represented by one of these reasons — it is
+a real `0`. Each reason names a distinct condition so the client can distinguish
+"no data at all" from "a zero denominator" from "an undefined ratio".
+
+```python
+class DashboardQueryValueReason(StrEnum):
+    NO_DATA = "no_data"
+    NO_CURRENT_DATA = "no_current_data"
+    NO_PRIOR_DATA = "no_prior_data"
+    ZERO_DENOMINATOR = "zero_denominator"
+    NO_QUALIFYING_WEEKS = "no_qualifying_weeks"
+    NO_DEFINED_AWW = "no_defined_aww"
+    MISSING_ISO_WEEK = "missing_iso_week"
+    OUTPUT_LIMIT = "output_limit"
+```
+
+| Value                 | Description |
+| --------------------- | ----------- |
+| `no_data`             | No data at all for this value's scope. |
+| `no_current_data`     | No data for the current period being compared. |
+| `no_prior_data`       | No data for the prior period used as a comparison baseline. |
+| `zero_denominator`    | The denominator is zero; the ratio is undefined rather than zero. |
+| `no_qualifying_weeks` | No weeks passed the active-week threshold; AWW is undefined. |
+| `no_defined_aww`      | Average weekly weight could not be defined (no qualifying weeks). |
+| `missing_iso_week`    | The prior ISO year lacks the requested ISO week (e.g. week 53 absent). |
+| `output_limit`        | The output row budget was exhausted before this value could be calculated. |
+
+**Not a PostgreSQL ENUM** — used in the managed package-query response (`src/mkobi/models/dashboard_query.py`). The frontend mirrors it in
+`frontend/src/shared/types/enums.ts` as `DashboardQueryValueReason`.
+
+---
+
 ## PostgreSQL ENUM Types
 
 The following 6 StrEnum classes have corresponding PostgreSQL ENUM types:
@@ -439,6 +544,6 @@ user_role_enum.create(op.get_bind(), checkfirst=True)
 - [Access Schema](./schema-access.md) — Access-related ENUM types
 - [Indexes](./indexes.md) — Index definitions
 - [Source Code](../../src/mkobi/models/enums.py) — StrEnum implementation
-- [Dashboards API](../02-dashboards/dashboards-api.md) — `GraphType`, `FilterType` usage in API
+- [Dashboards API](../02-dashboards/dashboards-api.md) — `GraphType`, `FilterType`, and managed-query StrEnum usage in API
 - [Processing API](../03-processing/processing-api.md) — `ProcessingStatus`, `UploadMode` usage in API
 - [Access Control](../08-security/access-control.md) — `UserRole`, `DashboardPermission` in access model

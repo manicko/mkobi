@@ -147,9 +147,26 @@ response body schema remains a `$ref` to the shared `ErrorResponse` model.
 | `EMAIL_ALREADY_EXISTS` | 409 | Email already exists | Conflict |
 | `FILTER_ALREADY_BOUND` | 409 | Filter already bound | Conflict |
 | `DUPLICATE_RESOURCE` | 409 | Duplicate resource | Conflict |
+| `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` | 409 | Dashboard data requires reupload | Conflict |
+| `DASHBOARD_PACKAGE_GENERATION_CONFLICT` | 409 | Dashboard generation changed | Conflict |
 | `PROCESSING_FAILED` | 500 | Processing failed | Processing |
 | `PROCESSING_EMPTY_SELECTION` | 500 | No aggregates produced | Processing |
 | `PROCESSING_IN_PROGRESS` | 500 | Processing in progress | Processing |
+
+### Distinct 409 Conflicts: Package Generation vs Data Incompatibility
+
+`DASHBOARD_PACKAGE_GENERATION_CONFLICT` and `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`
+are both HTTP 409 but signal different conditions and require different client
+responses:
+
+| Code | Meaning | Client action |
+| --- | --- | --- |
+| `DASHBOARD_PACKAGE_GENERATION_CONFLICT` | The caller supplied `expected_generation` and it no longer matches the current published generation (binding, data state, or both changed since the client cached it). | **Recoverable.** Refetch the whole dashboard under the new generation. |
+| `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` | The retained aggregated data is incompatible with the activated dashboard definition (e.g. `REUPLOAD_REQUIRED`, or the published contract fingerprint does not match the binding's data-contract fingerprint). | **Unrecoverable via refetch.** Requires a reupload of data for that dashboard. |
+
+A stale client simply refetches under the new generation; genuine data-state drift
+requires reupload. See the [Managed Dashboard Query endpoint](../02-dashboards/dashboards-api.md#33-calculate-managed-dashboard-charts-and-contextual-options)
+for where generation comparison is enforced inside a `REPEATABLE READ` snapshot.
 
 ## Security Considerations
 
