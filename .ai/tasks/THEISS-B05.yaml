@@ -1,0 +1,420 @@
+id: THEISS-B05
+title: Render generic managed layouts, controls and all eleven chart forms
+status: blocked
+priority: high
+depends_on:
+  - VERIFY-THEISS-B04
+  - THEISS-B05-C
+blocked_by:
+  - THEISS-B05-GATE
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B05 generic managed dashboard presentation
+context_references:
+  - .ai/problems/01_theiss_real_data_dashboard_spec.md
+  - .ai/tasks/THEISS-B04.yaml
+  - src/mkobi/dashboard_packages/theiss/charts.json
+  - src/mkobi/dashboard_packages/theiss/filters.json
+  - src/mkobi/dashboard_packages/theiss/layout.json
+description: >
+  Deliver a resource-driven managed React host, contextual controls and typed
+  Plotly presentations. Query arithmetic remains on the server. This envelope
+  completes after slices A, B and C and independent verification; it is planning,
+  not implementation or acceptance evidence.
+goals:
+  - Display one coherent accepted definition/data generation with complete query state.
+  - Support all declared layouts, controls and eleven chart forms through capabilities.
+  - Preserve unmanaged dashboard behavior and installed React19/MUI9 dependencies.
+execution_dag:
+  - VERIFY-THEISS-B04 -> THEISS-B05-GATE -> THEISS-B05-A
+  - THEISS-B05-A -> THEISS-B05-B -> THEISS-B05-C -> THEISS-B05
+  - THEISS-B05 -> VERIFY-THEISS-B05 -> THEISS-B06-GATE
+execution_policy:
+  - Only one Implementor runs at a time; each slice is separately reviewed and locally checked.
+  - Parent commits exact files; Implementor does not change plans or unrelated files.
+  - Do not restore user deletions or modify .gitignore, .kilo or dependency versions.
+settled_constraints:
+  - No Theiss package key, UUID, chart code, brand, audience or historical year dispatch in generic host components.
+  - Frozen resource capability, layout, binding and scope fields drive presentation; server decides calculations and default validity.
+  - Four measures retain stable source IDs and supplied labels; default TVR is RtgPerSum.
+  - Audience requires an explicit single choice; category null and advertisers empty mean All.
+  - Brand selection folds rather than filters; empty selection pools all eligible rows into OTHERS.
+  - General inclusive dates affect G01-G10; one shared profile year additionally affects G05-G10.
+  - G11 uses server business date/ISO scope and threshold; no browser-clock calculation or profile/date override.
+  - Preserve numerical zero separately from nullable unavailable values and explicit output-limit refusal.
+non_goals:
+  - No browser regrouping, denominators, Av/AWW/summary arithmetic or source reprocessing.
+  - No generic visual builder, per-client frontend bundle, resource redesign or backend query repair.
+  - No batch transport/reset UI before B06 and no real-data import/deployment before B07.
+acceptance_criteria:
+  - All three slices meet their criteria and independent VERIFY-THEISS-B05 passes.
+  - All eleven resource charts and all declared controls have concrete interaction and visual evidence.
+  - Late responses, generation changes and missing values cannot create mixed or fabricated results.
+  - Unmanaged dashboard tests pass without managed requests or changed filter semantics.
+rollback_compatibility:
+  - Additive frontend rollout requires accepted B04; an older API yields explicit unsupported/error state.
+  - A managed query failure never falls back to legacy capped rows or silently treats the dashboard as unmanaged.
+  - Revert only B05 frontend commits if needed; no DB/resource migration or aggregate changes are owned here.
+  - Definition capability mismatch blocks rendering with a useful message until matching API/UI versions are deployed.
+
+---
+id: THEISS-B05-GATE
+title: Refresh accepted query interfaces and approve managed UI execution
+status: blocked
+priority: high
+depends_on:
+  - VERIFY-THEISS-B04
+blocked_by:
+  - VERIFY-THEISS-B04
+readiness_conditions:
+  - Accepted B04 implementation and independent verification are required; refresh exact response/generation/default/scope/pagination/clock interfaces and required research/Validator GO according to this gate before implementation.
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B05 accepted-interface gate
+description: >
+  Treat B04 task models/routes as provisional. Record its accepted commit and
+  refresh exact response unions, generation identity, defaults, scopes, pagination,
+  errors and package snapshot interfaces before any B05 production edit.
+goals:
+  - Make every implementation slice actionable against accepted contracts and current dependencies.
+changes:
+  - action: sequential_agent_gate
+    description: >
+      Auditor refreshes DashboardView/useAggregatedData/useInvalidateDashboard,
+      DashboardFilters, typed package snapshot and PlotlyComponent boundaries.
+      Researcher is mandatory if CJS/ESM Plotly, React19/MUI9 control APIs,
+      paged selection or timer/generation reconciliation remains technically open.
+      Planner refreshes slice ownership/contracts from that evidence. Validator is
+      mandatory before implementation if shared legacy hooks/renderers change;
+      otherwise record why isolated additive seams are sufficient and obtain
+      independent final validation. Do not reopen settled formulas or choose an
+      unsupported runtime workaround without research.
+  - action: accepted_interface_refresh
+    description: >
+      Record exact POST /dashboards/{id}/package-query request/result types,
+      complete generation fields, group identity, unavailable/OUTPUT_LIMIT unions,
+      resource snapshot identity, control pages/validity and server reference date.
+      Compare them with frontend PackageChartDefinition/PackageFilterDefinition
+      and DashboardPackageBinding; add only missing consumed vocabulary. Establish
+      whether response presentation metadata or an equal-generation dashboard
+      snapshot supplies each layout field. If B04 does not supply enough to join
+      safely, return the exact contract gap to parent before implementing.
+  - action: clock_refresh_decision
+    description: >
+      Determine how accepted B04 exposes server reference instant/business date
+      and when current-ISO-YTD cache becomes stale. Research a bounded requery on
+      focus/date boundary using server metadata; do not derive business date from
+      browser local timezone. Pin this decision in the implementation handoff.
+acceptance_criteria:
+  - Accepted B04 commit and exact semantic interface evidence are recorded.
+  - No unanswered capability/generation/default/pagination/clock contract remains.
+  - Required research and conditional preimplementation Validator gate have GO.
+
+---
+id: THEISS-B05-A
+title: Add managed query types, coherent caching and safe host routing
+status: blocked
+priority: high
+depends_on:
+  - THEISS-B05-GATE
+blocked_by:
+  - THEISS-B05-GATE
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B05-A query and host boundary
+description: >
+  Add an isolated managed query boundary and hook-safe routing between managed
+  and unmanaged views. Do not mount legacy aggregate/filter requests for managed
+  dashboards. Render useful loading/error/choice/incompatible states before charts.
+goals:
+  - Keep request, result and resource identity coherent across navigation and concurrent responses.
+files:
+  - path: frontend/src/shared/types/api.types.ts
+    targets:
+      - {type: interface, name: DashboardPackageBinding and consumed package snapshot types}
+  - path: frontend/src/shared/types/managedDashboard.types.ts
+    targets:
+      - {type: module, name: accepted managed query request/result/generation unions}
+  - path: frontend/src/shared/types/enums.ts
+    targets:
+      - {type: module, name: consumed package/query vocabulary classification}
+  - path: frontend/src/features/dashboards/api/managedDashboardApi.ts
+    targets:
+      - {type: module, name: managedDashboardApi and managedDashboardQueryKey}
+      - {type: function, name: useManagedDashboardQuery}
+  - path: frontend/src/features/dashboards/api/dashboardApi.ts
+    targets:
+      - {type: function, name: useInvalidateDashboard}
+  - path: frontend/src/features/dashboards/ui/DashboardView.tsx
+    targets:
+      - {type: component, name: DashboardView}
+  - path: frontend/src/features/dashboards/ui/UnmanagedDashboardView.tsx
+    targets:
+      - {type: component, name: preserved existing unmanaged dashboard body}
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - {type: component, name: ManagedDashboardView}
+  - path: frontend/src/features/dashboards/__tests__/managedDashboardApi.test.tsx
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+changes:
+  - action: typed_client
+    description: >
+      POST through axiosInstance with AbortSignal and inline error ownership.
+      Mirror accepted closed response unions without any, blind Plotly casts or
+      new unclassified enums. Keep generation fingerprints/revision/epoch complete;
+      null published revision is not zero or first publication. Update server-only
+      vocabulary classification only when now consumed; retain parity tests.
+  - action: generation_safe_queries
+    description: >
+      Normalize set-valued selections without mutating state and include dashboard,
+      accepted definition/full generation, measure, audience/category/advertisers,
+      inclusive dates, display brands, profile year and threshold in query identity.
+      Include option control/context/page and server clock reference where needed.
+      All-chart results are replaced atomically; do not merge per-chart responses
+      from differing generations. Cancel/discard superseded requests and never show
+      previous filter results as current. A failed same-context refresh may retain
+      one whole prior result with explicit stale scope/generation labeling.
+      A generation409 refreshes dashboard metadata and options then retries one
+      coherent request with current state; bound retries and show conflict if
+      instability persists. Never clear user selections silently to force success.
+      Revalidate current ISO-YTD clock on focus and the accepted server boundary.
+  - action: additive_host_routing
+    description: >
+      Keep unconditional hooks inside separate managed/unmanaged children; top
+      DashboardView loads detail once and selects the child from activated binding.
+      Preserve legacy session filter behavior, upload invalidation and stale-data
+      messages. Unsupported managed capabilities, incompatible data, empty data,
+      missing required audience and denied access are explicit states. Keep managed
+      configuration read-only in host; source ownership is visible without adding
+      generic CRUD controls. Provide a stable header/action seam for B06.
+  - action: shared_invalidation_seam
+    description: >
+      Extend useInvalidateDashboard with dashboard-scoped managed chart/options
+      invalidation/cancellation while preserving existing legacy methods. B06 can
+      refresh metadata, generation, options and charts together after committed
+      publication/reset. Never globally invalidate unrelated dashboard/user caches.
+acceptance_criteria:
+  - Managed view never requests /data/aggregated or legacy static filter values.
+  - Unmanaged view retains existing requests, filters, upload and rendering behavior.
+  - Out-of-order filter/navigation/409 responses cannot replace newer state or mix generations.
+  - Every query input influences the correct cache identity, and no unknown audience is invented.
+  - Generation conflict, incompatibility and output-limit states remain distinct.
+tests_to_run:
+  - npm run test -- --run src/features/dashboards/__tests__/managedDashboardApi.test.tsx src/features/dashboards/__tests__/ManagedDashboardView.test.tsx src/features/dashboards/__tests__/dashboardApi.queryKey.test.tsx src/features/dashboards/__tests__/DashboardView.test.tsx src/features/dashboards/__tests__/DashboardView.upload-invalidation.test.tsx
+
+---
+id: THEISS-B05-B
+title: Render resource layout and contextual managed controls
+status: blocked
+priority: high
+depends_on:
+  - THEISS-B05-A
+blocked_by:
+  - THEISS-B05-A
+readiness_conditions:
+  - Accepted THEISS-B05-A interfaces must be refreshed and accepted before this slice starts; retain all detailed generation, query, cache and routing contracts in the handoff.
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B05-B layout and controls
+description: >
+  Consume typed layout/control definitions and accepted contextual option pages.
+  Preserve row/display/measure/parameter distinctions without reviving the retired
+  generic range filter or flattening scopes into a single legacy filter map.
+goals:
+  - Expose all controls with valid defaults, complete options and correct scopes.
+files:
+  - path: frontend/src/features/dashboards/model/managedDashboardState.ts
+    targets:
+      - {type: module, name: typed control state, request normalization and generation-aware restoration}
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx
+    targets:
+      - {type: component, name: ManagedDashboardFilters}
+      - {type: component, name: ManagedFilterControl}
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardLayout.tsx
+    targets:
+      - {type: component, name: ManagedDashboardLayout}
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - {type: component, name: ManagedDashboardView}
+  - path: frontend/src/features/dashboards/api/managedDashboardApi.ts
+    targets:
+      - {type: function, name: contextual options and generation-pinned page reads}
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardLayout.test.tsx
+changes:
+  - action: typed_control_state
+    description: >
+      Defaults come from accepted resource/query metadata. Require one explicit
+      audience; category All serializes null, advertiser All empty, brand Clear
+      empty display selection. Four measure labels come from metrics. Persist only
+      typed values keyed by dashboard/definition compatibility, revalidate restored
+      values against full option validity, show invalid selections and require a
+      corrective choice. Do not remove a selection because it is absent on page1.
+      Clear/reset must remove stale stored values and cancel pending debounce so
+      a late timer cannot restore them; isolate state when dashboard ID changes.
+  - action: contextual_option_controls
+    description: >
+      Discover options without audience using options-only requests; do not send
+      chart requests until required choice is valid. Apply accepted exclude-own
+      context and full-relation validity metadata. Paged Select all enumerates ALL
+      pages under the first complete expected_generation;409 discards partial
+      enumeration and restarts coherently. Display busy/cancel/error states and
+      never commit first-page-only or over-limit selection as All. Category stays
+      single-select; advertiser/brand are multiselect with their distinct empty
+      semantics. Keep zero-valued eligible options and full labels.
+  - action: period_and_scoped_controls
+    description: >
+      Two date inputs and synchronized slider share one inclusive validated date
+      interval and server observed bounds. Use civil-date values without UTC/day
+      shifts; absent dates disable range rather than inventing a period. Handle
+      reversed/partial draft dates without issuing invalid requests. One segmented
+      profile-year control appears at its declared section and controls every
+      declared profile chart, including later sections; annual/weekly unchanged.
+      Numeric threshold accepts finite nonnegative values only and affects the
+      declared scatter query; empty/invalid draft never becomes0 silently.
+      Explain G11 independent ISO-YTD scope using returned metadata.
+  - action: ordered_responsive_layout
+    description: >
+      Iterate snapshot top_filter_ids and section/chart references, preserving
+      declared order. Pair two cards on desktop and stack on narrow screens;
+      one-chart sections span width. Render section controls once, no duplicated
+      per-pair year selector. Resolve runtime mapping safely, show unsupported
+      reference/capability errors and stable chart keys. Use installed MUI9 APIs.
+acceptance_criteria:
+  - Six top controls, shared profile year and scatter threshold render from resource references.
+  - Period/slider agree, category/audience cardinality and brand folding semantics are preserved.
+  - All-page Select all and restore validity work across more than200 options and generation changes.
+  - Layout displays exactly eleven unique charts, one duration design and correct pairs/order at both widths.
+  - Changing profile year leaves annual/weekly scope intact and global dates never override G11.
+tests_to_run:
+  - npm run test -- --run src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx src/features/dashboards/__tests__/ManagedDashboardLayout.test.tsx src/features/dashboards/__tests__/filter-persistence.test.tsx src/features/dashboards/__tests__/filter-range-removal.test.tsx
+
+---
+id: THEISS-B05-C
+title: Present complete chart families and truthful missing-value metadata
+status: blocked
+priority: high
+depends_on:
+  - THEISS-B05-B
+blocked_by:
+  - THEISS-B05-B
+readiness_conditions:
+  - Accepted THEISS-B05-B presentation interfaces must be refreshed and accepted before this slice starts; retain all detailed controls, layout and presentation contracts in the handoff.
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B05-C all eleven presentations
+description: >
+  Convert accepted typed chart results to Plotly traces using declared capability
+  fields, then assemble chart cards with scope/coverage and unavailable states.
+  Do not dispatch on G-codes/local IDs or recalculate analytical values in React.
+goals:
+  - Faithfully present all required forms and all four measures without fabricated numerical values.
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+    targets:
+      - {type: component, name: ManagedChartCard}
+  - path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.tsx
+    targets:
+      - {type: component, name: ManagedChartRenderer}
+  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.ts
+    targets:
+      - {type: module, name: capability-driven typed trace/layout conversion and stable group colors}
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - {type: component, name: ManagedDashboardView}
+  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+  - path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+  - path: frontend/src/features/dashboards/__tests__/ManagedChartCard.test.tsx
+changes:
+  - action: annual_and_weekly_traces
+    description: >
+      Support vertical absolute stacks with server segment/total labels, annual
+      shares with percent axis, grouped brand/year absolute bars and mixed weekly
+      stacked bars with gray prior-ISO-total line. Keep ISO-year/week pairs and
+      returned order; null comparison is a gap with reason, never connect across
+      missing weeks. Stable group colors use collision-free identity, not label:
+      selected real brand OTHERS remains distinct from pooled others. G03 year
+      series are dynamic; K abbreviates display only, hover retains full value.
+  - action: profile_traces
+    description: >
+      Horizontal absolute duration stacks use server sum lengths and distinct
+      within-group percent text; Av annotation uses supplied family result with
+      seconds suffix. Preserve numeric duration order,0 and nonstandard durations.
+      Horizontal100-percent ad-type/distribution/prime/position and vertical
+      channel shares use returned canonical segment labels and share values;
+      convert share fraction to percent only for formatting/axis units. Do not
+      re-normalize Plotly bars or recompute totals. Unknown prime and merged display
+      channels arrive from server. Keep full segment hover and usable long legends.
+  - action: scatter_and_summaries
+    description: >
+      Draw prior/current points at supplied active-week/AWW coordinates, consistent
+      group identities/colors and directed prior-to-current arrows only when BOTH
+      endpoints are numerical. Distinguish years in legend; no focal highlight.
+      Render two year-specific summary boxes containing supplied mean AWW and mean
+      active weeks. A group with unavailable AWW has no numerical point/arrow;
+      display its reason and known active0 outside numerical marks. Undefined mean
+      is unavailable, not0. Show server ISO scope, reference date/timezone and current
+      partial-week note; absent current year never relabels historical data as current.
+  - action: explicit_chart_states
+    description: >
+      Preserve known zero labels/coordinates; represent nullable data as gaps and
+      reasoned unavailable markers. Empty, no prior/current data, zero denominator,
+      missing ISO week, no defined AWW and OUTPUT_LIMIT differ visibly. Output-limit
+      cards show true row count and no partial data/summary/annotation. Show selected
+      measure/audience/effective period and OBSERVED_ONLY coverage/gaps without a
+      completeness claim. Use React text labels and escaped Plotly hover text for
+      arbitrary source labels; do not inject HTML from resource or uploaded values.
+      Reuse PlotlyChart ESM wrapper without changing shared legacy conversion;
+      report wrapper/type uncertainty to gate before broad edits.
+acceptance_criteria:
+  - All eleven resource forms render correctly using declared capabilities rather than dashboard/chart IDs.
+  - Absolute duration lengths, percent text and Av family invariance remain distinct.
+  - Scatter omits undefined endpoints and preserves both server summary populations including known zero weeks.
+  - No null/absence/overflow becomes zero, partial success, synthetic brand or invented baseline.
+  - Scope/coverage/measure/legend/annotations remain legible and truthful at desktop and narrow widths.
+independent_presentation_fixture:
+  - Use literal accepted B04 result fixtures, independently authored rather than production converters as expected-output builders.
+  - Four measures have distinct volumes and shares; A/B and pooled others plus actual brand named OTHERS test identity collision.
+  - G01 values100/200/50 with supplied total350; G02 shares2/7,4/7,1/7; G03 two then four returned years.
+  - G04 current stack30+20,total50,prior40 plus a null prior week and clipped current week.
+  - G05 lengths100/300,text25%/75%,Av17.5 with durations0/10/20/35 and separate zero-denominator case.
+  - G06-G10 supplied segments include extra labels, unknown prime, three-position20/50/30 and canonical channel shares30/70.
+  - G11 A=(2,100), B active0/AWW unavailable, others=(1,50), supplied means75 and1; all undefined and missing prior week53 cases.
+  - Include long labels, an HTML-like literal label, empty results, zero values and whole-chart OUTPUT_LIMIT with no payload.
+tests_to_run:
+  - npm run test -- --run src/features/dashboards/ui/charts/managedChartConversion.test.ts src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx src/features/dashboards/__tests__/ManagedChartCard.test.tsx
+  - npm run test -- --run src/features/dashboards src/shared/types/__tests__/enums.test.ts
+  - npm run build
+  - npm run lint
+verification_notes:
+  - Before checks run docker compose -f docker/docker-compose.test.yml ps from repository root.
+  - All npm commands run from frontend; build includes TypeScript checking. Do not invent a typecheck script.
+  - If backend parity needs confirmation, run uv run pytest tests/dashboard_packages/test_resource_contracts.py tests/test_error_code_vocabulary_guards.py -q from repository root.
+  - Existing baseline failures need evidence; do not weaken assertions or report skipped/unrun work as passed.
+  - This planner performed static reads only and no runtime tests or visual acceptance.
+
+---
+id: VERIFY-THEISS-B05
+title: Verify managed host interactions, all chart forms and unmanaged compatibility
+type: verification
+status: blocked
+priority: high
+depends_on:
+  - THEISS-B05
+verifies:
+  - THEISS-B05-A
+  - THEISS-B05-B
+  - THEISS-B05-C
+verification_steps:
+  - review: Independent Validator traces resource-driven dispatch, server-only arithmetic and coherent generation replacement.
+  - test: Check request keys, late-response rejection,409 refresh, paged Select all, restore validation and correct control scopes.
+  - test: Run all eleven literal family fixtures, all four measure selections, missing/zero/output-limit cases and existing unmanaged regressions.
+  - manual: Open synthetic managed dashboard in actual browser with accepted API; inspect paired/wide layout and narrow stacking.
+  - manual: Exercise date inputs/slider, required audience, full-page selection, shared year, threshold and source-driven labels.
+  - manual: Inspect actual Plotly stacks, orientation, text, total/Av annotations, gray comparison line, scatter arrows and two summary boxes.
+  - manual: Verify zero and unavailable states, ISO partial-week notes, long legend usability and no duplicate duration panel.
+  - review: Record browser/viewport/fixture/generation and observed evidence; mocked Plotly props alone are not visual proof.
+pass_criteria:
+  - No unresolved managed/unmanaged routing, generation, filter-scope or presentation blocker remains.
+  - Required tests, frontend build/lint and actual synthetic UI checks pass with recorded evidence.
+  - B06 receives accepted header/action and managed invalidation interfaces.
+  - B07 real-export/deployed acceptance remains pending and is not claimed by synthetic checks.
+failure_action: Return scoped defects to the single Implementor, validate repairs locally and independently revalidate.
+documentation_handoff:
+  - D01 documents implemented managed layouts, scope/default controls, missing-value/coverage behavior and supported presentation capabilities.
+  - No docs edit is required per slice; final documentation follows actual accepted behavior and doc-maintenance rules.

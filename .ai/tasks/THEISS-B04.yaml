@@ -1,0 +1,436 @@
+id: THEISS-B04
+title: Query complete managed dashboard calculations and contextual options
+status: blocked
+priority: high
+depends_on:
+  - THEISS-B03-C
+blocked_by:
+  - VALIDATE-THEISS-B04
+readiness_conditions:
+  - Record the accepted C commit and refresh exact publication/reset signatures, unsuffixed scalar bases, atomic generation and permissions according to dependency_refresh before Validator GO.
+  - Independent preimplementation Validator GO is required before any B04 production edit; final VERIFY-THEISS-B04 is separate.
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B04 managed dashboard query engine
+context_references:
+  - .ai/problems/01_theiss_real_data_dashboard_spec.md
+  - .ai/plans/_code-context/theiss-b04-query-context.md
+  - .ai/plans/_code-context/theiss-b04-dependency-refresh.md
+  - .ai/plans/_code-context/theiss-b04-query-research.md
+description: >
+  Add one resource-driven managed query API backed by a fresh request-wide
+  Repeatable Read snapshot, complete SQL reductions before output limits and
+  typed unavailable values. Implement all eleven declared chart calculations
+  and contextual paged options without changing unmanaged query/filter behavior.
+  Accepted C publication/reset contracts must be refreshed before Validator GO.
+goals:
+  - Return one coherent definition/data generation for charts, options and metadata.
+  - Compute exact filtered/grouped totals, shares, duration and ISO comparisons in SQL.
+  - Preserve required audience, display grouping and scoped period/year/threshold rules.
+  - Distinguish known zero, missing data, undefined ratios and explicit output refusal.
+files:
+  - path: src/mkobi/models/dashboard_query.py
+    targets:
+      - {type: module, name: closed request/generation/row/scope/options/result contracts}
+  - path: src/mkobi/models/enums.py
+    targets:
+      - {type: class, name: ErrorCode}
+      - {type: module, name: managed query group/status/value-reason/coverage StrEnum vocabulary}
+  - path: src/mkobi/utils/exceptions.py
+    targets:
+      - {type: constant, name: _ERROR_CODE_STATUS_MAP}
+      - {type: constant, name: _ERROR_CODE_TITLE_MAP}
+  - path: src/mkobi/services/managed_dashboard_guard.py
+    targets:
+      - {type: method, name: readable}
+      - {type: function, name: pure readable-config assertion shared with scalar query path}
+  - path: src/mkobi/db/session.py
+    targets:
+      - {type: function, name: get_dashboard_query_session}
+  - path: src/mkobi/interfaces/repository_interfaces.py
+    targets:
+      - {type: class, name: IDashboardQueryRepository}
+  - path: src/mkobi/interfaces/service_interfaces.py
+    targets:
+      - {type: class, name: IDashboardQueryService}
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+    targets:
+      - {type: class, name: DashboardQueryRepository}
+      - {type: module, name: allowlisted SQL expressions and complete grouped calculation relations}
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets:
+      - {type: class, name: DashboardQueryService}
+      - {type: module, name: resource/scope planning, business clock and typed bounded assembly}
+  - path: src/mkobi/api/routes/dashboard_queries.py
+    targets:
+      - {type: module, name: POST managed package-query endpoint}
+  - path: src/mkobi/api/routes/__init__.py
+    targets:
+      - {type: module, name: dashboard_queries export}
+  - path: src/mkobi/api/deps.py
+    targets:
+      - {type: function, name: get_dashboard_query_repository}
+      - {type: function, name: get_dashboard_query_service}
+  - path: src/mkobi/app.py
+    targets:
+      - {type: function, name: create_app router registration}
+  - path: src/mkobi/config.py
+    targets:
+      - {type: class, name: DataSettings}
+  - path: frontend/src/shared/types/enums.ts
+    targets:
+      - {type: constant, name: ErrorCode}
+      - {type: module, name: mirrors for public managed query enum vocabulary}
+  - path: frontend/src/shared/api/errorMessages.ts
+    targets:
+      - {type: constant, name: error message map}
+  - path: tests/dashboard_packages/query_fixtures.py
+  - path: tests/dashboard_packages/test_dashboard_query_api.py
+  - path: tests/dashboard_packages/test_dashboard_query_calculations.py
+  - path: tests/dashboard_packages/test_dashboard_query_options.py
+  - path: tests/dashboard_packages/test_dashboard_query_snapshot.py
+  - path: tests/test_error_code_vocabulary_guards.py
+  - path: tests/test_config.py
+  - path: frontend/src/shared/api/__tests__/errorMessages.test.ts
+non_goals:
+  - No frontend layout/rendering/query-client implementation, batch UI or deployment/import.
+  - No source preprocessing/resource JSON change, raw cube, stored percentages or materialized chart values.
+  - No global isolation change, dashboard publication lock for reads or historical-generation store.
+  - No arbitrary SQL compiler, client field paths, server cache, source-completeness audit or zero-filled fake advertising.
+  - No legacy unmanaged filter/cap refactor; legacy static option reads remain separate from this managed context API.
+dependency_refresh:
+  status: pending_accepted_C
+  required_evidence:
+    - Record accepted C commit and exact publication/reset service signatures before final Validator GO.
+    - Confirm one commit publishes aggregates/options/compatible state/revision/terminal result.
+    - Confirm four unsuffixed metrics, string canonical dims.date/duration and frozen graph ownership mappings.
+    - Confirm first publication revision1, clear advances revision+epoch and zero-eligible APPEND preserves prior generation.
+    - Confirm current permission, incompatibility and complete config-replacement contracts against committed C.
+api_contract:
+  method: POST
+  path: /dashboards/{dashboard_id}/package-query
+  permission: VIEW checked again inside managed snapshot with authenticated actor UUID.
+  request_fields:
+    - chart_ids optional bounded subset of snapshot-local IDs; omitted means all and empty list means options-only.
+    - measure optional allowlisted source ID; omitted uses frozen resource default.
+    - audience one nonempty string required for any chart query, optional only for options-only discovery.
+    - category optional single value; null means All.
+    - advertisers tuple of values; empty means All, OR within selection and AND across row dimensions.
+    - date_interval optional inclusive typed start/end pair; reject reversed/half-specified intervals, omitted uses observed eligible range.
+    - display_brands tuple; empty pools every eligible brand into OTHERS and never excludes rows.
+    - profile_year optional calendar year for G05-G10; omitted uses latest eligible year only when present.
+    - active_week_threshold finite nonnegative value, default from resource and applied only to G11 calculation.
+    - options tuple of requested control pages with control_id, offset>=0 and limit1..200 (default100).
+    - expected_generation optional complete object with nullable published_revision, reset_epoch, definition_revision and full fingerprint.
+  validation:
+    - Closed Pydantic v2 models reject unknown controls/keys/measure/chart IDs, duplicate references and nonfinite numerics.
+    - Bound at64 chart IDs,8 option controls,10000 values per multiselection and256 chars per value using existing value-length convention; bound normalized request to1MiB.
+    - No client date/clock/processor/SQL/graph UUID override; runtime graph UUID comes exclusively from verified frozen mapping.
+  response:
+    - One complete generation object and resource/measure/control defaults/context shared by all results.
+    - Typed per-family rows, comparison lines, totals/duration annotations and year-specific scatter summaries; no unconstrained Any response payload.
+    - Collision-free group identity containing kind brand/others, exact brand value when applicable and stable ID brand:<exact name> or others.
+    - Nullable finite numerical values paired with explicit unavailable reason; known0 never becomes unavailable.
+    - Per-chart definition identity/capabilities, effective row/profile/ISO scope and denominator/comparison policy.
+    - Business reference date/timezone and current partial-week flag where applicable; no client clock override.
+    - OBSERVED_ONLY coverage with date bounds/count and observed-gap indicator, without claiming missing rows are zero advertising.
+    - Final complete row count/output-limit status and paged option totals/selected-value validity under the same generation.
+changes:
+  - action: typed_contracts_and_generation_conflict
+    description: >
+      Define closed requests, a complete generation value, normalized internal
+      query plans, per-family annual/weekly/profile/scatter result rows, option
+      pages/selection validity and scope/coverage metadata. All numerical outputs
+      reject NaN/infinity. Null values have StrEnum reasons including NO_DATA,
+      NO_CURRENT_DATA, NO_PRIOR_DATA, ZERO_DENOMINATOR, NO_QUALIFYING_WEEKS,
+      NO_DEFINED_AWW, MISSING_ISO_WEEK and OUTPUT_LIMIT where meaningful.
+      Public enum values are mirrored explicitly in frontend enums, not silently
+      omitted or misclassified as unconsumed. Add ErrorCode
+      DASHBOARD_PACKAGE_GENERATION_CONFLICT to both backend status/title maps
+      (409), frontend enum/message and vocabulary tests. Expected generation is
+      all-or-none; null published_revision differs from1. Return safe expected/
+      actual generation details in RFC7807 on mismatch, not incompatible-data409.
+      Preserve DASHBOARD_PACKAGE_DATA_INCOMPATIBLE semantics for real incompatibility.
+  - action: fresh_repeatable_read_snapshot
+    description: >
+      Add get_dashboard_query_session over a fresh connection/session configured
+      REPEATABLE READ before its first SQL statement. It shares the existing pool
+      but changes no global engine setting. Do not set asyncpg readonly flags.
+      Close/rollback promptly after assembly, including all error/cancel paths.
+      DashboardQueryService owns this dedicated context through an injectable
+      session factory; direct callers cannot bypass it with an arbitrary auth
+      session. Route authentication supplies actor UUID only; never commit/change
+      isolation on its already-autobegun unrelated session. Inside the snapshot
+      re-authorize active actor VIEW, scalar-load dashboard config/binding/state,
+      verify every requested runtime graph belongs to the dashboard, compare
+      expected generation and execute all charts/options in that same snapshot.
+      Reuse readable's compatibility condition through a small pure config/state
+      assertion shared with its legacy wrapper; avoid eager ORM relationships in
+      query reads. No publication/advisory lock or write occurs in managed query.
+      Add a positive finite DataSettings.managed_query_timeout_seconds default30,
+      set transaction-local parameterized statement_timeout and impose a bounded
+      overall query operation. Timeout returns reviewed SERVICE_UNAVAILABLE503;
+      it never returns a partially calculated success response.
+  - action: complete_allowlisted_SQL_reduction
+    description: >
+      Dedicated commit-free scalar repository owns SQLAlchemy expressions/CTEs
+      for exactly one frozen mapped graph per chart. Typed-cast canonical date and
+      numeric duration/metrics from JSONB strings. Derive calendar/ISO year/week
+      from dims.date; no dims.year/week assumption. Every key is server-allowlisted
+      from supported resource capabilities and every client value is bound. Reject
+      unsupported chart/period/segment/denominator capabilities before querying;
+      never dispatch on Theiss UUID/title. Malformed stored bases fail explicitly,
+      not cast/coalesce to zero. SQL does row filtering, selected-brand versus
+      pooled-OTHERS grouping, full aggregation, denominators, weekly/period
+      reductions and summary arithmetic before any output fetch cap. Python only
+      plans/assembles typed bounded output, not an unbounded raw/grouped frame.
+      Never call legacy _graph_filter_conditions or capped daily-row reads.
+  - action: row_and_display_scope
+    description: >
+      Audience is a required single selection for charts; category and advertisers
+      restrict eligible rows. G01-G10 use inclusive general dates, while G05-G10
+      additionally intersect one shared calendar profile year. G01-G04 ignore
+      profile year. Brand selection only maps eligible clean brands into separate
+      selected groups plus one pooled others group; empty selection is all others.
+      A real selected brand named OTHERS has kind=brand/value=OTHERS/id=brand:OTHERS,
+      distinct from kind=others/value=null/id=others. Sort selected present labels
+      alphabetically and pooled group last, identically across compared periods.
+      Never fabricate missing selected groups or missing observations as zero.
+  - action: annual_and_weekly_calculations
+    description: >
+      G01 returns calendar-year/group sums and complete year totals. G02 divides
+      group sums by the full eligible-year total under the same row/date context,
+      retaining unselected brands in OTHERS; zero denominator is null with reason.
+      G03 returns grouped year/group absolute values in common stable group order,
+      with no hardcoded year count or bank labels. G04 groups selected current
+      dates by ISO year/week/group, returns current totals and one independently
+      reduced prior-ISO-year total for each matching displayed week. Prior baseline
+      queries keep category/advertiser/audience but do not inherit current date
+      bounds. Compare ISO year/week pairs across calendar boundaries. Label clipped
+      current weeks and full prior-week policy; unmatched week53 and missing prior
+      observed rows are unavailable, never invented week52/zero baselines.
+  - action: profile_calculations
+    description: >
+      G05-G10 group display group plus the declared segment after general-period/
+      shared-year intersection. Compute each segment share against complete group
+      total. G05 returns absolute selected-measure lengths plus distinct percentage
+      labels; Av uses resource scale20 times full standardized/raw family pair,
+      including duration0. Ordinary/Sales family selection chooses the correct pair;
+      raw versus standardized display in one family leaves Av unchanged. Preserve
+      numeric duration sorting and nonstandard durations; zero raw denominator is
+      unavailable. G06 ad type, G07 distribution, G08 prime and G09 position use
+      supplied canonical labels and within-group shares. G10 merges exact raw
+      source_channel variants by canonical display channel before group shares.
+      No supplied sum is reconstructed or multiplied by QuantitySum; no segment
+      disappears from a nonzero denominator because another field was grouped away.
+  - action: clock_derived_ISO_YTD_scatter
+    description: >
+      Inject a timezone-aware server clock and capture one instant per request.
+      Derive Theiss business date through declared Europe/Podgorica ZoneInfo; no
+      latest-data-year or client override. G11 ignores general dates/profile year,
+      starts current ISO week1 Monday and ends at reference date inclusive; prior
+      starts prior ISO week1 Monday and ends matching week Sunday. Current week
+      may be partial and prior is not truncated to matching weekday. Preserve other
+      row filters, display groups, measure and threshold. SQL first pools each
+      display group by ISO week, sums ALL period ratings and counts weeks strictly
+      greater than threshold; denominator0 gives null AWW, not0 and not numerator.
+      Threshold never filters numerator rows. Per year, SQL averages defined AWW
+      only and all present known active-week counts including0. OTHERS counts once.
+      Undefined AWW has no numerical scatter/arrow endpoint; missing groups are
+      not inserted as known0. Empty mean population is unavailable. If prior ISO
+      year lacks requested week53, prior comparison/summary is MISSING_ISO_WEEK,
+      not a52-week substitute. Independently mark absent current/prior observed
+      data; never fall back to the last uploaded year. Return values/summaries for
+      rendering later, with no focal-brand highlighting.
+  - action: whole_chart_bounds_after_calculation
+    description: >
+      Use existing DataSettings.max_rows_per_graph/max_rows_total on complete
+      final relations, not source rows or pre-denominator groups. Count exact
+      final rows in the same snapshot; fetch at most remaining budget+1 after
+      complete SQL arithmetic. Allocate total budget in frozen resource layout
+      order, independent of requested ID order. If a chart cannot fit, return
+      OUTPUT_LIMIT with its true count and no data/comparison/annotation/summary;
+      never return partial ratios or population means. It consumes no returned-row
+      allocation, so other complete charts may render. Empty relations remain
+      empty rather than output-limit failures. Summary/annotation metadata is
+      bounded by complete chart groups; no unbounded auxiliary result escapes caps.
+  - action: contextual_paged_options
+    description: >
+      Derive row options from one verified canonical common-grain graph, not unioned
+      graph families or C static materialized options. Apply category/audience/
+      advertiser/general-period context while excluding each control's own
+      selection. The global option context excludes profile year; profile-year
+      candidates derive calendar year from dims.date under general row context
+      excluding year itself. Period bounds exclude its current interval; audience
+      discovery excludes current audience. Brand display selection, selected
+      measure and AWW threshold never restrict eligibility or remove zero-rated
+      candidates. Measures/default labels come from frozen resource. Category is
+      single plus null All; audience never defaults to implicit All and current
+      require_choice resource yields no invented default. Shared profile-year
+      default is latest eligible year only if present. Return total count, bounded
+      sorted page, exact effective context/scope and validity for currently selected
+      values against the COMPLETE eligible option relation, not just first page.
+      Multi-page Select all uses first response generation on later requests and
+      restarts on409; do not define All as first page. Options-only discovery may
+      omit audience, but charts may not. G11's independent YTD calculation does
+      not silently replace global option-period context. No server cache is added.
+  - action: API_and_compatibility_integration
+    description: >
+      Wire repository/service interfaces, actor DI, dedicated snapshot factory,
+      route export and registration. Preserve AppException before generic error
+      boundaries and return serializable closed models after snapshot ends.
+      Reuse existing404/403/422 and new409 generation vocabulary; inspect graph
+      ownership and foreign chart references before calculation. Reject unmanaged
+      targets on the managed route while leaving all existing unmanaged data and
+      static filter endpoints unchanged. B05 consumes this dedicated route and
+      must replace results as one generation/discard late mismatched responses.
+      Do not claim legacy capped daily rows are managed chart calculations.
+independent_arithmetic_fixture:
+  method: >
+    Insert independently specified retained bases under every real mapped graph
+    with literal expected outputs; do not derive expected results through query
+    helpers/SQL builders under test. Use accepted C fixture helpers for integration
+    only after signature refresh. Test all four measure IDs for every chart family.
+  current_profile_rows:
+    - A on2026-01-05, duration10, segment1, channel C1(network), ratings [100,50,300,90].
+    - A on2026-01-12, duration20, segment2, channel C1(internet), ratings [150,150,200,140].
+    - B on2026-01-12, duration0, segment2, channel C2, ratings [250,0,500,0].
+  prior_rows:
+    - A on2025-01-06 ISOweek2 ratings [40,10,70,35].
+    - B on2025-01-06 ISOweek2 ratings [60,20,130,65].
+  literal_checks:
+    - G01 current totals [500,200,1000,230], A [250,200,500,230], B [250,0,500,0]; prior totals [100,30,200,100].
+    - G02 current A shares [0.5,1,0.5,1] and B [0.5,0,0.5,0]; eligible denominator is unchanged by display folding.
+    - G03 returns the same literal annual brand values by actual year, with missing groups omitted rather than0.
+    - G04 current ISOweek2/week3 raw totals100/400, matching prior week2 total100 and missing week3 unavailable.
+    - G05 A raw lengths100/150 and shares0.4/0.6; standardized lengths50/150 and shares0.25/0.75; ordinary Av16 and Sales Av9.2.
+    - G05 pooled OTHERS ordinary Av8 and Sales Av4.6 including B duration0; known B Av0 remains numerical0.
+    - G06/G07/G08/G09 independent supplied segments reproduce A raw0.4/0.6, standardized0.25/0.75, Sales0.6/0.4 and standardized-Sales90/230,140/230.
+    - G08 additionally preserves canonical Unknown; G09 additionally uses a three-position20/50/30 fixture.
+    - G10 A raw-channel variants merge to one C1 value250/share1; pooled all-brands raw C1/C2 shares0.5/0.5.
+    - G11 current A AWW [125,100,250,115], active [2,2,2,2]; B AWW [250,null,500,null], active [1,0,1,0] at threshold10.
+    - G11 current mean AWW [187.5,100,375,115] and mean active weeks [1.5,1,1.5,1] for displayed A/B; standardized B has undefined AWW but known0 count.
+    - G11 separate weekly5,20,8 at threshold10 gives numerator33,active1,AWW33; equality10 never qualifies.
+    - G11 pooled unselected weekly6+6 qualifies once at10 and returns AWW12, not an average of brand ratios.
+    - G11 separate A AWW100/active2,B undefined/active0,OTHERS AWW50/active1 gives mean AWW75 and mean active weeks1.
+implementation_order:
+  - Refresh accepted C commit/signatures/producer invariants and obtain independent high-risk Validator GO.
+  - Add request/response/internal-plan vocabulary, generation error maps/frontend parity and finite query timeout.
+  - Add fresh snapshot factory and scalar authorization/binding/state/ownership reads.
+  - Implement allowlisted SQL row/fold/grain helpers, annual/weekly/profile/scatter calculations and complete final bounds.
+  - Implement common-grain contextual options, complete selected-value validation and options-only discovery.
+  - Add service planning/clock/scope/assembly, DI/interfaces/route exports/registration.
+  - Run independent arithmetic/API/snapshot/options suites and scoped regressions/lint/types/frontend parity.
+  - Commit exact current item and perform independent B04 verification; fix/revalidate before acceptance.
+test_matrix:
+  - area: Snapshot, authorization and generation
+    cases:
+      - Real PostgreSQL transaction_isolation is repeatable read before first data SELECT; auth session remains untouched and query snapshot closes on success/error/cancel.
+      - Independent root sessions pause after binding load then publish, clear or provision; all eleven charts/options/metadata in one response remain coherent old generation and a later request sees complete new generation.
+      - Expected null revision differs from1; clear epoch/revision and definition-only sync conflict409 with safe details, while zero-eligible APPEND preserves generation.
+      - Incompatible data yields existing incompatible409; new generation409 has separate code/title/frontend message.
+      - Foreign graph/chart IDs, unmanaged targets, unrelated/inactive actors and direct service unauthorized calls fail safely; fresh next request sees ACL revocation.
+  - area: Complete calculations and missing data
+    cases:
+      - All literal fixture checks run for all eleven charts and all four independently different measures with full arithmetic precision.
+      - More stored rows than legacy raw cap regroup into a small exact final result; advertiser/date/source-channel order cannot change totals.
+      - Empty selected set pools all brands; nonselected rows remain in denominator; selected actual OTHERS coexists with pooled others identities.
+      - Present zero and nonzero-denominator zero share stay0; all-zero denominator, absent prior data and undefined AWW are null with correct distinct reasons.
+      - Duration-zero and approved family invariance hold; no QuantitySum multiplication or standardized/standardized ratio appears.
+      - G11 all undefined AWW means null summary and no numerical point/arrow, while known active0 contributes to mean weeks.
+      - Current ISO boundary Monday may fall in prior calendar year; injected Podgorica clock captures one date and current partial week; prior full matched week includes later weekdays.
+      - Global dates/profile year do not change G11 and threshold does not change G01-G10; absent current year never falls back to latest loaded year; week53 has explicit unavailable prior scope.
+      - Observed date bounds/count/gaps carry OBSERVED_ONLY and no absent group/week is fabricated as numerical0.
+  - area: Contextual options and bounded results
+    cases:
+      - Each option excludes own selection, respects applicable category/audience/advertiser/period context, and global options ignore profile-year narrowing.
+      - Brand folding, threshold and selected zero-valued measure cannot remove eligible options; period bounds exclude its interval and profile years derive from dims.date.
+      - Options-only request works without audience; any chart query without audience fails422; resource defaults never invent historical audience/year.
+      - Selected value outside page1 remains valid against complete option relation; page totals/order and generation-pinned Select all are coherent and stale next page gets409.
+      - Final chart overflow returns true count with no partial rows/comparisons/annotations/summaries; complete later charts may still fit deterministic total budget.
+      - Malformed stored casts, unsupported capabilities, malicious/unknown keys, nonfinite threshold and invalid intervals fail explicitly without partial calculation or SQL injection.
+      - Finite SQL/overall timeout yields safe503 and releases transaction, never a partially successful dashboard.
+      - Existing unmanaged row filters/caps/permissions/error surfaces and package-read compatibility remain unchanged.
+acceptance_criteria:
+  - Every matrix behavior has concrete independent synthetic/runtime evidence.
+  - All SQL reductions and summaries precede output limits and remain within one generation snapshot.
+  - No required formula, scope, unavailable population or contextual option rule is delegated to React.
+  - All public contracts/enums/errors serialize and cross-tier parity/maps pass.
+  - No source/resource/UI/deployment or unrelated file changes occur.
+  - C producer invariants are confirmed from its accepted commit and B04 receives independent final GO.
+tests_to_run:
+  - docker compose -f docker/docker-compose.test.yml ps
+  - uv run pytest tests/dashboard_packages/test_dashboard_query_api.py tests/dashboard_packages/test_dashboard_query_calculations.py tests/dashboard_packages/test_dashboard_query_options.py tests/dashboard_packages/test_dashboard_query_snapshot.py -q
+  - uv run pytest tests/test_data_endpoint.py tests/test_data_service.py tests/test_filter_values_consistency.py tests/test_error_code_vocabulary_guards.py tests/test_config.py tests/dashboard_packages/test_package_data_boundaries.py tests/dashboard_packages/test_resource_contracts.py -q
+  - uv run ruff check src/mkobi/models/dashboard_query.py src/mkobi/models/enums.py src/mkobi/utils/exceptions.py src/mkobi/services/managed_dashboard_guard.py src/mkobi/db/session.py src/mkobi/interfaces src/mkobi/db/repositories/dashboard_query_repo.py src/mkobi/services/dashboard_query_service.py src/mkobi/api/routes/dashboard_queries.py src/mkobi/api/routes/__init__.py src/mkobi/api/deps.py src/mkobi/app.py src/mkobi/config.py tests/dashboard_packages/query_fixtures.py tests/dashboard_packages/test_dashboard_query_api.py tests/dashboard_packages/test_dashboard_query_calculations.py tests/dashboard_packages/test_dashboard_query_options.py tests/dashboard_packages/test_dashboard_query_snapshot.py tests/test_error_code_vocabulary_guards.py tests/test_config.py
+  - uv run mypy src/mkobi/models/dashboard_query.py src/mkobi/models/enums.py src/mkobi/utils/exceptions.py src/mkobi/services/managed_dashboard_guard.py src/mkobi/db/session.py src/mkobi/interfaces src/mkobi/db/repositories/dashboard_query_repo.py src/mkobi/services/dashboard_query_service.py src/mkobi/api/routes/dashboard_queries.py src/mkobi/api/deps.py src/mkobi/app.py src/mkobi/config.py
+  - npm run test -- --run
+  - npm run build
+  - npm run lint
+verification_notes:
+  - Backend commands run from repository root and npm commands from frontend after Docker health check.
+  - Snapshot/race/rollback proof uses independent root sessions, not only standard savepoint fixtures.
+  - Expected values are literal independent arithmetic, not production builders or response-derived expectations.
+  - Preserve isolated test DB/job IDs and do not touch real exports/production data.
+  - Record baseline failures with evidence; never weaken bounds or claim unrun behavior passed.
+  - Planner ran no tests and makes no runtime query-performance claim.
+risk_gates:
+  - Accepted C commit and final producer-interface refresh are mandatory before independent pre-implementation Validator GO.
+  - New errors require both backend status/title maps and frontend parity/message; no unclassified enum members.
+  - Return exact stored-contract/capability/isolation mismatch to parent before widening scope or substituting eager full reads.
+  - Independent final findings require one Implementor repair, local validation and independent revalidation before acceptance.
+commit:
+  type: feat
+  scope: dashboard-queries
+  description: calculate managed dashboard charts and contextual options
+  owner: parent coordinator
+
+---
+id: VERIFY-THEISS-B04
+title: Verify complete managed calculations, scopes and generation consistency
+type: verification
+status: blocked
+depends_on:
+  - THEISS-B04
+verifies:
+  - THEISS-B04
+verification_steps:
+  - review: Trace dedicated snapshot creation before first SQL and fresh VIEW/graph ownership/compatibility checks.
+  - review: Verify complete SQL regroup/denominator/summary reductions precede caps for every declared chart.
+  - test: Independently verify literal all-measure arithmetic, missing-value/ISO clock rules and OTHERS identity collision.
+  - test: Independently interleave query with publication/clear/provision and verify complete snapshot/generation409 behavior.
+  - test: Verify contextual option exclusions/pages/full-selection validity and whole-chart overflow refusal.
+  - review: Confirm no raw cap reuse, unmanaged regression, source/UI/deployment change or incomplete error-map parity.
+pass_criteria:
+  - No unresolved correctness, snapshot, authorization, arithmetic or context-boundary blocker remains.
+  - B05 receives typed complete generation results and explicit unavailable/limit metadata.
+  - B06/B07 and final dashboard operational acceptance remain separately gated.
+failure_action: Return scoped findings to the single Implementor and independently revalidate after repair.
+---
+id: VALIDATE-THEISS-B04
+title: Refresh accepted C producer contracts and independently approve B04
+status: blocked
+type: verification
+priority: high
+depends_on:
+  - VERIFY-THEISS-B03
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B04 accepted-producer and independent readiness gate
+readiness_conditions:
+  - Accepted C commit, complete B03 verification and exact producer-interface refresh are required; no proposed or unverified signature is acceptance evidence.
+  - This task may complete only after independent Validator GO on the refreshed THEISS-B04 handoff, before its Implementor starts.
+description: >
+  Refresh every requirement in THEISS-B04.dependency_refresh from accepted C,
+  including publication/reset signatures, one-commit data/options/state/result,
+  unsuffixed metrics and scalar date/duration, graph ownership, first/clear/empty
+  revision and epoch semantics, permissions and compatibility. Review the complete
+  B04 snapshot, SQL arithmetic, contextual options, bounds, public contracts and
+  error-map/frontend parity handoff independently. This is a preimplementation
+  gate, distinct from VERIFY-THEISS-B04 after implementation.
+verification_steps:
+  - review: Record accepted C commit and all dependency_refresh.required_evidence in the B04 handoff.
+  - review: Verify the refreshed plan has no unresolved calculation, snapshot, permission, capability, bounds or error-map contract gap.
+  - review: Require independent Validator GO; concrete corrections return to Planner and are revalidated before implementation.
+pass_criteria:
+  - Accepted producer contracts and independent B04 readiness GO are recorded.
+  - All original B04 risk/approval gates and detailed requirements remain in force.
+failure_action: Keep THEISS-B04 blocked, correct the handoff and independently revalidate.

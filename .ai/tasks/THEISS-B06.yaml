@@ -1,0 +1,394 @@
+id: THEISS-B06
+title: Add managed multi-file batch upload, truthful progress and confirmed clear
+status: blocked
+priority: high
+depends_on:
+  - VERIFY-THEISS-B03
+  - VERIFY-THEISS-B05
+  - THEISS-B06-C
+blocked_by:
+  - THEISS-B06-GATE
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B06 managed batch and data-only reset UI
+context_references:
+  - .ai/problems/01_theiss_real_data_dashboard_spec.md
+  - .ai/tasks/THEISS-B03-C.yaml
+  - .ai/tasks/THEISS-B05.yaml
+description: >
+  Upload one declared set into one durable managed batch, show actual member and
+  publication progress, expose only period-overlap Load/Cancel, and clear imported
+  dashboard data after explicit contextual confirmation. Preserve legacy upload.
+goals:
+  - Replace first-file completion inference for managed dashboards with authoritative batch status.
+  - Keep accepted uploads observable through reload, transport uncertainty and background processing.
+  - Refresh one coherent dashboard generation only after confirmed publication or reset.
+execution_dag:
+  - VERIFY-THEISS-B03 + VERIFY-THEISS-B05 -> THEISS-B06-GATE
+  - THEISS-B06-GATE -> THEISS-B06-A -> THEISS-B06-B -> THEISS-B06-C
+  - THEISS-B06-C -> THEISS-B06 -> VERIFY-THEISS-B06 -> B07
+execution_policy:
+  - Each slice uses one Implementor; never run implementation slices in parallel.
+  - Parent commits exact files after local checks; preserve unrelated edits/deletions/.gitignore/.kilo.
+settled_constraints:
+  - Managed batches use ordinary APPEND exact-key replacement after all member subtotals merge once.
+  - No managed Overwrite toggle, repeated legacy uploads or dashboard deletion to clear data.
+  - Only incoming/loaded date overlap produces Load/Cancel; no audience/channel/hash/completeness warnings.
+  - Four supplied bases, eligibility, options and analytical calculations remain backend-owned.
+  - Upload bytes100 means transferred only; every member plus publication must commit before overall completion.
+  - Clear imported data/options/coverage only; preserve dashboard definition, graphs, access and UUID.
+  - UI permissions mirror accepted VIEW/EDIT contracts; server remains the authorization authority.
+non_goals:
+  - No backend admission/publication/recovery changes, resumable byte protocol, idempotency API or broker controls.
+  - No client schema parsing, raw-file hashes, partition ledger, automatic period deletion or source preview subsystem.
+  - No real export import or actual user data reset during this development phase.
+acceptance_criteria:
+  - All slices and independent verification pass with no premature success or duplicated mutation.
+  - Overlap Load/Cancel, per-file/overall progress and clear confirmation work against accepted C/API.
+  - Unmanaged upload remains compatible; actual synthetic browser evidence is recorded before B07.
+rollback_compatibility:
+  - Reverting frontend commits does not cancel accepted server jobs or undo published data.
+  - Hide managed actions if versions are incompatible; never fall back to unsafe legacy multi-file publication.
+  - Completed reset requires reupload to recover data; UI never implies that closing the confirmation can undo a completed clear.
+  - No schema/dependency changes are owned here; installed React19/MUI9 versions remain intact.
+
+---
+id: THEISS-B06-GATE
+title: Refresh accepted batch and managed UI interfaces and approve high-risk plan
+status: blocked
+priority: high
+depends_on:
+  - VERIFY-THEISS-B03
+  - VERIFY-THEISS-B05
+blocked_by:
+  - VERIFY-THEISS-B03
+  - VERIFY-THEISS-B05
+readiness_conditions:
+  - Accepted C implementation and B05 integration interfaces must be refreshed by exact commit, route/status/permission/count/generation/cancel/limit and invalidation contracts according to freeze_public_contracts and close_interface_gaps.
+  - Required research, refreshed Planner handoff and independent high-risk preimplementation Validator GO remain mandatory before the first Implementor.
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B06 accepted-interface and independent validation gate
+description: >
+  C is in progress while this plan is written. Its route signatures, status fields,
+  progress semantics, cancel states and limits are provisional until accepted.
+changes:
+  - action: sequential_high_risk_agents
+    description: >
+      Auditor inspects accepted C routes/models/service status/cancel transitions
+      and B05 action/invalidation boundaries. Researcher selects a minimal durable
+      batch identity, polling/response ordering and transport-uncertainty strategy
+      using existing TanStack Query/Axios patterns. Planner refreshes these slices
+      against exact accepted contracts. Independent Validator must return GO before
+      the first Implementor; final validation remains separate after implementation.
+  - action: freeze_public_contracts
+    description: >
+      Record accepted C and B05 commits, create/upload/finalize/status/load/cancel/
+      clear request/response/status codes, permissions, member ordinal mapping,
+      progress/count units, generation/warning_revision and allowed cancellation
+      states. Confirm server filename/member limits and authoritative count fields.
+      Refresh RFC7807 codes and finite/bounded transport-retry behavior. Verify
+      whether admission of incompatible data is allowed and reflect actual API;
+      do not hide the recovery route users need without evidence.
+  - action: close_interface_gaps
+    description: >
+      Confirm how network-lost create responses are handled without an idempotency
+      key or listing route: no blind auto-retry/new duplicate batch. Confirm safe
+      polling reconciliation for lost upload/finalize/Load/Cancel responses and
+      generation ordering. Confirm B05 can cancel old chart/option requests and
+      replace metadata/results coherently after clear. Return any missing backend
+      contract to parent as a precise gap, without expanding this task to redesign.
+acceptance_criteria:
+  - Exact accepted contracts and allowable state transitions are documented in handoff.
+  - Research choice, refreshed Planner task and independent preimplementation Validator GO exist.
+
+---
+id: THEISS-B06-A
+title: Add typed batch API, polling and mutation reconciliation
+status: blocked
+priority: high
+depends_on:
+  - THEISS-B06-GATE
+blocked_by:
+  - THEISS-B06-GATE
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B06-A managed batch transport/state
+description: >
+  Add the accepted managed API and an explicit client lifecycle without touching
+  legacy uploadFile/useProcessingStatus semantics or deriving backend outcomes.
+goals:
+  - Keep authoritative batch/member identities and safe operation state across responses.
+files:
+  - path: frontend/src/shared/types/ingestionBatch.types.ts
+    targets:
+      - {type: module, name: BatchCreateRequest/BatchLoadRequest/BatchStatus/BatchClearResult wire contracts}
+  - path: frontend/src/shared/types/enums.ts
+    targets:
+      - {type: module, name: IngestionBatchStatus/IngestionMemberStatus/IngestionCleanupStatus and consumed extension vocabulary}
+      - {type: constant, name: SERVER_ONLY_FAMILIES classification}
+  - path: frontend/src/features/upload/api/ingestionBatchApi.ts
+    targets:
+      - {type: module, name: ingestionBatchApi and batchStatusQueryKey}
+      - {type: function, name: useIngestionBatchStatus}
+  - path: frontend/src/features/upload/model/managedBatchState.ts
+    targets:
+      - {type: module, name: batch identity, pending operations and safe status reconciliation}
+  - path: frontend/src/features/upload/model/errorMessages.ts
+    targets:
+      - {type: constant, name: uploadErrorMessages}
+  - path: frontend/src/features/upload/__tests__/ingestionBatchApi.test.tsx
+  - path: frontend/src/features/upload/__tests__/managedBatchState.test.ts
+provisional_api:
+  - POST /dashboards/{dashboard_id}/ingestion-batches with fixed filename/extension inventory returns server batch/member IDs.
+  - PUT /dashboards/{dashboard_id}/ingestion-batches/{batch_id}/members/{member_id} sends one multipart file to its declared slot.
+  - POST /dashboards/{dashboard_id}/ingestion-batches/{batch_id}/finalize accepts complete uploaded inventory.
+  - GET /dashboards/{dashboard_id}/ingestion-batches/{batch_id} returns authoritative batch/member/result/cleanup state.
+  - POST /dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load submits observed generation and warning_revision.
+  - POST /dashboards/{dashboard_id}/ingestion-batches/{batch_id}/cancel requests server-admissible cancellation.
+  - DELETE /dashboards/{dashboard_id}/data returns dashboard ID and new EMPTY data state.
+changes:
+  - action: isolated_typed_client
+    description: >
+      Use axiosInstance authentication/RFC7807 extraction, AbortSignal for reads
+      and multipart upload byte callbacks. Keep paths bound to dashboard/batch/
+      member identities, no executable definitions/server paths/tokens. Mirror
+      actually consumed StrEnums and adjust SERVER_ONLY_FAMILIES/parity tests;
+      unused delivery internals stay server-only. Inline operation errors should
+      not produce duplicate interceptor toasts. No automatic mutation retry.
+  - action: authoritative_polling
+    description: >
+      Cache by authenticated actor/dashboard/batch; poll active states at bounded
+      interval with finite error backoff, revalidate on focus/reopen and stop active
+      polling for terminal states. Show status unavailable/retrying separately from
+      FAILED. Terminal success wins over stale transport errors; discard old batch,
+      old generation and pre-mutation status responses. Serialize read/mutation
+      reconciliation or cancel/invalidate earlier reads where no sequence field
+      exists. Cleanup failure stays a separate retryable diagnostic on COMPLETED;
+      bounded explicit refresh can observe cleanup without endless success polling.
+  - action: durable_identity_and_uncertainty
+    description: >
+      Keep only minimal authenticated actor/dashboard/batch identity in session
+      storage, never File bytes, JWT or server internals. Reopening/reloading GETs
+      the known batch and displays its real state; do not promise byte resume.
+      After lost mutation response GET before any further operation: uploaded member
+      is not resent, queued batch is not finalized again, new Load generation is
+      not re-acknowledged. A lost create response with no known ID is explicitly
+      uncertain and never silently creates another batch. Hide/close/abort transport
+      are distinct from server cancellation. Clear identity on logout/access loss
+      and prevent previous actor/dashboard responses from populating new views.
+acceptance_criteria:
+  - Provisional contracts are replaced by accepted signatures before code is written.
+  - Stale poll, lost response and retry tests prove no duplicate mutation or false failure/success.
+  - Known batch can be observed after reopen/reload; no unsupported resume or recovery API is invented.
+  - Error/cleanup/result projections preserve safe server vocabulary and immutable result counts.
+tests_to_run:
+  - npm run test -- --run src/features/upload/__tests__/ingestionBatchApi.test.tsx src/features/upload/__tests__/managedBatchState.test.ts src/shared/types/__tests__/enums.test.ts
+
+---
+id: THEISS-B06-B
+title: Add managed multi-file dialog, overlap decisions and truthful progress
+status: blocked
+priority: high
+depends_on:
+  - THEISS-B06-A
+blocked_by:
+  - THEISS-B06-A
+readiness_conditions:
+  - Accepted THEISS-B06-A interfaces must be refreshed and accepted before this slice starts; retain the detailed API/polling/mutation/uncertainty contract.
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B06-B batch user journey
+description: >
+  Select files, admit one fixed inventory, transfer declared members, finalize once
+  and follow one batch through warning, preparation and committed publication.
+goals:
+  - Show accurate per-member work and publication outcome for the complete selected set.
+files:
+  - path: frontend/src/features/upload/ui/ManagedBatchUploadModal.tsx
+    targets:
+      - {type: component, name: ManagedBatchUploadModal}
+  - path: frontend/src/features/upload/ui/BatchProgress.tsx
+    targets:
+      - {type: component, name: BatchProgress}
+  - path: frontend/src/features/upload/ui/BatchFileDropzone.tsx
+    targets:
+      - {type: component, name: BatchFileDropzone}
+  - path: frontend/src/features/upload/model/managedBatchState.ts
+    targets:
+      - {type: module, name: draft member identities and server ordinal reconciliation}
+  - path: frontend/src/features/upload/__tests__/ManagedBatchUploadModal.test.tsx
+  - path: frontend/src/features/upload/__tests__/BatchProgress.test.tsx
+changes:
+  - action: fixed_inventory_transfer
+    description: >
+      Accept .csv/.csv.gz through accessible selection with accepted server member
+      count bound (currently max64, enough for35), no invented aggregate-size promise.
+      Each draft item has a stable local ID; duplicate filenames never share React
+      keys, removal or progress. Bind server member IDs by declaration ordinal.
+      Allow removal/reorder only before create; freeze membership thereafter.
+      Transfer members sequentially with bounded transport use, then finalize only
+      after all server statuses are UPLOADED. Show server validation failures and
+      cancel/observe the known admission rather than publishing a partial set.
+      Accepted membership is not discarded merely because a network response failed.
+  - action: overlap_load_cancel
+    description: >
+      Only AWAITING_CONFIRMATION shows simple incoming-period-already-loaded warning
+      with Load / Cancel and safe returned period information. Load submits the exact
+      observed generation/warning_revision once; disable pending double-clicks.
+      A changed revision may yield the same warning again, requiring fresh explicit
+      Load, never auto-confirm. Cancel uses server endpoint and awaits authoritative
+      terminal state; failed cancellation retains operation and error. Do not add
+      channel/audience/hash/completeness or replacement decisions.
+  - action: truthful_progress_and_results
+    description: >
+      Separate local byte transfer progress from server DECLARED/UPLOADED/PREPARING/
+      PREPARED/COMPLETED status. Byte100 displays transferred, never completed.
+      When server provides phase/count but no per-member percentage, show phase or
+      indeterminate progress; do not fabricate elapsed-time percentages. Overall
+      uses server progress and counts;100/success only with batch COMPLETED and all
+      members committed. Preparation, queued/delivery_uncertain, awaiting decision
+      and publishing remain explicit phases. Do not infer all states from file1.
+      Show immutable source/eligible/excluded/aggregate result counts, including
+      zero-eligible success with unchanged prior data. Cleanup failure is separate
+      from successful publication and never changes historic result counts.
+  - action: cancellation_and_visibility
+    description: >
+      Server state decides cancellability; PUBLISHING cannot be cancelled directly.
+      Disable conflicting actions while requests are pending. Hide leaves a known
+      durable operation visible in dashboard status; Close is never labeled Cancel
+      unless it sends cancellation. Abort an upload only as part of explicit stop
+      handling, then reconcile server state. On terminal failure/cancel/expiry show
+      reviewed detail and enable a new explicitly started batch without automatic
+      file replay; release local File references when no longer needed.
+acceptance_criteria:
+  - One selected set creates exactly one batch, all declared slots and one finalization.
+  - Same-name files remain independent; failure of member2 cannot report all-file success.
+  - Both warning decisions and repeated warning after revision change work without extra conflict categories.
+  - Per-file transferred/prepared states and overall committed completion remain distinct.
+  - Closing/reopening and transport errors preserve truthful operation status and active identity.
+tests_to_run:
+  - npm run test -- --run src/features/upload/__tests__/ManagedBatchUploadModal.test.tsx src/features/upload/__tests__/BatchProgress.test.tsx src/features/upload/__tests__/FileDropzone.test.tsx
+
+---
+id: THEISS-B06-C
+title: Integrate managed actions, publication refresh and confirmed data-only clear
+status: blocked
+priority: high
+depends_on:
+  - THEISS-B06-B
+blocked_by:
+  - THEISS-B06-B
+readiness_conditions:
+  - Accepted THEISS-B06-B interfaces must be refreshed and accepted before this slice starts; retain the detailed upload/status/progress/decision contract.
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B06-C dashboard integration and reset
+description: >
+  Mount managed upload/status actions, invalidate accepted query generations after
+  publication and implement a separate destructive data-only confirmation dialog.
+goals:
+  - Keep displayed results/options coherent after publication or reset and preserve managed identity.
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets:
+      - {type: component, name: ManagedDashboardView action/status seam}
+  - path: frontend/src/features/dashboards/ui/managed/ClearDashboardDataDialog.tsx
+    targets:
+      - {type: component, name: ClearDashboardDataDialog}
+  - path: frontend/src/features/dashboards/api/dashboardApi.ts
+    targets:
+      - {type: function, name: useInvalidateDashboard managed cache methods}
+  - path: frontend/src/features/upload/api/ingestionBatchApi.ts
+    targets:
+      - {type: function, name: clearData and accepted terminal refresh integration}
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardActions.test.tsx
+  - path: frontend/src/features/dashboards/__tests__/ClearDashboardDataDialog.test.tsx
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+changes:
+  - action: permission_and_terminal_integration
+    description: >
+      EDIT/ADMIN sees managed upload and Delete all data; VIEW may observe authorized
+      status without mutation controls. Unmanaged view retains existing UploadModal.
+      Track completion by batch identity with a guarded effect resilient to React
+      remount/poll repeats, not first-file callbacks. Only authoritative COMPLETED
+      triggers success and scoped metadata/chart/options invalidation. Cancel old
+      reads before coherent refresh; include zero-eligible completion without
+      inventing a new revision. FAILED/CANCELLED/EXPIRED never trigger success.
+      403/404/auth expiry stop unauthorized polling and present existing error flow.
+  - action: confirmed_data_only_clear
+    description: >
+      Separate Delete all data from upload modes and dashboard deletion. Confirmation
+      names the affected dashboard, explains removal of imported chart data/options
+      while retaining configuration/access, and offers Cancel plus explicit Delete
+      all data. Only confirmation sends DELETE /dashboards/{id}/data; double-clicks
+      are disabled. Closing/cancelling sends nothing. Server success, not optimistic
+      local clearing, authorizes the empty-state transition. On error show reviewed
+      detail and retain current data; uncertain network outcome requests metadata
+      refresh and remains explicit, with no automatic destructive retry.
+  - action: reset_generation_boundary
+    description: >
+      On confirmed reset cancel/discard old managed chart/options reads, invalidate
+      dashboard metadata and replace result generation using returned revision/epoch.
+      Clear obsolete option pages, coverage, cached chart rows and persisted invalid
+      data-derived controls; retain resource defaults and force audience choice as
+      appropriate to EMPTY data. Known old batches remain observable but cannot
+      cause client success/old-result resurrection after reset. Refresh their status
+      through C's epoch fencing; client cancellation is not a substitute for server
+      fencing. New batches use current reset generation. Keep unrelated dashboards
+      and legacy filter caches untouched except existing scoped methods.
+acceptance_criteria:
+  - Permission tests cover VIEW/EDIT/ADMIN and fresh403/404/auth loss during active work.
+  - Confirm-cancel sends no mutation; confirm-delete calls only data endpoint once.
+  - Successful clear updates generation/empty controls; failure retains data and offers retry explicitly.
+  - Late pre-clear queries and old batch completions cannot restore cleared charts/options.
+  - Publication refresh is exactly once per observed completion and is coherent across metadata/options/charts.
+independent_behavior_fixture:
+  - Two synthetic member IDs with same filename, separate local byte events and server states; file1 PREPARED while file2 PREPARING remains incomplete.
+  - Incoming split values100+150 have committed batch result250; old exact-key100 becomes250, absent historical key survives; UI consumes result, never calculates persistence.
+  - Source10/eligible0/excluded10/aggregate0 completes without claiming the dataset was cleared or revision advanced.
+  - Status sequence ADMITTING/QUEUED/PREPARING/AWAITING_CONFIRMATION/QUEUED/PUBLISHING/COMPLETED covers generation change and repeated warning.
+  - Inject upload/finalize/Load/Cancel response loss, stale polls, delayed prior generation response, broker uncertainty and terminal cleanup failure.
+  - Clear races with queued/active batch and old chart/options response; accepted reset epoch wins and old server job cannot repopulate.
+  - FAILED/CANCELLED/EXPIRED, current403, unknown create outcome and lost clear response remain distinct from success.
+tests_to_run:
+  - npm run test -- --run src/features/upload src/features/dashboards/__tests__/ManagedDashboardActions.test.tsx src/features/dashboards/__tests__/ClearDashboardDataDialog.test.tsx src/features/dashboards/__tests__/ManagedDashboardView.test.tsx src/features/dashboards/__tests__/DashboardView.upload-invalidation.test.tsx
+  - npm run test -- --run src/shared/types/__tests__/enums.test.ts src/shared/api/__tests__/errorSurfaces.test.ts
+  - npm run build
+  - npm run lint
+backend_contract_checks:
+  - docker compose -f docker/docker-compose.test.yml ps
+  - uv run pytest tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_package_data_boundaries.py tests/test_error_code_vocabulary_guards.py -q
+verification_notes:
+  - Docker health check and backend commands run from repository root; npm commands run from frontend.
+  - Backend checks use isolated test DB/Redis6381 settings, never production data. Refresh test paths from accepted C if renamed.
+  - Frontend build includes TypeScript checks; no nonexistent typecheck script is assumed.
+  - UI mocks verify interactions and request shapes; actual browser/API evidence is also required.
+  - Planner ran no tests or actual uploads/clear. Baseline failures/skips remain explicit, never reported as passing.
+
+---
+id: VERIFY-THEISS-B06
+title: Verify managed batch journey, uncertainty, reset races and legacy compatibility
+type: verification
+status: blocked
+priority: high
+depends_on:
+  - THEISS-B06
+verifies:
+  - THEISS-B06-A
+  - THEISS-B06-B
+  - THEISS-B06-C
+verification_steps:
+  - review: Independent Validator checks accepted C/B05 interface parity, errors, permissions and frontend state transitions.
+  - test: Verify one batch/all members/one finalize, no file1 shortcut, no optimistic mutation success and no blind mutation retry.
+  - test: Verify repeated overlap decision, same-name identity, zero-eligible result and cleanup failure separate from publication.
+  - test: Verify clear Cancel/Confirm/error/network uncertainty, old request rejection and epoch-aware refresh.
+  - test: Run scoped frontend checks and accepted backend contract tests, preserving legacy unmanaged upload regression evidence.
+  - manual: Use disposable synthetic managed dashboard in actual browser; select at least two files and watch real transfer/preparation/publication.
+  - manual: Exercise nonoverlap, overlapping Cancel then Load, one malformed member, dialog hide/reopen and known-batch reload.
+  - manual: Confirm Delete all data on disposable fixture only; verify same dashboard/graphs/access survive, controls empty and old job cannot refill.
+  - review: Record actual API/UI observations and fixture identities; full35-file import/resource capacity and deployed topology belong to B07.
+pass_criteria:
+  - Required local checks and actual synthetic UI journey pass with independent evidence.
+  - No unresolved authorization, premature completion, transport duplication or reset-resurrection blocker remains.
+  - B07 receives accepted API/UI interfaces, tested synthetic journey and explicit remaining real-data gates.
+failure_action: Return scoped defects to one Implementor, validate repairs locally and independently revalidate before acceptance.
+documentation_handoff:
+  - D01 updates upload/reset SSOT with implemented phases, Load/Cancel, APPEND meaning, progress, cleanup and recovery limits.
+  - Clear confirmation copy must state actual retained configuration/access behavior; no speculative undo/resume promise.
+

@@ -1,0 +1,248 @@
+id: THEISS-B03-B
+title: Prepare and merge checked managed-batch daily bases
+status: completed
+implementation_commit: 96895c44
+priority: high
+depends_on:
+  - THEISS-B03-A
+readiness: Independent Validator GO after accepted A signature refresh and zero-eligible correction, 2026-10-27.
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B03 checked serial preparation
+description: >
+  Implement the selected checked lazy loader and serial bounded preparation,
+  producing generation-owned Parquet parts and immutable preparation statistics.
+  No dashboard aggregates/options are written in this item. The accepted frozen
+  definition supplies every chart grain and measure. A contracts were refreshed
+  from accepted implementation fbeb9eb4; this handoff still requires its own
+  independent Validator GO before implementation.
+context_references:
+  - .ai/plans/_code-context/theiss-b03-ingestion-research.md
+  - .ai/plans/_code-context/theiss-b03-dependency-refresh.md
+  - .ai/tasks/THEISS-B03-A.yaml
+goals:
+  - Preserve checked archive/input validation while returning a genuinely lazy source.
+  - Prepare serial bounded daily sufficient statistics under the frozen resource.
+  - Globally merge every incoming exact key before exposing publication chunks.
+  - Preserve immutable truthful per-member/batch measurements without database writes.
+files:
+  - path: src/mkobi/data/loaders/loader.py
+    targets:
+      - {type: class, name: CSVLoader}
+      - {type: method, name: new checked lazy scan boundary}
+  - path: src/mkobi/data/processing/package_batch.py
+    targets:
+      - {type: function, name: prepare_batch}
+      - {type: function, name: iter_prepared_graph_chunks}
+      - {type: module, name: bounded part writing and global exact-key merge helpers}
+  - path: src/mkobi/models/ingestion_batch.py
+    targets:
+      - {type: module, name: additive immutable prepared-member/graph-part/batch contracts}
+  - path: src/mkobi/dashboard_packages/registry.py
+    targets:
+      - {type: function, name: get_preprocessor}
+      - {type: function, name: load_dashboard_package}
+  - path: tests/dashboard_packages/test_batch_preparation.py
+  - path: tests/dashboard_packages/test_batch_lazy_loader.py
+  - path: tests/dashboard_packages/test_resource_contracts.py
+  - path: tests/test_data_csv_loader.py
+accepted_a_interfaces:
+  implementation_commit: fbeb9eb4
+  contracts:
+    - FrozenBatchContext(dashboard_id,uploader_id,binding,reset_epoch).
+    - BatchAdmission(id,context,members tuple[BatchMemberDeclaration,...]) with contiguous ordered unique member identities.
+    - BatchMemberDeclaration(id,ordinal,filename,extension) computes original_reference; it accepts no caller-provided locator.
+    - ExecutionClaim(batch_id,generation,token).
+    - BatchCounts(source_rows,eligible_rows,excluded_rows,aggregate_rows) requires eligible_rows+excluded_rows=source_rows.
+    - BatchPreparation(references tuple[str,...],expanded_bytes,intermediate_bytes,counts).
+    - Settings.managed_batch is ManagedBatchSettings with selected finite refusal defaults.
+    - BatchStaging(temp_dir,batch_id) exposes temp_root/base/root and safe resolve/create_parent/publish_partial/remove.
+    - BatchStaging.generation_reference(generation,token,filename) is static and returns generations/<generation>/<token>/<single server filename>.
+  settings_fields:
+    - max_members
+    - max_member_compressed_bytes
+    - max_total_compressed_bytes
+    - max_member_expanded_bytes
+    - max_total_expanded_bytes
+    - max_intermediate_bytes
+    - max_aggregate_rows
+    - chunk_rows
+  adapter_constraints:
+    - Resolve each original exclusively as staging.resolve(member.original_reference); filename is never a locator.
+    - BatchStaging roots are immutable identities; reject staging.root != staging.base / str(admission.id) and claim.batch_id != admission.id.
+    - Use create_parent and publish_partial with same-parent references; final names cannot replace existing files and temporary names end .partial.
+    - Every prepared reference passed to A record_prepared_member must be a flat filename beneath the exact claim generation/token prefix.
+    - B returns immutable preparation projections; only C calls repository record_prepared_member(claim,member_id,preparation,db).
+non_goals:
+  - No ORM/repository/service/API/worker/scheduler changes and no database session dependency.
+  - No publication, filter-option rebuild, Load/Cancel decisions, clear-data or revision mutation.
+  - No modifications to frozen resource JSON, Theiss calculation semantics or accepted preprocessing barriers.
+  - No raw-data archive, source deduplication ledger, client filters or OTHERS/channel display folding.
+  - No whole-export raw-frame concatenation, eager merged-record list or real export read/import.
+changes:
+  - action: add_checked_lazy_loader
+    description: >
+      Add a separate CSVLoader method that returns the lazy source together with
+      exact expanded-byte measurement; preserve load/load_csv and existing eager
+      scan-builder signatures. Construct LoaderConfig with the explicit managed
+      expanded ceiling, reuse _validate_file_size/_measure_decompressed_size and
+      _is_gzip_file so every gzip member reaches EOF before acceptance. Plain CSV
+      uses exact stat bytes. Preserve the malformed gzip error tuple and narrow
+      polars PanicException conversion. Validate the source exists and return
+      FILE_TOO_LARGE for size refusal, INVALID_FILE_TYPE for malformed archives;
+      genuine permission/I/O faults must not become malformed-archive claims.
+      Preserve integer byte accounting rather than round-trip float-MiB arithmetic.
+      Use frozen processing delimiter/encoding/header contract, infer_schema=False
+      and text source fields. Normalize only already-supported encoding aliases.
+      Schema discovery and later iterator execution have equivalent typed error
+      boundaries; no bare scan_csv path may bypass the validated input boundary.
+  - action: pin_trusted_processor_version
+    description: >
+      Make the fixed registry minimally version-aware so managed preparation calls
+      get_preprocessor with the exact frozen processor key and version. Preserve
+      existing key-only callers with the currently registered default. Unknown
+      versions fail before preparation; resource validation checks its declared
+      version through the same lookup. Do not load a newer package definition or
+      accept a module/path from batch inputs. No generic plugin framework is added.
+  - action: define_preparation_contracts
+    description: >
+      Add immutable typed contracts for prepared member statistics, graph part
+      references and complete prepared-batch manifest. Include local chart ID,
+      frozen runtime graph UUID, generation/token ownership, canonical dimension
+      order, exact measure IDs, row/byte counts and sorted distinct incoming dates.
+      Use tuple-based metadata and JSON-mode serialization. Reuse BatchCounts and
+      BatchPreparation through explicit projections for C's repository calls;
+      do not weaken their source=eligible+excluded invariant or change accepted A
+      field meanings. Metadata contains only bounded artifact references and counts,
+      never a full aggregate-record payload. Empty graph outputs are explicit,
+      not absent required-graph success claims.
+      Prepared-member output carries member_id plus its BatchPreparation projection
+      and typed per-graph part metadata. The projection references only that
+      member's subtotal parts, expanded_bytes measures its original input, counts
+      count its source/eligible/excluded population once, and aggregate_rows counts
+      that member's emitted graph subtotals. Prepared-batch counts sum member source
+      populations once while aggregate_rows counts final unique graph/dims keys.
+      Batch-level intermediate_bytes additionally includes globally merged parts.
+  - action: prepare_serial_daily_bases
+    description: >
+      Implement synchronous prepare_batch over immutable admission/context, current
+      ExecutionClaim, BatchStaging and explicit ManagedBatchSettings. C will run it
+      off the async event loop; this module never claims/renews a DB lease. Resolve
+      originals from server member declarations, reject missing required originals
+      and verify claim.batch_id matches admission/staging identities. Iterate members
+      in declared order. Enforce per-member and cumulative compressed/expanded
+      ceilings, validate required source schema, invoke the frozen trusted processor,
+      and execute its eligibility/retained-value barriers without enabling pushdown
+      that hides invalid values. Obtain exact source/eligible/excluded counts through
+      bounded scalar reductions; no full raw DataFrame is collected for diagnostics.
+      For each declared chart, group only by its frozen chart.dimensions and sum its
+      measure fields under their unchanged IDs. Common date/audience/category/
+      advertiser/brand/source_channel daily grain must survive. G05-G10 retain only
+      their declared extra segment field; G10 keeps both source_channel and derived
+      channel. Optional placements may remain diagnostic but never multiply ratings
+      or become a required metric. Prepare per-member grouped parts before global
+      merge. Sharing identical grain plans is optional local reuse, not a cube redesign.
+  - action: bound_execution_and_artifacts
+    description: >
+      Localize installed Polars1.41.2 collect_batches with explicit streaming engine
+      and chunk_rows at grouped output boundaries. Consume iterators incrementally;
+      never list/collect all raw members, grouped batches or merged dictionaries.
+      Catch deferred parser, retained-value validation and narrow PanicException
+      failures during actual iteration and close iterator/writer resources on error.
+      Write bounded Parquet parts under generation_reference using completed-file
+      atomic partial publication. Charge emitted subtotal and merged rows plus every
+      written intermediate byte cumulatively to the configured aggregate-row and
+      intermediate-byte budgets, including simultaneous/partial temporary files;
+      removal does not refund the execution's cumulative allowance. Refuse before
+      accepting a chunk that exceeds row allowance, and bound partial writes against
+      remaining byte allowance rather than writing an unbounded file then checking
+      its size. Source counts remain distinct from aggregate-output budget counts.
+      All part names are server-generated; no client filename is a path. Failures
+      retain recoverable owned references or remove only this claim's own partials;
+      never delete originals or another generation/token's artifacts. No age sweep.
+  - action: globally_merge_and_expose_chunks
+    description: >
+      After every member validates, scan only this execution's owned subtotal parts
+      and regroup all members by frozen graph and exact canonical dimensions,
+      summing all four bases. Do not merge raw source_channel or audience, fold
+      unselected brands, calculate shares/duration/AWW or apply display filters.
+      A100+B150 exact key becomes250 once across the entire merged output, even
+      across source/part/chunk boundaries. Write bounded merged parts and expose
+      iter_prepared_graph_chunks yielding graph identity plus at most chunk_rows
+      JSON-safe canonical dims/finite metrics for future StorageManager calls.
+      Dates serialize ISO strings and duration zero remains numeric. No duplicate
+      exact key may cross returned chunks. Return final unique aggregate_rows in
+      operation statistics, distinct from cumulative intermediate row accounting.
+      Chunk graph identity remains the frozen runtime UUID; only dims/metrics must
+      already be JSON-safe. C adapts each bounded chunk into existing storage
+      dictionaries containing graph_id UUID, dims and metrics and passes
+      clear_old=False. B imports no StorageManager or database module.
+      For zero-eligible input preserve source_rows=N and excluded_rows=N, with
+      eligible_rows=aggregate_rows=0, empty dates and explicit empty outputs
+      without any data clear or implied publication. Optional synchronous
+      typed progress/cancellation hooks may report completed member preparation and
+      halt between bounded steps; they must not introduce DB/RQ imports or mark
+      publication completed. C owns all authoritative token/lease checks.
+implementation_order:
+  - Use refreshed accepted A signatures at fbeb9eb4; record any later drift before Validator GO.
+  - Add checked lazy source boundary and exact processor-version selection with preserved legacy contracts.
+  - Add immutable prepared artifact/statistics contracts using accepted A models.
+  - Implement serial grouped member preparation, cumulative budgets and owned atomic parts.
+  - Implement complete exact-key merge and bounded JSON-safe publication iterator.
+  - Run independent synthetic interaction tests and existing loader/resource/preprocessor regressions, then scoped lint/types.
+test_matrix:
+  - area: Checked reader and frozen processor
+    cases:
+      - Plain UTF-8 semicolon text and CSV.gz yield matching exact expanded-byte measurements.
+      - Concatenated gzip members are all parsed and measured; later truncated/corrupt members fail before successful preparation.
+      - Gzip expansion over either member or remaining-total ceiling fails with FILE_TOO_LARGE and no prepared success.
+      - Unknown frozen processor version fails before execution; existing key-only resource callers still work.
+      - Deferred reader/PanicException failures are typed while genuine I/O failures retain their distinct meaning.
+  - area: Complete daily merge
+    cases:
+      - Two independent synthetic members with key100/key150 yield one250 output while the four measures have independently expected totals.
+      - Force tiny chunks/parts so the same exact key spans members and part boundaries; every final key still appears exactly once.
+      - All eleven frozen charts receive their declared grain/runtime IDs, and source_channel/audience variants remain distinct.
+      - Competitor=no contributes neither measures nor options/date candidates; source=eligible+excluded statistics remain exact.
+      - Clean dimensions, duration0, standardized0 and prime Unknown survive; QuantitySum greater than1 never multiplies ratings.
+      - Invalid eligibility, missing required schema and malformed retained numeric/date values fail even when a chart groups the offending field away.
+      - Entirely zero-eligible input returns an empty manifest with source_rows=N, excluded_rows=N and eligible_rows=aggregate_rows=0 without deleting input/history.
+  - area: Bounds, ownership and iterator behavior
+    cases:
+      - Member/count/compressed/expanded cumulative budgets refuse input at the documented boundaries.
+      - Intermediate subtotal-plus-merge row and byte accounting includes partial writes and cannot be reset by deleting prior parts.
+      - Every yielded publication chunk is bounded and JSON-safe; tests consume several chunks and independently total all values.
+      - A write/iteration failure closes handles and leaves no misleading completed part; original and other-generation sentinel files survive.
+      - Staging traversal/reference mismatches and missing accepted originals fail safely.
+      - Actual installed Polars collect_batches+group_by+Parquet round trip executes successfully; the signature alone is not evidence.
+acceptance_criteria:
+  - Every test-matrix behavior has focused independent synthetic evidence.
+  - No production database/session, RQ, frontend or real export dependency enters this preparation module.
+  - Global exact-key uniqueness holds before any future APPEND call.
+  - Source validation and legacy loader/preprocessing semantics remain unchanged.
+  - C can persist per-member preparation and consume final bounded graph records without reconstructing raw frames.
+  - Conservative settings remain refusal limits; no full-export memory/time capacity is claimed.
+tests_to_run:
+  - docker compose -f docker/docker-compose.test.yml ps
+  - uv run pytest tests/dashboard_packages/test_batch_lazy_loader.py tests/dashboard_packages/test_batch_preparation.py tests/dashboard_packages/test_theiss_preprocessing.py tests/dashboard_packages/test_resource_contracts.py tests/test_data_csv_loader.py -q
+  - uv run pytest tests/dashboard_packages/test_batch_staging.py tests/dashboard_packages/test_batch_repository.py -q
+  - uv run ruff check src/mkobi/data/loaders/loader.py src/mkobi/data/processing/package_batch.py src/mkobi/models/ingestion_batch.py src/mkobi/dashboard_packages/registry.py tests/dashboard_packages/test_batch_lazy_loader.py tests/dashboard_packages/test_batch_preparation.py tests/dashboard_packages/test_resource_contracts.py tests/test_data_csv_loader.py
+  - uv run mypy src/mkobi/data/loaders/loader.py src/mkobi/data/processing/package_batch.py src/mkobi/models/ingestion_batch.py src/mkobi/dashboard_packages/registry.py
+  - uv run python -m mkobi.dashboard_packages validate theiss
+verification_notes:
+  - Run from repository root; ensure Docker test services before checks.
+  - No real supplied file is read and no production database migration/import is run.
+  - Existing A tests run after the additive preparation contracts to detect compatibility drift.
+  - Report actual Polars runtime results and baseline failures without weakening validation or silently collecting full frames.
+  - Planner ran no tests and makes no streaming memory guarantee from static API evidence.
+risk_gates:
+  - A accepted/committed fbeb9eb4 satisfies the prerequisite; independent B Validator GO is still mandatory.
+  - Independent Validator reviews this high-risk handoff before implementation.
+  - Return a concrete installed-Polars incompatibility to parent; do not substitute eager full-frame collection or new dependencies.
+  - Return any required B01 processor semantic/schema change rather than modifying accepted rules opportunistically.
+  - B03 remains incomplete until C and independent integrated verification pass.
+commit:
+  type: feat
+  scope: ingestion-batches
+  description: prepare and merge bounded managed batch bases
+  owner: parent coordinator
+

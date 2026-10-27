@@ -1,0 +1,82 @@
+# Active task cleanup
+
+Date: 2026-10-27. Explicit user request: keep only work still to be developed in .ai/tasks.
+
+Removed 74 legacy task files from retired audit/remediation workstreams whose source plans/audits are absent. Completed Theiss B02, B03-A and B03-B contracts were preserved in completed-task-contracts beside this report. Active C and its pending verification were separated into THEISS-B03-C.yaml. B04-B07, D01, V01 and workflow templates remain.
+
+Removed files:
+
+- 27-block1-migration-consolidation.yaml
+- B1-cfg-101-unbreak-production-bundle.yaml
+- B1-txn-001-transaction-ownership.yaml
+- B2-cfg-113-single-api-prefix.yaml
+- B2-txn-005-rebuild-exclusion.yaml
+- B3-cfg-103-110-last-resort-inversions.yaml
+- B3-txn-003-durable-processing-transitions.yaml
+- B4-cfg-106-108-105-credential-predicates.yaml
+- B4-txn-006-access-grant-conflict.yaml
+- B5-cfg-104-111-114-109-honest-templates.yaml
+- B5-txn-007-graph-name-conflict.yaml
+- B6-cfg-112-107-102-tier-property-gaps.yaml
+- B9-txn-010-migration-lock.yaml
+- CQLT-2-enforce-dashboard-access-audience.yaml
+- CQLT-3-single-accessible-dashboard-rule.yaml
+- CQLT-4-typed-repository-providers.yaml
+- D5-1-dp-101-coerce-nullable-settings.yaml
+- D5-2-dp-102-validator-finiteness.yaml
+- D5-3-dp-103-injective-dims-identity.yaml
+- D5-4-dp-104-105-failure-detail-zero-graph.yaml
+- D5-5-dp-106-rows-figure.yaml
+- D5-6-dp-107-formula-column-existence.yaml
+- D5-7-dp-108-109-order-bounded-read.yaml
+- FA6-A-staging-name-and-finally-guard.yaml
+- FA6-B-publish-cleanup-failed.yaml
+- FA6-C-guard-success-unlink.yaml
+- FA6-D-admit-small-csv.yaml
+- FD-DOCS-1-and-final-validation.yaml
+- FD1-1-error-media-type-problem-json.yaml
+- FD1-2-problem-json-tests-docs.yaml
+- FD2-1-admin-registration-requests-tests.yaml
+- FD2-2-admin-user-management-tests.yaml
+- FD2-3-admin-dashboard-logviewer-tests.yaml
+- FD3-1-config-supply-chain-pinning.yaml
+- FD3-2-config-nginx-edge-hardening.yaml
+- FD3-3-config-cors-placeholder.yaml
+- FD3-4-config-boundaries-and-remainder.yaml
+- FD4-1-legacy-authorization-audit-register.yaml
+- FD5-1-refresh-handler-registration-test.yaml
+- FD6-1-untrack-vitest-cache.yaml
+- RB1-topo-105-spa-guard.yaml
+- RB10-topo-111-wire-per-user-tree.yaml
+- RB2-topo-101-nginx-readonly.yaml
+- RB3-topo-102-worker-logging.yaml
+- RB4-topo-103-queued-status.yaml
+- RB5-topo-104-delete-dead-providers.yaml
+- RB6-topo-107-114-pyproject-cleanup.yaml
+- RB7-topo-108-teardown-guarded-drop.yaml
+- RB8-topo-109-110-entry-layering.yaml
+- RB9-topo-112-113-doc-dev-readiness.yaml
+- T3-1-txn-102-processing-config-commit.yaml
+- T3-2-txn-103-dashboard-duplicate-409.yaml
+- T3-3-txn-104-last-admin-lock.yaml
+- T3-4-txn-105-recreate-lock-lifetime.yaml
+- T3-5-txn-106-retention-dedup.yaml
+- T3-6-txn-107-rq-transport-bounds.yaml
+- T3-7-txn-111-112-dead-code-filter-commit.yaml
+- T3-9-txn-101-approval-transaction-boundary.yaml
+- T4-1-auth-error-contract.yaml
+- T4-2-auth-102-revocation-seam.yaml
+- T4-3-auth-106-107-dead-surface.yaml
+- T4-4-auth-105-108-val-003.yaml
+- TC-1a-dashboard-scope-access-sweep.yaml
+- TC-1b-processing-configs-depends-move.yaml
+- TC-2a-db-pool-contention-assertions.yaml
+- TC-2b-rate-limit-per-peer-separation.yaml
+- TC-2c-error-format-rfc9457-assertions.yaml
+- TC-2d-store-aggregates-round-trip.yaml
+- TC-3a-frontend-coverage-measure.yaml
+- TC-3b-mime-boundary-threshold-buffers.yaml
+- TC-3c-frontend-enum-parity-fix.yaml
+- TC-4-axios-401-refresh-replay.yaml
+- TC-5-staging-dir-isolation.yaml
+- TC-6-low-hygiene-pass.yaml

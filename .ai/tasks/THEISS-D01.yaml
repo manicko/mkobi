@@ -1,0 +1,163 @@
+id: THEISS-D01
+title: Update affected documentation from accepted managed dashboard behavior
+status: blocked
+priority: medium
+depends_on:
+  - VERIFY-THEISS-B07
+blocked_by:
+  - VERIFY-THEISS-B07
+readiness_conditions:
+  - Accepted B07 evidence from VERIFY-THEISS-B07 must identify the exact implementation, installed artifacts and observed runtime/UI results before documentation is updated; preserve every detailed evidence/SSOT requirement below.
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: D01 documentation after accepted implementation
+context_references:
+  - docs/00-overview/doc-maintenance-rules.md
+  - .agents/skills/implement-plan-multiagent/references/workflow.md
+  - .ai/tasks/THEISS-B03-C.yaml
+  - .ai/tasks/THEISS-B04.yaml
+  - .ai/tasks/THEISS-B05.yaml
+  - .ai/tasks/THEISS-B06.yaml
+  - .ai/tasks/THEISS-B07.yaml
+description: >
+  One docs-specialist updates only existing SSOT documents affected by accepted
+  B01-B07 behavior. Production code, accepted API/schema and actual runtime
+  evidence control wording. Preserve historical records and commit docs separately.
+goals:
+  - Explain actual managed provisioning, batch/reset, query/control and deployed resource contracts.
+  - Keep each fact in one owning page with concise relative cross-links elsewhere.
+  - Distinguish measured environment capacity from defaults and unverified deployments.
+execution_policy:
+  - Docs-specialist owns affected docs only; no source, tests, plans or existing audit edits.
+  - Read maintenance rules before edits and refresh exact accepted commits/evidence first.
+  - Parent commits exact documentation files separately from production changes.
+  - Do not change dependency versions, restore deletions or modify .kilo/.gitignore.
+files:
+  - path: docs/SPEC.md
+    targets: [{type: document, name: Data Flow and affected feature/architecture summaries}]
+  - path: docs/00-overview/data-flow.md
+    targets: [{type: document, name: managed upload publication query and rendering flow}]
+  - path: docs/02-dashboards/dashboards-api.md
+    targets: [{type: document, name: Dashboard Endpoints Data Access Pattern and Access Control}]
+  - path: docs/03-processing/processing-api.md
+    targets: [{type: document, name: Data Upload Processing Modes Data Endpoints and Background Processing}]
+  - path: docs/03-processing/file-cleanup.md
+    targets: [{type: document, name: terminal cleanup namespace ownership and configuration}]
+  - path: docs/11-guides/task-queue-migration.md
+    targets: [{type: document, name: Target Architecture and Limitations for current RQ operation}]
+  - path: docs/09-database/schema-processing.md
+    targets: [{type: document, name: Tables and Processing ER diagram}]
+  - path: docs/09-database/schema-core.md
+    targets: [{type: document, name: Tables dashboard binding and owned runtime identities}]
+  - path: docs/09-database/enums.md
+    targets: [{type: document, name: accepted public vocabulary and graph persistence changes}]
+  - path: docs/06-backend/architecture.md
+    targets: [{type: document, name: application lifecycle worker topology and Aggregate Rebuild Exclusion}]
+  - path: docs/06-backend/configuration.md
+    targets: [{type: document, name: managed_batch and managed-query finite settings}]
+  - path: docs/07-frontend/architecture.md
+    targets: [{type: document, name: Technology Stack State Management Strategy and Data Flow}]
+  - path: docs/07-frontend/upload-ui.md
+    targets: [{type: document, name: Upload Modal Upload Flow and API Integration}]
+  - path: docs/11-guides/extend-graphs.md
+    targets: [{type: document, name: managed capabilities and extension boundaries}]
+  - path: docs/11-guides/extend-filters.md
+    targets: [{type: document, name: managed query controls and retired range boundary}]
+  - path: docs/10-deployment/deployment.md
+    targets: [{type: document, name: Docker Deployment Production Deployment and Rollback Procedures}]
+  - path: docs/08-security/error-format.md
+    targets: [{type: document, name: accepted managed errors and status mapping if explicitly enumerated here}]
+changes:
+  - action: establish_fact_ownership
+    description: >
+      Before editing create a bounded fact-to-page checklist from final production
+      diffs. Paths above are allowed affected candidates, not a requirement to
+      touch every page. Batch endpoints/progress/publication belong to processing
+      API; managed lifecycle/guards/query endpoint to dashboards API; DB facts to
+      schema pages; worker recovery to current RQ guide; cleanup to file-cleanup;
+      settings to configuration; user journey to upload UI; rendering/cache/scopes
+      to frontend architecture/extension guides; rollout and measured capacity to
+      deployment. Summaries in SPEC/data-flow/architecture link to these owners.
+      Do not rewrite historical docs/03-processing/task-queue.md as current guidance.
+  - action: describe_accepted_backend_contracts
+    description: >
+      Document trusted packaged resources, explicit validate/preview/provision,
+      stable IDs, managed-write guards, compatibility/reupload state and frozen
+      processor/definition. Document exact accepted route prefix/request/response,
+      VIEW/EDIT/admin/active-user rules, RFC7807 errors and generation conflict.
+      Explain one all-member merge followed by atomic APPEND exact-key replacement:
+      incoming100+150 replaces existing100 with250; absent keys survive. Only date
+      overlap prompts Load/Cancel. No source completeness/hash/partition ledger.
+      Cover data-only clear preserving entity/definitions/ACLs and advancing epoch,
+      stale-worker fencing, immutable results, zero-eligible no-op and retryable
+      cleanup distinct from success. Link existing error SSOT rather than copying.
+  - action: describe_query_and_UI_contracts
+    description: >
+      Explain complete server reductions before output limits, coherent generation,
+      contextual paged options, single audience, four measures and pooled OTHERS.
+      Keep formulas with one owner: shares, duration20*standard/raw family ratio,
+      strict-threshold week count with ALL-rating AWW numerator and displayed-group
+      summaries excluding undefined AWW. Document general dates/shared G05-G10 year,
+      independent clock-derived G11 ISO-YTD/partial week/unavailable baseline,
+      missing/known-zero/overflow distinction, observed-only coverage and chart forms.
+      Describe truthful all-member progress, reload/uncertain mutation behavior,
+      confirmation and cache refresh. Preserve React19/MUI9 and unmanaged behavior.
+  - action: describe_deployment_limits_and_recovery
+    description: >
+      Document actual installed-wheel/API-worker resource fingerprint verification,
+      same-build artifact order, existing scatter/batch migrations and grants,
+      explicit provisioning, shared staging/lock directories, non-root permissions
+      and real libmagic requirements. Put defaults and measured environment
+      overrides in separate clearly labelled columns with units and provenance.
+      Capacity statements require full35 actual metrics; mention335.8MiB compressed
+      and110.96MiB representative expansion only as dated observed inputs. Explain
+      finite refusal, timeout/lease coherence, disk/intermediate needs and safe
+      rollback/drain/reupload implications. No generic production capacity or
+      deployment claim from this task; do not embed credentials, source contents,
+      live user IDs, secrets or local private export paths in public docs.
+  - action: apply_maintenance_contract
+    description: >
+      All touched content is English; translate on touch. Preserve unique id,
+      domain, tags and related frontmatter; add required Purpose section where
+      missing. Use valid relative links and summaries linking SSOT. Consider split
+      above800 lines and require split above1000 at semantic section boundaries.
+      Default scope is existing affected pages only: if mandatory splitting is
+      needed, return exact same-domain split ownership for coordinator update
+      before creating files. Never silently drop uncertain facts; use existing
+      docs/.tmp only after explicit scoped assignment, otherwise return uncertainty.
+implementation_order:
+  - Read accepted code/contracts, B07 evidence and maintenance rules; map changed facts to existing owners.
+  - Update backend/schema/settings pages then UI/deployment owners and concise cross-linked summaries.
+  - Verify touched pages for semantic accuracy, English/frontmatter/Purpose, links and length rules.
+  - Review exact docs-only diff and hand off exact file list for separate documentation commit.
+checks:
+  - command: git diff --check -- docs
+    purpose: Confirm no whitespace errors in documentation changes.
+  - command: git diff --name-only -- docs
+    purpose: Establish exact touched set for language/frontmatter/link/length and scope review.
+  - command: Get-Content -LiteralPath <each-touched-page>
+    purpose: Verify unique frontmatter IDs, required fields, Purpose and claims against accepted contracts.
+  - command: Test-Path -LiteralPath <resolved-local-link-target>
+    purpose: Validate every changed relative link using each source document directory.
+  - command: (Get-Content -LiteralPath <each-touched-page>).Count
+    purpose: Review800-line soft threshold and enforce1000-line hard threshold.
+verification_notes:
+  - Resolve placeholders per touched page; examples must use real accepted routes/config keys without executing live writes.
+  - Static documentation checks need no unrelated test suite; executable examples reuse accepted implementation evidence.
+  - No production migration, import, clear or source test change belongs to docs verification.
+acceptance_criteria:
+  - Every accepted public/schema/operational change has one accurate existing SSOT owner and valid cross-links.
+  - Default versus measured finite limits and observed versus unverified runtime are explicit.
+  - Touched pages satisfy English, frontmatter, Purpose, relative-link and length rules.
+  - Exact diff contains affected documentation only, with no speculative capability or historical queue rewrite.
+  - Separate documentation commit is recorded before V01; unresolved facts remain a blocker.
+risk_gates:
+  - Missing B07 acceptance/evidence prevents claims of full import or deployed capacity.
+  - Conflicting production/API facts return to coordinator for investigation, not invented documentation behavior.
+  - Additional file or mandatory split requires explicit scoped ownership refresh, not new business approval.
+rollback:
+  - Revert only the separate documentation commit if inaccurate; preserve production/data state and unrelated edits.
+commit:
+  type: docs
+  scope: managed-dashboards
+  description: document accepted managed dashboard import query and runtime contracts
+  owner: parent coordinator
