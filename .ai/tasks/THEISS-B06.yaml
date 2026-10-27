@@ -391,4 +391,3 @@ failure_action: Return scoped defects to one Implementor, validate repairs local
 documentation_handoff:
   - D01 updates upload/reset SSOT with implemented phases, Load/Cancel, APPEND meaning, progress, cleanup and recovery limits.
   - Clear confirmation copy must state actual retained configuration/access behavior; no speculative undo/resume promise.
-
