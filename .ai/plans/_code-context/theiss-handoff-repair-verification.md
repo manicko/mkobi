@@ -25,3 +25,21 @@ One Implementor started R2 after the R1 commit and independent GO. No full repai
 ## R3 design gate
 
 Independent lifecycle preflight returned GO after two corrections: force only a still-valid raw proxy whose driver matches the retained request-owned driver, and define finite cleanup/draining after cancellation including acquisition before handles exist. The controlling note is theiss-query-deadline-lifecycle-note.md. This approves implementation readiness only; runtime proof is still mandatory.
+
+## Backend R2: exact counts and bounded transfer
+
+Commit 40017a69 changes eight owned files. Repository counts the same complete grouped relation before bounded fetch, refuses oversized charts before auxiliaries/assembly, pages options in SQL with full selected-value validity, resolves default year with a scalar query, and counts actual G11 group unions with bounded weekly transfer. PostgreSQL array binds handle maximum valid selections without multiplying asyncpg parameters. The obsolete private-helper test was replaced with public all-pooled analytical assertions.
+
+Parent-observed final evidence: 151 query tests passed in 72.18 seconds, including both 10,000-value selection PostgreSQL cases; scoped Ruff on eight files and mypy on three sources passed. Independent final source review returned GO with no mandatory correction. Earlier 148-pass/one-private-helper failure and an unproductive native compilation probe are not represented as final success; probe session31904 was terminated. Two earlier isolated runs overlapped due crossed messages, without shared test database IDs.
+
+## R3 continuation
+
+A fresh single Implementor started the independently approved lifecycle unit after R2 commit/GO. Request ownership, total operation deadline and cleanup runtime proofs remain pending. No overall backend or UI acceptance is claimed.
+
+## Resumed R3 acquisition finding
+
+The uncommitted lifecycle implementation passed 420 query/configuration checks and the cooperative deadline/rollback cases, but its native connection-initialization cancellation test remains failing. A real SQLAlchemy dialect-initialization query can be cancelled before a raw checkout handle is retained: the pool reports zero checkouts while the asyncpg connection remains open. This invalidates the earlier assumption that all acquisition failures are safely unwound by normal checkout cleanup. The failing test is retained; filtered passing runs do not accept R3.
+
+On continuation, acquisition ownership is back in research and independent design review. Production R3 changes remain uncommitted until this path is fixed and independently verified. B05 repair slice 1 is independent of that lifecycle change and can proceed with its already approved interaction contract. Slice 4 and overall backend/frontend acceptance remain gated.
+
+The subsequent independent design review returned GO_WITH_CHANGES for implementation under [explicit acquisition ownership](theiss-query-acquisition-ownership.md): one-time engine hooks, a request-scoped owner, exact lease identity and immediate failed-creation discard. This is implementation readiness only. The single Implementor is now applying that supplement; no R3 runtime success is claimed.

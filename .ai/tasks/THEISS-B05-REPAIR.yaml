@@ -1,6 +1,6 @@
 id: THEISS-B05-REPAIR
 title: Repair managed controls and specified chart presentations
-status: ready_after_independent_review
+status: in_progress
 priority: high
 depends_on: []
 source_reference: .ai/plans/23-theiss-dashboard-implementation-execution.md
@@ -56,7 +56,7 @@ acceptance_criteria:
 ---
 id: THEISS-B05-REPAIR-1
 title: Keep audience discovery and recoverable control states usable
-status: pending
+status: in_progress
 priority: high
 depends_on: []
 blocked_by:

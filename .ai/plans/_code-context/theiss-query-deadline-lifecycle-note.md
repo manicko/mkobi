@@ -2,6 +2,8 @@
 
 Date: 2026-10-28. Revised after independent GO_WITH_CHANGES. Static installed-runtime proposal; renewed Validator approval and actual-runtime proof are required before acceptance.
 
+Current gate: reopened after runtime testing. The native first-connection initialization test disproves the acquisition-cleanup assumption below: cancellation can leave a live driver before a raw checkout handle exists. Retain this note as the original reviewed proposal; a separately reviewed acquisition supplement must resolve that case before R3 acceptance.
+
 ## Ownership
 
 Keep manual SessionLocal() and one request-owned snapshot task. Retain the session, public AsyncConnection, raw pool proxy from get_raw_connection(), and raw.driver_connection only while this request owns the checkout. Force-discard only when raw is not None, raw.is_valid, and raw.driver_connection is retained_driver, checked synchronously. Then call retained_driver.terminate() and raw.invalidate(error, soft=False) outside a SQLAlchemy greenlet. An unfinished task does not prove the connection is still owned. Never raw.close() early or invalidate the global engine/pool.
