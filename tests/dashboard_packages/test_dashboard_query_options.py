@@ -222,3 +222,59 @@ async def test_audience_alternatives_keep_other_row_context_and_selected_validit
     assert page.total_count == 1
     assert page.validity.valid == ["A1"]
     assert page.validity.invalid == []
+
+
+async def test_sql_option_page_counts_all_candidates_and_bounds_membership_transfer(managed_query_env):
+    from dataclasses import replace
+
+    maker, _, service, result = managed_query_env
+    graph_id = next(iter(result.binding.runtime_ids.graphs.values()))
+    async with maker() as db:
+        await fx.insert_bases(db, result.dashboard_id, {"test": graph_id}, tuple(
+            replace(fx.CURRENT_ROWS[0], brand=f"B{i:03d}") for i in range(620)
+        ))
+        await db.commit()
+    with fx.capture_query_reads(maker) as reads:
+        response = await _options(service, result, audience=fx.AUDIENCE,
+                                  display_brands=["B610", "Missing"],
+                                  options=[QueryOptionControl(control_id="brand", offset=500, limit=7)])
+    page = _page(response, "brand")
+    assert page.total_count == 621
+    assert [v.value for v in page.values] == ["B498", "B499", "B500", "B501", "B502", "B503", "B504"]
+    assert page.validity.valid == ["B610"] and page.validity.invalid == ["Missing"]
+    assert [r.transferred_rows for r in reads] == [1, 7, 1, 1]
+    assert reads[0].sql.lower().startswith("select count(*)") and reads[0].limit() is None
+    assert reads[1].limit() == 7 and "ORDER BY" in reads[1].sql and "OFFSET" in reads[1].sql
+    assert reads[2].limit() == 2 and "= ANY (" in reads[2].sql
+
+
+@pytest.mark.parametrize("mutation", ["publication", "reset"])
+async def test_later_option_page_rejects_same_fingerprint_generation_changes(managed_query_env, mutation):
+    from mkobi.db.models.dashboard import Dashboard
+    from mkobi.models.dashboard_query import ExpectedGeneration
+    from mkobi.models.enums import ErrorCode
+    from mkobi.utils.exceptions import AppException
+
+    maker, _, service, result = managed_query_env
+    first = await _options(service, result, audience=fx.AUDIENCE,
+                           options=[QueryOptionControl(control_id="brand", offset=0, limit=1)])
+    generation = first.generation
+    expected = ExpectedGeneration(published_revision=generation.published_revision, reset_epoch=generation.reset_epoch,
+                                  definition_revision=generation.definition_revision, fingerprint=generation.fingerprint)
+    async with maker() as writer:
+        dashboard = await writer.get(Dashboard, result.dashboard_id)
+        state = dict(dashboard.config.get("package_data_state") or {})
+        if mutation == "publication":
+            state.update(status="compatible", published_revision=1,
+                         published_contract_fingerprint=result.binding.data_contract_fingerprint)
+        else:
+            state["reset_epoch"] = generation.reset_epoch + 1
+        dashboard.config = {**dashboard.config, "package_data_state": state}
+        await writer.commit()
+    with fx.capture_query_reads(maker) as reads:
+        with pytest.raises(AppException) as error:
+            await _options(service, result, audience=fx.AUDIENCE, expected_generation=expected,
+                           options=[QueryOptionControl(control_id="brand", offset=1, limit=1)])
+    assert error.value.code == ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT
+    assert error.value.details["actual"]["fingerprint"] == expected.fingerprint
+    assert reads == []

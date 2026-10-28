@@ -15,6 +15,7 @@ from mkobi.models.enums import DashboardPermission, ProcessingStatus
 from mkobi.models.processing_logs import ProcessingLogFilter, ProcessingLogRead
 
 if TYPE_CHECKING:
+    from mkobi.db.repositories.dashboard_query_repo import RowScope
     from mkobi.config import ManagedBatchSettings
     from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
     from mkobi.models.ingestion_batch import (
@@ -558,51 +559,55 @@ class IProcessingLogRepository(abc.ABC):
 
 
 class IDashboardQueryRepository(Protocol):
-    """Commit-free scalar/CTE reduction boundary for managed dashboard queries.
-
-    Every method reduces a single verified mapped graph inside the caller's
-    Repeatable Read snapshot and never opens, commits or rolls back a session.
-    The ``scope`` argument is a pre-validated row scope whose JSONB keys are
-    server-allowlisted; client values are always bound.
-    """
+    """Complete reductions counted before bounded transfer in the caller's snapshot."""
 
     async def observed_range(
-        self, graph_id: UUID, dashboard_id: UUID, audience: "str | None", db: AsyncSession,
-    ) -> "tuple[date | None, date | None, int]": ...
+        self, graph_id: UUID, dashboard_id: UUID, audience: str | None, db: AsyncSession,
+    ) -> tuple[date | None, date | None, int]: ...
 
     async def annual_totals(
-        self, graph_id: UUID, dashboard_id: UUID, scope: Any, db: AsyncSession,
-    ) -> "list[tuple[int, str, str | None, float]]": ...
+        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
+    ) -> tuple[int, list[tuple[int, str, str | None, float]]]: ...
 
     async def annual_shares(
-        self, graph_id: UUID, dashboard_id: UUID, scope: Any, db: AsyncSession,
-    ) -> "list[tuple[int, str, str | None, float, float]]": ...
+        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
+    ) -> tuple[int, list[tuple[int, str, str | None, float, float]]]: ...
 
     async def weekly_current(
-        self, graph_id: UUID, dashboard_id: UUID, scope: Any, db: AsyncSession,
-    ) -> "list[tuple[int, int, str, str | None, float]]": ...
+        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
+    ) -> tuple[int, list[tuple[int, int, str, str | None, float]]]: ...
 
     async def weekly_prior(
-        self, graph_id: UUID, dashboard_id: UUID, scope: Any,
-        iso_pairs: "tuple[tuple[int, int], ...]", db: AsyncSession,
-    ) -> "dict[tuple[int, int], float]": ...
+        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
+        iso_pairs: tuple[tuple[int, int], ...], db: AsyncSession,
+    ) -> dict[tuple[int, int], float]: ...
 
     async def profile_segments(
-        self, graph_id: UUID, dashboard_id: UUID, scope: Any,
-        segment_key: str, db: AsyncSession,
-    ) -> "list[tuple[str, str | None, str, float, float]]": ...
+        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
+        segment_key: str, budget: int, db: AsyncSession,
+    ) -> tuple[int, list[tuple[str, str | None, str, float, float]]]: ...
 
     async def duration_family_totals(
-        self, graph_id: UUID, dashboard_id: UUID, scope: Any,
-        raw_measure: str, standard_measure: str, db: AsyncSession,
-    ) -> "dict[tuple[str, str | None], tuple[float, float]]": ...
+        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
+        raw_measure: str, standard_measure: str, group_budget: int, db: AsyncSession,
+    ) -> dict[tuple[str, str | None], tuple[float, float]]: ...
 
-    async def option_values(
-        self, graph_id: UUID, dashboard_id: UUID, dim_key: str, context: Any,
-        exclude_values: "tuple[str, ...]", db: AsyncSession,
-    ) -> list[str]: ...
+    async def latest_profile_year(
+        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", db: AsyncSession,
+    ) -> int | None: ...
+
+    async def option_page(
+        self, graph_id: UUID, dashboard_id: UUID, dim_key: str, context: "RowScope",
+        exclude_values: tuple[str, ...], selected_values: tuple[str, ...],
+        offset: int, limit: int, db: AsyncSession,
+    ) -> tuple[int, list[str], list[str]]: ...
+
+    async def scatter_group_count(
+        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
+        windows: tuple[tuple[int, date, date], ...], db: AsyncSession,
+    ) -> int: ...
 
     async def scatter_weekly(
-        self, graph_id: UUID, dashboard_id: UUID, scope: Any, window_start: date,
-        window_end: date, iso_year: int, db: AsyncSession,
-    ) -> "list[tuple[str, str | None, int, float]]": ...
+        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", window_start: date,
+        window_end: date, iso_year: int, weekly_budget: int, db: AsyncSession,
+    ) -> list[tuple[str, str | None, int, float]]: ...

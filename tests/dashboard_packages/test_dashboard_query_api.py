@@ -202,9 +202,9 @@ class _SleepingRepository:
     ``SERVICE_UNAVAILABLE`` rather than the generic 500.
     """
 
-    async def annual_totals(self, graph_id, dashboard_id, scope, db):
+    async def annual_totals(self, graph_id, dashboard_id, scope, budget, db):
         await db.execute(text("SELECT pg_sleep(30)"))
-        return []
+        return 0, []
 
 
 def _normalized_payload_of_size(target: int) -> dict:

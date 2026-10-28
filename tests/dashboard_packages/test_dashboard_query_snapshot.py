@@ -380,9 +380,9 @@ class _SleepingRepository:
     cancellation rather than a simulated exception type.
     """
 
-    async def annual_totals(self, graph_id, dashboard_id, scope, db):
+    async def annual_totals(self, graph_id, dashboard_id, scope, budget, db):
         await db.execute(text("SELECT pg_sleep(30)"))
-        return []
+        return 0, []
 
 
 async def test_statement_timeout_raises_service_unavailable(snapshot_env):
@@ -498,3 +498,51 @@ async def test_all_mapped_graphs_are_verified_in_snapshot(managed_query_env, opt
                 graph.dashboard_id = result.dashboard_id
                 await writer.execute(delete(Dashboard).where(Dashboard.id == foreign_dashboard_id))
                 await writer.commit()
+
+
+async def test_count_and_bounded_fetch_share_snapshot_across_publication(managed_query_env, monkeypatch):
+    """A separate writer between the real count/fetch cannot change either population."""
+    from dataclasses import replace
+    from datetime import date
+
+    from mkobi.models.dashboard_query import QueryDateInterval
+
+    maker, _, service, result = managed_query_env
+    chart_id = fx.chart_id_for(result.binding.snapshot, "G01")
+    service.max_rows_per_graph = service.max_rows_total = 3
+    original_scalar = AsyncSession.scalar
+    published = False
+
+    async def publish_after_count(db, statement, *args, **kwargs):
+        nonlocal published
+        value = await original_scalar(db, statement, *args, **kwargs)
+        sql = str(statement).lower()
+        if not published and sql.startswith("select count(*)") and "aggregated_data" in sql:
+            published = True
+            async with maker() as writer:
+                await fx.insert_bases(writer, result.dashboard_id,
+                                      {"test": result.binding.runtime_ids.graphs[chart_id]},
+                                      (replace(fx.CURRENT_ROWS[0], brand="C", ratings=(123, 123, 123, 123)),))
+                dashboard = await writer.get(Dashboard, result.dashboard_id)
+                state = dict(dashboard.config.get("package_data_state") or {})
+                state.update(status="compatible", published_revision=1,
+                             published_contract_fingerprint=result.binding.data_contract_fingerprint)
+                dashboard.config = {**dashboard.config, "package_data_state": state}
+                await writer.commit()
+        return value
+
+    monkeypatch.setattr(AsyncSession, "scalar", publish_after_count)
+    request = DashboardPackageQueryRequest(audience=fx.AUDIENCE, chart_ids=[chart_id], display_brands=["A", "B", "C"],
+                                           date_interval=QueryDateInterval(start=date(2026, 1, 1), end=date(2026, 12, 31)))
+    with fx.capture_query_reads(maker) as reads:
+        first = await service.query(result.dashboard_id, request)
+    assert published
+    assert first.generation.published_revision is None
+    assert first.charts[0].true_row_count == first.charts[0].returned_row_count == 2
+    assert {row.key["group"]: row.values["value"].value for row in first.charts[0].rows} == {"brand:A": 250, "brand:B": 250}
+    fetch = next(read for read in reads if read.limit() == 3)
+    assert fetch.transferred_rows == 2
+    second = await service.query(result.dashboard_id, request)
+    assert second.generation.published_revision == 1
+    assert second.charts[0].true_row_count == second.charts[0].returned_row_count == 3
+    assert {row.key["group"]: row.values["value"].value for row in second.charts[0].rows} == {"brand:A": 250, "brand:B": 250, "brand:C": 123}

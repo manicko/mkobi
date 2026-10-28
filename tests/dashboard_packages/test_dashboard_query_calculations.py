@@ -19,7 +19,6 @@ covers ISO 2026-1 week 2.
 from __future__ import annotations
 
 from datetime import date
-from uuid import uuid4
 
 import pytest
 
@@ -253,16 +252,23 @@ async def test_g05_pooled_others_includes_zero_duration(managed_query_env):
     assert all(r.values["value"].value is not None for r in others_rows)
 
 
-def test_display_groups_pools_every_eligible_brand():
-    """An empty display selection pools every eligible brand into one OTHERS.
-
-    This pins the all-pooled scenario the G05 literal checks describe: the only
-    group emitted is OTHERS, so the whole eligible relation shares one
-    denominator and one duration family.
-    """
-    service = fx.build_service(None, uuid4())
-    groups = service._display_groups(())
-    assert [g.id for g in groups] == ["others"]
+async def test_display_groups_pools_every_eligible_brand(managed_query_env):
+    """An empty display selection pools complete annual, profile and scatter populations."""
+    _, _, service, result = managed_query_env
+    service.clock = FrozenClock("Europe/Podgorica", date(2026, 1, 18))
+    response = await _run(service, result, display_brands=[], profile_year=2026, active_week_threshold=10,
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, code) for code in ("G01", "G05", "G11")])
+    for chart in response.charts:
+        assert [group.id for group in chart.groups] == ["others"]
+        assert all(row.key["group"] == "others" for row in chart.rows)
+    annual = _chart(result, response, "G01")
+    assert {row.key["year"]: row.values["value"].value for row in annual.rows} == {2025: 100, 2026: 500}
+    profile = _chart(result, response, "G05")
+    assert [(a.key, a.value.value) for a in profile.annotations] == [("others", 8)]
+    scatter = _chart(result, response, "G11")
+    assert {(p.iso_year, p.group.id): (p.x.value, p.y.value) for p in scatter.scatter_points} == {
+        (2026, "others"): (2, 250), (2025, "others"): (1, 100),
+    }
 
 
 async def test_g05_all_pooled_ordinary_average_literal(managed_query_env):
@@ -649,3 +655,233 @@ def test_business_clock_uses_podgorica_date_across_utc_midnight():
 
     clock = BusinessClock("Europe/Podgorica")
     assert clock.reference_date(datetime(2025, 12, 28, 23, 30, tzinfo=UTC)) == date(2025, 12, 29)
+
+
+@pytest.mark.parametrize("code,count", [("G01", 2), ("G02", 2), ("G03", 2), ("G04", 3),
+                                         ("G05", 3), ("G06", 3), ("G07", 3), ("G08", 3), ("G09", 3), ("G10", 2)])
+async def test_refused_chart_counts_without_data_transfer_or_auxiliary_reads(managed_query_env, monkeypatch, code, count):
+    """An exact final count refuses before fetching or constructing analytical payloads."""
+    import mkobi.services.dashboard_query_service as service_module
+
+    maker, _, service, result = managed_query_env
+    service.max_rows_per_graph = service.max_rows_total = 1
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("A refused chart must not assemble typed rows or read auxiliaries")
+
+    monkeypatch.setattr(service_module, "TypedRow", forbidden)
+    monkeypatch.setattr(service.repo, "weekly_prior", forbidden)
+    monkeypatch.setattr(service.repo, "duration_family_totals", forbidden)
+    with fx.capture_query_reads(maker) as reads:
+        response = await _run(service, result, display_brands=["A", "B"], profile_year=2026,
+                              date_interval=CURRENT_WINDOW,
+                              chart_ids=[fx.chart_id_for(result.binding.snapshot, code)])
+    chart = _chart(result, response, code)
+    assert chart.status == DashboardQueryRowStatus.OUTPUT_LIMIT
+    assert chart.true_row_count == count
+    assert chart.returned_row_count == 0
+    assert not (chart.groups or chart.rows or chart.comparisons or chart.annotations or chart.scatter_points or chart.scatter_summaries)
+    assert chart.scope.weekly_periods == []
+    assert len(reads) == 2  # One count and the existing scalar coverage projection.
+    assert reads[0].sql.lower().startswith("select count(*)")
+    assert "ORDER BY" not in reads[0].sql and reads[0].limit() is None
+    assert reads[0].transferred_rows == reads[1].transferred_rows == 1
+    assert "min(" in reads[1].sql and "max(" in reads[1].sql
+
+
+@pytest.mark.parametrize("code,count", [("G01", 2), ("G02", 2), ("G05", 3)])
+async def test_many_retained_rows_reduce_completely_before_small_bounded_fetch(managed_query_env, code, count):
+    """Two hundred extra contributors remain in full sums and denominators."""
+    from dataclasses import replace
+
+    maker, _, service, result = managed_query_env
+    graph_id = result.binding.runtime_ids.graphs[fx.chart_id_for(result.binding.snapshot, code)]
+    async with maker() as db:
+        await fx.insert_bases(db, result.dashboard_id, {"test": graph_id}, tuple(
+            replace(fx.CURRENT_ROWS[0], source_channel=f"Extra{i}", ratings=(1, 2, 3, 4)) for i in range(200)
+        ))
+        await db.commit()
+    service.max_rows_per_graph = service.max_rows_total = 3
+    with fx.capture_query_reads(maker) as reads:
+        response = await _run(service, result, display_brands=["A"], profile_year=2026,
+                              date_interval=CURRENT_WINDOW,
+                              chart_ids=[fx.chart_id_for(result.binding.snapshot, code)])
+    chart = _chart(result, response, code)
+    assert chart.status == DashboardQueryRowStatus.COMPLETE
+    assert chart.true_row_count == chart.returned_row_count == count
+    assert reads[0].sql.lower().startswith("select count(*)")
+    assert reads[0].transferred_rows == 1 and reads[0].limit() is None
+    assert reads[1].transferred_rows == count and reads[1].limit() == 3
+    assert "ORDER BY" in reads[1].sql
+    a_rows = [r for r in chart.rows if r.key["group"] == "brand:A"]
+    assert sum(r.values["value"].value for r in a_rows) == 450
+    if code == "G02":
+        assert a_rows[0].values["share"].value == pytest.approx(9 / 14)
+    if code == "G05":
+        assert [r.values["share"].value for r in a_rows] == pytest.approx([2 / 3, 1 / 3])
+        assert reads[2].transferred_rows == 2 and reads[2].limit() == 2
+        assert next(a for a in chart.annotations if a.key == "brand:A").value.value == pytest.approx(80 / 3)
+
+
+async def test_large_profile_refuses_exact_count_without_duration_fetch(managed_query_env, monkeypatch):
+    from dataclasses import replace
+
+    maker, _, service, result = managed_query_env
+    chart_id = fx.chart_id_for(result.binding.snapshot, "G05")
+    async with maker() as db:
+        await fx.insert_bases(db, result.dashboard_id, {"test": result.binding.runtime_ids.graphs[chart_id]}, tuple(
+            replace(fx.CURRENT_ROWS[0], duration=100 + i) for i in range(60)
+        ))
+        await db.commit()
+    service.max_rows_per_graph = service.max_rows_total = 10
+
+    async def forbidden(*args, **kwargs):
+        raise AssertionError("Refusal must precede duration-family reads")
+
+    monkeypatch.setattr(service.repo, "duration_family_totals", forbidden)
+    with fx.capture_query_reads(maker) as reads:
+        response = await _run(service, result, chart_ids=[chart_id], display_brands=["A"], profile_year=2026)
+    chart = _chart(result, response, "G05")
+    assert chart.true_row_count == 63 and chart.returned_row_count == 0
+    assert chart.status == DashboardQueryRowStatus.OUTPUT_LIMIT
+    assert len(reads) == 2 and [r.transferred_rows for r in reads] == [1, 1]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_resource_order_allocates_after_exact_refusal(managed_query_env, reverse):
+    _, _, service, result = managed_query_env
+    service.max_rows_per_graph = service.max_rows_total = 3
+    ids = [fx.chart_id_for(result.binding.snapshot, code) for code in ("G01", "G05")]
+    response = await _run(service, result, chart_ids=list(reversed(ids)) if reverse else ids,
+                          display_brands=["A"], profile_year=2026)
+    assert [c.chart_id for c in response.charts] == ids
+    assert [(c.status.value, c.true_row_count, c.returned_row_count) for c in response.charts] == [
+        ("output_limit", 4, 0), ("complete", 3, 3),
+    ]
+    assert response.charts[0].groups == []
+    assert response.total_returned_rows == 3
+
+
+@pytest.mark.parametrize("budget", [5, 6])
+async def test_scatter_actual_union_counts_paired_endpoints_and_bounds_weeks(managed_query_env, monkeypatch, budget):
+    from dataclasses import replace
+
+    maker, _, service, result = managed_query_env
+    service.clock = FrozenClock("Europe/Podgorica", date(2026, 1, 18))
+    await fx.seed_bases(maker, result, (replace(fx.CURRENT_ROWS[0], brand="C"),))
+    service.max_rows_per_graph = service.max_rows_total = budget
+    if budget == 5:
+        def forbidden(*args, **kwargs):
+            raise AssertionError("A refused scatter must not assemble a partial population")
+        monkeypatch.setattr(service, "_scatter_math", forbidden)
+    with fx.capture_query_reads(maker) as reads:
+        response = await _run(service, result, chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")],
+                              display_brands=["A", "B", "C", "Absent"], active_week_threshold=10)
+    chart = _chart(result, response, "G11")
+    assert chart.true_row_count == 6
+    assert reads[0].sql.lower().startswith("select count(*)") and reads[0].transferred_rows == 1
+    if budget == 5:
+        assert chart.status == DashboardQueryRowStatus.OUTPUT_LIMIT
+        assert not (chart.groups or chart.scatter_points or chart.scatter_summaries)
+        assert len(reads) == 2
+    else:
+        assert chart.returned_row_count == 6
+        assert [g.id for g in chart.groups] == ["brand:A", "brand:B", "brand:C"]
+        assert [r.transferred_rows for r in reads] == [1, 4, 2, 1]
+        assert reads[1].limit() == reads[2].limit() == 159
+        prior_c = next(p for p in chart.scatter_points if p.group.id == "brand:C" and p.iso_year == 2025)
+        assert prior_c.x.reason == prior_c.active_weeks.reason == DashboardQueryValueReason.NO_PRIOR_DATA
+        assert prior_c.y.value is None
+        current = next(s for s in chart.scatter_summaries if s.iso_year == 2026)
+        assert current.mean_aww.value == pytest.approx(475 / 3)
+        assert current.mean_active_weeks.value == pytest.approx(4 / 3)
+
+
+async def test_scatter_complete_week_numerator_equality_and_others_pooling(managed_query_env):
+    from dataclasses import replace
+
+    maker, _, service, result = managed_query_env
+    rows = tuple(replace(fx.CURRENT_ROWS[0], brand=brand, day=day, category="Arithmetic",
+                         ratings=(value, value, value, value)) for brand, day, value in (
+        ("A", date(2026, 1, 5), 5), ("A", date(2026, 1, 12), 20), ("A", date(2026, 1, 19), 8),
+        ("Equal", date(2026, 1, 5), 10), ("U1", date(2026, 1, 5), 6), ("U2", date(2026, 1, 5), 6),
+    ))
+    await fx.seed_bases(maker, result, rows)
+    service.clock = FrozenClock("Europe/Podgorica", date(2026, 1, 25))
+    service.max_rows_per_graph = service.max_rows_total = 6
+    response = await _run(service, result, category="Arithmetic", display_brands=["A", "Equal"],
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")], active_week_threshold=10)
+    chart = _chart(result, response, "G11")
+    current = {p.group.id: p for p in chart.scatter_points if p.iso_year == 2026}
+    assert (current["brand:A"].x.value, current["brand:A"].y.value) == (1, 33)
+    assert (current["others"].x.value, current["others"].y.value) == (1, 12)
+    assert current["brand:Equal"].x.value == 0 and current["brand:Equal"].y.value is None
+    assert current["brand:Equal"].y.reason == DashboardQueryValueReason.NO_QUALIFYING_WEEKS
+    summary = next(s for s in chart.scatter_summaries if s.iso_year == 2026)
+    assert summary.mean_aww.value == 22.5
+    assert summary.mean_active_weeks.value == pytest.approx(2 / 3)
+
+
+async def test_scatter_means_use_all_present_groups_and_only_defined_aww(managed_query_env):
+    from dataclasses import replace
+
+    maker, _, service, result = managed_query_env
+    rows = tuple(replace(fx.CURRENT_ROWS[0], brand=brand, day=day, category="Means",
+                         ratings=(value, value, value, value)) for brand, day, value in (
+        ("A", date(2026, 1, 5), 50), ("A", date(2026, 1, 12), 50),
+        ("B", date(2026, 1, 5), 100), ("C", date(2026, 1, 5), 0),
+    ))
+    await fx.seed_bases(maker, result, rows)
+    service.clock = FrozenClock("Europe/Podgorica", date(2026, 1, 18))
+    service.max_rows_per_graph = service.max_rows_total = 6
+    response = await _run(service, result, category="Means", display_brands=["A", "B", "C", "Absent"],
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")], active_week_threshold=10)
+    chart = _chart(result, response, "G11")
+    summary = next(s for s in chart.scatter_summaries if s.iso_year == 2026)
+    assert chart.true_row_count == 6
+    assert (summary.mean_aww.value, summary.mean_active_weeks.value) == (75, 1)
+
+
+async def test_empty_scatter_has_no_fabricated_groups_endpoints_or_summaries(managed_query_env):
+    maker, _, service, result = managed_query_env
+    with fx.capture_query_reads(maker) as reads:
+        response = await service.query(result.dashboard_id, DashboardPackageQueryRequest(
+            audience="Absent", display_brands=["Missing"],
+            chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")],
+        ))
+    chart = _chart(result, response, "G11")
+    assert chart.status == DashboardQueryRowStatus.EMPTY
+    assert chart.true_row_count == chart.returned_row_count == 0
+    assert not (chart.groups or chart.scatter_points or chart.scatter_summaries)
+    assert len(reads) == 2 and [r.transferred_rows for r in reads] == [1, 1]
+
+
+@pytest.mark.parametrize("code", ["G02", "G11"])
+async def test_maximum_accepted_selections_execute_below_asyncpg_bind_limit(managed_query_env, code):
+    """Both 10k selections fit the normalized contract and execute through real asyncpg."""
+    maker, _, service, result = managed_query_env
+    service.clock = FrozenClock("Europe/Podgorica", date(2026, 1, 18))
+    request = DashboardPackageQueryRequest(
+        audience=fx.AUDIENCE, display_brands=["A"] + [f"Brand{i}" for i in range(9999)],
+        advertisers=[fx.ADVERTISER] + [f"Advertiser{i}" for i in range(9999)],
+        date_interval=CURRENT_WINDOW, active_week_threshold=10,
+        chart_ids=[fx.chart_id_for(result.binding.snapshot, code)],
+    )
+    assert len(request.model_dump_json().encode("utf-8")) < 1048576
+    service.max_rows_per_graph = service.max_rows_total = 4
+    with fx.capture_query_reads(maker) as reads:
+        response = await service.query(result.dashboard_id, request)
+    chart = _chart(result, response, code)
+    assert chart.status == DashboardQueryRowStatus.COMPLETE
+    assert all(len(read.parameters) < 100 for read in reads)
+    assert any(isinstance(value, list) and len(value) == 10000 for value in reads[0].parameters)
+    assert "ANY (" in reads[0].sql
+    if code == "G02":
+        assert chart.true_row_count == 2
+        assert {row.key["group"]: row.values["share"].value for row in chart.rows} == {"brand:A": 0.5, "others": 0.5}
+    else:
+        assert chart.true_row_count == 4
+        assert {(p.iso_year, p.group.id): (p.x.value, p.y.value) for p in chart.scatter_points} == {
+            (2026, "brand:A"): (2, 125), (2026, "others"): (1, 250),
+            (2025, "brand:A"): (1, 40), (2025, "others"): (1, 60),
+        }

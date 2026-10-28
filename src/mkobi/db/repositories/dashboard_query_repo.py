@@ -4,9 +4,9 @@ This repository is the calculation surface for the managed package-query route.
 It owns SQLAlchemy expression/CTE helpers that reduce exactly one frozen mapped
 graph per chart: typed-cast canonical date and numeric duration/metrics from the
 stored JSONB strings, row filtering, selected-brand versus pooled-OTHERS
-grouping, denominators, weekly/period reductions and summary arithmetic. All of
-that runs **before** any output fetch cap, so a partial ratio or population mean
-can never be served.
+grouping, denominators and additive weekly/period totals. Complete final
+relations are counted before bounded transfer. The service calculates shares,
+duration averages, AWW and population means from those complete bounded inputs.
 
 Two deliberate exclusions:
 
@@ -19,6 +19,7 @@ The repository neither opens nor commits sessions; the caller owns the
 transaction and the request-wide Repeatable Read snapshot.
 """
 
+from collections.abc import Sequence
 from datetime import date
 from typing import Any
 from uuid import UUID
@@ -27,6 +28,10 @@ from sqlalchemy import (
     Date,
     Float,
     Select,
+    String,
+    any_,
+    bindparam,
+    Row,
     and_,
     case,
     cast,
@@ -36,7 +41,9 @@ from sqlalchemy import (
     literal,
     select,
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from mkobi.db.models import aggregated_data as model_module
 from mkobi.models.enums import DashboardQueryGroupKind
@@ -141,7 +148,7 @@ class DashboardQueryRepository:
         if scope.category is not None:
             conditions.append(Model.dims[_CATEGORY].astext == scope.category)
         if scope.advertisers:
-            conditions.append(Model.dims[_ADVERTISER].astext.in_(list(scope.advertisers)))
+            conditions.append(_matches_values(Model.dims[_ADVERTISER].astext, scope.advertisers))
         if scope.date_start is not None:
             conditions.append(self._typed_date() >= scope.date_start)
         if scope.date_end is not None:
@@ -156,7 +163,7 @@ class DashboardQueryRepository:
         if not scope.display_brands:
             return literal(DashboardQueryGroupKind.OTHERS.value)
         return case(
-            (brand.in_(list(scope.display_brands)), literal(DashboardQueryGroupKind.BRAND.value)),
+            (_matches_values(brand, scope.display_brands), literal(DashboardQueryGroupKind.BRAND.value)),
             else_=literal(DashboardQueryGroupKind.OTHERS.value),
         )
 
@@ -166,7 +173,7 @@ class DashboardQueryRepository:
         if not scope.display_brands:
             return cast(literal(None), Model.dims[_BRAND].astext.type)
         return case(
-            (brand.in_(list(scope.display_brands)), brand),
+            (_matches_values(brand, scope.display_brands), brand),
             else_=cast(literal(None), Model.dims[_BRAND].astext.type),
         )
 
@@ -261,41 +268,47 @@ class DashboardQueryRepository:
             .subquery()
         )
 
+    async def _count_and_fetch(
+        self, query: Select[Any], budget: int, db: AsyncSession,
+    ) -> tuple[int, Sequence[Row[Any]]]:
+        """Count the complete final relation, then fetch it only when it fits."""
+        count = int(await db.scalar(
+            select(func.count()).select_from(query.order_by(None).subquery())
+        ) or 0)
+        if count == 0 or count > budget:
+            return count, []
+        rows = (await db.execute(query.limit(budget))).all()
+        if len(rows) != count:
+            raise RuntimeError("Managed query count changed inside its snapshot")
+        return count, rows
+
     async def annual_totals(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope, db: AsyncSession
-    ) -> list[tuple[int, str, str | None, float]]:
-        """G01/G03: (year, group_kind, group_value, measure_sum) in stable order."""
+        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
+        budget: int, db: AsyncSession,
+    ) -> tuple[int, list[tuple[int, str, str | None, float]]]:
+        """Count and bound the complete G01/G03 annual display-group relation."""
         relation = self._annual_relation(graph_id, dashboard_id, scope)
-        rows = await db.execute(
-            select(
-                relation.c.year, relation.c.group_kind, relation.c.group_value, relation.c.total
-            ).order_by(relation.c.year, relation.c.group_kind, relation.c.group_value)
+        count, rows = await self._count_and_fetch(
+            select(relation).order_by(
+                relation.c.year, relation.c.group_kind, relation.c.group_value,
+            ), budget, db,
         )
-        return [(int(r.year), r.group_kind, r.group_value, float(r.total)) for r in rows]
+        return count, [(int(r.year), r.group_kind, r.group_value, float(r.total)) for r in rows]
 
     async def annual_shares(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope, db: AsyncSession
-    ) -> list[tuple[int, str, str | None, float, float]]:
-        """G02: annual group sum and the full eligible-year total (denominator).
-
-        The denominator is the eligible-year total under the same row/date
-        context, unchanged by display folding: unselected rows stay in OTHERS
-        and therefore in the denominator.
-        """
+        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
+        budget: int, db: AsyncSession,
+    ) -> tuple[int, list[tuple[int, str, str | None, float, float]]]:
+        """Count/fetch G02 groups joined to their complete eligible-year totals."""
         annual = self._annual_relation(graph_id, dashboard_id, scope)
         eligible = self._eligible_year_relation(graph_id, dashboard_id, scope)
-        rows = await db.execute(
-            select(
-                annual.c.year,
-                annual.c.group_kind,
-                annual.c.group_value,
-                annual.c.total,
-                eligible.c.year_total,
-            )
+        query = (
+            select(annual, eligible.c.year_total)
             .select_from(annual.join(eligible, annual.c.year == eligible.c.year))
             .order_by(annual.c.year, annual.c.group_kind, annual.c.group_value)
         )
-        return [
+        count, rows = await self._count_and_fetch(query, budget, db)
+        return count, [
             (int(r.year), r.group_kind, r.group_value, float(r.total), float(r.year_total))
             for r in rows
         ]
@@ -303,20 +316,16 @@ class DashboardQueryRepository:
     # --- Weekly comparison (G04) --------------------------------------------
 
     async def weekly_current(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope, db: AsyncSession
-    ) -> list[tuple[int, int, str, str | None, float]]:
-        """G04 current: (iso_year, iso_week, group_kind, group_value, sum).
-
-        Weeks are derived from ``dims.date`` only; the ISO year/week pair is
-        compared, never the week number alone.
-        """
+        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
+        budget: int, db: AsyncSession,
+    ) -> tuple[int, list[tuple[int, int, str, str | None, float]]]:
+        """Count current ISO-year/week/group buckets before bounded transfer."""
         typed = self._filtered_relation(graph_id, dashboard_id, scope)
         iso_year = extract("isoyear", typed.c.typed_date)
         iso_week = extract("week", typed.c.typed_date)
-        rows = await db.execute(
+        query = (
             select(
-                iso_year.label("iso_year"),
-                iso_week.label("iso_week"),
+                iso_year.label("iso_year"), iso_week.label("iso_week"),
                 typed.c.group_kind.label("group_kind"),
                 typed.c.group_value.label("group_value"),
                 func.sum(typed.c.measure_value).label("total"),
@@ -324,7 +333,8 @@ class DashboardQueryRepository:
             .group_by(iso_year, iso_week, typed.c.group_kind, typed.c.group_value)
             .order_by(iso_year, iso_week, typed.c.group_kind, typed.c.group_value)
         )
-        return [
+        count, rows = await self._count_and_fetch(query, budget, db)
+        return count, [
             (int(r.iso_year), int(r.iso_week), r.group_kind, r.group_value, float(r.total))
             for r in rows
         ]
@@ -366,6 +376,7 @@ class DashboardQueryRepository:
             )
             .where(_any_of(wanted))
             .group_by(iso_year, iso_week)
+            .limit(len(set(iso_pairs)))
         )
         return {(int(r.iso_year), int(r.iso_week)): float(r.total) for r in rows}
 
@@ -377,8 +388,9 @@ class DashboardQueryRepository:
         dashboard_id: UUID,
         scope: RowScope,
         segment_key: str,
+        budget: int,
         db: AsyncSession,
-    ) -> list[tuple[str, str | None, str, float, float]]:
+    ) -> tuple[int, list[tuple[str, str | None, str, float, float]]]:
         """G05-G10: (group_kind, group_value, segment, segment_sum, group_total).
 
         Each row's segment share is computed against the complete group total, so
@@ -410,7 +422,7 @@ class DashboardQueryRepository:
             .group_by(typed.c.group_kind, typed.c.group_value)
             .subquery()
         )
-        rows = await db.execute(
+        query = (
             select(
                 grouped.c.group_kind,
                 grouped.c.group_value,
@@ -427,8 +439,10 @@ class DashboardQueryRepository:
                     ),
                 )
             )
+            .order_by(grouped.c.group_kind, grouped.c.group_value, grouped.c.segment)
         )
-        return [
+        count, rows = await self._count_and_fetch(query, budget, db)
+        return count, [
             (r.group_kind, r.group_value, str(r.segment), float(r.segment_total), float(r.group_total))
             for r in rows
         ]
@@ -440,6 +454,7 @@ class DashboardQueryRepository:
         scope: RowScope,
         raw_measure: str,
         standard_measure: str,
+        group_budget: int,
         db: AsyncSession,
     ) -> dict[tuple[str, str | None], tuple[float, float]]:
         """G05 family pair: per display group, (sum raw, sum standardized).
@@ -472,48 +487,62 @@ class DashboardQueryRepository:
                 func.sum(typed.c.std_value).label("std_total"),
             )
             .group_by(typed.c.group_kind, typed.c.group_value)
+            .limit(group_budget)
         )
         return {
             (r.group_kind, r.group_value): (float(r.raw_total), float(r.std_total))
             for r in rows
         }
 
+    async def latest_profile_year(
+        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope, db: AsyncSession,
+    ) -> int | None:
+        """Resolve the default year with one scalar over the complete row context."""
+        year = await db.scalar(
+            select(func.max(extract("year", self._typed_date())))
+            .where(*self.row_conditions(graph_id, dashboard_id, scope))
+        )
+        return int(year) if year is not None else None
+
     # --- Contextual options -------------------------------------------------
 
-    async def option_values(
-        self,
-        graph_id: UUID,
-        dashboard_id: UUID,
-        dim_key: str,
-        context: RowScope,
-        exclude_values: tuple[str, ...],
-        db: AsyncSession,
-    ) -> list[str]:
-        """Distinct eligible values for one allowlisted dimension control.
-
-        The caller passes a context relation already scoped to the applicable
-        row filters and the control's own selection(s) to exclude from the
-        candidate list. Only allowlisted keys reach the JSONB path. The ``date``
-        key yields the observed inclusive date-range bounds (two ISO strings)
-        rather than a per-date list, because the period control is an interval
-        and its own current interval is excluded by the context.
-        """
+    async def option_page(
+        self, graph_id: UUID, dashboard_id: UUID, dim_key: str, context: RowScope,
+        exclude_values: tuple[str, ...], selected_values: tuple[str, ...],
+        offset: int, limit: int, db: AsyncSession,
+    ) -> tuple[int, list[str], list[str]]:
+        """Return exact candidate count, SQL page and bounded selected membership."""
         if dim_key == "date":
-            return await self._observed_bounds(graph_id, dashboard_id, context, db)
-        if dim_key not in {_CATEGORY, _AUDIENCE, _ADVERTISER, _BRAND} and dim_key != "year":
+            complete = await self._observed_bounds(graph_id, dashboard_id, context, db)
+            candidates = [v for v in complete if v not in exclude_values]
+            return len(candidates), candidates[offset:offset + limit], [v for v in selected_values if v in complete]
+        if dim_key not in {_CATEGORY, _AUDIENCE, _ADVERTISER, _BRAND, "year"}:
             raise ValueError(f"Unsupported option dimension: {dim_key}")
-        if dim_key == "year":
-            value = cast(extract("year", self._typed_date()), Model.dims[_DATE].astext.type)
-        else:
-            value = Model.dims[dim_key].astext
-        query: Select[Any] = (
-            select(distinct(value).label("value"))
-            .where(*self.row_conditions(graph_id, dashboard_id, context))
+        value = (
+            cast(extract("year", self._typed_date()), Model.dims[_DATE].astext.type)
+            if dim_key == "year" else Model.dims[dim_key].astext
         )
+        complete_relation = (
+            select(value.label("value")).distinct()
+            .where(*self.row_conditions(graph_id, dashboard_id, context), value.is_not(None))
+            .subquery()
+        )
+        candidates = select(complete_relation.c.value)
         if exclude_values:
-            query = query.where(value.not_in(list(exclude_values)))
-        rows = await db.execute(query)
-        return sorted(str(r.value) for r in rows if r.value is not None)
+            candidates = candidates.where(~_matches_values(complete_relation.c.value, exclude_values))
+        count = int(await db.scalar(select(func.count()).select_from(candidates.subquery())) or 0)
+        page = (
+            list(await db.scalars(candidates.order_by(complete_relation.c.value).offset(offset).limit(limit)))
+            if count > offset else []
+        )
+        valid = (
+            list(await db.scalars(
+                select(complete_relation.c.value)
+                .where(_matches_values(complete_relation.c.value, selected_values))
+                .order_by(complete_relation.c.value).limit(len(set(selected_values)))
+            )) if selected_values else []
+        )
+        return count, page, valid
 
     async def _observed_bounds(
         self, graph_id: UUID, dashboard_id: UUID, context: RowScope, db: AsyncSession
@@ -531,22 +560,35 @@ class DashboardQueryRepository:
 
     # --- Scatter (G11) ------------------------------------------------------
 
-    async def scatter_weekly(
-        self,
-        graph_id: UUID,
-        dashboard_id: UUID,
-        scope: RowScope,
-        window_start: date,
-        window_end: date,
-        iso_year: int,
-        db: AsyncSession,
-    ) -> list[tuple[str, str | None, int, float]]:
-        """G11: per group and ISO week, the pooled period sum.
+    def _scatter_window(
+        self, typed: Any, iso_year: int, start: date, end: date,
+    ) -> Any:
+        """One ISO YTD window shared by union counting and weekly projection."""
+        return and_(
+            extract("isoyear", typed.c.typed_date) == iso_year,
+            typed.c.typed_date >= start,
+            typed.c.typed_date <= end,
+        )
 
-        SQL pools each display group by ISO week and sums all period ratings in
-        one ISO year within the inclusive window. The threshold is applied by the
-        caller over the complete weekly relation, never as a row predicate.
-        """
+    async def scatter_group_count(
+        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
+        windows: tuple[tuple[int, date, date], ...], db: AsyncSession,
+    ) -> int:
+        """Count actual distinct displayed groups across both eligible YTD windows."""
+        typed = self._filtered_relation(graph_id, dashboard_id, scope)
+        groups = (
+            select(typed.c.group_kind, typed.c.group_value).distinct()
+            .where(_any_of([self._scatter_window(typed, year, start, end) for year, start, end in windows]))
+            .subquery()
+        )
+        return int(await db.scalar(select(func.count()).select_from(groups)) or 0)
+
+    async def scatter_weekly(
+        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
+        window_start: date, window_end: date, iso_year: int,
+        weekly_budget: int, db: AsyncSession,
+    ) -> list[tuple[str, str | None, int, float]]:
+        """Fetch complete weekly sums, bounded by 53 times the accepted union size."""
         typed = self._filtered_relation(graph_id, dashboard_id, scope)
         iso_week = extract("week", typed.c.typed_date)
         rows = await db.execute(
@@ -556,17 +598,12 @@ class DashboardQueryRepository:
                 iso_week.label("iso_week"),
                 func.sum(typed.c.measure_value).label("week_total"),
             )
-            .where(
-                extract("isoyear", typed.c.typed_date) == iso_year,
-                typed.c.typed_date >= window_start,
-                typed.c.typed_date <= window_end,
-            )
+            .where(self._scatter_window(typed, iso_year, window_start, window_end))
             .group_by(typed.c.group_kind, typed.c.group_value, iso_week)
             .order_by(typed.c.group_kind, typed.c.group_value, iso_week)
+            .limit(weekly_budget)
         )
-        return [
-            (r.group_kind, r.group_value, int(r.iso_week), float(r.week_total)) for r in rows
-        ]
+        return [(r.group_kind, r.group_value, int(r.iso_week), float(r.week_total)) for r in rows]
 
 
 def _any_of(conditions: list[Any]) -> Any:
@@ -578,3 +615,8 @@ def _any_of(conditions: list[Any]) -> Any:
 def _null_safe_eq(left: Any, right: Any) -> Any:
     """NULL-safe equality for joining on the pooled-OTHERS null group value."""
     return left.is_not_distinct_from(right)
+
+
+def _matches_values(column: ColumnElement[Any], values: tuple[str, ...]) -> ColumnElement[bool]:
+    """Bind a whole selection as one typed array, below the asyncpg parameter limit."""
+    return column == any_(bindparam(None, list(values), type_=ARRAY(String())))

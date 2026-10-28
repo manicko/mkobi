@@ -14,14 +14,17 @@ fixture that binds a managed query service to the test engine's snapshot factory
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+from collections.abc import Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import event
+from sqlalchemy.engine import Connection, ExecutionContext
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.models.enums import PackagePeriodPolicy
@@ -248,3 +251,39 @@ async def seed_bases(maker: Any, result: Any,
     async with maker() as db:
         await insert_bases(db, result.dashboard_id, result.binding.runtime_ids.graphs, rows)
         await db.commit()
+
+
+@dataclass(frozen=True)
+class QueryRead:
+    """Actual SQL and driver-reported rows transferred by a managed data read."""
+
+    sql: str
+    parameters: tuple[object, ...]
+    transferred_rows: int
+
+    def limit(self) -> int | None:
+        """Read the PostgreSQL LIMIT binding from executed SQL, independently of helpers."""
+        import re
+
+        match = re.search(r"LIMIT \$(\d+)", self.sql)
+        return int(self.parameters[int(match.group(1)) - 1]) if match else None
+
+
+@contextmanager
+def capture_query_reads(maker: async_sessionmaker[AsyncSession]) -> Iterator[list[QueryRead]]:
+    """Observe real SELECT transfers without consuming or modifying their results."""
+    engine = maker.kw["bind"].sync_engine
+    reads: list[QueryRead] = []
+
+    def record(
+        _connection: Connection, cursor: Any, statement: str, parameters: Any,
+        _context: ExecutionContext, _executemany: bool,
+    ) -> None:
+        if "aggregated_data" in statement and statement.lstrip().lower().startswith("select"):
+            reads.append(QueryRead(statement, tuple(parameters), cursor.rowcount))
+
+    event.listen(engine, "after_cursor_execute", record)
+    try:
+        yield reads
+    finally:
+        event.remove(engine, "after_cursor_execute", record)

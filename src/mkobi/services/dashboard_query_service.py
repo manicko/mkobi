@@ -4,7 +4,10 @@ The service owns one request-wide Repeatable Read snapshot (via an injectable
 session factory), re-authorizes the authenticated actor, scalar-loads the frozen
 binding and data state, verifies every requested runtime graph belongs to the
 dashboard, compares the expected generation and then executes all charts and
-option pages in that same snapshot. Repositories are commit-free; the snapshot
+option pages in that same snapshot. Repositories count complete SQL reductions
+before bounded transfer; this service derives typed shares, duration averages,
+AWW and population means from complete accepted inputs. Repositories are
+commit-free; the snapshot
 is rolled back and closed on every path.
 
 Business rules follow
@@ -33,6 +36,7 @@ from mkobi.dashboard_packages.models import (
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.graphs import Graph
 from mkobi.db.repositories.dashboard_query_repo import DashboardQueryRepository, RowScope
+from mkobi.interfaces.repository_interfaces import IDashboardQueryRepository
 from mkobi.models.dashboard_package import (
     DashboardPackageBinding,
     DashboardPackageDataState,
@@ -128,7 +132,7 @@ class DashboardQueryService:
     def __init__(
         self,
         guard: ManagedDashboardGuard,
-        repository: DashboardQueryRepository | None = None,
+        repository: IDashboardQueryRepository | None = None,
         session_factory: _SessionFactory | None = None,
         clock: BusinessClock | None = None,
         max_rows_per_graph: int | None = None,
@@ -498,40 +502,33 @@ class DashboardQueryService:
         selected_measure: str, remaining_budget: int, db: AsyncSession,
     ) -> tuple[ChartResult, int]:
         scope = self._chart_scope(chart, scope_base, selected_measure, None)
+        budget = min(self.max_rows_per_graph, remaining_budget)
         rows: list[TypedRow] = []
         if chart.denominator == PackageDenominator.ELIGIBLE_YEAR:
-            for year, kind, value, total, year_total in await self.repo.annual_shares(
-                graph_id, dashboard_id, scope, db
-            ):
-                rows.append(
-                    TypedRow(
-                        key={"year": year, "group": self._group_id(kind, value)},
-                        values={
-                            "value": TypedValue.of(total),
-                            "share": (
-                                TypedValue.of(total / year_total)
-                                if year_total
-                                else TypedValue.unavailable(
-                                    DashboardQueryValueReason.ZERO_DENOMINATOR
-                                )
-                            ),
-                        },
-                    )
-                )
+            count, shares = await self.repo.annual_shares(graph_id, dashboard_id, scope, budget, db)
+            if count > budget:
+                return self._finalize(chart, [], [], [], [], [], scope, remaining_budget, count_override=count)
+            for year, kind, value, total, year_total in shares:
+                rows.append(TypedRow(
+                    key={"year": year, "group": self._group_id(kind, value)},
+                    values={
+                        "value": TypedValue.of(total),
+                        "share": TypedValue.of(total / year_total) if year_total else TypedValue.unavailable(
+                            DashboardQueryValueReason.ZERO_DENOMINATOR
+                        ),
+                    },
+                ))
         else:
-            for year, kind, value, total in await self.repo.annual_totals(
-                graph_id, dashboard_id, scope, db
-            ):
-                rows.append(
-                    TypedRow(
-                        key={"year": year, "group": self._group_id(kind, value)},
-                        values={"value": TypedValue.of(total)},
-                    )
-                )
+            count, totals = await self.repo.annual_totals(graph_id, dashboard_id, scope, budget, db)
+            if count > budget:
+                return self._finalize(chart, [], [], [], [], [], scope, remaining_budget, count_override=count)
+            for year, kind, value, total in totals:
+                rows.append(TypedRow(
+                    key={"year": year, "group": self._group_id(kind, value)},
+                    values={"value": TypedValue.of(total)},
+                ))
         annotations = self._stack_annotations(rows, weekly=False) if chart.show_totals else []
-        return self._finalize(
-            chart, rows, [], annotations, [], [], scope, remaining_budget
-        )
+        return self._finalize(chart, rows, [], annotations, [], [], scope, remaining_budget)
 
     # --- Weekly comparison (G04) --------------------------------------------
 
@@ -540,7 +537,10 @@ class DashboardQueryService:
         selected_measure: str, remaining_budget: int, db: AsyncSession,
     ) -> tuple[ChartResult, int]:
         scope = self._chart_scope(chart, scope_base, selected_measure, None)
-        current = await self.repo.weekly_current(graph_id, dashboard_id, scope, db)
+        budget = min(self.max_rows_per_graph, remaining_budget)
+        count, current = await self.repo.weekly_current(graph_id, dashboard_id, scope, budget, db)
+        if count > budget:
+            return self._finalize(chart, [], [], [], [], [], scope, remaining_budget, count_override=count)
         # The baseline matches each displayed current week against the SAME week
         # in the prior ISO year, so the pairs requested are (year - 1, week). The
         # prior reduction does not inherit the current date bounds.
@@ -607,14 +607,16 @@ class DashboardQueryService:
         profile_year = request.profile_year
         if profile_year is None:
             pending = self._chart_scope(chart, scope_base, selected_measure, None)
-            years = await self.repo.option_values(
-                graph_id, dashboard_id, "year", pending, (), db
-            )
-            profile_year = max((int(y) for y in years), default=None)
+            profile_year = await self.repo.latest_profile_year(graph_id, dashboard_id, pending, db)
         scope = self._chart_scope(chart, scope_base, selected_measure, profile_year)
-        segments = await self.repo.profile_segments(
-            graph_id, dashboard_id, scope, chart.segment_field, db
+        budget = min(self.max_rows_per_graph, remaining_budget)
+        if chart.segment_field is None:
+            raise AppException(ErrorCode.VALIDATION_ERROR, detail="Profile chart requires a segment field")
+        count, segments = await self.repo.profile_segments(
+            graph_id, dashboard_id, scope, chart.segment_field, budget, db
         )
+        if count > budget:
+            return self._finalize(chart, [], [], [], [], [], scope, remaining_budget, count_override=count)
         rows: list[TypedRow] = []
         for kind, value, segment, segment_total, group_total in segments:
             rows.append(
@@ -634,11 +636,12 @@ class DashboardQueryService:
             )
         rows = self._sort_profile_rows(rows, chart.segment_field)
         annotations: list[ChartAnnotation] = []
-        if chart.show_duration_average:
+        if chart.show_duration_average and segments:
             raw_measure, standard_measure = self._measure_family_pair(definition, selected_measure)
             scale = definition.metrics.duration_scale_seconds
             families = await self.repo.duration_family_totals(
-                graph_id, dashboard_id, scope, raw_measure, standard_measure, db
+                graph_id, dashboard_id, scope, raw_measure, standard_measure,
+                len({(kind, value) for kind, value, _segment, _total, _group_total in segments}), db
             )
             for (kind, value), (raw_total, std_total) in sorted(
                 families.items(), key=lambda item: (item[0][0], item[0][1] or "")
@@ -699,18 +702,6 @@ class DashboardQueryService:
         prior_end = None if missing_prior else date.fromisocalendar(prior_year, current_week, 7)
         prior_reason = DashboardQueryValueReason.MISSING_ISO_WEEK if missing_prior else None
 
-        current_weekly = await self.repo.scatter_weekly(
-            graph_id, dashboard_id, scope, current_start, reference_date, current_year, db
-        )
-        prior_weekly = (
-            await self.repo.scatter_weekly(
-                graph_id, dashboard_id, scope, prior_start, prior_end, prior_year, db
-            ) if prior_start is not None and prior_end is not None else []
-        )
-        points, summaries = self._scatter_math(
-            current_weekly, prior_weekly, current_year, prior_year,
-            active_week_threshold, display_brands, prior_reason,
-        )
         chart_scope = QueryScope(
             audience=scope.audience,
             category=scope.category,
@@ -726,10 +717,34 @@ class DashboardQueryService:
             prior_reason=prior_reason,
             active_week_threshold=active_week_threshold,
         )
+        windows = [(current_year, current_start, reference_date)]
+        if prior_start is not None and prior_end is not None:
+            windows.append((prior_year, prior_start, prior_end))
+        group_count = await self.repo.scatter_group_count(
+            graph_id, dashboard_id, scope, tuple(windows), db,
+        )
+        count = 2 * group_count
+        budget = min(self.max_rows_per_graph, remaining_budget)
+        if count == 0 or count > budget:
+            return self._finalize(
+                chart, [], [], [], [], [], chart_scope, remaining_budget, count_override=count,
+            )
+        weekly_budget = 53 * group_count
+        current_weekly = await self.repo.scatter_weekly(
+            graph_id, dashboard_id, scope, current_start, reference_date, current_year, weekly_budget, db
+        )
+        prior_weekly = (
+            await self.repo.scatter_weekly(
+                graph_id, dashboard_id, scope, prior_start, prior_end, prior_year, weekly_budget, db
+            ) if prior_start is not None and prior_end is not None else []
+        )
+        points, summaries = self._scatter_math(
+            current_weekly, prior_weekly, current_year, prior_year,
+            active_week_threshold, display_brands, prior_reason,
+        )
         return self._finalize(
             chart, [], [], [], points, summaries, chart_scope, remaining_budget,
-            scope_override=chart_scope, count_override=len(points),
-            display_brands=display_brands,
+            scope_override=chart_scope, count_override=count,
         )
 
     def _scatter_math(
@@ -741,7 +756,10 @@ class DashboardQueryService:
     ) -> tuple[list[ScatterPoint], list[ScatterSummary]]:
         current_groups = self._pool_weeks(current_weekly, threshold)
         prior_groups = self._pool_weeks(prior_weekly, threshold)
-        groups = self._display_groups(display_brands)
+        present = set(current_groups) | set(prior_groups)
+        groups = [GroupIdentity.brand(brand) for brand in sorted(set(display_brands)) if f"brand:{brand}" in present]
+        if "others" in present:
+            groups.append(GroupIdentity.others("OTHERS"))
         points: list[ScatterPoint] = []
         for year, pooled, missing_reason in (
             (current_year, current_groups, DashboardQueryValueReason.NO_CURRENT_DATA),
@@ -819,21 +837,18 @@ class DashboardQueryService:
         annotations: list[ChartAnnotation], scatter_points: list[ScatterPoint],
         scatter_summaries: list[ScatterSummary], scope: RowScope | QueryScope,
         remaining_budget: int, *, scope_override: QueryScope | None = None,
-        count_override: int | None = None, display_brands: tuple[str, ...] | None = None,
+        count_override: int | None = None,
     ) -> tuple[ChartResult, int]:
         """Count exact final rows and refuse OUTPUT_LIMIT before any partial payload."""
         true_count = count_override if count_override is not None else len(rows)
         chart_scope = scope_override or (scope if isinstance(scope, QueryScope) else self._query_scope(scope))
-        # ``scope`` may already be a QueryScope (scatter overrides it), so the
-        # display groups come from the explicit selection rather than the scope.
-        groups = self._display_groups(tuple(display_brands if display_brands is not None else (scope.display_brands if isinstance(scope, RowScope) else ())))
         budget = min(self.max_rows_per_graph, remaining_budget)
         if true_count == 0:
             return (
                 ChartResult(
                     chart_id=chart.id,
                     status=DashboardQueryRowStatus.EMPTY,
-                    scope=chart_scope, groups=groups,
+                    scope=chart_scope,
                     true_row_count=0, returned_row_count=0,
                 ),
                 0,
@@ -845,12 +860,17 @@ class DashboardQueryService:
                 ChartResult(
                     chart_id=chart.id,
                     status=DashboardQueryRowStatus.OUTPUT_LIMIT,
-                    scope=chart_scope, groups=groups,
+                    scope=chart_scope,
                     true_row_count=true_count, returned_row_count=0,
                     unavailable_reason=DashboardQueryValueReason.OUTPUT_LIMIT,
                 ),
                 0,
             )
+        group_ids = {str(row.key["group"]) for row in rows if "group" in row.key}
+        group_ids.update(point.group.id for point in scatter_points)
+        groups = [GroupIdentity.brand(gid[6:]) for gid in sorted(group_ids) if gid.startswith("brand:")]
+        if "others" in group_ids:
+            groups.append(GroupIdentity.others("OTHERS"))
         return (
             ChartResult(
                 chart_id=chart.id,
@@ -899,39 +919,29 @@ class DashboardQueryService:
         self, control: PackageFilterDefinition, graph_id: UUID, dashboard_id: UUID, scope_base: RowScope,
         request: DashboardPackageQueryRequest, db: AsyncSession,
     ) -> OptionPage:
-        """One control's candidates (own selection excluded) and validity.
-
-        Candidate discovery excludes the control's own selection so a control
-        can offer alternatives; validity of the currently selected values is
-        checked against the *complete* eligible relation, so a value the user
-        selected stays valid even though it is excluded from the page.
-        """
+        """Page alternative candidates and validate selections against the full context."""
         dim_key = self._option_dim_key(control)
         context = self._option_context(control, scope_base)
+        selected = self._selected_values(control, request)
+        offset, limit = self._page_window(request, control.id)
         if control.parameter == "measure" or control.options_from_data is False:
-            # Measures/defaults come from the frozen resource, not distinct data.
             values = self._static_option_values(control)
             complete = self._static_complete_values(control)
+            count = len(values)
+            page = values[offset:offset + limit]
         else:
-            values = await self.repo.option_values(
+            count, page, complete = await self.repo.option_page(
                 graph_id, dashboard_id, dim_key, context,
-                self._own_selections(control, request), db,
+                self._own_selections(control, request), tuple(selected), offset, limit, db,
             )
-            complete = await self.repo.option_values(
-                graph_id, dashboard_id, dim_key, context, (), db,
-            )
-        selected = self._selected_values(control, request)
-        valid = [v for v in selected if v in complete]
-        invalid = [v for v in selected if v not in complete]
-        offset, limit = self._page_window(request, control.id)
+        valid_values = set(complete)
         return OptionPage(
-            control_id=control.id,
-            total_count=len(values),
-            offset=offset,
-            limit=limit,
-            values=[OptionValue(value=v, label=v) for v in values[offset : offset + limit]],
+            control_id=control.id, total_count=count, offset=offset, limit=limit,
+            values=[OptionValue(value=value, label=value) for value in page],
             validity=SelectedValueValidity(
-                control_id=control.id, valid=valid, invalid=invalid
+                control_id=control.id,
+                valid=[value for value in selected if value in valid_values],
+                invalid=[value for value in selected if value not in valid_values],
             ),
         )
 
@@ -1070,10 +1080,6 @@ class DashboardQueryService:
             return "others"
         return f"brand:{value}"
 
-    def _display_groups(self, display_brands: tuple[str, ...]) -> list[GroupIdentity]:
-        groups = [GroupIdentity.brand(brand) for brand in sorted(set(display_brands))]
-        groups.append(GroupIdentity.others("OTHERS"))
-        return groups
 
 
 def _is_statement_timeout(exc: DBAPIError) -> bool:
