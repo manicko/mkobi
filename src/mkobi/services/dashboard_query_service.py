@@ -18,9 +18,11 @@ resource's chart kind/period/segment/denominator capabilities.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
+from contextvars import ContextVar
 from datetime import date, datetime
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -36,6 +38,7 @@ from mkobi.dashboard_packages.models import (
 from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.graphs import Graph
 from mkobi.db.repositories.dashboard_query_repo import DashboardQueryRepository, RowScope
+from mkobi.db.session import DashboardQuerySessionOwnership, get_dashboard_query_session
 from mkobi.interfaces.repository_interfaces import IDashboardQueryRepository
 from mkobi.models.dashboard_package import (
     DashboardPackageBinding,
@@ -97,6 +100,23 @@ _DURATION_SCALE_DEFAULT = 20.0
 _QUERY_CANCELED_SQLSTATE = "57014"
 
 _SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+_work_deadline: ContextVar[float | None] = ContextVar("managed_query_work_deadline", default=None)
+
+
+class _QueryDeadlineExceeded(TimeoutError):
+    """Only the managed operation's own deadline or teardown grace expired."""
+
+
+async def _assembly_checkpoint(index: int = 0) -> None:
+    """Yield between bounded chunks and reject overdue synchronous assembly."""
+    if index % 128:
+        return
+    deadline = _work_deadline.get()
+    if deadline is not None and asyncio.get_running_loop().time() >= deadline:
+        raise _QueryDeadlineExceeded
+    await asyncio.sleep(0)
+    if deadline is not None and asyncio.get_running_loop().time() >= deadline:
+        raise _QueryDeadlineExceeded
 
 
 class BusinessClock:
@@ -138,14 +158,14 @@ class DashboardQueryService:
         max_rows_per_graph: int | None = None,
         max_rows_total: int | None = None,
         timeout_seconds: int | None = None,
+        teardown_grace_seconds: float | None = None,
     ) -> None:
         from mkobi.config import get_config
-        from mkobi.db.session import get_dashboard_query_session
 
         settings = get_config().data
         self.guard = guard
         self.repo = repository or DashboardQueryRepository()
-        self._session_factory = session_factory or get_dashboard_query_session
+        self._session_factory = session_factory
         self.clock = clock
         self.max_rows_per_graph = (
             settings.max_rows_per_graph if max_rows_per_graph is None else max_rows_per_graph
@@ -158,28 +178,30 @@ class DashboardQueryService:
             if timeout_seconds is None
             else timeout_seconds
         )
+        self.teardown_grace_seconds = (
+            settings.managed_query_teardown_grace_seconds
+            if teardown_grace_seconds is None else teardown_grace_seconds
+        )
 
     # --- Entry point --------------------------------------------------------
 
     async def query(
         self, dashboard_id: UUID, request: DashboardPackageQueryRequest
     ) -> DashboardPackageQueryResponse:
-        """Execute one managed package query inside its own snapshot.
-
-        Only the managed snapshot's statement-timeout cancellation is
-        translated: it becomes ``SERVICE_UNAVAILABLE`` so a client may retry,
-        never the generic 500 and never a partially calculated response. The
-        snapshot context manager still rolls back and closes the transaction on
-        this path, so nothing is committed and no partial payload escapes.
-
-        Raises:
-            AppException: With ``SERVICE_UNAVAILABLE`` when the bounded
-                statement timeout cancels a query in this snapshot.
-        """
+        """Own the snapshot until work and finite teardown have both finished."""
+        deadline = asyncio.get_running_loop().time() + self.timeout_seconds
+        ownership = DashboardQuerySessionOwnership(self.teardown_grace_seconds)
+        task = asyncio.create_task(
+            self._run_snapshot(dashboard_id, request, ownership, deadline),
+            name="managed-query-snapshot",
+        )
         try:
-            async with self._session_factory() as db:
-                await self._install_timeout(db)
-                return await self._query_in_snapshot(dashboard_id, request, db)
+            return await self._await_snapshot(task, ownership, deadline)
+        except _QueryDeadlineExceeded as exc:
+            raise AppException(
+                ErrorCode.SERVICE_UNAVAILABLE,
+                detail="Managed query exceeded its time budget",
+            ) from exc
         except DBAPIError as exc:
             if _is_statement_timeout(exc):
                 logger.warning(
@@ -193,11 +215,98 @@ class DashboardQueryService:
                 ) from exc
             raise
 
+    async def _run_snapshot(
+        self, dashboard_id: UUID, request: DashboardPackageQueryRequest,
+        ownership: DashboardQuerySessionOwnership, deadline: float,
+    ) -> DashboardPackageQueryResponse:
+        token = _work_deadline.set(deadline)
+        factory = self._session_factory
+        try:
+            context = factory() if factory is not None else get_dashboard_query_session(ownership)
+            async with context as db:
+                await self._install_timeout(db)
+                response = await self._query_in_snapshot(dashboard_id, request, db)
+                await _assembly_checkpoint()
+            return response
+        finally:
+            _work_deadline.reset(token)
+
+    async def _await_snapshot(
+        self, task: asyncio.Task[DashboardPackageQueryResponse],
+        ownership: DashboardQuerySessionOwnership, deadline: float,
+    ) -> DashboardPackageQueryResponse:
+        work_timeout = asyncio.timeout_at(deadline)
+        teardown_timeout: asyncio.Timeout | None = None
+        try:
+            async with work_timeout:
+                done, _ = await asyncio.wait(
+                    (task, ownership.teardown_started), return_when=asyncio.FIRST_COMPLETED,
+                )
+                if task in done:
+                    return task.result()
+                teardown_timeout = asyncio.timeout_at(ownership.start_grace())
+                async with teardown_timeout:
+                    return await asyncio.shield(task)
+        except (TimeoutError, asyncio.CancelledError) as exc:
+            caller_cancelled = isinstance(exc, asyncio.CancelledError)
+            owned_expiry = (
+                work_timeout.expired()
+                or (teardown_timeout is not None and teardown_timeout.expired())
+                or isinstance(exc, _QueryDeadlineExceeded)
+            )
+            if not caller_cancelled and not owned_expiry:
+                raise
+            ownership.start_grace()
+            # A cancellation of work starts cleanup once. If normal cleanup is
+            # already running, let it use the same remaining grace directly.
+            if not task.done() and not ownership.teardown_started.done():
+                task.cancel()
+            cancelled_during_drain = await self._drain_snapshot(task, ownership)
+            if caller_cancelled or cancelled_during_drain:
+                raise asyncio.CancelledError from exc
+            raise _QueryDeadlineExceeded from exc
+
+    @staticmethod
+    async def _drain_snapshot(
+        task: asyncio.Task[DashboardPackageQueryResponse],
+        ownership: DashboardQuerySessionOwnership,
+    ) -> bool:
+        caller_cancelled = False
+        caller = asyncio.current_task()
+        cancellation_count = caller.cancelling() if caller is not None else 0
+        forced = False
+        while not task.done():
+            grace = asyncio.timeout_at(None if forced else ownership.start_grace())
+            try:
+                async with grace:
+                    await asyncio.shield(task)
+            except TimeoutError:
+                if not grace.expired():
+                    break
+                ownership.force_discard()
+                forced = True
+                # Never inject a second cancellation into native acquisition
+                # cleanup before its session/connection handles exist.
+                if ownership.teardown_started.done():
+                    task.cancel()
+            except asyncio.CancelledError:
+                if caller is not None and caller.cancelling() > cancellation_count:
+                    caller_cancelled = True
+            except Exception:
+                break
+        # Retrieve every result/exception, including completion at the expiry
+        # boundary. The recorded caller outcome still takes precedence.
+        if not task.cancelled():
+            task.exception()
+        if caller is not None and caller.cancelling() > cancellation_count:
+            caller_cancelled = True
+        return caller_cancelled
+
     async def _install_timeout(self, db: AsyncSession) -> None:
         """A transaction-local, bounded statement timeout for this snapshot."""
         await db.execute(
             text("SELECT set_config(:name, :value, true)"),
-            {"name": "statement_timeout", "value": f"{self.timeout_seconds * 1000}ms"},
+            {"name": "statement_timeout", "value": f"{max(1, int(self.timeout_seconds * 1000))}ms"},
         )
 
     async def _query_in_snapshot(
@@ -252,6 +361,7 @@ class DashboardQueryService:
         remaining_budget = self.max_rows_total
         output_limit = False
         for chart_id in ordered_ids:
+            await _assembly_checkpoint()
             chart = charts[chart_id]
             graph_id = graphs.get(chart_id)
             if graph_id is None:
@@ -273,7 +383,7 @@ class DashboardQueryService:
             definition, dashboard_id, request, graphs, db
         )
         returned = sum(r.returned_row_count for r in results)
-        return DashboardPackageQueryResponse(
+        response = DashboardPackageQueryResponse(
             generation=generation,
             context=context,
             charts=results,
@@ -282,6 +392,8 @@ class DashboardQueryService:
             total_returned_rows=returned,
             output_limit_reached=output_limit,
         )
+        await _assembly_checkpoint()
+        return response
 
     # --- Planning -----------------------------------------------------------
 
@@ -508,7 +620,8 @@ class DashboardQueryService:
             count, shares = await self.repo.annual_shares(graph_id, dashboard_id, scope, budget, db)
             if count > budget:
                 return self._finalize(chart, [], [], [], [], [], scope, remaining_budget, count_override=count)
-            for year, kind, value, total, year_total in shares:
+            for index, (year, kind, value, total, year_total) in enumerate(shares):
+                await _assembly_checkpoint(index)
                 rows.append(TypedRow(
                     key={"year": year, "group": self._group_id(kind, value)},
                     values={
@@ -522,12 +635,13 @@ class DashboardQueryService:
             count, totals = await self.repo.annual_totals(graph_id, dashboard_id, scope, budget, db)
             if count > budget:
                 return self._finalize(chart, [], [], [], [], [], scope, remaining_budget, count_override=count)
-            for year, kind, value, total in totals:
+            for index, (year, kind, value, total) in enumerate(totals):
+                await _assembly_checkpoint(index)
                 rows.append(TypedRow(
                     key={"year": year, "group": self._group_id(kind, value)},
                     values={"value": TypedValue.of(total)},
                 ))
-        annotations = self._stack_annotations(rows, weekly=False) if chart.show_totals else []
+        annotations = await self._stack_annotations(rows, weekly=False) if chart.show_totals else []
         return self._finalize(chart, rows, [], annotations, [], [], scope, remaining_budget)
 
     # --- Weekly comparison (G04) --------------------------------------------
@@ -548,7 +662,8 @@ class DashboardQueryService:
         prior = await self.repo.weekly_prior(graph_id, dashboard_id, scope, pairs, db)
         rows: list[TypedRow] = []
         comparisons: list[ComparisonLine] = []
-        for year, week, kind, value, total in current:
+        for index, (year, week, kind, value, total) in enumerate(current):
+            await _assembly_checkpoint(index)
             gid = self._group_id(kind, value)
             key = {"iso_year": year, "iso_week": week, "group": gid}
             rows.append(TypedRow(key=key, values={"value": TypedValue.of(total)}))
@@ -562,7 +677,8 @@ class DashboardQueryService:
                 comparison = TypedValue.unavailable(DashboardQueryValueReason.NO_PRIOR_DATA)
             comparisons.append(ComparisonLine(key=key, values={"prior": comparison}))
         periods: list[QueryWeekScope] = []
-        for year, week in sorted({(y, w) for y, w, _k, _v, _t in current}):
+        for index, (year, week) in enumerate(sorted({(y, w) for y, w, _k, _v, _t in current})):
+            await _assembly_checkpoint(index)
             week_start = date.fromisocalendar(year, week, 1)
             week_end = date.fromisocalendar(year, week, 7)
             effective_start = max(scope.date_start or week_start, week_start)
@@ -580,7 +696,7 @@ class DashboardQueryService:
             "weekly_periods": periods,
             "current_partial_week": any(period.current_partial_week for period in periods),
         })
-        annotations = self._stack_annotations(rows, weekly=True) if chart.show_totals else []
+        annotations = await self._stack_annotations(rows, weekly=True) if chart.show_totals else []
         return self._finalize(
             chart, rows, comparisons, annotations, [], [], scope, remaining_budget,
             scope_override=chart_scope,
@@ -618,7 +734,8 @@ class DashboardQueryService:
         if count > budget:
             return self._finalize(chart, [], [], [], [], [], scope, remaining_budget, count_override=count)
         rows: list[TypedRow] = []
-        for kind, value, segment, segment_total, group_total in segments:
+        for index, (kind, value, segment, segment_total, group_total) in enumerate(segments):
+            await _assembly_checkpoint(index)
             rows.append(
                 TypedRow(
                     key={"group": self._group_id(kind, value), "segment": segment},
@@ -643,9 +760,10 @@ class DashboardQueryService:
                 graph_id, dashboard_id, scope, raw_measure, standard_measure,
                 len({(kind, value) for kind, value, _segment, _total, _group_total in segments}), db
             )
-            for (kind, value), (raw_total, std_total) in sorted(
+            for index, ((kind, value), (raw_total, std_total)) in enumerate(sorted(
                 families.items(), key=lambda item: (item[0][0], item[0][1] or "")
-            ):
+            )):
+                await _assembly_checkpoint(index)
                 annotations.append(
                     ChartAnnotation(
                         key=self._group_id(kind, value),
@@ -738,7 +856,7 @@ class DashboardQueryService:
                 graph_id, dashboard_id, scope, prior_start, prior_end, prior_year, weekly_budget, db
             ) if prior_start is not None and prior_end is not None else []
         )
-        points, summaries = self._scatter_math(
+        points, summaries = await self._scatter_math(
             current_weekly, prior_weekly, current_year, prior_year,
             active_week_threshold, display_brands, prior_reason,
         )
@@ -747,15 +865,15 @@ class DashboardQueryService:
             scope_override=chart_scope, count_override=count,
         )
 
-    def _scatter_math(
+    async def _scatter_math(
         self, current_weekly: list[tuple[str, str | None, int, float]],
         prior_weekly: list[tuple[str, str | None, int, float]],
         current_year: int, prior_year: int, threshold: float,
         display_brands: tuple[str, ...],
         prior_reason: DashboardQueryValueReason | None = None,
     ) -> tuple[list[ScatterPoint], list[ScatterSummary]]:
-        current_groups = self._pool_weeks(current_weekly, threshold)
-        prior_groups = self._pool_weeks(prior_weekly, threshold)
+        current_groups = await self._pool_weeks(current_weekly, threshold)
+        prior_groups = await self._pool_weeks(prior_weekly, threshold)
         present = set(current_groups) | set(prior_groups)
         groups = [GroupIdentity.brand(brand) for brand in sorted(set(display_brands)) if f"brand:{brand}" in present]
         if "others" in present:
@@ -765,7 +883,8 @@ class DashboardQueryService:
             (current_year, current_groups, DashboardQueryValueReason.NO_CURRENT_DATA),
             (prior_year, prior_groups, prior_reason or DashboardQueryValueReason.NO_PRIOR_DATA),
         ):
-            for group in groups:
+            for index, group in enumerate(groups):
+                await _assembly_checkpoint(index)
                 stats = pooled.get(group.id)
                 if stats is None:
                     missing_aww = (
@@ -805,12 +924,13 @@ class DashboardQueryService:
             ))
         return points, summaries
 
-    def _pool_weeks(
+    async def _pool_weeks(
         self, weekly: list[tuple[str, str | None, int, float]], threshold: float
     ) -> dict[str, tuple[float, int]]:
         """Pool per display group: (all-period numerator, count of weeks > threshold)."""
         pooled: dict[str, tuple[float, int]] = {}
-        for kind, value, _week, total in weekly:
+        for index, (kind, value, _week, total) in enumerate(weekly):
+            await _assembly_checkpoint(index)
             gid = self._group_id(kind, value)
             numerator, active = pooled.get(gid, (0.0, 0))
             pooled[gid] = (numerator + total, active + (1 if total > threshold else 0))
@@ -905,6 +1025,7 @@ class DashboardQueryService:
         common_graph_id = graphs[definition.layout.sections[0].chart_ids[0]]
         pages: list[OptionPage] = []
         for page_request in request.options:
+            await _assembly_checkpoint()
             control = controls.get(page_request.control_id)
             if control is None:
                 raise AppException(ErrorCode.VALIDATION_ERROR, detail="Unknown option control")
@@ -1048,11 +1169,12 @@ class DashboardQueryService:
     # --- Helpers ------------------------------------------------------------
 
     @staticmethod
-    def _stack_annotations(rows: list[TypedRow], *, weekly: bool) -> list[ChartAnnotation]:
+    async def _stack_annotations(rows: list[TypedRow], *, weekly: bool) -> list[ChartAnnotation]:
         """Sum each complete displayed bucket once, preserving known zero."""
         totals: dict[tuple[int, ...], float] = {}
         bucket: tuple[int, ...]
-        for row in rows:
+        for index, row in enumerate(rows):
+            await _assembly_checkpoint(index)
             if weekly:
                 year, week = row.key["iso_year"], row.key["iso_week"]
                 assert isinstance(year, int) and isinstance(week, int)
