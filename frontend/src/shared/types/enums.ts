@@ -107,7 +107,6 @@ export const SERVER_ONLY_FAMILIES = [
   'FilterOperatorEnum',
   'CorsOriginsPlaceholder',
   'HealthStatus',
-  'PackageChartKind',
   'PackageScope',
   'PackageBindingKind',
   'PackageParser',
@@ -245,8 +244,6 @@ export type DashboardQueryValueReason = (typeof DashboardQueryValueReason)[keyof
  * (``src/mkobi/models/enums.py``). Mirrored client-visible by the B05-GATE
  * consumed-enum decision so the managed control dispatch branches on a typed
  * value instead of hardcoded string literals (project Rule 10, StrEnum).
- * ``PackageChartKind`` is deliberately deferred to B05-C1 where the renderer
- * actually dispatches on it.
  */
 export const PackageControlKind = {
   SELECT: 'select',
@@ -256,3 +253,18 @@ export const PackageControlKind = {
   NUMBER: 'number',
 } as const
 export type PackageControlKind = (typeof PackageControlKind)[keyof typeof PackageControlKind]
+
+/**
+ * Declarative chart capability of a packaged chart, mirroring the backend
+ * ``PackageChartKind`` (``src/mkobi/models/enums.py``). Mirrored client-visible
+ * by THEISS-B05-C1 so the managed chart renderer dispatches on a typed value
+ * (project Rule 10, StrEnum) and the switch is exhaustive over it.
+ */
+export const PackageChartKind = {
+  STACKED_BAR: 'stacked_bar',
+  SHARE_BAR: 'share_bar',
+  GROUPED_BAR: 'grouped_bar',
+  BAR_LINE: 'bar_line',
+  SCATTER: 'scatter',
+} as const
+export type PackageChartKind = (typeof PackageChartKind)[keyof typeof PackageChartKind]

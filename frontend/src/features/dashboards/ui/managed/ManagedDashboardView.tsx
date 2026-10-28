@@ -5,6 +5,7 @@ import type { DashboardDetail } from '../../../../shared/types/api.types'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
 import {
   DEFAULT_OPTION_PAGE_LIMIT,
+  type ChartResult,
   type DashboardPackageQueryResponse,
   type OptionPage,
   type QueryOptionControl,
@@ -30,6 +31,7 @@ import {
   ManagedDashboardLayout,
   type ManagedDashboardLayoutProps,
 } from './ManagedDashboardLayout'
+import { ManagedChartRenderer } from '../charts/ManagedChartRenderer'
 import {
   MANAGED_ACCESS_DENIED_MESSAGE,
   MANAGED_AUDIENCE_REQUIRED_MESSAGE,
@@ -75,7 +77,11 @@ function HeaderRegion({
   )
 }
 
-/** One resolved chart card for the managed layout. */
+/**
+ * Fallback card for a declared chart the current generation returned no result
+ * for (for example an options-only read). A chart that *is* returned renders
+ * through {@link ManagedChartRenderer}, keyed by its joined chart id.
+ */
 function ChartPlaceholder({ chart }: { chart: PackageChartDefinition }) {
   return (
     <Paper variant="outlined" sx={{ p: 2 }} data-testid={`managed-chart-${chart.id}`}>
@@ -158,6 +164,9 @@ function ManagedBody({
 
     const observedRange = observedRangeFrom(response)
     const measureCatalog = response.context.measures.catalog
+    // Join each chart result to its declared definition by the stable chart id
+    // (the accepted layout-join rule: ChartResult.chart_id === definition.id).
+    const chartResults = new Map(response.charts.map((result) => [result.chart_id, result]))
 
     return (
       <Stack spacing={3}>
@@ -185,7 +194,14 @@ function ManagedBody({
             invalidByControl={controls.invalidByControl}
             measureCatalog={measureCatalog}
             observedRange={observedRange}
-            renderChart={(chart) => <ChartPlaceholder chart={chart} />}
+            renderChart={(chart) => {
+              const result: ChartResult | undefined = chartResults.get(chart.id)
+              return result ? (
+                <ManagedChartRenderer chart={chart} result={result} />
+              ) : (
+                <ChartPlaceholder chart={chart} />
+              )
+            }}
             onSelectAll={onSelectAll}
             busyControlId={busyControlId}
             selectAllError={selectAllError}
