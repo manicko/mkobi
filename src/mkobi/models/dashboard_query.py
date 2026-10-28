@@ -21,6 +21,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from mkobi.models.enums import (
+    DashboardQueryAnnotationKind,
     DashboardQueryCoverage,
     DashboardQueryGroupKind,
     DashboardQueryRowStatus,
@@ -136,6 +137,8 @@ class DashboardPackageQueryRequest(QueryContract):
         charts_requested = self.chart_ids is None or bool(self.chart_ids)
         if charts_requested and self.audience is None:
             raise ValueError("audience is required for any chart query")
+        if len(self.model_dump_json().encode("utf-8")) > MAX_REQUEST_BYTES:
+            raise ValueError("normalized query exceeds maximum request bytes")
         return self
 
 
@@ -240,6 +243,8 @@ class ChartAnnotation(QueryContract):
 
     key: str
     value: TypedValue
+    kind: DashboardQueryAnnotationKind
+    dimensions: dict[str, str | int | None]
 
 
 class ScatterPoint(QueryContract):
@@ -298,6 +303,36 @@ class ChartResult(QueryContract):
         return self
 
 
+class QueryWeekScope(QueryContract):
+    """One current ISO bucket's interval clipping and full prior-week baseline."""
+
+    iso_year: int
+    iso_week: int
+    week_start: date
+    week_end: date
+    effective_start: date
+    effective_end: date
+    current_partial_week: bool
+    prior_start: date | None = None
+    prior_end: date | None = None
+    prior_reason: DashboardQueryValueReason | None = None
+
+    @model_validator(mode="after")
+    def prior_pair(self) -> "QueryWeekScope":
+        _validate_prior_period(self.prior_start, self.prior_end, self.prior_reason)
+        return self
+
+
+def _validate_prior_period(
+    start: date | None, end: date | None, reason: DashboardQueryValueReason | None,
+) -> None:
+    if start is not None and end is not None and reason is None:
+        return
+    if start is None and end is None and reason == DashboardQueryValueReason.MISSING_ISO_WEEK:
+        return
+    raise ValueError("prior period requires both dates or MISSING_ISO_WEEK")
+
+
 class QueryScope(QueryContract):
     """The effective row/profile/ISO scope one chart was calculated under."""
 
@@ -312,6 +347,19 @@ class QueryScope(QueryContract):
     iso_week_end: int | None = None
     current_partial_week: bool = False
     active_week_threshold: float | None = None
+    weekly_periods: list[QueryWeekScope] = Field(default_factory=list)
+    prior_date_start: date | None = None
+    prior_date_end: date | None = None
+    prior_reason: DashboardQueryValueReason | None = None
+
+    @model_validator(mode="after")
+    def prior_pair(self) -> "QueryScope":
+        if self.iso_year is not None or any(
+            value is not None
+            for value in (self.prior_date_start, self.prior_date_end, self.prior_reason)
+        ):
+            _validate_prior_period(self.prior_date_start, self.prior_date_end, self.prior_reason)
+        return self
 
 
 class CoverageMetadata(QueryContract):

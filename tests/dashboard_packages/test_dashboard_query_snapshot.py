@@ -453,3 +453,48 @@ async def test_unrelated_db_error_is_not_reclassified_as_timeout(snapshot_env, m
     monkeypatch.setattr(type(service), "_query_in_snapshot", exploding)
     with pytest.raises(ProgrammingError):
         await service.query(result.dashboard_id, _request(result))
+
+
+@pytest.mark.parametrize("options_only", [False, True])
+@pytest.mark.parametrize("drift", ["missing", "foreign", "duplicate"])
+async def test_all_mapped_graphs_are_verified_in_snapshot(managed_query_env, options_only, drift):
+    """Even an unrequested mapped graph must exist and belong to this dashboard."""
+    from mkobi.db.models.graphs import Graph
+    from mkobi.models.dashboard_query import QueryOptionControl
+
+    maker, _, service, result = managed_query_env
+    chart_ids = list(result.binding.runtime_ids.graphs)
+    foreign_dashboard_id = None
+    async with maker() as writer:
+        dashboard = await writer.get(Dashboard, result.dashboard_id)
+        binding = result.binding.model_dump(mode="json")
+        graphs = dict(binding["runtime_ids"]["graphs"])
+        if drift == "duplicate":
+            graphs[chart_ids[-1]] = graphs[chart_ids[0]]
+        elif drift == "missing":
+            graphs[chart_ids[-1]] = str(uuid4())
+        else:
+            foreign_dashboard_id = uuid4()
+            writer.add(Dashboard(id=foreign_dashboard_id, name="Foreign graph owner", config={}))
+            await writer.flush()
+            graph = await writer.get(Graph, result.binding.runtime_ids.graphs[chart_ids[-1]])
+            graph.dashboard_id = foreign_dashboard_id
+        binding["runtime_ids"] = {**binding["runtime_ids"], "graphs": graphs}
+        dashboard.config = {**dashboard.config, "package_binding": binding}
+        await writer.commit()
+    try:
+        request = DashboardPackageQueryRequest(
+            chart_ids=[] if options_only else [chart_ids[0]], audience=fx.AUDIENCE,
+            options=[QueryOptionControl(control_id="audience")] if options_only else [],
+        )
+        with pytest.raises(AppException) as error:
+            await service.query(result.dashboard_id, request)
+        assert error.value.code == (ErrorCode.VALIDATION_ERROR if drift == "duplicate" else ErrorCode.GRAPH_NOT_FOUND)
+        assert error.value.details is None
+    finally:
+        if foreign_dashboard_id is not None:
+            async with maker() as writer:
+                graph = await writer.get(Graph, result.binding.runtime_ids.graphs[chart_ids[-1]])
+                graph.dashboard_id = result.dashboard_id
+                await writer.execute(delete(Dashboard).where(Dashboard.id == foreign_dashboard_id))
+                await writer.commit()

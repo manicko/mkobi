@@ -196,3 +196,29 @@ async def test_complete_later_chart_still_fits_after_an_overflow(managed_query_e
     statuses = {c.chart_id: c.status for c in response.charts}
     # G10 has two groups x one channel each -> 2 rows, over the per-graph cap of 1.
     assert statuses[fx.chart_id_for(result.binding.snapshot, "G10")] == DashboardQueryRowStatus.OUTPUT_LIMIT
+
+
+async def test_audience_alternatives_keep_other_row_context_and_selected_validity(managed_query_env):
+    """Audience discovery clears only its own predicate and excludes its selection."""
+    from dataclasses import replace
+    from datetime import date
+
+    from mkobi.models.dashboard_query import QueryDateInterval
+
+    maker, _, service, result = managed_query_env
+    rows = (
+        replace(fx.CURRENT_ROWS[0], audience="A2"),
+        replace(fx.CURRENT_ROWS[0], audience="WrongCategory", category="Other"),
+        replace(fx.CURRENT_ROWS[0], audience="WrongAdvertiser", advertiser="Other"),
+        replace(fx.CURRENT_ROWS[0], audience="WrongDate", day=date(2025, 1, 1)),
+    )
+    await fx.seed_bases(maker, result, rows)
+    response = await _options(service, result, audience=fx.AUDIENCE, category=fx.CATEGORY,
+                              advertisers=[fx.ADVERTISER], profile_year=2030,
+                              date_interval=QueryDateInterval(start=date(2026, 1, 1), end=date(2026, 1, 31)),
+                              options=_control_options("audience"))
+    page = _page(response, "audience")
+    assert [v.value for v in page.values] == ["A2"]
+    assert page.total_count == 1
+    assert page.validity.valid == ["A1"]
+    assert page.validity.invalid == []

@@ -205,3 +205,50 @@ class _SleepingRepository:
     async def annual_totals(self, graph_id, dashboard_id, scope, db):
         await db.execute(text("SELECT pg_sleep(30)"))
         return []
+
+
+def _normalized_payload_of_size(target: int) -> dict:
+    """Build a literal full-default payload using an independent UTF-8 encoder."""
+    import json
+
+    payload = {
+        "chart_ids": [], "measure": None, "audience": None, "category": "X",
+        "advertisers": ["é" * 256] * 2000, "date_interval": None,
+        "display_brands": [], "profile_year": None, "active_week_threshold": None,
+        "options": [], "expected_generation": None,
+    }
+    def size():
+        return len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    while target - size() > 259:
+        payload["advertisers"].append("x" * 256)
+    remaining = target - size()
+    if remaining >= 4:
+        payload["advertisers"].append("x" * (remaining - 3))
+    else:
+        payload["category"] += "x" * remaining
+    assert size() == target
+    return payload
+
+
+@pytest.mark.parametrize("byte_delta", [-1, 0, 1])
+async def test_normalized_unicode_request_byte_boundary(api_env, byte_delta):
+    """Defaults count toward 1 MiB and Unicode characters count as UTF-8 bytes."""
+    import json
+
+    from pydantic import ValidationError
+
+    from mkobi.models.dashboard_query import DashboardPackageQueryRequest
+
+    client, _, _, _, result = api_env
+    payload = _normalized_payload_of_size(1048576 + byte_delta)
+    assert len(json.dumps(payload, ensure_ascii=False, separators=(",", ":"))) < 1048576
+    minimal_payload = {key: value for key, value in payload.items() if key == "chart_ids" or (value is not None and value != [])}
+    if byte_delta <= 0:
+        request = DashboardPackageQueryRequest.model_validate(payload)
+        assert len(request.model_dump_json().encode("utf-8")) == 1048576 + byte_delta
+        assert DashboardPackageQueryRequest.model_validate(minimal_payload) == request
+    else:
+        with pytest.raises(ValidationError, match="normalized query exceeds"):
+            DashboardPackageQueryRequest.model_validate(minimal_payload)
+        response = await client.post(f"/dashboards/{result.dashboard_id}/package-query", json=minimal_payload)
+        assert response.status_code == 422

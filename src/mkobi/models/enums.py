@@ -516,6 +516,13 @@ class IngestionDeliveryStatus(StrEnum):
     TERMINAL = "terminal"
 
 
+class DashboardQueryAnnotationKind(StrEnum):
+    """Server-calculated presentation annotations for managed charts."""
+
+    DURATION_AVERAGE = "duration_average"
+    STACK_TOTAL = "stack_total"
+
+
 class DashboardQueryGroupKind(StrEnum):
     """Collision-free display group identity for managed chart results.
 

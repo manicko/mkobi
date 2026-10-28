@@ -19,7 +19,6 @@ import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from datetime import date, datetime
-from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -28,7 +27,11 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload
 
+from mkobi.dashboard_packages.models import (
+    DashboardPackageDefinition, PackageChartDefinition, PackageFilterDefinition,
+)
 from mkobi.db.models.dashboard import Dashboard
+from mkobi.db.models.graphs import Graph
 from mkobi.db.repositories.dashboard_query_repo import DashboardQueryRepository, RowScope
 from mkobi.models.dashboard_package import (
     DashboardPackageBinding,
@@ -51,6 +54,7 @@ from mkobi.models.dashboard_query import (
     OptionValue,
     QueryContext,
     QueryScope,
+    QueryWeekScope,
     ScatterPoint,
     ScatterSummary,
     SelectedValueValidity,
@@ -59,6 +63,7 @@ from mkobi.models.dashboard_query import (
 )
 from mkobi.models.enums import (
     DashboardPermission,
+    DashboardQueryAnnotationKind,
     DashboardQueryGroupKind,
     DashboardQueryRowStatus,
     DashboardQueryValueReason,
@@ -220,7 +225,9 @@ class DashboardQueryService:
         measures = {measure.id: measure for measure in definition.metrics.measures}
 
         requested_chart_ids = self._resolve_chart_ids(request, definition)
-        self._verify_graph_ownership(requested_chart_ids, graphs, charts, definition)
+        await self._verify_graph_ownership(
+            requested_chart_ids, graphs, charts, definition, dashboard_id, db
+        )
 
         selected_measure = request.measure or definition.metrics.default
         if selected_measure not in measures:
@@ -275,7 +282,7 @@ class DashboardQueryService:
     # --- Planning -----------------------------------------------------------
 
     def _resolve_chart_ids(
-        self, request: DashboardPackageQueryRequest, definition: Any
+        self, request: DashboardPackageQueryRequest, definition: DashboardPackageDefinition
     ) -> list[str]:
         declared = [chart.id for chart in definition.charts]
         if request.chart_ids is None:
@@ -289,21 +296,28 @@ class DashboardQueryService:
             )
         return list(request.chart_ids)
 
-    def _verify_graph_ownership(
+    async def _verify_graph_ownership(
         self, chart_ids: list[str], graphs: dict[str, UUID],
-        charts: dict[str, Any], definition: Any,
+        charts: dict[str, PackageChartDefinition], definition: DashboardPackageDefinition,
+        dashboard_id: UUID, db: AsyncSession,
     ) -> None:
         expected = {chart.id for chart in definition.charts}
-        # Runtime graph UUIDs come exclusively from the frozen mapping.
-        if set(graphs) != expected:
+        if set(graphs) != expected or len(set(graphs.values())) != len(graphs):
             raise AppException(
                 ErrorCode.VALIDATION_ERROR, detail="Runtime graph mapping is inconsistent"
             )
-        for cid in chart_ids:
-            if cid not in graphs or cid not in charts:
-                raise AppException(ErrorCode.GRAPH_NOT_FOUND, detail="Chart graph not found")
+        if any(cid not in graphs or cid not in charts for cid in chart_ids):
+            raise AppException(ErrorCode.GRAPH_NOT_FOUND, detail="Chart graph not found")
+        mapped_ids = set(graphs.values())
+        owned_ids = set(await db.scalars(
+            select(Graph.id).where(
+                Graph.id.in_(mapped_ids), Graph.dashboard_id == dashboard_id,
+            )
+        ))
+        if owned_ids != mapped_ids:
+            raise AppException(ErrorCode.GRAPH_NOT_FOUND, detail="Chart graph not found")
 
-    def _ordered_chart_ids(self, requested: list[str], definition: Any) -> list[str]:
+    def _ordered_chart_ids(self, requested: list[str], definition: DashboardPackageDefinition) -> list[str]:
         """Allocate in frozen resource layout order, independent of request order."""
         layout = [cid for section in definition.layout.sections for cid in section.chart_ids]
         requested_set = set(requested)
@@ -312,7 +326,7 @@ class DashboardQueryService:
         return ordered
 
     def _resolve_threshold(
-        self, request: DashboardPackageQueryRequest, definition: Any
+        self, request: DashboardPackageQueryRequest, definition: DashboardPackageDefinition
     ) -> float:
         if request.active_week_threshold is not None:
             return float(request.active_week_threshold)
@@ -370,14 +384,14 @@ class DashboardQueryService:
         )
 
     @staticmethod
-    def _business_timezone(definition: Any) -> str:
+    def _business_timezone(definition: DashboardPackageDefinition) -> str:
         for chart in definition.charts:
             if chart.scatter is not None:
                 return str(chart.scatter.business_timezone)
         return "UTC"
 
     def _context(
-        self, definition: Any, selected_measure: str, reference_date: date
+        self, definition: DashboardPackageDefinition, selected_measure: str, reference_date: date
     ) -> QueryContext:
         measure = next(m for m in definition.metrics.measures if m.id == selected_measure)
         catalog = [
@@ -412,7 +426,7 @@ class DashboardQueryService:
         )
 
     def _base_scope(
-        self, request: DashboardPackageQueryRequest, definition: Any
+        self, request: DashboardPackageQueryRequest, definition: DashboardPackageDefinition
     ) -> RowScope:
         return RowScope(
             audience=request.audience,
@@ -425,23 +439,24 @@ class DashboardQueryService:
         )
 
     def _chart_scope(
-        self, chart: Any, scope_base: RowScope, selected_measure: str,
+        self, chart: PackageChartDefinition, scope_base: RowScope, selected_measure: str,
         profile_year: int | None,
     ) -> RowScope:
+        is_scatter = chart.period == PackagePeriodPolicy.CURRENT_ISO_YTD
         return RowScope(
             audience=scope_base.audience,
             measure=selected_measure,
             category=scope_base.category,
             advertisers=scope_base.advertisers,
-            date_start=scope_base.date_start,
-            date_end=scope_base.date_end,
-            profile_year=profile_year,
+            date_start=None if is_scatter else scope_base.date_start,
+            date_end=None if is_scatter else scope_base.date_end,
+            profile_year=None if is_scatter else profile_year,
             display_brands=scope_base.display_brands,
         )
 
     # --- Chart dispatch -----------------------------------------------------
 
-    def _measure_family_pair(self, definition: Any, measure_id: str) -> tuple[str, str]:
+    def _measure_family_pair(self, definition: DashboardPackageDefinition, measure_id: str) -> tuple[str, str]:
         measure = next(m for m in definition.metrics.measures if m.id == measure_id)
         for pair in definition.metrics.duration_families:
             if pair.family == measure.family:
@@ -451,7 +466,7 @@ class DashboardQueryService:
         )
 
     async def _chart_result(
-        self, definition: Any, chart: Any, graph_id: UUID, dashboard_id: UUID,
+        self, definition: DashboardPackageDefinition, chart: PackageChartDefinition, graph_id: UUID, dashboard_id: UUID,
         scope_base: RowScope, request: DashboardPackageQueryRequest,
         selected_measure: str, active_week_threshold: float, reference_date: date,
         remaining_budget: int, db: AsyncSession,
@@ -479,7 +494,7 @@ class DashboardQueryService:
     # --- Annual (G01-G03) ---------------------------------------------------
 
     async def _annual_chart(
-        self, chart: Any, graph_id: UUID, dashboard_id: UUID, scope_base: RowScope,
+        self, chart: PackageChartDefinition, graph_id: UUID, dashboard_id: UUID, scope_base: RowScope,
         selected_measure: str, remaining_budget: int, db: AsyncSession,
     ) -> tuple[ChartResult, int]:
         scope = self._chart_scope(chart, scope_base, selected_measure, None)
@@ -513,14 +528,15 @@ class DashboardQueryService:
                         values={"value": TypedValue.of(total)},
                     )
                 )
+        annotations = self._stack_annotations(rows, weekly=False) if chart.show_totals else []
         return self._finalize(
-            chart, rows, [], [], [], [], scope, remaining_budget
+            chart, rows, [], annotations, [], [], scope, remaining_budget
         )
 
     # --- Weekly comparison (G04) --------------------------------------------
 
     async def _weekly_chart(
-        self, chart: Any, graph_id: UUID, dashboard_id: UUID, scope_base: RowScope,
+        self, chart: PackageChartDefinition, graph_id: UUID, dashboard_id: UUID, scope_base: RowScope,
         selected_measure: str, remaining_budget: int, db: AsyncSession,
     ) -> tuple[ChartResult, int]:
         scope = self._chart_scope(chart, scope_base, selected_measure, None)
@@ -545,8 +561,29 @@ class DashboardQueryService:
             else:
                 comparison = TypedValue.unavailable(DashboardQueryValueReason.NO_PRIOR_DATA)
             comparisons.append(ComparisonLine(key=key, values={"prior": comparison}))
+        periods: list[QueryWeekScope] = []
+        for year, week in sorted({(y, w) for y, w, _k, _v, _t in current}):
+            week_start = date.fromisocalendar(year, week, 1)
+            week_end = date.fromisocalendar(year, week, 7)
+            effective_start = max(scope.date_start or week_start, week_start)
+            effective_end = min(scope.date_end or week_end, week_end)
+            missing_prior = week == 53 and self._iso_year_lacks_week53(year - 1)
+            periods.append(QueryWeekScope(
+                iso_year=year, iso_week=week, week_start=week_start, week_end=week_end,
+                effective_start=effective_start, effective_end=effective_end,
+                current_partial_week=effective_start != week_start or effective_end != week_end,
+                prior_start=None if missing_prior else date.fromisocalendar(year - 1, week, 1),
+                prior_end=None if missing_prior else date.fromisocalendar(year - 1, week, 7),
+                prior_reason=DashboardQueryValueReason.MISSING_ISO_WEEK if missing_prior else None,
+            ))
+        chart_scope = self._query_scope(scope).model_copy(update={
+            "weekly_periods": periods,
+            "current_partial_week": any(period.current_partial_week for period in periods),
+        })
+        annotations = self._stack_annotations(rows, weekly=True) if chart.show_totals else []
         return self._finalize(
-            chart, rows, comparisons, [], [], [], scope, remaining_budget
+            chart, rows, comparisons, annotations, [], [], scope, remaining_budget,
+            scope_override=chart_scope,
         )
 
     @staticmethod
@@ -563,7 +600,7 @@ class DashboardQueryService:
     # --- Profile (G05-G10) --------------------------------------------------
 
     async def _profile_chart(
-        self, definition: Any, chart: Any, graph_id: UUID, dashboard_id: UUID,
+        self, definition: DashboardPackageDefinition, chart: PackageChartDefinition, graph_id: UUID, dashboard_id: UUID,
         scope_base: RowScope, request: DashboardPackageQueryRequest,
         selected_measure: str, remaining_budget: int, db: AsyncSession,
     ) -> tuple[ChartResult, int]:
@@ -609,6 +646,8 @@ class DashboardQueryService:
                 annotations.append(
                     ChartAnnotation(
                         key=self._group_id(kind, value),
+                        kind=DashboardQueryAnnotationKind.DURATION_AVERAGE,
+                        dimensions={"group": self._group_id(kind, value)},
                         value=(
                             TypedValue.of(scale * std_total / raw_total)
                             if raw_total
@@ -646,7 +685,7 @@ class DashboardQueryService:
     # --- Scatter (G11) ------------------------------------------------------
 
     async def _scatter_chart(
-        self, chart: Any, graph_id: UUID, dashboard_id: UUID, scope_base: RowScope,
+        self, chart: PackageChartDefinition, graph_id: UUID, dashboard_id: UUID, scope_base: RowScope,
         selected_measure: str, active_week_threshold: float, reference_date: date,
         remaining_budget: int, db: AsyncSession,
     ) -> tuple[ChartResult, int]:
@@ -655,29 +694,36 @@ class DashboardQueryService:
         current_year, current_week, _ = reference_date.isocalendar()
         prior_year = current_year - 1
         current_start = date.fromisocalendar(current_year, 1, 1)
-        prior_start = date.fromisocalendar(prior_year, 1, 1)
-        prior_end = date.fromisocalendar(prior_year, current_week, 7)
+        missing_prior = current_week == 53 and self._iso_year_lacks_week53(prior_year)
+        prior_start = None if missing_prior else date.fromisocalendar(prior_year, 1, 1)
+        prior_end = None if missing_prior else date.fromisocalendar(prior_year, current_week, 7)
+        prior_reason = DashboardQueryValueReason.MISSING_ISO_WEEK if missing_prior else None
 
         current_weekly = await self.repo.scatter_weekly(
             graph_id, dashboard_id, scope, current_start, reference_date, current_year, db
         )
-        prior_weekly = await self.repo.scatter_weekly(
-            graph_id, dashboard_id, scope, prior_start, prior_end, prior_year, db
+        prior_weekly = (
+            await self.repo.scatter_weekly(
+                graph_id, dashboard_id, scope, prior_start, prior_end, prior_year, db
+            ) if prior_start is not None and prior_end is not None else []
         )
         points, summaries = self._scatter_math(
             current_weekly, prior_weekly, current_year, prior_year,
-            active_week_threshold, display_brands,
+            active_week_threshold, display_brands, prior_reason,
         )
         chart_scope = QueryScope(
             audience=scope.audience,
             category=scope.category,
             advertisers=list(scope.advertisers),
-            date_start=scope.date_start,
-            date_end=scope.date_end,
+            date_start=current_start,
+            date_end=reference_date,
             iso_year=current_year,
             iso_week_start=1,
             iso_week_end=current_week,
-            current_partial_week=True,
+            current_partial_week=reference_date.isoweekday() < 7,
+            prior_date_start=prior_start,
+            prior_date_end=prior_end,
+            prior_reason=prior_reason,
             active_week_threshold=active_week_threshold,
         )
         return self._finalize(
@@ -691,6 +737,7 @@ class DashboardQueryService:
         prior_weekly: list[tuple[str, str | None, int, float]],
         current_year: int, prior_year: int, threshold: float,
         display_brands: tuple[str, ...],
+        prior_reason: DashboardQueryValueReason | None = None,
     ) -> tuple[list[ScatterPoint], list[ScatterSummary]]:
         current_groups = self._pool_weeks(current_weekly, threshold)
         prior_groups = self._pool_weeks(prior_weekly, threshold)
@@ -698,17 +745,20 @@ class DashboardQueryService:
         points: list[ScatterPoint] = []
         for year, pooled, missing_reason in (
             (current_year, current_groups, DashboardQueryValueReason.NO_CURRENT_DATA),
-            (prior_year, prior_groups, DashboardQueryValueReason.NO_PRIOR_DATA),
+            (prior_year, prior_groups, prior_reason or DashboardQueryValueReason.NO_PRIOR_DATA),
         ):
             for group in groups:
                 stats = pooled.get(group.id)
                 if stats is None:
-                    # A missing group is not a known 0: it is unavailable.
+                    missing_aww = (
+                        prior_reason if year == prior_year and prior_reason
+                        else DashboardQueryValueReason.NO_DEFINED_AWW
+                    )
                     points.append(
                         ScatterPoint(
                             group=group, iso_year=year,
                             x=TypedValue.unavailable(missing_reason),
-                            y=TypedValue.unavailable(DashboardQueryValueReason.NO_DEFINED_AWW),
+                            y=TypedValue.unavailable(missing_aww),
                             active_weeks=TypedValue.unavailable(missing_reason),
                         )
                     )
@@ -716,27 +766,25 @@ class DashboardQueryService:
                 numerator, active_count = stats
                 points.append(
                     ScatterPoint(
-                        group=group,
-                        iso_year=year,
+                        group=group, iso_year=year,
                         x=TypedValue.of(float(active_count)),
                         y=(
                             TypedValue.of(numerator / active_count)
                             if active_count
-                            else TypedValue.unavailable(
-                                DashboardQueryValueReason.NO_QUALIFYING_WEEKS
-                            )
+                            else TypedValue.unavailable(DashboardQueryValueReason.NO_QUALIFYING_WEEKS)
                         ),
                         active_weeks=TypedValue.of(float(active_count)),
                     )
                 )
-        summaries = [
-            ScatterSummary(
+        summaries: list[ScatterSummary] = []
+        for year in (current_year, prior_year):
+            year_points = [p for p in points if p.iso_year == year]
+            unavailable = prior_reason if year == prior_year else None
+            summaries.append(ScatterSummary(
                 iso_year=year,
-                mean_aww=self._mean_aww([p for p in points if p.iso_year == year]),
-                mean_active_weeks=self._mean_active([p for p in points if p.iso_year == year]),
-            )
-            for year in (current_year, prior_year)
-        ]
+                mean_aww=TypedValue.unavailable(unavailable) if unavailable else self._mean_aww(year_points),
+                mean_active_weeks=TypedValue.unavailable(unavailable) if unavailable else self._mean_active(year_points),
+            ))
         return points, summaries
 
     def _pool_weeks(
@@ -767,7 +815,7 @@ class DashboardQueryService:
     # --- Bounds -------------------------------------------------------------
 
     def _finalize(
-        self, chart: Any, rows: list[TypedRow], comparisons: list[ComparisonLine],
+        self, chart: PackageChartDefinition, rows: list[TypedRow], comparisons: list[ComparisonLine],
         annotations: list[ChartAnnotation], scatter_points: list[ScatterPoint],
         scatter_summaries: list[ScatterSummary], scope: RowScope | QueryScope,
         remaining_budget: int, *, scope_override: QueryScope | None = None,
@@ -775,10 +823,10 @@ class DashboardQueryService:
     ) -> tuple[ChartResult, int]:
         """Count exact final rows and refuse OUTPUT_LIMIT before any partial payload."""
         true_count = count_override if count_override is not None else len(rows)
-        chart_scope = scope_override or self._query_scope(scope)
+        chart_scope = scope_override or (scope if isinstance(scope, QueryScope) else self._query_scope(scope))
         # ``scope`` may already be a QueryScope (scatter overrides it), so the
         # display groups come from the explicit selection rather than the scope.
-        groups = self._display_groups(tuple(display_brands if display_brands is not None else scope.display_brands))
+        groups = self._display_groups(tuple(display_brands if display_brands is not None else (scope.display_brands if isinstance(scope, RowScope) else ())))
         budget = min(self.max_rows_per_graph, remaining_budget)
         if true_count == 0:
             return (
@@ -828,7 +876,7 @@ class DashboardQueryService:
     # --- Options ------------------------------------------------------------
 
     async def _option_pages(
-        self, definition: Any, dashboard_id: UUID, request: DashboardPackageQueryRequest,
+        self, definition: DashboardPackageDefinition, dashboard_id: UUID, request: DashboardPackageQueryRequest,
         scope_base: RowScope, graphs: dict[str, UUID], db: AsyncSession,
     ) -> list[OptionPage]:
         if not request.options:
@@ -848,7 +896,7 @@ class DashboardQueryService:
         return pages
 
     async def _option_page(
-        self, control: Any, graph_id: UUID, dashboard_id: UUID, scope_base: RowScope,
+        self, control: PackageFilterDefinition, graph_id: UUID, dashboard_id: UUID, scope_base: RowScope,
         request: DashboardPackageQueryRequest, db: AsyncSession,
     ) -> OptionPage:
         """One control's candidates (own selection excluded) and validity.
@@ -888,12 +936,12 @@ class DashboardQueryService:
         )
 
     @staticmethod
-    def _static_option_values(control: Any) -> list[str]:
+    def _static_option_values(control: PackageFilterDefinition) -> list[str]:
         """Static controls enumerate no data values; their labels are resource-fixed."""
         return []
 
     @staticmethod
-    def _static_complete_values(control: Any) -> list[str]:
+    def _static_complete_values(control: PackageFilterDefinition) -> list[str]:
         """A measure control's valid values are its frozen resource defaults."""
         if control.parameter == "measure" and isinstance(control.default, str):
             return [control.default]
@@ -909,7 +957,7 @@ class DashboardQueryService:
         return 0, DEFAULT_OPTION_PAGE_LIMIT
 
     @staticmethod
-    def _option_dim_key(control: Any) -> str:
+    def _option_dim_key(control: PackageFilterDefinition) -> str:
         """The allowlisted JSONB/derived key for a data-derived control."""
         if control.field == "year":
             return "year"
@@ -918,7 +966,7 @@ class DashboardQueryService:
         return str(control.field or control.id)
 
     def _own_selections(
-        self, control: Any, request: DashboardPackageQueryRequest
+        self, control: PackageFilterDefinition, request: DashboardPackageQueryRequest
     ) -> tuple[str, ...]:
         """The values a control's own selection excludes from discovery."""
         if control.field == "audience":
@@ -932,7 +980,7 @@ class DashboardQueryService:
         return ()
 
     def _selected_values(
-        self, control: Any, request: DashboardPackageQueryRequest
+        self, control: PackageFilterDefinition, request: DashboardPackageQueryRequest
     ) -> list[str]:
         if control.field == "audience":
             return [request.audience] if request.audience else []
@@ -944,7 +992,7 @@ class DashboardQueryService:
             return list(request.display_brands)
         return []
 
-    def _option_context(self, control: Any, scope_base: RowScope) -> RowScope:
+    def _option_context(self, control: PackageFilterDefinition, scope_base: RowScope) -> RowScope:
         """Applicable row context with the control's own field excluded.
 
         The global option context excludes profile year (a profile-only choice
@@ -954,22 +1002,21 @@ class DashboardQueryService:
         Measure/display-brand selection never restricts eligibility, so display
         brands are cleared here.
         """
-        exclude_year = control.field == "year"
         return RowScope(
-            audience=scope_base.audience,
+            audience=None if control.field == "audience" else scope_base.audience,
             measure=scope_base.measure,
             category=None if control.field == "category" else scope_base.category,
             advertisers=() if control.field == "advertiser" else scope_base.advertisers,
             date_start=None if control.field == "date" else scope_base.date_start,
             date_end=None if control.field == "date" else scope_base.date_end,
-            profile_year=None if exclude_year else None,
+            profile_year=None,
             display_brands=(),
         )
 
     # --- Coverage -----------------------------------------------------------
 
     async def _coverage(
-        self, definition: Any, dashboard_id: UUID, request: DashboardPackageQueryRequest,
+        self, definition: DashboardPackageDefinition, dashboard_id: UUID, request: DashboardPackageQueryRequest,
         graphs: dict[str, UUID], db: AsyncSession,
     ) -> CoverageMetadata:
         common_graph_id = graphs[definition.layout.sections[0].chart_ids[0]]
@@ -989,6 +1036,33 @@ class DashboardQueryService:
         )
 
     # --- Helpers ------------------------------------------------------------
+
+    @staticmethod
+    def _stack_annotations(rows: list[TypedRow], *, weekly: bool) -> list[ChartAnnotation]:
+        """Sum each complete displayed bucket once, preserving known zero."""
+        totals: dict[tuple[int, ...], float] = {}
+        bucket: tuple[int, ...]
+        for row in rows:
+            if weekly:
+                year, week = row.key["iso_year"], row.key["iso_week"]
+                assert isinstance(year, int) and isinstance(week, int)
+                bucket = (year, week)
+            else:
+                year = row.key["year"]
+                assert isinstance(year, int)
+                bucket = (year,)
+            value = row.values["value"].value
+            assert value is not None
+            totals[bucket] = totals.get(bucket, 0.0) + value
+        return [
+            ChartAnnotation(
+                key=f"stack:iso:{bucket[0]}:{bucket[1]}" if weekly else f"stack:year:{bucket[0]}",
+                kind=DashboardQueryAnnotationKind.STACK_TOTAL,
+                dimensions={"iso_year": bucket[0], "iso_week": bucket[1]} if weekly else {"year": bucket[0]},
+                value=TypedValue.of(total),
+            )
+            for bucket, total in sorted(totals.items())
+        ]
 
     @staticmethod
     def _group_id(kind: str, value: str | None) -> str:
@@ -1023,7 +1097,9 @@ def _is_statement_timeout(exc: DBAPIError) -> bool:
     return sqlstate == _QUERY_CANCELED_SQLSTATE
 
 
-def _numeric_key(value: Any) -> float:
+def _numeric_key(value: str | int | None) -> float:
+    if value is None:
+        return float("inf")
     try:
         return float(value)
     except (TypeError, ValueError):

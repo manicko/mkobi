@@ -505,3 +505,147 @@ async def test_g04_weekly_all_measures(managed_query_env, measure_index):
     rows = {(r.key["iso_week"], r.key["group"]): r.values["value"].value for r in chart.rows}
     assert rows[(2, "brand:A")] == _A_WEEK2[measure_index]
     assert rows[(3, "brand:A")] == _A_WEEK3[measure_index]
+
+
+@pytest.mark.parametrize("profile_year", [2025, 2030])
+async def test_g11_ignores_disjoint_global_dates_and_profile_year(managed_query_env, profile_year):
+    """Prior and current YTD use the business clock, independently of controls."""
+    _, _, service, result = managed_query_env
+    service.clock = FrozenClock("Europe/Podgorica", date(2026, 1, 18))
+    response = await _run(
+        service, result, chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")],
+        display_brands=["A"], profile_year=profile_year, active_week_threshold=10,
+        date_interval=QueryDateInterval(start=date(2030, 1, 1), end=date(2030, 1, 31)),
+    )
+    chart = _chart(result, response, "G11")
+    points = {(p.iso_year, p.group.id): (p.x.value, p.y.value) for p in chart.scatter_points}
+    assert points == {(2026, "brand:A"): (2, 125), (2026, "others"): (1, 250),
+                      (2025, "brand:A"): (1, 40), (2025, "others"): (1, 60)}
+    assert chart.scope.date_start == date(2025, 12, 29)
+    assert chart.scope.date_end == date(2026, 1, 18)
+    assert chart.scope.prior_date_start == date(2024, 12, 30)
+    assert chart.scope.prior_date_end == date(2025, 1, 19)
+    assert chart.scope.profile_year is None
+    assert chart.scope.current_partial_week is False
+
+
+async def test_g11_week53_retains_current_and_marks_entire_prior_unavailable(managed_query_env):
+    """ISO 2026 has week 53; ISO 2025 does not have a matching endpoint."""
+    _, _, service, result = managed_query_env
+    service.clock = FrozenClock("Europe/Podgorica", date(2026, 12, 31))
+    response = await _run(service, result, display_brands=["A"], active_week_threshold=10,
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")])
+    chart = _chart(result, response, "G11")
+    current = next(p for p in chart.scatter_points if p.iso_year == 2026 and p.group.id == "brand:A")
+    assert (current.x.value, current.y.value) == (2, 125)
+    assert chart.scope.iso_week_end == 53
+    assert chart.scope.current_partial_week is True
+    assert chart.scope.prior_date_start is None and chart.scope.prior_date_end is None
+    assert chart.scope.prior_reason == DashboardQueryValueReason.MISSING_ISO_WEEK
+    for point in (p for p in chart.scatter_points if p.iso_year == 2025):
+        assert {point.x.reason, point.y.reason, point.active_weeks.reason} == {DashboardQueryValueReason.MISSING_ISO_WEEK}
+    prior = next(s for s in chart.scatter_summaries if s.iso_year == 2025)
+    assert prior.mean_aww.reason == prior.mean_active_weeks.reason == DashboardQueryValueReason.MISSING_ISO_WEEK
+
+
+@pytest.mark.parametrize("measure, annual, weekly", [
+    ("RtgPerSum", [100, 500], [100, 400]),
+    ("StandRtgPerSum", [30, 200], [50, 150]),
+    ("SalesRtgPerSum", [200, 1000], [300, 700]),
+    ("StandSalesRtgPerSum", [100, 230], [90, 140]),
+])
+async def test_server_stack_totals_and_duration_annotation_contract(managed_query_env, measure, annual, weekly):
+    """Totals count complete displayed groups once, regardless of display folding."""
+    _, _, service, result = managed_query_env
+    response = await _run(service, result, measure=measure, display_brands=["A"],
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, c) for c in ("G01", "G04", "G05")])
+    annual_annotations = [a.model_dump(mode="json") for a in _chart(result, response, "G01").annotations]
+    assert annual_annotations == [
+        {"key": f"stack:year:{year}", "kind": "stack_total", "dimensions": {"year": year},
+         "value": {"value": total, "reason": None}}
+        for year, total in zip((2025, 2026), annual, strict=True)
+    ]
+    current = [a for a in _chart(result, response, "G04").annotations if a.dimensions["iso_year"] == 2026]
+    assert [(a.key, a.dimensions, a.value.value, a.kind.value) for a in current] == [
+        ("stack:iso:2026:2", {"iso_year": 2026, "iso_week": 2}, weekly[0], "stack_total"),
+        ("stack:iso:2026:3", {"iso_year": 2026, "iso_week": 3}, weekly[1], "stack_total"),
+    ]
+    duration = _chart(result, response, "G05").annotations
+    assert all(a.kind.value == "duration_average" and a.dimensions == {"group": a.key} for a in duration)
+    a = next(a for a in duration if a.key == "brand:A")
+    assert a.value.value == (16 if measure in ("RtgPerSum", "StandRtgPerSum") else 9.2)
+
+
+async def test_g04_week_scopes_clip_interval_across_iso_years(managed_query_env):
+    """Clipping follows the selected interval, not sparse observed row dates."""
+    from dataclasses import replace
+
+    maker, _, service, result = managed_query_env
+    rows = tuple(replace(fx.CURRENT_ROWS[0], day=d, brand="CrossYear") for d in (
+        date(2025, 12, 28), date(2025, 12, 29), date(2026, 1, 5), date(2024, 12, 29),
+    ))
+    await fx.seed_bases(maker, result, rows)
+    response = await _run(service, result, display_brands=["A"],
+                          date_interval=QueryDateInterval(start=date(2025, 12, 27), end=date(2026, 1, 6)),
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, "G04")])
+    chart = _chart(result, response, "G04")
+    assert [(p.iso_year, p.iso_week, p.effective_start, p.effective_end, p.current_partial_week)
+            for p in chart.scope.weekly_periods] == [
+        (2025, 52, date(2025, 12, 27), date(2025, 12, 28), True),
+        (2026, 1, date(2025, 12, 29), date(2026, 1, 4), False),
+        (2026, 2, date(2026, 1, 5), date(2026, 1, 6), True),
+    ]
+    first = chart.scope.weekly_periods[0]
+    assert (first.week_start, first.week_end) == (date(2025, 12, 22), date(2025, 12, 28))
+    assert (first.prior_start, first.prior_end, first.prior_reason) == (date(2024, 12, 23), date(2024, 12, 29), None)
+    comparison = next(c for c in chart.comparisons if c.key["iso_year"] == 2025)
+    assert comparison.values["prior"].value == 100
+    assert response.coverage.coverage.value == "observed_only"
+
+
+async def test_g04_missing_prior_week53_and_zero_stack_are_explicit(managed_query_env):
+    """Known zero remains a stack total while impossible prior weeks are unavailable."""
+    from dataclasses import replace
+
+    maker, _, service, result = managed_query_env
+    await fx.seed_bases(maker, result, (replace(fx.CURRENT_ROWS[0], day=date(2026, 12, 31),
+                                              ratings=(0, 0, 0, 0)),))
+    response = await _run(service, result,
+                          date_interval=QueryDateInterval(start=date(2026, 12, 30), end=date(2027, 1, 1)),
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, c) for c in ("G01", "G04")])
+    for code in ("G01", "G04"):
+        chart = _chart(result, response, code)
+        assert len(chart.annotations) == 1
+        assert chart.annotations[0].value.value == 0
+        assert chart.annotations[0].value.reason is None
+    weekly = _chart(result, response, "G04")
+    period = weekly.scope.weekly_periods[0]
+    assert (period.iso_year, period.iso_week) == (2026, 53)
+    assert period.prior_start is None and period.prior_end is None
+    assert period.prior_reason == DashboardQueryValueReason.MISSING_ISO_WEEK
+    assert weekly.comparisons[0].values["prior"].reason == DashboardQueryValueReason.MISSING_ISO_WEEK
+
+
+async def test_g11_no_current_data_does_not_fall_back_to_latest_observed_year(managed_query_env):
+    """The clock's ISO year stays authoritative even when only prior data exists."""
+    _, _, service, result = managed_query_env
+    service.clock = FrozenClock("Europe/Podgorica", date(2027, 1, 18))
+    response = await _run(service, result, display_brands=["A"], active_week_threshold=10,
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")])
+    chart = _chart(result, response, "G11")
+    assert chart.scope.date_start == date(2027, 1, 4)
+    assert chart.scope.date_end == date(2027, 1, 18)
+    current = next(p for p in chart.scatter_points if p.iso_year == 2027 and p.group.id == "brand:A")
+    assert current.x.reason == current.active_weeks.reason == DashboardQueryValueReason.NO_CURRENT_DATA
+    assert current.y.value is None
+    prior = next(p for p in chart.scatter_points if p.iso_year == 2026 and p.group.id == "brand:A")
+    assert (prior.x.value, prior.y.value) == (2, 125)
+
+
+def test_business_clock_uses_podgorica_date_across_utc_midnight():
+    from datetime import UTC, datetime
+
+    from mkobi.services.dashboard_query_service import BusinessClock
+
+    clock = BusinessClock("Europe/Podgorica")
+    assert clock.reference_date(datetime(2025, 12, 28, 23, 30, tzinfo=UTC)) == date(2025, 12, 29)
