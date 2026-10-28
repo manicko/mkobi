@@ -1,0 +1,278 @@
+id: THEISS-B04-REPAIR
+title: Repair managed query scopes, bounded transfer and operation lifecycle
+status: in_progress
+priority: high
+risk: high
+depends_on: []
+accepted_prerequisites:
+  - id: THEISS-B04
+    commits: [ef225cb5, e496604c]
+    reviewed_head: 0161fa35
+blocked_by:
+  - VALIDATE-THEISS-B04-REPAIR
+source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: Reopened B04 acceptance after handoff quality review
+context_references:
+  - AGENTS.md
+  - .codex/agent-permissions.md
+  - .agents/skills/implement-plan-multiagent/SKILL.md
+  - .agents/skills/implement-plan-multiagent/references/workflow.md
+  - .ai/tasks/templates/task_template.yaml
+  - docs/SPEC.md
+  - docs/00-overview/doc-maintenance-rules.md
+  - .ai/context/commands.md
+  - .ai/problems/01_theiss_real_data_dashboard_spec.md
+  - .ai/tasks/THEISS-B04.yaml
+  - .ai/plans/_code-context/completed-task-contracts/THEISS-B04-task.yaml
+  - .ai/plans/_code-context/theiss-handoff-quality-review-2026-10-28.md
+  - .ai/plans/_code-context/theiss-handoff-backend-remediation-research.md
+provenance:
+  reviewed_head: 0161fa3584bedd234e598103eb272c0520b453bc
+  source_findings: Backend B1-B8 and server-owned totals portion of F7
+  research: FINAL remediation research U1-U5, 2026-10-28
+  producer_baseline: Historical accepted C commit 5e242e11; preserve its publication/reset seams.
+  evidence_limit: Static planning only; no tests or new acceptance observed by Planner.
+  historical_gates: Archived B04 GO statements do not approve this repair or close reopened acceptance.
+description: >
+  Repair confirmed managed query defects using existing Repeatable Read sessions,
+  SQLAlchemy reductions and bounded typed service arithmetic. Count complete final
+  relations before transfer, page options in SQL, publish explicit scopes and
+  annotations, and bound operation plus teardown. Preserve all four supplied
+  measures, C producer contracts, unmanaged behavior and complete populations.
+goals:
+  - Correct G11 independent YTD scopes, prior-week53 unavailability and audience alternatives.
+  - Verify all runtime graph ownership inside the query snapshot and enforce normalized request bytes.
+  - Refuse complete oversized charts before fetching their data or auxiliary payloads.
+  - Provide exact server annotations and effective week metadata for the frontend repair.
+  - Prove operation deadlines and transaction release with the installed runtime.
+ownership:
+  executor: One Implementor at a time, sequential commits; never parallel production edits.
+  frontend: THEISS-B05-REPAIR owns TS enum/type mirrors and frontend consumption; existing axios has no runtime parser. Backend owns only temporary SERVER_ONLY_FAMILIES annotation-kind classification.
+  collaboration: Preserve unrelated dirty artifacts and other agents' edits; no reset, checkout or history rewrite.
+non_goals:
+  - No SQL-only formula rewrite, arbitrary SQL framework, new dependencies, schema or resource changes.
+  - No source preprocessing, C ingestion/publication redesign, raw export or production-data access.
+  - No global timeout middleware, engine isolation change, cache or unmanaged refactor.
+  - No frontend layout or interaction implementation, B06/B07 or final operational acceptance.
+maintainability_rationale: >
+  Keep allowlisted SQL filtering, folding and additive reductions authoritative;
+  perform derived shares, duration ratios, AWW and means on bounded complete
+  inputs in the service. A narrow count/fetch helper avoids duplicated relation
+  semantics without introducing a query compiler. Explicit typed metadata keeps
+  analytical decisions out of React. Runtime lifecycle proof replaces unsupported
+  claims that per-statement timeout alone bounds a request.
+files:
+  - path: src/mkobi/models/dashboard_query.py
+    targets: [DashboardPackageQueryRequest, ChartAnnotation, QueryScope, QueryWeekScope, ChartResult]
+  - path: src/mkobi/models/enums.py
+    targets: [DashboardQueryAnnotationKind, DashboardQueryValueReason]
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets: [DashboardQueryService.query, _query_in_snapshot, _verify_graph_ownership, _chart_scope, _annual_chart, _weekly_chart, _profile_chart, _scatter_chart, _scatter_math, _finalize, _option_page, _option_context]
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+    targets: [RowScope, DashboardQueryRepository, _filtered_relation, annual_totals, annual_shares, weekly_current, weekly_prior, profile_segments, duration_family_totals, option_values, scatter_weekly]
+  - path: src/mkobi/interfaces/repository_interfaces.py
+    targets: [IDashboardQueryRepository]
+  - path: src/mkobi/db/session.py
+    targets: [get_dashboard_query_session]
+  - path: src/mkobi/config.py
+    targets: [DataSettings managed-query timeout settings, only if finite teardown configuration requires it]
+  - path: frontend/src/shared/types/enums.ts
+    targets: [SERVER_ONLY_FAMILIES temporary DashboardQueryAnnotationKind classification only]
+  - path: tests/dashboard_packages/query_fixtures.py
+  - path: tests/dashboard_packages/test_dashboard_query_api.py
+  - path: tests/dashboard_packages/test_dashboard_query_calculations.py
+  - path: tests/dashboard_packages/test_dashboard_query_options.py
+  - path: tests/dashboard_packages/test_dashboard_query_snapshot.py
+  - path: tests/test_error_code_vocabulary_guards.py
+  - path: tests/test_config.py
+  - path: docs/02-dashboards/dashboards-api.md
+    targets: [managed query annotations, effective scopes and resource-bound contract]
+constraints:
+  - API -> Service -> Repository; no direct HTTPException, hardcoded error codes or unconstrained wire payloads.
+  - Reuse GRAPH_NOT_FOUND/VALIDATION_ERROR and SERVICE_UNAVAILABLE; preserve AppException and external cancellation.
+  - Keep active VIEW authorization, compatibility and complete generation checks in one fresh Repeatable Read snapshot.
+  - Never cap source rows, denominator contributors or weeks before complete reductions.
+  - Preserve known zero, missing data, undefined AWW and OTHERS collision-free identities.
+  - Deadline covers acquisition through normal session exit; auth dependency's unrelated session is unchanged.
+implementation_order:
+  - VALIDATE-THEISS-B04-REPAIR independent GO, then R1, R2, R3 sequentially.
+  - Publish exact R1 wire contract and backend examples to THEISS-B05-REPAIR; frontend gate waits for independent backend-contract acceptance.
+  - Run integrated checks, update affected API documentation separately, then VERIFY-THEISS-B04-REPAIR independent review.
+  - Any findings return to the single Implementor for scoped repair and independent revalidation.
+execution_dag:
+  - {id: R1, blocked_by: [VALIDATE-THEISS-B04-REPAIR], result: Correct scopes and exact wire contract}
+  - {id: R2, blocked_by: [R1], result: Exact counts and bounded complete SQL transfer}
+  - {id: R3, blocked_by: [R2], result: Operation deadline and finite lifecycle proof}
+  - {id: VERIFY-THEISS-B04-REPAIR, blocked_by: [R3], result: Independent backend and contract acceptance}
+  - {id: THEISS-B05-REPAIR, blocked_by: [VERIFY-THEISS-B04-REPAIR], result: Frontend parity and consumption in its own task}
+changes:
+  - id: R1
+    action: repair_contracts_and_semantics
+    commit: 'fix(dashboard-queries): correct scopes and typed presentation contracts'
+    steps:
+      - Make _verify_graph_ownership async; retain exact frozen chart-key checks and reject duplicate mapped UUIDs.
+      - Select only Graph.id for every frozen mapped UUID with Graph.dashboard_id equal to dashboard_id in this snapshot; require exact set equality, including options-only requests. No foreign object details or eager relationships.
+      - In _option_context clear audience for audience discovery; retain category/advertiser own-filter clearing and other applicable row context.
+      - Validate compact normalized model JSON encoded as UTF-8 against MAX_REQUEST_BYTES=1048576, including defaults consistently. Fail model validation/422; retain individual limits. No raw-body middleware.
+      - Build G11 RowScope without general dates or profile year; retain audience/category/advertisers/measure/display grouping and threshold's denominator-only role.
+      - Capture one business date in Europe/Podgorica; current YTD is ISO week1 Monday through that date, prior YTD through matching week Sunday.
+      - Check prior ISO week53 existence before constructing prior end. Preserve current results; prior scope/endpoints/summaries explicitly carry MISSING_ISO_WEEK without week52 substitution or invalid date.
+      - Temporarily classify DashboardQueryAnnotationKind in frontend/src/shared/types/enums.ts SERVER_ONLY_FAMILIES until B05 adds its client mirror; run existing enum parity tests. No client type, parser or mirror edits here.
+      - Add annotation and weekly scope models below; populate G01/G04 stack totals server-side after complete grouping; update G05 duration annotation kind/dimensions.
+    acceptance:
+      - Disjoint global dates and profile-year changes cannot alter G11; Sunday is not a partial current week.
+      - Business date 2026-12-31 returns valid current week53 and unavailable prior comparison without exception.
+      - Two audiences remain discoverable; valid selected audience is excluded only from candidate alternatives.
+      - Foreign/missing/duplicate graph mappings fail safely even for options-only requests; valid mappings pass.
+      - Normalized Unicode byte boundaries are enforced independently of character counts.
+wire_contract:
+  annotation:
+    model: ChartAnnotation
+    retain: 'key: str; value: TypedValue'
+    required_additions: 'kind: DashboardQueryAnnotationKind; dimensions: dict[str, str | int | None]'
+    enum: 'DashboardQueryAnnotationKind(StrEnum): DURATION_AVERAGE=duration_average; STACK_TOTAL=stack_total'
+    duration: 'kind=duration_average; key=group_id; dimensions={group: group_id}'
+    annual: 'kind=stack_total; key=stack:year:<year>; dimensions={year: year}'
+    weekly: 'kind=stack_total; key=stack:iso:<iso_year>:<iso_week>; dimensions={iso_year: iso_year, iso_week: iso_week}'
+    policy: Exactly one stack annotation per G01/G04 bucket when show_totals; segment labels consume existing server row value/share. G05 remains duration average.
+  weekly:
+    model: QueryWeekScope
+    required: 'iso_year: int; iso_week: int; week_start: date; week_end: date; effective_start: date; effective_end: date; current_partial_week: bool'
+    nullable: 'prior_start: date | None; prior_end: date | None; prior_reason: DashboardQueryValueReason | None'
+    invariant: Prior pair present together with null reason, or both absent with MISSING_ISO_WEEK.
+    scope_field: 'QueryScope.weekly_periods: list[QueryWeekScope] = []'
+    policy: One entry per distinct returned current ISO-year/week, shared across brands; intersect selected interval with full ISO week for clipping, never infer completeness from observed dates. Prior baseline is full matching week.
+  scatter:
+    effective: QueryScope.date_start/date_end are current ISO week1 Monday/reference date; profile_year is absent.
+    additions: 'QueryScope.prior_date_start: date | None = None; prior_date_end: date | None = None; prior_reason: DashboardQueryValueReason | None = None'
+    invariant: Prior dates present together, or both absent with MISSING_ISO_WEEK; absent observed data retains existing NO_CURRENT_DATA/NO_PRIOR_DATA semantics.
+    partial: current_partial_week is reference_date.isoweekday() < 7.
+  parity_gate: Backend acceptance publishes serialized examples and exact fields; B05 owns TS enum/type/consumer parity and must pass cross-tier checks before integration acceptance.
+bounded_transfer:
+    owner: R2
+    commit: 'fix(dashboard-queries): count before bounded fetch and page options in SQL'
+    steps:
+      - Add one narrow count/fetch helper over the same final SQLAlchemy grouped relation; scalar count without ordering precedes conditional stable fetch with defensive limit. Update IDashboardQueryRepository consistently.
+      - Supply effective budget min(max_rows_per_graph, remaining_total) in frozen resource layout order; repository returns exact count and bounded tuples. Refusal consumes no returned-row budget.
+      - G01/G03 count annual groups; G02 count the annual-group/full-denominator joined relation before fetch. Preserve complete denominators and bounded Python division.
+      - G04 count current ISO-year/week/group rows first; on refusal skip prior reads and metadata assembly. Otherwise deduplicate bounded prior pairs and reduce complete eligible full prior weeks.
+      - G05-G10 count complete group/segment relation first; on refusal skip typed assembly and duration-family reads. Successful duration auxiliaries have at most one row per accepted group.
+      - Resolve omitted profile year with scalar maximum eligible calendar year, avoiding full option enumeration.
+      - G11 count actual distinct display-group union across both eligible YTD windows; exact endpoint count is twice union size. Exclude selected brands absent from both windows; never claim selected_count+1 as true count.
+      - On G11 refusal fetch no weekly projection. Otherwise transfer at most 53*actual_union_groups per year, pool all transferred weeks, then compute AWW/means. Groups present in only one year retain paired unavailable counterparts.
+      - OUTPUT_LIMIT includes exact true_row_count and no groups/data/comparisons/annotations/scatter payload; empty final relations remain empty. Metadata stays bounded by accepted groups/buckets.
+      - Replace full option_values transfer with exact scalar candidate count, SQL ORDER BY/OFFSET/LIMIT page and bounded selected-membership projection over one allowlisted distinct eligible relation.
+      - Exclude own selected values only from alternative candidates; validity checks complete own-predicate-free relation. Keep period min/max scalar, years derived from date, measures resource-driven, generation pinning and existing default semantics.
+    acceptance:
+      - Large raw input reducing to small output remains exact; large distinct final output refuses before data/auxiliary materialization.
+      - Request chart order does not affect allocation/counts; a refused chart permits a later complete small chart.
+      - Missing-in-both selected scatter brands add neither endpoints nor counts; one-year-only groups have typed counterparts and no fabricated zero.
+      - Selected values beyond page1 remain valid; invalid values stay invalid; exact candidate totals and stable pages preserve generation conflict behavior.
+lifecycle:
+    owner: R3
+    commit: 'fix(dashboard-queries): enforce operation deadline and finite teardown'
+    steps:
+      - Retain transaction-local PostgreSQL statement_timeout; wrap acquisition, authorization, all SQL/options/coverage, bounded assembly and normal session exit in one monotonic operation deadline.
+      - Use supported asyncio timeout APIs and owned-expiry detection. Map only owned expiry or existing SQLSTATE57014 to SERVICE_UNAVAILABLE; propagate external CancelledError and preserve AppException.
+      - Check deadline and yield cooperatively between bounded assembly chunks and before return; timeout context cannot preempt synchronous Python work by itself.
+      - Keep rollback/close finally semantics in get_dashboard_query_session; give teardown finite explicit grace and bounded invalidation fallback. Await owned cleanup; no orphan task may retain/use a session after return.
+      - Verify installed SQLAlchemy/asyncpg shield/termination behavior; record configured work budget, teardown grace and observed work-plus-grace ceiling without claiming a per-statement timeout is a whole-operation bound.
+    acceptance:
+      - Cumulatively slow statements, acquisition and assembly expire safely without partial response.
+      - Normal, error, SQL-timeout, owned-timeout and external-cancel paths release transaction/pool connection.
+      - Delayed rollback/close exercises bounded invalidation with actual runtime evidence, not mocks alone.
+test_matrix:
+  - area: Correctness and typed presentation
+    cases:
+      - Literal independently calculated all-four-measure fixtures across all eleven charts; full shares/OTHERS before nonlinear arithmetic, duration-zero/family invariance and real OTHERS identity.
+      - G11 disjoint global dates/profile year; injected Podgorica clock, ISO Monday crossing calendar year, partial weekday and Sunday, missing current data without latest-year fallback, missing prior week53 on 2026-12-31.
+      - Independent weekly5/20/8 at threshold10 gives numerator33/count1/AWW33; equality10 excluded; pooled6+6 qualifies once; defined AWW mean75 and active-week mean1 example retained.
+      - G01/G04 server totals sum complete displayed groups once, including known zero; G05 annotations remain duration_average with exact structured dimensions.
+      - G04 interval clips both ends and crosses ISO years; one metadata entry per returned week; full prior week includes later weekdays; missing days remain OBSERVED_ONLY.
+  - area: Options and ownership
+    cases:
+      - Two audiences, selected audience absent from alternatives but valid, category/advertiser/date context retained; profile year/display folding/zero measure/threshold do not narrow global options.
+      - More candidates than former cap, exact counts and deterministic later pages, valid selection beyond first page, invalid selection, same-fingerprint revision/reset stale-page conflict.
+      - Foreign/missing/duplicate Graph mapping with chart and options-only requests; safe errors, valid map, fresh ACL revocation and no cross-dashboard leakage.
+      - Normalized UTF-8 payload immediately below/at/above 1MiB including defaults; Unicode byte length differs from characters; retain existing malformed/nonfinite validation.
+  - area: Transfer and count boundaries
+    cases:
+      - Real PostgreSQL many raw rows regroup small; large distinct segments exceed cap with exact count, no data/auxiliary query or typed row materialization. Capture SQL and transferred row counts, not response shape alone.
+      - Same snapshot count/fetch, defensive LIMIT, unchanged complete denominator relation; deterministic resource allocation and later small chart success.
+      - G11 absent-in-both selected brands, one-year-only groups, exact union-derived paired count, refusal before weekly fetch and successful transfer bounded by 53*union per year.
+      - No partial AWW/population means or auxiliary metadata escapes refusal; omitted profile year uses scalar max; option page/membership transfer stays within page/selection limits.
+  - area: Lifecycle and compatibility
+    cases:
+      - Actual runtime cumulative short statements exceed operation budget; delayed acquisition and bounded slow assembly; normal exit within recorded ceiling.
+      - Timeout, SQLSTATE57014 and external cancellation release active transaction and pool slot; external cancellation propagates; delayed teardown forces finite invalidation without orphan session use.
+      - Independent root-session publication/clear/provision interleavings preserve old coherent response and new next-request generation; complete generation409 semantics unchanged.
+      - Existing unmanaged row caps/options/permissions, C publication/reset and package compatibility regressions remain green; preserve documented unrelated baseline failures.
+verification_notes:
+  - Tests extend existing query suites; expectations are literal independent arithmetic, never production-helper-derived.
+  - Use synthetic retained bases and independent root sessions for races; no real exports or production data.
+  - Instrument SQL transfer and bounded teardown meaningfully; avoid tests merely mirroring helper implementation.
+  - Capture exact command, commit, result counts, duration and baseline failures; distinguish static, observed and unrun evidence.
+  - Run Linux test-app for libmagic compatibility; check Docker health first, use unique alphanumeric run IDs per invocation, never recreate shared dev/production DB.
+tests_to_run:
+  - docker compose -p mkobi-test -f docker/docker-compose.test.yml ps
+  - docker compose -p mkobi-test -f docker/docker-compose.test.yml exec -T -e MKOBI_TEST_RUN_ID=b04repaircalc test-app /app/.venv/bin/pytest tests/dashboard_packages/test_dashboard_query_api.py tests/dashboard_packages/test_dashboard_query_calculations.py tests/dashboard_packages/test_dashboard_query_options.py tests/dashboard_packages/test_dashboard_query_snapshot.py -q
+  - docker compose -p mkobi-test -f docker/docker-compose.test.yml exec -T -e MKOBI_TEST_RUN_ID=b04repairreg test-app /app/.venv/bin/pytest tests/test_data_endpoint.py tests/test_data_service.py tests/test_filter_values_consistency.py tests/test_error_code_vocabulary_guards.py tests/test_config.py tests/dashboard_packages/test_package_data_boundaries.py tests/dashboard_packages/test_resource_contracts.py tests/dashboard_packages/test_batch_publication.py -q
+  - uv run ruff check src/mkobi/models/dashboard_query.py src/mkobi/models/enums.py src/mkobi/services/dashboard_query_service.py src/mkobi/db/repositories/dashboard_query_repo.py src/mkobi/interfaces/repository_interfaces.py src/mkobi/db/session.py src/mkobi/config.py tests/dashboard_packages/query_fixtures.py tests/dashboard_packages/test_dashboard_query_api.py tests/dashboard_packages/test_dashboard_query_calculations.py tests/dashboard_packages/test_dashboard_query_options.py tests/dashboard_packages/test_dashboard_query_snapshot.py tests/test_error_code_vocabulary_guards.py tests/test_config.py
+  - uv run mypy src/mkobi/models/dashboard_query.py src/mkobi/models/enums.py src/mkobi/services/dashboard_query_service.py src/mkobi/db/repositories/dashboard_query_repo.py src/mkobi/interfaces/repository_interfaces.py src/mkobi/db/session.py src/mkobi/config.py
+  - npm run test -- --run src/shared/types/__tests__/enums.test.ts
+  - npm run build
+  - npm run lint
+  - git diff --check
+command_notes:
+  - Backend commands run from repository root; npm commands from frontend. Replace each sample test-run ID with a fresh alphanumeric token on every rerun.
+  - Extend scoped commands for any added files; do not install dependencies or weaken gates. Record unrelated existing failures separately.
+documentation:
+  - Update only the existing managed-query API contract in docs/02-dashboards/dashboards-api.md after implementation, following maintenance rules; separate documentation commit.
+  - Describe required annotations/scopes, SQL reduction plus bounded service arithmetic, candidate/validity distinction and actual work-plus-teardown bounds. No broad SPEC rewrite.
+acceptance_criteria:
+  - Every confirmed B1-B8 and backend F7 requirement has meaningful synthetic runtime evidence and no unresolved blocker.
+  - True counts precede bounded transfer; complete contributors precede nonlinear arithmetic; chart refusal cannot expose partial results.
+  - Graph ownership, active VIEW, compatibility, definition/data generation and all query results share one fresh snapshot.
+  - Wire examples and annotation enum classification are independently accepted before frontend contract consumption.
+  - Required tests, scoped lint/types and applicable enum parity pass or documented baseline failures are independently adjudicated.
+  - Independent final Validator accepts backend implementation and exact contract; frontend/browser/operational acceptance remains separately pending.
+commit_policy:
+  - Stage exact owned source/test files only, commit each R1/R2/R3 after local checks; documentation separate.
+  - Never commit unrelated dirty plan/task artifacts; coordinator owns status/provenance bookkeeping.
+---
+id: VALIDATE-THEISS-B04-REPAIR
+title: Independently approve backend repair readiness
+status: complete
+type: verification
+priority: high
+depends_on: []
+verifies: [THEISS-B04-REPAIR]
+verification_steps:
+  - Review FINAL U1-U5 research, backend findings and current source against this exact handoff.
+  - Verify count/fetch relation identity, actual scatter union population and paired counts, SQL paging/validity and full arithmetic populations.
+  - Approve exact annotation/week/prior-scope names, model invariants and frontend ownership before production edits.
+  - Review timeout ownership, cancellation propagation, installed-runtime finite teardown design and proof requirements.
+  - Confirm acyclic sequence, exact ownership and preserved C/unmanaged baseline; return concrete corrections for revalidation.
+pass_criteria:
+  - Independent Validator GO recorded with reviewed artifact/commit and no unresolved scope, contract or lifecycle ambiguity.
+  - Historical B04 gates and this Planner artifact are not treated as new acceptance evidence.
+failure_action: Keep repair blocked; correct handoff/research through coordinator and independently revalidate before implementation.
+---
+id: VERIFY-THEISS-B04-REPAIR
+title: Independently accept backend repair and frontend contract handoff
+status: blocked
+type: verification
+priority: high
+depends_on: [THEISS-B04-REPAIR]
+verifies: [THEISS-B04-REPAIR]
+verification_steps:
+  - Trace all repaired semantics, exact counts/transfer bounds and complete populations independently of green suite summaries.
+  - Inspect actual PostgreSQL SQL/row-count and installed SQLAlchemy/asyncpg deadline/teardown evidence.
+  - Verify literal all-measure arithmetic, multi-audience options, ISO53/global-date scopes, graph drift/nonleak and snapshot races.
+  - Verify annotation/week/prior-scope serialized examples and temporary SERVER_ONLY_FAMILIES classification; hand exact accepted contract to B05.
+  - Review changed files, docs and regression/check evidence; reject unsupported acceptance or unrelated changes.
+pass_criteria:
+  - All backend correctness/resource/lifecycle requirements and exact wire contracts independently accepted.
+  - B05 remains blocked until this gate accepts the contract; B05 later removes temporary server-only classification and proves enum/type/consumer parity.
+  - B05 browser acceptance and B06/B07/final operational acceptance are explicitly separate.
+failure_action: Return scoped defects to one Implementor, rerun relevant checks and independently revalidate before GO.

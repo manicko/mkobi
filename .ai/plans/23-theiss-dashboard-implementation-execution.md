@@ -8,16 +8,25 @@ Date: 2026-10-26. Source: [agreed specification](../problems/01_theiss_real_data
 
 Use existing APPEND UPSERT once per merged multi-file batch: replace matching exact keys, insert new keys, retain absent old keys. Only date-period overlap produces Load/Cancel. No tuple ledgers, source/hash conflicts, completeness audit, preview-token workflow or automatic partition replacement. Keep exact raw channel in aggregate identity and merge display-channel suffixes at query time. One shared year controls G05-G10. All11 charts and confirmed formulas/summary edge cases remain required.
 
+## Handoff review and remediation, 2026-10-28
+
+The received code at `0161fa35` completes C/B04 and B05 implementation commits, but B05's required actual-browser acceptance was explicitly outstanding. Independent review reproduced G11's global-date leakage and missing-prior-week53 exception, and found first-load/control/pagination/presentation defects. Existing103 backend query tests and368 frontend tests still pass; test counts alone do not accept the missing scenarios.
+
+The controlling current outcome is **B04/B05 acceptance reopened**. Historical GO ledger entries below are retained as history, not current authorization to advance B06. See the [separate quality assessment](./_code-context/theiss-handoff-quality-review-2026-10-28.md), [selected backend remediation](./_code-context/theiss-handoff-backend-remediation-research.md), [B04 repair task](../tasks/THEISS-B04-REPAIR.yaml) and [B05 repair task](../tasks/THEISS-B05-REPAIR.yaml).
+
+Preserve useful boundaries: fresh Repeatable Read snapshot, SQL full-relation aggregation, typed managed UI and capability dispatch. SQL aggregation with bounded Python derived arithmetic is an intentional maintainability choice; bound result transfer/assembly and correct inaccurate SQL-only descriptions. Repair explicit scope/ownership/payload/deadline/metadata contracts, then actual UI interactions and annotations. No speculative replacement or business-rule reopening.
+
+Each high-risk repair requires independent preimplementation GO, one Implementor, exact-file commits and independent revalidation. B05 still owes real synthetic browser evidence at desktop/narrow sizes before B06. No real-data/deployment acceptance is claimed.
 ## Execution order and progress
 
 | Block | Deliverable | Dependencies | Risk / agents | Status |
 |---|---|---|---|---|
 | B01 | Trusted resource contracts, Theiss definitions, package-data inclusion and pure canonical preparation | Initial audit | Moderate: initial Auditor + Planner, then Implementor | Accepted, `85b21f11` |
 | B02 | Activated binding/state, stable IDs, atomic provisioning and managed-write guards | B01 | High: Auditor -> Researcher -> Planner -> Validator -> Implementor | Accepted `61908b58` + repair `1f78cbd3` |
-| B03 | Durable multi-file batch, period-only warning, atomic APPEND publication, progress/cleanup and data-only reset | B02 | High: all five agents sequentially | A accepted fbeb9eb4; B accepted96895c44; C implementation after independent GO |
-| B04 | Server-side chart queries, filtering/folding/regrouping and all11 calculations | B03 | High: all five agents sequentially | Pending |
-| B05 | Generic managed dashboard layout, filters and all11 chart presentations | B04 | Moderate: scoped Auditor + Planner; Researcher for runtime uncertainty; Validator if legacy paths change | Pending |
-| B06 | Batch upload UI, Load/Cancel warning, truthful progress and clear-data action | B03, B05 | High: all five agents sequentially | Pending |
+| B03 | Durable multi-file batch, period-only warning, atomic APPEND publication, progress/cleanup and data-only reset | B02 | High: all five agents sequentially | Accepted 5e242e11; inherited C finalization distinguished in handoff review |
+| B04 | Server-side chart queries, filtering/folding/regrouping and all11 calculations | B03 | High: all five agents sequentially | Reopened: correctness and bounded-query repairs required |
+| B05 | Generic managed dashboard layout, filters and all11 chart presentations | B04 | Gates satisfied; A1/A2/B/C1/C2; Validator only before A2 (shared legacy edit) | Reopened: interaction/presentation repairs and browser acceptance required |
+| B06 | Batch upload UI, Load/Cancel warning, truthful progress and clear-data action | B03, B05 | High: all five agents sequentially | Blocked on repaired B04/B05 acceptance |
 | B07 | Installed packaging/API-worker compatibility, deployment and real-data UI acceptance | B02-B06 | High: all five agents sequentially | Pending |
 | D01 | Affected documentation, separate commit | B07 | docs-specialist | Pending |
 | V01 | Independent final validation; fixes and revalidation if needed | D01 | Validator | Pending |
@@ -32,7 +41,7 @@ Only unfinished work is kept in `.ai/tasks`; completed contracts are historical 
 |---|---|---|
 | B03-C | [Lifecycle integration and B03 verification](../tasks/THEISS-B03-C.yaml) | Active implementation; independent integrated acceptance pending |
 | B04 | [Managed queries and contextual options](../tasks/THEISS-B04.yaml) | Accepted-C refresh and independent readiness gate, implementation, independent verification |
-| B05 | [Managed presentation](../tasks/THEISS-B05.yaml) | Interface gate; client/routing, controls/layout, all11 presentations; independent verification |
+| B05 | [Managed presentation](../tasks/THEISS-B05.yaml) | Gate satisfied; sub-slices A1/A2, B, C1/C2; independent verification |
 | B06 | [Managed batch UI](../tasks/THEISS-B06.yaml) | Interface gate; API/state, upload/progress/decisions, reset/dashboard integration; independent verification |
 | B07 | [Packaging, measured deployment and real UI acceptance](../tasks/THEISS-B07.yaml) | Gate; installed/deployed compatibility, bounded all35 sizing, representative/full UI import; independent verification |
 | D01 | [Affected documentation](../tasks/THEISS-D01.yaml) | Existing SSOT updates and separate documentation commit |
@@ -297,6 +306,31 @@ The detailed handoff owns a dedicated package-query route/service/scalar SQL rep
 Complete SQL filtering/display folding/grouping/denominators and ISO/AWW summary calculations precede output bounds. True selected brand OTHERS and pooled OTHERS have distinct identities; missing values are nullable with explicit reasons. The shared profile year affects G05-G10 only; G11 uses an injected business clock, current ISO YTD/prior matching weeks and thresholded-week counts with all-period numerators. Contextual options come from one common-grain graph, exclude their own selection and validate selected values against complete relations across pages. Whole-chart output overflow returns no partial data/comparisons/annotations/summaries.
 
 Independent literal fixtures cover all11 charts and all four measures, duration family invariance/zero duration, pooled weekly6+6, weekly5/20/8 =>AWW33, undefined AWW exclusion and mean75/active-weeks1. Snapshot races interleave publication/clear/provision; option/scope/cap/error tests and unmanaged regressions are explicit. Planner parsed the task YAML but ran no tests or real-data reads. B05 rendering, B06 upload UI and B07 deployment/import performance remain separate gates.
+## B05 preparation
+
+[Preparatory query audit](./_code-context/theiss-b05-code-context.md) and the [final gate decision record](./THEISS-B05-GATE-decisions.md) control [THEISS-B05](../tasks/THEISS-B05.yaml). B05 is a generic, resource-driven managed React host: query arithmetic stays on the server; the client materializes typed capability-driven presentations, contextual controls and ordered layout. No business questions remain.
+
+Accepted B04 exposes `POST /dashboards/{dashboard_id}/package-query` (VIEW re-checked inside the snapshot), closed request/generation/result unions, a fresh REPEATABLE READ snapshot per request, complete SQL reductions before output bounds, distinct pooled `others` vs real `brand:OTHERS` group identity, nullable values with explicit reasons, OBSERVED_ONLY coverage, and a 409 `DASHBOARD_PACKAGE_GENERATION_CONFLICT` separate from `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`. Accepted commits `ef225cb5` + `e496604c`, documented in `df73659f`. B05 consumes those exact interfaces and must replace all-chart results atomically per generation.
+
+## B05 execution
+
+THEISS-B05-GATE is **satisfiable**: accepted B04 commits, exact semantic interface evidence (`src/mkobi/models/dashboard_query.py`), and the controlling research decisions are recorded in the task. The gate opened no contract gap to parent. Layout/presentation metadata join rule: `ChartResult.chart_id` -> `PackageChartDefinition.id` within the SAME generation read, using `DashboardPackageBinding.snapshot.layout`; the response `generation.fingerprint` must equal the binding `fingerprint` or the response is discarded as a 409 conflict. Clock: server `business_timezone`/`reference_date` and `QueryScope` ISO fields only; the browser clock never defines the business date.
+
+Dependency-aware blocks, each with one Implementor and locally checked before the parent's exact-file commit:
+
+| Block | Deliverable | Depends on | Agent need | Commit scope |
+|---|---|---|---|---|
+| B05-A1 | Typed managed query types + client + generation-safe cache key (isolated additive) | GATE | Implementor only; no preimplementation Validator | `feat(dashboard-ui): add typed managed query client` |
+| B05-A2 | Host routing + unmanaged extraction + shared invalidation seam (shared legacy edit) | A1 | Implementor + mandatory preimplementation Validator | `refactor(dashboards): route managed and unmanaged views` |
+| B05-B | Resource layout + contextual controls (MUI v9, paged Select all) | A | Implementor only | `feat(dashboard-ui): render managed layout and controls` |
+| B05-C1 | Conversion + renderer for G01-G10 (bar/stack/share/grouped/bar_line) | B | Implementor only | `feat(dashboard-ui): convert managed bar chart families` |
+| B05-C2 | Scatter G11 + explicit chart states + independent literal fixtures | C1 | Implementor only | `feat(dashboard-ui): present managed scatter and chart states` |
+| VERIFY-THEISS-B05 | Independent interaction/visual/compatibility verification | B05 | Validator | (no commit; verification record) |
+
+Risks carried by this block: (1) the unmanaged path must stay byte-for-byte identical — only A2 edits the shared `DashboardView`/`useInvalidateDashboard`, which is why A2 alone is gated; (2) a managed query failure must never fall back to legacy capped rows or silently treat the dashboard as unmanaged; (3) an older API must yield an explicit unsupported/error state; (4) definition capability mismatch blocks rendering with a useful message until matching API/UI versions deploy; (5) enum-parity scope is deliberately bounded to `PackageControlKind` (A1) and `PackageChartKind` (C1) — the other package families stay server-only by decision, with the deferred hardening recorded in A1.
+
+Large-slice decision: B05-A and B05-C were each too large for one safe commit and are split into A1/A2 and C1/C2 (see below). B05-B is kept whole (homogeneous, single control contract, no shared-legacy edit); if it exceeds one commit the natural cut is B1 = state model + top six controls + option pages, B2 = layout + section controls + responsive pairs. The gate's legacy-change condition resolves to A2 only: A1/B/C1/C2 do not modify shared legacy hooks or renderers (and reuse the `PlotlyComponent` wrapper without editing it).
+
 ## Verification ledger
 
 - Stage0: independent static audit returned; context preserved in linked artifact.
@@ -315,3 +349,13 @@ Independent literal fixtures cover all11 charts and all four measures, duration 
 - C implementation scope addendum: Linux synthetic admission exposed the legacy MIME structural fallback's comma-only parsing of text/plain CSV. Authorize a narrow optional configured-delimiter extension in services/file_processing.py with comma default preserved; managed admission supplies the frozen trusted delimiter. Focused MIME tests may be updated. No weakening of content, size or gzip validation. Initial synthetic CSV refusal is a reproduced implementation gap, not acceptance.
 
 - User-authorized task cleanup: .ai/tasks now contains only active C, B04-B07, D01, V01 and templates. Completed contracts are preserved under _code-context/completed-task-contracts; retired legacy task files were removed. Accepted prerequisites are metadata, not pending dependency nodes.
+
+- B03-C accepted at `5e242e11`: independent validation below refreshed its accepted producer interfaces (one-commit publication of aggregates/options/state/revision/terminal result, unsuffixed metrics, string canonical dims, first revision1, clear advances revision+epoch, zero-eligible APPEND preserves generation) with no contract gap.
+
+- B04 accepted after VALIDATE-THEISS-B04 independent review: **GO**. Implementation commits `ef225cb5` + `e496604c`; documented in `df73659f`. Evidence: 103 managed-query tests passed, 347 regression tests passed, ruff and mypy clean on all B04-listed files, frontend 276 tests passed with build and lint clean. Verified: REPEATABLE READ snapshot before first SQL with no global engine change and always closed; SQL reductions precede caps with no legacy capped reads; generation conflict 409 mapped in both backend maps plus frontend parity, distinct from data-incompatible; OTHERS identity collision preserved; whole-chart OUTPUT_LIMIT returns true count with no partial output; literal independent fixtures. No blocking findings. B05 gate may open.
+
+- B05-GATE planning refresh complete (2026-10-28): THEISS-B05-GATE marked **satisfiable**; accepted B04 commits `ef225cb5` + `e496604c` (docs `df73659f`), audit evidence (`theiss-b05-code-context.md`) and the final decision record (`THEISS-B05-GATE-decisions.md`) recorded. Slices refreshed to A1/A2, B, C1/C2 with explicit contracts. Large-slice split recommended for A and C; B kept whole with a stated fallback cut. Validator preimplementation gate scoped to A2 only (shared legacy `DashboardView`/`useInvalidateDashboard` edit); A1/B/C1/C2 are isolated additive seams that reuse the `PlotlyComponent` wrapper without editing it. No contract gap returned to parent. Planner ran static reads only; no tests, builds or runtime checks.
+
+- B05 implementation complete (2026-10-28), six commits: A1 `905cdb89` typed managed query client; A2 `fe5f15fc` managed/unmanaged host routing; B `2e3832d7` managed layout and controls; C1 `b40e4442` bar/stack/share/grouped/bar_line conversion + renderer (G01-G10); C2 `68b82d89` scatter G11 + explicit chart-state matrix + independent literal fixtures; repair `0161fa35` removed a duplicate JSDoc and stabilized the `applyValidity` effect deps (lint 0 errors/0 warnings). Process note: several Implementor sessions entered deliberation loops and had to be re-briefed; the B parent slice was finished by a mechanical completion pass over the existing WIP modules. A2 preimplementation Validator returned GO_WITH_CHANGES (blank-fingerprint, ExpectedGeneration, refreshGeneration, B06 seam) — all incorporated before A2 began.
+
+- VERIFY-THEISS-B05 independent validation returned **GO**: 368 frontend tests (43 files) pass, 34 backend parity tests pass, build succeeds, lint 0 errors/0 warnings after repair `0161fa35`. All five B05 commits are frontend-only (no backend/resource/dependency changes). Verified: no Theiss-identity dispatch in generic components; server-only arithmetic and the managed view issuing no `/data/aggregated` or legacy filter-values request; generation-safe atomic replacement with distinct 409 generation-conflict vs data-incompatible; capability-driven G01-G11 presentation with null-as-gap and OUTPUT_LIMIT true-count/no-payload; unmanaged path preserved byte-for-byte; B06 header/action + `invalidateManagedCharts/Options` seams present. Adjudicated flags: the B bail-out setter, the `onState` observer seam, and the in-test literal fixtures are all valid; the effect-deps warning was fixed. **Remaining before acceptance:** the task's manual browser/visual synthetic-UI steps (paired/wide and narrow layout, Plotly stacks/annotations/arrows/summary boxes, long legends) were not performed by the automated Validator and remain owed. B06 and B07 remain separately gated; no real-data/deployment acceptance is claimed.

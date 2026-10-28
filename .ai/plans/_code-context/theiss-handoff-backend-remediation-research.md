@@ -1,0 +1,81 @@
+# Backend handoff remediation research
+
+2026-10-28. `context_r` for the overnight B04/B05 handoff review. Static source inspection only; no tests, real exports, production changes or dependency changes. Preserve dirty plan/task artifacts. This note selects technical corrections; independent implementation review and runtime proof remain required.
+
+## Evidence and selected approach
+
+**HIGH confidence, source facts:** `DashboardQueryRepository` already performs eligible-row filtering, display folding and additive annual/weekly/profile reductions in SQL. `DashboardQueryService` then performs shares, duration-family ratios, AWW and displayed-population means. `_finalize` refuses output only after repository lists and typed rows have been assembled. `option_values` transfers every distinct value twice before Python paging/validity. `query` installs a per-statement timeout, without an operation deadline. `_verify_graph_ownership` checks mapping keys, without reading `Graph`. `MAX_REQUEST_BYTES` is declared but unused. `_scatter_chart` inherits general dates and constructs an invalid prior week53 date. `_option_context` retains the audience predicate during audience discovery. G01/G04 emit no total annotations; G04 emits no clipped-week metadata.
+
+**Selected, HIGH confidence architectural fit:** retain SQL filtering/folding/additive reductions and bounded Python derived arithmetic. Correct completeness and resource boundaries at the repository/service seam. Rewriting every ratio and mean into SQL solely to match historical task wording adds risk without fixing a separate product defect. Update the execution/task contract to describe the selected hybrid honestly; retain complete populations before nonlinear arithmetic and output refusal.
+
+Primary anchors: `src/mkobi/db/repositories/dashboard_query_repo.py::{RowScope,row_conditions,_filtered_relation,annual_totals,annual_shares,weekly_current,weekly_prior,profile_segments,duration_family_totals,option_values,scatter_weekly}`; `src/mkobi/services/dashboard_query_service.py::{query,_verify_graph_ownership,_chart_scope,_weekly_chart,_scatter_chart,_scatter_math,_finalize,_option_page,_option_context}`; `src/mkobi/models/dashboard_query.py`; `src/mkobi/db/session.py::get_dashboard_query_session`; `src/mkobi/db/models/graphs.py::Graph`.
+
+Requirements: `.ai/problems/01_theiss_real_data_dashboard_spec.md` sections **Query and data storage architecture**, **All graph specifications**, **Confirmed calculation rules and remaining comparison details**, **All filter specifications**; `src/mkobi/dashboard_packages/theiss/{charts,filters}.json`. Historical exact handoff: `.ai/plans/_code-context/completed-task-contracts/THEISS-B04-task.yaml`, actions `complete_allowlisted_SQL_reduction`, `whole_chart_bounds_after_calculation`, `contextual_paged_options`. `docs/SPEC.md` remains the project-wide contract; Theiss detail belongs in its existing specification/task artifacts.
+
+## U1 — Scope, ownership and normalized request contract
+
+- Make graph verification asynchronous within the existing Repeatable Read session. Retain exact chart-key mapping checks; reject duplicate runtime graph UUIDs; select scalar `Graph.id` for all frozen mapped UUIDs with `Graph.dashboard_id == dashboard_id`, and require an exact match. Verifying all eleven mapped graphs also covers options-only/coverage reads of the common graph. Reuse `GRAPH_NOT_FOUND`/validation errors without exposing foreign object details. No eager graph relationships or new locks.
+- Clear the audience predicate when `control.field == "audience"`, just as category and advertiser already clear their own predicates. Preserve the accepted candidate contract: selected values are omitted from alternative candidates, while validity uses the complete own-predicate-free relation. These are two different operations.
+- Make G11 `RowScope` explicitly independent of general dates and profile year. Retain audience/category/advertiser/measure/display grouping; threshold changes qualifying-week counts only.
+- Enforce the existing 1MiB **normalized model JSON encoded as UTF-8** bound in `DashboardPackageQueryRequest` validation, including defaults consistently. Use compact model serialization and the existing constant; raise normal model validation failure/422. This is the accepted parsed contract, not a new raw-body middleware requirement. Individual count/value limits remain.
+
+Tests: corrupt mapping to foreign/missing/duplicate graph UUIDs, including options-only requests; ordinary valid mapping; two audiences with one selected and another discoverable; correct selected validity; Unicode byte count and below/above normalized size boundary; G11 unchanged under disjoint general dates and profile-year changes.
+
+## U2 — Count complete relations before bounded transfer and assembly
+
+Add one narrow repository helper to count the **final grouped relation**, then fetch it only when its exact count fits the supplied effective chart budget `min(per_graph, remaining_total)`. Count via scalar `count(*)` over the same final SQLAlchemy subquery, without ordering; fetch in stable order with a defensive limit. Both statements use the same existing snapshot. Chart repository methods return exact count plus bounded typed tuples; update `IDashboardQueryRepository` consistently. Avoid a generic query compiler or arbitrary expression API.
+
+- G01/G03 count annual group rows; G02 counts the annual-group/complete-denominator joined relation. Python share division is safe after that bounded complete fetch.
+- G04 count current ISO-year/week/group rows first. On refusal, skip prior reads and all rows/comparisons/totals. Otherwise deduplicate bounded prior `(year-1,week)` pairs; prior totals remain complete across eligible brands and full weeks.
+- G05-G10 count the complete group/segment relation. On refusal, skip typed assembly and duration-family auxiliary reads. On success, duration-family totals have at most one row per returned group; never limit raw bases or denominator contributors.
+- Resolve an omitted shared profile year using scalar maximum eligible calendar year, replacing full year-option enumeration in `_profile_chart`.
+- G11 must exclude selected brands absent from **both** comparison scopes from its actual returned group population. Preserve paired-endpoint wire behavior for groups present in either scope: a missing counterpart is typed unavailable. Count the distinct group union across the two eligible YTD windows first; exact returned endpoint count is twice that union count. Refuse before fetching weekly data when it exceeds budget. `2*(selected_count+1)` is only an upper bound, never an invented `true_row_count`.
+- If G11 fits, complete weekly transfer is bounded by at most `53 * actual_union_groups` per year; retain this weekly projection and Python pooling of every transferred week before AWW and full-population means. Never cap weeks/brands then average a partial population. No additional scatter SQL rewrite is needed for this repair.
+- Keep deterministic resource-layout allocation: refused charts consume no returned-row budget, so later small complete charts can fit. Return exact `OUTPUT_LIMIT` counts with no rows/comparisons/annotations/scatter payload. Auxiliary metadata must also stay bounded by the accepted group/bucket population.
+
+Tests: many raw rows reduce into small exact charts; many distinct segments exceed budget with exact count and no materialized result/auxiliary reads; true counts independent of request chart order; later small chart still succeeds; all four measure fixtures remain exact; pooled OTHERS and duration-zero arithmetic retained; absent-in-both selected scatter brand adds neither points nor count; one-year-only group has a paired unavailable counterpart; output refusal never emits partial AWW/means.
+
+**MEDIUM confidence performance inference:** two queries may repeat grouped work; this is preferable initially to fetching unbounded rows. Measure only if a concrete runtime issue remains. SQL count cost remains bounded by the operation/statement deadlines, not by pretending raw input is small.
+
+## U3 — SQL option paging, counts and selected validity
+
+Replace full `option_values` discovery with three bounded projections of one allowlisted distinct eligible-value relation:
+
+1. Exact candidate scalar count after excluding own selected values.
+2. Candidate `ORDER BY value OFFSET offset LIMIT limit` in SQL.
+3. Membership for the request's selected values against the complete relation, without own-value exclusion; result size cannot exceed the already bounded selection count.
+
+Sort before SQL paging with one deterministic ordering shared by the page queries. Use the same snapshot and generation pinning. Do not load all candidates to compute validity or use the first page as Select all. Existing clients already combine alternative candidates with selected-valid values; preserve that contract and total-count meaning. Period bounds remain scalar min/max projections with at most two values; profile-year candidates derive from `dims.date`; measure choices come from resource context. No cache or new endpoint.
+
+Tests: more candidates than the old cap, exact totals across pages, stable ordering, selected value beyond the first page remains valid, invalid selection stays invalid, own audience predicate removed, category/advertiser/date context retained, profile year does not narrow global options, zero ratings/display folding/threshold cannot remove options, stale later page returns existing generation conflict.
+
+## U4 — Explicit ISO scopes and existing typed presentation contract
+
+Extend the existing typed contract, avoiding frontend arithmetic:
+
+- `ChartAnnotation`: retain `key: str` and `value: TypedValue`; add required `kind: DashboardQueryAnnotationKind` StrEnum (`duration_average`, `stack_total`) and required `dimensions: dict[str, str | int | None]`. G05 uses `kind=duration_average`, its existing group ID as key and `dimensions={"group": group_id}`. G01 uses `kind=stack_total`, `key="stack:year:<year>"`, `dimensions={"year": year}`. G04 uses `kind=stack_total`, `key="stack:iso:<iso_year>:<iso_week>"`, `dimensions={"iso_year": iso_year, "iso_week": iso_week}`. G01/G04 `show_totals` emits exactly one server-summed stack annotation per bucket. Segment labels reuse each server row's absolute `value` or `share`; no per-segment totals or frontend addition. Coordinate enum/type/parser parity with the frontend owner.
+- Add `QueryScope.weekly_periods: list[QueryWeekScope]` with an empty default. `QueryWeekScope` has required `iso_year: int`, `iso_week: int`, `week_start: date`, `week_end: date`, `effective_start: date`, `effective_end: date`, `current_partial_week: bool`; nullable `prior_start: date`, `prior_end: date`, `prior_reason: DashboardQueryValueReason`. The prior date pair is present together, or both absent with `prior_reason=MISSING_ISO_WEEK`. Each entry describes one distinct current ISO-year/week. Compute clipping from the selected interval intersected with the ISO week, not observed row min/max; observed rows alone cannot establish source completeness. Multiple brands share one metadata entry per week.
+- For G11, set effective `date_start` to ISO week1 Monday and `date_end` to the business reference date. Add explicit prior window dates and prior-scope unavailable reason. `current_partial_week` reflects whether the reference weekday precedes Sunday. The general date interval must not appear as G11's effective scope.
+- When current ISO week53 has no prior-year week53, retain valid current results and mark the prior matching YTD scope/endpoints/summaries `MISSING_ISO_WEEK`. Do not construct the impossible prior date or substitute week52. This matches the approved missing-comparison policy; the coordinator confirmed no new business decision is required. Use the existing value-reason vocabulary.
+
+Tests: G01 year stacks sum all complete displayed groups once; G04 totals respect group folds; G05 remains duration average after annotation extension; interval clipping at both week ends and across ISO years; full prior week includes later weekdays; known zero remains zero; reference date `2026-12-31` has current week53 and explicit unavailable prior scope without exception; ISO Monday in adjacent calendar year; Sunday does not report a clock-clipped current week; absence of observed days remains OBSERVED_ONLY, never a completeness claim.
+
+## U5 — Operation deadline with cancellation-safe bounded teardown
+
+Keep PostgreSQL transaction-local `statement_timeout` as the database guard. Add one monotonic operation deadline covering connection acquisition, authorization, all chart/option/coverage work, bounded assembly, and normal session exit. Catch only expiry owned by this deadline or the existing SQLSTATE57014, mapping to `SERVICE_UNAVAILABLE`; preserve external `CancelledError` and ordinary AppException behavior.
+
+Use Python's supported `asyncio.timeout_at`/`timeout` with `Timeout.expired()` where distinguishing owned expiry is necessary. A timeout context alone is **not proof of a hard wall-clock bound**: cancellation waits for finally/teardown, and synchronous Python assembly cannot be preempted. Put explicit deadline checks/cooperative yields between bounded assembly chunks and before returning. Retain the rollback/close finally path in `get_dashboard_query_session`; make teardown itself finite, with bounded connection invalidation if rollback/close cannot complete. A small explicit teardown grace may be separate from the work deadline; document/test the actual work-plus-grace ceiling and do not advertise per-statement timeout as an operation bound. Never return while an unowned cleanup task can still use the session.
+
+Installed-source anchors: `.venv/Lib/site-packages/sqlalchemy/ext/asyncio/session.py::{AsyncSession.close,AsyncSession.invalidate,AsyncSession.__aexit__}` and `dialects/postgresql/asyncpg.py::{AsyncAdapt_asyncpg_connection._terminate_graceful_close,_terminate_force_close}`. Async session context exit shields close; do not assume cancelling the caller alone releases the pool slot.
+
+**HIGH confidence documented APIs; MEDIUM confidence runtime teardown until tested:** [Python task timeouts](https://docs.python.org/3/library/asyncio-task.html#timeouts) documents cancellation-to-TimeoutError conversion outside the timeout context; [SQLAlchemy async session](https://docs.sqlalchemy.org/en/20/orm/extensions/asyncio.html) exposes rollback/close/invalidate; [Session invalidation](https://docs.sqlalchemy.org/en/20/orm/session_api.html#sqlalchemy.orm.Session.invalidate) discards unsafe connections. Context7 was unavailable; repository/installed source and official docs were used.
+
+Tests: multiple individually-fast SQL calls cumulatively exceed operation deadline; delayed acquisition; bounded slow assembly; successful normal teardown; timeout and external cancellation leave no active transaction or checked-out connection; delayed teardown exercises bounded invalidation rather than an unbounded shield; SQL timeout remains safe503; no partial response after deadline. Validate with the actual project SQLAlchemy/asyncpg runtime, not mocks alone.
+
+## Sequence, risks and completion boundary
+
+1. U1 + U4 typed contracts and deterministic semantic fixes; publish exact annotation/scope contract to frontend owner.
+2. U2 + U3 repository/interface/service bounds and exact metadata; preserve independent arithmetic fixtures.
+3. U5 whole-operation deadline and lifecycle proof, followed by integrated arithmetic/options/snapshot/API verification, scoped Ruff/mypy and enum/type parity.
+
+One implementor only; no parallel production edits. Highest risks are count/fetch relation drift, scatter population changes, own-selection interpretation and cancellation teardown. The units above deliberately reuse the current session, per-graph JSONB reductions, resource capabilities and RFC7807 errors. They require no schema migration, source-data rewrite, new dependency, arbitrary SQL framework or global timeout middleware. Existing tests cover useful arithmetic and tiny option pages but do not establish bounded transfer or total deadline correctness. Implementation, runtime evidence and independent Validator acceptance remain outstanding.

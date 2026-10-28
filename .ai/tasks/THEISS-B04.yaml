@@ -1,6 +1,7 @@
 id: THEISS-B04
 title: Query complete managed dashboard calculations and contextual options
-status: blocked
+status: implemented_needs_repair
+superseded_by: THEISS-B04-REPAIR
 priority: high
 depends_on:
   - THEISS-B03-C
