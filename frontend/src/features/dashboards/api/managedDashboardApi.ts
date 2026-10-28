@@ -34,6 +34,10 @@ import axiosInstance from '../../../shared/api/axiosInstance'
 import { extractApiError } from '../../../shared/api/errorHandler'
 import { useAuthToken } from '../../../shared/auth/tokenStore'
 import { ErrorCode } from '../../../shared/types/enums'
+import {
+  DEFAULT_OPTION_PAGE_LIMIT,
+  MAX_OPTION_PAGE_LIMIT,
+} from '../../../shared/types/managedDashboard.types'
 import type {
   DashboardPackageQueryRequest,
   DashboardPackageQueryResponse,
@@ -471,5 +475,293 @@ export function useManagedDashboardQuery(
     ...query,
     contextSignature,
     failure: query.error ? classifyManagedQueryError(query.error) : null,
+  }
+}
+
+
+// ---------------------------------------------------------------------------
+// Contextual option pages (B05-B)
+//
+// Option discovery and page reads are additive to the chart boundary above.
+// They POST to the same package-query route but as an options-only request
+// (``chart_ids: []``), which the accepted contract permits without an audience,
+// so a control can offer its own alternatives before any chart is requested.
+// Each page is keyed through ``managedOptionPageQueryKey`` so a changed
+// selection context invalidates it.
+// ---------------------------------------------------------------------------
+
+/** The control-id slot used for a multi-control discovery page read. */
+export const MANAGED_DISCOVERY_PAGE_KEY = '__discovery__'
+
+/** The bound on generation-conflict restarts during a full-page enumeration. */
+export const MAX_SELECT_ALL_RESTARTS = 1
+
+/** Params shared by the option-page reader. */
+export interface ManagedOptionPageParams {
+  dashboardId: string
+  generationFingerprint: string
+  expectedGeneration?: ExpectedGeneration | null
+  context: ManagedQueryContextInput
+  /** The declared control ids to read pages for in one options-only request. */
+  controlIds: readonly string[]
+  offset?: number
+  limit?: number
+  enabled?: boolean
+  refreshGeneration?: () => Promise<ManagedGenerationRefresh | null>
+}
+
+/** Clamp a requested page limit into the accepted bounds. */
+function clampPageLimit(limit: number | undefined): number {
+  if (limit === undefined) {
+    return DEFAULT_OPTION_PAGE_LIMIT
+  }
+  return Math.max(1, Math.min(MAX_OPTION_PAGE_LIMIT, Math.trunc(limit)))
+}
+
+/** Build the options-only request body for one set of control pages. */
+function optionRequest(
+  context: ManagedQueryContextInput,
+  controlIds: readonly string[],
+  offset: number,
+  limit: number
+): DashboardPackageQueryRequest {
+  return {
+    chart_ids: [],
+    measure: context.measure ?? null,
+    audience: context.audience ?? null,
+    category: context.category ?? null,
+    advertisers: normalizeSet(context.advertisers),
+    date_interval: context.date_interval ?? null,
+    display_brands: normalizeSet(context.display_brands),
+    profile_year: context.profile_year ?? null,
+    active_week_threshold: context.active_week_threshold ?? null,
+    options: controlIds.map((controlId) => ({ control_id: controlId, offset, limit })),
+  }
+}
+
+/**
+ * Read one options-only page set through the generation-safe boundary.
+ *
+ * The same bounded 409 rebind and latest-request guard apply as for charts, so
+ * a superseded option read can never replace a newer one.
+ */
+export async function requestManagedOptions(
+  dashboardId: string,
+  context: ManagedQueryContextInput,
+  controlIds: readonly string[],
+  offset: number,
+  limit: number,
+  options: RequestManagedQueryOptions
+): Promise<DashboardPackageQueryResponse> {
+  const guardKey = JSON.stringify(
+    managedOptionPageQueryKey(
+      dashboardId,
+      options.generationFingerprint,
+      [...controlIds].sort().join('+'),
+      offset,
+      limit,
+      managedDashboardContextSignature(context)
+    )
+  )
+  return guardedManagedQuery(guardKey, () =>
+    requestManagedQuery(
+      dashboardId,
+      optionRequest(context, controlIds, offset, limit),
+      options
+    )
+  )
+}
+
+/**
+ * The contextual option-page hook.
+ *
+ * Enabled without an audience (options-only discovery). Keyed through
+ * ``managedOptionPageQueryKey`` so a changed selection context yields a distinct
+ * cache entry and the previous page cannot be shown as current.
+ */
+export function useManagedOptionPage(
+  params: ManagedOptionPageParams
+): UseQueryResult<DashboardPackageQueryResponse, Error> & ManagedDashboardQueryState {
+  const {
+    dashboardId,
+    generationFingerprint,
+    expectedGeneration = null,
+    context,
+    controlIds,
+    offset = 0,
+    limit = DEFAULT_OPTION_PAGE_LIMIT,
+    enabled = true,
+    refreshGeneration,
+  } = params
+
+  const accessToken = useAuthToken()
+  const contextSignature = managedDashboardContextSignature(context)
+  const pageLimit = clampPageLimit(limit)
+  const controlKey = [...controlIds].sort().join('+')
+  const discovery = controlIds.length > 1
+  const queryKey = managedOptionPageQueryKey(
+    dashboardId,
+    generationFingerprint,
+    discovery ? MANAGED_DISCOVERY_PAGE_KEY : controlKey,
+    offset,
+    pageLimit,
+    contextSignature
+  )
+  const keyId = JSON.stringify(queryKey)
+
+  const query = useQuery<DashboardPackageQueryResponse, Error>({
+    queryKey,
+    queryFn: async ({ signal }) =>
+      guardedManagedQuery(keyId, () =>
+        requestManagedQuery(
+          dashboardId,
+          optionRequest(context, controlIds, offset, pageLimit),
+          {
+            signal,
+            generationFingerprint,
+            expectedGeneration,
+            hooks: { refreshGeneration },
+          }
+        )
+      ),
+    enabled: enabled && !!dashboardId && !!accessToken && !!generationFingerprint,
+  })
+
+  return {
+    ...query,
+    contextSignature,
+    failure: query.error ? classifyManagedQueryError(query.error) : null,
+  }
+}
+
+/** Outcome of a full-page enumeration: the value set plus its completeness. */
+export interface ManagedEnumerationResult {
+  controlId: string
+  values: string[]
+  totalCount: number
+  /**
+   * True only when every page was read under ONE coherent generation and the
+   * union covers ``totalCount``. A partial or cross-generation read is never
+   * reported complete, so a first-page-only result can never be committed as All.
+   */
+  complete: boolean
+  restartCount: number
+}
+
+/** Options accepted by {@link enumerateAllOptionValues}. */
+export interface EnumerateOptionValuesOptions {
+  signal?: AbortSignal
+  generationFingerprint: string
+  expectedGeneration?: ExpectedGeneration | null
+  hooks?: ManagedQueryClientHooks
+}
+
+/**
+ * Enumerate EVERY page of one control's options under one generation.
+ *
+ * The loop walks ``offset`` from zero until it has read ``total_count`` values,
+ * and rejects any page whose generation fingerprint differs from the first page
+ * read in this pass. On a generation change it discards the partial enumeration
+ * and restarts from zero with a refreshed expected generation, bounded by
+ * ``MAX_SELECT_ALL_RESTARTS``. A partial, cross-generation or over-limit
+ * enumeration is returned with ``complete: false`` and must never be committed as
+ * a Select-all.
+ */
+export async function enumerateAllOptionValues(
+  dashboardId: string,
+  context: ManagedQueryContextInput,
+  controlId: string,
+  options: EnumerateOptionValuesOptions
+): Promise<ManagedEnumerationResult> {
+  let restarts = 0
+  let generation = options.generationFingerprint
+  let expected = options.expectedGeneration ?? null
+
+  for (;;) {
+    const collected: string[] = []
+    let offset = 0
+    let totalCount = 0
+    let passFingerprint: string | null = null
+    let incoherent = false
+
+    for (;;) {
+      const response = await requestManagedOptions(
+        dashboardId,
+        context,
+        [controlId],
+        offset,
+        MAX_OPTION_PAGE_LIMIT,
+        {
+          signal: options.signal,
+          generationFingerprint: generation,
+          expectedGeneration: expected,
+          hooks: options.hooks,
+        }
+      )
+      if (passFingerprint === null) {
+        passFingerprint = response.generation.fingerprint
+      } else if (response.generation.fingerprint !== passFingerprint) {
+        // The generation moved between pages: the partial union is unusable.
+        incoherent = true
+        break
+      }
+      const page = response.options.find(
+        (candidate) => candidate.control_id === controlId
+      )
+      if (!page) {
+        return {
+          controlId,
+          values: collected,
+          totalCount,
+          complete: false,
+          restartCount: restarts,
+        }
+      }
+      totalCount = page.total_count
+      for (const value of page.values) {
+        if (!collected.includes(value.value)) {
+          collected.push(value.value)
+        }
+      }
+      offset += page.limit
+      if (page.limit <= 0 || offset >= totalCount) {
+        break
+      }
+    }
+
+    if (!incoherent && collected.length >= totalCount) {
+      return {
+        controlId,
+        values: collected,
+        totalCount,
+        complete: true,
+        restartCount: restarts,
+      }
+    }
+
+    // A short or cross-generation read means the generation moved under us.
+    // Restart from zero, bounded, under a refreshed generation.
+    if (restarts >= MAX_SELECT_ALL_RESTARTS || !options.hooks?.refreshGeneration) {
+      return {
+        controlId,
+        values: collected,
+        totalCount,
+        complete: false,
+        restartCount: restarts,
+      }
+    }
+    const refreshed = await options.hooks.refreshGeneration()
+    if (!refreshed) {
+      return {
+        controlId,
+        values: collected,
+        totalCount,
+        complete: false,
+        restartCount: restarts,
+      }
+    }
+    restarts += 1
+    generation = refreshed.generationFingerprint
+    expected = refreshed.expectedGeneration
   }
 }

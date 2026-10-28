@@ -1,0 +1,134 @@
+import { describe, it, expect, vi } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import type {
+  PackageChartDefinition,
+  PackageLayoutDefinition,
+} from '../../../shared/types/api.types'
+import { ManagedDashboardLayout } from '../ui/managed/ManagedDashboardLayout'
+import {
+  UNKNOWN_CHART_REFERENCE_MESSAGE,
+  resolveLayoutSections,
+  resolveSectionCharts,
+} from '../ui/managed/managedDashboardLayoutState'
+
+function makeChart(id: string): PackageChartDefinition {
+  return {
+    id,
+    code: id,
+    title: `Chart ${id}`,
+    kind: 'stacked_bar',
+    orientation: 'v',
+    period: 'calendar_year',
+    dimensions: [],
+    measure_ids: [],
+    denominator: 'none',
+    segment_labels: 'absolute',
+  }
+}
+
+const chartA = makeChart('a')
+const chartB = makeChart('b')
+const chartC = makeChart('c')
+
+const layout: PackageLayoutDefinition = {
+  top_filter_ids: [],
+  sections: [
+    { id: 's1', chart_ids: ['a', 'b'], filter_ids: [] },
+    { id: 's2', chart_ids: ['c'], filter_ids: [] },
+  ],
+  stack_on_narrow_screens: true,
+}
+
+const observedRange = { start: null, end: null }
+
+describe('resolveSectionCharts', () => {
+  it('resolves chart ids in declared order and reports unknown ids', () => {
+    const resolved = resolveSectionCharts(
+      [chartA, chartB],
+      { id: 's', chart_ids: ['b', 'a', 'missing'], filter_ids: [] },
+    )
+    expect(resolved.charts.map((chart) => chart.id)).toEqual(['b', 'a'])
+    expect(resolved.unknownChartIds).toEqual(['missing'])
+  })
+})
+
+describe('resolveLayoutSections', () => {
+  it('resolves every section in declared order', () => {
+    const sections = resolveLayoutSections(layout, [chartA, chartB, chartC], [], [])
+    expect(sections.map((section) => section.section.id)).toEqual(['s1', 's2'])
+    expect(sections[0].charts.map((chart) => chart.id)).toEqual(['a', 'b'])
+    expect(sections[1].charts.map((chart) => chart.id)).toEqual(['c'])
+  })
+})
+
+describe('ManagedDashboardLayout', () => {
+  it('renders sections and calls renderChart for each resolved chart in declared order', () => {
+    const renderChart = vi.fn((chart: PackageChartDefinition) => (
+      <div data-testid={`rendered-${chart.id}`}>{chart.title}</div>
+    ))
+
+    render(
+      <ManagedDashboardLayout
+        layout={layout}
+        charts={[chartA, chartB, chartC]}
+        filters={[]}
+        selections={{}}
+        onChange={vi.fn()}
+        optionPages={{}}
+        invalidByControl={{}}
+        measureCatalog={[]}
+        observedRange={observedRange}
+        renderChart={renderChart}
+      />,
+    )
+
+    expect(renderChart).toHaveBeenCalledTimes(3)
+    expect(renderChart.mock.calls.map(([chart]) => chart.id)).toEqual(['a', 'b', 'c'])
+    expect(screen.getByTestId('managed-section-s1')).toBeInTheDocument()
+    expect(screen.getByTestId('managed-section-s2')).toBeInTheDocument()
+    expect(screen.getByTestId('rendered-c')).toBeInTheDocument()
+  })
+
+  it('renders a one-chart section', () => {
+    render(
+      <ManagedDashboardLayout
+        layout={layout}
+        charts={[chartA, chartB, chartC]}
+        filters={[]}
+        selections={{}}
+        onChange={vi.fn()}
+        optionPages={{}}
+        invalidByControl={{}}
+        measureCatalog={[]}
+        observedRange={observedRange}
+        renderChart={(chart) => <div data-testid={`rendered-${chart.id}`}>{chart.title}</div>}
+      />,
+    )
+
+    expect(screen.getByTestId('managed-chart-slot-c')).toBeInTheDocument()
+  })
+
+  it('shows an explicit error for an unknown chart reference', () => {
+    render(
+      <ManagedDashboardLayout
+        layout={{
+          ...layout,
+          sections: [{ id: 'bad', chart_ids: ['nope'], filter_ids: [] }],
+        }}
+        charts={[chartA]}
+        filters={[]}
+        selections={{}}
+        onChange={vi.fn()}
+        optionPages={{}}
+        invalidByControl={{}}
+        measureCatalog={[]}
+        observedRange={observedRange}
+        renderChart={(chart) => <span>{chart.id}</span>}
+      />,
+    )
+
+    expect(
+      screen.getByText(new RegExp(UNKNOWN_CHART_REFERENCE_MESSAGE)),
+    ).toBeInTheDocument()
+  })
+})

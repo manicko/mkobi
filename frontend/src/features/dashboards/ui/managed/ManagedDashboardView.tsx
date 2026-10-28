@@ -1,14 +1,35 @@
-import { useCallback, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Alert, CircularProgress, Stack, Typography, Paper } from '@mui/material'
 import { useQueryClient } from '@tanstack/react-query'
 import type { DashboardDetail } from '../../../../shared/types/api.types'
-import type { DashboardPackageQueryResponse } from '../../../../shared/types/managedDashboard.types'
+import type { PackageChartDefinition } from '../../../../shared/types/api.types'
+import {
+  DEFAULT_OPTION_PAGE_LIMIT,
+  type DashboardPackageQueryResponse,
+  type OptionPage,
+  type QueryOptionControl,
+} from '../../../../shared/types/managedDashboard.types'
 import {
   useManagedDashboardQuery,
+  enumerateAllOptionValues,
   type ManagedGenerationRefresh,
   type UseManagedDashboardQueryParams,
 } from '../../api/managedDashboardApi'
 import { dashboardApi } from '../../api/dashboardApi'
+import {
+  declaredControls,
+  isSupportedControl,
+  observedRangeFrom,
+  useManagedDashboardControls,
+} from '../../model/managedDashboardState'
+import {
+  MANAGED_SELECT_ALL_FAILED_MESSAGE,
+  ManagedDashboardFilters,
+} from './ManagedDashboardFilters'
+import {
+  ManagedDashboardLayout,
+  type ManagedDashboardLayoutProps,
+} from './ManagedDashboardLayout'
 import {
   MANAGED_ACCESS_DENIED_MESSAGE,
   MANAGED_AUDIENCE_REQUIRED_MESSAGE,
@@ -54,17 +75,46 @@ function HeaderRegion({
   )
 }
 
+/** One resolved chart card for the managed layout. */
+function ChartPlaceholder({ chart }: { chart: PackageChartDefinition }) {
+  return (
+    <Paper variant="outlined" sx={{ p: 2 }} data-testid={`managed-chart-${chart.id}`}>
+      <Typography variant="subtitle1">{chart.title}</Typography>
+      <Typography variant="caption" color="text.secondary">
+        {chart.id}
+      </Typography>
+    </Paper>
+  )
+}
+
 /**
  * The managed body below the stable header seam.
  *
- * Renders the explicit pre-chart states in priority order. Extracted so the
- * blank-fingerprint guard (C1) can short-circuit to the unsupported state
- * instead of any empty/loading pane.
+ * Renders the explicit pre-chart states in priority order, then the wired
+ * top-control region and the ordered layout. Extracted so the blank-fingerprint
+ * guard (C1) can short-circuit to the unsupported state instead of any
+ * empty/loading pane.
  */
 function ManagedBody({
   query,
+  filters,
+  charts,
+  layout,
+  controls,
+  optionPages,
+  busyControlId,
+  selectAllError,
+  onSelectAll,
 }: {
   query: ReturnType<typeof useManagedDashboardQuery>
+  filters: ReturnType<typeof declaredControls>
+  charts: PackageChartDefinition[]
+  layout: ManagedDashboardLayoutProps['layout'] | null
+  controls: ReturnType<typeof useManagedDashboardControls>
+  optionPages: Record<string, OptionPage>
+  busyControlId: string | null
+  selectAllError: string | null
+  onSelectAll: (controlId: string) => void
 }) {
   const failure = query.failure
 
@@ -95,14 +145,53 @@ function ManagedBody({
   const response: DashboardPackageQueryResponse | undefined = query.data
   if (response) {
     if (response.charts.length === 0) {
-      return <Alert severity="info">{MANAGED_EMPTY_DATA_MESSAGE}</Alert>
+      // An empty chart set is only "no data" once the audience gate is open; a
+      // closed gate (options-only discovery) is the audience-required state.
+      return (
+        <Alert severity="info">
+          {controls.requestEnabled
+            ? MANAGED_EMPTY_DATA_MESSAGE
+            : MANAGED_AUDIENCE_REQUIRED_MESSAGE}
+        </Alert>
+      )
     }
+
+    const observedRange = observedRangeFrom(response)
+    const measureCatalog = response.context.measures.catalog
+
     return (
-      <Paper variant="outlined" sx={{ p: 2 }}>
-        <Typography variant="body2" color="text.secondary">
-          {response.charts.length} charts loaded for generation {response.generation.fingerprint}
-        </Typography>
-      </Paper>
+      <Stack spacing={3}>
+        <ManagedDashboardFilters
+          filters={filters}
+          topFilterIds={layout?.top_filter_ids ?? []}
+          selections={controls.selections}
+          onChange={controls.setSelection}
+          optionPages={optionPages}
+          invalidByControl={controls.invalidByControl}
+          measureCatalog={measureCatalog}
+          observedRange={observedRange}
+          onSelectAll={onSelectAll}
+          busyControlId={busyControlId}
+          selectAllError={selectAllError}
+        />
+        {layout && (
+          <ManagedDashboardLayout
+            layout={layout}
+            charts={charts}
+            filters={filters}
+            selections={controls.selections}
+            onChange={controls.setSelection}
+            optionPages={optionPages}
+            invalidByControl={controls.invalidByControl}
+            measureCatalog={measureCatalog}
+            observedRange={observedRange}
+            renderChart={(chart) => <ChartPlaceholder chart={chart} />}
+            onSelectAll={onSelectAll}
+            busyControlId={busyControlId}
+            selectAllError={selectAllError}
+          />
+        )}
+      </Stack>
     )
   }
 
@@ -114,11 +203,11 @@ function ManagedBody({
 /**
  * Managed dashboard shell.
  *
- * Owns the managed query hook, the stable header/action seam and every explicit
- * pre-chart state. The host passes the resolved dashboard detail and the
- * activated binding; this component derives the generation identity, supplies
- * the bounded 409 rebind refresher and never mounts the legacy aggregate or
- * static-filter pipeline.
+ * Owns the managed query hook, the typed control state, the stable
+ * header/action seam and every explicit pre-chart state. The host passes the
+ * resolved dashboard detail and the activated binding; this component derives
+ * the generation identity, supplies the bounded 409 rebind refresher and never
+ * mounts the legacy aggregate or static-filter pipeline.
  *
  * The blank-fingerprint guard (C1) is evaluated before the body renders: a
  * present binding with an empty fingerprint shows the unsupported-capability
@@ -138,6 +227,23 @@ export function ManagedDashboardView({
     ? buildExpectedGeneration(binding, dashboard.config.package_data_state)
     : null
   const blankFingerprint = !!binding && isBlankFingerprint(generationFingerprint)
+
+  const [busyControlId, setBusyControlId] = useState<string | null>(null)
+  const [selectAllError, setSelectAllError] = useState<string | null>(null)
+
+  const filters = useMemo(
+    () => declaredControls(binding?.snapshot?.filters ?? null),
+    [binding],
+  )
+  const charts = useMemo(() => binding?.snapshot?.charts ?? [], [binding])
+  const layout = binding?.snapshot?.layout ?? null
+
+  const controls = useManagedDashboardControls({
+    dashboardId,
+    filters,
+    fingerprint: generationFingerprint,
+    fallbackMeasure: binding?.snapshot?.metrics?.default ?? null,
+  })
 
   // C3: refresh the dashboard detail and re-derive the binding/state identity.
   // Returning null means the binding is gone or the refetch failed, which the
@@ -165,19 +271,87 @@ export function ManagedDashboardView({
     }
   }, [queryClient, dashboardId])
 
+  // One option-page read per supported non-number control, so a control can
+  // offer its alternatives before any chart is requested.
+  const optionPageRequests = useMemo<QueryOptionControl[]>(
+    () =>
+      filters
+        .filter((filter) => isSupportedControl(filter) && filter.kind !== 'number')
+        .map((filter) => ({
+          control_id: filter.id,
+          offset: 0,
+          limit: DEFAULT_OPTION_PAGE_LIMIT,
+        })),
+    [filters],
+  )
+
   const requestOptions: UseManagedDashboardQueryParams = {
     dashboardId,
     generationFingerprint,
     expectedGeneration,
-    // B05-B owns the typed control state and therefore the query context. Until
-    // it is wired, no audience choice exists, so the query stays disabled and
-    // the shell renders the explicit audience-required state.
-    context: {},
-    enabled: false,
+    context: controls.context,
+    request: {
+      chart_ids: controls.requestEnabled ? null : [],
+      options: optionPageRequests,
+    },
+    enabled: !blankFingerprint,
     refreshGeneration,
   }
 
   const query = useManagedDashboardQuery(requestOptions)
+
+  // Revalidate restored selections against the complete option relation once a
+  // response arrives; a superseded page never drops a valid saved value.
+  useEffect(() => {
+    if (query.data) {
+      controls.applyValidity(query.data.options)
+    }
+  }, [query.data, controls.applyValidity])
+
+  const handleSelectAll = useCallback(
+    async (controlId: string) => {
+      setBusyControlId(controlId)
+      setSelectAllError(null)
+      try {
+        const result = await enumerateAllOptionValues(
+          dashboardId,
+          controls.context,
+          controlId,
+          {
+            generationFingerprint,
+            expectedGeneration,
+            hooks: { refreshGeneration },
+          },
+        )
+        if (result.complete) {
+          controls.setSelection(controlId, result.values)
+        } else {
+          setSelectAllError(MANAGED_SELECT_ALL_FAILED_MESSAGE)
+        }
+      } catch {
+        setSelectAllError(MANAGED_SELECT_ALL_FAILED_MESSAGE)
+      } finally {
+        setBusyControlId(null)
+      }
+    },
+    [dashboardId, controls, generationFingerprint, expectedGeneration, refreshGeneration],
+  )
+
+  // The controls expect a void handler; the async work owns its own error path.
+  const handleSelectAllClick = useCallback(
+    (controlId: string) => {
+      void handleSelectAll(controlId)
+    },
+    [handleSelectAll],
+  )
+
+  const optionPages = useMemo<Record<string, OptionPage>>(() => {
+    const pages: Record<string, OptionPage> = {}
+    for (const page of query.data?.options ?? []) {
+      pages[page.control_id] = page
+    }
+    return pages
+  }, [query.data])
 
   const dataStatus = dashboard.config.package_data_state?.status ?? null
 
@@ -212,7 +386,17 @@ export function ManagedDashboardView({
       {blankFingerprint ? (
         <Alert severity="warning">{UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE}</Alert>
       ) : (
-        <ManagedBody query={query} />
+        <ManagedBody
+          query={query}
+          filters={filters}
+          charts={charts}
+          layout={layout}
+          controls={controls}
+          optionPages={optionPages}
+          busyControlId={busyControlId}
+          selectAllError={selectAllError}
+          onSelectAll={handleSelectAllClick}
+        />
       )}
     </Stack>
   )
