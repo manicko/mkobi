@@ -1,6 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import axiosInstance from '../../../shared/api/axiosInstance'
 import { useAuthToken } from '../../../shared/auth/tokenStore'
+import {
+  MANAGED_OPTION_PAGE_KEY_PREFIX,
+  MANAGED_QUERY_KEY_PREFIX,
+} from './managedDashboardApi'
 import type {
   DashboardSummary,
   DashboardDetail,
@@ -107,6 +111,29 @@ export function useInvalidateDashboard() {
     // lifetime of the process.
     invalidateFilterValues: (dashboardId: string) =>
       queryClient.invalidateQueries({ queryKey: ['filterValues', dashboardId] }),
+    // Managed seam for B06: a committed publication or reset changes the chart
+    // results and the contextual option pages together. Both are dashboard- and
+    // generation-scoped, so a single prefix match on the dashboard id is exact
+    // and never touches another dashboard or user's cache. The keys come from
+    // the A1 factories' prefixes so the seam cannot drift from the hook keys.
+    // Any query in flight for this dashboard is cancelled first: a superseded
+    // request must not land after the invalidation marked the cache stale.
+    invalidateManagedCharts: (dashboardId: string) => {
+      void queryClient.cancelQueries({
+        queryKey: [MANAGED_QUERY_KEY_PREFIX, dashboardId],
+      })
+      return queryClient.invalidateQueries({
+        queryKey: [MANAGED_QUERY_KEY_PREFIX, dashboardId],
+      })
+    },
+    invalidateManagedOptions: (dashboardId: string) => {
+      void queryClient.cancelQueries({
+        queryKey: [MANAGED_OPTION_PAGE_KEY_PREFIX, dashboardId],
+      })
+      return queryClient.invalidateQueries({
+        queryKey: [MANAGED_OPTION_PAGE_KEY_PREFIX, dashboardId],
+      })
+    },
   }
 }
 
