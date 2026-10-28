@@ -3,6 +3,7 @@ import { Alert, CircularProgress, Stack, Typography, Paper } from '@mui/material
 import { useQueryClient } from '@tanstack/react-query'
 import type { DashboardDetail } from '../../../../shared/types/api.types'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
+import { ErrorCode } from '../../../../shared/types/enums'
 import {
   DEFAULT_OPTION_PAGE_LIMIT,
   type ChartResult,
@@ -113,13 +114,12 @@ function effectivePeriodFromScope(scope: ChartResult['scope']): string | null {
 /**
  * The managed body below the stable header seam.
  *
- * Renders the explicit pre-chart states in priority order, then the wired
- * top-control region and the ordered layout. Extracted so the blank-fingerprint
- * guard (C1) can short-circuit to the unsupported state instead of any
- * empty/loading pane.
+ * Keeps accepted controls mounted while the current chart region changes state.
+ * Access and compatibility failures withhold both controls and charts.
  */
 function ManagedBody({
   query,
+  controlMetadata,
   filters,
   charts,
   layout,
@@ -129,7 +129,8 @@ function ManagedBody({
   selectAllError,
   onSelectAll,
 }: {
-  query: ReturnType<typeof useManagedDashboardQuery>
+  query: Pick<ReturnType<typeof useManagedDashboardQuery>, 'data' | 'failure' | 'isLoading' | 'isFetching'>
+  controlMetadata: DashboardPackageQueryResponse | undefined
   filters: ReturnType<typeof declaredControls>
   charts: PackageChartDefinition[]
   layout: ManagedDashboardLayoutProps['layout'] | null
@@ -150,12 +151,21 @@ function ManagedBody({
   if (failure?.kind === 'forbidden') {
     return <Alert severity="error">{MANAGED_ACCESS_DENIED_MESSAGE}</Alert>
   }
-  if (failure) {
-    return <Alert severity="error">{MANAGED_QUERY_FAILED_MESSAGE}</Alert>
-  }
+  const response = query.data
+  const observedRange = controlMetadata
+    ? observedRangeFrom(controlMetadata)
+    : { start: null, end: null }
+  const measureCatalog = controlMetadata?.context.measures.catalog ?? []
+  const showCharts = !failure && !query.isFetching && controls.requestEnabled && !!response?.charts.length
+  const chartResults = new Map(
+    (showCharts ? response?.charts ?? [] : []).map((result) => [result.chart_id, result]),
+  )
 
-  if (query.isLoading) {
-    return (
+  let chartState: ReactNode = null
+  if (failure) {
+    chartState = <Alert severity="error">{MANAGED_QUERY_FAILED_MESSAGE}</Alert>
+  } else if (query.isLoading || query.isFetching) {
+    chartState = (
       <Stack sx={{ alignItems: 'center', p: 4 }}>
         <CircularProgress />
         <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
@@ -163,33 +173,19 @@ function ManagedBody({
         </Typography>
       </Stack>
     )
+  } else if (!showCharts) {
+    chartState = (
+      <Alert severity="info">
+        {controls.requestEnabled && response
+          ? MANAGED_EMPTY_DATA_MESSAGE
+          : MANAGED_AUDIENCE_REQUIRED_MESSAGE}
+      </Alert>
+    )
   }
 
-  const response: DashboardPackageQueryResponse | undefined = query.data
-  if (response) {
-    if (response.charts.length === 0) {
-      // An empty chart set is only "no data" once the audience gate is open; a
-      // closed gate (options-only discovery) is the audience-required state.
-      return (
-        <Alert severity="info">
-          {controls.requestEnabled
-            ? MANAGED_EMPTY_DATA_MESSAGE
-            : MANAGED_AUDIENCE_REQUIRED_MESSAGE}
-        </Alert>
-      )
-    }
-
-    const observedRange = observedRangeFrom(response)
-    const measureCatalog = response.context.measures.catalog
-    const measureLabel = response.context.measures.selected_label
-    const referenceDate = response.context.reference_date
-    const businessTimezone = response.context.business_timezone
-    // Join each chart result to its declared definition by the stable chart id
-    // (the accepted layout-join rule: ChartResult.chart_id === definition.id).
-    const chartResults = new Map(response.charts.map((result) => [result.chart_id, result]))
-
-    return (
-      <Stack spacing={3}>
+  return (
+    <Stack spacing={3}>
+      {controlMetadata && (
         <ManagedDashboardFilters
           filters={filters}
           topFilterIds={layout?.top_filter_ids ?? []}
@@ -203,46 +199,44 @@ function ManagedBody({
           busyControlId={busyControlId}
           selectAllError={selectAllError}
         />
-        {layout && (
-          <ManagedDashboardLayout
-            layout={layout}
-            charts={charts}
-            filters={filters}
-            selections={controls.selections}
-            onChange={controls.setSelection}
-            optionPages={optionPages}
-            invalidByControl={controls.invalidByControl}
-            measureCatalog={measureCatalog}
-            observedRange={observedRange}
-            renderChart={(chart) => {
-              const result: ChartResult | undefined = chartResults.get(chart.id)
-              return result ? (
-                <ManagedChartCard
-                  chart={chart}
-                  result={result}
-                  measureLabel={measureLabel}
-                  audience={result.scope.audience}
-                  effectivePeriod={effectivePeriodFromScope(result.scope)}
-                  referenceDate={referenceDate}
-                  businessTimezone={businessTimezone}
-                  coverage={response.coverage}
-                />
-              ) : (
-                <ChartPlaceholder chart={chart} />
-              )
-            }}
-            onSelectAll={onSelectAll}
-            busyControlId={busyControlId}
-            selectAllError={selectAllError}
-          />
-        )}
-      </Stack>
-    )
-  }
-
-  // No response yet and not loading: the required audience choice is the
-  // gating precondition owned by B05-B.
-  return <Alert severity="info">{MANAGED_AUDIENCE_REQUIRED_MESSAGE}</Alert>
+      )}
+      {chartState}
+      {controlMetadata && layout && (
+        <ManagedDashboardLayout
+          layout={layout}
+          charts={charts}
+          filters={filters}
+          selections={controls.selections}
+          onChange={controls.setSelection}
+          optionPages={optionPages}
+          invalidByControl={controls.invalidByControl}
+          measureCatalog={measureCatalog}
+          observedRange={observedRange}
+          renderChart={(chart) => {
+            if (!showCharts || !response) return null
+            const result: ChartResult | undefined = chartResults.get(chart.id)
+            return result ? (
+              <ManagedChartCard
+                chart={chart}
+                result={result}
+                measureLabel={response.context.measures.selected_label}
+                audience={result.scope.audience}
+                effectivePeriod={effectivePeriodFromScope(result.scope)}
+                referenceDate={response.context.reference_date}
+                businessTimezone={response.context.business_timezone}
+                coverage={response.coverage}
+              />
+            ) : (
+              <ChartPlaceholder chart={chart} />
+            )
+          }}
+          onSelectAll={onSelectAll}
+          busyControlId={busyControlId}
+          selectAllError={selectAllError}
+        />
+      )}
+    </Stack>
+  )
 }
 
 /**
@@ -345,14 +339,62 @@ export function ManagedDashboardView({
 
   const query = useManagedDashboardQuery(requestOptions)
 
+  // The query cache excludes publication/reset identity. Never reuse its data
+  // after that identity changes, even if the definition fingerprint is stable.
+  const metadataIdentity = JSON.stringify({
+    dashboard_id: dashboardId,
+    package_key: binding?.package_key,
+    schema_version: binding?.schema_version,
+    version: binding?.version,
+    data_contract_fingerprint: binding?.data_contract_fingerprint,
+    ...expectedGeneration,
+  })
+  const returnedGeneration = query.data?.generation
+  const responseIdentity = returnedGeneration && JSON.stringify({
+    dashboard_id: returnedGeneration.dashboard_id,
+    package_key: returnedGeneration.package_key,
+    schema_version: returnedGeneration.schema_version,
+    version: returnedGeneration.version,
+    data_contract_fingerprint: returnedGeneration.data_contract_fingerprint,
+    published_revision: returnedGeneration.published_revision,
+    reset_epoch: returnedGeneration.reset_epoch,
+    definition_revision: returnedGeneration.definition_revision,
+    fingerprint: returnedGeneration.fingerprint,
+  })
+  const currentResponse = responseIdentity === metadataIdentity ? query.data : undefined
+  const [acceptedControls, setAcceptedControls] = useState<{
+    identity: string
+    data: DashboardPackageQueryResponse
+  } | null>(null)
+  /* eslint-disable react-hooks/set-state-in-effect -- retain accepted control metadata across request states */
+  useEffect(() => {
+    if (currentResponse && !query.failure) {
+      setAcceptedControls({ identity: metadataIdentity, data: currentResponse })
+    }
+  }, [currentResponse, query.failure, metadataIdentity])
+  /* eslint-enable react-hooks/set-state-in-effect */
+  const controlMetadata = currentResponse && !query.failure
+    ? currentResponse
+    : acceptedControls?.identity === metadataIdentity ? acceptedControls.data : undefined
+  const currentQuery = {
+    ...query,
+    data: currentResponse,
+    failure: query.failure ?? (query.data && !currentResponse ? {
+      kind: 'generation_conflict' as const,
+      status: 409,
+      code: ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT,
+      message: MANAGED_GENERATION_CONFLICT_MESSAGE,
+    } : null),
+  }
+
   // Revalidate restored selections against the complete option relation once a
   // response arrives; a superseded page never drops a valid saved value.
   const { applyValidity } = controls
   useEffect(() => {
-    if (query.data) {
-      applyValidity(query.data.options)
+    if (currentResponse && !query.failure) {
+      applyValidity(currentResponse.options)
     }
-  }, [query.data, applyValidity])
+  }, [currentResponse, query.failure, applyValidity])
 
   const handleSelectAll = useCallback(
     async (controlId: string) => {
@@ -380,7 +422,7 @@ export function ManagedDashboardView({
         setBusyControlId(null)
       }
     },
-    [dashboardId, controls, generationFingerprint, expectedGeneration, refreshGeneration],
+    [dashboardId, controls, generationFingerprint, expectedGeneration, refreshGeneration, setBusyControlId, setSelectAllError],
   )
 
   // The controls expect a void handler; the async work owns its own error path.
@@ -393,27 +435,27 @@ export function ManagedDashboardView({
 
   const optionPages = useMemo<Record<string, OptionPage>>(() => {
     const pages: Record<string, OptionPage> = {}
-    for (const page of query.data?.options ?? []) {
+    for (const page of controlMetadata?.options ?? []) {
       pages[page.control_id] = page
     }
     return pages
-  }, [query.data])
+  }, [controlMetadata])
 
   const dataStatus = dashboard.config.package_data_state?.status ?? null
 
   const result: ManagedDashboardQueryResult = {
-    generation: query.data?.generation ?? null,
-    coverage: query.data?.coverage ?? null,
-    status: query.data
-      ? query.data.charts.length === 0
-        ? ManagedDashboardQueryLifecycle.EMPTY
-        : ManagedDashboardQueryLifecycle.READY
-      : query.isLoading
+    generation: currentResponse?.generation ?? null,
+    coverage: currentResponse?.coverage ?? null,
+    status: currentQuery.failure
+      ? ManagedDashboardQueryLifecycle.ERROR
+      : query.isLoading || query.isFetching
         ? ManagedDashboardQueryLifecycle.LOADING
-        : query.failure
-          ? ManagedDashboardQueryLifecycle.ERROR
+        : currentResponse
+          ? currentResponse.charts.length === 0
+            ? ManagedDashboardQueryLifecycle.EMPTY
+            : ManagedDashboardQueryLifecycle.READY
           : ManagedDashboardQueryLifecycle.IDLE,
-    failureKind: query.failure,
+    failureKind: currentQuery.failure,
   }
 
   const seamContext: ManagedHeaderSeamContext = { dashboard, query: result, dataStatus }
@@ -433,7 +475,8 @@ export function ManagedDashboardView({
         <Alert severity="warning">{UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE}</Alert>
       ) : (
         <ManagedBody
-          query={query}
+          query={currentQuery}
+          controlMetadata={controlMetadata}
           filters={filters}
           charts={charts}
           layout={layout}
