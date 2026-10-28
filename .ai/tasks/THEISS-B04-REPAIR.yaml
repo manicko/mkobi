@@ -26,6 +26,7 @@ context_references:
   - .ai/plans/_code-context/completed-task-contracts/THEISS-B04-task.yaml
   - .ai/plans/_code-context/theiss-handoff-quality-review-2026-10-28.md
   - .ai/plans/_code-context/theiss-handoff-backend-remediation-research.md
+  - .ai/plans/_code-context/theiss-query-deadline-lifecycle-note.md
 provenance:
   reviewed_head: 0161fa3584bedd234e598103eb272c0520b453bc
   source_findings: Backend B1-B8 and server-owned totals portion of F7

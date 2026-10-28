@@ -114,7 +114,7 @@ Current decision: reopen B04/B05 acceptance for bounded repairs, preserve good f
 
 ## Remediation execution record
 
-Independent repair preflight returned GO after the frontend scope-metadata consumption gap was corrected. Backend R1 correctness/contracts is now delegated to one Implementor. Counts/transfer and total lifecycle are subsequent units; no repair runtime success or restored B04/B05 acceptance is claimed yet. The report above remains the as-received assessment.
+Independent repair preflight returned GO after the frontend scope-metadata consumption gap was corrected. Current repair progress and independent evidence are tracked in [repair verification](./theiss-handoff-repair-verification.md). Overall B04/B05 acceptance remains reopened until all repair and browser gates pass. The report above remains the as-received assessment.
 
 ## Source and command references
 
