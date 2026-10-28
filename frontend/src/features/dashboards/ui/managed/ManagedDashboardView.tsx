@@ -347,11 +347,12 @@ export function ManagedDashboardView({
 
   // Revalidate restored selections against the complete option relation once a
   // response arrives; a superseded page never drops a valid saved value.
+  const { applyValidity } = controls
   useEffect(() => {
     if (query.data) {
-      controls.applyValidity(query.data.options)
+      applyValidity(query.data.options)
     }
-  }, [query.data, controls.applyValidity])
+  }, [query.data, applyValidity])
 
   const handleSelectAll = useCallback(
     async (controlId: string) => {
