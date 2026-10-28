@@ -56,7 +56,8 @@ acceptance_criteria:
 ---
 id: THEISS-B05-REPAIR-1
 title: Keep audience discovery and recoverable control states usable
-status: in_progress
+status: complete
+accepted_commit: aa710b32
 priority: high
 depends_on: []
 blocked_by:
@@ -88,7 +89,7 @@ tests_to_run:
 ---
 id: THEISS-B05-REPAIR-2
 title: Repair paged options, selection actions and asynchronous coherence
-status: pending
+status: in_progress
 priority: high
 depends_on:
   - THEISS-B05-REPAIR-1
@@ -215,6 +216,8 @@ id: THEISS-B05-ANNOTATION-REFRESH
 title: Accept the server-owned stack label interface before renderer changes
 type: decision_gate
 status: blocked
+accepted_interface_note: .ai/plans/_code-context/theiss-b05-accepted-presentation-contract.md
+accepted_backend_commits: [a8c39376, 40017a69, 893d9097]
 priority: high
 depends_on:
   - VERIFY-THEISS-B04-REPAIR
@@ -226,9 +229,10 @@ context_references:
   - .ai/tasks/THEISS-B04-REPAIR.yaml
   - .ai/plans/_code-context/theiss-handoff-backend-remediation-research.md
 description: >
-  The research selects the contract below; implementation and independent backend
-  acceptance remain outstanding. Parent records the accepted backend commit and
-  verifies its documented wire examples against this contract before slice 4.
+  Independent source/model review accepts the interface below and its literal
+  examples in accepted_interface_note. Backend implementation has independent GO;
+  the affected API prose is being refreshed before the enclosing backend gate
+  closes. Parent then records completion of this dependency before slice 4.
 selected_interface:
   annotation: 'ChartAnnotation retains key: string and value: TypedValue; adds required kind: DashboardQueryAnnotationKind and dimensions: Record<string, string | number | null> (wire numbers are integers).'
   enum: 'DashboardQueryAnnotationKind StrEnum: duration_average, stack_total.'
@@ -238,8 +242,8 @@ selected_interface:
   labels: Resource segment_labels uses each row absolute value or share; show_totals emits one server-summed annotation per bucket; show_duration_average selects duration annotations.
   weekly_scope: 'QueryWeekScope requires iso_year/iso_week: number (wire integers), week_start/week_end/effective_start/effective_end: string (wire dates), current_partial_week: boolean; prior_start/prior_end: string | null, prior_reason: DashboardQueryValueReason | null. QueryScope.weekly_periods: QueryWeekScope[] mirrors the server empty default.'
   weekly_invariant: One entry per returned ISO bucket; prior date pair is present with null reason, or both dates are null with MISSING_ISO_WEEK. Effective dates describe clipping; prior baseline is the complete matching ISO week.
-  scatter_scope: 'QueryScope adds prior_date_start/prior_date_end: string | null and prior_reason: DashboardQueryValueReason | null. G11 date_start/date_end are server ISO week1 Monday/reference date; profile_year is absent; current_partial_week is server reference weekday < 7.'
-  scatter_invariant: Prior date pair is present, or both dates are null with MISSING_ISO_WEEK; missing observed data retains NO_CURRENT_DATA/NO_PRIOR_DATA semantics.
+  scatter_scope: 'QueryScope adds prior_date_start/prior_date_end: string | null and prior_reason: DashboardQueryValueReason | null. G11 date_start/date_end are server ISO week1 Monday/reference date; profile_year serializes as null and supplies no profile-year scope; current_partial_week is server reference weekday < 7.'
+  scatter_invariant: Prior date pair is present, or both dates are null with MISSING_ISO_WEEK. A valid period without observations retains its dates and null scope prior_reason; point x/active_weeks use NO_CURRENT_DATA/NO_PRIOR_DATA, while undefined y uses NO_DEFINED_AWW.
 required_evidence:
   - Accepted commit and independent VERIFY-THEISS-B04-REPAIR GO confirm the required annotation fields and enum in src/mkobi/models/dashboard_query.py and src/mkobi/models/enums.py.
   - Annual, weekly and duration wire examples match selected_interface, including typed unavailable values and known zero.

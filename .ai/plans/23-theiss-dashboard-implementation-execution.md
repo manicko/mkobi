@@ -18,7 +18,7 @@ Preserve useful boundaries: fresh Repeatable Read snapshot, SQL full-relation ag
 
 Each high-risk repair requires independent preimplementation GO, one Implementor, exact-file commits and independent revalidation. B05 still owes real synthetic browser evidence at desktop/narrow sizes before B06. No real-data/deployment acceptance is claimed.
 
-Current continuation: backend R1 (`a8c39376`) and R2 (`40017a69`) have independent GO. R3 is uncommitted and its acquisition design gate is reopened after a native first-connection cancellation leak; see the [repair evidence](./_code-context/theiss-handoff-repair-verification.md). B05 repair slice 1 is in progress independently. Neither phase has overall acceptance yet.
+Current continuation: backend R1 (`a8c39376`), R2 (`40017a69`) and R3 (`893d9097`) have independent implementation GO. The lifecycle defects are repaired with 25 focused and 445 integrated checks passing; see the [repair evidence](./_code-context/theiss-handoff-repair-verification.md). Exact wire handoff and affected API documentation are being finalized. B05 repair slice 1 is accepted (`aa710b32`); slice 2 is in progress. Frontend/browser and operational acceptance remain pending.
 ## Execution order and progress
 
 | Block | Deliverable | Dependencies | Risk / agents | Status |
