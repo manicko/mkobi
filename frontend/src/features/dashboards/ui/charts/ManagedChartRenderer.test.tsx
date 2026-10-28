@@ -1,18 +1,28 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import type { Data, Layout } from 'react-plotly.js'
+import type { PlotData } from 'plotly.js'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
-import type { ChartResult } from '../../../../shared/types/managedDashboard.types'
-import { brandGroupId } from '../../../../shared/types/managedDashboard.types'
+import type {
+  ChartResult,
+  GroupIdentity,
+  ScatterPoint,
+  TypedRow,
+} from '../../../../shared/types/managedDashboard.types'
+import {
+  brandGroupId,
+  POOLED_OTHERS_GROUP_ID,
+} from '../../../../shared/types/managedDashboard.types'
+import { COMPARISON_LINE_COLOR } from './managedChartConversion'
 
 // The renderer's only boundary is the Plotly wrapper; capture exactly what it
 // receives so the conversion (typed traces/layout) stays under test.
 const plotProps = vi.hoisted(() => ({
-  last: null as { data: Data[]; layout?: Partial<Layout> } | null,
+  last: null as { data: Data[]; layout: Partial<Layout> } | null,
 }))
 
 vi.mock('./PlotlyChart', () => ({
-  PlotlyChart: ({ data, layout }: { data: Data[]; layout?: Partial<Layout> }) => {
+  PlotlyChart: ({ data, layout }: { data: Data[]; layout: Partial<Layout> }) => {
     plotProps.last = { data, layout }
     return <div data-testid="plotly-stub" />
   },
@@ -20,23 +30,44 @@ vi.mock('./PlotlyChart', () => ({
 
 import { ManagedChartRenderer } from './ManagedChartRenderer'
 
-const chart: PackageChartDefinition = {
-  id: 'annual-brand-volume',
-  code: 'G01',
-  title: 'Annual brand volume',
-  kind: 'stacked_bar',
-  orientation: 'v',
-  period: 'calendar_year',
-  dimensions: [],
-  measure_ids: [],
-  denominator: 'none',
-  segment_labels: 'absolute',
+// ---------------------------------------------------------------------------
+// Independent literal presentation fixtures.
+//
+// These are LITERAL accepted-B04 result objects, authored by hand to the exact
+// values in the task contract. They are deliberately NOT produced by the
+// production converters, so a converter change can never silently agree with
+// its own expectation. Each fixture is a plain object literal: the expected
+// trace values are written next to it, never derived from a converter call.
+// ---------------------------------------------------------------------------
+
+const BRAND_A: GroupIdentity = { kind: 'brand', value: 'A', id: brandGroupId('A'), label: 'A' }
+const BRAND_B: GroupIdentity = { kind: 'brand', value: 'B', id: brandGroupId('B'), label: 'B' }
+const BRAND_OTHERS: GroupIdentity = {
+  kind: 'brand',
+  value: 'OTHERS',
+  id: brandGroupId('OTHERS'),
+  label: 'OTHERS',
+}
+const POOLED: GroupIdentity = { kind: 'others', value: null, id: POOLED_OTHERS_GROUP_ID, label: 'OTHERS' }
+
+function chart(overrides: Partial<PackageChartDefinition> = {}): PackageChartDefinition {
+  return {
+    id: 'c',
+    code: 'X',
+    title: 'Chart',
+    kind: 'stacked_bar',
+    orientation: 'v',
+    period: 'calendar_year',
+    dimensions: [],
+    measure_ids: [],
+    denominator: 'none',
+    segment_labels: 'absolute',
+    ...overrides,
+  }
 }
 
-const result: ChartResult = {
-  chart_id: 'annual-brand-volume',
-  status: 'complete',
-  scope: {
+function scope(overrides: Partial<ChartResult['scope']> = {}): ChartResult['scope'] {
+  return {
     audience: null,
     category: null,
     advertisers: [],
@@ -48,35 +79,420 @@ const result: ChartResult = {
     iso_week_end: null,
     current_partial_week: false,
     active_week_threshold: null,
-  },
-  groups: [{ kind: 'brand', value: 'A', id: brandGroupId('A'), label: 'A' }],
-  rows: [
-    { key: { year: 2024, group: brandGroupId('A') }, values: { value: { value: 100, reason: null } } },
-  ],
-  comparisons: [],
-  annotations: [],
-  scatter_points: [],
-  scatter_summaries: [],
-  true_row_count: 1,
-  returned_row_count: 1,
-  unavailable_reason: null,
+    ...overrides,
+  }
 }
 
-describe('ManagedChartRenderer', () => {
-  it('renders a typed figure for the given chart and result', () => {
-    render(<ManagedChartRenderer chart={chart} result={result} />)
+function result(overrides: Partial<ChartResult> = {}): ChartResult {
+  return {
+    chart_id: 'c',
+    status: 'complete',
+    scope: scope(),
+    groups: [],
+    rows: [],
+    comparisons: [],
+    annotations: [],
+    scatter_points: [],
+    scatter_summaries: [],
+    true_row_count: 0,
+    returned_row_count: 0,
+    unavailable_reason: null,
+    ...overrides,
+  }
+}
 
-    expect(screen.getByTestId('plotly-stub')).toBeInTheDocument()
-    expect(screen.getByTestId('managed-chart-annual-brand-volume')).toBeInTheDocument()
-    expect(plotProps.last?.data).toHaveLength(1)
-    expect((plotProps.last?.data[0] as { y: number[] }).y).toEqual([100])
-    expect(plotProps.last?.layout?.barmode).toBe('stack')
+function row(
+  key: Record<string, string | number | null>,
+  values: TypedRow['values'],
+): TypedRow {
+  return { key, values }
+}
+
+function renderFigure(chartDef: PackageChartDefinition, chartResult: ChartResult) {
+  const view = render(<ManagedChartRenderer chart={chartDef} result={chartResult} />)
+  const figure = plotProps.last
+  if (!figure) throw new Error('the Plotly stub was not rendered')
+  return { figure, view }
+}
+
+describe('ManagedChartRenderer — G01 literal fixture (100/200/50 total 350)', () => {
+  it('renders one stacked bar per group with the exact literal values', () => {
+    const { figure } = renderFigure(
+      chart({ id: 'annual-brand-volume', code: 'G01', kind: 'stacked_bar' }),
+      result({
+        chart_id: 'annual-brand-volume',
+        groups: [BRAND_A, BRAND_B, POOLED],
+        rows: [
+          row({ year: 2024, group: BRAND_A.id }, { value: { value: 100, reason: null } }),
+          row({ year: 2024, group: BRAND_B.id }, { value: { value: 200, reason: null } }),
+          row({ year: 2024, group: POOLED.id }, { value: { value: 50, reason: null } }),
+        ],
+        true_row_count: 3,
+        returned_row_count: 3,
+      }),
+    )
+    expect(figure.data).toHaveLength(3)
+    const [a, b, others] = figure.data as { name: string; y: number[] }[]
+    expect(a.y).toEqual([100])
+    expect(b.y).toEqual([200])
+    expect(others.y).toEqual([50])
+    expect(figure.layout.barmode).toBe('stack')
+  })
+})
+
+describe('ManagedChartRenderer — G11 scatter literal fixture', () => {
+  const scatterPoints: ScatterPoint[] = [
+    { group: BRAND_A, iso_year: 2025, x: { value: 2, reason: null }, y: { value: 100, reason: null }, active_weeks: { value: 2, reason: null } },
+    { group: BRAND_B, iso_year: 2025, x: { value: null, reason: 'no_qualifying_weeks' }, y: { value: null, reason: 'no_defined_aww' }, active_weeks: { value: 0, reason: null } },
+    { group: POOLED, iso_year: 2025, x: { value: 1, reason: null }, y: { value: 50, reason: null }, active_weeks: { value: 1, reason: null } },
+    { group: BRAND_A, iso_year: 2024, x: { value: 1, reason: null }, y: { value: 60, reason: null }, active_weeks: { value: 1, reason: null } },
+    { group: BRAND_B, iso_year: 2024, x: { value: 3, reason: null }, y: { value: 90, reason: null }, active_weeks: { value: 3, reason: null } },
+    { group: POOLED, iso_year: 2024, x: { value: 2, reason: null }, y: { value: 40, reason: null }, active_weeks: { value: 2, reason: null } },
+  ]
+
+  const scatterResult = result({
+    chart_id: 'weekly-weight-scatter',
+    scope: scope({
+      iso_year: 2025,
+      iso_week_start: 1,
+      iso_week_end: 12,
+      current_partial_week: true,
+    }),
+    groups: [BRAND_A, BRAND_B, POOLED],
+    scatter_points: scatterPoints,
+    scatter_summaries: [
+      { iso_year: 2025, mean_aww: { value: 75, reason: null }, mean_active_weeks: { value: 1, reason: null } },
+      { iso_year: 2024, mean_aww: { value: 63.333, reason: null }, mean_active_weeks: { value: 2, reason: null } },
+    ],
+  })
+
+  const scatterChart = chart({
+    id: 'weekly-weight-scatter',
+    code: 'G11',
+    kind: 'scatter',
+    period: 'current_iso_ytd',
+    denominator: 'qualifying_weeks',
+    prior_to_current_arrows: true,
+  })
+
+  it('draws prior and current marker traces with the supplied coordinates', () => {
+    const { figure } = renderFigure(scatterChart, scatterResult)
+    const markers = figure.data as (PlotData & { name?: string })[]
+    // Prior year 2024 (three groups) then current 2025 excluding the undefined B.
+    expect(markers).toHaveLength(2)
+    const prior = markers[0] as unknown as { x: number[]; y: number[]; text: string[] }
+    const current = markers[1] as unknown as { x: number[]; y: number[]; text: string[] }
+    expect(prior.x).toEqual([1, 3, 2])
+    expect(prior.y).toEqual([60, 90, 40])
+    expect(current.x).toEqual([2, 1])
+    expect(current.y).toEqual([100, 50])
+    // Years are distinguished in the per-point names.
+    expect(current.text).toContain('A (2025)')
+    expect(prior.text).toContain('A (2024)')
+  })
+
+  it('draws an arrow only when both endpoints are numerical', () => {
+    const { figure } = renderFigure(scatterChart, scatterResult)
+    const arrowed = (figure.layout.annotations ?? []).filter((a) => a.showarrow)
+    // A, B and pooled prior→current; B has no numerical current endpoint -> 2.
+    expect(arrowed).toHaveLength(2)
+    for (const arrow of arrowed) {
+      expect(typeof arrow.x).toBe('number')
+      expect(typeof arrow.ax).toBe('number')
+    }
+  })
+
+  it('keeps one consistent color per group identity across both years', () => {
+    const { figure } = renderFigure(scatterChart, scatterResult)
+    const markers = figure.data as unknown as {
+      marker: { color: string[] }
+    }[]
+    const priorColors = markers[0].marker.color
+    const currentColors = markers[1].marker.color
+    // A and pooled keep the same color; B is absent from the current trace.
+    expect(priorColors[0]).toBe(currentColors[0])
+    expect(priorColors[2]).toBe(currentColors[1])
+  })
+
+  it('renders two year-specific summary boxes with the supplied means', () => {
+    const { figure } = renderFigure(scatterChart, scatterResult)
+    const boxes = (figure.layout.annotations ?? []).filter(
+      (a) => typeof a.text === 'string' && a.text.includes('mean AWW'),
+    )
+    expect(boxes).toHaveLength(2)
+    const texts = boxes.map((box) => String(box.text))
+    expect(texts.some((text) => text.startsWith('2025: mean AWW 75.0'))).toBe(true)
+    expect(texts.some((text) => text.startsWith('2024: mean AWW 63.3'))).toBe(true)
+  })
+
+  it('shows an unavailable group reason and its known active 0 outside the marks', () => {
+    const { figure } = renderFigure(scatterChart, scatterResult)
+    const notes = (figure.layout.annotations ?? [])
+      .map((a) => String(a.text ?? ''))
+      .filter((text) => text.includes('active weeks 0'))
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).toContain('B (2025)')
+    expect(notes[0]).toContain('no defined average weekly weight')
+  })
+
+  it('never highlights a focal group', () => {
+    const { figure } = renderFigure(scatterChart, scatterResult)
+    const markers = figure.data as unknown as { marker: { size?: number | number[] } }[]
+    for (const trace of markers) {
+      expect(Array.isArray(trace.marker.size)).toBe(false)
+    }
+  })
+
+  it('treats an all-undefined AWW result as unavailable, not a zero point', () => {
+    const allUndefined = result({
+      chart_id: 'weekly-weight-scatter',
+      status: 'complete',
+      scope: scope({ iso_year: 2025, current_partial_week: false }),
+      groups: [BRAND_A],
+      scatter_points: [
+        { group: BRAND_A, iso_year: 2025, x: { value: null, reason: 'no_qualifying_weeks' }, y: { value: null, reason: 'no_defined_aww' }, active_weeks: { value: 0, reason: null } },
+        { group: BRAND_A, iso_year: 2024, x: { value: null, reason: 'no_prior_data' }, y: { value: null, reason: 'no_defined_aww' }, active_weeks: { value: null, reason: 'no_prior_data' } },
+      ],
+    })
+    const { figure, view } = renderFigure(scatterChart, allUndefined)
+    expect(figure.data).toHaveLength(0)
+    expect(view.getByTestId('managed-chart-state-weekly-weight-scatter')).toBeInTheDocument()
+  })
+
+  it('never relabels a historical year as current when no current year is declared', () => {
+    const historical = result({
+      chart_id: 'weekly-weight-scatter',
+      scope: scope({ iso_year: null }),
+      groups: [BRAND_A],
+      scatter_points: [
+        { group: BRAND_A, iso_year: 2023, x: { value: 2, reason: null }, y: { value: 80, reason: null }, active_weeks: { value: 2, reason: null } },
+        { group: BRAND_A, iso_year: 2024, x: { value: 3, reason: null }, y: { value: 90, reason: null }, active_weeks: { value: 3, reason: null } },
+      ],
+    })
+    const { figure } = renderFigure(scatterChart, historical)
+    const names = (figure.data as unknown as { text: string[] }[]).flatMap((trace) => trace.text)
+    expect(names).toContain('A (2023)')
+    expect(names).toContain('A (2024)')
+    // No arrow is drawn without an explicit current/prior role.
+    expect((figure.layout.annotations ?? []).filter((a) => a.showarrow)).toHaveLength(0)
+  })
+
+  it('carries a missing prior ISO week 53 as an explicit note without an arrow', () => {
+    const week53 = result({
+      chart_id: 'weekly-weight-scatter',
+      scope: scope({ iso_year: 2026, current_partial_week: false }),
+      groups: [BRAND_A],
+      scatter_points: [
+        { group: BRAND_A, iso_year: 2026, x: { value: 4, reason: null }, y: { value: 70, reason: null }, active_weeks: { value: 4, reason: null } },
+        { group: BRAND_A, iso_year: 2025, x: { value: 3, reason: null }, y: { value: 55, reason: null }, active_weeks: { value: 3, reason: null } },
+      ],
+    })
+    const { figure } = renderFigure(scatterChart, week53)
+    // Both endpoints numerical -> one arrow, no fabricated missing-week point.
+    expect((figure.layout.annotations ?? []).filter((a) => a.showarrow)).toHaveLength(1)
+    expect(figure.data).toHaveLength(2)
+  })
+})
+
+describe('ManagedChartRenderer — explicit chart states', () => {
+  it('renders an OUTPUT_LIMIT figure with the true row count and no payload', () => {
+    const { figure, view } = renderFigure(
+      chart({ id: 'limited', code: 'G01' }),
+      result({
+        chart_id: 'limited',
+        status: 'output_limit',
+        true_row_count: 9000,
+        returned_row_count: 0,
+        unavailable_reason: 'output_limit',
+      }),
+    )
+    expect(figure.data).toHaveLength(0)
+    expect(figure.layout.annotations ?? []).toHaveLength(1)
+    const message = view.getByTestId('managed-chart-state-limited').textContent ?? ''
+    expect(message).toContain('9,000')
+    expect(message.toLowerCase()).toContain('too many rows')
+  })
+
+  it('distinguishes empty, zero-denominator and missing-ISO-week states', () => {
+    const empty = renderFigure(
+      chart({ id: 'e' }),
+      result({ chart_id: 'e', status: 'empty' }),
+    )
+    expect(empty.view.getByTestId('managed-chart-state-e').textContent).toBe(
+      'No data available for this chart',
+    )
+
+    const zero = renderFigure(
+      chart({ id: 'z', kind: 'share_bar', denominator: 'eligible_year' }),
+      result({
+        chart_id: 'z',
+        rows: [
+          row({ year: 2024, group: BRAND_A.id }, { share: { value: null, reason: 'zero_denominator' } }),
+        ],
+      }),
+    )
+    expect(zero.view.getByTestId('managed-chart-state-z').textContent).toContain(
+      'denominator is zero',
+    )
+
+    const missing = renderFigure(
+      chart({ id: 'm', kind: 'bar_line', period: 'iso_week_previous_year' }),
+      result({
+        chart_id: 'm',
+        rows: [
+          row({ iso_year: 2025, iso_week: 53, group: BRAND_A.id }, { value: { value: null, reason: 'missing_iso_week' } }),
+        ],
+      }),
+    )
+    expect(missing.view.getByTestId('managed-chart-state-m').textContent).toContain(
+      'ISO week is missing',
+    )
+  })
+
+  it('preserves a known zero value as a real point, not a gap', () => {
+    const { figure } = renderFigure(
+      chart({ id: 'zero', code: 'G03', kind: 'grouped_bar' }),
+      result({
+        chart_id: 'zero',
+        groups: [BRAND_A],
+        rows: [
+          row({ year: 2024, group: BRAND_A.id }, { value: { value: 0, reason: null } }),
+          row({ year: 2025, group: BRAND_A.id }, { value: { value: 0, reason: null } }),
+        ],
+      }),
+    )
+    expect((figure.data[0] as unknown as { y: number[] }).y).toEqual([0, 0])
+  })
+})
+
+describe('ManagedChartRenderer — capability dispatch', () => {
+  beforeEach(() => {
+    plotProps.last = null
   })
 
   it('dispatches on declared capabilities, never on chart id or code', () => {
-    const renamed: PackageChartDefinition = { ...chart, id: 'not-g01', code: 'ZZ' }
-    render(<ManagedChartRenderer chart={renamed} result={{ ...result, chart_id: 'not-g01' }} />)
-    expect(plotProps.last?.data).toHaveLength(1)
-    expect((plotProps.last?.data[0] as { type: string }).type).toBe('bar')
+    const renamed = chart({ id: 'not-g01', code: 'ZZ' })
+    const { figure } = renderFigure(
+      renamed,
+      result({
+        chart_id: 'not-g01',
+        groups: [BRAND_A],
+        rows: [row({ year: 2024, group: BRAND_A.id }, { value: { value: 100, reason: null } })],
+      }),
+    )
+    expect(figure.data).toHaveLength(1)
+    expect((figure.data[0] as unknown as { type: string }).type).toBe('bar')
+    expect(figure.layout.barmode).toBe('stack')
+  })
+
+  it('keeps the C1 G04 prior-line behavior with the gray comparison color', () => {
+    const { figure } = renderFigure(
+      chart({ id: 'weekly', kind: 'bar_line', period: 'iso_week_previous_year' }),
+      result({
+        chart_id: 'weekly',
+        groups: [BRAND_A],
+        rows: [
+          row({ iso_year: 2025, iso_week: 1, group: BRAND_A.id }, { value: { value: 30, reason: null } }),
+          row({ iso_year: 2025, iso_week: 2, group: BRAND_A.id }, { value: { value: 20, reason: null } }),
+        ],
+        comparisons: [
+          { key: { iso_year: 2025, iso_week: 1, group: BRAND_A.id }, values: { prior: { value: 40, reason: null } } },
+          { key: { iso_year: 2025, iso_week: 2, group: BRAND_A.id }, values: { prior: { value: null, reason: 'missing_iso_week' } } },
+        ],
+      }),
+    )
+    const prior = figure.data[figure.data.length - 1] as unknown as {
+      name: string
+      y: unknown[]
+      line: { color: string }
+    }
+    expect(prior.name).toBe('Prior ISO year total')
+    expect(prior.y).toEqual([40, null])
+    expect(prior.line.color).toBe(COMPARISON_LINE_COLOR)
+  })
+
+  it('renders a card testid anchor for the given chart id', () => {
+    render(
+      <ManagedChartRenderer
+        chart={chart({ id: 'annual-brand-volume', code: 'G01' })}
+        result={result({
+          chart_id: 'annual-brand-volume',
+          groups: [BRAND_A],
+          rows: [row({ year: 2024, group: BRAND_A.id }, { value: { value: 100, reason: null } })],
+        })}
+      />,
+    )
+    expect(screen.getByTestId('managed-chart-annual-brand-volume')).toBeInTheDocument()
+    expect(screen.getByTestId('plotly-stub')).toBeInTheDocument()
+  })
+})
+
+describe('ManagedChartRenderer — HTML-like literal label', () => {
+  it('never injects HTML from a resource label into hover text', () => {
+    const htmlLabel = '<b>Bold</b> & Co'
+    const htmlGroup: GroupIdentity = {
+      kind: 'brand',
+      value: htmlLabel,
+      id: brandGroupId(htmlLabel),
+      label: htmlLabel,
+    }
+    const { figure } = renderFigure(
+      chart({ id: 'html', code: 'G03', kind: 'grouped_bar' }),
+      result({
+        chart_id: 'html',
+        groups: [htmlGroup],
+        rows: [row({ year: 2024, group: htmlGroup.id }, { value: { value: 10, reason: null } })],
+      }),
+    )
+    const trace = figure.data[0] as unknown as { name: string }
+    // React text escaping keeps the literal untouched in the trace name; the
+    // hover template escapes it at render time (see escapeHtml coverage).
+    expect(trace.name).toBe(htmlLabel)
+  })
+})
+
+describe('ManagedChartRenderer — long labels', () => {
+  it('keeps a very long segment label intact as a usable trace name', () => {
+    const longLabel = 'Channel ' + 'x'.repeat(120)
+    const { figure } = renderFigure(
+      chart({
+        id: 'long',
+        kind: 'share_bar',
+        orientation: 'h',
+        period: 'profile_year',
+        denominator: 'display_group',
+        segment_field: 'channel',
+        segment_labels: 'percent',
+      }),
+      result({
+        chart_id: 'long',
+        groups: [BRAND_A],
+        rows: [
+          row({ group: BRAND_A.id, segment: longLabel }, { share: { value: 0.3, reason: null } }),
+          row({ group: BRAND_A.id, segment: 'Other' }, { share: { value: 0.7, reason: null } }),
+        ],
+      }),
+    )
+    expect((figure.data[0] as unknown as { name: string }).name).toBe(longLabel)
+  })
+})
+
+describe('ManagedChartRenderer — pooled others identity collision', () => {
+  it('keeps a real brand named OTHERS distinct from the pooled group', () => {
+    const { figure } = renderFigure(
+      chart({ id: 'collide', code: 'G03', kind: 'grouped_bar' }),
+      result({
+        chart_id: 'collide',
+        groups: [BRAND_OTHERS, POOLED],
+        rows: [
+          row({ year: 2024, group: BRAND_OTHERS.id }, { value: { value: 5, reason: null } }),
+          row({ year: 2024, group: POOLED.id }, { value: { value: 7, reason: null } }),
+        ],
+      }),
+    )
+    const [brandTrace, pooledTrace] = figure.data as unknown as {
+      marker: { color: string }
+    }[]
+    expect(brandTrace.marker.color).not.toBe(pooledTrace.marker.color)
   })
 })

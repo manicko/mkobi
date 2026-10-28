@@ -9,11 +9,16 @@
  * conversion.
  */
 
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { Box } from '@mui/material'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
 import type { ChartResult } from '../../../../shared/types/managedDashboard.types'
-import { MANAGED_CHART_HEIGHT, convertManagedChart } from './managedChartConversion'
+import {
+  MANAGED_CHART_HEIGHT,
+  convertManagedChartPresentation,
+  stateMessage,
+  type ManagedChartPresentationState,
+} from './managedChartConversion'
 import { PlotlyChart } from './PlotlyChart'
 
 export interface ManagedChartRendererProps {
@@ -21,18 +26,51 @@ export interface ManagedChartRendererProps {
   chart: PackageChartDefinition
   /** The accepted result for this chart within the current generation. */
   result: ChartResult
+  /** Optional observer receiving the explicit visible state of this chart. */
+  onState?: (state: ManagedChartPresentationState) => void
 }
 
-/** Render one managed chart result as a typed Plotly figure. */
-export function ManagedChartRenderer({ chart, result }: ManagedChartRendererProps) {
-  const figure = useMemo(() => convertManagedChart(chart, result), [chart, result])
+/**
+ * Render one managed chart result through the shared Plotly wrapper.
+ *
+ * The figure is capability-driven; the explicit presentation state (ready,
+ * empty, a reasoned gap, or an OUTPUT_LIMIT refusal) is derived by
+ * {@link convertManagedChartPresentation} and surfaced through a text label as
+ * well as handed to an optional {@link ManagedChartRendererProps.onState}
+ * observer, so a caller can fold the state into the card's own chrome.
+ */
+export function ManagedChartRenderer({ chart, result, onState }: ManagedChartRendererProps) {
+  const presentation = useMemo(
+    () => convertManagedChartPresentation(chart, result),
+    [chart, result],
+  )
+  const message = stateMessage(presentation.state)
+
+  // Report the state to the observer whenever it changes.
+  useEffect(() => {
+    onState?.(presentation.state)
+  }, [onState, presentation.state])
 
   return (
     <Box
       data-testid={`managed-chart-${chart.id}`}
+      data-chart-state={presentation.state.kind}
       sx={{ width: '100%', height: MANAGED_CHART_HEIGHT }}
     >
-      <PlotlyChart data={figure.data} layout={figure.layout} config={figure.config} />
+      {message.length > 0 && (
+        <Box
+          component="p"
+          data-testid={`managed-chart-state-${chart.id}`}
+          sx={{ m: 0, mb: 1, fontSize: 13, color: 'text.secondary' }}
+        >
+          {message}
+        </Box>
+      )}
+      <PlotlyChart
+        data={presentation.figure.data}
+        layout={presentation.figure.layout}
+        config={presentation.figure.config}
+      />
     </Box>
   )
 }

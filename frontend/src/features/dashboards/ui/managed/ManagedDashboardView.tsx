@@ -31,7 +31,7 @@ import {
   ManagedDashboardLayout,
   type ManagedDashboardLayoutProps,
 } from './ManagedDashboardLayout'
-import { ManagedChartRenderer } from '../charts/ManagedChartRenderer'
+import { ManagedChartCard } from './ManagedChartCard'
 import {
   MANAGED_ACCESS_DENIED_MESSAGE,
   MANAGED_AUDIENCE_REQUIRED_MESSAGE,
@@ -80,7 +80,7 @@ function HeaderRegion({
 /**
  * Fallback card for a declared chart the current generation returned no result
  * for (for example an options-only read). A chart that *is* returned renders
- * through {@link ManagedChartRenderer}, keyed by its joined chart id.
+ * through {@link ManagedChartCard}, keyed by its joined chart id.
  */
 function ChartPlaceholder({ chart }: { chart: PackageChartDefinition }) {
   return (
@@ -91,6 +91,23 @@ function ChartPlaceholder({ chart }: { chart: PackageChartDefinition }) {
       </Typography>
     </Paper>
   )
+}
+
+/**
+ * The effective period a chart was calculated under, from its returned scope.
+ *
+ * A chart with a shared profile year states that year; otherwise the inclusive
+ * date window is stated; a chart with neither leaves the period unspecified
+ * rather than inventing one.
+ */
+function effectivePeriodFromScope(scope: ChartResult['scope']): string | null {
+  if (scope.profile_year !== null) {
+    return `Profile year ${scope.profile_year}`
+  }
+  if (scope.date_start || scope.date_end) {
+    return `${scope.date_start ?? '—'} to ${scope.date_end ?? '—'}`
+  }
+  return null
 }
 
 /**
@@ -164,6 +181,9 @@ function ManagedBody({
 
     const observedRange = observedRangeFrom(response)
     const measureCatalog = response.context.measures.catalog
+    const measureLabel = response.context.measures.selected_label
+    const referenceDate = response.context.reference_date
+    const businessTimezone = response.context.business_timezone
     // Join each chart result to its declared definition by the stable chart id
     // (the accepted layout-join rule: ChartResult.chart_id === definition.id).
     const chartResults = new Map(response.charts.map((result) => [result.chart_id, result]))
@@ -197,7 +217,16 @@ function ManagedBody({
             renderChart={(chart) => {
               const result: ChartResult | undefined = chartResults.get(chart.id)
               return result ? (
-                <ManagedChartRenderer chart={chart} result={result} />
+                <ManagedChartCard
+                  chart={chart}
+                  result={result}
+                  measureLabel={measureLabel}
+                  audience={result.scope.audience}
+                  effectivePeriod={effectivePeriodFromScope(result.scope)}
+                  referenceDate={referenceDate}
+                  businessTimezone={businessTimezone}
+                  coverage={response.coverage}
+                />
               ) : (
                 <ChartPlaceholder chart={chart} />
               )

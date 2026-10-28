@@ -32,11 +32,17 @@ import type {
   ChartResult,
   ComparisonLine,
   GroupIdentity,
+  ScatterPoint,
+  ScatterSummary,
   TypedRow,
   TypedValue,
 } from '../../../../shared/types/managedDashboard.types'
 import { POOLED_OTHERS_GROUP_ID } from '../../../../shared/types/managedDashboard.types'
-import { PackageChartKind, DashboardQueryRowStatus } from '../../../../shared/types/enums'
+import {
+  PackageChartKind,
+  DashboardQueryRowStatus,
+  DashboardQueryValueReason,
+} from '../../../../shared/types/enums'
 
 /** The fixed render height the managed host gives every chart card body. */
 export const MANAGED_CHART_HEIGHT = 320
@@ -67,11 +73,40 @@ export const GROUP_COLOR_PALETTE: readonly string[] = [
 /** The one color the prior-year comparison line always uses. */
 export const COMPARISON_LINE_COLOR = '#7f7f7f'
 
+/** The color of the directed prior-to-current scatter arrows. */
+export const SCATTER_ARROW_COLOR = '#6b6b6b'
+
 /** A figure ready to hand to {@link PlotlyChart}. */
 export interface ManagedChartFigure {
   data: Data[]
   layout: Partial<Layout>
   config: Partial<Config>
+}
+
+/**
+ * The visible presentation state of a chart result.
+ *
+ * A client-side classification derived purely from the accepted server result —
+ * it invents no value and claims no completeness. Each ``kind`` maps to a
+ * distinct message so empty, missing-prior/current data, a zero denominator, a
+ * missing ISO week, an undefined AWW and an OUTPUT_LIMIT refusal never collapse
+ * into one indistinguishable placeholder.
+ */
+export type ManagedChartPresentationState =
+  | { kind: 'ready' }
+  | { kind: 'empty' }
+  | { kind: 'no_current_data' }
+  | { kind: 'no_prior_data' }
+  | { kind: 'zero_denominator' }
+  | { kind: 'missing_iso_week' }
+  | { kind: 'no_defined_aww' }
+  | { kind: 'unavailable'; reason: DashboardQueryValueReason | null }
+  | { kind: 'output_limit'; trueRowCount: number }
+
+/** A figure plus the explicit visible state it presents. */
+export interface ManagedChartPresentation {
+  state: ManagedChartPresentationState
+  figure: ManagedChartFigure
 }
 
 /** Narrow one typed value to a finite number, or a gap (`null`). */
@@ -262,24 +297,140 @@ function managedLegend(): Partial<Layout>['legend'] {
   }
 }
 
-/** A figure with no traces and an explicit gap message for the empty result. */
-function emptyFigure(chart: PackageChartDefinition): ManagedChartFigure {
+/** Human-readable text for one server unavailable reason. */
+export const UNAVAILABLE_REASON_TEXT: Record<DashboardQueryValueReason, string> = {
+  [DashboardQueryValueReason.NO_DATA]: 'no data observed',
+  [DashboardQueryValueReason.NO_CURRENT_DATA]: 'no current-period data',
+  [DashboardQueryValueReason.NO_PRIOR_DATA]: 'no prior-period data',
+  [DashboardQueryValueReason.ZERO_DENOMINATOR]: 'zero denominator',
+  [DashboardQueryValueReason.NO_QUALIFYING_WEEKS]: 'no qualifying weeks',
+  [DashboardQueryValueReason.NO_DEFINED_AWW]: 'no defined average weekly weight',
+  [DashboardQueryValueReason.MISSING_ISO_WEEK]: 'missing ISO week',
+  [DashboardQueryValueReason.OUTPUT_LIMIT]: 'output limit reached',
+}
+
+/** The state text shown for a chart that carries no renderable marks. */
+export function stateMessage(state: ManagedChartPresentationState): string {
+  switch (state.kind) {
+    case 'ready':
+      return ''
+    case 'empty':
+      return 'No data available for this chart'
+    case 'no_current_data':
+      return 'No current-period data for this chart'
+    case 'no_prior_data':
+      return 'No prior-period data for this chart'
+    case 'zero_denominator':
+      return 'Unavailable: the denominator is zero'
+    case 'missing_iso_week':
+      return 'Unavailable: the comparison ISO week is missing'
+    case 'no_defined_aww':
+      return 'Unavailable: no defined average weekly weight'
+    case 'unavailable':
+      return state.reason
+        ? `Unavailable: ${UNAVAILABLE_REASON_TEXT[state.reason]}`
+        : 'Unavailable'
+    case 'output_limit':
+      return `Too many rows to display (${state.trueRowCount.toLocaleString('en-US')} rows). Refine the selection.`
+  }
+}
+
+/** The unavailable reason a value carries, or null when the value is present. */
+function valueReason(value: TypedValue | undefined): DashboardQueryValueReason | null {
+  if (!value || value.value !== null) return null
+  return value.reason
+}
+
+/**
+ * Classify the visible state of one chart result.
+ *
+ * The classification never fabricates a value: it chooses the explicit state a
+ * user must see, driven by the server status and the reasons on the marks the
+ * chart would otherwise draw.
+ */
+export function classifyManagedChart(result: ChartResult): ManagedChartPresentationState {
+  if (result.status === DashboardQueryRowStatus.OUTPUT_LIMIT) {
+    return { kind: 'output_limit', trueRowCount: result.true_row_count }
+  }
+  if (result.status === DashboardQueryRowStatus.UNAVAILABLE) {
+    return { kind: 'unavailable', reason: result.unavailable_reason }
+  }
+  if (result.status === DashboardQueryRowStatus.EMPTY) {
+    return { kind: 'empty' }
+  }
+  // A complete result with at least one renderable numerical mark is ready.
+  const allValues = collectValues(result)
+  if (allValues.some((value) => value.value !== null)) {
+    return { kind: 'ready' }
+  }
+  // No numerical mark at all: surface the dominant reason, if any.
+  const reason = allValues.map((value) => valueReason(value)).find((value) => value !== null)
+  return reason ? reasonState(reason) : { kind: 'empty' }
+}
+
+/** Map one server unavailable reason to the explicit visible state it implies. */
+function reasonState(reason: DashboardQueryValueReason): ManagedChartPresentationState {
+  switch (reason) {
+    case DashboardQueryValueReason.NO_CURRENT_DATA:
+      return { kind: 'no_current_data' }
+    case DashboardQueryValueReason.NO_PRIOR_DATA:
+      return { kind: 'no_prior_data' }
+    case DashboardQueryValueReason.ZERO_DENOMINATOR:
+      return { kind: 'zero_denominator' }
+    case DashboardQueryValueReason.MISSING_ISO_WEEK:
+      return { kind: 'missing_iso_week' }
+    case DashboardQueryValueReason.NO_DEFINED_AWW:
+      return { kind: 'no_defined_aww' }
+    default:
+      return { kind: 'unavailable', reason }
+  }
+}
+
+/** Every per-mark value the chart would otherwise draw. */
+function collectValues(result: ChartResult): TypedValue[] {
+  const values: TypedValue[] = []
+  for (const point of result.scatter_points) {
+    values.push(point.x, point.y)
+  }
+  for (const row of result.rows) {
+    for (const value of Object.values(row.values)) {
+      values.push(value)
+    }
+  }
+  for (const comparison of result.comparisons) {
+    for (const value of Object.values(comparison.values)) {
+      values.push(value)
+    }
+  }
+  return values
+}
+
+/** A figure with no traces but an explicit, state-specific message. */
+function stateFigure(
+  chart: PackageChartDefinition,
+  state: ManagedChartPresentationState,
+): ManagedChartFigure {
+  const text = stateMessage(state)
+  const annotations: Partial<Layout>['annotations'] =
+    text.length > 0
+      ? [
+          {
+            text,
+            showarrow: false,
+            xref: 'paper',
+            yref: 'paper',
+            x: 0.5,
+            y: 0.5,
+          },
+        ]
+      : []
   return {
     data: [],
     layout: {
       title: { text: chart.title },
       height: MANAGED_CHART_HEIGHT,
       showlegend: false,
-      annotations: [
-        {
-          text: 'No data available for this chart',
-          showarrow: false,
-          xref: 'paper',
-          yref: 'paper',
-          x: 0.5,
-          y: 0.5,
-        },
-      ],
+      annotations,
     },
     config: { responsive: true, displayModeBar: 'hover' },
   }
@@ -594,29 +745,361 @@ function profileStack(
   }
 }
 
+/** The current and prior ISO years implied by a scatter result's scope. */
+interface ScatterYearRoles {
+  currentYear: number | null
+  priorYear: number | null
+}
+
+/**
+ * Resolve the current/prior ISO years from the server scope.
+ *
+ * The current year is the accepted ``QueryScope.iso_year``; the prior year is
+ * exactly one before it. When the scope declares no current year, no historical
+ * year is relabelled as current — both roles stay ``null`` and the points are
+ * drawn as distinct (unlabelled-role) years.
+ */
+function scatterYearRoles(result: ChartResult): ScatterYearRoles {
+  const currentYear = result.scope.iso_year
+  if (currentYear === null || !Number.isFinite(currentYear)) {
+    return { currentYear: null, priorYear: null }
+  }
+  return { currentYear, priorYear: currentYear - 1 }
+}
+
+/** The scatter point for one group in one ISO year, if returned. */
+function scatterPointFor(
+  points: readonly ScatterPoint[],
+  groupId: string,
+  isoYear: number,
+): ScatterPoint | undefined {
+  return points.find(
+    (point) => point.group.id === groupId && point.iso_year === isoYear,
+  )
+}
+
+/** A summary line for one year-specific box, or an explicit unavailable text. */
+function summaryLine(label: string, meanAww: TypedValue, meanActive: TypedValue): string {
+  const aww = numericValue(meanAww)
+  const active = numericValue(meanActive)
+  const awwText = aww === null ? UNAVAILABLE_REASON_TEXT[valueReason(meanAww) ?? DashboardQueryValueReason.NO_DEFINED_AWW] : aww.toFixed(1)
+  const activeText = active === null ? 'unavailable' : active.toFixed(1)
+  return `${label}: mean AWW ${awwText} · mean active weeks ${activeText}`
+}
+
+/**
+ * The weekly-weight scatter (G11).
+ *
+ * Prior and current points sit at the supplied active-week / AWW coordinates,
+ * each year a distinct trace so the legend distinguishes them; a group keeps one
+ * consistent color across both years (keyed on group identity id). A directed
+ * prior-to-current arrow is drawn only when BOTH endpoints are numerical — an
+ * endpoint with an undefined AWW or no qualifying weeks yields no arrow. A
+ * group whose current AWW is unavailable has no numerical point: its reason and
+ * known active-week count are shown as text outside the numerical marks. Two
+ * year-specific summary boxes carry the supplied mean AWW and mean active weeks.
+ * There is deliberately no focal highlight.
+ *
+ * The scope may also declare no current year (a historical-only read); an absent
+ * current year never relabels the historical data as current.
+ */
+function scatterFigure(
+  chart: PackageChartDefinition,
+  result: ChartResult,
+): ManagedChartFigure {
+  const { currentYear, priorYear } = scatterYearRoles(result)
+  const groupIds = result.groups.map((group) => group.id)
+  const colors = buildGroupColorMap(groupIds)
+  const groups = groupsById(result)
+  const summaries = result.scatter_summaries
+
+  const currentPoints: number[] = []
+  const currentX: number[] = []
+  const currentHover: string[] = []
+  const currentNames: string[] = []
+  const currentColors: string[] = []
+  const priorPoints: number[] = []
+  const priorX: number[] = []
+  const priorHover: string[] = []
+  const priorNames: string[] = []
+  const priorColors: string[] = []
+  const unavailableNotes: string[] = []
+  const arrows: Partial<Layout>['annotations'] = []
+
+  for (const id of groupIds) {
+    const color = colors.get(id) ?? GROUP_COLOR_PALETTE[0]
+    const label = groupLabel(groups.get(id), id)
+
+    if (currentYear !== null) {
+      const point = scatterPointFor(result.scatter_points, id, currentYear)
+      const x = numericValue(point?.x)
+      const y = numericValue(point?.y)
+      if (x !== null && y !== null) {
+        currentX.push(x)
+        currentPoints.push(y)
+        currentHover.push(hoverLine(label, x, y))
+        currentNames.push(`${label} (${currentYear})`)
+        currentColors.push(color)
+      } else {
+        // No numerical current point: state the reason and the known active count
+        // outside the numerical marks.
+        unavailableNotes.push(unavailableNote(label, currentYear, point))
+      }
+    }
+
+    if (priorYear !== null) {
+      const point = scatterPointFor(result.scatter_points, id, priorYear)
+      const x = numericValue(point?.x)
+      const y = numericValue(point?.y)
+      if (x !== null && y !== null) {
+        priorX.push(x)
+        priorPoints.push(y)
+        priorHover.push(hoverLine(label, x, y))
+        priorNames.push(`${label} (${priorYear})`)
+        priorColors.push(color)
+      } else if (currentYear !== null) {
+        const currentPoint = scatterPointFor(result.scatter_points, id, currentYear)
+        if (numericValue(currentPoint?.x) !== null && numericValue(currentPoint?.y) !== null) {
+          unavailableNotes.push(unavailableNote(label, priorYear, point))
+        }
+      }
+    }
+
+    // A directed arrow only when both endpoints are numerical.
+    if (currentYear !== null && priorYear !== null) {
+      const currentPoint = scatterPointFor(result.scatter_points, id, currentYear)
+      const priorPoint = scatterPointFor(result.scatter_points, id, priorYear)
+      const cx = numericValue(currentPoint?.x)
+      const cy = numericValue(currentPoint?.y)
+      const px = numericValue(priorPoint?.x)
+      const py = numericValue(priorPoint?.y)
+      if (cx !== null && cy !== null && px !== null && py !== null) {
+        arrows.push({
+          x: cx,
+          y: cy,
+          ax: px,
+          ay: py,
+          xref: 'x',
+          yref: 'y',
+          axref: 'x',
+          ayref: 'y',
+          showarrow: true,
+          arrowhead: 2,
+          arrowsize: 1,
+          arrowwidth: 1.5,
+          arrowcolor: SCATTER_ARROW_COLOR,
+          text: '',
+          hovertext: `${label}: ${priorYear} → ${currentYear}`,
+        })
+      }
+    }
+  }
+
+  const data: Data[] = []
+  if (priorYear !== null && priorPoints.length > 0) {
+    data.push(
+      scatterTrace(priorNames, priorX, priorPoints, priorHover, priorColors, 'circle-open'),
+    )
+  }
+  if (currentYear !== null && currentPoints.length > 0) {
+    data.push(
+      scatterTrace(currentNames, currentX, currentPoints, currentHover, currentColors, 'circle'),
+    )
+  }
+  // No current year declared: draw every distinct year as its own open-circle
+  // trace without inventing a "current" role.
+  if (currentYear === null) {
+    data.push(...yearAgnosticScatter(result, groupIds, colors, groups))
+  }
+
+  const annotations: Partial<Layout>['annotations'] = [...arrows]
+  const summaryBoxes = summaries.map((summary) => summaryBox(summary))
+  annotations.push(...summaryBoxes)
+  if (unavailableNotes.length > 0) {
+    annotations.push({
+      text: unavailableNotes.join('<br>'),
+      showarrow: false,
+      xref: 'paper',
+      yref: 'paper',
+      x: 0,
+      y: -0.18,
+      xanchor: 'left',
+      yanchor: 'top',
+      align: 'left',
+      font: { size: 11, color: '#8a5a00' },
+    })
+  }
+
+  return {
+    data,
+    layout: {
+      title: { text: chart.title },
+      height: MANAGED_CHART_HEIGHT,
+      showlegend: true,
+      legend: managedLegend(),
+      annotations,
+      xaxis: { title: { text: 'Active weeks' }, rangemode: 'tozero' },
+      yaxis: { title: { text: 'Average weekly weight' } },
+      hovermode: 'closest',
+    },
+    config: { responsive: true, displayModeBar: 'hover' },
+  }
+}
+
+/** One year-agnostic scatter trace, used when no current year is declared. */
+function yearAgnosticScatter(
+  result: ChartResult,
+  groupIds: readonly string[],
+  colors: Map<string, string>,
+  groups: Map<string, GroupIdentity>,
+): Data[] {
+  const years = [...new Set(result.scatter_points.map((point) => point.iso_year))].sort(
+    (a, b) => a - b,
+  )
+  const traces: Data[] = []
+  for (const year of years) {
+    const names: string[] = []
+    const x: number[] = []
+    const y: number[] = []
+    const hover: string[] = []
+    const traceColors: string[] = []
+    for (const id of groupIds) {
+      const point = scatterPointFor(result.scatter_points, id, year)
+      const px = numericValue(point?.x)
+      const py = numericValue(point?.y)
+      if (px === null || py === null) continue
+      const label = groupLabel(groups.get(id), id)
+      names.push(`${label} (${year})`)
+      x.push(px)
+      y.push(py)
+      hover.push(hoverLine(label, px, py))
+      traceColors.push(colors.get(id) ?? GROUP_COLOR_PALETTE[0])
+    }
+    if (x.length > 0) {
+      traces.push(scatterTrace(names, x, y, hover, traceColors, 'circle'))
+    }
+  }
+  return traces
+}
+
+/** One scatter marker trace carrying a per-point name so years stay distinct. */
+function scatterTrace(
+  names: readonly string[],
+  x: readonly number[],
+  y: readonly number[],
+  hover: readonly string[],
+  colors: readonly string[],
+  symbol: 'circle' | 'circle-open',
+): Data {
+  return {
+    type: 'scatter',
+    mode: 'markers',
+    x: [...x],
+    y: [...y],
+    text: [...names],
+    customdata: [...hover],
+    hovertemplate: '%{customdata}<extra></extra>',
+    marker: { color: [...colors], symbol, size: 10 },
+    showlegend: false,
+  }
+}
+
+/** The escaped hover line for one numerical scatter point. */
+function hoverLine(label: string, x: number, y: number): string {
+  return `${escapeHtml(label)} — ${x} active weeks, AWW ${y.toFixed(1)}`
+}
+
+/** The escaped text note for a point whose numerical AWW is unavailable. */
+function unavailableNote(
+  label: string,
+  year: number,
+  point: ScatterPoint | undefined,
+): string {
+  const active = numericValue(point?.active_weeks)
+  const reason =
+    UNAVAILABLE_REASON_TEXT[valueReason(point?.y) ?? DashboardQueryValueReason.NO_DEFINED_AWW]
+  const activeText = active === null ? 'active weeks unavailable' : `active weeks ${active}`
+  return `${escapeHtml(label)} (${year}): ${reason}; ${activeText}`
+}
+
+/** One year-specific summary box from the supplied means. */
+function summaryBox(summary: ScatterSummary): NonNullable<Partial<Layout>['annotations']>[number] {
+  return {
+    text: summaryLine(`${summary.iso_year}`, summary.mean_aww, summary.mean_active_weeks),
+    showarrow: false,
+    xref: 'paper',
+    yref: 'paper',
+    x: 0,
+    y: 1.15,
+    xanchor: 'left',
+    yanchor: 'bottom',
+    align: 'left',
+    bordercolor: '#c4c4c4',
+    borderwidth: 1,
+    borderpad: 4,
+    bgcolor: '#f7f7f7',
+    font: { size: 11 },
+  }
+}
+
+/**
+ * Escape a resource-supplied label for safe Plotly hover text.
+ *
+ * Plotly renders a bounded subset of HTML in annotations and hover text, so a
+ * label arriving from a package resource or an uploaded file is escaped before
+ * it is placed into a template string; no HTML is ever injected from such a
+ * value.
+ */
+export function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+/**
+ * Convert one accepted chart result into a typed Plotly presentation.
+ *
+ * The dispatch is exhaustive over the five declared capabilities. A result that
+ * cannot render a numerical mark yields a state-specific figure (never a
+ * fabricated value): ``OUTPUT_LIMIT`` shows the true row count and carries no
+ * payload, and each other gap state carries its own reasoned message.
+ */
+export function convertManagedChartPresentation(
+  chart: PackageChartDefinition,
+  result: ChartResult,
+): ManagedChartPresentation {
+  const state = classifyManagedChart(result)
+  if (state.kind !== 'ready') {
+    return { state, figure: stateFigure(chart, state) }
+  }
+  if (chart.kind === PackageChartKind.SCATTER) {
+    return { state, figure: scatterFigure(chart, result) }
+  }
+  if (chart.period === 'profile_year') {
+    return { state, figure: profileStack(chart, result) }
+  }
+  if (chart.period === 'iso_week_previous_year') {
+    return { state, figure: weeklyBarsWithPriorLine(chart, result) }
+  }
+  if (chart.kind === PackageChartKind.SHARE_BAR) {
+    return { state, figure: annualShareBars(chart, result) }
+  }
+  return { state, figure: annualBars(chart, result) }
+}
+
 /**
  * Convert one accepted chart result into a typed Plotly figure.
  *
- * The dispatch is exhaustive over the four bar/stack/share/grouped/mixed-line
- * capabilities; a `scatter` result is deferred to the scatter sub-slice and a
- * non-complete result yields an explicit empty figure rather than fabricated
- * data.
+ * A thin view over {@link convertManagedChartPresentation} that returns the
+ * figure alone, so callers that do not need the explicit state keep the C1
+ * signature.
  */
 export function convertManagedChart(
   chart: PackageChartDefinition,
   result: ChartResult,
 ): ManagedChartFigure {
-  if (result.status !== DashboardQueryRowStatus.COMPLETE || result.rows.length === 0) {
-    return emptyFigure(chart)
-  }
-  if (chart.period === 'profile_year') {
-    return profileStack(chart, result)
-  }
-  if (chart.period === 'iso_week_previous_year') {
-    return weeklyBarsWithPriorLine(chart, result)
-  }
-  if (chart.kind === PackageChartKind.SHARE_BAR) {
-    return annualShareBars(chart, result)
-  }
-  return annualBars(chart, result)
+  return convertManagedChartPresentation(chart, result).figure
 }
