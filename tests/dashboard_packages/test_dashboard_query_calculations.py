@@ -19,6 +19,7 @@ covers ISO 2026-1 week 2.
 from __future__ import annotations
 
 from datetime import date
+from uuid import uuid4
 
 import pytest
 
@@ -250,6 +251,50 @@ async def test_g05_pooled_others_includes_zero_duration(managed_query_env):
     others_rows = [r for r in chart.rows if r.key["group"] == "others"]
     assert others_rows and all(r.values["value"].value == 500.0 for r in others_rows)
     assert all(r.values["value"].value is not None for r in others_rows)
+
+
+def test_display_groups_pools_every_eligible_brand():
+    """An empty display selection pools every eligible brand into one OTHERS.
+
+    This pins the all-pooled scenario the G05 literal checks describe: the only
+    group emitted is OTHERS, so the whole eligible relation shares one
+    denominator and one duration family.
+    """
+    service = fx.build_service(None, uuid4())
+    groups = service._display_groups(())
+    assert [g.id for g in groups] == ["others"]
+
+
+async def test_g05_all_pooled_ordinary_average_literal(managed_query_env):
+    """G05 all-pooled (no brand selected) ordinary Av is the literal 8.0.
+
+    With ``display_brands=[]`` every eligible row is pooled into OTHERS, so the
+    ordinary duration family over the three current rows is
+    ``20 * (50 + 150 + 0) / (100 + 150 + 250 + 0) = 20 * 200 / 500 = 8.0``.
+    """
+    _, _, service, result = managed_query_env
+    response = await _run(service, result, display_brands=[], profile_year=CURRENT_YEAR,
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, "G05")])
+    chart = _chart(result, response, "G05")
+    av = {annotation.key: annotation.value.value for annotation in chart.annotations}
+    assert set(av) == {"others"}
+    assert av["others"] == pytest.approx(8.0)
+
+
+async def test_g05_all_pooled_sales_average_literal(managed_query_env):
+    """G05 all-pooled Sales family Av is the literal 4.6.
+
+    Same all-pooled relation, Sales measures:
+    ``20 * (90 + 140 + 0) / (300 + 200 + 500 + 0) = 20 * 230 / 1000 = 4.6``.
+    """
+    _, _, service, result = managed_query_env
+    response = await _run(service, result, measure="SalesRtgPerSum", display_brands=[],
+                          profile_year=CURRENT_YEAR,
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, "G05")])
+    chart = _chart(result, response, "G05")
+    av = {annotation.key: annotation.value.value for annotation in chart.annotations}
+    assert set(av) == {"others"}
+    assert av["others"] == pytest.approx(4.6)
 
 
 # --- G06-G10: profile segment shares ----------------------------------------

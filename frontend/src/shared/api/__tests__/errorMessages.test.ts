@@ -123,6 +123,12 @@ describe('sharedErrorMessages', () => {
     expect(sharedErrorMessages[ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT]).toBeDefined()
   })
 
+  it('contains the managed data incompatible message', () => {
+    expect(
+      sharedErrorMessages[ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE],
+    ).toBe('Dashboard data requires reupload')
+  })
+
   it('all messages are in English', () => {
     const cyrillicPattern = /[а-яё]/i
     Object.values(sharedErrorMessages).forEach((message) => {

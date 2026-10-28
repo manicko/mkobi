@@ -365,3 +365,91 @@ async def test_budget_recovers_after_overflow(snapshot_env):
     assert "output_limit" in statuses.values()
     assert "complete" in statuses.values()
     assert response.output_limit_reached is True
+
+
+# --- Statement-timeout cancellation -----------------------------------------
+
+class _SleepingRepository:
+    """A stand-in repository whose first read sleeps past ``statement_timeout``.
+
+    It keeps the real repository's call surface used by the annual chart path
+    but issues a ``pg_sleep`` for a duration far longer than the snapshot's tiny
+    ``statement_timeout``. PostgreSQL therefore cancels the statement with
+    SQLSTATE ``57014`` and asyncpg raises ``QueryCanceledError``, which SQLAlchemy
+    wraps as a ``DBAPIError``. This exercises the genuine server-side
+    cancellation rather than a simulated exception type.
+    """
+
+    async def annual_totals(self, graph_id, dashboard_id, scope, db):
+        await db.execute(text("SELECT pg_sleep(30)"))
+        return []
+
+
+async def test_statement_timeout_raises_service_unavailable(snapshot_env):
+    """A statement-timeout cancellation becomes 503, not the generic 500.
+
+    The service installs a transaction-local ``statement_timeout`` of one second
+    and the stubbed repository sleeps thirty, so the real PostgreSQL query
+    cancellation fires. The service must translate only this SQLSTATE into
+    ``SERVICE_UNAVAILABLE`` and must release the snapshot on the way out.
+    """
+    maker, actor, result = snapshot_env
+    service = fx.build_service(maker, actor, timeout_seconds=1)
+    service.repo = _SleepingRepository()
+    with pytest.raises(AppException) as error:
+        await service.query(result.dashboard_id, _request(result))
+    assert error.value.code == ErrorCode.SERVICE_UNAVAILABLE
+    assert error.value.status_code == 503
+
+
+async def test_statement_timeout_releases_snapshot(snapshot_env):
+    """The snapshot session is rolled back and closed on a statement timeout."""
+    maker, actor, result = snapshot_env
+    closed = {"value": False}
+
+    @asynccontextmanager
+    async def probing_factory():
+        db: AsyncSession = maker()
+        try:
+            await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+            yield db
+        finally:
+            try:
+                await db.rollback()
+            finally:
+                await db.close()
+                closed["value"] = True
+
+    service = DashboardQueryService(
+        ManagedDashboardGuard(actor_user_id=actor), session_factory=probing_factory,
+        timeout_seconds=1,
+    )
+    service.repo = _SleepingRepository()
+    with pytest.raises(AppException):
+        await service.query(result.dashboard_id, _request(result))
+    assert closed["value"] is True
+    # The session that leaked the sleep transaction is gone: a fresh snapshot
+    # still satisfies the isolation contract and runs a trivial statement.
+    async with fx.snapshot_factory(maker)() as db:
+        assert await db.scalar(text("SELECT 1")) == 1
+
+
+async def test_unrelated_db_error_is_not_reclassified_as_timeout(snapshot_env, monkeypatch):
+    """A non-timeout DBAPIError keeps its original type, never 503.
+
+    The managed path converts only SQLSTATE ``57014``; a different error (here a
+    syntax-class ``ProgrammingError``) must propagate unchanged so unrelated
+    failures are not mislabelled as a retryable timeout.
+    """
+    from sqlalchemy import select as sa_select
+    from sqlalchemy.exc import ProgrammingError
+
+    maker, actor, result = snapshot_env
+    service = fx.build_service(maker, actor)
+
+    async def exploding(self, dashboard_id, request, db):
+        await db.execute(sa_select(text("this is not valid sql")))
+
+    monkeypatch.setattr(type(service), "_query_in_snapshot", exploding)
+    with pytest.raises(ProgrammingError):
+        await service.query(result.dashboard_id, _request(result))

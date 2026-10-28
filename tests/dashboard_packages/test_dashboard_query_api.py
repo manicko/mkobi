@@ -16,7 +16,7 @@ from datetime import datetime, UTC
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 
 from mkobi.api.deps import get_current_user_dependency, get_dashboard_query_service
 from mkobi.api.routes.dashboard_queries import router as query_router
@@ -27,6 +27,8 @@ from mkobi.db.models.layout import Layout
 from mkobi.db.models.user import User
 from mkobi.models.enums import ErrorCode, UserRole
 from mkobi.models.user import UserRead
+from mkobi.services.dashboard_query_service import DashboardQueryService
+from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.utils.exceptions import add_exception_handlers
 from tests.dashboard_packages import query_fixtures as fx
 
@@ -150,3 +152,56 @@ async def test_options_only_request_without_audience(api_env):
     assert payload["charts"] == []
     assert payload["options"][0]["control_id"] == "brand"
     assert payload["options"][0]["total_count"] == 2
+
+
+async def test_statement_timeout_is_rfc7807_503(api_env):
+    """A managed statement timeout is an RFC 7807 503, never a generic 500.
+
+    The strongest formulation: a real service endpoint is driven over HTTP with
+    a repository whose first read sleeps past a one-second statement timeout, so
+    the genuine PostgreSQL cancellation path runs end to end. The served body is
+    ``application/problem+json`` with ``SERVICE_UNAVAILABLE``, and no chart rows
+    (no partial calculation) are present.
+    """
+    client, maker, actor, _, result = api_env
+    service = DashboardQueryService(
+        ManagedDashboardGuard(actor_user_id=actor),
+        session_factory=fx.snapshot_factory(maker),
+        timeout_seconds=1,
+    )
+    service.repo = _SleepingRepository()
+    app = FastAPI()
+    add_exception_handlers(app)
+    app.include_router(query_router)
+    app.dependency_overrides[get_dashboard_query_service] = lambda: service
+    user = UserRead(
+        id=actor, email=f"{actor}@api.example.com", role=UserRole.ADMIN,
+        is_active=True, created_at=datetime.now(tz=UTC),
+    )
+    app.dependency_overrides[get_current_user_dependency] = lambda: user
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as probe:
+        response = await probe.post(
+            f"/dashboards/{result.dashboard_id}/package-query",
+            json={"audience": fx.AUDIENCE, "display_brands": ["A", "B"]},
+        )
+    assert response.status_code == 503
+    assert response.headers["content-type"].startswith("application/problem+json")
+    payload = response.json()
+    assert payload["code"] == ErrorCode.SERVICE_UNAVAILABLE
+    assert payload["status"] == 503
+    # No partially calculated response: the failure carries no chart data.
+    assert "charts" not in payload
+    assert "total_returned_rows" not in payload
+
+
+class _SleepingRepository:
+    """A repository whose first read sleeps past the snapshot's statement timeout.
+
+    Issues a real ``pg_sleep`` so PostgreSQL cancels the statement with SQLSTATE
+    ``57014``; the service must translate that server-side cancellation into
+    ``SERVICE_UNAVAILABLE`` rather than the generic 500.
+    """
+
+    async def annual_totals(self, graph_id, dashboard_id, scope, db):
+        await db.execute(text("SELECT pg_sleep(30)"))
+        return []

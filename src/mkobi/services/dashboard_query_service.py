@@ -24,6 +24,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload
 
@@ -79,6 +80,12 @@ logger = logging.getLogger(__name__)
 _PROFILE_PERIODS = frozenset({PackagePeriodPolicy.PROFILE_YEAR})
 # The four distinct rating measures, in resource order.
 _DURATION_SCALE_DEFAULT = 20.0
+
+# PostgreSQL SQLSTATE for a cancelled statement (``query_canceled``). The
+# transaction-local ``statement_timeout`` aborts a running query with exactly
+# this SQLSTATE, and only this code means the managed snapshot exceeded its
+# bounded time budget.
+_QUERY_CANCELED_SQLSTATE = "57014"
 
 _SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
@@ -148,10 +155,34 @@ class DashboardQueryService:
     async def query(
         self, dashboard_id: UUID, request: DashboardPackageQueryRequest
     ) -> DashboardPackageQueryResponse:
-        """Execute one managed package query inside its own snapshot."""
-        async with self._session_factory() as db:
-            await self._install_timeout(db)
-            return await self._query_in_snapshot(dashboard_id, request, db)
+        """Execute one managed package query inside its own snapshot.
+
+        Only the managed snapshot's statement-timeout cancellation is
+        translated: it becomes ``SERVICE_UNAVAILABLE`` so a client may retry,
+        never the generic 500 and never a partially calculated response. The
+        snapshot context manager still rolls back and closes the transaction on
+        this path, so nothing is committed and no partial payload escapes.
+
+        Raises:
+            AppException: With ``SERVICE_UNAVAILABLE`` when the bounded
+                statement timeout cancels a query in this snapshot.
+        """
+        try:
+            async with self._session_factory() as db:
+                await self._install_timeout(db)
+                return await self._query_in_snapshot(dashboard_id, request, db)
+        except DBAPIError as exc:
+            if _is_statement_timeout(exc):
+                logger.warning(
+                    "Managed query statement timeout: dashboard_id=%s, timeout_seconds=%s",
+                    dashboard_id,
+                    self.timeout_seconds,
+                )
+                raise AppException(
+                    ErrorCode.SERVICE_UNAVAILABLE,
+                    detail="Managed query exceeded its time budget",
+                ) from exc
+            raise
 
     async def _install_timeout(self, db: AsyncSession) -> None:
         """A transaction-local, bounded statement timeout for this snapshot."""
@@ -969,6 +1000,27 @@ class DashboardQueryService:
         groups = [GroupIdentity.brand(brand) for brand in sorted(set(display_brands))]
         groups.append(GroupIdentity.others("OTHERS"))
         return groups
+
+
+def _is_statement_timeout(exc: DBAPIError) -> bool:
+    """Whether a DBAPI error is a PostgreSQL statement-timeout cancellation.
+
+    Detection is by SQLSTATE, never by message text. SQLAlchemy's asyncpg
+    dialect raises ``sqlalchemy.exc.DBAPIError`` (typically ``OperationalError``)
+    wrapping the asyncpg exception whose ``sqlstate`` is ``57014``; the code is
+    mirrored onto ``exc.orig.sqlstate`` and, when present, ``exc.orig.pgcode``.
+    A ``DBAPIError`` whose ``is_disconnect`` is set is a broken connection, not
+    a timeout, and is deliberately excluded.
+    """
+    if getattr(exc, "is_disconnect", False):
+        return False
+    original = exc.orig
+    sqlstate = (
+        getattr(original, "sqlstate", None)
+        or getattr(original, "pgcode", None)
+        or getattr(original, "code", None)
+    )
+    return sqlstate == _QUERY_CANCELED_SQLSTATE
 
 
 def _numeric_key(value: Any) -> float:
