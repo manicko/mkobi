@@ -108,7 +108,6 @@ export const SERVER_ONLY_FAMILIES = [
   'CorsOriginsPlaceholder',
   'HealthStatus',
   'PackageChartKind',
-  'PackageControlKind',
   'PackageScope',
   'PackageBindingKind',
   'PackageParser',
@@ -240,3 +239,20 @@ export const DashboardQueryValueReason = {
   OUTPUT_LIMIT: 'output_limit',
 } as const
 export type DashboardQueryValueReason = (typeof DashboardQueryValueReason)[keyof typeof DashboardQueryValueReason]
+
+/**
+ * Control kind of a packaged filter, mirroring the backend ``PackageControlKind``
+ * (``src/mkobi/models/enums.py``). Mirrored client-visible by the B05-GATE
+ * consumed-enum decision so the managed control dispatch branches on a typed
+ * value instead of hardcoded string literals (project Rule 10, StrEnum).
+ * ``PackageChartKind`` is deliberately deferred to B05-C1 where the renderer
+ * actually dispatches on it.
+ */
+export const PackageControlKind = {
+  SELECT: 'select',
+  MULTISELECT: 'multiselect',
+  DATE_INTERVAL: 'date_interval',
+  SEGMENTED: 'segmented',
+  NUMBER: 'number',
+} as const
+export type PackageControlKind = (typeof PackageControlKind)[keyof typeof PackageControlKind]

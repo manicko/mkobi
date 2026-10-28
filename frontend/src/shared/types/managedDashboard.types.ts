@@ -1,0 +1,344 @@
+/**
+ * Managed dashboard query contracts, mirrored verbatim from the accepted B04
+ * backend models in ``src/mkobi/models/dashboard_query.py``.
+ *
+ * These are the wire types for ``POST /dashboards/{dashboard_id}/package-query``:
+ * one coherent generation carrying every requested chart and contextual option
+ * page, all read inside a single Repeatable Read snapshot. The backend rejects
+ * NaN/infinity (``Field(allow_inf_nan=False)``), so a finite number is typed as
+ * ``Finite`` and a genuinely unavailable value is ``null`` paired with an
+ * explicit {@link DashboardQueryValueReason}. A known numerical zero is always a
+ * real ``0`` and never an unavailable reason.
+ *
+ * Closed mirror: only vocabulary the client actually consumes is declared here.
+ * Server-only families that arrive already resolved remain un-mirrored by the
+ * explicit gate decision (see ``THEISS-B05-GATE-decisions.md`` section 6).
+ */
+
+import type {
+  DashboardQueryCoverage,
+  DashboardQueryGroupKind,
+  DashboardQueryRowStatus,
+  DashboardQueryValueReason,
+  PackageControlKind,
+} from './enums'
+import type {
+  PackageBindingKind,
+  PackageChartKind,
+  PackageDefaultPolicy,
+  PackageDenominator,
+  PackageMeasureFamily,
+  PackagePeriodPolicy,
+  PackageScope,
+} from './api.types'
+
+/** A finite number: NaN and Infinity are rejected by the backend contract. */
+export type Finite = number
+
+/** Request bounds mirroring ``dashboard_query.py`` module constants. */
+export const MAX_CHART_IDS = 64
+export const MAX_OPTION_CONTROLS = 8
+export const MAX_SELECTION_VALUES = 10_000
+export const MAX_VALUE_LENGTH = 256
+export const MAX_REQUEST_BYTES = 1024 * 1024
+export const MAX_OPTION_PAGE_LIMIT = 200
+export const DEFAULT_OPTION_PAGE_LIMIT = 100
+
+/**
+ * The complete generation a client expects, compared all-or-none.
+ *
+ * A ``null`` ``published_revision`` means "no data has been published yet",
+ * deliberately distinct from revision ``1`` (the first publication). The value
+ * is complete or absent; a partial object is refused by the closed backend
+ * model, so a stale client cannot accidentally match a half-filled request.
+ */
+export interface ExpectedGeneration {
+  published_revision: number | null
+  reset_epoch: number
+  definition_revision: number
+  fingerprint: string
+}
+
+/** Inclusive typed date interval; reversed or half-specified is refused. */
+export interface QueryDateInterval {
+  start: string
+  end: string
+}
+
+/** One requested option page; the caller addresses a known control id. */
+export interface QueryOptionControl {
+  control_id: string
+  offset: number
+  limit: number
+}
+
+/**
+ * One bounded request for charts and/or contextual option discovery.
+ *
+ * ``chart_ids`` omitted means "all charts"; an empty list means "no charts"
+ * (an options-only discovery request). ``audience`` is required for any chart
+ * query and may be omitted only for an options-only request. Every other field
+ * is optional and resolves to the frozen resource default.
+ */
+export interface DashboardPackageQueryRequest {
+  chart_ids?: string[] | null
+  measure?: string | null
+  audience?: string | null
+  category?: string | null
+  advertisers?: string[]
+  date_interval?: QueryDateInterval | null
+  display_brands?: string[]
+  profile_year?: number | null
+  active_week_threshold?: Finite | null
+  options?: QueryOptionControl[]
+  expected_generation?: ExpectedGeneration | null
+}
+
+/**
+ * A nullable finite number paired with the reason it is unavailable.
+ *
+ * ``value`` is set only when a number could be calculated (including a real
+ * known ``0``). When ``value`` is ``null``, ``reason`` names the condition; the
+ * two are mutually exclusive by construction. TypeScript cannot express the
+ * runtime XOR as a single closed type without ceremony, so the contract is
+ * documented here and enforced by the backend validator plus the reason-bearing
+ * variant below used by consumers that branch on availability.
+ */
+export interface TypedValue {
+  value: Finite | null
+  reason: DashboardQueryValueReason | null
+}
+
+/** A {@link TypedValue} that is known to carry an unavailable reason. */
+export interface UnavailableTypedValue extends TypedValue {
+  value: null
+  reason: DashboardQueryValueReason
+}
+
+/** A {@link TypedValue} that is known to carry a present finite value. */
+export interface PresentTypedValue extends TypedValue {
+  value: Finite
+  reason: null
+}
+
+/**
+ * Collision-free display group identity.
+ *
+ * ``id`` is ``brand:<exact name>`` for a real brand (including a brand whose
+ * visible label is literally ``OTHERS``) and ``others`` for the single pooled
+ * group. ``value`` is the exact brand name for {@link DashboardQueryGroupKind}
+ * ``BRAND`` and ``null`` for ``OTHERS``.
+ */
+export interface GroupIdentity {
+  kind: DashboardQueryGroupKind
+  value: string | null
+  id: string
+  label: string
+}
+
+/** The literal id of the single pooled unselected-brand group. */
+export const POOLED_OTHERS_GROUP_ID = 'others'
+
+/** Build the collision-free id the backend uses for a real selected brand. */
+export function brandGroupId(exactName: string): string {
+  return `brand:${exactName}`
+}
+
+/** One calculated output row: a dimension key plus typed numerical values. */
+export interface TypedRow {
+  key: Record<string, string | number | null>
+  values: Record<string, TypedValue>
+}
+
+/** A prior-period comparison value attached to one displayed row. */
+export interface ComparisonLine {
+  key: Record<string, string | number | null>
+  values: Record<string, TypedValue>
+}
+
+/** A bounded per-chart annotation (for example a duration average). */
+export interface ChartAnnotation {
+  key: string
+  value: TypedValue
+}
+
+/**
+ * One displayed group's year-specific scatter endpoint.
+ *
+ * ``x`` (qualifying weeks) and ``y`` (average weekly weight) are nullable; an
+ * undefined AWW has no numerical ``y`` at all, so no point is fabricated at
+ * zero. ``active_weeks`` stays a known count even when AWW is undefined.
+ */
+export interface ScatterPoint {
+  group: GroupIdentity
+  iso_year: number
+  x: TypedValue
+  y: TypedValue
+  active_weeks: TypedValue
+}
+
+/** One per-year arithmetic-mean summary over displayed groups. */
+export interface ScatterSummary {
+  iso_year: number
+  mean_aww: TypedValue
+  mean_active_weeks: TypedValue
+}
+
+/**
+ * One chart's complete typed result within the generation.
+ *
+ * A complete chart carries ``rows``; an ``OUTPUT_LIMIT`` chart carries only
+ * ``true_row_count`` and no rows, comparisons, annotations or summaries, so a
+ * partial ratio or population mean can never be served.
+ */
+export interface ChartResult {
+  chart_id: string
+  status: DashboardQueryRowStatus
+  scope: QueryScope
+  groups: GroupIdentity[]
+  rows: TypedRow[]
+  comparisons: ComparisonLine[]
+  annotations: ChartAnnotation[]
+  scatter_points: ScatterPoint[]
+  scatter_summaries: ScatterSummary[]
+  true_row_count: number
+  returned_row_count: number
+  unavailable_reason: DashboardQueryValueReason | null
+}
+
+/**
+ * The effective row/profile/ISO scope one chart was calculated under.
+ *
+ * ``iso_week_start``/``iso_week_end`` carry the ISO week numbers; the business
+ * date and timezone live on {@link QueryContext} and are never derived from the
+ * browser clock.
+ */
+export interface QueryScope {
+  audience: string | null
+  category: string | null
+  advertisers: string[]
+  date_start: string | null
+  date_end: string | null
+  profile_year: number | null
+  iso_year: number | null
+  iso_week_start: number | null
+  iso_week_end: number | null
+  current_partial_week: boolean
+  active_week_threshold: number | null
+}
+
+/** Observed eligible-range evidence, never a source-completeness claim. */
+export interface CoverageMetadata {
+  coverage: DashboardQueryCoverage
+  observed_start: string | null
+  observed_end: string | null
+  observed_date_count: number
+  observed_gaps: boolean
+}
+
+/** One option candidate with its exact stable identity. */
+export interface OptionValue {
+  value: string
+  label: string
+}
+
+/**
+ * Validity of the currently selected values against the complete relation.
+ *
+ * ``valid``/``invalid`` describe the COMPLETE eligible option relation, not a
+ * single returned page, so a correct selection is never dropped merely because
+ * it is absent from page one.
+ */
+export interface SelectedValueValidity {
+  control_id: string
+  valid: string[]
+  invalid: string[]
+}
+
+/** One control's bounded page plus its complete-relation totals. */
+export interface OptionPage {
+  control_id: string
+  total_count: number
+  offset: number
+  limit: number
+  values: OptionValue[]
+  validity: SelectedValueValidity | null
+}
+
+/** A declared control's effective context and resolved default. */
+export interface OptionControl {
+  control_id: string
+  label: string
+  kind: PackageControlKind
+  scope: PackageScope
+  binding: PackageBindingKind
+  default_policy: PackageDefaultPolicy | null
+  default: string | number | string[] | null
+  multiple: boolean
+  required: boolean
+}
+
+/** The one complete generation every result in a response belongs to. */
+export interface DashboardQueryGeneration {
+  dashboard_id: string
+  package_key: string
+  schema_version: number
+  version: string
+  definition_revision: number
+  data_contract_fingerprint: string
+  fingerprint: string
+  published_revision: number | null
+  reset_epoch: number
+}
+
+/** One allowlisted measure choice from the frozen resource. */
+export interface MeasureOption {
+  id: string
+  label: string
+  family: PackageMeasureFamily
+  standardized: boolean
+}
+
+/** The frozen measure vocabulary and the resolved selection. */
+export interface DashboardMeasures {
+  selected: string
+  selected_label: string
+  family: PackageMeasureFamily
+  standardized: boolean
+  catalog: MeasureOption[]
+}
+
+/** Resource/measure/control defaults and context shared by all results. */
+export interface QueryContext {
+  measures: DashboardMeasures
+  controls: OptionControl[]
+  business_timezone: string
+  reference_date: string
+}
+
+/** The complete managed query response: one generation, all results. */
+export interface DashboardPackageQueryResponse {
+  generation: DashboardQueryGeneration
+  context: QueryContext
+  charts: ChartResult[]
+  options: OptionPage[]
+  coverage: CoverageMetadata
+  total_returned_rows: number
+  output_limit_reached: boolean
+}
+
+/**
+ * Resolved single chart selection shared by the plan and the response.
+ *
+ * Not part of the public response today, but mirrored so the client can type a
+ * resolved selection without reaching for an unclassified shape.
+ */
+export interface QueryChartSelection {
+  chart_id: string
+  code: string
+  title: string
+  kind: PackageChartKind
+  period: PackagePeriodPolicy
+  denominator: PackageDenominator
+  segment_field: string | null
+}

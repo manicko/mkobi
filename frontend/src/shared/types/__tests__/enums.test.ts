@@ -20,6 +20,7 @@ import {
   DashboardQueryRowStatus,
   DashboardQueryCoverage,
   DashboardQueryValueReason,
+  PackageControlKind,
   SERVER_ONLY_FAMILIES,
   CLIENT_ONLY_FAMILIES,
 } from '../enums'
@@ -98,6 +99,7 @@ describe('cross-tier enum parity', () => {
   DashboardQueryRowStatus,
   DashboardQueryCoverage,
   DashboardQueryValueReason,
+  PackageControlKind,
   }
   const mirrored = mirroredFamilies(backend, client)
   const serverOnly = Object.keys(backend).filter((name) => !(name in client))
