@@ -75,6 +75,47 @@ describe('topControls', () => {
 })
 
 describe('ManagedDashboardFilters', () => {
+  it('keeps empty selectors named and applies keyboard selection and All clearing', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    function Controls() {
+      const [value, setValue] = useState<string | null>(null)
+      return <ManagedDashboardFilters
+        filters={[audience]} topFilterIds={['audience']} selections={{ audience: value }}
+        onChange={(id, next) => { onChange(id, next); setValue(next as string | null) }}
+        optionPages={optionPages} invalidByControl={{}} measureCatalog={[]} observedRange={observedRange}
+      />
+    }
+    render(<Controls />)
+    const selector = screen.getByRole('combobox', { name: 'Audience' })
+    expect(selector).toHaveTextContent('All')
+    await user.tab()
+    expect(selector).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('option', { name: 'All' })).toHaveFocus()
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(onChange).toHaveBeenLastCalledWith('audience', 'a1')
+    expect(selector).toHaveTextContent('Audience One')
+    expect(selector).toHaveFocus()
+    await user.keyboard('{ArrowDown}{Home}{Enter}')
+    expect(onChange).toHaveBeenLastCalledWith('audience', null)
+    expect(selector).toHaveTextContent('All')
+    expect(selector).toHaveAccessibleName('Audience')
+    expect(selector).toHaveFocus()
+  })
+
+  it('names separate selectors with the same whitespace-containing label', () => {
+    render(<ManagedDashboardFilters
+      filters={[{ ...audience, label: 'Rating type' }, { ...audience, id: 'other-audience', label: 'Rating type' }]}
+      topFilterIds={['audience', 'other-audience']} selections={{}}
+      onChange={vi.fn()} optionPages={optionPages} invalidByControl={{}}
+      measureCatalog={[]} observedRange={observedRange}
+    />)
+    const selectors = screen.getAllByRole('combobox', { name: 'Rating type' })
+    expect(selectors).toHaveLength(2)
+    selectors.forEach((selector) => expect(selector).toHaveTextContent('All'))
+  })
+
   it('renders controls in top_filter_ids order', () => {
     render(
       <ManagedDashboardFilters

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FocusEvent, ReactNode } from 'react'
 import {
   Alert,
@@ -148,7 +148,16 @@ export function ManagedDashboardFilters({
         sx={{ flexWrap: 'wrap' }}
       >
         {controls.map((filter) => (
-          <Box key={filter.id} sx={{ minWidth: 200, flex: '1 1 200px' }}>
+          <Box
+            key={filter.id}
+            sx={filter.kind === PackageControlKind.DATE_INTERVAL
+              ? {
+                minWidth: { xs: 0, md: 440 },
+                width: { xs: '100%', md: 'auto' },
+                flex: { xs: '1 1 auto', md: '1 1 440px' },
+              }
+              : { minWidth: 200, flex: '1 1 200px' }}
+          >
             <ManagedFilterControl
               filter={filter}
               value={selections[filter.id]}
@@ -331,12 +340,13 @@ interface SelectControlProps {
 }
 
 function SelectControl({ label, value, onChange, options, invalidValues }: SelectControlProps) {
+  const labelId = useId()
   const invalid = invalidValues.length > 0
   return (
     <FormControl fullWidth size="small" error={invalid}>
-      <InputLabel id={`managed-select-${label}`}>{label}</InputLabel>
+      <InputLabel id={labelId} shrink>{label}</InputLabel>
       <Select
-        labelId={`managed-select-${label}`}
+        labelId={labelId}
         label={label}
         value={value ?? ''}
         displayEmpty
@@ -509,7 +519,7 @@ function DateIntervalControl({
         <Typography variant="caption" color="text.secondary">
           {label}
         </Typography>
-        <Stack direction="row" spacing={1}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
           <DatePicker
             label={`${label} start`}
             value={parseCivilDate(draftStart)}
@@ -543,6 +553,8 @@ function DateIntervalControl({
             step={1}
             marks={[{ value: 0 }, { value: span }]}
             valueLabelDisplay="auto"
+            getAriaLabel={(index) => `${label} ${index === 0 ? 'start' : 'end'}`}
+            getAriaValueText={(days) => shiftCivilDate(observedRange.start!, days)}
             disableSwap
             onChange={(_event, next) => {
               const [from, to] = next as [number, number]

@@ -504,6 +504,75 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
 afterEach(() => { clients.splice(0).forEach((client) => client.clear()) })
 
 describe('ManagedDashboardView audience and recovery integration', () => {
+  it('selects a named Rating type with natural keyboard focus and sends the stable measure ID', async () => {
+    const user = userEvent.setup()
+    const dashboard = makeDashboard()
+    const snapshot = dashboard.config.package_binding!.snapshot
+    snapshot.metrics.measures.push({ id: 'rating_30', label: 'Standardized rating', field: 'rating', family: 'ordinary', standardized: true, reduction: 'sum' })
+    snapshot.charts[0] = { ...chart, measure_ids: [...chart.measure_ids, 'rating_30'] }
+    snapshot.filters.unshift({ id: 'measure', label: 'Rating type', kind: 'select', binding: 'measure', scope: 'global', chart_ids: [], default: 'rating' })
+    snapshot.layout.top_filter_ids.unshift('measure')
+    post.mockImplementation((_url, request) => {
+      const response = makeResponse(request)
+      response.context.measures = {
+        selected: request.measure ?? 'rating', selected_label: request.measure === 'rating_30' ? 'Standardized rating' : 'Rating',
+        family: 'ordinary', standardized: request.measure === 'rating_30',
+        catalog: [{ id: 'rating', label: 'Rating', family: 'ordinary', standardized: false },
+          { id: 'rating_30', label: 'Standardized rating', family: 'ordinary', standardized: true }],
+      }
+      return Promise.resolve({ data: response })
+    })
+    renderView(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    const discovery = post.mock.calls[0][1]
+    await user.tab()
+    const selector = screen.getByRole('combobox', { name: 'Rating type' })
+    expect(selector).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('option', { name: 'Rating' })).toHaveFocus()
+    await user.keyboard('{ArrowDown}{Enter}')
+    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toEqual({ ...discovery, measure: 'rating_30' }))
+    expect(selector).toHaveTextContent('Standardized rating')
+    expect(selector).toHaveFocus()
+    await choose('Audience', 'Adults 18+')
+    await expectChart()
+    expect(post.mock.calls.at(-1)?.[0]).toBe('/dashboards/managed-1/package-query')
+    expect(post.mock.calls.at(-1)?.[1]).toEqual({ ...discovery, measure: 'rating_30', audience: 'Adults 18+', chart_ids: null })
+    expect(JSON.parse(sessionStorage.getItem(managedSelectionsStorageKey('managed-1'))!)).toMatchObject({ selections: { measure: 'rating_30' } })
+  })
+
+  it('tabs to named period slider endpoints and debounces a complete civil interval into the host payload', async () => {
+    const user = userEvent.setup()
+    const dashboard = makeDashboard()
+    const snapshot = dashboard.config.package_binding!.snapshot
+    snapshot.filters.push({ id: 'period', label: 'Period', kind: 'date_interval', binding: 'row', field: 'date', scope: 'global', chart_ids: [], default_policy: 'loaded_range', synchronized_slider: true })
+    snapshot.layout.top_filter_ids.push('period')
+    renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await expectChart()
+    const before = post.mock.calls.at(-1)![1]
+    const start = screen.getByRole('slider', { name: 'Period start' })
+    const end = screen.getByRole('slider', { name: 'Period end' })
+    expect(start).toHaveAttribute('aria-valuetext', '2026-01-01')
+    expect(end).toHaveAttribute('aria-valuetext', '2026-01-31')
+    for (let tabs = 0; tabs < 12 && document.activeElement !== start; tabs += 1) {
+      await user.tab()
+    }
+    expect(start).toHaveFocus()
+    await user.keyboard('{ArrowRight}')
+    await user.tab()
+    expect(end).toHaveFocus()
+    await user.keyboard('{ArrowLeft}')
+    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toEqual({
+      ...before, date_interval: { start: '2026-01-02', end: '2026-01-30' },
+    }))
+    expect(start).toHaveAttribute('aria-valuetext', '2026-01-02')
+    expect(end).toHaveAttribute('aria-valuetext', '2026-01-30')
+    expect(JSON.parse(sessionStorage.getItem(managedSelectionsStorageKey('managed-1'))!)).toMatchObject({
+      selections: { period: { start: '2026-01-02', end: '2026-01-30' } },
+    })
+  })
+
   it('presents the returned ISO current and prior windows and business clock through the real host', async () => {
     const dashboard = makeDashboard()
     dashboard.config.package_binding!.snapshot.charts[0] = { ...chart, kind: 'scatter', period: 'current_iso_ytd' }

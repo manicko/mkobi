@@ -21,6 +21,7 @@
 
 import { Alert, Box, Paper, Stack } from '@mui/material'
 import type { ReactNode } from 'react'
+import { PackageControlKind } from '../../../../shared/types/enums'
 import type {
   PackageChartDefinition,
   PackageFilterDefinition,
@@ -115,7 +116,16 @@ export function ManagedDashboardLayout({
                   sx={{ flexWrap: 'wrap' }}
                 >
                   {resolved.filters.map((filter) => (
-                    <Box key={filter.id} sx={{ minWidth: 200, flex: '1 1 200px' }}>
+                    <Box
+                      key={filter.id}
+                      sx={filter.kind === PackageControlKind.DATE_INTERVAL
+                        ? {
+                          minWidth: { xs: 0, md: 440 },
+                          width: { xs: '100%', md: 'auto' },
+                          flex: { xs: '1 1 auto', md: '1 1 440px' },
+                        }
+                        : { minWidth: 200, flex: '1 1 200px' }}
+                    >
                       <ManagedFilterControl
                         filter={filter}
                         value={selections[filter.id]}
