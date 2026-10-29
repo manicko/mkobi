@@ -26,6 +26,8 @@ export interface ManagedChartRendererProps {
   chart: PackageChartDefinition
   /** The accepted result for this chart within the current generation. */
   result: ChartResult
+  /** Cards own a wrapping heading; standalone renderers retain the plot title. */
+  showTitle?: boolean
   /** Optional observer receiving the explicit visible state of this chart. */
   onState?: (state: ManagedChartPresentationState) => void
 }
@@ -39,7 +41,7 @@ export interface ManagedChartRendererProps {
  * well as handed to an optional {@link ManagedChartRendererProps.onState}
  * observer, so a caller can fold the state into the card's own chrome.
  */
-export function ManagedChartRenderer({ chart, result, onState }: ManagedChartRendererProps) {
+export function ManagedChartRenderer({ chart, result, onState, showTitle = true }: ManagedChartRendererProps) {
   const presentation = useMemo(
     () => convertManagedChartPresentation(chart, result),
     [chart, result],
@@ -55,7 +57,7 @@ export function ManagedChartRenderer({ chart, result, onState }: ManagedChartRen
     <Box
       data-testid={`managed-chart-${chart.id}`}
       data-chart-state={presentation.state.kind}
-      sx={{ width: '100%', height: presentation.figure.layout.height ?? MANAGED_CHART_HEIGHT }}
+      sx={{ width: '100%', minWidth: 0 }}
     >
       {message.length > 0 && (
         <Box
@@ -66,11 +68,18 @@ export function ManagedChartRenderer({ chart, result, onState }: ManagedChartRen
           {message}
         </Box>
       )}
-      <PlotlyChart
-        data={presentation.figure.data}
-        layout={presentation.figure.layout}
-        config={presentation.figure.config}
-      />
+      <Box data-testid={`managed-chart-plot-${chart.id}`} sx={{ width: '100%', height: presentation.figure.layout.height ?? MANAGED_CHART_HEIGHT }}>
+        <PlotlyChart
+          data={presentation.figure.data}
+          layout={showTitle ? presentation.figure.layout : { ...presentation.figure.layout, title: { text: '' } }}
+          config={presentation.figure.config}
+        />
+      </Box>
+      {presentation.notes.length > 0 && (
+        <Box component="ul" aria-label="Unavailable chart points" sx={{ mt: 1, mb: 0, pl: 2, fontSize: 13, color: 'text.secondary', overflowWrap: 'anywhere' }}>
+          {presentation.notes.map((note, index) => <li key={index}>{note}</li>)}
+        </Box>
+      )}
     </Box>
   )
 }

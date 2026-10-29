@@ -13,6 +13,7 @@ import {
   GROUP_COLOR_PALETTE,
   buildGroupColorMap,
   convertManagedChart,
+  convertManagedChartPresentation,
   formatPercent,
   toPercent,
 } from './managedChartConversion'
@@ -537,6 +538,26 @@ describe('profile share mixes (G06-G10)', () => {
 })
 
 describe('non-complete results', () => {
+  it('exposes plain unavailable scatter notes even when no numerical point can be drawn', () => {
+    const label = '<brand> & a long unavailable source name'
+    const group: GroupIdentity = { kind: 'brand', value: label, id: brandGroupId(label), label }
+    const fixture = result({
+      groups: [group], scope: { ...result().scope, iso_year: 2026 },
+      scatter_points: [
+        { group, iso_year: 2026, x: { value: null, reason: 'no_qualifying_weeks' }, y: { value: null, reason: 'no_defined_aww' }, active_weeks: { value: 0, reason: null } },
+        { group, iso_year: 2025, x: { value: null, reason: 'no_prior_data' }, y: { value: null, reason: 'no_prior_data' }, active_weeks: { value: null, reason: 'no_prior_data' } },
+      ],
+    })
+    const presentation = convertManagedChartPresentation(chart({ kind: 'scatter' }), fixture)
+
+    expect(presentation.notes).toEqual([
+      '<brand> & a long unavailable source name (2026): no defined average weekly weight; active weeks 0',
+      '<brand> & a long unavailable source name (2025): no prior-period data; active weeks unavailable (no prior-period data)',
+    ])
+    expect(presentation.figure.data).toEqual([])
+    expect(convertManagedChartPresentation(chart({ kind: 'scatter' }), { ...fixture, status: 'output_limit' }).notes).toEqual([])
+  })
+
   it('returns an explicit empty figure for an OUTPUT_LIMIT result', () => {
     const figure = convertManagedChart(
       chart(),

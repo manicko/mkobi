@@ -175,7 +175,7 @@ export function ManagedChartCard({
         </Typography>
       )}
 
-      <ManagedChartRenderer chart={chart} result={result} />
+      <ManagedChartRenderer chart={chart} result={result} showTitle={false} />
     </Paper>
   )
 }

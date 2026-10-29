@@ -108,6 +108,8 @@ export type ManagedChartPresentationState =
 export interface ManagedChartPresentation {
   state: ManagedChartPresentationState
   figure: ManagedChartFigure
+  /** Plain text rendered outside the plot so long labels can wrap naturally. */
+  notes: string[]
 }
 
 /** Narrow one typed value to a finite number, or a gap (`null`). */
@@ -901,7 +903,6 @@ function scatterFigure(
   const priorHover: string[] = []
   const priorNames: string[] = []
   const priorColors: string[] = []
-  const unavailableNotes: string[] = []
   const arrows: Partial<Layout>['annotations'] = []
 
   for (const id of groupIds) {
@@ -918,10 +919,6 @@ function scatterFigure(
         currentHover.push(hoverLine(label, x, y))
         currentNames.push(`${label} (${currentYear})`)
         currentColors.push(color)
-      } else {
-        // No numerical current point: state the reason and the known active count
-        // outside the numerical marks.
-        unavailableNotes.push(unavailableNote(label, currentYear, point))
       }
     }
 
@@ -935,11 +932,6 @@ function scatterFigure(
         priorHover.push(hoverLine(label, x, y))
         priorNames.push(`${label} (${priorYear})`)
         priorColors.push(color)
-      } else if (currentYear !== null) {
-        const currentPoint = scatterPointFor(result.scatter_points, id, currentYear)
-        if (numericValue(currentPoint?.x) !== null && numericValue(currentPoint?.y) !== null) {
-          unavailableNotes.push(unavailableNote(label, priorYear, point))
-        }
       }
     }
 
@@ -993,20 +985,6 @@ function scatterFigure(
   const annotations: Partial<Layout>['annotations'] = [...arrows]
   const summaryBoxes = summaries.map((summary, index) => summaryBox(summary, summaries.length - index))
   annotations.push(...summaryBoxes)
-  if (unavailableNotes.length > 0) {
-    annotations.push({
-      text: unavailableNotes.join('<br>'),
-      showarrow: false,
-      xref: 'paper',
-      yref: 'paper',
-      x: 0,
-      y: -0.18,
-      xanchor: 'left',
-      yanchor: 'top',
-      align: 'left',
-      font: { size: 11, color: '#8a5a00' },
-    })
-  }
 
   return {
     data,
@@ -1090,7 +1068,7 @@ function hoverLine(label: string, x: number, y: number): string {
   return `${escapeHtml(label)} — ${x} active weeks, AWW ${y.toFixed(1)}`
 }
 
-/** The escaped text note for a point whose numerical AWW is unavailable. */
+/** Plain text for a point whose numerical AWW is unavailable. */
 function unavailableNote(
   label: string,
   year: number,
@@ -1103,7 +1081,24 @@ function unavailableNote(
   const activeText = active === null
     ? `active weeks unavailable${activeReason ? ` (${UNAVAILABLE_REASON_TEXT[activeReason]})` : ''}`
     : `active weeks ${active}`
-  return `${escapeHtml(label)} (${year}): ${reason}; ${activeText}`
+  return `${label} (${year}): ${reason}; ${activeText}`
+}
+
+/** Describe unavailable scatter points without inventing numerical marks. */
+function scatterUnavailableNotes(result: ChartResult): string[] {
+  const { currentYear, priorYear } = scatterYearRoles(result)
+  if (currentYear === null || priorYear === null) return []
+  const notes: string[] = []
+  for (const group of result.groups) {
+    const current = scatterPointFor(result.scatter_points, group.id, currentYear)
+    const prior = scatterPointFor(result.scatter_points, group.id, priorYear)
+    const currentAvailable = numericValue(current?.x) !== null && numericValue(current?.y) !== null
+    if (!currentAvailable) notes.push(unavailableNote(group.label, currentYear, current))
+    if ((prior || currentAvailable) && (numericValue(prior?.x) === null || numericValue(prior?.y) === null)) {
+      notes.push(unavailableNote(group.label, priorYear, prior))
+    }
+  }
+  return notes
 }
 
 /** One year-specific summary box from the supplied means. */
@@ -1157,22 +1152,24 @@ export function convertManagedChartPresentation(
   result: ChartResult,
 ): ManagedChartPresentation {
   const state = classifyManagedChart(result)
+  const notes = chart.kind === PackageChartKind.SCATTER && state.kind !== 'output_limit'
+    ? scatterUnavailableNotes(result) : []
   if (state.kind !== 'ready') {
-    return { state, figure: stateFigure(chart, state) }
+    return { state, figure: stateFigure(chart, state), notes }
   }
   if (chart.kind === PackageChartKind.SCATTER) {
-    return { state, figure: scatterFigure(chart, result) }
+    return { state, figure: scatterFigure(chart, result), notes }
   }
   if (chart.period === 'profile_year') {
-    return { state, figure: profileStack(chart, result) }
+    return { state, figure: profileStack(chart, result), notes }
   }
   if (chart.period === 'iso_week_previous_year') {
-    return { state, figure: weeklyBarsWithPriorLine(chart, result) }
+    return { state, figure: weeklyBarsWithPriorLine(chart, result), notes }
   }
   if (chart.kind === PackageChartKind.SHARE_BAR) {
-    return { state, figure: annualShareBars(chart, result) }
+    return { state, figure: annualShareBars(chart, result), notes }
   }
-  return { state, figure: annualBars(chart, result) }
+  return { state, figure: annualBars(chart, result), notes }
 }
 
 /**

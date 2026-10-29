@@ -187,6 +187,8 @@ describe('ManagedChartCard', () => {
     expect(screen.getByTestId('managed-chart-card-c')).toBeInTheDocument()
     expect(screen.getByTestId('plotly-stub')).toBeInTheDocument()
     expect((plotProps.last?.data[0] as unknown as { y: number[] }).y).toEqual([100])
+    expect(screen.getAllByRole('heading', { level: 3, name: 'Chart' })).toHaveLength(1)
+    expect(plotProps.last?.layout?.title).toEqual({ text: '' })
   })
 
   it('shows the selected measure, audience and effective period', () => {

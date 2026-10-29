@@ -117,6 +117,18 @@ function renderFigure(chartDef: PackageChartDefinition, chartResult: ChartResult
 }
 
 describe('ManagedChartRenderer — G01 supplied segment and total labels', () => {
+  it('retains the standalone title when card mode is toggled without mutating the converted layout', () => {
+    const definition = chart({ title: 'A long chart title owned by its caller' })
+    const fixture = result({ groups: [BRAND_A], rows: [row({ year: 2025, group: BRAND_A.id }, { value: { value: 10, reason: null } })] })
+    const view = render(<ManagedChartRenderer chart={definition} result={fixture} />)
+    expect(plotProps.last?.layout.title).toEqual({ text: definition.title })
+
+    view.rerender(<ManagedChartRenderer chart={definition} result={fixture} showTitle={false} />)
+    expect(plotProps.last?.layout.title).toEqual({ text: '' })
+    view.rerender(<ManagedChartRenderer chart={definition} result={fixture} />)
+    expect(plotProps.last?.layout.title).toEqual({ text: definition.title })
+  })
+
   it('passes category-position totals and readable labels to Plotly without rounding plotted values', () => {
     const { figure } = renderFigure(chart({ show_totals: true }), result({
       groups: [BRAND_A],
@@ -255,7 +267,8 @@ describe('ManagedChartRenderer — G11 scatter literal fixture', () => {
     expect(texts.some((text) => text.startsWith('2024: mean AWW 63.3'))).toBe(true)
     expect(boxes[0]).toMatchObject({ y: 1, yshift: 152, yanchor: 'top' })
     expect(boxes[1]).toMatchObject({ y: 1, yshift: 88, yanchor: 'top' })
-    expect(view.getByTestId('managed-chart-weekly-weight-scatter')).toHaveStyle({ height: '488px' })
+    expect(view.getByTestId('managed-chart-plot-weekly-weight-scatter')).toHaveStyle({ height: '488px' })
+    expect(view.getByTestId('managed-chart-weekly-weight-scatter').style.height).toBe('')
     expect(figure.data).toMatchObject([
       { name: '2024', showlegend: true, marker: { symbol: 'circle-open' } },
       { name: '2025', showlegend: true, marker: { symbol: 'circle' } },
@@ -263,13 +276,31 @@ describe('ManagedChartRenderer — G11 scatter literal fixture', () => {
   })
 
   it('shows an unavailable group reason and its known active 0 outside the marks', () => {
-    const { figure } = renderFigure(scatterChart, scatterResult)
-    const notes = (figure.layout.annotations ?? [])
-      .map((a) => String(a.text ?? ''))
-      .filter((text) => text.includes('active weeks 0'))
-    expect(notes).toHaveLength(1)
-    expect(notes[0]).toContain('B (2025)')
-    expect(notes[0]).toContain('no defined average weekly weight')
+    const { figure, view } = renderFigure(scatterChart, scatterResult)
+    expect(view.getByRole('list', { name: 'Unavailable chart points' })).toHaveTextContent(
+      'B (2025): no defined average weekly weight; active weeks 0',
+    )
+    expect((figure.layout.annotations ?? []).some((annotation) => String(annotation.text).includes('active weeks 0'))).toBe(false)
+  })
+
+  it('renders long HTML-like unavailable labels as wrapping React text below the fixed-height plot', () => {
+    const label = '<img src=x onerror=alert(1)> A very long brand label with no defined weekly weight'
+    const group: GroupIdentity = { kind: 'brand', id: brandGroupId(label), value: label, label }
+    const fixture = result({
+      chart_id: 'long-note', scope: scope({ iso_year: 2025 }), groups: [group],
+      scatter_points: [{ group, iso_year: 2025, x: { value: null, reason: 'no_qualifying_weeks' }, y: { value: null, reason: 'no_defined_aww' }, active_weeks: { value: 0, reason: null } }],
+    })
+    const { figure, view } = renderFigure(chart({ id: 'long-note', kind: 'scatter', period: 'current_iso_ytd' }), fixture)
+    const list = view.getByRole('list', { name: 'Unavailable chart points' })
+    const plot = view.getByTestId('managed-chart-plot-long-note')
+
+    expect(list).toHaveTextContent(`${label} (2025): no defined average weekly weight; active weeks 0`)
+    expect(list).toHaveStyle({ overflowWrap: 'anywhere' })
+    expect(plot.nextElementSibling).toBe(list)
+    expect(plot).toHaveStyle({ height: '320px' })
+    expect(view.getByTestId('managed-chart-long-note').style.height).toBe('')
+    expect(view.queryByRole('img')).not.toBeInTheDocument()
+    expect(figure.data).toHaveLength(0)
   })
 
   it('never highlights a focal group', () => {
@@ -294,6 +325,8 @@ describe('ManagedChartRenderer — G11 scatter literal fixture', () => {
     const { figure, view } = renderFigure(scatterChart, allUndefined)
     expect(figure.data).toHaveLength(0)
     expect(view.getByTestId('managed-chart-state-weekly-weight-scatter')).toBeInTheDocument()
+    expect(view.getByText('A (2025): no defined average weekly weight; active weeks 0')).toBeVisible()
+    expect(view.getByText('A (2024): no defined average weekly weight; active weeks unavailable (no prior-period data)')).toBeVisible()
   })
 
   it('never relabels a historical year as current when no current year is declared', () => {
@@ -324,12 +357,10 @@ describe('ManagedChartRenderer — G11 scatter literal fixture', () => {
         { group: BRAND_A, iso_year: 2025, x: { value: null, reason: 'missing_iso_week' }, y: { value: null, reason: 'missing_iso_week' }, active_weeks: { value: null, reason: 'missing_iso_week' } },
       ],
     })
-    const { figure } = renderFigure(scatterChart, week53)
+    const { figure, view } = renderFigure(scatterChart, week53)
     expect((figure.layout.annotations ?? []).filter((a) => a.showarrow)).toHaveLength(0)
     expect(figure.data).toMatchObject([{ name: '2026', x: [4], y: [70] }])
-    expect(figure.layout.annotations).toEqual(expect.arrayContaining([
-      expect.objectContaining({ text: 'A (2025): missing ISO week; active weeks unavailable (missing ISO week)' }),
-    ]))
+    expect(view.getByText('A (2025): missing ISO week; active weeks unavailable (missing ISO week)')).toBeVisible()
   })
 })
 
@@ -404,7 +435,7 @@ describe('ManagedChartRenderer — explicit chart states', () => {
       { name: '2024', x: ['brand:A'], y: [0] },
       { name: '2025', x: ['brand:A'], y: [0] },
     ])
-    expect(view.getByTestId('managed-chart-zero')).toHaveStyle({ height: '320px' })
+    expect(view.getByTestId('managed-chart-plot-zero')).toHaveStyle({ height: '320px' })
   })
 })
 
