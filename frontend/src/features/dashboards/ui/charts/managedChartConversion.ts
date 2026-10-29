@@ -497,9 +497,12 @@ function annualBars(
       legend: managedLegend(),
       ...categoryAxis('v'),
       ...absoluteValueAxis('v'),
+      xaxis: { type: 'category', automargin: true, categoryorder: 'array', categoryarray: categories },
       ...(stacked && chart.show_totals ? {
-        annotations: stackTotalAnnotations(result, (dimensions) =>
-          typeof dimensions.year === 'number' && years.includes(String(dimensions.year)) ? String(dimensions.year) : null),
+        annotations: stackTotalAnnotations(result, (dimensions) => {
+          const index = typeof dimensions.year === 'number' ? years.indexOf(String(dimensions.year)) : -1
+          return index < 0 ? null : index
+        }),
         margin: { t: 80, r: 20, b: 40, l: 40 },
       } : {}),
       ...(grouped ? { xaxis: {
@@ -520,15 +523,23 @@ function formatHoverValue(value: TypedValue | undefined): string {
 
 /** Format a declared segment label from its supplied value or share. */
 function segmentLabel(chart: PackageChartDefinition, row: TypedRow | undefined): string {
-  if (chart.segment_labels === 'absolute') return formatHoverValue(row?.values.value)
+  if (chart.segment_labels === 'absolute') {
+    const value = numericValue(row?.values.value)
+    return value === null ? '' : formatAbsoluteLabel(value)
+  }
   const share = numericValue(row?.values.share)
   return share === null ? '' : formatPercent(share)
 }
 
-/** Position supplied stack totals without deriving a total from segment rows. */
+/** Bound visible label precision while leaving plotted and hovered values intact. */
+function formatAbsoluteLabel(value: number): string {
+  return String(Number(value.toPrecision(6)))
+}
+
+/** Use category serial positions; numeric year strings otherwise stretch Plotly's axis. */
 function stackTotalAnnotations(
   result: ChartResult,
-  categoryFor: (dimensions: ChartAnnotation['dimensions']) => string | null,
+  categoryFor: (dimensions: ChartAnnotation['dimensions']) => number | null,
 ): NonNullable<Partial<Layout>['annotations']> {
   return result.annotations.flatMap((annotation) => {
     if (annotation.kind !== DashboardQueryAnnotationKind.STACK_TOTAL) return []
@@ -540,7 +551,8 @@ function stackTotalAnnotations(
       y: value ?? 1, yref: value === null ? 'paper' as const : 'y' as const,
       text: value === null
         ? `Total unavailable: ${UNAVAILABLE_REASON_TEXT[valueReason(annotation.value) ?? DashboardQueryValueReason.NO_DATA]}`
-        : String(value),
+        : formatAbsoluteLabel(value),
+      hovertext: value === null ? undefined : String(value),
       showarrow: false, yanchor: 'bottom' as const, yshift: 6,
       font: { size: 11 },
     }]
@@ -686,10 +698,11 @@ function weeklyBarsWithPriorLine(
       legend: managedLegend(),
       ...categoryAxis('v'),
       ...absoluteValueAxis('v'),
+      xaxis: { type: 'category', automargin: true, categoryorder: 'array', categoryarray: weeks.map((week) => week.label) },
       ...(chart.show_totals ? {
         annotations: stackTotalAnnotations(result, (dimensions) => {
-          const week = weeks.find((candidate) => candidate.year === dimensions.iso_year && candidate.week === dimensions.iso_week)
-          return week?.label ?? null
+          const index = weeks.findIndex((candidate) => candidate.year === dimensions.iso_year && candidate.week === dimensions.iso_week)
+          return index < 0 ? null : index
         }),
         margin: { t: 80, r: 20, b: 40, l: 40 },
       } : {}),

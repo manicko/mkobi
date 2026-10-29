@@ -110,6 +110,42 @@ describe('percent helpers', () => {
 })
 
 describe('annual absolute stacks (G01)', () => {
+  it('anchors reversed server totals to category positions without changing literal year labels or values', () => {
+    const figure = convertManagedChart(chart({ show_totals: true }), result({
+      groups: [BRAND_A],
+      rows: [
+        row({ year: 2025, group: BRAND_A.id }, { value: { value: 12, reason: null } }),
+        row({ year: 2026, group: BRAND_A.id }, { value: { value: 34, reason: null } }),
+      ],
+      annotations: [
+        { key: 'stack:year:2026', kind: 'stack_total', dimensions: { year: 2026 }, value: { value: 901, reason: null } },
+        { key: 'stack:year:2025', kind: 'stack_total', dimensions: { year: 2025 }, value: { value: 802, reason: null } },
+        { key: 'stack:year:2024', kind: 'stack_total', dimensions: { year: 2024 }, value: { value: 777, reason: null } },
+      ],
+    }))
+
+    expect(figure.data[0]).toMatchObject({ x: ['2025', '2026'], y: [12, 34] })
+    expect(figure.layout.xaxis).toMatchObject({ type: 'category', categoryorder: 'array', categoryarray: ['2025', '2026'] })
+    expect(figure.layout.annotations).toHaveLength(2)
+    expect(figure.layout.annotations).toMatchObject([{ x: 1, y: 901, text: '901' }, { x: 0, y: 802, text: '802' }])
+  })
+
+  it.each([
+    [560.7500000000025, '560.75'],
+    [1.23456789e-12, '1.23457e-12'],
+    [1.23456789e25, '1.23457e+25'],
+    [0, '0'],
+  ])('bounds visible absolute labels for %s while preserving raw marks and hover precision', (value, label) => {
+    const figure = convertManagedChart(chart({ show_totals: true }), result({
+      groups: [BRAND_A],
+      rows: [row({ year: 2025, group: BRAND_A.id }, { value: { value, reason: null } })],
+      annotations: [{ key: 'stack:year:2025', kind: 'stack_total', dimensions: { year: 2025 }, value: { value, reason: null } }],
+    }))
+
+    expect(figure.data[0]).toMatchObject({ y: [value], text: [label], customdata: [String(value)] })
+    expect(figure.layout.annotations).toMatchObject([{ x: 0, y: value, text: label, hovertext: String(value) }])
+  })
+
   it('labels segments and positions only supplied totals, preserving zero and unavailable totals', () => {
     const fixture = result({
       groups: [BRAND_A, BRAND_B],
@@ -129,9 +165,9 @@ describe('annual absolute stacks (G01)', () => {
     const figure = convertManagedChart(chart({ show_totals: true }), fixture)
     expect(figure.data[0]).toMatchObject({ text: ['100', '0', '5'], textposition: 'inside' })
     expect(figure.layout.annotations).toMatchObject([
-      { x: '2024', y: 777, yref: 'y', text: '777' },
-      { x: '2025', y: 0, yref: 'y', text: '0' },
-      { x: '2026', yref: 'paper', text: 'Total unavailable: no data observed' },
+      { x: 0, y: 777, yref: 'y', text: '777' },
+      { x: 1, y: 0, yref: 'y', text: '0' },
+      { x: 2, yref: 'paper', text: 'Total unavailable: no data observed' },
     ])
     expect(convertManagedChart(chart({ show_totals: false }), fixture).layout.annotations).toBeUndefined()
   })
@@ -273,11 +309,14 @@ describe('weekly stacked bars with a prior line (G04)', () => {
       annotations: [
         { key: 'stack:iso:2026:1', kind: 'stack_total', dimensions: { iso_year: 2026, iso_week: 1 }, value: { value: 0, reason: null } },
         { key: 'stack:iso:2025:1', kind: 'stack_total', dimensions: { iso_year: 2025, iso_week: 1 }, value: { value: 319, reason: null } },
+        { key: 'stack:iso:2026:2', kind: 'stack_total', dimensions: { iso_year: 2026, iso_week: 2 }, value: { value: 888, reason: null } },
       ],
       comparisons: [{ key: { iso_year: 2025, iso_week: 1, group: BRAND_A.id }, values: { prior: { value: null, reason: 'no_prior_data' } } }],
     }))
     expect(figure.data[0]).toMatchObject({ y: [8, 0], text: ['12.5%', '0.0%'] })
-    expect(figure.layout.annotations).toMatchObject([{ x: '2026-W01', y: 0, text: '0' }, { x: '2025-W01', y: 319, text: '319' }])
+    expect(figure.layout.xaxis).toMatchObject({ categoryorder: 'array', categoryarray: ['2025-W01', '2026-W01'] })
+    expect(figure.layout.annotations).toHaveLength(2)
+    expect(figure.layout.annotations).toMatchObject([{ x: 1, y: 0, text: '0' }, { x: 0, y: 319, text: '319' }])
     expect(figure.data[1]).toMatchObject({ y: [null, null], line: { color: '#7f7f7f' }, connectgaps: false })
   })
 

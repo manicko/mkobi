@@ -117,6 +117,30 @@ function renderFigure(chartDef: PackageChartDefinition, chartResult: ChartResult
 }
 
 describe('ManagedChartRenderer — G01 supplied segment and total labels', () => {
+  it('passes category-position totals and readable labels to Plotly without rounding plotted values', () => {
+    const { figure } = renderFigure(chart({ show_totals: true }), result({
+      groups: [BRAND_A],
+      rows: [
+        row({ year: 2025, group: BRAND_A.id }, { value: { value: 560.7500000000025, reason: null } }),
+        row({ year: 2026, group: BRAND_A.id }, { value: { value: 0, reason: null } }),
+      ],
+      annotations: [
+        { key: 'stack:year:2026', kind: 'stack_total', dimensions: { year: 2026 }, value: { value: null, reason: 'no_data' } },
+        { key: 'stack:year:2025', kind: 'stack_total', dimensions: { year: 2025 }, value: { value: 999.5000000000025, reason: null } },
+      ],
+    }))
+
+    expect(figure.layout.xaxis).toMatchObject({ categoryorder: 'array', categoryarray: ['2025', '2026'] })
+    expect(figure.data[0]).toMatchObject({
+      x: ['2025', '2026'], y: [560.7500000000025, 0],
+      text: ['560.75', '0'], customdata: ['560.7500000000025', '0'],
+    })
+    expect(figure.layout.annotations).toMatchObject([
+      { x: 1, yref: 'paper', text: 'Total unavailable: no data observed' },
+      { x: 0, y: 999.5000000000025, text: '999.5', hovertext: '999.5000000000025' },
+    ])
+  })
+
   it('renders one stacked bar per group with the exact literal values', () => {
     const { figure } = renderFigure(
       chart({ id: 'annual-brand-volume', code: 'G01', kind: 'stacked_bar', show_totals: true }),
@@ -140,7 +164,7 @@ describe('ManagedChartRenderer — G01 supplied segment and total labels', () =>
     expect(others.y).toEqual([50])
     expect(figure.layout.barmode).toBe('stack')
     expect(figure.data).toMatchObject([{ text: ['100'] }, { text: ['200'] }, { text: ['50'] }])
-    expect(figure.layout.annotations).toMatchObject([{ x: '2024', y: 777, text: '777' }])
+    expect(figure.layout.annotations).toMatchObject([{ x: 0, y: 777, text: '777' }])
   })
 })
 
