@@ -120,6 +120,9 @@ function ChartPlaceholder({ chart }: { chart: PackageChartDefinition }) {
  * rather than inventing one.
  */
 function effectivePeriodFromScope(scope: ChartResult['scope']): string | null {
+  if (scope.iso_year !== null) {
+    return scope.date_start || scope.date_end ? `${scope.date_start ?? '—'} to ${scope.date_end ?? '—'}` : null
+  }
   if (scope.profile_year !== null) {
     return `Profile year ${scope.profile_year}`
   }

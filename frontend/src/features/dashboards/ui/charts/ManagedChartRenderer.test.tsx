@@ -79,6 +79,7 @@ function scope(overrides: Partial<ChartResult['scope']> = {}): ChartResult['scop
     iso_week_end: null,
     current_partial_week: false,
     active_week_threshold: null,
+    weekly_periods: [], prior_date_start: null, prior_date_end: null, prior_reason: null,
     ...overrides,
   }
 }
@@ -115,10 +116,10 @@ function renderFigure(chartDef: PackageChartDefinition, chartResult: ChartResult
   return { figure, view }
 }
 
-describe('ManagedChartRenderer — G01 literal fixture (100/200/50 total 350)', () => {
+describe('ManagedChartRenderer — G01 supplied segment and total labels', () => {
   it('renders one stacked bar per group with the exact literal values', () => {
     const { figure } = renderFigure(
-      chart({ id: 'annual-brand-volume', code: 'G01', kind: 'stacked_bar' }),
+      chart({ id: 'annual-brand-volume', code: 'G01', kind: 'stacked_bar', show_totals: true }),
       result({
         chart_id: 'annual-brand-volume',
         groups: [BRAND_A, BRAND_B, POOLED],
@@ -129,6 +130,7 @@ describe('ManagedChartRenderer — G01 literal fixture (100/200/50 total 350)', 
         ],
         true_row_count: 3,
         returned_row_count: 3,
+        annotations: [{ key: 'stack:year:2024', kind: 'stack_total', dimensions: { year: 2024 }, value: { value: 777, reason: null } }],
       }),
     )
     expect(figure.data).toHaveLength(3)
@@ -137,6 +139,8 @@ describe('ManagedChartRenderer — G01 literal fixture (100/200/50 total 350)', 
     expect(b.y).toEqual([200])
     expect(others.y).toEqual([50])
     expect(figure.layout.barmode).toBe('stack')
+    expect(figure.data).toMatchObject([{ text: ['100'] }, { text: ['200'] }, { text: ['50'] }])
+    expect(figure.layout.annotations).toMatchObject([{ x: '2024', y: 777, text: '777' }])
   })
 })
 
@@ -157,6 +161,8 @@ describe('ManagedChartRenderer — G11 scatter literal fixture', () => {
       iso_week_start: 1,
       iso_week_end: 12,
       current_partial_week: true,
+      date_start: '2024-12-30', date_end: '2025-03-20',
+      prior_date_start: '2024-01-01', prior_date_end: '2024-03-24',
     }),
     groups: [BRAND_A, BRAND_B, POOLED],
     scatter_points: scatterPoints,
@@ -254,7 +260,7 @@ describe('ManagedChartRenderer — G11 scatter literal fixture', () => {
     const allUndefined = result({
       chart_id: 'weekly-weight-scatter',
       status: 'complete',
-      scope: scope({ iso_year: 2025, current_partial_week: false }),
+      scope: scope({ iso_year: 2025, iso_week_start: 1, iso_week_end: 12, date_start: '2024-12-30', date_end: '2025-03-23', current_partial_week: false, prior_date_start: '2024-01-01', prior_date_end: '2024-03-24' }),
       groups: [BRAND_A],
       scatter_points: [
         { group: BRAND_A, iso_year: 2025, x: { value: null, reason: 'no_qualifying_weeks' }, y: { value: null, reason: 'no_defined_aww' }, active_weeks: { value: 0, reason: null } },
@@ -287,17 +293,19 @@ describe('ManagedChartRenderer — G11 scatter literal fixture', () => {
   it('carries a missing prior ISO week 53 as an explicit note without an arrow', () => {
     const week53 = result({
       chart_id: 'weekly-weight-scatter',
-      scope: scope({ iso_year: 2026, current_partial_week: false }),
+      scope: scope({ iso_year: 2026, iso_week_start: 1, iso_week_end: 53, date_start: '2025-12-29', date_end: '2026-12-31', current_partial_week: true, prior_date_start: null, prior_date_end: null, prior_reason: 'missing_iso_week' }),
       groups: [BRAND_A],
       scatter_points: [
         { group: BRAND_A, iso_year: 2026, x: { value: 4, reason: null }, y: { value: 70, reason: null }, active_weeks: { value: 4, reason: null } },
-        { group: BRAND_A, iso_year: 2025, x: { value: 3, reason: null }, y: { value: 55, reason: null }, active_weeks: { value: 3, reason: null } },
+        { group: BRAND_A, iso_year: 2025, x: { value: null, reason: 'missing_iso_week' }, y: { value: null, reason: 'missing_iso_week' }, active_weeks: { value: null, reason: 'missing_iso_week' } },
       ],
     })
     const { figure } = renderFigure(scatterChart, week53)
-    // Both endpoints numerical -> one arrow, no fabricated missing-week point.
-    expect((figure.layout.annotations ?? []).filter((a) => a.showarrow)).toHaveLength(1)
-    expect(figure.data).toHaveLength(2)
+    expect((figure.layout.annotations ?? []).filter((a) => a.showarrow)).toHaveLength(0)
+    expect(figure.data).toMatchObject([{ name: '2026', x: [4], y: [70] }])
+    expect(figure.layout.annotations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ text: 'A (2025): missing ISO week; active weeks unavailable (missing ISO week)' }),
+    ]))
   })
 })
 

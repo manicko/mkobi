@@ -54,6 +54,7 @@ function result(overrides: Partial<ChartResult> = {}): ChartResult {
       iso_week_end: null,
       current_partial_week: false,
       active_week_threshold: null,
+      weekly_periods: [], prior_date_start: null, prior_date_end: null, prior_reason: null,
     },
     groups: [],
     rows: [],
@@ -109,6 +110,32 @@ describe('percent helpers', () => {
 })
 
 describe('annual absolute stacks (G01)', () => {
+  it('labels segments and positions only supplied totals, preserving zero and unavailable totals', () => {
+    const fixture = result({
+      groups: [BRAND_A, BRAND_B],
+      rows: [
+        row({ year: 2024, group: BRAND_A.id }, { value: { value: 100, reason: null } }),
+        row({ year: 2024, group: BRAND_B.id }, { value: { value: 200, reason: null } }),
+        row({ year: 2025, group: BRAND_A.id }, { value: { value: 0, reason: null } }),
+        row({ year: 2026, group: BRAND_A.id }, { value: { value: 5, reason: null } }),
+      ],
+      annotations: [
+        { key: 'stack:year:2024', kind: 'stack_total', dimensions: { year: 2024 }, value: { value: 777, reason: null } },
+        { key: 'stack:year:2025', kind: 'stack_total', dimensions: { year: 2025 }, value: { value: 0, reason: null } },
+        { key: 'stack:year:2026', kind: 'stack_total', dimensions: { year: 2026 }, value: { value: null, reason: 'no_data' } },
+        { key: 'stack:year:2024', kind: 'duration_average', dimensions: { group: BRAND_A.id }, value: { value: 99, reason: null } },
+      ],
+    })
+    const figure = convertManagedChart(chart({ show_totals: true }), fixture)
+    expect(figure.data[0]).toMatchObject({ text: ['100', '0', '5'], textposition: 'inside' })
+    expect(figure.layout.annotations).toMatchObject([
+      { x: '2024', y: 777, yref: 'y', text: '777' },
+      { x: '2025', y: 0, yref: 'y', text: '0' },
+      { x: '2026', yref: 'paper', text: 'Total unavailable: no data observed' },
+    ])
+    expect(convertManagedChart(chart({ show_totals: false }), fixture).layout.annotations).toBeUndefined()
+  })
+
   it('emits one stacked bar trace per group over the returned years with server values', () => {
     const figure = convertManagedChart(
       chart({ kind: 'stacked_bar', denominator: 'none' }),
@@ -209,7 +236,7 @@ describe('annual grouped bars (G03)', () => {
 describe('scatter summary geometry and year key', () => {
   it('separates literal server means above the plot and exposes open and filled year markers', () => {
     const figure = convertManagedChart(chart({ kind: 'scatter', period: 'current_iso_ytd' }), result({
-      scope: { ...result().scope, iso_year: 2037 },
+      scope: { ...result().scope, iso_year: 2037, prior_date_start: '2035-12-31', prior_date_end: '2036-01-13' },
       groups: [BRAND_A],
       scatter_points: [
         { group: BRAND_A, iso_year: 2037, x: { value: 0, reason: null }, y: { value: 20, reason: null }, active_weeks: { value: 0, reason: null } },
@@ -236,6 +263,24 @@ describe('scatter summary geometry and year key', () => {
 })
 
 describe('weekly stacked bars with a prior line (G04)', () => {
+  it('maps supplied totals by ISO year and week and formats supplied shares without summing bars', () => {
+    const figure = convertManagedChart(chart({ kind: 'bar_line', period: 'iso_week_previous_year', show_totals: true, segment_labels: 'percent' }), result({
+      groups: [BRAND_A],
+      rows: [
+        row({ iso_year: 2025, iso_week: 1, group: BRAND_A.id }, { value: { value: 8, reason: null }, share: { value: 0.125, reason: null } }),
+        row({ iso_year: 2026, iso_week: 1, group: BRAND_A.id }, { value: { value: 0, reason: null }, share: { value: 0, reason: null } }),
+      ],
+      annotations: [
+        { key: 'stack:iso:2026:1', kind: 'stack_total', dimensions: { iso_year: 2026, iso_week: 1 }, value: { value: 0, reason: null } },
+        { key: 'stack:iso:2025:1', kind: 'stack_total', dimensions: { iso_year: 2025, iso_week: 1 }, value: { value: 319, reason: null } },
+      ],
+      comparisons: [{ key: { iso_year: 2025, iso_week: 1, group: BRAND_A.id }, values: { prior: { value: null, reason: 'no_prior_data' } } }],
+    }))
+    expect(figure.data[0]).toMatchObject({ y: [8, 0], text: ['12.5%', '0.0%'] })
+    expect(figure.layout.annotations).toMatchObject([{ x: '2026-W01', y: 0, text: '0' }, { x: '2025-W01', y: 319, text: '319' }])
+    expect(figure.data[1]).toMatchObject({ y: [null, null], line: { color: '#7f7f7f' }, connectgaps: false })
+  })
+
   it('renders stacked bars plus a gray prior-ISO-total line', () => {
     const figure = convertManagedChart(
       chart({ kind: 'bar_line', period: 'iso_week_previous_year' }),
@@ -282,6 +327,16 @@ describe('weekly stacked bars with a prior line (G04)', () => {
 })
 
 describe('profile duration stack (G05)', () => {
+  it('uses duration kind and group dimension for Av and obeys its visibility flag', () => {
+    const definition = chart({ period: 'profile_year', orientation: 'h', show_duration_average: true })
+    const fixture = result({ groups: [BRAND_A], rows: [row({ group: BRAND_A.id, segment: '10' }, { value: { value: 7, reason: null } })], annotations: [
+      { key: 'different-key', kind: 'duration_average', dimensions: { group: BRAND_A.id }, value: { value: 0, reason: null } },
+      { key: BRAND_A.id, kind: 'stack_total', dimensions: { year: 2024 }, value: { value: 999, reason: null } },
+    ] })
+    expect(convertManagedChart(definition, fixture).data[0]).toMatchObject({ y: ['A (Av 0.0 s)'], text: ['7'] })
+    expect(convertManagedChart({ ...definition, show_duration_average: false }, fixture).data[0]).toMatchObject({ y: ['A'] })
+  })
+
   it('uses absolute server lengths with within-group percent text and an Av annotation', () => {
     const figure = convertManagedChart(
       chart({
@@ -299,7 +354,7 @@ describe('profile duration stack (G05)', () => {
           row({ group: BRAND_A.id, segment: '10' }, { value: { value: 100, reason: null }, share: { value: 0.25, reason: null } }),
           row({ group: BRAND_A.id, segment: '20' }, { value: { value: 300, reason: null }, share: { value: 0.75, reason: null } }),
         ],
-        annotations: [{ key: BRAND_A.id, value: { value: 17.5, reason: null } }],
+        annotations: [{ key: BRAND_A.id, kind: 'duration_average', dimensions: { group: BRAND_A.id }, value: { value: 17.5, reason: null } }],
       }),
     )
     expect(figure.layout.barmode).toBe('stack')
@@ -357,7 +412,7 @@ describe('profile duration stack (G05)', () => {
         rows: [
           row({ group: BRAND_A.id, segment: '10' }, { value: { value: 100, reason: null }, share: { value: 1, reason: null } }),
         ],
-        annotations: [{ key: BRAND_A.id, value: { value: 17.5, reason: null } }],
+        annotations: [{ key: BRAND_A.id, kind: 'duration_average', dimensions: { group: BRAND_A.id }, value: { value: 17.5, reason: null } }],
       }),
     )
     expect((figure.data[0] as { y: string[] }).y).toEqual(['A (Av 17.5 s)'])

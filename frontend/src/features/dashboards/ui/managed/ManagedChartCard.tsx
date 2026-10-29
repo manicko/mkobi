@@ -30,6 +30,7 @@ import type {
 } from '../../../../shared/types/managedDashboard.types'
 import {
   classifyManagedChart,
+  UNAVAILABLE_REASON_TEXT,
   type ManagedChartPresentationState,
 } from '../charts/managedChartConversion'
 import { ManagedChartRenderer } from '../charts/ManagedChartRenderer'
@@ -65,10 +66,7 @@ function ScopeFragment({ label, value }: { label: string; value: string }) {
 /** The server ISO scope line: the ISO week window and partial-week note. */
 function isoScopeText(scope: QueryScope): string | null {
   if (scope.iso_year === null) return null
-  const start = scope.iso_week_start ?? 1
-  const end = scope.iso_week_end ?? start
-  const partial = scope.current_partial_week ? ' (current partial week)' : ''
-  return `${scope.iso_year} ISO W${start}–W${end}${partial}`
+  return `${scope.iso_year} ISO W${scope.iso_week_start ?? '—'}–W${scope.iso_week_end ?? '—'} (current partial week: ${scope.current_partial_week ? 'yes' : 'no'})`
 }
 
 /** The observed-range coverage line, never a completeness claim. */
@@ -115,6 +113,10 @@ export function ManagedChartCard({
   const isoScope = isoScopeText(result.scope)
   const coverageLine = coverageText(coverage)
   const isOutputLimit = state.kind === 'output_limit'
+  const scope = result.scope
+  const priorScope = scope.prior_reason
+    ? `Unavailable: ${UNAVAILABLE_REASON_TEXT[scope.prior_reason]}`
+    : `${scope.prior_date_start ?? '—'} to ${scope.prior_date_end ?? '—'}`
 
   return (
     <Paper
@@ -133,11 +135,13 @@ export function ManagedChartCard({
       <Stack direction="row" spacing={2} sx={{ flexWrap: 'wrap', mb: 1 }}>
         {measureLabel && <ScopeFragment label="Measure" value={measureLabel} />}
         {audience && <ScopeFragment label="Audience" value={audience} />}
-        {effectivePeriod && <ScopeFragment label="Period" value={effectivePeriod} />}
+        {effectivePeriod && scope.iso_year === null && <ScopeFragment label="Period" value={effectivePeriod} />}
       </Stack>
 
       <Stack direction="row" spacing={2} sx={{ flexWrap: 'wrap', mb: 1 }}>
         {isoScope && <ScopeFragment label="ISO scope" value={isoScope} />}
+        {isoScope && <ScopeFragment label="Current ISO period" value={`${scope.date_start ?? '—'} to ${scope.date_end ?? '—'}`} />}
+        {isoScope && <ScopeFragment label="Prior ISO period" value={priorScope} />}
         {referenceDate && (
           <ScopeFragment
             label="Reference"
@@ -146,6 +150,19 @@ export function ManagedChartCard({
         )}
         {coverageLine && <ScopeFragment label="Coverage" value={coverageLine} />}
       </Stack>
+
+      {scope.weekly_periods.length > 0 && (
+        <details style={{ marginBottom: 8 }}>
+          <summary>Weekly comparison periods ({scope.weekly_periods.length})</summary>
+          <Stack component="ul" spacing={1} sx={{ pl: 2, my: 1 }}>
+            {scope.weekly_periods.map((week) => (
+              <Typography component="li" variant="caption" key={`${week.iso_year}-${week.iso_week}`} sx={{ overflowWrap: 'anywhere' }}>
+                {`ISO ${week.iso_year}-W${String(week.iso_week).padStart(2, '0')}; Full week: ${week.week_start} to ${week.week_end}; Effective current: ${week.effective_start} to ${week.effective_end}; Current partial week: ${week.current_partial_week ? 'yes' : 'no'}; Prior full week: ${week.prior_reason ? `Unavailable: ${UNAVAILABLE_REASON_TEXT[week.prior_reason]}` : `${week.prior_start ?? '—'} to ${week.prior_end ?? '—'}`}`}
+              </Typography>
+            ))}
+          </Stack>
+        </details>
+      )}
 
       {isOutputLimit && (
         <Typography

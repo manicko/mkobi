@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { Data, Layout } from 'react-plotly.js'
 import type { PackageChartDefinition } from '../../../shared/types/api.types'
 import type {
@@ -58,6 +59,7 @@ function scope(overrides: Partial<ChartResult['scope']> = {}): ChartResult['scop
     iso_week_end: null,
     current_partial_week: false,
     active_week_threshold: null,
+    weekly_periods: [], prior_date_start: null, prior_date_end: null, prior_reason: null,
     ...overrides,
   }
 }
@@ -119,6 +121,67 @@ function renderCard(props: Partial<Parameters<typeof ManagedChartCard>[0]> = {})
 }
 
 describe('ManagedChartCard', () => {
+  it('expands supplied weekly clipping and complete prior weeks once per bucket across the ISO year boundary', async () => {
+    const user = userEvent.setup()
+    renderCard({ chart: chart({ kind: 'bar_line', period: 'iso_week_previous_year' }), result: result({ scope: scope({
+      date_start: '2025-12-27', date_end: '2026-01-06', current_partial_week: true,
+      weekly_periods: [
+        { iso_year: 2025, iso_week: 52, week_start: '2025-12-22', week_end: '2025-12-28', effective_start: '2025-12-27', effective_end: '2025-12-28', current_partial_week: true, prior_start: '2024-12-23', prior_end: '2024-12-29', prior_reason: null },
+        { iso_year: 2026, iso_week: 2, week_start: '2026-01-05', week_end: '2026-01-11', effective_start: '2026-01-05', effective_end: '2026-01-06', current_partial_week: true, prior_start: '2025-01-06', prior_end: '2025-01-12', prior_reason: null },
+      ],
+    }) }) })
+    await user.click(screen.getByText('Weekly comparison periods (2)'))
+    expect(screen.getByText('ISO 2025-W52; Full week: 2025-12-22 to 2025-12-28; Effective current: 2025-12-27 to 2025-12-28; Current partial week: yes; Prior full week: 2024-12-23 to 2024-12-29')).toBeVisible()
+    expect(screen.getByText('ISO 2026-W02; Full week: 2026-01-05 to 2026-01-11; Effective current: 2026-01-05 to 2026-01-06; Current partial week: yes; Prior full week: 2025-01-06 to 2025-01-12')).toBeVisible()
+    expect(screen.getAllByRole('listitem')).toHaveLength(2)
+    expect(screen.getByText(/Coverage:/)).toHaveTextContent('OBSERVED_ONLY')
+  })
+
+  it('keeps an impossible prior week53 explicit instead of substituting a week or zero', async () => {
+    const user = userEvent.setup()
+    renderCard({ chart: chart({ kind: 'bar_line', period: 'iso_week_previous_year' }), result: result({ scope: scope({
+      weekly_periods: [{ iso_year: 2026, iso_week: 53, week_start: '2026-12-28', week_end: '2027-01-03', effective_start: '2026-12-30', effective_end: '2027-01-01', current_partial_week: true, prior_start: null, prior_end: null, prior_reason: 'missing_iso_week' }],
+    }) }) })
+    await user.click(screen.getByText('Weekly comparison periods (1)'))
+    expect(screen.getByRole('listitem')).toHaveTextContent('Prior full week: Unavailable: missing ISO week')
+    expect(screen.getByRole('listitem')).toHaveTextContent('Effective current: 2026-12-30 to 2027-01-01')
+    expect(screen.getByRole('listitem')).not.toHaveTextContent('2025-W52')
+  })
+
+  it('shows Sunday server ISO dates and full prior baseline without a partial warning or profile-year scope', () => {
+    renderCard({ chart: chart({ kind: 'scatter', period: 'current_iso_ytd' }), effectivePeriod: 'Profile year 1999', referenceDate: '2026-01-18', result: result({ scope: scope({
+      iso_year: 2026, iso_week_start: 1, iso_week_end: 3,
+      date_start: '2025-12-29', date_end: '2026-01-18', profile_year: null, current_partial_week: false,
+      prior_date_start: '2024-12-30', prior_date_end: '2025-01-19', prior_reason: null,
+    }) }) })
+    expect(screen.getByText('Current ISO period: 2025-12-29 to 2026-01-18')).toBeVisible()
+    expect(screen.getByText('Prior ISO period: 2024-12-30 to 2025-01-19')).toBeVisible()
+    expect(screen.getByText('ISO scope: 2026 ISO W1–W3 (current partial week: no)')).toBeVisible()
+    expect(screen.getByText('Reference: 2026-01-18 (Europe/Podgorica)')).toBeVisible()
+    expect(screen.queryByText(/Profile year 1999/)).not.toBeInTheDocument()
+  })
+
+  it('shows the supplied G11 partial flag and impossible prior ISO scope independently of current dates', () => {
+    renderCard({ chart: chart({ kind: 'scatter', period: 'current_iso_ytd' }), referenceDate: '2026-12-31', result: result({ scope: scope({
+      iso_year: 2026, iso_week_start: 1, iso_week_end: 53,
+      date_start: '2025-12-29', date_end: '2026-12-31', current_partial_week: true,
+      prior_date_start: null, prior_date_end: null, prior_reason: 'missing_iso_week',
+    }) }) })
+    expect(screen.getByText('Current ISO period: 2025-12-29 to 2026-12-31')).toBeVisible()
+    expect(screen.getByText('Prior ISO period: Unavailable: missing ISO week')).toBeVisible()
+    expect(screen.getByText(/ISO scope:/)).toHaveTextContent('current partial week: yes')
+  })
+
+  it.each(['no_current_data', 'no_prior_data'] as const)('retains valid ISO windows when observations are %s', (reason) => {
+    renderCard({ chart: chart({ kind: 'scatter', period: 'current_iso_ytd' }), result: result({
+      scope: scope({ iso_year: 2026, iso_week_start: 1, iso_week_end: 3, date_start: '2025-12-29', date_end: '2026-01-18', prior_date_start: '2024-12-30', prior_date_end: '2025-01-19' }),
+      groups: [BRAND_A], scatter_points: [{ group: BRAND_A, iso_year: reason === 'no_current_data' ? 2026 : 2025, x: { value: null, reason }, y: { value: null, reason: 'no_defined_aww' }, active_weeks: { value: null, reason } }],
+    }) })
+    expect(screen.getByText('Prior ISO period: 2024-12-30 to 2025-01-19')).toBeVisible()
+    expect(screen.getByText(reason === 'no_current_data' ? 'No current-period data for this chart' : 'No prior-period data for this chart')).toBeVisible()
+    expect(screen.queryByText(/Prior ISO period: Unavailable/)).not.toBeInTheDocument()
+  })
+
   it('renders the chart body through the renderer with the literal value', () => {
     renderCard()
     expect(screen.getByTestId('managed-chart-card-c')).toBeInTheDocument()
@@ -152,6 +215,8 @@ describe('ManagedChartCard', () => {
           iso_week_start: 1,
           iso_week_end: 12,
           current_partial_week: true,
+          date_start: '2025-12-29', date_end: '2026-03-20',
+          prior_date_start: '2024-12-30', prior_date_end: '2025-03-23',
         }),
       }),
     })
@@ -225,8 +290,7 @@ describe('ManagedChartCard', () => {
     })
     // The label is a plain text node; no image element was created from it.
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
-    const trace = plotProps.last?.data[0] as unknown as { name: string }
-    expect(trace.name).toBe(htmlLabel)
+    expect(plotProps.last?.layout?.xaxis).toMatchObject({ ticktext: ['&lt;img src=x onerror=alert(1)&gt;'] })
   })
 
   it('keeps a pooled others group and a real OTHERS brand card distinct by chart id', () => {

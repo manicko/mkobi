@@ -16,6 +16,7 @@
  */
 
 import type {
+  DashboardQueryAnnotationKind,
   DashboardQueryCoverage,
   DashboardQueryGroupKind,
   DashboardQueryRowStatus,
@@ -160,6 +161,8 @@ export interface ComparisonLine {
 export interface ChartAnnotation {
   key: string
   value: TypedValue
+  kind: DashboardQueryAnnotationKind
+  dimensions: Record<string, string | number | null>
 }
 
 /**
@@ -207,12 +210,21 @@ export interface ChartResult {
 }
 
 /**
- * The effective row/profile/ISO scope one chart was calculated under.
- *
- * ``iso_week_start``/``iso_week_end`` carry the ISO week numbers; the business
- * date and timezone live on {@link QueryContext} and are never derived from the
- * browser clock.
+ * One returned ISO bucket's full week, clipped current dates and prior baseline.
  */
+export interface QueryWeekScope {
+  iso_year: number
+  iso_week: number
+  week_start: string
+  week_end: string
+  effective_start: string
+  effective_end: string
+  current_partial_week: boolean
+  prior_start: string | null
+  prior_end: string | null
+  prior_reason: DashboardQueryValueReason | null
+}
+
 export interface QueryScope {
   audience: string | null
   category: string | null
@@ -225,6 +237,10 @@ export interface QueryScope {
   iso_week_end: number | null
   current_partial_week: boolean
   active_week_threshold: number | null
+  weekly_periods: QueryWeekScope[]
+  prior_date_start: string | null
+  prior_date_end: string | null
+  prior_reason: DashboardQueryValueReason | null
 }
 
 /** Observed eligible-range evidence, never a source-completeness claim. */

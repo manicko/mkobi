@@ -40,6 +40,7 @@ import type {
 import { POOLED_OTHERS_GROUP_ID } from '../../../../shared/types/managedDashboard.types'
 import {
   PackageChartKind,
+  DashboardQueryAnnotationKind,
   DashboardQueryRowStatus,
   DashboardQueryValueReason,
 } from '../../../../shared/types/enums'
@@ -459,6 +460,7 @@ function annualBars(
   const data: Data[] = series.map((seriesId) => {
     const yValues: (number | null)[] = []
     const reasons: string[] = []
+    const text: string[] = []
     for (const category of categories) {
       const year = grouped ? seriesId : category
       const id = grouped ? category : seriesId
@@ -466,6 +468,7 @@ function annualBars(
       const value = numericValue(row?.values.value)
       yValues.push(value)
       reasons.push(gapReason(row?.values.value) ?? formatHoverValue(row?.values.value))
+      text.push(segmentLabel(chart, row))
     }
     const trace: Partial<PlotData> = {
       type: 'bar',
@@ -474,6 +477,8 @@ function annualBars(
       y: yValues,
       marker: { color: grouped ? ids.map((id) => colors.get(id) ?? GROUP_COLOR_PALETTE[0]) : colors.get(seriesId) },
       customdata: reasons,
+      text,
+      textposition: 'inside',
       ...(grouped ? {
         hovertext: ids.map((id, index) => `${escapeHtml(labels[index])}${groups.get(id)?.kind === 'others' ? ' (pooled)' : ''}`),
         hovertemplate: '%{hovertext}<br>%{customdata}<extra>%{fullData.name}</extra>',
@@ -492,6 +497,11 @@ function annualBars(
       legend: managedLegend(),
       ...categoryAxis('v'),
       ...absoluteValueAxis('v'),
+      ...(stacked && chart.show_totals ? {
+        annotations: stackTotalAnnotations(result, (dimensions) =>
+          typeof dimensions.year === 'number' && years.includes(String(dimensions.year)) ? String(dimensions.year) : null),
+        margin: { t: 80, r: 20, b: 40, l: 40 },
+      } : {}),
       ...(grouped ? { xaxis: {
         type: 'category', automargin: true,
         categoryorder: 'array', categoryarray: ids,
@@ -506,6 +516,35 @@ function annualBars(
 function formatHoverValue(value: TypedValue | undefined): string {
   const numeric = numericValue(value)
   return numeric === null ? '' : String(numeric)
+}
+
+/** Format a declared segment label from its supplied value or share. */
+function segmentLabel(chart: PackageChartDefinition, row: TypedRow | undefined): string {
+  if (chart.segment_labels === 'absolute') return formatHoverValue(row?.values.value)
+  const share = numericValue(row?.values.share)
+  return share === null ? '' : formatPercent(share)
+}
+
+/** Position supplied stack totals without deriving a total from segment rows. */
+function stackTotalAnnotations(
+  result: ChartResult,
+  categoryFor: (dimensions: ChartAnnotation['dimensions']) => string | null,
+): NonNullable<Partial<Layout>['annotations']> {
+  return result.annotations.flatMap((annotation) => {
+    if (annotation.kind !== DashboardQueryAnnotationKind.STACK_TOTAL) return []
+    const category = categoryFor(annotation.dimensions)
+    if (category === null) return []
+    const value = numericValue(annotation.value)
+    return [{
+      x: category, xref: 'x' as const,
+      y: value ?? 1, yref: value === null ? 'paper' as const : 'y' as const,
+      text: value === null
+        ? `Total unavailable: ${UNAVAILABLE_REASON_TEXT[valueReason(annotation.value) ?? DashboardQueryValueReason.NO_DATA]}`
+        : String(value),
+      showarrow: false, yanchor: 'bottom' as const, yshift: 6,
+      font: { size: 11 },
+    }]
+  })
 }
 
 /**
@@ -526,11 +565,13 @@ function annualShareBars(
   const data: Data[] = ids.map((id) => {
     const yValues: (number | null)[] = []
     const hover: string[] = []
+    const text: string[] = []
     for (const year of years) {
       const row = findRow(result.rows, (candidate) => String(candidate.key.year) === year && String(candidate.key.group) === id)
       const share = numericValue(row?.values.share)
       yValues.push(share === null ? null : toPercent(share))
       hover.push(share === null ? (gapReason(row?.values.share) ?? '') : formatPercent(share))
+      text.push(segmentLabel(chart, row))
     }
     const trace: Partial<PlotData> = {
       type: 'bar',
@@ -539,6 +580,7 @@ function annualShareBars(
       y: yValues,
       marker: { color: colors.get(id) },
       customdata: hover,
+      text, textposition: 'inside',
       hovertemplate: `%{x}<br>%{customdata}<extra>%{fullData.name}</extra>`,
     }
     return trace
@@ -578,6 +620,7 @@ function weeklyBarsWithPriorLine(
   const barTraces: Data[] = ids.map((id) => {
     const yValues: (number | null)[] = []
     const hover: string[] = []
+    const text: string[] = []
     for (const week of weeks) {
       const row = findRow(
         result.rows,
@@ -589,6 +632,7 @@ function weeklyBarsWithPriorLine(
       const value = numericValue(row?.values.value)
       yValues.push(value)
       hover.push(value === null ? (gapReason(row?.values.value) ?? '') : String(value))
+      text.push(segmentLabel(chart, row))
     }
     const trace: Partial<PlotData> = {
       type: 'bar',
@@ -597,6 +641,7 @@ function weeklyBarsWithPriorLine(
       y: yValues,
       marker: { color: colors.get(id) },
       customdata: hover,
+      text, textposition: 'inside',
       hovertemplate: `%{x}<br>%{customdata}<extra>%{fullData.name}</extra>`,
     }
     return trace
@@ -641,6 +686,13 @@ function weeklyBarsWithPriorLine(
       legend: managedLegend(),
       ...categoryAxis('v'),
       ...absoluteValueAxis('v'),
+      ...(chart.show_totals ? {
+        annotations: stackTotalAnnotations(result, (dimensions) => {
+          const week = weeks.find((candidate) => candidate.year === dimensions.iso_year && candidate.week === dimensions.iso_week)
+          return week?.label ?? null
+        }),
+        margin: { t: 80, r: 20, b: 40, l: 40 },
+      } : {}),
     },
     config: { responsive: true, displayModeBar: 'hover' },
   }
@@ -673,7 +725,9 @@ function orderedProfileGroupIds(result: ChartResult): string[] {
 
 /** The duration-average annotations indexed by group id. */
 function annotationsByGroup(annotations: readonly ChartAnnotation[]): Map<string, TypedValue> {
-  return new Map(annotations.map((annotation) => [annotation.key, annotation.value] as const))
+  return new Map(annotations.flatMap((annotation) =>
+    annotation.kind === DashboardQueryAnnotationKind.DURATION_AVERAGE && typeof annotation.dimensions.group === 'string'
+      ? [[annotation.dimensions.group, annotation.value] as const] : []))
 }
 
 /**
@@ -699,7 +753,7 @@ function profileStack(
 
   const groupLabelFor = (id: string): string => {
     const base = groupLabel(groups.get(id), id)
-    const average = averages.get(id)
+    const average = chart.show_duration_average ? averages.get(id) : undefined
     const seconds = numericValue(average)
     return seconds === null ? base : `${base} (${formatDurationAverage(seconds)})`
   }
@@ -716,13 +770,12 @@ function profileStack(
       if (percent) {
         const share = numericValue(row?.values.share)
         values.push(share === null ? null : toPercent(share))
-        text.push(share === null ? '' : formatPercent(share))
+        text.push(segmentLabel(chart, row))
         hover.push(share === null ? (gapReason(row?.values.share) ?? '') : formatPercent(share))
       } else {
         const value = numericValue(row?.values.value)
-        const share = numericValue(row?.values.share)
         values.push(value)
-        text.push(share === null ? '' : formatPercent(share))
+        text.push(segmentLabel(chart, row))
         hover.push(value === null ? (gapReason(row?.values.value) ?? '') : String(value))
       }
     }
@@ -737,10 +790,8 @@ function profileStack(
       hovertemplate: `%{customdata}<extra>%{fullData.name}</extra>`,
     }
     // G05 carries the distinct within-group percent as on-segment text.
-    if (!percent) {
-      trace.text = text
-      trace.textposition = 'inside'
-    }
+    trace.text = text
+    trace.textposition = 'inside'
     return trace
   })
 
@@ -1035,7 +1086,10 @@ function unavailableNote(
   const active = numericValue(point?.active_weeks)
   const reason =
     UNAVAILABLE_REASON_TEXT[valueReason(point?.y) ?? DashboardQueryValueReason.NO_DEFINED_AWW]
-  const activeText = active === null ? 'active weeks unavailable' : `active weeks ${active}`
+  const activeReason = valueReason(point?.active_weeks)
+  const activeText = active === null
+    ? `active weeks unavailable${activeReason ? ` (${UNAVAILABLE_REASON_TEXT[activeReason]})` : ''}`
+    : `active weeks ${active}`
   return `${escapeHtml(label)} (${year}): ${reason}; ${activeText}`
 }
 

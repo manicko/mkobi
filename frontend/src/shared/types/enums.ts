@@ -90,7 +90,6 @@ export type BarmodeEnum = (typeof BarmodeEnum)[keyof typeof BarmodeEnum]
  * not an undocumented absence.
  */
 export const SERVER_ONLY_FAMILIES = [
-  'DashboardQueryAnnotationKind',
   'IngestionBatchStatus',
   'IngestionMemberStatus',
   'IngestionCleanupStatus',
@@ -210,6 +209,12 @@ export const DashboardQueryGroupKind = {
   OTHERS: 'others',
 } as const
 export type DashboardQueryGroupKind = (typeof DashboardQueryGroupKind)[keyof typeof DashboardQueryGroupKind]
+
+export const DashboardQueryAnnotationKind = {
+  DURATION_AVERAGE: 'duration_average',
+  STACK_TOTAL: 'stack_total',
+} as const
+export type DashboardQueryAnnotationKind = (typeof DashboardQueryAnnotationKind)[keyof typeof DashboardQueryAnnotationKind]
 
 export const DashboardQueryRowStatus = {
   COMPLETE: 'complete',

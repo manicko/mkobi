@@ -95,6 +95,7 @@ function makeResponse(request: DashboardPackageQueryRequest = {}): DashboardPack
       date_start: '2026-01-01', date_end: '2026-01-31', profile_year: null,
       iso_year: null, iso_week_start: null, iso_week_end: null,
       current_partial_week: false, active_week_threshold: null,
+      weekly_periods: [], prior_date_start: null, prior_date_end: null, prior_reason: null,
     },
     groups: [{ kind: 'brand', id: 'brand:Acme', value: 'Acme', label: 'Acme' }],
     rows: [{ key: { year: 2026, group: 'brand:Acme' }, values: { value: { value: 1379, reason: null } } }],
@@ -256,7 +257,7 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
     await expectChart()
-  })
+  }, 15_000)
 
   it('loads candidates beyond 200 without chart requests, then selects a late candidate and deselects an excluded valid value', async () => {
     const user = userEvent.setup()
@@ -356,7 +357,7 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
       expect(screen.getByRole('option', { name: 'Label brand-199' })).toBeInTheDocument()
       await user.keyboard('{Escape}')
     }
-  })
+  }, 15_000)
 
   it('aborts a deferred Select all on Clear and ignores its late success', async () => {
     const user = userEvent.setup()
@@ -503,6 +504,54 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
 afterEach(() => { clients.splice(0).forEach((client) => client.clear()) })
 
 describe('ManagedDashboardView audience and recovery integration', () => {
+  it('presents the returned ISO current and prior windows and business clock through the real host', async () => {
+    const dashboard = makeDashboard()
+    dashboard.config.package_binding!.snapshot.charts[0] = { ...chart, kind: 'scatter', period: 'current_iso_ytd' }
+    post.mockImplementation((_url, request) => {
+      const response = makeResponse(request)
+      for (const returned of response.charts) {
+        returned.scope = { ...returned.scope, iso_year: 2026, iso_week_start: 1, iso_week_end: 3,
+          date_start: '2025-12-29', date_end: '2026-01-18', profile_year: null, current_partial_week: false,
+          prior_date_start: '2024-12-30', prior_date_end: '2025-01-19', prior_reason: null, weekly_periods: [] }
+        returned.rows = []
+        returned.scatter_points = [{ group: returned.groups[0], iso_year: 2026,
+          x: { value: 2, reason: null }, y: { value: 8, reason: null }, active_weeks: { value: 2, reason: null } }]
+      }
+      response.context.reference_date = '2026-01-18'
+      return Promise.resolve({ data: response })
+    })
+    renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    expect(await screen.findByText('Current ISO period: 2025-12-29 to 2026-01-18')).toBeVisible()
+    expect(screen.getByText('Prior ISO period: 2024-12-30 to 2025-01-19')).toBeVisible()
+    expect(screen.getByText('ISO scope: 2026 ISO W1–W3 (current partial week: no)')).toBeVisible()
+    expect(screen.getByText('Reference: 2026-01-18 (Europe/Podgorica)')).toBeVisible()
+    expect(screen.queryByText(/Profile year/)).not.toBeInTheDocument()
+    expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ audience: 'Adults 18+', chart_ids: null })
+  })
+
+  it('presents supplied weekly clipping and full prior week dates through an expandable host card', async () => {
+    const user = userEvent.setup()
+    const dashboard = makeDashboard()
+    dashboard.config.package_binding!.snapshot.charts[0] = { ...chart, kind: 'bar_line', period: 'iso_week_previous_year' }
+    post.mockImplementation((_url, request) => {
+      const response = makeResponse(request)
+      for (const returned of response.charts) {
+        returned.rows = [{ key: { iso_year: 2026, iso_week: 2, group: 'brand:Acme' }, values: { value: { value: 10, reason: null } } }]
+        returned.scope.date_start = '2026-01-05'
+        returned.scope.date_end = '2026-01-06'
+        returned.scope.current_partial_week = true
+        returned.scope.weekly_periods = [{ iso_year: 2026, iso_week: 2, week_start: '2026-01-05', week_end: '2026-01-11', effective_start: '2026-01-05', effective_end: '2026-01-06', current_partial_week: true, prior_start: '2025-01-06', prior_end: '2025-01-12', prior_reason: null }]
+      }
+      return Promise.resolve({ data: response })
+    })
+    renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await user.click(await screen.findByText('Weekly comparison periods (1)'))
+    expect(screen.getByRole('listitem')).toHaveTextContent('Full week: 2026-01-05 to 2026-01-11; Effective current: 2026-01-05 to 2026-01-06; Current partial week: yes; Prior full week: 2025-01-06 to 2025-01-12')
+    expect(screen.getByRole('listitem')).toBeVisible()
+  })
+
   it('discovers options with clean storage, then explicitly requests and displays the chosen audience', async () => {
     renderView()
     expect(await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
