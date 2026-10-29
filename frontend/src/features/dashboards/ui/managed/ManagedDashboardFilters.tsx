@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
-import type { ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { FocusEvent, ReactNode } from 'react'
 import {
   Alert,
   Box,
+  Button,
   Checkbox,
   Chip,
   CircularProgress,
@@ -61,7 +62,17 @@ export const MANAGED_INVALID_SELECTION_MESSAGE =
 /** The empty-selection hint for a multiselect that means "all". */
 export const MANAGED_ALL_SELECTION_LABEL = 'All'
 
-interface ManagedDashboardFiltersProps {
+export interface ManagedOptionActions {
+  onSelectAll?: (controlId: string) => void
+  onLoadMore?: (controlId: string) => void
+  onRetryOptions?: (controlId: string) => void
+  busyControlId?: string | null
+  optionErrors?: Record<string, string>
+  hasMoreOptions?: Record<string, boolean>
+  optionActionsDisabled?: boolean
+}
+
+interface ManagedDashboardFiltersProps extends ManagedOptionActions {
   filters: PackageFilterDefinition[]
   topFilterIds: string[]
   selections: ManagedControlSelections
@@ -70,9 +81,6 @@ interface ManagedDashboardFiltersProps {
   invalidByControl: Record<string, string[]>
   measureCatalog: MeasureOption[]
   observedRange: ManagedObservedRange
-  onSelectAll?: (controlId: string) => void
-  busyControlId?: string | null
-  selectAllError?: string | null
   headerExtra?: ReactNode
 }
 
@@ -112,8 +120,12 @@ export function ManagedDashboardFilters({
   measureCatalog,
   observedRange,
   onSelectAll,
+  onLoadMore,
+  onRetryOptions,
   busyControlId,
-  selectAllError,
+  optionErrors,
+  hasMoreOptions,
+  optionActionsDisabled,
   headerExtra,
 }: ManagedDashboardFiltersProps) {
   const controls = topControls(filters, topFilterIds)
@@ -146,8 +158,12 @@ export function ManagedDashboardFilters({
               invalidValues={invalidByControl[filter.id] ?? []}
               observedRange={observedRange}
               onSelectAll={onSelectAll}
+              onLoadMore={onLoadMore}
+              onRetryOptions={onRetryOptions}
+              hasMore={hasMoreOptions?.[filter.id]}
               busy={busyControlId === filter.id}
-              selectAllError={busyControlId === filter.id ? selectAllError : null}
+              actionError={optionErrors?.[filter.id]}
+              actionsDisabled={optionActionsDisabled || !!busyControlId}
             />
           </Box>
         ))}
@@ -165,8 +181,12 @@ export interface ManagedFilterControlProps {
   invalidValues: string[]
   observedRange: ManagedObservedRange
   onSelectAll?: (controlId: string) => void
+  onLoadMore?: (controlId: string) => void
+  onRetryOptions?: (controlId: string) => void
+  hasMore?: boolean
+  actionsDisabled?: boolean
   busy?: boolean
-  selectAllError?: string | null
+  actionError?: string | null
 }
 
 /**
@@ -185,8 +205,12 @@ export function ManagedFilterControl({
   invalidValues,
   observedRange,
   onSelectAll,
+  onLoadMore,
+  onRetryOptions,
+  hasMore,
+  actionsDisabled,
   busy,
-  selectAllError,
+  actionError,
 }: ManagedFilterControlProps) {
   const slot = resolveRequestSlot(filter)
   const label = filter.label
@@ -199,7 +223,8 @@ export function ManagedFilterControl({
     )
   }
 
-  switch (filter.kind) {
+  const renderControl = () => {
+    switch (filter.kind) {
     case PackageControlKind.SELECT:
       return (
         <SelectControl
@@ -222,9 +247,6 @@ export function ManagedFilterControl({
           onChange={onChange}
           options={options}
           invalidValues={invalidValues}
-          onSelectAll={onSelectAll}
-          busy={busy}
-          selectAllError={selectAllError}
         />
       )
 
@@ -265,7 +287,29 @@ export function ManagedFilterControl({
           {`Filter "${label}" ${UNSUPPORTED_MANAGED_CONTROL_MESSAGE}`}
         </Alert>
       )
+    }
   }
+  const optionBacked = filter.kind === PackageControlKind.SELECT ||
+    filter.kind === PackageControlKind.MULTISELECT || filter.kind === PackageControlKind.SEGMENTED
+  return (
+    <Stack spacing={1}>
+      {renderControl()}
+      {optionBacked && (
+        <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
+          {filter.select_all_and_clear && (
+            <>
+              <Button size="small" disabled={actionsDisabled} onClick={() => onSelectAll?.(filter.id)}>Select all</Button>
+              <Button size="small" onClick={() => onChange([])}>Clear</Button>
+            </>
+          )}
+          {hasMore && <Button size="small" disabled={actionsDisabled} onClick={() => onLoadMore?.(filter.id)}>Load more</Button>}
+          {actionError && <Button size="small" disabled={actionsDisabled} onClick={() => onRetryOptions?.(filter.id)}>Retry</Button>}
+        </Stack>
+      )}
+      {busy && <Stack direction="row" spacing={1}><CircularProgress size={16} /><Typography variant="caption">Loading options…</Typography></Stack>}
+      {actionError && <FormHelperText error role="alert">{actionError}</FormHelperText>}
+    </Stack>
+  )
 }
 
 function isInterval(value: ManagedControlValue | undefined): value is QueryDateInterval {
@@ -324,9 +368,6 @@ interface MultiSelectControlProps {
   onChange: (value: ManagedControlValue) => void
   options: OptionValue[]
   invalidValues: string[]
-  onSelectAll?: (controlId: string) => void
-  busy?: boolean
-  selectAllError?: string | null
 }
 
 function MultiSelectControl({
@@ -336,14 +377,25 @@ function MultiSelectControl({
   onChange,
   options,
   invalidValues,
-  onSelectAll,
-  busy,
-  selectAllError,
 }: MultiSelectControlProps) {
   const emptyHint =
     filter.unselected_label ?? MANAGED_ALL_SELECTION_LABEL
   const invalid = invalidValues.length > 0
   const selectAllId = `managed-multiselect-${filter.id}`
+  const listRef = useRef<HTMLUListElement>(null)
+  const menuOpenRef = useRef(false)
+  const focusedOptionRef = useRef<HTMLElement | null>(null)
+
+  useLayoutEffect(() => {
+    const list = listRef.current
+    // A context refresh may remove the focused candidate before validity adds
+    // it back as a selected option. Keep keyboard events inside the open menu.
+    const focused = focusedOptionRef.current
+    if (menuOpenRef.current && list && focused && !focused.isConnected &&
+      list.ownerDocument.activeElement === list.ownerDocument.body) {
+      list.focus()
+    }
+  }, [options])
 
   return (
     <FormControl fullWidth size="small" error={invalid}>
@@ -353,6 +405,8 @@ function MultiSelectControl({
         labelId={selectAllId}
         label={label}
         value={values}
+        onOpen={() => { menuOpenRef.current = true }}
+        onClose={() => { menuOpenRef.current = false; focusedOptionRef.current = null }}
         onChange={(event: SelectChangeEvent<string[]>) => {
           const raw = event.target.value
           onChange(typeof raw === 'string' ? raw.split(',') : [...raw])
@@ -369,38 +423,26 @@ function MultiSelectControl({
             </Box>
           )
         }}
-        MenuProps={{ autoFocus: false }}
+        MenuProps={{ slotProps: { list: {
+          ref: listRef,
+          onFocusCapture: (event: FocusEvent<HTMLUListElement>) => { focusedOptionRef.current = event.target },
+          onBlurCapture: (event: FocusEvent<HTMLUListElement>) => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+              focusedOptionRef.current = null
+            }
+          },
+        } } }}
       >
-        {filter.select_all_and_clear && (
-          <MenuItem
-            value="__select_all__"
-            onClick={(event) => {
-              event.preventDefault()
-              event.stopPropagation()
-              onSelectAll?.(filter.id)
-            }}
-            disabled={busy}
-          >
-            {busy && <CircularProgress size={16} sx={{ mr: 1 }} />}
-            <ListItemText primary={busy ? MANAGED_OPTION_BUSY_MESSAGE : 'Select all'} />
-          </MenuItem>
-        )}
         {options.map((option) => (
           <MenuItem key={option.value} value={option.value}>
             <Checkbox checked={values.includes(option.value)} />
             <ListItemText primary={option.label} />
           </MenuItem>
         ))}
-        {filter.select_all_and_clear && (
-          <MenuItem value="__clear_all__" onClick={() => onChange([])}>
-            <ListItemText primary="Clear" />
-          </MenuItem>
-        )}
       </Select>
       {invalid && (
         <FormHelperText>{MANAGED_INVALID_SELECTION_MESSAGE}</FormHelperText>
       )}
-      {selectAllError && <FormHelperText error>{selectAllError}</FormHelperText>}
     </FormControl>
   )
 }

@@ -37,10 +37,12 @@ import { ErrorCode } from '../../../shared/types/enums'
 import {
   DEFAULT_OPTION_PAGE_LIMIT,
   MAX_OPTION_PAGE_LIMIT,
+  MAX_SELECTION_VALUES,
 } from '../../../shared/types/managedDashboard.types'
 import type {
   DashboardPackageQueryRequest,
   DashboardPackageQueryResponse,
+  DashboardQueryGeneration,
   ExpectedGeneration,
   QueryDateInterval,
   QueryOptionControl,
@@ -58,6 +60,15 @@ export const MANAGED_OPTION_PAGE_KEY_PREFIX = 'managedOptionPage' as const
  * instability surfaces as an explicit conflict state rather than looping.
  */
 export const MAX_GENERATION_RETRIES = 1
+
+/** Complete wire identity, including null publication and reset epochs. */
+export function managedGenerationSignature(generation: DashboardQueryGeneration): string {
+  return JSON.stringify([
+    generation.dashboard_id, generation.package_key, generation.schema_version,
+    generation.version, generation.definition_revision, generation.data_contract_fingerprint,
+    generation.fingerprint, generation.published_revision, generation.reset_epoch,
+  ])
+}
 
 /**
  * The selection inputs that scope a managed query. Every field influences the
@@ -508,6 +519,8 @@ export interface ManagedOptionPageParams {
   limit?: number
   enabled?: boolean
   refreshGeneration?: () => Promise<ManagedGenerationRefresh | null>
+  signal?: AbortSignal
+  operationId?: number
 }
 
 /** Clamp a requested page limit into the accepted bounds. */
@@ -592,6 +605,8 @@ export function useManagedOptionPage(
     limit = DEFAULT_OPTION_PAGE_LIMIT,
     enabled = true,
     refreshGeneration,
+    signal: operationSignal,
+    operationId,
   } = params
 
   const accessToken = useAuthToken()
@@ -599,14 +614,14 @@ export function useManagedOptionPage(
   const pageLimit = clampPageLimit(limit)
   const controlKey = [...controlIds].sort().join('+')
   const discovery = controlIds.length > 1
-  const queryKey = managedOptionPageQueryKey(
+  const queryKey = [...managedOptionPageQueryKey(
     dashboardId,
     generationFingerprint,
     discovery ? MANAGED_DISCOVERY_PAGE_KEY : controlKey,
     offset,
     pageLimit,
     contextSignature
-  )
+  ), expectedGeneration, operationId]
   const keyId = JSON.stringify(queryKey)
 
   const query = useQuery<DashboardPackageQueryResponse, Error>({
@@ -617,7 +632,7 @@ export function useManagedOptionPage(
           dashboardId,
           optionRequest(context, controlIds, offset, pageLimit),
           {
-            signal,
+            signal: operationSignal ? AbortSignal.any([signal, operationSignal]) : signal,
             generationFingerprint,
             expectedGeneration,
             hooks: { refreshGeneration },
@@ -646,6 +661,8 @@ export interface ManagedEnumerationResult {
    */
   complete: boolean
   restartCount: number
+  generation: DashboardQueryGeneration | null
+  validSelectedValues: string[]
 }
 
 /** Options accepted by {@link enumerateAllOptionValues}. */
@@ -660,8 +677,7 @@ export interface EnumerateOptionValuesOptions {
  * Enumerate EVERY page of one control's options under one generation.
  *
  * The loop walks ``offset`` from zero until it has read ``total_count`` values,
- * and rejects any page whose generation fingerprint differs from the first page
- * read in this pass. On a generation change it discards the partial enumeration
+ * and compares every field of each page's generation. On a generation change it discards the partial enumeration
  * and restarts from zero with a refreshed expected generation, bounded by
  * ``MAX_SELECT_ALL_RESTARTS``. A partial, cross-generation or over-limit
  * enumeration is returned with ``complete: false`` and must never be committed as
@@ -676,18 +692,30 @@ export async function enumerateAllOptionValues(
   let restarts = 0
   let generation = options.generationFingerprint
   let expected = options.expectedGeneration ?? null
+  const immutableContext: ManagedQueryContextInput = {
+    ...context,
+    advertisers: [...(context.advertisers ?? [])],
+    display_brands: [...(context.display_brands ?? [])],
+    date_interval: context.date_interval ? { ...context.date_interval } : null,
+  }
+  const incomplete = (totalCount: number): ManagedEnumerationResult => ({
+    controlId, values: [], totalCount, complete: false, restartCount: restarts,
+    generation: null, validSelectedValues: [],
+  })
 
   for (;;) {
-    const collected: string[] = []
+    const collected = new Set<string>()
     let offset = 0
     let totalCount = 0
-    let passFingerprint: string | null = null
+    let passGeneration: DashboardQueryGeneration | null = null
+    let validSelectedValues: string[] = []
     let incoherent = false
 
     for (;;) {
+      options.signal?.throwIfAborted()
       const response = await requestManagedOptions(
         dashboardId,
-        context,
+        immutableContext,
         [controlId],
         offset,
         MAX_OPTION_PAGE_LIMIT,
@@ -698,68 +726,55 @@ export async function enumerateAllOptionValues(
           hooks: options.hooks,
         }
       )
-      if (passFingerprint === null) {
-        passFingerprint = response.generation.fingerprint
-      } else if (response.generation.fingerprint !== passFingerprint) {
-        // The generation moved between pages: the partial union is unusable.
+      options.signal?.throwIfAborted()
+      if (passGeneration === null) {
+        passGeneration = response.generation
+      } else if (managedGenerationSignature(response.generation) !== managedGenerationSignature(passGeneration)) {
         incoherent = true
         break
       }
       const page = response.options.find(
         (candidate) => candidate.control_id === controlId
       )
-      if (!page) {
-        return {
-          controlId,
-          values: collected,
-          totalCount,
-          complete: false,
-          restartCount: restarts,
-        }
+      if (!page || page.offset !== offset || page.limit <= 0) return incomplete(totalCount)
+      if (offset === 0) {
+        totalCount = page.total_count
+        validSelectedValues = [...(page.validity?.valid ?? [])]
+      } else if (page.total_count !== totalCount) {
+        incoherent = true
+        break
       }
-      totalCount = page.total_count
       for (const value of page.values) {
-        if (!collected.includes(value.value)) {
-          collected.push(value.value)
-        }
+        collected.add(value.value)
       }
+      if (new Set([...collected, ...validSelectedValues]).size > MAX_SELECTION_VALUES) return incomplete(totalCount)
       offset += page.limit
-      if (page.limit <= 0 || offset >= totalCount) {
+      if (offset >= totalCount) {
         break
       }
     }
 
-    if (!incoherent && collected.length >= totalCount) {
+    if (!incoherent && collected.size === totalCount) {
       return {
         controlId,
-        values: collected,
+        values: [...collected].sort(),
         totalCount,
         complete: true,
         restartCount: restarts,
+        generation: passGeneration,
+        validSelectedValues,
       }
     }
 
     // A short or cross-generation read means the generation moved under us.
     // Restart from zero, bounded, under a refreshed generation.
     if (restarts >= MAX_SELECT_ALL_RESTARTS || !options.hooks?.refreshGeneration) {
-      return {
-        controlId,
-        values: collected,
-        totalCount,
-        complete: false,
-        restartCount: restarts,
-      }
+      return incomplete(totalCount)
     }
+    options.signal?.throwIfAborted()
     const refreshed = await options.hooks.refreshGeneration()
-    if (!refreshed) {
-      return {
-        controlId,
-        values: collected,
-        totalCount,
-        complete: false,
-        restartCount: restarts,
-      }
-    }
+    options.signal?.throwIfAborted()
+    if (!refreshed) return incomplete(totalCount)
     restarts += 1
     generation = refreshed.generationFingerprint
     expected = refreshed.expectedGeneration

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import type { PackageFilterDefinition } from '../../../shared/types/api.types'
 import { PackageControlKind } from '../../../shared/types/enums'
 import type { OptionPage } from '../../../shared/types/managedDashboard.types'
@@ -151,14 +153,16 @@ describe('ManagedDashboardFilters', () => {
     expect(screen.getByText(MANAGED_INVALID_SELECTION_MESSAGE)).toBeInTheDocument()
   })
 
-  it('fires onSelectAll from the multiselect select-all action', () => {
+  it('activates external actions by pointer and keyboard without changing the Select value', async () => {
+    const user = userEvent.setup()
     const onSelectAll = vi.fn()
+    const onChange = vi.fn()
     render(
       <ManagedDashboardFilters
         filters={[advertisers]}
         topFilterIds={['advertisers']}
         selections={{ advertisers: [] }}
-        onChange={vi.fn()}
+        onChange={onChange}
         optionPages={optionPages}
         invalidByControl={{}}
         measureCatalog={[]}
@@ -167,8 +171,106 @@ describe('ManagedDashboardFilters', () => {
       />,
     )
 
-    fireEvent.mouseDown(screen.getByRole('combobox'))
-    fireEvent.click(screen.getByText('Select all'))
-    expect(onSelectAll).toHaveBeenCalledWith('advertisers')
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
+    expect(onSelectAll).toHaveBeenCalledExactlyOnceWith('advertisers')
+    expect(onChange).not.toHaveBeenCalled()
+    expect(screen.queryByRole('option')).not.toBeInTheDocument()
+    screen.getByRole('button', { name: 'Clear' }).focus()
+    await user.keyboard('{Enter}')
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('advertisers', [])
+    expect(onSelectAll).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['{Enter}', ' '])('opens with keyboard %s and toggles with Enter using natural menu focus', async (key) => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    function Controls() {
+      const [values, setValues] = useState<string[]>([])
+      return <ManagedDashboardFilters
+        filters={[advertisers]} topFilterIds={['advertisers']} selections={{ advertisers: values }}
+        onChange={(id, value) => { onChange(id, value); setValues(value as string[]) }}
+        optionPages={optionPages} invalidByControl={{}} measureCatalog={[]} observedRange={observedRange}
+      />
+    }
+    render(<Controls />)
+    await user.tab()
+    expect(screen.getByRole('combobox')).toHaveFocus()
+    await user.keyboard(key)
+    expect(screen.getByRole('option', { name: 'Brand One' })).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('option', { name: 'Brand Two' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(onChange).toHaveBeenLastCalledWith('advertisers', ['adv-2'])
+    expect(screen.getByRole('option', { name: 'Brand Two' })).toHaveAttribute('aria-selected', 'true')
+    await user.keyboard('{Enter}')
+    expect(onChange).toHaveBeenLastCalledWith('advertisers', [])
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('combobox')).toHaveFocus()
+  })
+
+  it.each(['closed', 'external'] as const)('keeps %s focus after options refresh with the menu closed', async (target) => {
+    const user = userEvent.setup()
+    const control = { ...advertisers, select_all_and_clear: false }
+    const view = (pages: Record<string, OptionPage>) => <>
+      <ManagedDashboardFilters
+        filters={[control]} topFilterIds={['advertisers']} selections={{ advertisers: [] }} onChange={vi.fn()}
+        optionPages={pages} invalidByControl={{}} measureCatalog={[]} observedRange={observedRange}
+      />
+      <button>Elsewhere</button>
+    </>
+    const { rerender } = render(view(optionPages))
+    await user.tab()
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('option', { name: 'Brand One' })).toHaveFocus()
+    await user.keyboard('{Escape}')
+    if (target === 'external') await user.tab()
+    const focused = target === 'external' ? screen.getByRole('button', { name: 'Elsewhere' }) : screen.getByRole('combobox')
+    expect(focused).toHaveFocus()
+    rerender(view({ advertisers: { ...optionPages.advertisers, values: [] } }))
+    expect(focused).toHaveFocus()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  })
+
+  it('keeps the connected focused option when another option disappears', async () => {
+    const user = userEvent.setup()
+    const view = (pages: Record<string, OptionPage>) => <ManagedDashboardFilters
+      filters={[advertisers]} topFilterIds={['advertisers']} selections={{ advertisers: [] }} onChange={vi.fn()}
+      optionPages={pages} invalidByControl={{}} measureCatalog={[]} observedRange={observedRange}
+    />
+    const { rerender } = render(view(optionPages))
+    await user.tab()
+    await user.keyboard('{ArrowDown}{ArrowDown}')
+    const focused = screen.getByRole('option', { name: 'Brand Two' })
+    expect(focused).toHaveFocus()
+    rerender(view({ advertisers: { ...optionPages.advertisers, values: [optionPages.advertisers.values[1]] } }))
+    expect(focused).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('combobox')).toHaveFocus()
+  })
+
+  it.each(['__select_all__', '__clear_all__'])('allows the exact source value %s as an ordinary option', async (value) => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    render(<ManagedDashboardFilters
+      filters={[advertisers]} topFilterIds={['advertisers']} selections={{ advertisers: [] }} onChange={onChange}
+      optionPages={{ advertisers: { ...optionPages.advertisers, values: [{ value, label: value }] } }}
+      invalidByControl={{}} measureCatalog={[]} observedRange={observedRange}
+    />)
+    await user.click(screen.getByRole('combobox'))
+    await user.click(screen.getByRole('option', { name: value }))
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('advertisers', [value])
+  })
+
+  it('keeps a control error and Retry action visible after busy ends', () => {
+    const retry = vi.fn()
+    render(<ManagedDashboardFilters
+      filters={[advertisers]} topFilterIds={['advertisers']} selections={{ advertisers: [] }} onChange={vi.fn()}
+      optionPages={optionPages} invalidByControl={{}} measureCatalog={[]} observedRange={observedRange}
+      busyControlId={null} optionErrors={{ advertisers: 'Page failed' }} onRetryOptions={retry}
+    />)
+    expect(screen.getByRole('alert')).toHaveTextContent('Page failed')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retry).toHaveBeenCalledExactlyOnceWith('advertisers')
   })
 })

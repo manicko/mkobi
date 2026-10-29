@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import type { DashboardPackageQueryResponse } from '../../../shared/types/managedDashboard.types'
+import type { DashboardPackageQueryResponse, DashboardPackageQueryRequest } from '../../../shared/types/managedDashboard.types'
 
 // ---------------------------------------------------------------------------
 // The managed query client is the generation-safe boundary for B05-A. These
@@ -42,6 +42,8 @@ import {
   SupersededManagedRequestError,
   type ManagedQueryContextInput,
   type ManagedGenerationRefresh,
+  enumerateAllOptionValues,
+  MAX_SELECT_ALL_RESTARTS,
 } from '../api/managedDashboardApi'
 
 /** A minimal response whose shape matches the accepted B04 contract. */
@@ -102,6 +104,93 @@ function newClient(): QueryClient {
 beforeEach(() => {
   post.mockReset()
   post.mockResolvedValue({ data: makeResponse() })
+})
+
+describe('complete candidate enumeration', () => {
+  const values = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => `${prefix}-${index}`)
+  function page(
+    candidates: string[], offset: number, totalCount: number,
+    generation: Partial<DashboardPackageQueryResponse['generation']> = {},
+    valid: string[] = [],
+  ): DashboardPackageQueryResponse {
+    const response = makeResponse()
+    return {
+      ...response, generation: { ...response.generation, ...generation },
+      options: [{ control_id: 'brands', offset, limit: 200, total_count: totalCount,
+        values: candidates.map((value) => ({ value, label: value })),
+        validity: { control_id: 'brands', valid, invalid: [] } }],
+    }
+  }
+  const expected = { fingerprint: 'fp', definition_revision: 1, published_revision: 1, reset_epoch: 0 }
+
+  it('enumerates more than 200 candidates under immutable context and returns accepted selected validity', async () => {
+    const context = { audience: 'A', display_brands: ['selected'], advertisers: ['original'] }
+    post.mockImplementation((_url, body) => {
+      const request = body as DashboardPackageQueryRequest
+      const offset = request.options![0].offset
+      context.advertisers[0] = 'mutated'
+      context.display_brands.push('intermediate')
+      return Promise.resolve({ data: page(offset === 0 ? values('candidate', 200) : ['last'], offset, 201, {}, ['selected']) })
+    })
+    const result = await enumerateAllOptionValues('dash-1', context, 'brands', { generationFingerprint: 'fp', expectedGeneration: expected })
+    expect(result).toMatchObject({ complete: true, totalCount: 201, generation: makeResponse().generation, validSelectedValues: ['selected'] })
+    expect(result.values).toEqual([...values('candidate', 200), 'last'].sort())
+    expect(post.mock.calls.map((call) => call[1])).toEqual([
+      expect.objectContaining({ chart_ids: [], display_brands: ['selected'], advertisers: ['original'], options: [{ control_id: 'brands', offset: 0, limit: 200 }] }),
+      expect.objectContaining({ chart_ids: [], display_brands: ['selected'], advertisers: ['original'], options: [{ control_id: 'brands', offset: 200, limit: 200 }] }),
+    ])
+  })
+
+  it.each([
+    { dashboard_id: 'other' }, { package_key: 'other' }, { schema_version: 2 },
+    { version: '2.0.0' }, { definition_revision: 2 }, { data_contract_fingerprint: 'other' },
+    { fingerprint: 'other' }, { published_revision: 2 }, { reset_epoch: 1 },
+  ])('discards all partial candidates and restarts from zero for generation drift %j', async (changed) => {
+    post.mockResolvedValueOnce({ data: page(values('old', 200), 0, 201) })
+      .mockResolvedValueOnce({ data: page(['mixed'], 200, 201, changed) })
+      .mockResolvedValueOnce({ data: page(['fresh'], 0, 1, changed) })
+    const refreshGeneration = vi.fn(() => Promise.resolve({ generationFingerprint: changed.fingerprint ?? 'fp', expectedGeneration: { ...expected, ...changed } }))
+    const result = await enumerateAllOptionValues('dash-1', {}, 'brands', { generationFingerprint: 'fp', hooks: { refreshGeneration } })
+    expect(result).toMatchObject({ complete: true, values: ['fresh'], restartCount: 1, generation: { ...makeResponse().generation, ...changed } })
+    expect(post.mock.calls.map((call) => (call[1] as DashboardPackageQueryRequest).options![0].offset)).toEqual([0, 200, 0])
+  })
+
+  it('distinguishes an unpublished generation from the first publication under the same fingerprint', async () => {
+    post.mockResolvedValueOnce({ data: page(values('unpublished', 200), 0, 201, { published_revision: null }) })
+      .mockResolvedValueOnce({ data: page(['published'], 200, 201, { published_revision: 1 }) })
+    const result = await enumerateAllOptionValues('dash-1', {}, 'brands', { generationFingerprint: 'fp' })
+    expect(result).toMatchObject({ complete: false, values: [], generation: null })
+  })
+
+  it('bounds unstable restarts and returns no partial candidates after exhaustion', async () => {
+    post.mockImplementation((_url, body) => {
+      const offset = (body as DashboardPackageQueryRequest).options![0].offset
+      return Promise.resolve({ data: page(offset ? ['mixed'] : values('partial', 200), offset, 201, { reset_epoch: offset ? 1 : 0 }) })
+    })
+    const refreshGeneration = vi.fn(() => Promise.resolve({ generationFingerprint: 'fp', expectedGeneration: expected }))
+    const result = await enumerateAllOptionValues('dash-1', {}, 'brands', { generationFingerprint: 'fp', hooks: { refreshGeneration } })
+    expect(result).toMatchObject({ complete: false, values: [], generation: null, restartCount: MAX_SELECT_ALL_RESTARTS })
+    expect(refreshGeneration).toHaveBeenCalledTimes(MAX_SELECT_ALL_RESTARTS)
+    expect(post).toHaveBeenCalledTimes(4)
+  })
+
+  it('refuses a candidate and valid-selection union over the selection bound', async () => {
+    post.mockResolvedValue({ data: page(['candidate'], 0, 1, {}, values('selected', 10_000)) })
+    expect(await enumerateAllOptionValues('dash-1', {}, 'brands', { generationFingerprint: 'fp' })).toMatchObject({ complete: false, values: [] })
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not accept a deferred page after abort or continue to the next page', async () => {
+    let resolve!: (value: { data: DashboardPackageQueryResponse }) => void
+    post.mockImplementation(() => new Promise((done) => { resolve = done }))
+    const controller = new AbortController()
+    const result = enumerateAllOptionValues('dash-1', {}, 'brands', { generationFingerprint: 'fp', signal: controller.signal })
+    const assertion = expect(result).rejects.toThrow()
+    controller.abort()
+    resolve({ data: page(values('late', 200), 0, 201) })
+    await assertion
+    expect(post).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('managedDashboardApi.request — request shape and abort', () => {

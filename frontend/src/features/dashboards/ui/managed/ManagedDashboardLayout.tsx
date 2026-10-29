@@ -36,7 +36,7 @@ import {
   type ManagedControlValue,
   type ManagedObservedRange,
 } from '../../model/managedDashboardState'
-import { ManagedFilterControl } from './ManagedDashboardFilters'
+import { ManagedFilterControl, type ManagedOptionActions } from './ManagedDashboardFilters'
 import {
   UNKNOWN_CHART_REFERENCE_MESSAGE,
   UNKNOWN_FILTER_REFERENCE_MESSAGE,
@@ -45,7 +45,7 @@ import {
   sectionGridColumns,
 } from './managedDashboardLayoutState'
 
-export interface ManagedDashboardLayoutProps {
+export interface ManagedDashboardLayoutProps extends ManagedOptionActions {
   layout: PackageLayoutDefinition
   /** The declared charts, resolved to a card by chart id. */
   charts: PackageChartDefinition[]
@@ -58,9 +58,6 @@ export interface ManagedDashboardLayoutProps {
   measureCatalog: MeasureOption[]
   observedRange: ManagedObservedRange
   renderChart: (chart: PackageChartDefinition) => ReactNode
-  onSelectAll?: (controlId: string) => void
-  busyControlId?: string | null
-  selectAllError?: string | null
 }
 
 /**
@@ -79,8 +76,12 @@ export function ManagedDashboardLayout({
   observedRange,
   renderChart,
   onSelectAll,
+  onLoadMore,
+  onRetryOptions,
   busyControlId,
-  selectAllError,
+  optionErrors,
+  hasMoreOptions,
+  optionActionsDisabled,
 }: ManagedDashboardLayoutProps) {
   const sections = resolveLayoutSections(
     layout,
@@ -124,10 +125,12 @@ export function ManagedDashboardLayout({
                         invalidValues={invalidByControl[filter.id] ?? []}
                         observedRange={observedRange}
                         onSelectAll={onSelectAll}
+                        onLoadMore={onLoadMore}
+                        onRetryOptions={onRetryOptions}
+                        hasMore={hasMoreOptions?.[filter.id]}
                         busy={busyControlId === filter.id}
-                        selectAllError={
-                          busyControlId === filter.id ? selectAllError : null
-                        }
+                        actionError={optionErrors?.[filter.id]}
+                        actionsDisabled={optionActionsDisabled || !!busyControlId}
                       />
                     </Box>
                   ))}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Alert, CircularProgress, Stack, Typography, Paper } from '@mui/material'
 import { useQueryClient } from '@tanstack/react-query'
 import type { DashboardDetail } from '../../../../shared/types/api.types'
@@ -6,6 +6,7 @@ import type { PackageChartDefinition } from '../../../../shared/types/api.types'
 import { ErrorCode } from '../../../../shared/types/enums'
 import {
   DEFAULT_OPTION_PAGE_LIMIT,
+  MAX_SELECTION_VALUES,
   type ChartResult,
   type DashboardPackageQueryResponse,
   type OptionPage,
@@ -14,6 +15,10 @@ import {
 import {
   useManagedDashboardQuery,
   enumerateAllOptionValues,
+  useManagedOptionPage,
+  managedDashboardContextSignature,
+  managedGenerationSignature,
+  type ManagedQueryContextInput,
   type ManagedGenerationRefresh,
   type UseManagedDashboardQueryParams,
 } from '../../api/managedDashboardApi'
@@ -23,10 +28,12 @@ import {
   isSupportedControl,
   observedRangeFrom,
   useManagedDashboardControls,
+  type ManagedControlValue,
 } from '../../model/managedDashboardState'
 import {
   MANAGED_SELECT_ALL_FAILED_MESSAGE,
   ManagedDashboardFilters,
+  type ManagedOptionActions,
 } from './ManagedDashboardFilters'
 import {
   ManagedDashboardLayout,
@@ -49,6 +56,17 @@ import {
   type ManagedDashboardViewProps,
   type ManagedHeaderSeamContext,
 } from './managedDashboardViewState'
+
+interface ManagedOptionOperation {
+  id: number
+  kind: 'select_all' | 'load_more'
+  controlId: string
+  offset: number
+  identity: string
+  metadataIdentity: string
+  context: ManagedQueryContextInput
+  controller: AbortController
+}
 
 /** One stable region for the dashboard title, description and action seam. */
 function HeaderRegion({
@@ -125,9 +143,8 @@ function ManagedBody({
   layout,
   controls,
   optionPages,
-  busyControlId,
-  selectAllError,
-  onSelectAll,
+  optionActions,
+  onChange,
 }: {
   query: Pick<ReturnType<typeof useManagedDashboardQuery>, 'data' | 'failure' | 'isLoading' | 'isFetching'>
   controlMetadata: DashboardPackageQueryResponse | undefined
@@ -136,9 +153,8 @@ function ManagedBody({
   layout: ManagedDashboardLayoutProps['layout'] | null
   controls: ReturnType<typeof useManagedDashboardControls>
   optionPages: Record<string, OptionPage>
-  busyControlId: string | null
-  selectAllError: string | null
-  onSelectAll: (controlId: string) => void
+  optionActions: ManagedOptionActions
+  onChange: (controlId: string, value: ManagedControlValue) => void
 }) {
   const failure = query.failure
 
@@ -190,14 +206,12 @@ function ManagedBody({
           filters={filters}
           topFilterIds={layout?.top_filter_ids ?? []}
           selections={controls.selections}
-          onChange={controls.setSelection}
+          onChange={onChange}
           optionPages={optionPages}
           invalidByControl={controls.invalidByControl}
           measureCatalog={measureCatalog}
           observedRange={observedRange}
-          onSelectAll={onSelectAll}
-          busyControlId={busyControlId}
-          selectAllError={selectAllError}
+          {...optionActions}
         />
       )}
       {chartState}
@@ -207,7 +221,7 @@ function ManagedBody({
           charts={charts}
           filters={filters}
           selections={controls.selections}
-          onChange={controls.setSelection}
+          onChange={onChange}
           optionPages={optionPages}
           invalidByControl={controls.invalidByControl}
           measureCatalog={measureCatalog}
@@ -230,9 +244,7 @@ function ManagedBody({
               <ChartPlaceholder chart={chart} />
             )
           }}
-          onSelectAll={onSelectAll}
-          busyControlId={busyControlId}
-          selectAllError={selectAllError}
+          {...optionActions}
         />
       )}
     </Stack>
@@ -266,9 +278,6 @@ export function ManagedDashboardView({
     ? buildExpectedGeneration(binding, dashboard.config.package_data_state)
     : null
   const blankFingerprint = !!binding && isBlankFingerprint(generationFingerprint)
-
-  const [busyControlId, setBusyControlId] = useState<string | null>(null)
-  const [selectAllError, setSelectAllError] = useState<string | null>(null)
 
   const filters = useMemo(
     () => declaredControls(binding?.snapshot?.filters ?? null),
@@ -341,26 +350,16 @@ export function ManagedDashboardView({
 
   // The query cache excludes publication/reset identity. Never reuse its data
   // after that identity changes, even if the definition fingerprint is stable.
-  const metadataIdentity = JSON.stringify({
+  const metadataIdentity = binding && expectedGeneration ? managedGenerationSignature({
     dashboard_id: dashboardId,
-    package_key: binding?.package_key,
-    schema_version: binding?.schema_version,
-    version: binding?.version,
-    data_contract_fingerprint: binding?.data_contract_fingerprint,
+    package_key: binding.package_key,
+    schema_version: binding.schema_version,
+    version: binding.version,
+    data_contract_fingerprint: binding.data_contract_fingerprint,
     ...expectedGeneration,
-  })
+  }) : ''
   const returnedGeneration = query.data?.generation
-  const responseIdentity = returnedGeneration && JSON.stringify({
-    dashboard_id: returnedGeneration.dashboard_id,
-    package_key: returnedGeneration.package_key,
-    schema_version: returnedGeneration.schema_version,
-    version: returnedGeneration.version,
-    data_contract_fingerprint: returnedGeneration.data_contract_fingerprint,
-    published_revision: returnedGeneration.published_revision,
-    reset_epoch: returnedGeneration.reset_epoch,
-    definition_revision: returnedGeneration.definition_revision,
-    fingerprint: returnedGeneration.fingerprint,
-  })
+  const responseIdentity = returnedGeneration && managedGenerationSignature(returnedGeneration)
   const currentResponse = responseIdentity === metadataIdentity ? query.data : undefined
   const [acceptedControls, setAcceptedControls] = useState<{
     identity: string
@@ -396,50 +395,178 @@ export function ManagedDashboardView({
     }
   }, [currentResponse, query.failure, applyValidity])
 
-  const handleSelectAll = useCallback(
-    async (controlId: string) => {
-      setBusyControlId(controlId)
-      setSelectAllError(null)
+  const contextSignature = managedDashboardContextSignature(controls.context)
+  const optionIdentity = `${metadataIdentity}:${contextSignature}`
+  const terminalFailure = currentQuery.failure?.kind === 'forbidden' ||
+    currentQuery.failure?.kind === 'data_incompatible' || currentQuery.failure?.kind === 'generation_conflict'
+  const operationRef = useRef<ManagedOptionOperation | null>(null)
+  const operationCounter = useRef(0)
+  const latestOptionIdentity = useRef(optionIdentity)
+  // eslint-disable-next-line react-hooks/refs -- async completion must see the latest rendered identity before effect cleanup
+  latestOptionIdentity.current = terminalFailure ? '' : optionIdentity
+  const [activeOperation, setActiveOperation] = useState<ManagedOptionOperation | null>(null)
+  const [candidatePages, setCandidatePages] = useState<{ identity: string; pages: Record<string, OptionPage> }>({ identity: '', pages: {} })
+  const [optionFailures, setOptionFailures] = useState<{
+    identity: string
+    errors: Record<string, { kind: ManagedOptionOperation['kind']; offset: number; message: string }>
+  }>({ identity: '', errors: {} })
+
+  const cancelOptionOperation = useCallback(() => {
+    operationRef.current?.controller.abort()
+    operationRef.current = null
+    setActiveOperation(null)
+  }, [])
+  /* eslint-disable react-hooks/set-state-in-effect -- option work and pages belong to one dashboard/context/generation */
+  useEffect(() => {
+    cancelOptionOperation()
+    setOptionFailures({ identity: optionIdentity, errors: {} })
+    return () => {
+      operationRef.current?.controller.abort()
+      operationRef.current = null
+    }
+  }, [optionIdentity, terminalFailure, cancelOptionOperation])
+  useEffect(() => {
+    if (!currentResponse || query.failure) return
+    setCandidatePages({
+      identity: optionIdentity,
+      pages: Object.fromEntries(currentResponse.options.map((page) => [page.control_id, page])),
+    })
+  }, [currentResponse, query.failure, optionIdentity])
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  const isCurrentOperation = useCallback((operation: ManagedOptionOperation) =>
+    operationRef.current === operation && !operation.controller.signal.aborted &&
+    latestOptionIdentity.current === operation.identity, [])
+  const finishOptionOperation = useCallback((operation: ManagedOptionOperation, message?: string) => {
+    if (!isCurrentOperation(operation)) return
+    if (message) {
+      setOptionFailures((previous) => ({ identity: operation.identity, errors: {
+        ...(previous.identity === operation.identity ? previous.errors : {}),
+        [operation.controlId]: { kind: operation.kind, offset: operation.offset, message },
+      } }))
+    }
+    operationRef.current = null
+    setActiveOperation(null)
+  }, [isCurrentOperation])
+
+  const pagesForContext = candidatePages.identity === optionIdentity ? candidatePages.pages :
+    Object.fromEntries((controlMetadata?.options ?? []).map((page) => [page.control_id, page]))
+  const optionPages: Record<string, OptionPage> = {}
+  const hasMoreOptions: Record<string, boolean> = {}
+  for (const page of Object.values(pagesForContext)) {
+    const values = new Map(page.values.map((value) => [value.value, value]))
+    const selection = controls.selections[page.control_id]
+    const selected = Array.isArray(selection) ? selection : typeof selection === 'string' || typeof selection === 'number' ? [String(selection)] : []
+    for (const valid of page.validity?.valid ?? []) {
+      if (selected.includes(valid) && !values.has(valid)) values.set(valid, { value: valid, label: valid })
+    }
+    optionPages[page.control_id] = { ...page, values: [...values.values()] }
+    hasMoreOptions[page.control_id] = page.offset + page.limit < page.total_count
+  }
+
+  const pageOperation = activeOperation?.kind === 'load_more' && activeOperation.identity === optionIdentity ? activeOperation : null
+  const optionPageQuery = useManagedOptionPage({
+    dashboardId, generationFingerprint, expectedGeneration,
+    context: pageOperation?.context ?? controls.context,
+    controlIds: pageOperation ? [pageOperation.controlId] : [],
+    offset: pageOperation?.offset ?? 0, limit: DEFAULT_OPTION_PAGE_LIMIT,
+    enabled: !!pageOperation && !terminalFailure,
+    signal: pageOperation?.controller.signal, operationId: pageOperation?.id,
+    refreshGeneration,
+  })
+  /* eslint-disable react-hooks/set-state-in-effect -- commit a completed options-only page without requerying charts */
+  useEffect(() => {
+    if (!pageOperation || !isCurrentOperation(pageOperation) || optionPageQuery.isFetching) return
+    if (optionPageQuery.error) {
+      finishOptionOperation(pageOperation, 'Could not load more options. Try again.')
+      return
+    }
+    if (!optionPageQuery.data) return
+    const response = optionPageQuery.data
+    const page = response.options.find((candidate) => candidate.control_id === pageOperation.controlId)
+    if (managedGenerationSignature(response.generation) !== pageOperation.metadataIdentity ||
+      !page || page.offset !== pageOperation.offset || page.limit <= 0) {
+      finishOptionOperation(pageOperation, 'Options changed while loading. Try again.')
+      return
+    }
+    setCandidatePages((previous) => {
+      const pages = previous.identity === pageOperation.identity ? previous.pages : {}
+      const prior = pages[page.control_id]
+      const values = new Map((prior?.values ?? []).map((value) => [value.value, value]))
+      for (const value of page.values) values.set(value.value, value)
+      return { identity: pageOperation.identity, pages: { ...pages, [page.control_id]: { ...page, values: [...values.values()] } } }
+    })
+    finishOptionOperation(pageOperation)
+  }, [pageOperation, optionPageQuery.data, optionPageQuery.error, optionPageQuery.isFetching, isCurrentOperation, finishOptionOperation])
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  const startOptionOperation = (controlId: string, kind: ManagedOptionOperation['kind'], offset = 0) => {
+    if (operationRef.current || !currentResponse || query.isFetching || currentQuery.failure) return
+    const operation: ManagedOptionOperation = {
+      id: ++operationCounter.current, controlId, kind, offset,
+      identity: optionIdentity, metadataIdentity,
+      context: {
+        ...controls.context,
+        advertisers: [...(controls.context.advertisers ?? [])],
+        display_brands: [...(controls.context.display_brands ?? [])],
+        date_interval: controls.context.date_interval ? { ...controls.context.date_interval } : null,
+      },
+      controller: new AbortController(),
+    }
+    operationRef.current = operation
+    setActiveOperation(operation)
+    setOptionFailures((previous) => {
+      const errors = { ...(previous.identity === optionIdentity ? previous.errors : {}) }
+      delete errors[controlId]
+      return { identity: optionIdentity, errors }
+    })
+    if (kind === 'load_more') return
+    const selection = controls.selections[controlId]
+    const selected = Array.isArray(selection) ? [...selection] : []
+    void (async () => {
       try {
-        const result = await enumerateAllOptionValues(
-          dashboardId,
-          controls.context,
-          controlId,
-          {
-            generationFingerprint,
-            expectedGeneration,
-            hooks: { refreshGeneration },
-          },
-        )
-        if (result.complete) {
-          controls.setSelection(controlId, result.values)
+        const result = await enumerateAllOptionValues(dashboardId, operation.context, controlId, {
+          generationFingerprint, expectedGeneration, signal: operation.controller.signal,
+          hooks: { refreshGeneration },
+        })
+        if (!isCurrentOperation(operation)) return
+        const union = [...new Set([
+          ...result.values,
+          ...result.validSelectedValues.filter((value) => selected.includes(value)),
+        ])].sort()
+        if (!result.complete || !result.generation || managedGenerationSignature(result.generation) !== operation.metadataIdentity) {
+          finishOptionOperation(operation, MANAGED_SELECT_ALL_FAILED_MESSAGE)
+        } else if (union.length > MAX_SELECTION_VALUES) {
+          finishOptionOperation(operation, `Selection exceeds ${MAX_SELECTION_VALUES} values. Choose fewer values.`)
         } else {
-          setSelectAllError(MANAGED_SELECT_ALL_FAILED_MESSAGE)
+          finishOptionOperation(operation)
+          controls.setSelection(controlId, union)
         }
       } catch {
-        setSelectAllError(MANAGED_SELECT_ALL_FAILED_MESSAGE)
-      } finally {
-        setBusyControlId(null)
+        finishOptionOperation(operation, MANAGED_SELECT_ALL_FAILED_MESSAGE)
       }
+    })()
+  }
+  const handleSelectionChange = (controlId: string, value: ManagedControlValue) => {
+    cancelOptionOperation()
+    controls.setSelection(controlId, value)
+  }
+  const errors = optionFailures.identity === optionIdentity ? optionFailures.errors : {}
+  const optionActions: ManagedOptionActions = {
+    onSelectAll: (controlId) => startOptionOperation(controlId, 'select_all'),
+    onLoadMore: (controlId) => {
+      const page = pagesForContext[controlId]
+      if (page) startOptionOperation(controlId, 'load_more', page.offset + page.limit)
     },
-    [dashboardId, controls, generationFingerprint, expectedGeneration, refreshGeneration, setBusyControlId, setSelectAllError],
-  )
-
-  // The controls expect a void handler; the async work owns its own error path.
-  const handleSelectAllClick = useCallback(
-    (controlId: string) => {
-      void handleSelectAll(controlId)
+    onRetryOptions: (controlId) => {
+      const error = errors[controlId]
+      if (error) startOptionOperation(controlId, error.kind, error.offset)
     },
-    [handleSelectAll],
-  )
-
-  const optionPages = useMemo<Record<string, OptionPage>>(() => {
-    const pages: Record<string, OptionPage> = {}
-    for (const page of controlMetadata?.options ?? []) {
-      pages[page.control_id] = page
-    }
-    return pages
-  }, [controlMetadata])
+    hasMoreOptions,
+    optionErrors: Object.fromEntries(Object.entries(errors).map(([id, error]) => [id, error.message])),
+    busyControlId: activeOperation?.identity === optionIdentity ? activeOperation.controlId : null,
+    optionActionsDisabled: !currentResponse || query.isFetching || !!currentQuery.failure,
+  }
 
   const dataStatus = dashboard.config.package_data_state?.status ?? null
 
@@ -482,9 +609,8 @@ export function ManagedDashboardView({
           layout={layout}
           controls={controls}
           optionPages={optionPages}
-          busyControlId={busyControlId}
-          selectAllError={selectAllError}
-          onSelectAll={handleSelectAllClick}
+          optionActions={optionActions}
+          onChange={handleSelectionChange}
         />
       )}
     </Stack>

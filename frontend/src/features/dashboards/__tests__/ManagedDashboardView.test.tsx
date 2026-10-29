@@ -39,6 +39,7 @@ import {
   UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE,
   type ManagedHeaderActions,
 } from '../ui/managed/managedDashboardViewState'
+import { MANAGED_SELECT_ALL_FAILED_MESSAGE } from '../ui/managed/ManagedDashboardFilters'
 
 const chart: PackageChartDefinition = {
   id: 'annual', code: 'annual-volume', title: 'Annual volume', kind: 'stacked_bar',
@@ -155,11 +156,349 @@ async function expectChart() {
   expect(screen.getByTestId('plotly-values')).toHaveTextContent('[[1379]]')
 }
 
+const brandCandidates = [
+  ...Array.from({ length: 205 }, (_, index) => `brand-${String(index).padStart(3, '0')}`),
+  '__select_all__', '__clear_all__',
+]
+function makeBrandsDashboard(): DashboardDetail {
+  const dashboard = makeDashboard()
+  const snapshot = dashboard.config.package_binding!.snapshot
+  snapshot.filters.push({
+    id: 'brands', label: 'Display brands', kind: 'multiselect', binding: 'display_group',
+    scope: 'chart', chart_ids: ['annual'], default: ['saved'], select_all_and_clear: true,
+  })
+  snapshot.layout.sections[0].filter_ids.push('brands')
+  return dashboard
+}
+
+function selectionResponse(request: DashboardPackageQueryRequest): DashboardPackageQueryResponse {
+  const response = makeResponse(request)
+  const selected = request.display_brands ?? []
+  const candidates = brandCandidates.filter((value) => !selected.includes(value))
+  const control = request.options?.find((option) => option.control_id === 'brands')
+  const offset = control?.offset ?? 0
+  const limit = control?.limit ?? 100
+  return { ...response, options: [
+    ...response.options,
+    {
+      control_id: 'brands', offset, limit, total_count: candidates.length,
+      values: candidates.slice(offset, offset + limit).map((value) => ({ value, label: `Label ${value}` })),
+      validity: { control_id: 'brands', valid: selected.filter((value) => ['saved', ...brandCandidates].includes(value)), invalid: [] },
+    },
+  ] }
+}
+
+function storedBrands(): string[] {
+  const stored = JSON.parse(sessionStorage.getItem(managedSelectionsStorageKey('managed-1'))!) as { selections: { brands: string[] } }
+  return stored.selections.brands
+}
+
+async function toggleBrand(label: string) {
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('combobox', { name: 'Display brands' }))
+  await user.click(await screen.findByRole('option', { name: label }))
+  expect(screen.getByRole('listbox')).toContainElement(document.activeElement as HTMLElement)
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
+}
+
 beforeEach(() => {
   sessionStorage.clear()
   post.mockReset()
   get.mockReset()
   post.mockImplementation((_url, request) => Promise.resolve({ data: makeResponse(request) }))
+})
+
+describe('ManagedDashboardView paged candidate and action integration', () => {
+  beforeEach(() => {
+    post.mockImplementation((_url, request) => Promise.resolve({ data: selectionResponse(request) }))
+  })
+
+  it('uses Arrow and Enter to select and deselect through a refreshed relation, then restores focus on Escape', async () => {
+    const user = userEvent.setup()
+    post.mockImplementation((_url, request) => {
+      const response = selectionResponse(request)
+      const page = response.options.find((option) => option.control_id === 'brands')!
+      const candidates = ['brand-000', 'brand-001'].filter((value) => !(request.display_brands ?? []).includes(value))
+      page.values = candidates.map((value) => ({ value, label: `Label ${value}` }))
+      page.total_count = candidates.length
+      return Promise.resolve({ data: response })
+    })
+    renderView(makeBrandsDashboard())
+    await choose('Audience', 'Adults 18+')
+    await expectChart()
+    await user.tab()
+    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveFocus()
+    await user.tab()
+    const trigger = screen.getByRole('combobox', { name: 'Display brands' })
+    expect(trigger).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('option', { name: 'saved' })).toHaveFocus()
+    await user.keyboard('{Home}')
+    expect(screen.getByRole('option', { name: 'Label brand-000' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(storedBrands()).toEqual(['saved', 'brand-000']))
+    expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual(['brand-000', 'saved'])
+    await screen.findByRole('option', { name: 'brand-000' })
+    expect(screen.getByRole('listbox')).toContainElement(document.activeElement as HTMLElement)
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+    await expectChart()
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('option', { name: 'brand-000' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(storedBrands()).toEqual(['saved']))
+    expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual(['saved'])
+    await screen.findByRole('option', { name: 'Label brand-000' })
+    expect(screen.getByRole('listbox')).toContainElement(document.activeElement as HTMLElement)
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+    await expectChart()
+  })
+
+  it('loads candidates beyond 200 without chart requests, then selects a late candidate and deselects an excluded valid value', async () => {
+    const user = userEvent.setup()
+    renderView(makeBrandsDashboard())
+    await choose('Audience', 'Adults 18+')
+    await expectChart()
+    const chartReads = post.mock.calls.filter((call) => call[1].chart_ids === null).length
+    await user.click(screen.getByRole('button', { name: 'Load more' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Load more' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'Load more' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument())
+    expect(post.mock.calls.filter((call) => call[1].chart_ids === null)).toHaveLength(chartReads)
+    expect(post.mock.calls.slice(-2).map((call) => call[1])).toEqual([
+      expect.objectContaining({ chart_ids: [], options: [{ control_id: 'brands', offset: 100, limit: 100 }] }),
+      expect.objectContaining({ chart_ids: [], options: [{ control_id: 'brands', offset: 200, limit: 100 }] }),
+    ])
+    await toggleBrand('Label brand-204')
+    await expectChart()
+    expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual(['brand-204', 'saved'])
+    await toggleBrand('saved')
+    await expectChart()
+    expect(storedBrands()).toEqual(['brand-204'])
+    expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual(['brand-204'])
+  }, 15_000)
+
+  it('commits the sorted complete union, repeats idempotently, permits individual deselection and clears exactly', async () => {
+    const user = userEvent.setup()
+    renderView(makeBrandsDashboard())
+    await choose('Audience', 'Adults 18+')
+    await expectChart()
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
+    const expected = ['saved', ...brandCandidates].sort()
+    await waitFor(() => expect(storedBrands()).toEqual(expected))
+    await expectChart()
+    expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual(expected)
+    const enumerations = post.mock.calls.filter((call) => call[1].chart_ids?.length === 0 && call[1].options?.[0].limit === 200)
+    expect(enumerations.map((call) => call[1].options![0].offset)).toEqual([0, 200])
+    screen.getByRole('button', { name: 'Select all' }).focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Select all' })).toBeEnabled())
+    expect(storedBrands()).toEqual(expected)
+    await toggleBrand('saved')
+    await waitFor(() => expect(storedBrands()).toEqual(brandCandidates.slice().sort()))
+    await expectChart()
+    screen.getByRole('button', { name: 'Clear' }).focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(storedBrands()).toEqual([]))
+    await expectChart()
+    expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual([])
+  }, 15_000)
+
+  it.each(['__select_all__', '__clear_all__'])('deliberately selects legal source value %s without invoking an action', async (value) => {
+    const candidates = brandCandidates.slice()
+    // Put legal source strings on the first page for deliberate menu selection.
+    post.mockImplementation((_url, request) => {
+      const response = selectionResponse(request)
+      const page = response.options.find((option) => option.control_id === 'brands')!
+      page.values = [{ value, label: value }, ...page.values.filter((option) => option.value !== value)]
+      return Promise.resolve({ data: response })
+    })
+    renderView(makeBrandsDashboard())
+    await choose('Audience', 'Adults 18+')
+    await expectChart()
+    await toggleBrand(value)
+    await expectChart()
+    expect(storedBrands()).toEqual(['saved', value])
+    expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual(['saved', value].sort())
+    expect(post.mock.calls.some((call) => call[1].options?.[0].limit === 200)).toBe(false)
+    expect(brandCandidates).toEqual(candidates)
+  })
+
+  it.each(['select_all', 'load_more'] as const)('keeps a %s error attached after busy ends and retries successfully', async (kind) => {
+    const user = userEvent.setup()
+    let fail = true
+    post.mockImplementation((_url, request) => {
+      const option = request.options?.[0]
+      if (request.chart_ids?.length === 0 && option?.control_id === 'brands' && fail) {
+        return Promise.reject(new Error('Options temporarily unavailable'))
+      }
+      return Promise.resolve({ data: selectionResponse(request) })
+    })
+    renderView(makeBrandsDashboard())
+    await choose('Audience', 'Adults 18+')
+    await expectChart()
+    const label = kind === 'select_all' ? 'Select all' : 'Load more'
+    await user.click(screen.getByRole('button', { name: label }))
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(retry).toBeEnabled()
+    expect(screen.getByRole('alert')).toHaveTextContent(kind === 'select_all' ? MANAGED_SELECT_ALL_FAILED_MESSAGE : 'Could not load more options')
+    expect(screen.getByRole('button', { name: label })).toBeEnabled()
+    fail = false
+    await user.click(retry)
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument())
+    if (kind === 'select_all') await waitFor(() => expect(storedBrands()).toEqual(['saved', ...brandCandidates].sort()))
+    else {
+      await user.click(screen.getByRole('combobox', { name: 'Display brands' }))
+      expect(screen.getByRole('option', { name: 'Label brand-199' })).toBeInTheDocument()
+      await user.keyboard('{Escape}')
+    }
+  })
+
+  it('aborts a deferred Select all on Clear and ignores its late success', async () => {
+    const user = userEvent.setup()
+    let resolve!: (value: { data: DashboardPackageQueryResponse }) => void
+    let pendingRequest!: DashboardPackageQueryRequest
+    let signal: AbortSignal | undefined
+    post.mockImplementation((_url, request, config) => {
+      if (request.options?.[0].limit === 200) {
+        pendingRequest = request
+        signal = config.signal
+        return new Promise((done) => { resolve = done })
+      }
+      return Promise.resolve({ data: selectionResponse(request) })
+    })
+    renderView(makeBrandsDashboard())
+    await choose('Audience', 'Adults 18+')
+    await expectChart()
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
+    await waitFor(() => expect(signal).toBeDefined())
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    await expectChart()
+    expect(signal?.aborted).toBe(true)
+    act(() => { resolve({ data: selectionResponse(pendingRequest) }) })
+    await waitFor(() => expect(storedBrands()).toEqual([]))
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  })
+
+  it.each(['select_all', 'load_more'] as const)('cancels deferred %s when a filter replaces the context', async (kind) => {
+    const user = userEvent.setup()
+    let resolve!: (value: { data: DashboardPackageQueryResponse }) => void
+    let pendingRequest!: DashboardPackageQueryRequest
+    let signal: AbortSignal | undefined
+    post.mockImplementation((_url, request, config) => {
+      const option = request.options?.[0]
+      if (option?.control_id === 'brands' && (option.limit === 200 || option.offset === 100)) {
+        pendingRequest = request
+        signal = config.signal
+        return new Promise((done) => { resolve = done })
+      }
+      return Promise.resolve({ data: selectionResponse(request) })
+    })
+    renderView(makeBrandsDashboard())
+    await choose('Audience', 'Adults 18+')
+    await expectChart()
+    await user.click(screen.getByRole('button', { name: kind === 'select_all' ? 'Select all' : 'Load more' }))
+    await waitFor(() => expect(signal).toBeDefined())
+    await choose('Category', 'Retail')
+    await expectChart()
+    expect(signal?.aborted).toBe(true)
+    act(() => { resolve({ data: selectionResponse(pendingRequest) }) })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Select all' })).toBeEnabled())
+    expect(storedBrands()).toEqual(['saved'])
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('combobox', { name: 'Display brands' }))
+    expect(screen.queryByRole('option', { name: 'Label brand-199' })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+  })
+
+  it.each(['reset', 'publication', 'first_publication', 'navigation', 'unmount'] as const)('discards deferred Select all on %s', async (change) => {
+    const user = userEvent.setup()
+    let resolve!: (value: { data: DashboardPackageQueryResponse }) => void
+    let pendingRequest!: DashboardPackageQueryRequest
+    let signal: AbortSignal | undefined
+    const dashboard = makeBrandsDashboard()
+    if (change === 'first_publication') dashboard.config.package_data_state!.published_revision = null
+    post.mockImplementation((_url, request, config) => {
+      const response = selectionResponse(request)
+      if (change === 'first_publication') response.generation.published_revision = null
+      if (request.options?.[0].limit === 200) {
+        pendingRequest = request
+        signal = config.signal
+        return new Promise((done) => { resolve = done })
+      }
+      return Promise.resolve({ data: response })
+    })
+    const view = renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await expectChart()
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
+    await waitFor(() => expect(signal).toBeDefined())
+    if (change === 'unmount') view.unmount()
+    else {
+      const next = makeBrandsDashboard()
+      if (change === 'navigation') next.id = 'managed-2'
+      else if (change === 'reset') next.config.package_data_state!.reset_epoch = 3
+      else next.config.package_data_state!.published_revision = change === 'first_publication' ? 1 : 4
+      view.rerenderDashboard(next)
+    }
+    expect(signal?.aborted).toBe(true)
+    act(() => { resolve({ data: selectionResponse(pendingRequest) }) })
+    await waitFor(() => expect(storedBrands()).toEqual(['saved']))
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  })
+
+  it('does not let a superseded completion clear the newer operation busy state', async () => {
+    const user = userEvent.setup()
+    const pending: { request: DashboardPackageQueryRequest; signal?: AbortSignal; resolve: (value: { data: DashboardPackageQueryResponse }) => void }[] = []
+    post.mockImplementation((_url, request, config) => {
+      if (request.options?.[0].limit === 200 && request.options[0].offset === 0) {
+        return new Promise((resolve) => { pending.push({ request, signal: config.signal, resolve }) })
+      }
+      return Promise.resolve({ data: selectionResponse(request) })
+    })
+    renderView(makeBrandsDashboard())
+    await choose('Audience', 'Adults 18+')
+    await expectChart()
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
+    await waitFor(() => expect(pending).toHaveLength(1))
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    await expectChart()
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
+    await waitFor(() => expect(pending).toHaveLength(2))
+    expect(pending[0].signal?.aborted).toBe(true)
+    act(() => { pending[0].resolve({ data: selectionResponse(pending[0].request) }) })
+    expect(screen.getByRole('button', { name: 'Select all' })).toBeDisabled()
+    expect(pending[1].signal?.aborted).toBe(false)
+    act(() => { pending[1].resolve({ data: selectionResponse(pending[1].request) }) })
+    await waitFor(() => expect(storedBrands()).toEqual(brandCandidates.slice().sort()))
+  })
+
+  it('refuses an oversized complete candidate relation without committing a truncated selection', async () => {
+    const user = userEvent.setup()
+    const many = Array.from({ length: 10_001 }, (_, index) => `candidate-${index}`)
+    post.mockImplementation((_url, request) => {
+      const response = selectionResponse(request)
+      const option = request.options?.[0]
+      if (option?.control_id === 'brands' && option.limit === 200) {
+        response.options = [{ control_id: 'brands', offset: option.offset, limit: 200, total_count: many.length,
+          values: many.slice(option.offset, option.offset + 200).map((value) => ({ value, label: value })),
+          validity: { control_id: 'brands', valid: ['saved'], invalid: [] } }]
+      }
+      return Promise.resolve({ data: response })
+    })
+    renderView(makeBrandsDashboard())
+    await choose('Audience', 'Adults 18+')
+    await expectChart()
+    const chartReads = post.mock.calls.filter((call) => call[1].chart_ids === null).length
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
+    expect(await screen.findByText(MANAGED_SELECT_ALL_FAILED_MESSAGE)).toBeInTheDocument()
+    expect(storedBrands()).toEqual(['saved'])
+    expect(post.mock.calls.filter((call) => call[1].chart_ids === null)).toHaveLength(chartReads)
+  })
 })
 afterEach(() => { clients.splice(0).forEach((client) => client.clear()) })
 
