@@ -4,12 +4,10 @@ status: blocked
 type: verification
 priority: high
 depends_on:
-  - THEISS-D01
-  - VERIFY-THEISS-B03
-  - VERIFY-THEISS-B04
-  - VERIFY-THEISS-B05
-  - VERIFY-THEISS-B06
-  - VERIFY-THEISS-B07
+- THEISS-D01
+- VERIFY-THEISS-B05-REPAIR
+- VERIFY-THEISS-B06
+- VERIFY-THEISS-B07
 blocked_by:
   - THEISS-D01
 readiness_conditions:
@@ -18,9 +16,12 @@ source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-e
 source_section: V01 independent final acceptance and scoped repair loop
 context_references:
   - .ai/problems/01_theiss_real_data_dashboard_spec.md
-  - .ai/tasks/THEISS-B03-C.yaml
-  - .ai/tasks/THEISS-B04.yaml
-  - .ai/tasks/THEISS-B05.yaml
+  - .ai/plans/_code-context/completed-task-contracts/THEISS-B03-C.yaml
+  - .ai/plans/_code-context/completed-task-contracts/THEISS-B04.yaml
+  - .ai/plans/_code-context/completed-task-contracts/THEISS-B05.yaml
+  - .ai/tasks/THEISS-B05-REPAIR.yaml
+  - .ai/plans/_code-context/theiss-handoff-repair-verification.md
+  - .ai/plans/_code-context/theiss-b03-independent-validation-2026-10-29.md
   - .ai/tasks/THEISS-B06.yaml
   - .ai/tasks/THEISS-B07.yaml
   - .ai/tasks/THEISS-D01.yaml
@@ -53,7 +54,7 @@ execution_policy:
   - Existing business authorization remains resolved; report only actual unresolved side-effect/tool gates.
   - Preserve unrelated edits/deletions, .kilo/.gitignore, dependency versions and real user data.
 execution_dag:
-  - Accepted B01/B02 + VERIFY-THEISS-B03/B04/B05/B06/B07 + separate D01 commit -> THEISS-V01
+  - Accepted B01/B02/C/B04 prerequisites + VERIFY-THEISS-B05-REPAIR/B06/B07 + separate D01 commit -> THEISS-V01
   - Findings -> scoped single Implementor repair -> local checks -> independent revalidation
   - Revalidation with no findings and complete evidence -> final accepted state
 preflight:
@@ -257,3 +258,20 @@ outputs:
       - Commands/exit codes, actual UI/platform/import/resource observations and capacity limits.
       - Scoped findings, repair commits, affected evidence refresh and independent revalidation outcomes.
       - Final ACCEPTED or INCOMPLETE decision with precise remaining gates and no production deployment promise.
+accepted_prerequisites:
+- id: VERIFY-THEISS-B03
+  commits:
+  - 5e242e11
+  - cf13d778
+  - f63d13a8
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B03-C.yaml
+  evidence: .ai/plans/_code-context/theiss-b03-independent-validation-2026-10-29.md
+- id: VERIFY-THEISS-B04-REPAIR
+  supersedes: VERIFY-THEISS-B04
+  commits:
+  - a8c39376
+  - 40017a69
+  - 893d9097
+  documentation_commit: 289eac00
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B04-REPAIR.yaml
+  evidence: .ai/plans/_code-context/theiss-handoff-repair-verification.md

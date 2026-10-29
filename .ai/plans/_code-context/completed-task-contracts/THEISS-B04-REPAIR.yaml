@@ -1,3 +1,7 @@
+# Archived 2026-10-29: completed repair contract, not pending implementation.
+# Accepted implementation: a8c39376 / 40017a69 / 893d9097; documentation: 289eac00.
+# Evidence: ../theiss-handoff-repair-verification.md
+# Historical contract/status below is preserved; this banner adds no missing preimplementation approval.
 id: THEISS-B04-REPAIR
 title: Repair managed query scopes, bounded transfer and operation lifecycle
 status: complete

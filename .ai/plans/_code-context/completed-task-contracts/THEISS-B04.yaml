@@ -1,3 +1,9 @@
+# Archived 2026-10-29: superseded original implementation envelope.
+# Historical status/GO and unresolved readiness fields below are preserved, not current pending work or authorization.
+# Current accepted repair: THEISS-B04-REPAIR.yaml; a8c39376 / 40017a69 / 893d9097; docs 289eac00.
+# Evidence: ../theiss-handoff-repair-verification.md
+# Current C acceptance is independently established in ../theiss-b03-independent-validation-2026-10-29.md.
+# This does not fabricate or retroactively establish original preimplementation GO.
 id: THEISS-B04
 title: Query complete managed dashboard calculations and contextual options
 status: implemented_needs_repair

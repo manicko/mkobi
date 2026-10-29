@@ -3,17 +3,19 @@ title: Add managed multi-file batch upload, truthful progress and confirmed clea
 status: blocked
 priority: high
 depends_on:
-  - VERIFY-THEISS-B03
-  - VERIFY-THEISS-B05
-  - THEISS-B06-C
+- VERIFY-THEISS-B05-REPAIR
+- THEISS-B06-C
 blocked_by:
   - THEISS-B06-GATE
 source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
 source_section: B06 managed batch and data-only reset UI
 context_references:
   - .ai/problems/01_theiss_real_data_dashboard_spec.md
-  - .ai/tasks/THEISS-B03-C.yaml
-  - .ai/tasks/THEISS-B05.yaml
+  - .ai/plans/_code-context/completed-task-contracts/THEISS-B03-C.yaml
+  - .ai/plans/_code-context/completed-task-contracts/THEISS-B05.yaml
+  - .ai/tasks/THEISS-B05-REPAIR.yaml
+  - .ai/plans/_code-context/theiss-handoff-repair-verification.md
+  - .ai/plans/_code-context/theiss-b03-independent-validation-2026-10-29.md
 description: >
   Upload one declared set into one durable managed batch, show actual member and
   publication progress, expose only period-overlap Load/Cancel, and clear imported
@@ -23,7 +25,7 @@ goals:
   - Keep accepted uploads observable through reload, transport uncertainty and background processing.
   - Refresh one coherent dashboard generation only after confirmed publication or reset.
 execution_dag:
-  - VERIFY-THEISS-B03 + VERIFY-THEISS-B05 -> THEISS-B06-GATE
+  - Accepted C/B03 prerequisite + VERIFY-THEISS-B05-REPAIR -> THEISS-B06-GATE
   - THEISS-B06-GATE -> THEISS-B06-A -> THEISS-B06-B -> THEISS-B06-C
   - THEISS-B06-C -> THEISS-B06 -> VERIFY-THEISS-B06 -> B07
 execution_policy:
@@ -50,26 +52,32 @@ rollback_compatibility:
   - Hide managed actions if versions are incompatible; never fall back to unsafe legacy multi-file publication.
   - Completed reset requires reupload to recover data; UI never implies that closing the confirmation can undo a completed clear.
   - No schema/dependency changes are owned here; installed React19/MUI9 versions remain intact.
-
+accepted_prerequisites:
+- id: VERIFY-THEISS-B03
+  commits:
+  - 5e242e11
+  - cf13d778
+  - f63d13a8
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B03-C.yaml
+  evidence: .ai/plans/_code-context/theiss-b03-independent-validation-2026-10-29.md
 ---
 id: THEISS-B06-GATE
 title: Refresh accepted batch and managed UI interfaces and approve high-risk plan
 status: blocked
 priority: high
 depends_on:
-  - VERIFY-THEISS-B03
-  - VERIFY-THEISS-B05
+- VERIFY-THEISS-B05-REPAIR
 blocked_by:
-  - VERIFY-THEISS-B03
-  - VERIFY-THEISS-B05
+- VERIFY-THEISS-B05-REPAIR
 readiness_conditions:
   - Accepted C implementation and B05 integration interfaces must be refreshed by exact commit, route/status/permission/count/generation/cancel/limit and invalidation contracts according to freeze_public_contracts and close_interface_gaps.
   - Required research, refreshed Planner handoff and independent high-risk preimplementation Validator GO remain mandatory before the first Implementor.
 source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
 source_section: B06 accepted-interface and independent validation gate
 description: >
-  C is in progress while this plan is written. Its route signatures, status fields,
-  progress semantics, cancel states and limits are provisional until accepted.
+  C/B03 has current independent producer acceptance at 5e242e11 plus cf13d778
+  and f63d13a8. Refresh its exact accepted contracts and the repaired B05/browser
+  handoff before implementation; do not substitute historical smoke evidence.
 changes:
   - action: sequential_high_risk_agents
     description: >
@@ -99,7 +107,14 @@ changes:
 acceptance_criteria:
   - Exact accepted contracts and allowable state transitions are documented in handoff.
   - Research choice, refreshed Planner task and independent preimplementation Validator GO exist.
-
+accepted_prerequisites:
+- id: VERIFY-THEISS-B03
+  commits:
+  - 5e242e11
+  - cf13d778
+  - f63d13a8
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B03-C.yaml
+  evidence: .ai/plans/_code-context/theiss-b03-independent-validation-2026-10-29.md
 ---
 id: THEISS-B06-A
 title: Add typed batch API, polling and mutation reconciliation
@@ -181,7 +196,6 @@ acceptance_criteria:
   - Error/cleanup/result projections preserve safe server vocabulary and immutable result counts.
 tests_to_run:
   - npm run test -- --run src/features/upload/__tests__/ingestionBatchApi.test.tsx src/features/upload/__tests__/managedBatchState.test.ts src/shared/types/__tests__/enums.test.ts
-
 ---
 id: THEISS-B06-B
 title: Add managed multi-file dialog, overlap decisions and truthful progress
@@ -265,7 +279,6 @@ acceptance_criteria:
   - Closing/reopening and transport errors preserve truthful operation status and active identity.
 tests_to_run:
   - npm run test -- --run src/features/upload/__tests__/ManagedBatchUploadModal.test.tsx src/features/upload/__tests__/BatchProgress.test.tsx src/features/upload/__tests__/FileDropzone.test.tsx
-
 ---
 id: THEISS-B06-C
 title: Integrate managed actions, publication refresh and confirmed data-only clear
@@ -360,7 +373,6 @@ verification_notes:
   - Frontend build includes TypeScript checks; no nonexistent typecheck script is assumed.
   - UI mocks verify interactions and request shapes; actual browser/API evidence is also required.
   - Planner ran no tests or actual uploads/clear. Baseline failures/skips remain explicit, never reported as passing.
-
 ---
 id: VERIFY-THEISS-B06
 title: Verify managed batch journey, uncertainty, reset races and legacy compatibility

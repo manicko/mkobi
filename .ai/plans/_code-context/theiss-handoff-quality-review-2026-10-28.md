@@ -4,6 +4,10 @@ Date: 2026-10-28. Reviewed version: `0161fa35`. Known previous baseline: `deb492
 
 Follow-up, 2026-10-29: a provenance audit found no completed independent integrated C/B03 acceptance, rather than merely a missing rerun in this review. The original C verification artifact explicitly leaves that work pending. The later unqualified accepted label in commit `54481d1d` came from our review team's bookkeeping and is corrected; it must not be attributed to the other agent. B04 repair's observed checks remain valid, while producer acceptance is a separate outstanding prerequisite before B06. The evidence-based reuse recommendation below is unchanged.
 
+Subsequent producer review found a configured-limit error: when max_members is lower than the public 64-member ceiling, excess declarations reached a repository ValueError/internal 500. Repair `cf13d778` adds an authorized service-level 422 refusal and a fresh-session no-side-effects regression. This is a bounded correctness finding in inherited C work, not evidence identifying which agent originally designed that path. Independent current checks passed 50 producer and 302 boundary/legacy cases, but the two explicitly required interruption seams remain pending. These later review/repair results do not retroactively improve the received-version ratings.
+
+The interruption seams were subsequently closed by f63d13a8: all three new cases and all fifteen recovery-module cases passed, with final independent C/B03 GO. The received-version rubric below remains frozen; current repairs have their own [verification ledger](theiss-handoff-repair-verification.md).
+
 ## Recommendation
 
 Reuse this agent for bounded implementation tasks with explicit acceptance examples and independent review. Do not give it sole authority to accept an entire analytical UI or operational feature. The architecture contains valuable work; several ordinary interactions and explicit boundary requirements are incorrect despite green automated checks. Replacing the entire implementation would discard sound foundations. Repair the defects and strengthen acceptance discipline instead.

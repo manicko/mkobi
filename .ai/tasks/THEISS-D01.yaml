@@ -13,9 +13,12 @@ source_section: D01 documentation after accepted implementation
 context_references:
   - docs/00-overview/doc-maintenance-rules.md
   - .agents/skills/implement-plan-multiagent/references/workflow.md
-  - .ai/tasks/THEISS-B03-C.yaml
-  - .ai/tasks/THEISS-B04.yaml
-  - .ai/tasks/THEISS-B05.yaml
+  - .ai/plans/_code-context/completed-task-contracts/THEISS-B03-C.yaml
+  - .ai/plans/_code-context/completed-task-contracts/THEISS-B04.yaml
+  - .ai/plans/_code-context/completed-task-contracts/THEISS-B05.yaml
+  - .ai/tasks/THEISS-B05-REPAIR.yaml
+  - .ai/plans/_code-context/theiss-handoff-repair-verification.md
+  - .ai/plans/_code-context/theiss-b03-independent-validation-2026-10-29.md
   - .ai/tasks/THEISS-B06.yaml
   - .ai/tasks/THEISS-B07.yaml
 description: >

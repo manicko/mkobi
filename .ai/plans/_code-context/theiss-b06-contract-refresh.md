@@ -2,6 +2,8 @@
 
 Date: 2026-10-28. Read-only Auditor context; no implementation or tests. C implementation is at5e242e11; the 2026-10-29 provenance audit leaves its complete independent acceptance unverified. B06 remains blocked until independent C validation and repaired B05/browser acceptance, then final frontend interface refresh/research/planning/independent GO. The API observations below are source-derived context, not integrated producer acceptance.
 
+Subsequent status update: independent C/B03 validation is now complete with the configured-limit fix cf13d778 and interruption proofs f63d13a8; see [current producer acceptance](theiss-b03-independent-validation-2026-10-29.md). This does not retroactively change this Auditor's source-only provenance. Repaired B05/browser acceptance and the final frontend seam refresh remain prerequisites before B06 implementation.
+
 ## Actual API
 
 Paths prefix /dashboards/{dashboard_id}. Create POST/ingestion-batches with closed JSON members(filename,extension) returns201 BatchStatus. PUT/ingestion-batches/{batch}/members/{member} multipart file returns200. POST finalize(no body)202; GET status200; POST load({generation,warning_revision})202; POST cancel(no body)200. DELETE/data(no body)200 BatchClearResult(dashboard_id,data_state). Extensions csv/csv.gz;1-64 slots; basename-only matching filename1-255 chars. Duplicate names allowed; UUID+ordinal identify slots.

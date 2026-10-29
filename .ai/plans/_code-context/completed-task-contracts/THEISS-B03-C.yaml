@@ -1,8 +1,14 @@
+# Archived 2026-10-29: completed producer contract, not pending implementation.
+# Current independent acceptance: ../theiss-b03-independent-validation-2026-10-29.md
+# Provenance: implementation 5e242e11; accepted fix cf13d778; recovery proof f63d13a8.
+# Historical statements below remain unchanged; current GO does not retroactively prove older GO assertions.
 id: THEISS-B03-C
 title: Integrate managed batch lifecycle, atomic publication and reset
-status: implemented_pending_independent_verification
+status: complete
 implementation_commit: 5e242e11
 acceptance_gap: .ai/plans/_code-context/theiss-b03-acceptance-gap-2026-10-29.md
+independent_acceptance: .ai/plans/_code-context/theiss-b03-independent-validation-2026-10-29.md
+accepted_repair_and_proof_commits: [cf13d778, f63d13a8]
 priority: high
 depends_on: []
 accepted_prerequisites:
@@ -430,7 +436,7 @@ commit:
 id: VERIFY-THEISS-B03
 title: Verify complete managed batch ingestion across B03 slices
 type: verification
-status: pending
+status: complete
 depends_on:
   - THEISS-B03-C
 verifies:

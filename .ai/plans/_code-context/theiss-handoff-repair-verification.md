@@ -77,3 +77,47 @@ Default autofocus fixed the initial path but candidate-context reset can still r
 ## C/B03 acceptance correction
 
 The 2026-10-29 bookkeeping audit found no complete independent integrated C/B03 acceptance in the repository. Commit 5e242e11 establishes implementation; the preliminary C verification record still leaves expanded and independent checks pending. The accepted label introduced in our handoff bookkeeping (54481d1d) was unsupported and is corrected. Preserve the active C verification task and independently complete it before B06; do not silently archive it. This gap does not invalidate the observed B04 repair tests or source review, but it remains a separate producer-integration gate.
+
+## Frontend repair slice 2 accepted
+
+Commit 9b9b1909 changes the seven owned selection/API/control/test files. It implements external actions without reserved source strings, paged candidate access plus valid-selected visibility, complete-generation enumeration/restarts, immutable operation context, cancellation authority, persistent errors/retry and natural keyboard focus. The focused-element repair is confined to a removed node owned by the still-open menu and preserves deliberate connected/external focus.
+
+Parent run 4298 passed all 100 tests across four suites in 26.35 seconds. Lint run 71494, TypeScript/Vite build 81127 and exact whitespace checks passed; only the existing large-bundle warning remains. The final keyboard fixture is deliberately small; separate unchanged large-list tests retain more-than-200 candidate and late-option coverage. An earlier five-second timeout under concurrent build/load was not accepted as success, and no global timeout was increased. The independent Validator returned GO. Slice 3 is in progress; renderer/server-label/scope and actual browser acceptance remain outstanding.
+
+## Frontend repair slice 3 accepted
+
+Commit 5f92506c changes four chart conversion/renderer/test files. Grouped annual plots use stable server group categories with visible brand tick labels and year traces, preserving literal/pooled OTHERS identity. G11 uses distinct summary positions, visible server-year marker keys and an actual 488-pixel renderer allocation; ordinary figures retain 320 pixels. No analytical values are recomputed.
+
+Parent focused run 72339 passed 38 tests in 8.15 seconds. Lint 21657, TypeScript/Vite build 68443 and whitespace checks passed; the independent Validator returned GO. Actual browser readability remains unverified. Slice 4's ten-file partial patch was preserved at a usage limit and is now being completed and validated; no prior uncollected checks are counted as success.
+
+## C/B03 independent checks in progress
+
+Initial producer run 3132 passed 50 API/publication/recovery tests in 186.35 seconds. The configured-limit repair passed six focused checks in 65686 (12.41 seconds), and isolated broad run 50292 passed 302 boundary, legacy, Linux namespace and provisioning checks in 184.03 seconds. Scoped C Ruff passed and mypy passed 17 source files. Native Windows namespace checks passed four tests with one explicit symlink-privilege skip in 3.79 seconds; Linux passed all five, including actual symlinks. Packaged CLI validation passed: Theiss 1.0.0, eleven charts, eight controls, four measures.
+
+The broad queue tests used a dedicated disposable Redis container, mkobi-c-proof-redis-20261029-6e1b, with no host ports. A settings probe verified its host/6379/DB0 before execution; shared jobs were untouched. Keep this owned instance only through the remaining integrated recovery checks, then remove it. Independent C acceptance still requires the two specified crash-window proofs; existing green checks do not silently close that gap.
+
+Commit cf13d778 fixes configured member-count refusal with an authorized service precondition and existing VALIDATION_ERROR/422, before identity/admission side effects. Independent review accepted the two-file repair using the six focused checks, full API coverage inside the 302-case run and the scoped static gates. C acceptance remains HOLD while one Implementor adds only the requested recovery-test seams; no producer redesign is authorized.
+
+## C/B03 producer acceptance closed
+
+Commit f63d13a8 adds the required controlled admission/transport interruption scenarios. Parent run 27176 passed their three cases in 6.56 seconds; full recovery run 4818 passed all 15 cases in 24.77 seconds and Ruff eb70d5 passed. Independent final review accepted the complete C/B03 producer and VERIFY-THEISS-B03, combining this evidence with the previously recorded integration/boundary/static/OS/CLI checks. This is controlled service/cancelled-transport proof, not literal process-kill, deployed-worker or real-export acceptance.
+
+The disposable Redis ID ae561f185181954e0a8f43c75de56fe7aa1f23f441e70d2dc5e0c11d110c8288 was verified against its label, stopped after completion, and confirmed absent. Shared test DB/Redis remain healthy and unchanged. The historical unsupported acceptance assertion is preserved as history; the current acceptance now has its own explicit evidence.
+
+## Frontend final-slice checks and execution bound
+
+Slice 4's five focused suites passed 132 tests in 37.44 seconds (67788); lint 55176 and TypeScript/Vite build 13603 passed. The full default-parallel coverage runs were unsuccessful: 57081 passed 433/435 with two five-second scheduling timeouts; reviewed local 15-second budgets preserved all assertions, then 55288 passed 434/435 with the existing large paging case timing out at 15 seconds. These failures are retained as actual results.
+
+Installed Vitest defaults to 15 workers on this host. The complete unchanged suite with --maxWorkers=2 passed all 435 tests across 43 files in 246.73 seconds (50644), including V8 coverage thresholds: statements 72.11%, branches 65.37%, functions 65.47%, lines 72.65%. This is bounded-worker success, not default-parallel success. Because it is slower, global runner policy is unchanged; use the explicit bounded command for this environment. Source/contract review found no mandatory correction; final independent disposition and actual browser geometry remain pending.
+
+Final source disposition: independent review accepted slice 4 implementation and B05 source integration, committed as c672b6f7. No mandatory source/contract blocker remains in that review. Actual desktop/narrow browser acceptance, especially unavailable totals near legends and scope legibility, remains open; no overall B05 GO is claimed yet.
+
+## Actual browser findings and control repair
+
+The synthetic real-app walkthrough reached login, first audience discovery, A1 charts and 219 reachable brand options. It selected Candidate brand 215 after paging, confirmed the selected option/menu-owned focus, and closed naturally with Escape. The desktop discovery screenshot exposed overlapping empty-select labels and cramped date fields; DOM inspection also exposed a whitespace-derived Rating type label ID and unnamed slider endpoints.
+
+Independent preflight approved the four-file generic control correction recorded in the active task: useId/shrink, date-kind responsive width/stacking and named civil-date slider endpoints, with no business/analytical or focus-framework change. Four new natural control/host tests passed (46070, 12.29 seconds). The Rating type fixture declares both measure IDs coherently. Full control/static and actual visual rechecks remain pending.
+
+After the pause, the test containers, volumes and test-app image were absent. Only the isolated test DB/Redis services were restarted; a scoped operational worker is rebuilding the test image and restoring the same owned synthetic fixture. Its new container/dashboard identities must be recorded before further browser work. No user production/dev target is part of that restoration.
+
+The four-file control repair has independent source GO and is committed as a235c20c. Focused run 46070 passed all four new cases in 12.29 seconds; managed-control regression 38319 passed all 106 cases in 39.55 seconds; lint 39442 and TypeScript/Vite build 4815 passed. Existing large-bundle warnings remain. Actual 1440/390 layout rechecks and the final full coverage run are still required; no visual GO is inferred from component tests.

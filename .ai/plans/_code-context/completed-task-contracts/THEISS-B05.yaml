@@ -1,3 +1,9 @@
+# Archived 2026-10-29: superseded original implementation envelope; historical status is preserved.
+# Canonical unfinished work: .ai/tasks/THEISS-B05-REPAIR.yaml from repository root.
+# VERIFY-THEISS-B05 is superseded by VERIFY-THEISS-B05-REPAIR; all original all-chart/browser obligations carry forward.
+# Original implementation commits: 905cdb89 / fe5f15fc / 2e3832d7 / b40e4442 / 68b82d89 / 0161fa35.
+# Accepted repair slices: aa710b32 / 9b9b1909 / 5f92506c; slice4 and actual browser acceptance remain pending.
+# Historical GO/status below is not final browser acceptance or proof of missing preimplementation approval.
 id: THEISS-B05
 title: Render generic managed layouts, controls and all eleven chart forms
 status: needs_repair_and_visual_acceptance

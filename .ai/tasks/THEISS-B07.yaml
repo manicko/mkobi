@@ -3,20 +3,21 @@ title: Prove installed compatibility and measured real-data UI operation
 status: blocked
 priority: high
 depends_on:
-  - VERIFY-THEISS-B03
-  - VERIFY-THEISS-B04
-  - VERIFY-THEISS-B05
-  - VERIFY-THEISS-B06
-  - THEISS-B07-C
+- VERIFY-THEISS-B05-REPAIR
+- VERIFY-THEISS-B06
+- THEISS-B07-C
 blocked_by:
   - THEISS-B07-GATE
 source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
 source_section: B07 packaging deployment sizing and real UI acceptance
 context_references:
   - .ai/problems/01_theiss_real_data_dashboard_spec.md
-  - .ai/tasks/THEISS-B03-C.yaml
-  - .ai/tasks/THEISS-B04.yaml
-  - .ai/tasks/THEISS-B05.yaml
+  - .ai/plans/_code-context/completed-task-contracts/THEISS-B03-C.yaml
+  - .ai/plans/_code-context/completed-task-contracts/THEISS-B04.yaml
+  - .ai/plans/_code-context/completed-task-contracts/THEISS-B05.yaml
+  - .ai/tasks/THEISS-B05-REPAIR.yaml
+  - .ai/plans/_code-context/theiss-handoff-repair-verification.md
+  - .ai/plans/_code-context/theiss-b03-independent-validation-2026-10-29.md
   - .ai/tasks/THEISS-B06.yaml
   - .ai/context/commands.md
   - docker/Dockerfile
@@ -33,7 +34,7 @@ goals:
   - Choose finite bounds from measured evidence and retain explicit safe refusals.
   - Verify all eleven charts and the approved upload/filter/calculation journey.
 execution_dag:
-  - Accepted B02 and VERIFY-THEISS-B03/B04/B05/B06 -> THEISS-B07-GATE
+  - Accepted B02/C/B04 prerequisites + VERIFY-THEISS-B05-REPAIR + VERIFY-THEISS-B06 -> THEISS-B07-GATE
   - THEISS-B07-GATE -> THEISS-B07-A -> THEISS-B07-B -> THEISS-B07-C
   - THEISS-B07-C -> THEISS-B07 -> VERIFY-THEISS-B07 -> THEISS-D01
 execution_policy:
@@ -54,22 +55,34 @@ acceptance_criteria:
   - Measured bounds precede representative/full imports and actual all35 results remain within them.
   - Actual UI shows all11 correct chart forms, truthful unavailable states and coherent publication generation.
   - Missing runtime, full import, required authorization or screenshots/metrics remains an explicit incomplete gate.
-
+accepted_prerequisites:
+- id: VERIFY-THEISS-B03
+  commits:
+  - 5e242e11
+  - cf13d778
+  - f63d13a8
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B03-C.yaml
+  evidence: .ai/plans/_code-context/theiss-b03-independent-validation-2026-10-29.md
+- id: VERIFY-THEISS-B04-REPAIR
+  supersedes: VERIFY-THEISS-B04
+  commits:
+  - a8c39376
+  - 40017a69
+  - 893d9097
+  documentation_commit: 289eac00
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B04-REPAIR.yaml
+  evidence: .ai/plans/_code-context/theiss-handoff-repair-verification.md
 ---
 id: THEISS-B07-GATE
 title: Refresh accepted contracts and approve bounded runtime execution
 status: blocked
 priority: high
 depends_on:
-  - VERIFY-THEISS-B03
-  - VERIFY-THEISS-B04
-  - VERIFY-THEISS-B05
-  - VERIFY-THEISS-B06
+- VERIFY-THEISS-B05-REPAIR
+- VERIFY-THEISS-B06
 blocked_by:
-  - VERIFY-THEISS-B03
-  - VERIFY-THEISS-B04
-  - VERIFY-THEISS-B05
-  - VERIFY-THEISS-B06
+- VERIFY-THEISS-B05-REPAIR
+- VERIFY-THEISS-B06
 readiness_conditions:
   - THEISS-B07-GATE owns the preimplementation independent Validator review described in validate_plan_and_authorization; it cannot complete until that review returns GO on the resolved execution manifest, scope, stop gates and actual authorization.
   - Exact accepted producer/query/UI commits and contracts must be refreshed before runtime implementation, with every detailed audit/research/manifest requirement below preserved.
@@ -84,8 +97,8 @@ changes:
     description: >
       Auditor records B02-B06 accepted commits, exact API/worker callable, batch
       settings, queue identity, migrations, resource fingerprint/processor version,
-      query generation/schema, browser route and final test evidence. B03-C smoke
-      and eight local tests are milestones, not independent C/B03 acceptance.
+      query generation/schema, browser route and final test evidence. Use the current independent C/B03 report and accepted repair/proof commits;
+      historical smoke/eight-test milestones alone are not acceptance.
       Review code as current truth rather than copying proposed signatures.
   - action: research_runtime_decisions
     description: >
@@ -123,7 +136,23 @@ stop_conditions:
 outputs:
   - .ai/plans/_code-context/theiss-b07-readiness.md
   - .ai/plans/_code-context/theiss-b07-runtime-manifest.md
-
+accepted_prerequisites:
+- id: VERIFY-THEISS-B03
+  commits:
+  - 5e242e11
+  - cf13d778
+  - f63d13a8
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B03-C.yaml
+  evidence: .ai/plans/_code-context/theiss-b03-independent-validation-2026-10-29.md
+- id: VERIFY-THEISS-B04-REPAIR
+  supersedes: VERIFY-THEISS-B04
+  commits:
+  - a8c39376
+  - 40017a69
+  - 893d9097
+  documentation_commit: 289eac00
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B04-REPAIR.yaml
+  evidence: .ai/plans/_code-context/theiss-handoff-repair-verification.md
 ---
 id: THEISS-B07-A
 title: Verify installed artifacts and minimal disposable deployment
@@ -231,7 +260,6 @@ commit:
   scope: dashboard-runtime
   description: verify packaged resources and managed runtime compatibility
   owner: parent coordinator
-
 ---
 id: THEISS-B07-B
 title: Measure all35-file expansion and processing budgets before import
@@ -323,7 +351,6 @@ commit:
   description: configure measured finite managed import bounds
   owner: parent coordinator
   condition: Commit only if tracked configuration changes are necessary; evidence alone requires no source commit.
-
 ---
 id: THEISS-B07-C
 title: Accept representative and full35-file imports through actual UI
@@ -418,7 +445,6 @@ rollback:
   - Retain evidence and accepted historical results; never delete source files or stable namespace locks.
 outputs:
   - .ai/plans/_code-context/theiss-b07-real-ui-acceptance.md
-
 ---
 id: VERIFY-THEISS-B07
 title: Independently verify installed deployment and complete real UI evidence

@@ -2,11 +2,12 @@ id: THEISS-B05-REPAIR
 title: Repair managed controls and specified chart presentations
 status: in_progress
 priority: high
-depends_on: []
+depends_on:
+- THEISS-B05-REPAIR-4
 source_reference: .ai/plans/23-theiss-dashboard-implementation-execution.md
 source_section: B05 repair after independently confirmed frontend findings
 context_references:
-  - .ai/tasks/THEISS-B05.yaml
+  - .ai/plans/_code-context/completed-task-contracts/THEISS-B05.yaml
   - .ai/problems/01_theiss_real_data_dashboard_spec.md
   - .ai/plans/_code-context/theiss-b05-code-context.md
   - .agents/skills/implement-plan-multiagent/references/workflow.md
@@ -18,21 +19,9 @@ description: >
   This task repairs the present B05 implementation and does not require the
   incomplete original B05 visual-acceptance envelope to finish first.
 execution_order:
-  - THEISS-B05-REPAIR-1
-  - THEISS-B05-REPAIR-2
-  - THEISS-B05-REPAIR-3
-  - THEISS-B05-ANNOTATION-REFRESH
-  - THEISS-B05-REPAIR-4
-  - VERIFY-THEISS-B05-REPAIR
-decision_gates:
-  - id: THEISS-B05-REPAIR-REVIEW
-    owner: parent independent Validator
-    blocks: THEISS-B05-REPAIR-1
-    condition: Validate this cross-module repair plan before the single Implementor starts.
-  - id: THEISS-B05-ANNOTATION-REFRESH
-    owner: parent with accepted backend repair evidence
-    blocks: THEISS-B05-REPAIR-4
-    condition: Refresh exact typed server annotation semantics; see the gate task below.
+- THEISS-B05-REPAIR-4
+- VERIFY-THEISS-B05-REPAIR
+decision_gates: []
 execution_policy:
   - One Implementor executes the slices sequentially; the parent reviews and commits exact files.
   - Preserve concurrent edits; do not reset, restore or rewrite history.
@@ -52,231 +41,56 @@ acceptance_criteria:
   - All selected valid values and all candidate pages remain individually reachable.
   - No stale or mixed-generation asynchronous operation commits selection state.
   - G03 axes, G11 year key/summaries and G01/G04 labels satisfy the specification.
-
----
-id: THEISS-B05-REPAIR-1
-title: Keep audience discovery and recoverable control states usable
-status: complete
-accepted_commit: aa710b32
-priority: high
-depends_on: []
-blocked_by:
-  - THEISS-B05-REPAIR-REVIEW
-source_reference: .ai/tasks/THEISS-B05-REPAIR.yaml
-source_section: First audience journey
-files:
-  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
-    targets:
-      - {type: component, name: ManagedBody}
-      - {type: component, name: ManagedDashboardView}
-  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
-changes:
-  - action: repair_control_and_content_composition
-    description: >
-      Render discovered top controls before choosing the chart-region state.
-      An options-only response with charts=[] must show the audience selector and
-      audience-required guidance together. Chart queries remain disabled until
-      an explicit audience is selected. Keep available controls mounted during
-      loading, empty data and recoverable query errors, using only compatible
-      accepted control metadata. Do not expose stale charts as current results.
-acceptance_criteria:
-  - A clean-storage user chooses a real audience from discovery, causes the correct chart request and sees chart results.
-  - Clearing audience returns to discovery guidance with a usable selector.
-  - Changing a filter can recover from empty results and recoverable request failure.
-tests_to_run:
-  - npm run test -- --run src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
-
----
-id: THEISS-B05-REPAIR-2
-title: Repair paged options, selection actions and asynchronous coherence
-status: in_progress
-priority: high
-depends_on:
-  - THEISS-B05-REPAIR-1
-source_reference: .ai/tasks/THEISS-B05-REPAIR.yaml
-source_section: Candidate relation, full generation and safe MUI interactions
-files:
-  - path: frontend/src/features/dashboards/api/managedDashboardApi.ts
-    targets:
-      - {type: function, name: enumerateAllOptionValues}
-      - {type: interface, name: ManagedEnumerationResult}
-      - {type: function, name: useManagedOptionPage}
-  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
-    targets:
-      - {type: component, name: ManagedDashboardView}
-      - {type: function, name: handleSelectAll}
-  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx
-    targets:
-      - {type: component, name: ManagedDashboardFilters}
-      - {type: component, name: ManagedFilterControl}
-      - {type: component, name: SelectControl}
-      - {type: component, name: MultiSelectControl}
-  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardLayout.tsx
-    targets:
-      - {type: component, name: ManagedDashboardLayout}
-  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
-  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
-  - path: frontend/src/features/dashboards/__tests__/managedDashboardApi.test.tsx
-changes:
-  - action: isolate_actions_from_value_selection
-    description: >
-      Replace action MenuItems with ordinary accessible Buttons next to the
-      Select, outside its value-selection children. Show Select all and Clear
-      only for declared select_all_and_clear controls. Remove action sentinels
-      entirely; never reserve/filter the strings __select_all__ or __clear_all__,
-      which are legal source data. Clear commits exactly []; Select all invokes
-      enumeration exactly once without triggering Select.onChange.
-  - action: expose_candidate_pagination
-    description: >
-      Add an external Load more button to option-backed selectors when another
-      candidate page exists. Use one host-owned active control/offset and the
-      existing useManagedOptionPage hook for options-only requests; serialize
-      these reads, with busy/error state associated with the control. Accumulate
-      accepted candidate pages for the current dashboard, normalized context and
-      full generation only. Reset the candidate accumulation when any identity
-      changes. Pass the resulting option view through existing top/section
-      controls. Do not create a reusable pagination framework or requery charts
-      solely to navigate options.
-  - action: preserve_natural_menu_focus
-    description: >
-      Retain MUI's accessible default menu autofocus. Candidate-context refresh
-      can remove the focused option; use a small component-local repair through
-      Select onOpen/onClose and the public menu-list slot ref/focus events.
-      Recover focus to that list only while its menu remains open, its recorded
-      focused element became disconnected, and its owner document has fallen
-      back to body focus. Clear ownership on close or deliberate focus departure.
-      Preserve connected/external focus; do not retain stale candidate pages,
-      add a generic focus framework, or manually refocus the menu in tests.
-      Verify natural pointer and Arrow/Enter selection/deselection/Escape,
-      request/persistence outcomes, and the closed/external-focus negative cases.
-  - action: preserve_selected_valid_relation
-    description: >
-      Candidate pages deliberately exclude selected values. Compose visible
-      options from selected values confirmed by validity.valid and accumulated
-      candidates, deduplicated by exact value; use known labels or the exact
-      selected value as fallback. Preserve invalid-selection warnings. Selected
-      valid values must remain individually deselectable after they disappear
-      from page.values. Select all commits the sorted union of valid selected
-      values and every completely enumerated candidate; repeat action is
-      idempotent. Refuse a union exceeding MAX_SELECTION_VALUES without truncation
-      or partial commit. Enumerate an immutable selection context, not a context
-      changed by intermediate page selection.
-  - action: enforce_generation_and_operation_identity
-    description: >
-      Compare the complete DashboardQueryGeneration across enumeration pages,
-      including published_revision (null distinct from 1) and reset_epoch.
-      Discard partial values and restart from offset zero on generation drift,
-      bounded by MAX_SELECT_ALL_RESTARTS. Return the accepted generation with the
-      result. In the host, use AbortController plus operation identity/current
-      dashboard-context-generation checks before committing success or failure.
-      Cancel on navigation, context/generation changes, replacement and unmount;
-      superseded completion must not clear a newer busy state. Keep failure
-      attached to its control after busy clears, with a working retry action.
-acceptance_criteria:
-  - Real MUI pointer and keyboard interaction cannot add action values to selection or persisted/API state.
-  - Genuine source values matching former sentinels can be selected and submitted normally.
-  - More than 200 candidate values are reachable; selected valid values remain visible across context-correct pages.
-  - Select all preserves prior valid values, includes all candidates, repeats safely and allows individual deselection.
-  - Same-fingerprint publication/reset changes never produce a mixed complete result or stale selection commit.
-  - Failure stays visible after busy ends; retry succeeds; cancellation leaves newer state untouched.
-tests_to_run:
-  - npm run test -- --run src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx src/features/dashboards/__tests__/ManagedDashboardView.test.tsx src/features/dashboards/__tests__/managedDashboardApi.test.tsx src/features/dashboards/__tests__/ManagedDashboardLayout.test.tsx
-
----
-id: THEISS-B05-REPAIR-3
-title: Correct annual comparison geometry and scatter year presentation
-status: pending
-priority: high
-depends_on:
-  - THEISS-B05-REPAIR-2
-source_reference: .ai/tasks/THEISS-B05-REPAIR.yaml
-source_section: Specified G03 and G11 presentations
-files:
-  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.ts
-    targets:
-      - {type: function, name: annualBars}
-      - {type: function, name: scatterFigure}
-      - {type: function, name: scatterTrace}
-      - {type: function, name: summaryBox}
-  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
-  - path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
-changes:
-  - action: correct_grouped_annual_presentation
-    description: >
-      Branch on the declared grouped-bar capability inside annualBars: x contains
-      display-brand labels in shared stable order, each year is a separate named
-      trace, and y contains the matching server-returned values. Preserve stacked
-      annual behavior, gaps, exact hover values and dynamic years. Update the
-      existing grouped-bar assertion that currently endorses years on x.
-  - action: separate_scatter_summaries_and_year_key
-    description: >
-      Assign each returned year summary a distinct stable paper position with
-      sufficient top margin and chart height so both boxes remain readable at
-      desktop and narrow card widths. Keep both server-provided means and their
-      year labels; do not recompute them. Name prior/current point traces using
-      server years and expose their open/filled symbols in the legend. Preserve
-      stable per-brand point colors, arrows, unavailable notes and server scope.
-acceptance_criteria:
-  - A literal two-brand/two-year fixture produces exact brand x arrays, year trace names and matching y arrays.
-  - Both year summaries occupy distinct readable boxes and an explicit key maps open/filled symbols to the years.
-  - Numerical zero is a value; nullable unavailable points and means remain unavailable.
-tests_to_run:
-  - npm run test -- --run src/features/dashboards/ui/charts/managedChartConversion.test.ts src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
-
----
-id: THEISS-B05-ANNOTATION-REFRESH
-title: Accept the server-owned stack label interface before renderer changes
-type: decision_gate
-status: complete
-accepted_interface_note: .ai/plans/_code-context/theiss-b05-accepted-presentation-contract.md
-accepted_backend_commits: [a8c39376, 40017a69, 893d9097]
-priority: high
-depends_on:
-  - VERIFY-THEISS-B04-REPAIR
-blocked_by:
-  - VERIFY-THEISS-B04-REPAIR
-source_reference: .ai/tasks/THEISS-B05-REPAIR.yaml
-source_section: Server annotation integration gate
-context_references:
-  - .ai/tasks/THEISS-B04-REPAIR.yaml
-  - .ai/plans/_code-context/theiss-handoff-backend-remediation-research.md
-description: >
-  Independent source/model review accepts the interface below and its literal
-  examples in accepted_interface_note. Backend implementation and affected API
-  documentation have independent GO; documentation is committed in 289eac00.
-  This dependency is accepted; slice 4 still depends on slices 2 and 3.
-selected_interface:
-  annotation: 'ChartAnnotation retains key: string and value: TypedValue; adds required kind: DashboardQueryAnnotationKind and dimensions: Record<string, string | number | null> (wire numbers are integers).'
-  enum: 'DashboardQueryAnnotationKind StrEnum: duration_average, stack_total.'
-  duration: 'kind=duration_average; key=<group_id>; dimensions={group: <group_id>}.'
-  annual: 'kind=stack_total; key=stack:year:<year>; dimensions={year: <integer year>}.'
-  weekly: 'kind=stack_total; key=stack:iso:<iso_year>:<iso_week>; dimensions={iso_year: <integer ISO year>, iso_week: <integer ISO week>}.'
-  labels: Resource segment_labels uses each row absolute value or share; show_totals emits one server-summed annotation per bucket; show_duration_average selects duration annotations.
-  weekly_scope: 'QueryWeekScope requires iso_year/iso_week: number (wire integers), week_start/week_end/effective_start/effective_end: string (wire dates), current_partial_week: boolean; prior_start/prior_end: string | null, prior_reason: DashboardQueryValueReason | null. QueryScope.weekly_periods: QueryWeekScope[] mirrors the server empty default.'
-  weekly_invariant: One entry per returned ISO bucket; prior date pair is present with null reason, or both dates are null with MISSING_ISO_WEEK. Effective dates describe clipping; prior baseline is the complete matching ISO week.
-  scatter_scope: 'QueryScope adds prior_date_start/prior_date_end: string | null and prior_reason: DashboardQueryValueReason | null. G11 date_start/date_end are server ISO week1 Monday/reference date; profile_year serializes as null and supplies no profile-year scope; current_partial_week is server reference weekday < 7.'
-  scatter_invariant: Prior date pair is present, or both dates are null with MISSING_ISO_WEEK. A valid period without observations retains its dates and null scope prior_reason; point x/active_weeks use NO_CURRENT_DATA/NO_PRIOR_DATA, while undefined y uses NO_DEFINED_AWW.
-required_evidence:
-  - Accepted commit and independent VERIFY-THEISS-B04-REPAIR GO confirm the required annotation fields and enum in src/mkobi/models/dashboard_query.py and src/mkobi/models/enums.py.
-  - Annual, weekly and duration wire examples match selected_interface, including typed unavailable values and known zero.
-  - Resource show_totals and segment_labels control labels without frontend chart-ID dispatch; no wire position field or browser analytical sum is required.
-  - Existing duration Av values remain unchanged and distinguishable by kind and group dimensions.
-  - Full-generation identity, result bounds and unavailable/empty/output-limit behavior remain documented and verified.
-  - Accepted QueryWeekScope/QueryScope serialized examples match selected_interface, including clipped current/full prior weeks, ISO year boundaries, Sunday and missing prior week53.
-pass_criteria:
-  - Parent records the accepted backend commit and removes the slice 4 block only after independent GO; research completion alone does not satisfy this gate.
-  - Typed representative annual/weekly/Av fixtures can be authored without guessed fields or browser sums.
-
+accepted_prerequisites:
+- id: THEISS-B05-REPAIR-1
+  commit: aa710b32
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B05-REPAIR-accepted.yaml
+  evidence: .ai/plans/_code-context/theiss-handoff-repair-verification.md
+- id: THEISS-B05-REPAIR-2
+  commit: 9b9b1909
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B05-REPAIR-accepted.yaml
+  evidence: .ai/plans/_code-context/theiss-handoff-repair-verification.md
+- id: THEISS-B05-REPAIR-3
+  commit: 5f92506c
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B05-REPAIR-accepted.yaml
+  evidence: .ai/plans/_code-context/theiss-handoff-repair-verification.md
+- id: THEISS-B05-ANNOTATION-REFRESH
+  commits:
+  - a8c39376
+  - 40017a69
+  - 893d9097
+  documentation_commit: 289eac00
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B05-REPAIR-accepted.yaml
+  evidence: .ai/plans/_code-context/theiss-b05-accepted-presentation-contract.md
+historical_review:
+  id: THEISS-B05-REPAIR-REVIEW
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B05-REPAIR-accepted.yaml
+  limitation: Historical complete status is preserved; an exact original approval report/commit is not present in that record. Cleanup adds no retrospective preimplementation GO.
 ---
 id: THEISS-B05-REPAIR-4
 title: Render accepted labels and truthful weekly and scatter scopes
-status: blocked
+status: in_progress
+accepted_implementation_commit: c672b6f7
+remaining_gate: Actual desktop/narrow browser acceptance; source integration has independent GO.
+browser_remediation:
+  status: in_progress
+  accepted_source_commit: a235c20c
+  evidence: .ai/plans/_code-context/theiss-b05-browser-evidence-2026-10-29/desktop-discovery.jpg
+  scope:
+    - frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx
+    - frontend/src/features/dashboards/ui/managed/ManagedDashboardLayout.tsx
+    - frontend/src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
+    - frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+  approved_corrections:
+    - Use unique whitespace-safe label IDs and shrink displayEmpty single-select labels, preserving All/value behavior.
+    - Give date-kind controls adequate responsive width in top and section regions; stack paired fields on narrow screens.
+    - Name both range-slider endpoints and reuse existing civil-date value formatting.
+  required_proof:
+    - Named natural keyboard measure selection and complete persisted/API date intervals; preserve menu focus and debounce behavior.
+    - Actual 1440x1000 and 390x844 rechecks for label overlap, date/calendar clipping and horizontal overflow.
 priority: high
-depends_on:
-  - THEISS-B05-REPAIR-3
-  - THEISS-B05-ANNOTATION-REFRESH
-blocked_by:
-  - THEISS-B05-ANNOTATION-REFRESH
+depends_on: []
+blocked_by: []
 source_reference: .ai/tasks/THEISS-B05-REPAIR.yaml
 source_section: Server-owned annual and weekly labels
 files:
@@ -370,7 +184,29 @@ tests_to_run:
 browser_acceptance:
   - At desktop and narrow widths, inspect actual G04 clipped-current/full-prior dates and G11 effective/prior ISO scope labels, partial-week warning and missing-prior reason with synthetic accepted wire fixtures.
   - Confirm scope details and annotation/summary labels remain readable without overlap or clipping; record viewport, fixture, interaction and screenshot evidence for independent verification.
-
+accepted_prerequisites:
+- id: THEISS-B05-REPAIR-3
+  commit: 5f92506c
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B05-REPAIR-accepted.yaml
+  evidence: .ai/plans/_code-context/theiss-handoff-repair-verification.md
+- id: THEISS-B05-ANNOTATION-REFRESH
+  commits:
+  - a8c39376
+  - 40017a69
+  - 893d9097
+  documentation_commit: 289eac00
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B05-REPAIR-accepted.yaml
+  evidence: .ai/plans/_code-context/theiss-b05-accepted-presentation-contract.md
+implementation_state: Frozen for independent review; bounded full frontend coverage passed, independent slice acceptance and actual browser acceptance remain pending.
+context_references:
+  - .ai/plans/_code-context/theiss-b05-accepted-presentation-contract.md
+  - .ai/plans/_code-context/completed-task-contracts/THEISS-B05-REPAIR-accepted.yaml
+accepted_interface_reference:
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B05-REPAIR-accepted.yaml
+  record: THEISS-B05-ANNOTATION-REFRESH
+  semantic_anchor: selected_interface
+  evidence: .ai/plans/_code-context/theiss-b05-accepted-presentation-contract.md
+  requirement: Consume the exact required annotation kind/dimensions, enum values, integer dimensions, weekly/prior nullable fields and ISO invariants recorded at this semantic anchor; no interface field or invariant is optionalized by cleanup.
 ---
 id: VERIFY-THEISS-B05-REPAIR
 title: Independently verify managed recovery, selection and visible chart outcomes
@@ -378,7 +214,7 @@ type: verification
 status: pending
 priority: high
 depends_on:
-  - THEISS-B05-REPAIR-4
+- THEISS-B05-REPAIR
 verifies:
   - THEISS-B05-REPAIR-1
   - THEISS-B05-REPAIR-2
@@ -387,58 +223,54 @@ verifies:
 source_reference: .ai/tasks/THEISS-B05-REPAIR.yaml
 source_section: Final B05 repair acceptance
 verification_steps:
-  - behavior: >
-      Use an actual managed host/controls/query-client integration with intercepted
-      API responses, not a mocked useManagedDashboardQuery result. Start with no
-      stored audience, discover options, choose audience, assert outgoing chart
-      payload and visible results, then recover from empty/error responses.
-  - behavior: >
-      Exercise real MUI menus with pointer and keyboard. Assert the complete API
-      payload and persisted selection after Select all, Clear and individual
-      deselection. Include legitimate former-sentinel source values separately;
-      distinguish their deliberate selection from any accidental action payload.
-  - behavior: >
-      Use more than 200 candidates plus already-selected valid values excluded
-      from candidates. Navigate later pages, repeat Select all, deselect earlier
-      selections and clear. Assert exact union and MAX_SELECTION_VALUES refusal.
-  - behavior: >
-      Defer page responses while publishing/resetting under the same definition
-      fingerprint. Cover null-to-first publication, reset_epoch changes, bounded
-      restart exhaustion, context/navigation replacement, abort and persistent
-      failure with successful retry. No stale result changes newer selections.
-  - geometry: >
-      Assert literal Plotly brand axes/year traces, supplied segment/total labels,
-      distinct summary positions and visible year legend entries. Assertions
-      must encode specification outcomes, not repeat converter helper logic.
-  - test: npm run test -- --run
-  - lint: npm run lint
-  - build: npm run build
-  - browser: >
-      Use synthetic accepted API data in an actual browser with real MUI and
-      Plotly at desktop and narrow widths. Complete first audience selection,
-      select/deselect a value beyond the first option page, use Select all/Clear
-      and recover from an options error. Inspect G03 axes, G01/G04 labels and
-      both G11 summary boxes/year key for overlap, clipping and legibility.
-      Capture viewport, fixture identity, steps and screenshot evidence; this is
-      synthetic visual acceptance, not real-data import or arithmetic acceptance.
+- behavior: 'Use an actual managed host/controls/query-client integration with intercepted API responses, not a mocked useManagedDashboardQuery result. Start with no stored audience, discover options, choose audience, assert outgoing chart payload and visible results, then recover from empty/error responses.
+
+    '
+- behavior: 'Exercise real MUI menus with pointer and keyboard. Assert the complete API payload and persisted selection after Select all, Clear and individual deselection. Include legitimate former-sentinel source values separately; distinguish their deliberate selection from any accidental action payload.
+
+    '
+- behavior: 'Use more than 200 candidates plus already-selected valid values excluded from candidates. Navigate later pages, repeat Select all, deselect earlier selections and clear. Assert exact union and MAX_SELECTION_VALUES refusal.
+
+    '
+- behavior: 'Defer page responses while publishing/resetting under the same definition fingerprint. Cover null-to-first publication, reset_epoch changes, bounded restart exhaustion, context/navigation replacement, abort and persistent failure with successful retry. No stale result changes newer selections.
+
+    '
+- geometry: 'Assert literal Plotly brand axes/year traces, supplied segment/total labels, distinct summary positions and visible year legend entries. Assertions must encode specification outcomes, not repeat converter helper logic.
+
+    '
+- test: npm run test -- --run --maxWorkers=2
+- lint: npm run lint
+- build: npm run build
+- browser: 'Use synthetic accepted API data in an actual browser with real MUI and Plotly at desktop and narrow widths. Complete first audience selection, select/deselect a value beyond the first option page, use Select all/Clear and recover from an options error. Inspect G03 axes, G01/G04 labels and both G11 summary boxes/year key for overlap, clipping and legibility. Capture viewport, fixture identity, steps and screenshot evidence; this is synthetic visual acceptance, not real-data import or arithmetic acceptance.
+
+    '
+- review: Carry forward every original VERIFY-THEISS-B05-REPAIR obligation in the archived original contract, applying accepted repair contracts where superseded; original automated GO did not satisfy actual browser acceptance.
+- test: Check all eleven literal chart-family fixtures and all four measure selections, late response/409 refresh, restore validation, contextual control scopes, missing/zero/OUTPUT_LIMIT states, and unmanaged routing/upload regressions.
+- browser: In an actual synthetic managed host with accepted API data, inspect paired/wide and narrow stacking; exercise date inputs/slider, audience, full-page selection, shared year, threshold and source labels. Inspect all eleven chart forms, stacks/orientation, segment/total/Av labels, gray comparison line, scatter arrows/two summaries, zero/unavailable/ISO partial-week notes, long legends and absence of a duplicate duration panel. Record browser/viewport/fixture/generation, exact steps and screenshot evidence. Mocked Plotly props alone are insufficient.
 pass_criteria:
   - Full frontend checks pass, including unmanaged dashboard and upload invalidation regressions.
   - Independent review confirms all specified behavioral and actual browser outcomes with recorded evidence.
   - Browser inability or missing backend annotation acceptance leaves visual/final acceptance pending explicitly.
 failure_action: Return the owning repair slice to the single Implementor and independently revalidate the corrected behavior.
-
----
-id: THEISS-B05-REPAIR-REVIEW
-title: Independently approve the scoped managed UI repair handoff
-type: verification
-status: complete
-priority: high
-depends_on: []
-verifies: [THEISS-B05-REPAIR]
-verification_steps:
-  - review: Check first-load controls, real MUI outcomes, valid-selected paging and full-generation/context race guards.
-  - review: Check G03/G11 geometry and the accepted server annotation handoff without browser analytical arithmetic.
-  - review: Confirm exact ownership, independent interaction fixtures and actual desktop/narrow browser acceptance remain required.
-pass_criteria:
-  - Independent preimplementation Validator GO with no unresolved correctness or interface blocker.
-failure_action: Return precise task corrections and revalidate before implementation.
+accepted_prerequisites:
+- id: THEISS-B05-REPAIR-1
+  commit: aa710b32
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B05-REPAIR-accepted.yaml
+  evidence: .ai/plans/_code-context/theiss-handoff-repair-verification.md
+- id: THEISS-B05-REPAIR-2
+  commit: 9b9b1909
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B05-REPAIR-accepted.yaml
+  evidence: .ai/plans/_code-context/theiss-handoff-repair-verification.md
+- id: THEISS-B05-REPAIR-3
+  commit: 5f92506c
+  contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B05-REPAIR-accepted.yaml
+  evidence: .ai/plans/_code-context/theiss-handoff-repair-verification.md
+original_verification_contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B05.yaml
+supersedes:
+- VERIFY-THEISS-B05
+verification_evidence:
+  bounded_full_frontend: All 435 tests in 43 files passed in 246.73s with --maxWorkers=2; every test and coverage threshold retained.
+  coverage_percent: {statements: 72.11, branches: 65.37, functions: 65.47, lines: 72.65}
+  default_worker_limit: Two default 15-worker runs had scheduling timeouts (433/435 and 434/435); these are not full passes. Global runner configuration remains unchanged.
+  independent_slice4_review: pending
+  actual_browser: pending
