@@ -24,6 +24,15 @@ alwaysApply: true
 - Все комментарии, логи и docstring — **только на английском**.
 - Избегать overengineering и ненужных абстракций.
 
+## Agent-First / API Parity Rule
+
+Every user-facing action must be accessible programmatically, not only through the UI.
+
+- Every UI action must have an equivalent API, CLI command, or callable function.
+- UI and API must share the same business logic.
+- All filters, sorting, pagination, and search must be testable without a browser.
+- Apply this rule to all new development, including ongoing implementation work.
+
 ## 2. Структура проекта
 
 **Backend:**
