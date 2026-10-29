@@ -1,6 +1,6 @@
 # B06 accepted-contract refresh
 
-Date: 2026-10-28. Read-only Auditor context; no implementation or tests. C accepted at5e242e11. B06 remains blocked until repaired B05 and actual browser acceptance, then final frontend interface refresh/research/planning/independent GO.
+Date: 2026-10-28. Read-only Auditor context; no implementation or tests. C implementation is at5e242e11; the 2026-10-29 provenance audit leaves its complete independent acceptance unverified. B06 remains blocked until independent C validation and repaired B05/browser acceptance, then final frontend interface refresh/research/planning/independent GO. The API observations below are source-derived context, not integrated producer acceptance.
 
 ## Actual API
 

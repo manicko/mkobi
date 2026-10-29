@@ -12,21 +12,21 @@ Use existing APPEND UPSERT once per merged multi-file batch: replace matching ex
 
 The received code at `0161fa35` completes C/B04 and B05 implementation commits, but B05's required actual-browser acceptance was explicitly outstanding. Independent review reproduced G11's global-date leakage and missing-prior-week53 exception, and found first-load/control/pagination/presentation defects. Existing103 backend query tests and368 frontend tests still pass; test counts alone do not accept the missing scenarios.
 
-The controlling current outcome is **B04/B05 acceptance reopened**. Historical GO ledger entries below are retained as history, not current authorization to advance B06. See the [separate quality assessment](./_code-context/theiss-handoff-quality-review-2026-10-28.md), [selected backend remediation](./_code-context/theiss-handoff-backend-remediation-research.md), [B04 repair task](../tasks/THEISS-B04-REPAIR.yaml) and [B05 repair task](../tasks/THEISS-B05-REPAIR.yaml).
+The handoff review reopened B04/B05 acceptance. **B04 repairs and documentation are now accepted; B05 remains reopened.** Historical GO ledger entries below are retained as history, not current authorization to advance B06. See the [separate quality assessment](./_code-context/theiss-handoff-quality-review-2026-10-28.md), [selected backend remediation](./_code-context/theiss-handoff-backend-remediation-research.md), [B04 repair task](../tasks/THEISS-B04-REPAIR.yaml) and [B05 repair task](../tasks/THEISS-B05-REPAIR.yaml).
 
 Preserve useful boundaries: fresh Repeatable Read snapshot, SQL full-relation aggregation, typed managed UI and capability dispatch. SQL aggregation with bounded Python derived arithmetic is an intentional maintainability choice; bound result transfer/assembly and correct inaccurate SQL-only descriptions. Repair explicit scope/ownership/payload/deadline/metadata contracts, then actual UI interactions and annotations. No speculative replacement or business-rule reopening.
 
 Each high-risk repair requires independent preimplementation GO, one Implementor, exact-file commits and independent revalidation. B05 still owes real synthetic browser evidence at desktop/narrow sizes before B06. No real-data/deployment acceptance is claimed.
 
-Current continuation: backend R1 (`a8c39376`), R2 (`40017a69`) and R3 (`893d9097`) have independent implementation GO. The lifecycle defects are repaired with 25 focused and 445 integrated checks passing; see the [repair evidence](./_code-context/theiss-handoff-repair-verification.md). Exact wire handoff and affected API documentation are being finalized. B05 repair slice 1 is accepted (`aa710b32`); slice 2 is in progress. Frontend/browser and operational acceptance remain pending.
+Current continuation: backend R1 (`a8c39376`), R2 (`40017a69`) and R3 (`893d9097`) have independent implementation GO. The lifecycle defects are repaired with 25 focused and 445 integrated checks passing; see the [repair evidence](./_code-context/theiss-handoff-repair-verification.md). Exact wire handoff is accepted and affected API documentation has independent GO (`289eac00`). B04 repair implementation is complete. A 2026-10-29 audit found no complete independent C/B03 acceptance behind the earlier accepted label: commit `5e242e11` establishes implementation, while integrated C verification remains required before B06. B05 repair slice 1 is accepted (`aa710b32`); slice 2 is in progress. Frontend/browser and operational acceptance remain pending.
 ## Execution order and progress
 
 | Block | Deliverable | Dependencies | Risk / agents | Status |
 |---|---|---|---|---|
 | B01 | Trusted resource contracts, Theiss definitions, package-data inclusion and pure canonical preparation | Initial audit | Moderate: initial Auditor + Planner, then Implementor | Accepted, `85b21f11` |
 | B02 | Activated binding/state, stable IDs, atomic provisioning and managed-write guards | B01 | High: Auditor -> Researcher -> Planner -> Validator -> Implementor | Accepted `61908b58` + repair `1f78cbd3` |
-| B03 | Durable multi-file batch, period-only warning, atomic APPEND publication, progress/cleanup and data-only reset | B02 | High: all five agents sequentially | Accepted 5e242e11; inherited C finalization distinguished in handoff review |
-| B04 | Server-side chart queries, filtering/folding/regrouping and all11 calculations | B03 | High: all five agents sequentially | Reopened: correctness and bounded-query repairs required |
+| B03 | Durable multi-file batch, period-only warning, atomic APPEND publication, progress/cleanup and data-only reset | B02 | High: all five agents sequentially | Implemented 5e242e11; independent integrated C/B03 acceptance still required |
+| B04 | Server-side chart queries, filtering/folding/regrouping and all11 calculations | B03 | High: all five agents sequentially | Accepted repair a8c39376/40017a69/893d9097; wire and docs accepted 289eac00 |
 | B05 | Generic managed dashboard layout, filters and all11 chart presentations | B04 | Gates satisfied; A1/A2/B/C1/C2; Validator only before A2 (shared legacy edit) | Reopened: interaction/presentation repairs and browser acceptance required |
 | B06 | Batch upload UI, Load/Cancel warning, truthful progress and clear-data action | B03, B05 | High: all five agents sequentially | Blocked on repaired B04/B05 acceptance |
 | B07 | Installed packaging/API-worker compatibility, deployment and real-data UI acceptance | B02-B06 | High: all five agents sequentially | Pending |
@@ -37,7 +37,7 @@ Maximum two active subagents; one implementor at a time. Parent performs exact-f
 
 ## Active task index
 
-Only unfinished work is kept in `.ai/tasks`; completed contracts are historical context under `./_code-context/completed-task-contracts/`. The explicit user cleanup removed retired workstreams. All25 remaining task records parse, have unique IDs and form a closed acyclic dependency graph. Templates remain available for the workflow.
+The initial user-requested cleanup removed retired workstreams and retained 25 task records. Handoff repairs extended the working set to 40 unique records with no missing dependency IDs (rechecked 2026-10-29). Some accepted or superseded phase envelopes remain temporarily in the folder to preserve old dependency edges; reconcile and archive them after repaired B05 acceptance, before B06. Completed historical contracts live under `./_code-context/completed-task-contracts/`; templates remain available.
 
 | Phase | Detailed task | Execution structure |
 |---|---|---|
@@ -352,7 +352,7 @@ Large-slice decision: B05-A and B05-C were each too large for one safe commit an
 
 - User-authorized task cleanup: .ai/tasks now contains only active C, B04-B07, D01, V01 and templates. Completed contracts are preserved under _code-context/completed-task-contracts; retired legacy task files were removed. Accepted prerequisites are metadata, not pending dependency nodes.
 
-- B03-C accepted at `5e242e11`: independent validation below refreshed its accepted producer interfaces (one-commit publication of aggregates/options/state/revision/terminal result, unsuffixed metrics, string canonical dims, first revision1, clear advances revision+epoch, zero-eligible APPEND preserves generation) with no contract gap.
+- Historical C acceptance assertion at `5e242e11` is unverified: the following independent entry covers B04 producer-interface consumption, not the complete integrated C/B03 gate. The 2026-10-29 evidence audit requires independent C validation before B06; see [the acceptance gap](./_code-context/theiss-b03-acceptance-gap-2026-10-29.md). Observed interface semantics remain one-commit publication of aggregates/options/state/revision/terminal result, unsuffixed metrics, string canonical dims, first revision1, clear advancing revision+epoch and zero-eligible APPEND preserving generation.
 
 - B04 accepted after VALIDATE-THEISS-B04 independent review: **GO**. Implementation commits `ef225cb5` + `e496604c`; documented in `df73659f`. Evidence: 103 managed-query tests passed, 347 regression tests passed, ruff and mypy clean on all B04-listed files, frontend 276 tests passed with build and lint clean. Verified: REPEATABLE READ snapshot before first SQL with no global engine change and always closed; SQL reductions precede caps with no legacy capped reads; generation conflict 409 mapped in both backend maps plus frontend parity, distinct from data-incompatible; OTHERS identity collision preserved; whole-chart OUTPUT_LIMIT returns true count with no partial output; literal independent fixtures. No blocking findings. B05 gate may open.
 

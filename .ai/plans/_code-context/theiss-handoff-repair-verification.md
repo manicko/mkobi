@@ -61,3 +61,19 @@ Local evidence: 30 real-host/QueryClient/MUI integration tests passed in 13.39 s
 ## Accepted presentation interface
 
 Independent annotation/scope refresh returned GO with [literal accepted wire examples](theiss-b05-accepted-presentation-contract.md): 18 model round trips passed and four invalid cases were rejected. G11 explicitly serializes profile_year:null; absent observations, undefined AWW and an impossible prior ISO week remain distinct. No production correction was required. The backend API prose is being updated in a separate documentation unit; its oversized endpoint reference requires a two-file split preserving inbound anchors. B05 slice 2 is in progress and later renderer/browser acceptance is still outstanding.
+
+## Backend documentation and closed handoff
+
+Commit 289eac00 updates the API contract and settings, with the required minimal configuration-endpoint split. Independent review accepted all three files: 23 JSON examples parse, six production-model objects round-trip and 52 relative links/anchors resolve; the files have 949/651/404 lines, valid frontmatter and English prose. Moved content and inbound anchors are preserved. B04 repair verification and the B05 annotation dependency are complete. D01's later cross-phase documentation, remaining frontend/browser work and operational acceptance remain separate.
+
+Continuation 2026-10-29: slice 2 stopped at a usage limit with its seven source/test files preserved. Prior expanded results were 92 passing and two unresolved large MUI interaction tests; the final helper rerun was not collected. Those results are not slice acceptance. The parent is recovering the exact tests and an independent source review before any commit.
+
+Recovered focused run 15910 passed both large interaction cases in 12.74 seconds, but independent review found the helper's imperative listbox focus bypasses the actual MUI keyboard path. Slice acceptance remains withheld. A single Implementor is adding natural menu open/select/deselect/Escape evidence and correcting any demonstrated control focus defect; source review found no other mandatory selection/generation/race blocker so far.
+
+Natural tests then reproduced a real initial-focus defect: MenuProps.autoFocus:false leaves focus on the menu paper, and the host's late-page tests fail at Escape without the helper's manual focus. The Implementor is restoring MUI's accessible default behavior and distinguishing required Arrow/Enter interaction from any unsupported Space expectation. No slice acceptance is claimed from the earlier helper-assisted pass.
+
+Default autofocus fixed the initial path but candidate-context reset can still remove a focused late-page/selected item. Independent preflight approved a narrow component-local focus repair using public Select/list hooks and exact removed-element ownership, open-menu state and body-focus checks. It must preserve deliberate external focus and closed menus; no stale candidate retention or generic focus framework is approved. Installed MUI intentionally suppresses Space activation, so natural Arrow/Enter selection/deselection and Escape are the required keyboard proof.
+
+## C/B03 acceptance correction
+
+The 2026-10-29 bookkeeping audit found no complete independent integrated C/B03 acceptance in the repository. Commit 5e242e11 establishes implementation; the preliminary C verification record still leaves expanded and independent checks pending. The accepted label introduced in our handoff bookkeeping (54481d1d) was unsupported and is corrected. Preserve the active C verification task and independently complete it before B06; do not silently archive it. This gap does not invalidate the observed B04 repair tests or source review, but it remains a separate producer-integration gate.

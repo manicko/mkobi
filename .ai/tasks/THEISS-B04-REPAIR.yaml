@@ -1,7 +1,8 @@
 id: THEISS-B04-REPAIR
 title: Repair managed query scopes, bounded transfer and operation lifecycle
-status: implementation_accepted_documentation_pending
+status: complete
 accepted_commits: [a8c39376, 40017a69, 893d9097]
+accepted_documentation_commit: 289eac00
 priority: high
 risk: high
 depends_on: []
@@ -262,7 +263,7 @@ failure_action: Keep repair blocked; correct handoff/research through coordinato
 ---
 id: VERIFY-THEISS-B04-REPAIR
 title: Independently accept backend repair and frontend contract handoff
-status: in_progress
+status: complete
 type: verification
 priority: high
 depends_on: [THEISS-B04-REPAIR]

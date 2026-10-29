@@ -137,6 +137,18 @@ changes:
       changes. Pass the resulting option view through existing top/section
       controls. Do not create a reusable pagination framework or requery charts
       solely to navigate options.
+  - action: preserve_natural_menu_focus
+    description: >
+      Retain MUI's accessible default menu autofocus. Candidate-context refresh
+      can remove the focused option; use a small component-local repair through
+      Select onOpen/onClose and the public menu-list slot ref/focus events.
+      Recover focus to that list only while its menu remains open, its recorded
+      focused element became disconnected, and its owner document has fallen
+      back to body focus. Clear ownership on close or deliberate focus departure.
+      Preserve connected/external focus; do not retain stale candidate pages,
+      add a generic focus framework, or manually refocus the menu in tests.
+      Verify natural pointer and Arrow/Enter selection/deselection/Escape,
+      request/persistence outcomes, and the closed/external-focus negative cases.
   - action: preserve_selected_valid_relation
     description: >
       Candidate pages deliberately exclude selected values. Compose visible
@@ -215,7 +227,7 @@ tests_to_run:
 id: THEISS-B05-ANNOTATION-REFRESH
 title: Accept the server-owned stack label interface before renderer changes
 type: decision_gate
-status: blocked
+status: complete
 accepted_interface_note: .ai/plans/_code-context/theiss-b05-accepted-presentation-contract.md
 accepted_backend_commits: [a8c39376, 40017a69, 893d9097]
 priority: high
@@ -230,9 +242,9 @@ context_references:
   - .ai/plans/_code-context/theiss-handoff-backend-remediation-research.md
 description: >
   Independent source/model review accepts the interface below and its literal
-  examples in accepted_interface_note. Backend implementation has independent GO;
-  the affected API prose is being refreshed before the enclosing backend gate
-  closes. Parent then records completion of this dependency before slice 4.
+  examples in accepted_interface_note. Backend implementation and affected API
+  documentation have independent GO; documentation is committed in 289eac00.
+  This dependency is accepted; slice 4 still depends on slices 2 and 3.
 selected_interface:
   annotation: 'ChartAnnotation retains key: string and value: TypedValue; adds required kind: DashboardQueryAnnotationKind and dimensions: Record<string, string | number | null> (wire numbers are integers).'
   enum: 'DashboardQueryAnnotationKind StrEnum: duration_average, stack_total.'

@@ -1,6 +1,8 @@
 id: THEISS-B03-C
 title: Integrate managed batch lifecycle, atomic publication and reset
-status: in_progress
+status: implemented_pending_independent_verification
+implementation_commit: 5e242e11
+acceptance_gap: .ai/plans/_code-context/theiss-b03-acceptance-gap-2026-10-29.md
 priority: high
 depends_on: []
 accepted_prerequisites:
@@ -428,7 +430,7 @@ commit:
 id: VERIFY-THEISS-B03
 title: Verify complete managed batch ingestion across B03 slices
 type: verification
-status: blocked
+status: pending
 depends_on:
   - THEISS-B03-C
 verifies:
