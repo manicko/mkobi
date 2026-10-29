@@ -124,7 +124,11 @@ export function ManagedDashboardLayout({
                           width: { xs: '100%', md: 'auto' },
                           flex: { xs: '1 1 auto', md: '1 1 440px' },
                         }
-                        : { minWidth: 200, flex: '1 1 200px' }}
+                        : {
+                          minWidth: { xs: 0, md: 200 },
+                          width: { xs: '100%', md: 'auto' },
+                          flex: { xs: '1 1 auto', md: '1 1 200px' },
+                        }}
                     >
                       <ManagedFilterControl
                         filter={filter}

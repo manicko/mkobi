@@ -49,12 +49,12 @@ export function Header() {
   return (
     <AppBar position="static">
       <Toolbar>
-        <Typography variant="h6" component="div" sx={{ mr: 4 }}>
+        <Typography variant="h6" component="div" noWrap sx={{ minWidth: 0, mr: { xs: 1, md: 4 } }}>
           MKOBI Dashboard
         </Typography>
 
         {user && (
-          <Box sx={{ display: 'flex', flexGrow: 1 }}>
+          <Box sx={{ display: 'flex', flexGrow: 1, flexShrink: 0 }}>
             {NAV_ITEMS.filter(item => !item.roles || item.roles.includes(user.role)).map(item => (
               <Button
                 key={item.path}
@@ -81,11 +81,17 @@ export function Header() {
         )}
 
         {user && (
-          <Box sx={{ display: 'flex', alignItems: 'center' }}>
-            <Typography variant="body2" sx={{ mr: 1 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+            <Typography variant="body2" noWrap sx={{ display: { xs: 'none', md: 'block' }, maxWidth: 240, mr: 1 }}>
               {user.email}
             </Typography>
-            <IconButton color="inherit" onClick={handleMenuOpen}>
+            <IconButton
+              color="inherit"
+              aria-label="Account menu"
+              aria-haspopup="menu"
+              aria-expanded={Boolean(anchorEl)}
+              onClick={handleMenuOpen}
+            >
               <AccountCircle />
             </IconButton>
             <Menu
