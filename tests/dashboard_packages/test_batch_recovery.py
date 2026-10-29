@@ -6,22 +6,33 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from rq.job import Job
 from sqlalchemy import func, update
 
+from mkobi.core import task_queue
 from mkobi.db.models.ingestion_batch import IngestionBatch
 from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
 from mkobi.models.enums import (
     ErrorCode,
+    FileExtensionEnum,
     IngestionBatchStatus as State,
+    IngestionCleanupStatus as Cleanup,
     IngestionDeliveryStatus as Delivery,
+    IngestionMemberStatus as MemberState,
 )
-from mkobi.models.ingestion_batch import DeliveryObservation
+from mkobi.models.ingestion_batch import (
+    BatchCreateRequest,
+    BatchInput,
+    DeliveryObservation,
+)
 from mkobi.services.ingestion_batch_reconciliation import IngestionBatchReconciler
 from mkobi.utils.batch_staging import BatchStaging
 from mkobi.utils.exceptions import AppException
 from tests.dashboard_packages import test_batch_publication as publication
+from tests.dashboard_packages import test_batch_transport as transport
 from tests.dashboard_packages.test_theiss_preprocessing import source_row
 
+coherent_config = transport.coherent_config
 managed_case = publication.managed_case
 package_env = publication.package_env
 admit = publication.admit
@@ -32,6 +43,153 @@ status_of = publication.status_of
 async def candidate(case, batch_id):
     async with case[0]() as db:
         return await IngestionBatchRepository().get(batch_id, db)
+
+
+@pytest.mark.parametrize("checkpoint", ["before_write", "rename_before_record"])
+async def test_interrupted_admission_expires_and_cleans_only_owned_namespace(
+    managed_case, monkeypatch, checkpoint
+):
+    maker, service, activated, config = managed_case
+    async with maker() as db:
+        batch = await service.create(
+            activated.dashboard_id,
+            BatchCreateRequest(
+                members=(
+                    BatchInput(filename="member.csv", extension=FileExtensionEnum.CSV),
+                )
+            ),
+            db,
+        )
+        member = (await service.repo.members(batch.id, db))[0]
+        member_id, reference = member.id, member.original_reference
+    staging = BatchStaging(config.upload.temp_dir, batch.id)
+    original = staging.resolve(reference)
+    sentinel = BatchStaging(config.upload.temp_dir, uuid4()).create_parent(
+        "originals/sentinel.csv"
+    )
+    sentinel.write_bytes(b"unrelated batch")
+    payload = publication.input_bytes([source_row()])
+    interrupted = False
+
+    def before_write(stage, partial):
+        nonlocal interrupted
+        assert stage.batch_id == batch.id and partial == reference + ".partial"
+        assert not stage.root.exists()
+        interrupted = True
+        raise asyncio.CancelledError
+
+    async def rename_before_record(identity, member_identity, size, db):
+        nonlocal interrupted
+        assert (identity, member_identity, size) == (batch.id, member_id, len(payload))
+        assert original.read_bytes() == payload
+        assert not staging.resolve(reference + ".partial").exists()
+        interrupted = True
+        raise asyncio.CancelledError
+
+    async def chunks():
+        for offset in range(0, len(payload), 8192):
+            yield payload[offset : offset + 8192]
+
+    with monkeypatch.context() as scoped:
+        if checkpoint == "before_write":
+            scoped.setattr(BatchStaging, "create_parent", before_write)
+        else:
+            scoped.setattr(service.repo, "record_uploaded_member", rename_before_record)
+        async with maker() as db:
+            with pytest.raises(asyncio.CancelledError):
+                await service.upload_member(
+                    activated.dashboard_id,
+                    batch.id,
+                    member_id,
+                    chunks(),
+                    "text/csv",
+                    db,
+                )
+    assert interrupted
+    assert original.exists() == (checkpoint == "rename_before_record")
+    async with maker() as db:
+        persisted = await service.repo.get(batch.id, db)
+        members = await service.repo.members(batch.id, db)
+        assert persisted is not None and persisted.status == State.ADMITTING
+        assert len(members) == 1 and members[0].id == member_id
+        assert members[0].status == MemberState.DECLARED
+        assert members[0].compressed_bytes is None
+        with pytest.raises(AppException) as refused:
+            await service.finalize(activated.dashboard_id, batch.id, db)
+        assert refused.value.code == ErrorCode.INVALID_TRANSITION
+    async with maker() as db:
+        await db.execute(
+            update(IngestionBatch)
+            .where(IngestionBatch.id == batch.id)
+            .values(admission_deadline=func.clock_timestamp() - timedelta(seconds=1))
+        )
+        await db.commit()
+    reconciler = IngestionBatchReconciler(config)
+    await reconciler.recover(await candidate(managed_case, batch.id), maker)
+    expired = await candidate(managed_case, batch.id)
+    assert expired.status == State.EXPIRED
+    assert await reconciler.cleanup(expired, maker)
+    current = await candidate(managed_case, batch.id)
+    assert current.status == State.EXPIRED and current.cleanup_status == Cleanup.COMPLETED
+    assert not staging.root.exists()
+    assert sentinel.read_bytes() == b"unrelated batch"
+
+
+async def test_successful_enqueue_lost_response_reconciles_same_job_and_completes(
+    coherent_config, managed_case, monkeypatch
+):
+    maker, _, _, config = managed_case
+    queue = task_queue.get_rq_queue()
+    enqueue = queue.enqueue
+    owned_job_id = None
+    enqueue_calls = 0
+
+    def lose_response(*args, **kwargs):
+        nonlocal owned_job_id, enqueue_calls
+        job = enqueue(*args, **kwargs)
+        owned_job_id = job.id
+        enqueue_calls += 1
+        if enqueue_calls == 1:
+            raise ConnectionError("Enqueue response lost after Redis accepted the job")
+        return job
+
+    monkeypatch.setattr(queue, "enqueue", lose_response)
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_service.ensure_batch_delivery",
+        task_queue.ensure_batch_delivery,
+    )
+    try:
+        batch = await admit(managed_case, [[source_row()]])
+        assert batch.status == State.QUEUED and batch.delivery_uncertain
+        persisted = await candidate(managed_case, batch.id)
+        identity = (persisted.id, persisted.generation, persisted.job_id)
+        assert owned_job_id == persisted.job_id and enqueue_calls == 1
+        async with maker() as db:
+            member = (await IngestionBatchRepository().members(batch.id, db))[0]
+        original = BatchStaging(config.upload.temp_dir, batch.id).resolve(
+            member.original_reference
+        )
+        assert original.is_file()
+        assert (await task_queue.inspect_batch_delivery(*identity)).status == Delivery.PENDING
+        await IngestionBatchReconciler(config).recover(persisted, maker)
+        current = await candidate(managed_case, batch.id)
+        assert (current.id, current.generation, current.job_id) == identity
+        assert current.status == State.QUEUED and original.is_file()
+        delivery = await task_queue.ensure_batch_delivery(
+            *identity, config.managed_batch.job_timeout_seconds
+        )
+        assert delivery.status == Delivery.PENDING
+        assert (delivery.batch_id, delivery.generation, delivery.job_id) == identity
+        assert enqueue_calls == 1 and queue.job_ids.count(owned_job_id) == 1
+        job = Job.fetch(owned_job_id, connection=queue.connection)
+        assert job.func_name == task_queue.BATCH_WORKER_FUNCTION
+        assert job.args == (str(batch.id), batch.generation) and job.kwargs == {}
+        assert (await run(managed_case, batch)).status == State.COMPLETED
+    finally:
+        if owned_job_id is not None:
+            queue.remove(owned_job_id)
+            if queue.connection.exists(Job.key_for(owned_job_id)):
+                Job.fetch(owned_job_id, connection=queue.connection).delete()
 
 
 async def test_committed_acceptance_survives_broker_failure_and_missing_job_recovers(
