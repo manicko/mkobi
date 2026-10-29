@@ -439,8 +439,8 @@ function stateFigure(
 /**
  * Annual absolute stacks (G01) and annual grouped bars (G03).
  *
- * One stacked or grouped trace per display group across the returned year
- * categories; a nullable value is a gap carrying its reason.
+ * Stacks use one trace per group over years; grouped comparisons use one trace
+ * per year over shared group categories. Nullable values retain their reasons.
  */
 function annualBars(
   chart: PackageChartDefinition,
@@ -451,11 +451,17 @@ function annualBars(
   const colors = buildGroupColorMap(ids)
   const years = orderedYears(result.rows)
   const stacked = chart.kind === PackageChartKind.STACKED_BAR
+  const grouped = chart.kind === PackageChartKind.GROUPED_BAR
+  const labels = ids.map((id) => groupLabel(groups.get(id), id))
+  const series = grouped ? years : ids
+  const categories = grouped ? ids : years
 
-  const data: Data[] = ids.map((id) => {
+  const data: Data[] = series.map((seriesId) => {
     const yValues: (number | null)[] = []
     const reasons: string[] = []
-    for (const year of years) {
+    for (const category of categories) {
+      const year = grouped ? seriesId : category
+      const id = grouped ? category : seriesId
       const row = findRow(result.rows, (candidate) => String(candidate.key.year) === year && String(candidate.key.group) === id)
       const value = numericValue(row?.values.value)
       yValues.push(value)
@@ -463,12 +469,15 @@ function annualBars(
     }
     const trace: Partial<PlotData> = {
       type: 'bar',
-      name: groupLabel(groups.get(id), id),
-      x: years,
+      name: grouped ? seriesId : groupLabel(groups.get(seriesId), seriesId),
+      x: grouped ? ids : years,
       y: yValues,
-      marker: { color: colors.get(id) },
+      marker: { color: grouped ? ids.map((id) => colors.get(id) ?? GROUP_COLOR_PALETTE[0]) : colors.get(seriesId) },
       customdata: reasons,
-      hovertemplate: `%{x}<br>%{customdata}<extra>%{fullData.name}</extra>`,
+      ...(grouped ? {
+        hovertext: ids.map((id, index) => `${escapeHtml(labels[index])}${groups.get(id)?.kind === 'others' ? ' (pooled)' : ''}`),
+        hovertemplate: '%{hovertext}<br>%{customdata}<extra>%{fullData.name}</extra>',
+      } : { hovertemplate: '%{x}<br>%{customdata}<extra>%{fullData.name}</extra>' }),
     }
     return trace
   })
@@ -483,6 +492,11 @@ function annualBars(
       legend: managedLegend(),
       ...categoryAxis('v'),
       ...absoluteValueAxis('v'),
+      ...(grouped ? { xaxis: {
+        type: 'category', automargin: true,
+        categoryorder: 'array', categoryarray: ids,
+        tickmode: 'array', tickvals: ids, ticktext: labels.map(escapeHtml),
+      } } : {}),
     },
     config: { responsive: true, displayModeBar: 'hover' },
   }
@@ -784,7 +798,7 @@ function summaryLine(label: string, meanAww: TypedValue, meanActive: TypedValue)
   const active = numericValue(meanActive)
   const awwText = aww === null ? UNAVAILABLE_REASON_TEXT[valueReason(meanAww) ?? DashboardQueryValueReason.NO_DEFINED_AWW] : aww.toFixed(1)
   const activeText = active === null ? 'unavailable' : active.toFixed(1)
-  return `${label}: mean AWW ${awwText} · mean active weeks ${activeText}`
+  return `${label}: mean AWW${aww === null ? '<br>' : ' '}${awwText}<br>mean active weeks ${activeText}`
 }
 
 /**
@@ -811,7 +825,7 @@ function scatterFigure(
   const groupIds = result.groups.map((group) => group.id)
   const colors = buildGroupColorMap(groupIds)
   const groups = groupsById(result)
-  const summaries = result.scatter_summaries
+  const summaries = [...result.scatter_summaries].sort((left, right) => right.iso_year - left.iso_year)
 
   const currentPoints: number[] = []
   const currentX: number[] = []
@@ -898,12 +912,12 @@ function scatterFigure(
   const data: Data[] = []
   if (priorYear !== null && priorPoints.length > 0) {
     data.push(
-      scatterTrace(priorNames, priorX, priorPoints, priorHover, priorColors, 'circle-open'),
+      scatterTrace(String(priorYear), priorNames, priorX, priorPoints, priorHover, priorColors, 'circle-open'),
     )
   }
   if (currentYear !== null && currentPoints.length > 0) {
     data.push(
-      scatterTrace(currentNames, currentX, currentPoints, currentHover, currentColors, 'circle'),
+      scatterTrace(String(currentYear), currentNames, currentX, currentPoints, currentHover, currentColors, 'circle'),
     )
   }
   // No current year declared: draw every distinct year as its own open-circle
@@ -913,7 +927,7 @@ function scatterFigure(
   }
 
   const annotations: Partial<Layout>['annotations'] = [...arrows]
-  const summaryBoxes = summaries.map((summary) => summaryBox(summary))
+  const summaryBoxes = summaries.map((summary, index) => summaryBox(summary, summaries.length - index))
   annotations.push(...summaryBoxes)
   if (unavailableNotes.length > 0) {
     annotations.push({
@@ -933,8 +947,9 @@ function scatterFigure(
   return {
     data,
     layout: {
-      title: { text: chart.title },
-      height: MANAGED_CHART_HEIGHT,
+      title: { text: chart.title, y: 0.98, yanchor: 'top' },
+      height: MANAGED_CHART_HEIGHT + summaries.length * 64 + 40,
+      margin: { t: summaries.length * 64 + 64, r: 20, b: 80, l: 55 },
       showlegend: true,
       legend: managedLegend(),
       annotations,
@@ -976,7 +991,7 @@ function yearAgnosticScatter(
       traceColors.push(colors.get(id) ?? GROUP_COLOR_PALETTE[0])
     }
     if (x.length > 0) {
-      traces.push(scatterTrace(names, x, y, hover, traceColors, 'circle'))
+      traces.push(scatterTrace(String(year), names, x, y, hover, traceColors, 'circle'))
     }
   }
   return traces
@@ -984,6 +999,7 @@ function yearAgnosticScatter(
 
 /** One scatter marker trace carrying a per-point name so years stay distinct. */
 function scatterTrace(
+  year: string,
   names: readonly string[],
   x: readonly number[],
   y: readonly number[],
@@ -993,6 +1009,7 @@ function scatterTrace(
 ): Data {
   return {
     type: 'scatter',
+    name: year,
     mode: 'markers',
     x: [...x],
     y: [...y],
@@ -1000,7 +1017,7 @@ function scatterTrace(
     customdata: [...hover],
     hovertemplate: '%{customdata}<extra></extra>',
     marker: { color: [...colors], symbol, size: 10 },
-    showlegend: false,
+    showlegend: true,
   }
 }
 
@@ -1023,16 +1040,17 @@ function unavailableNote(
 }
 
 /** One year-specific summary box from the supplied means. */
-function summaryBox(summary: ScatterSummary): NonNullable<Partial<Layout>['annotations']>[number] {
+function summaryBox(summary: ScatterSummary, slot: number): NonNullable<Partial<Layout>['annotations']>[number] {
   return {
     text: summaryLine(`${summary.iso_year}`, summary.mean_aww, summary.mean_active_weeks),
     showarrow: false,
     xref: 'paper',
     yref: 'paper',
     x: 0,
-    y: 1.15,
+    y: 1,
+    yshift: slot * 64 + 24,
     xanchor: 'left',
-    yanchor: 'bottom',
+    yanchor: 'top',
     align: 'left',
     bordercolor: '#c4c4c4',
     borderwidth: 1,

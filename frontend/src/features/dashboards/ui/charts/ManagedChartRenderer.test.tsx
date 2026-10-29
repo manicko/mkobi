@@ -215,7 +215,7 @@ describe('ManagedChartRenderer — G11 scatter literal fixture', () => {
   })
 
   it('renders two year-specific summary boxes with the supplied means', () => {
-    const { figure } = renderFigure(scatterChart, scatterResult)
+    const { figure, view } = renderFigure(scatterChart, scatterResult)
     const boxes = (figure.layout.annotations ?? []).filter(
       (a) => typeof a.text === 'string' && a.text.includes('mean AWW'),
     )
@@ -223,6 +223,13 @@ describe('ManagedChartRenderer — G11 scatter literal fixture', () => {
     const texts = boxes.map((box) => String(box.text))
     expect(texts.some((text) => text.startsWith('2025: mean AWW 75.0'))).toBe(true)
     expect(texts.some((text) => text.startsWith('2024: mean AWW 63.3'))).toBe(true)
+    expect(boxes[0]).toMatchObject({ y: 1, yshift: 152, yanchor: 'top' })
+    expect(boxes[1]).toMatchObject({ y: 1, yshift: 88, yanchor: 'top' })
+    expect(view.getByTestId('managed-chart-weekly-weight-scatter')).toHaveStyle({ height: '488px' })
+    expect(figure.data).toMatchObject([
+      { name: '2024', showlegend: true, marker: { symbol: 'circle-open' } },
+      { name: '2025', showlegend: true, marker: { symbol: 'circle' } },
+    ])
   })
 
   it('shows an unavailable group reason and its known active 0 outside the marks', () => {
@@ -350,7 +357,7 @@ describe('ManagedChartRenderer — explicit chart states', () => {
   })
 
   it('preserves a known zero value as a real point, not a gap', () => {
-    const { figure } = renderFigure(
+    const { figure, view } = renderFigure(
       chart({ id: 'zero', code: 'G03', kind: 'grouped_bar' }),
       result({
         chart_id: 'zero',
@@ -361,7 +368,11 @@ describe('ManagedChartRenderer — explicit chart states', () => {
         ],
       }),
     )
-    expect((figure.data[0] as unknown as { y: number[] }).y).toEqual([0, 0])
+    expect(figure.data).toMatchObject([
+      { name: '2024', x: ['brand:A'], y: [0] },
+      { name: '2025', x: ['brand:A'], y: [0] },
+    ])
+    expect(view.getByTestId('managed-chart-zero')).toHaveStyle({ height: '320px' })
   })
 })
 
@@ -444,10 +455,12 @@ describe('ManagedChartRenderer — HTML-like literal label', () => {
         rows: [row({ year: 2024, group: htmlGroup.id }, { value: { value: 10, reason: null } })],
       }),
     )
-    const trace = figure.data[0] as unknown as { name: string }
-    // React text escaping keeps the literal untouched in the trace name; the
-    // hover template escapes it at render time (see escapeHtml coverage).
-    expect(trace.name).toBe(htmlLabel)
+    expect(figure.data[0]).toMatchObject({
+      name: '2024',
+      x: [htmlGroup.id],
+      hovertext: ['&lt;b&gt;Bold&lt;/b&gt; &amp; Co'],
+    })
+    expect(figure.layout.xaxis).toMatchObject({ tickvals: [htmlGroup.id], ticktext: ['&lt;b&gt;Bold&lt;/b&gt; &amp; Co'] })
   })
 })
 
@@ -490,9 +503,10 @@ describe('ManagedChartRenderer — pooled others identity collision', () => {
         ],
       }),
     )
-    const [brandTrace, pooledTrace] = figure.data as unknown as {
-      marker: { color: string }
-    }[]
-    expect(brandTrace.marker.color).not.toBe(pooledTrace.marker.color)
+    const trace = figure.data[0] as unknown as { marker: { color: string[] }; y: number[] }
+    expect(trace.y).toEqual([5, 7])
+    expect(trace.marker.color[0]).not.toBe(trace.marker.color[1])
+    expect(figure.data[0]).toMatchObject({ x: ['brand:OTHERS', 'others'], hovertext: ['OTHERS', 'OTHERS (pooled)'] })
+    expect(figure.layout.xaxis).toMatchObject({ categoryarray: ['brand:OTHERS', 'others'], tickvals: ['brand:OTHERS', 'others'], ticktext: ['OTHERS', 'OTHERS'] })
   })
 })

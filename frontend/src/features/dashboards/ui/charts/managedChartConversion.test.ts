@@ -167,23 +167,71 @@ describe('annual share bars (G02)', () => {
 })
 
 describe('annual grouped bars (G03)', () => {
-  it('groups traces and keeps the dynamic year categories in returned order', () => {
+  it('compares literal brand values with one trace per returned year over the same brand axis', () => {
     const figure = convertManagedChart(
       chart({ kind: 'grouped_bar' }),
       result({
         groups: [BRAND_A, BRAND_B],
         rows: [
-          row({ year: 2022, group: BRAND_A.id }, { value: { value: 1, reason: null } }),
-          row({ year: 2023, group: BRAND_A.id }, { value: { value: 2, reason: null } }),
-          row({ year: 2024, group: BRAND_A.id }, { value: { value: 3, reason: null } }),
-          row({ year: 2025, group: BRAND_A.id }, { value: { value: 4, reason: null } }),
+          row({ year: 2035, group: BRAND_B.id }, { value: { value: 230, reason: null } }),
+          row({ year: 2032, group: BRAND_A.id }, { value: { value: 100, reason: null } }),
+          row({ year: 2035, group: BRAND_A.id }, { value: { value: 150, reason: null } }),
+          row({ year: 2032, group: BRAND_B.id }, { value: { value: 210, reason: null } }),
         ],
       }),
     )
     expect(figure.layout.barmode).toBe('group')
-    expect((figure.data[0] as { x: unknown[] }).x).toEqual(['2022', '2023', '2024', '2025'])
+    expect(figure.data).toHaveLength(2)
+    expect(figure.data[0]).toMatchObject({ name: '2035', x: ['brand:A', 'brand:B'], y: [150, 230], customdata: ['150', '230'] })
+    expect(figure.data[1]).toMatchObject({ name: '2032', x: ['brand:A', 'brand:B'], y: [100, 210], customdata: ['100', '210'] })
+    expect(figure.layout.xaxis).toMatchObject({ categoryarray: ['brand:A', 'brand:B'], tickvals: ['brand:A', 'brand:B'], ticktext: ['A', 'B'] })
     // The value axis abbreviates for display only.
     expect((figure.layout.yaxis as { tickformat?: string }).tickformat).toBe('~s')
+  })
+
+  it('keeps zero and unavailable or absent brand values distinct across dynamic years', () => {
+    const figure = convertManagedChart(chart({ kind: 'grouped_bar' }), result({
+      groups: [BRAND_B, BRAND_A],
+      rows: [
+        row({ year: 2022, group: BRAND_A.id }, { value: { value: 0, reason: null } }),
+        row({ year: 2024, group: BRAND_B.id }, { value: { value: null, reason: 'no_prior_data' } }),
+        row({ year: 2027, group: BRAND_B.id }, { value: { value: 17.125, reason: null } }),
+      ],
+    }))
+    expect(figure.data).toMatchObject([
+      { name: '2022', x: ['brand:B', 'brand:A'], y: [null, 0], customdata: ['', '0'] },
+      { name: '2024', x: ['brand:B', 'brand:A'], y: [null, null], customdata: ['no_prior_data', ''] },
+      { name: '2027', x: ['brand:B', 'brand:A'], y: [17.125, null], customdata: ['17.125', ''] },
+    ])
+  })
+})
+
+describe('scatter summary geometry and year key', () => {
+  it('separates literal server means above the plot and exposes open and filled year markers', () => {
+    const figure = convertManagedChart(chart({ kind: 'scatter', period: 'current_iso_ytd' }), result({
+      scope: { ...result().scope, iso_year: 2037 },
+      groups: [BRAND_A],
+      scatter_points: [
+        { group: BRAND_A, iso_year: 2037, x: { value: 0, reason: null }, y: { value: 20, reason: null }, active_weeks: { value: 0, reason: null } },
+        { group: BRAND_A, iso_year: 2036, x: { value: 3, reason: null }, y: { value: 10, reason: null }, active_weeks: { value: 3, reason: null } },
+      ],
+      scatter_summaries: [
+        { iso_year: 2036, mean_aww: { value: null, reason: 'no_defined_aww' }, mean_active_weeks: { value: 0, reason: null } },
+        { iso_year: 2037, mean_aww: { value: 1119.25, reason: null }, mean_active_weeks: { value: 7.5, reason: null } },
+      ],
+    }))
+    expect(figure.data).toMatchObject([
+      { name: '2036', showlegend: true, x: [3], y: [10], marker: { symbol: 'circle-open' } },
+      { name: '2037', showlegend: true, x: [0], y: [20], marker: { symbol: 'circle' } },
+    ])
+    const boxes = figure.layout.annotations!.filter((annotation) => !annotation.showarrow)
+    expect(boxes).toMatchObject([
+      { text: '2037: mean AWW 1119.3<br>mean active weeks 7.5', x: 0, y: 1, yshift: 152, xref: 'paper', yref: 'paper', xanchor: 'left', yanchor: 'top' },
+      { text: '2036: mean AWW<br>no defined average weekly weight<br>mean active weeks 0.0', x: 0, y: 1, yshift: 88, xref: 'paper', yref: 'paper', xanchor: 'left', yanchor: 'top' },
+    ])
+    expect(figure.layout.margin).toMatchObject({ t: 192, b: 80 })
+    expect(figure.layout.height).toBe(488)
+    expect(figure.layout.showlegend).toBe(true)
   })
 })
 

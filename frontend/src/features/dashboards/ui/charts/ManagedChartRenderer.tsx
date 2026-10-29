@@ -55,7 +55,7 @@ export function ManagedChartRenderer({ chart, result, onState }: ManagedChartRen
     <Box
       data-testid={`managed-chart-${chart.id}`}
       data-chart-state={presentation.state.kind}
-      sx={{ width: '100%', height: MANAGED_CHART_HEIGHT }}
+      sx={{ width: '100%', height: presentation.figure.layout.height ?? MANAGED_CHART_HEIGHT }}
     >
       {message.length > 0 && (
         <Box
