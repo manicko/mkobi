@@ -307,6 +307,11 @@ class IngestionBatchService(IIngestionBatchService):
     ) -> BatchStatus:
         try:
             target = await self.managed_target(dashboard_id, db, lock=True)
+            if len(request.members) > self.config.managed_batch.max_members:
+                raise AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    detail="Managed batch member limit exceeded",
+                )
             binding = package_binding(target.config)
             assert binding is not None and self.guard.actor_user_id is not None
             admission = BatchAdmission(

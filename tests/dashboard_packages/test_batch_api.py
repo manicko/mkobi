@@ -1,7 +1,7 @@
 """ASGI admission and safe managed lifecycle response contracts."""
 
 import gzip
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -11,6 +11,7 @@ from sqlalchemy import select, update
 from mkobi.api.deps import get_db_dependency, get_ingestion_batch_service
 from mkobi.api.routes.ingestion_batches import router
 from mkobi.db.models.access import DashboardAccess
+from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
 from mkobi.db.models.user import User
 from mkobi.models.enums import DashboardPermission, UserRole, ErrorCode
 from mkobi.services.ingestion_batch_service import IngestionBatchService
@@ -98,6 +99,69 @@ async def test_asgi_create_upload_finalize_status_cancel_clear_and_safe_payload(
         str(case[3].upload.temp_dir),
     ):
         assert private not in serialized
+
+
+async def test_configured_member_limit_returns_problem_without_durable_admission(
+    api_case,
+):
+    client, base, case = api_case
+    maker, _, activated, config = case
+    config.managed_batch.max_members = 1
+    declarations = [
+        {"filename": "first.csv", "extension": "csv"},
+        {"filename": "second.csv", "extension": "csv"},
+    ]
+
+    refused = await client.post(
+        base + "/ingestion-batches", json={"members": declarations}
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert refused.headers["content-type"] == "application/problem+json"
+    problem = refused.json()
+    assert problem["type"] == "https://api.mkobi.com/errors/validation_error"
+    assert problem["title"] == "Validation error"
+    assert problem["status"] == 422
+    assert problem["detail"] == "Managed batch member limit exceeded"
+    assert problem["code"] == ErrorCode.VALIDATION_ERROR
+    async with maker() as observer:
+        assert (
+            await observer.scalars(
+                select(IngestionBatch.id).where(
+                    IngestionBatch.dashboard_id == activated.dashboard_id
+                )
+            )
+        ).all() == []
+        assert (
+            await observer.scalars(
+                select(IngestionBatchMember.id)
+                .join(IngestionBatch)
+                .where(IngestionBatch.dashboard_id == activated.dashboard_id)
+            )
+        ).all() == []
+
+    accepted = await client.post(
+        base + "/ingestion-batches", json={"members": declarations[:1]}
+    )
+
+    assert accepted.status_code == 201, accepted.text
+    value = accepted.json()
+    assert len(value["members"]) == 1
+    async with maker() as observer:
+        assert (
+            await observer.scalars(
+                select(IngestionBatch.id).where(
+                    IngestionBatch.dashboard_id == activated.dashboard_id
+                )
+            )
+        ).all() == [UUID(value["id"])]
+        assert (
+            await observer.scalars(
+                select(IngestionBatchMember.id)
+                .join(IngestionBatch)
+                .where(IngestionBatch.dashboard_id == activated.dashboard_id)
+            )
+        ).all() == [UUID(value["members"][0]["id"])]
 
 
 async def test_foreign_batch_member_and_closed_request_contracts(api_case):
