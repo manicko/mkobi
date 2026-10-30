@@ -12,6 +12,7 @@ related:
   - security-overview
   - frontend-security
   - backend-architecture
+  - api-capability-inventory
 ---
 
 # Error Handling Guide
@@ -513,6 +514,8 @@ if (extracted.code === ErrorCode.VALIDATION_ERROR) ...
 
 - [Error Format Specification](../08-security/error-format.md) — RFC 7807 format details
 - [API Routes](../02-dashboards/dashboards-api.md) — Dashboard API endpoints
+- [API capability inventory](api-capability-inventory.md) — per-operation error codes and twin tests
+- [Agent verification playbook](agent-verification-playbook.md) — RFC 7807 negative-case recipes
 - [Authentication API](../01-auth/auth-api.md) — Auth error codes
 - [Backend Architecture](../06-backend/architecture.md) — Layer separation and error flow
 - [AGENTS.md Error Handling Section](../../AGENTS.md#error-handling)

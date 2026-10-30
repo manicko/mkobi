@@ -14,6 +14,8 @@ related:
   - auth-api
   - dashboards-api
   - backend-architecture
+  - api-capability-inventory
+  - agent-verification-playbook
 ---
 
 # Working with Swagger UI at http://localhost:8010/docs/
@@ -227,3 +229,8 @@ The API implementation follows Clean Architecture:
 - `src/mkobi/db/repositories/` — Data access layer
 - `src/mkobi/models/` — Pydantic models for request/response validation
 - `src/mkobi/db/models/` — SQLAlchemy ORM models
+
+## Related Docs
+
+- [API capability inventory](api-capability-inventory.md) — every mounted operation with its gate and twin test
+- [Agent verification playbook](agent-verification-playbook.md) — browserless end-to-end recipes per capability

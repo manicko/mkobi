@@ -313,9 +313,9 @@ classification, and `response_model` class name (or `null`).
 
 The JSON is generated, never hand-edited. Whenever a route is added, renamed, or
 removed, regenerate it and commit the result; the drift guard
-`tests/test_agent_entry_documentation.py` (added in a later migration block)
-asserts that every mounted `APIRoute` appears in the committed inventory and that
-every inventory entry corresponds to a real route.
+`tests/test_agent_entry_documentation.py` asserts that every mounted `APIRoute`
+appears in the committed inventory and that every inventory entry corresponds to
+a real route.
 
 Generation runs inside the `test-app` container image because the Windows host
 has no `libmagic` (importing `mkobi.app` fails on the host). The one-command

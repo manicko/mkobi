@@ -36,6 +36,13 @@ The suite holds **91 test modules**: 89 at the root of `tests/`, one in
 `tests/api/` and `tests/core/` group modules that mirror the corresponding
 `src/mkobi/` subpackages. The tree below is the full root inventory.
 
+The agent-first guards live beside the code they police. The meta-test
+`tests/test_agent_entry_documentation.py` (select with `-k agent_entry`) fails
+when a path referenced from the agent entry docs is missing or when a mounted
+`APIRoute` is absent from `docs/99-reference/api-capability-inventory.md`;
+`tests/dashboard_packages/test_agent_parity_scenarios.py` drives the whole
+authenticated request chain against the live app as an ordinary JWT client.
+
 ```
 tests/
 ├── conftest.py                          # Shared fixtures (DB, auth, Redis mock)
@@ -47,6 +54,7 @@ tests/
 ├── test_accessible_dashboard_filter.py  # Access-filtered dashboard listing
 ├── test_admin_user_management.py        # Admin user-management API
 ├── test_advisory_lock.py                # PostgreSQL advisory-lock helper
+├── test_agent_entry_documentation.py    # Meta-test: agent entry docs and API inventory coverage
 ├── test_aggregate_row_caps.py           # Aggregate row-cap enforcement
 ├── test_aggregated_read_path.py         # Aggregated-data read path
 ├── test_aggregation_service.py          # AggregationService unit tests
