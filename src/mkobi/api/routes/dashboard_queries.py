@@ -22,7 +22,7 @@ from mkobi.services.dashboard_query_service import DashboardQueryService
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/dashboards", tags=["dashboard-queries"])
+router = APIRouter(prefix="/dashboards", tags=["dashboard-queries", "dashboards"])
 
 
 @router.post(

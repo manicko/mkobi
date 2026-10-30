@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-10-30T08:53:36Z",
+  "generated_at": "2026-10-30T11:49:47Z",
   "generator": "See docs/99-reference/api-capability-inventory.md > Maintenance",
   "operations": [
     {
@@ -308,7 +308,8 @@
       "path": "/api/v1/dashboards/{dashboard_id}/data",
       "response_model": "BatchClearResult",
       "tags": [
-        "ingestion-batches"
+        "ingestion-batches",
+        "dashboards"
       ]
     },
     {
@@ -371,7 +372,8 @@
       "path": "/api/v1/dashboards/{dashboard_id}/ingestion-batches",
       "response_model": "BatchStatus",
       "tags": [
-        "ingestion-batches"
+        "ingestion-batches",
+        "dashboards"
       ]
     },
     {
@@ -380,7 +382,8 @@
       "path": "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}",
       "response_model": "BatchStatus",
       "tags": [
-        "ingestion-batches"
+        "ingestion-batches",
+        "dashboards"
       ]
     },
     {
@@ -389,7 +392,8 @@
       "path": "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/cancel",
       "response_model": "BatchStatus",
       "tags": [
-        "ingestion-batches"
+        "ingestion-batches",
+        "dashboards"
       ]
     },
     {
@@ -398,7 +402,8 @@
       "path": "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/finalize",
       "response_model": "BatchStatus",
       "tags": [
-        "ingestion-batches"
+        "ingestion-batches",
+        "dashboards"
       ]
     },
     {
@@ -407,7 +412,8 @@
       "path": "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load",
       "response_model": "BatchStatus",
       "tags": [
-        "ingestion-batches"
+        "ingestion-batches",
+        "dashboards"
       ]
     },
     {
@@ -416,7 +422,8 @@
       "path": "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/members/{member_id}",
       "response_model": "BatchStatus",
       "tags": [
-        "ingestion-batches"
+        "ingestion-batches",
+        "dashboards"
       ]
     },
     {
@@ -425,7 +432,8 @@
       "path": "/api/v1/dashboards/{dashboard_id}/package-query",
       "response_model": "DashboardPackageQueryResponse",
       "tags": [
-        "dashboard-queries"
+        "dashboard-queries",
+        "dashboards"
       ]
     },
     {

@@ -15,7 +15,9 @@ from mkobi.models.ingestion_batch import (
 )
 from mkobi.services.ingestion_batch_service import IngestionBatchService
 
-router = APIRouter(prefix="/dashboards/{dashboard_id}", tags=["ingestion-batches"])
+router = APIRouter(
+    prefix="/dashboards/{dashboard_id}", tags=["ingestion-batches", "dashboards"]
+)
 
 
 @router.post("/ingestion-batches", response_model=BatchStatus, status_code=201)
