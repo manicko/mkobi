@@ -35,6 +35,8 @@ This directory contains the full project documentation for the mkobi BI Dashboar
 | [`docker.md`](./11-guides/docker.md) | Docker-specific documentation |
 | [`swagger.md`](./99-reference/swagger.md) | Swagger/OpenAPI documentation guide |
 | [`task-queue-migration.md`](./11-guides/task-queue-migration.md) | Task queue migration guide |
+| [`api-capability-inventory.md`](./99-reference/api-capability-inventory.md) | Complete API capability inventory: endpoints, gates, response models, and browserless test coverage |
+| [`agent-verification-playbook.md`](./99-reference/agent-verification-playbook.md) | End-to-end agent verification recipes with twin pytest modules |
 
 ---
 

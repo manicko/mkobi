@@ -14,75 +14,17 @@ C:\PY_DEV\MKOBI
 |   package.json
 |   pyproject.toml
 |   README.md
-|   test_write_permission.md
 |   uv.lock
 |   
 +---.ai
 |   |   config.json
 |   |   
 |   +---audit
-|   |   +---00-bug_report
-|   |   |       02-missing-websocket-implementation.md
-|   |   |       03-task-057-upload-progress-websocket-mismatch.md
-|   |   |       
-|   |   +---01-backend
-|   |   |       findings.md
-|   |   |       
-|   |   +---02-frontend
-|   |   |       findings.md
-|   |   |       
-|   |   +---03-database
-|   |   |       findings.md
-|   |   |       
-|   |   +---04-security
-|   |   |       findings.md
-|   |   |       
-|   |   +---05-docker
-|   |   |       findings.md
-|   |   |       
-|   |   +---06-tests
-|   |   |       findings.md
-|   |   |       
-|   |   +---07-data-processing
-|   |   |       findings.md
-|   |   |       
-|   |   +---08-deployment-config
-|   |   |       findings.md
-|   |   |       
-|   |   +---90-integration
-|   |   |       findings.md
-|   |   |       
-|   |   +---99-validation
-|   |   |       01-backend-validated.md
-|   |   |       02-frontend-validated.md
-|   |   |       03-database-validated.md
-|   |   |       04-security-validated.md
-|   |   |       05-docker-validated.md
-|   |   |       06-tests-validated.md
-|   |   |       07-data-processing-validated.md
-|   |   |       08-deployment-config-validated.md
-|   |   |       90-integration-validated.md
-|   |   |       
-|   |   +---templates
-|   |   |       audit-final-report.md
-|   |   |       audit-findings.md
-|   |   |       
-|   |   \---validated
-|   +---builders
-|   |   |   build.bat
-|   |   |   
-|   |   +---back
-|   |   |       py_map.py
-|   |   |       py_map_libcst.py
-|   |   |       run.md
-|   |   |       
-|   |   \---front
-|   |           package.json
-|   |           run.md
-|   |           tsconfig.json
-|   |           ts_map.ts
+|   |   \---templates
+|   |           audit-findings.md
 |   |           
 |   +---context
+|   |       api-inventory.json
 |   |       commands.md
 |   |       frontend-design-standards.md
 |   |       python-code-standards.md
@@ -92,115 +34,38 @@ C:\PY_DEV\MKOBI
 |   |       .env
 |   |       docker-compose.yaml
 |   |       
-|   +---models
-|   |       lookup_table.md
-|   |       models_to_use.md
-|   |       
 |   +---plans
-|   |       audit-fix-plan.md
+|   |       23-theiss-dashboard-implementation-execution.md
+|   |       24-b03-c-review-fixes-execution.md
+|   |       25-agent-first-api-parity-execution.md
+|   |       agent-first-api-parity-migration.md
+|   |       agent-first-api-parity-validation.md
+|   |       THEISS-B05-GATE-decisions.md
 |   |       
+|   |   +---_code-context
+|   |   +---decisions
+|   |   \---problems
 |   +---problems
-|   |   \---decisions
+|   |       01_theiss_real_data_dashboard_spec.md
+|   |       Problem.md
+|   |       
 |   +---researches
-|   +---structure
-|   |   |   map.md
-|   |   |   
-|   |   +---back
-|   |   |       py_anchors.yaml
-|   |   |       py_map.yaml
-|   |   |       
-|   |   \---front
-|   |           ts_anchors.yaml
-|   |           ts_map.yaml
-|   |           
+|   |       theiss-dashboard-architecture-research.md
+|   |       theiss-dashboard-data-template-research.md
+|   |       theiss-dashboard-incremental-ingestion-research.md
+|   |       
 |   +---tasks
-|   |   +---done
-|   |   |       TASK_001_dp08_independent_session_for_failed_status_DONE.yaml
-|   |   |       TASK_002_dp02_clear_filter_values_append_mode_DONE.yaml
-|   |   |       TASK_003_dp07_lower_timeout_orphaned_uploaded_check_DONE.yaml
-|   |   |       TASK_004_dp01_remove_dead_datapipeline_class_DONE.yaml
-|   |   |       TASK_005_dp03_tighten_glob_pattern_DONE.yaml
-|   |   |       TASK_006_dp04_reraise_in_test_mode_DONE.yaml
-|   |   |       TASK_007_dp05_preserve_native_dim_types_DONE.yaml
-|   |   |       TASK_008_dp06_remove_round_from_storage_DONE.yaml
-|   |   |       TASK_009_db001_fix_cleanup_old_logs_filter_DONE.yaml
-|   |   |       TASK_010_db002_move_commit_after_none_check_DONE.yaml
-|   |   |       TASK_011_db003_document_external_index_in_migration_DONE.yaml
-|   |   |       TASK_012_be001_fix_jwt_secret_test_for_container_DONE.yaml
-|   |   |       TASK_013_be002_update_mime_validation_test_regex_DONE.yaml
-|   |   |       TASK_014_be003_fix_ruff_cache_permissions_in_tests_DONE.yaml
-|   |   |       TASK_015_be004_remove_redundant_cast_calls_DONE.yaml
-|   |   |       TASK_016_sec03_env_weak_passwords_guard_DONE.yaml
-|   |   |       TASK_017_sec04_cookie_secure_dev_override_DONE.yaml
-|   |   |       TASK_018_inf005_standardize_rqworker_command_DONE.yaml
-|   |   |       TASK_019_inf006_db_port_bind_localhost_DONE.yaml
-|   |   |       TASK_020_inf007_fix_postgresql_healthcheck_DONE.yaml
-|   |   |       TASK_021_dc001_remove_xframe_from_app_DONE.yaml
-|   |   |       TASK_022_dc002_add_health_detailed_proxy_DONE.yaml
-|   |   |       TASK_023_dc003_fix_ratelimiter_doc_DONE.yaml
-|   |   |       TASK_024_dc004_weak_passwords_startup_warning_DONE.yaml
-|   |   |       TASK_025_dc006_refuse_placeholder_admin_password_DONE.yaml
-|   |   |       TASK_026_dc007_add_index_dashboards_method_DONE.yaml
-|   |   |       TASK_027_dc008_add_index_processing_logs_method_DONE.yaml
-|   |   |       TASK_028_dc009_add_index_filter_values_method_DONE.yaml
-|   |   |       TASK_029_dc010_align_rq_cooldown_docs_DONE.yaml
-|   |   |       TASK_030_fe002_add_react_query_devtools_DONE.yaml
-|   |   |       TASK_031_fe003_add_error_boundary_DONE.yaml
-|   |   |       TASK_032_fe004_fix_mui_lab_loadingbutton_deprecation_DONE.yaml
-|   |   |       TASK_033_fe006_consolidate_error_query_hooks_DONE.yaml
-|   |   |       TASK_034_fe007_add_debounce_to_filter_search_DONE.yaml
-|   |   |       TASK_035_fe008_add_zod_password_validation_DONE.yaml
-|   |   |       TASK_036_fe009_add_loading_skeleton_DONE.yaml
-|   |   |       TASK_037_fe010_add_date_fns_formatting_DONE.yaml
-|   |   |       TASK_038_tst004_rq_worker_retry_unit_test_DONE.yaml
-|   |   |       TASK_039_tst005_add_upload_mime_test_DONE.yaml
-|   |   |       TASK_040_tst006_add_expired_token_test_DONE.yaml
-|   |   |       TASK_042_tst008_add_layout_crud_integration_test_DONE.yaml
-|   |   |       TASK_043_int002_add_openapi_error_schemas_DONE.yaml
-|   |   |       TASK_044_int003_add_cors_preflight_test_DONE.yaml
-|   |   |       TASK_045_int004_add_redis_connection_retry_test_DONE.yaml
-|   |   |       TASK_046_int005_add_db_connection_pool_exhaustion_test_DONE.yaml
-|   |   |       TASK_047_int006_add_rate_limiting_test_DONE.yaml
-|   |   |       TASK_048_int007_add_file_cleanup_test_DONE.yaml
-|   |   |       TASK_049_int008_add_dashboard_access_cascade_test_DONE.yaml
-|   |   |       TASK_050_int009_add_filter_values_consistency_test_DONE.yaml
-|   |   |       TASK_051_int010_add_auth_token_revocation_test_DONE.yaml
-|   |   |       TASK_052_int011_fix_frontend_env_validation_DONE.yaml
-|   |   |       TASK_053_int012_add_health_endpoint_test_DONE.yaml
-|   |   |       TASK_054_int013_add_websocket_reconnect_test_BLOCKED.yaml
-|   |   |       TASK_055_research_placeholder_page_usage_DONE.yaml
-|   |   |       TASK_056_research_access_denied_usage_DONE.yaml
-|   |   |       TASK_057_int016_add_upload_progress_websocket_test_BLOCKED.yaml
-|   |   |       TASK_FE002_remove_unused_generateShortId_DONE.yaml
-|   |   |       TASK_FE003_consolidate_getProfile_DONE.yaml
-|   |   |       TASK_FE004_lazy_load_uploadModal_DONE.yaml
-|   |   |       TASK_FE006_standardize_useAuth_import_DONE.yaml
-|   |   |       TASK_FE007_remove_useAuth_from_ErrorPage_DONE.yaml
-|   |   |       TASK_FE008_logViewer_dashboard_filter_DONE.yaml
-|   |   |       TASK_FE009_uploadModal_completion_guard_DONE.yaml
-|   |   |       TASK_FE010_dashboardFilters_deep_compare_DONE.yaml
-|   |   |       
-|   |   +---templates
-|   |   |       order_template.yaml
-|   |   |       task_template.yaml
-|   |   |       
-|   |   +---todo
-|   |   |       order.yaml
-|   |   |       TASK_041_tst007_add_concurrent_upload_test.yaml
-|   |   |       TASK_058_int017_add_dashboard_filter_persistence_test.yaml
-|   |   |       TASK_059_int018_add_registration_flow_test.yaml
-|   |   |       TASK_060_int019_add_admin_user_management_test.yaml
-|   |   |       TASK_061_int020_add_data_export_test.yaml
-|   |   |       TASK_062_verify_data_processing_stage1.yaml
-|   |   |       TASK_063_verify_database_stage1.yaml
-|   |   |       TASK_064_verify_security_config_stage1.yaml
-|   |   |       TASK_065_verify_docker_stage1.yaml
-|   |   |       TASK_066_verify_frontend_stage1.yaml
-|   |   |       
-|   |   \---validation
-|   \---templates
-|           decision.md
-|           ui-brand.md
+|   |   |   THEISS-B05-REPAIR.yaml
+|   |   |   THEISS-B06.yaml
+|   |   |   THEISS-B07.yaml
+|   |   |   THEISS-D01.yaml
+|   |   |   THEISS-V01.yaml
+|   |   |   
+|   |   \---templates
+|   |           order_template.yaml
+|   |           task_template.yaml
+|   |           
+|   \---tmp
 |           
 +---.idea
 |   |   .gitignore
@@ -18636,6 +18501,8 @@ C:\PY_DEV\MKOBI
 |   |       adr-004-cookie-refresh-tokens.md
 |   |       
 |   \---99-reference
+|           agent-verification-playbook.md
+|           api-capability-inventory.md
 |           error-handling-guide.md
 |           run-guide.md
 |           swagger.md
@@ -101396,6 +101263,7 @@ C:\PY_DEV\MKOBI
 \---tests
     |   conftest.py
     |   test_admin_user_management.py
+    |   test_agent_entry_documentation.py
     |   test_aggregation_service.py
     |   test_auth.py
     |   test_auth_api.py
@@ -101460,6 +101328,36 @@ C:\PY_DEV\MKOBI
     |   \---__pycache__
     |           test_temp_password_store.cpython-314-pytest-9.0.3.pyc
     |           test_temp_password_store.cpython-314-pytest-9.1.0.pyc
+    |           
+    +---dashboard_packages
+    |   |   conftest.py
+    |   |   query_fixtures.py
+    |   |   test_agent_parity_scenarios.py
+    |   |   test_batch_api.py
+    |   |   test_batch_lazy_loader.py
+    |   |   test_batch_migration.py
+    |   |   test_batch_namespace_cleanup.py
+    |   |   test_batch_preparation.py
+    |   |   test_batch_publication.py
+    |   |   test_batch_recovery.py
+    |   |   test_batch_repository.py
+    |   |   test_batch_staging.py
+    |   |   test_batch_transport.py
+    |   |   test_dashboard_query_api.py
+    |   |   test_dashboard_query_calculations.py
+    |   |   test_dashboard_query_deadline.py
+    |   |   test_dashboard_query_options.py
+    |   |   test_dashboard_query_snapshot.py
+    |   |   test_package_concurrency.py
+    |   |   test_package_data_boundaries.py
+    |   |   test_package_lifecycle.py
+    |   |   test_package_managed_guards.py
+    |   |   test_package_provisioning_api.py
+    |   |   test_resource_contracts.py
+    |   |   test_scatter_migration.py
+    |   |   test_theiss_preprocessing.py
+    |   |   
+    |   \---__pycache__
     |           
     \---__pycache__
             conftest.cpython-314-pytest-9.0.3.pyc
