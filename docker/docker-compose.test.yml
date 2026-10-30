@@ -180,6 +180,13 @@ services:
       # Path(__file__).parent.parent / "docs"; without this mount the source
       # contract asserts against a path the image does not carry.
       - ../docs:/app/docs
+      # tests/test_agent_entry_documentation.py asserts that every local path
+      # referenced by AGENTS.md and .ai/context/commands.md exists, and reads
+      # the committed .ai/context/api-inventory.json. .dockerignore excludes
+      # *.md and .ai/, so neither is in the image: mount them read-only, the
+      # same way Makefile.ps1 and docs/ are mounted.
+      - ../AGENTS.md:/app/AGENTS.md:ro
+      - ../.ai:/app/.ai:ro
     ports:
       # Host port configurable for parallel checkouts (default 8001).
       - "${TEST_APP_HOST_PORT:-8001}:8000"
