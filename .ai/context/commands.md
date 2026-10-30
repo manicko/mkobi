@@ -1,81 +1,180 @@
 # Project Commands
 
-## Environment
+**Env:** Windows 11 · `uv` (Python) · PostgreSQL 18 in Docker · Vue/React frontend (npm)
 
-- **OS:** Windows
-- **Package manager (Python):** uv
-- **Package manager (Frontend):** npm
-- **Database (Development):** PostgreSQL (localhost:5432, db: bidb, user: mkobi_app)
-- **Database (Testing):** PostgreSQL (localhost:5434, user: mkobi_app)
+> **`C:\py_dev\mkobi\.kilo\rules\commands.md` is the canonical command reference
+> (SSOT). This file mirrors it; when the two disagree, the SSOT wins.** One-off raw
+> Compose aliases (with explicit `-p mkobi` / `-p mkobi-test` project names) live in
+> the SSOT and are deliberately not repeated here.
+
+`.\Makefile.ps1 <target>` (PowerShell 7+) is the canonical entry point. Every
+invocation drives Compose against an explicit project name (`-p mkobi` for dev,
+`-p mkobi-test` for the test stack) — the script never mutates
+`$env:COMPOSE_PROJECT_NAME`. There is no GNU `Makefile` and no `make` wrapper in
+this repo.
+
+Run the script from the repo root (`C:\py_dev\mkobi`): relative paths (the `.env`
+file, the files under `docker/`) resolve against the current working directory.
+
+---
+
+## Quick start
+
+**This environment is Windows 11** — use `.\Makefile.ps1` in PowerShell 7+.
+
+| Task | Command |
+|---|---|
+| Dev up (app :8010 + Vite :5173) | `.\Makefile.ps1 up` |
+| Stop dev stack | `.\Makefile.ps1 down` |
+| Start test services (test-db :5434, test-redis :6381) | `.\Makefile.ps1 test-up` |
+| Full test suite | `.\Makefile.ps1 test` |
+| Full suite with live coverage gate | `.\Makefile.ps1 test-all` |
+| Fresh test schema (after migration changes) | `.\Makefile.ps1 test-fresh` |
+| Stop test stack | `.\Makefile.ps1 test-down` |
+
+`head` and `tail` commands are not working in PowerShell.
+
+## Python (local, PowerShell)
+
+| Task | Command |
+|---|---|
+| Lint | `uv run ruff check <path>` |
+| Auto-fix (incl. import sorting, I001) | `uv run ruff check --fix <path>` |
+| Typecheck | `uv run mypy <path>` |
+| Add dep | `uv add <pkg>` / `uv add --dev <pkg>` |
+
+> `ruff check --fix` handles import sorting (I001). `ruff format` only reformats
+> (line wraps, quotes) and does **NOT** sort imports — `.\Makefile.ps1 format`
+> runs `ruff check --fix src/ tests/`, not `ruff format`.
+
+## Tests
+
+`.\Makefile.ps1 test` — the canonical gate — runs the suite through the `test-app`
+service of the `mkobi-test` Compose project (`docker/docker-compose.test.yml`,
+PostgreSQL on host port 5434).
+
+A host-side `uv run pytest` is **not** excluded any more. Every pytest process
+resolves its own test database name, `bidb_test_<run token>`, so a host run and a
+container run — or two host runs — can no longer drop each other's database. Two
+limits are left, and both are real:
+
+- The test stack must be up (`.\Makefile.ps1 test-up`), because `tests/conftest.py`
+  points a host run at the `test-db` container's published port, `localhost:5434`.
+- The image installs `libmagic1`; the Windows host does not have it. Any module whose
+  import graph reaches `src/mkobi/services/file_processing.py` therefore fails to
+  collect on the host with `ImportError: failed to find libmagic`. Modules that do
+  not reach it run on the host, database-backed ones included.
+
+`docs/06-backend/testing.md` is the SSOT for the per-run database.
+
+**Canonical path:**
+
+```powershell
+.\Makefile.ps1 test                 # full suite, schema recreated by conftest
+.\Makefile.ps1 test-select -k some_test -v   # forward args to pytest verbatim
+.\Makefile.ps1 test-shell           # interactive bash inside the test image
+```
+
+The `test-select` target forwards every argument after the target name to
+`pytest` unchanged.
+
+**How the schema is created.** `tests/conftest.py` recreates and migrates the test
+database itself (session-scoped `setup_test_database` fixture), so there is no
+separate migrate step on the test path. The database it recreates is **this run's own**
+`bidb_test_<run token>` — the token is `MKOBI_TEST_RUN_ID` when set, otherwise
+`uuid4().hex[:8]` — and the session-end teardown drops it again, so the run leaves no
+database behind. Never pass the same `MKOBI_TEST_RUN_ID` to two concurrent runs: they
+would share one database and the first to finish would drop it out from under the
+second. `setup_test_database` is **not** autouse; only the modules and fixtures that
+need a live database request it, so a pure-unit selection creates no database at all.
+The `mkobi_app` role must pre-exist — it is created by
+`docker/init-scripts/01-create-app-role.sh` on first `test-db` volume initialisation.
+If pytest reports `role "mkobi_app" does not exist`, run `.\Makefile.ps1 test-reset`
+once to rebuild the volume.
+
+## Dev stack
+
+```powershell
+.\Makefile.ps1 up         # rm -sf migrate, then up -d --wait
+.\Makefile.ps1 ps
+.\Makefile.ps1 logs app
+.\Makefile.ps1 shell      # throwaway bash in the app image
+.\Makefile.ps1 restart
+```
+
+The dev services are `db`, `migrate`, `app`, `redis`, `rq-worker`, `frontend`;
+`nginx` is production-only (`--profile production`) and is not part of the dev
+stack. Migrations are **Alembic** (`.\Makefile.ps1 migrate`,
+`migration-new`, `migration-status`) — this is not a Django project, so there is
+no ORM migration command and no Django admin bootstrap. The admin user is
+bootstrapped from `ADMIN_USERNAME` / `ADMIN_PASSWORD` at application startup.
+
+> **Important:** Use `.env` for development and `docker/.env.production` for
+> production deployments. The `.env` file contains placeholder values and is
+> gitignored. Use `Get-Content` to read `.env` files.
+
+## Database and backup
+
+| Task | Command |
+|---|---|
+| Apply migrations | `.\Makefile.ps1 migrate` |
+| Autogenerate a revision | `.\Makefile.ps1 migration-new "message"` |
+| Show current vs head | `.\Makefile.ps1 migration-status` |
+| Interactive psql | `.\Makefile.ps1 psql` |
+| One-shot SQL | `.\Makefile.ps1 psql-c "SELECT 1"` |
+| Backup | `.\Makefile.ps1 backup` |
+| Restore | `.\Makefile.ps1 restore .\backups\bidb-<stamp>.dump` |
+| Prune old backups | `.\Makefile.ps1 prune-backups` |
+
+Never redirect `pg_dump` stdout to a host file — PowerShell corrupts binary
+output. `backup` writes the dump inside the container and copies it out itself.
+
+## Quality gates
+
+| Task | Command |
+|---|---|
+| Lint (ruff) | `.\Makefile.ps1 lint` |
+| Auto-fix (ruff) | `.\Makefile.ps1 format` |
+| Typecheck (mypy) | `.\Makefile.ps1 typecheck` |
+| Frontend lint (eslint) | `.\Makefile.ps1 fe-lint` |
+| Frontend tests (vitest) | `.\Makefile.ps1 fe-test` |
+| All of the above | `.\Makefile.ps1 check` |
+
+`fe-lint` and `fe-test` are host-native and require `.\Makefile.ps1 fe-install`
+to have been run once.
+
+## Diagnostics and cleanup
+
+| Task | Command |
+|---|---|
+| Resolved dev config | `.\Makefile.ps1 config` |
+| Resolved test config | `.\Makefile.ps1 config-test` |
+| Versions + service lists | `.\Makefile.ps1 doctor` |
+| Remove containers/networks, keep volumes | `.\Makefile.ps1 clean` |
+| Remove both projects' volumes (prompts) | `.\Makefile.ps1 fullclean` |
+| fullclean + cache/image prune (prompts) | `.\Makefile.ps1 nuke` |
+
+`config` and `config-test` print resolved secrets. Do not paste their output into
+a shared channel. `fullclean` and `nuke` are scoped to `-p mkobi` / `-p mkobi-test`
+only and never run a daemon-global volume prune.
+
+---
+
+## Database tips
+
+- **Database (Development):** PostgreSQL at `localhost:5432`, database `bidb`,
+  user `mkobi_app`.
+- **Database (Testing):** PostgreSQL at `localhost:5434`, user `mkobi_app`.
   - The server provisions `bidb_test`, but every pytest run creates, migrates and then
     drops its own `bidb_test_<run token>` (`MKOBI_TEST_RUN_ID` when set, otherwise
     `uuid4().hex[:8]`). Two runs therefore cannot collide. Never pass the same
     `MKOBI_TEST_RUN_ID` to two concurrent runs — they would share one database and the
     first to finish would drop it out from under the second.
-  - Default password: `test_app_password` (mkobi_app user)
-  - Admin password: `test_password` (postgres user)
-
----
-
-## Docker — Required for All Checks and Tests
-
-> **Before running any tests, lint, type checks, or database operations — ensure Docker services are running.**
-> Full setup and start instructions: [`docs/11-guides/docker.md`](../11-guides/docker.md)
-
-> **Important:** Use `.env` for development and `docker/.env.production` for production deployments. The `.env` file contains placeholder values and is gitignored.
-
-Quick check (test environment):
-```powershell
-docker compose -f docker/docker-compose.test.yml ps
-```
-
-Quick check (dev environment):
-```powershell
-docker compose -f docker/docker-compose.yml --env-file .env ps
-```
-
-
-IMPORTANT: USE Get-Content to read .env files. 
----
-
-## Python (backend) — use `uv run` for all commands
-
-| Task | Command |
-|------|---------|
-| Run tests | `uv run pytest <path>` |
-| Run tests (in Docker) | `docker compose -f docker/docker-compose.test.yml exec test-app /app/.venv/bin/pytest tests/ -v` |
-| Start test environment | `docker compose -f docker/docker-compose.test.yml up -d --build` |
-| Stop test environment | `docker compose -f docker/docker-compose.test.yml down -v` |
-| Lint (ruff) | `uv run ruff check <path>` |
-| Type check (mypy) | `uv run mypy <path>` |
-| Migrations | `uv run alembic ...` |
-| Add dependency | `uv add <package>` |
-| Add dev dependency | `uv add --dev <package>` |
-| Database CLI (dev) | `set "PGPASSWORD=<your_password>" & psql -h localhost -p 5432 -U postgres -d bidb` |
-| Database CLI (test) | `set "PGPASSWORD=test_password" & psql -h localhost -p 5434 -U postgres -d bidb_test` (the server's own database; a pytest run's tables live in its per-run `bidb_test_<run token>` instead) |
-
-> **Always run from repo root:** `C:\py_dev\mkobi`
-
----
-
-## TypeScript / React (frontend) — use `npm run` for all commands
-
-> **Always run from:** `C:\py_dev\mkobi\frontend`
-
-| Task | Command |
-|------|---------|
-| Type check | `npm run build` (runs `tsc -b && vite build`) |
-| Lint (ESLint) | `npm run lint` |
-| Run tests | `npm run test` (vitest) |
-| Dev server | `npm run dev` |
-| Production build | `npm run build` |
-| Preview build | `npm run preview` |
-| Add dependency | `npm install <package>` |
-| Add dev dependency | `npm install --save-dev <package>` |
+  - Default (app role) password: `test_app_password` (`mkobi_app` user)
+  - Superuser password: `test_password` (`postgres` user)
 
 ---
 
 ## Important
 
-- **ALWAYS** run `C:\py_dev\mkobi\.ai\builders\build.bat` to update project info before starting work.
 - **BEFORE starting any task:** audit → research → plan → implement.

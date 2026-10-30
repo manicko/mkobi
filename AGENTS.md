@@ -5,8 +5,7 @@ alwaysApply: true
 ---
 
 #Key links
-[Project Structure](C:\py_dev\mkobi\.ai\structure\map.md)
-[Full Project Structure including dependencies and semantic for audit and development)](C:\py_dev\mkobi\.ai\structure**)
+[Project Structure](C:\py_dev\mkobi\docs\STRUCT.md)
 [Important project specification](C:\py_dev\mkobi\docs\SPEC.md)
 [Docker specification](C:\py_dev\mkobi\docs\10-deployment\deployment.md)
 [Important project commands](C:\py_dev\mkobi\.ai\context\commands.md)
