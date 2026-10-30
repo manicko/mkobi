@@ -166,6 +166,188 @@ EXEMPT_OPERATIONS: tuple[ExemptOperation, ...] = (
             "tests/test_data_service.py::test_process_upload_no_permission_raises",
         ),
     ),
+    ExemptOperation(
+        path=f"{API_PREFIX}/dashboards/{DASHBOARD_PATH_PARAM}/ingestion-batches",
+        method="POST",
+        enforcement_site=(
+            "service layer: IngestionBatchService.create -> managed_target -> "
+            "ManagedDashboardGuard.authorize(db, dashboard_id, "
+            "DashboardPermission.EDIT, required=True) (actorless/inactive/"
+            "force-password-change actor -> PERMISSION_DENIED 403; non-owner "
+            "editor/viewer with no DashboardAccess row -> PERMISSION_DENIED 403) "
+            "then existence-first DASHBOARD_NOT_FOUND 404; admin bypass is "
+            "role-gated [P1-01 documented exemption, D-1: service-level EDIT gate; "
+            "refusing-side covered; ownership cannot bypass; no gap]"
+        ),
+        refusing_side_tests=(
+            "tests/dashboard_packages/test_batch_api.py"
+            "::test_service_authorization_is_fresh_for_every_operation",
+        ),
+    ),
+    ExemptOperation(
+        path=(
+            f"{API_PREFIX}/dashboards/{DASHBOARD_PATH_PARAM}"
+            "/ingestion-batches/{batch_id}"
+        ),
+        method="GET",
+        enforcement_site=(
+            "service layer: IngestionBatchService.status -> shared _batch(..., "
+            "DashboardPermission.VIEW) -> ManagedDashboardGuard.authorize(db, "
+            "dashboard_id, DashboardPermission.VIEW, required=True) (VIEW is the "
+            "weakest level: actorless/inactive/force-password-change actor -> "
+            "PERMISSION_DENIED 403; a VIEW-or-stronger DashboardAccess row admits) "
+            "then repo.get(batch_id) with batch.dashboard_id != dashboard_id -> "
+            "NOT_FOUND 404; admin bypass is role-gated "
+            "[P1-01 documented exemption, D-1 correction: status is VIEW via "
+            "_batch(..., DashboardPermission.VIEW), NOT managed_target/EDIT; "
+            "refusing-side covered; ownership cannot bypass; no gap]"
+        ),
+        refusing_side_tests=(
+            "tests/dashboard_packages/test_batch_api.py"
+            "::test_service_authorization_is_fresh_for_every_operation",
+            "tests/dashboard_packages/test_batch_api.py"
+            "::test_foreign_batch_member_and_closed_request_contracts",
+        ),
+    ),
+    ExemptOperation(
+        path=(
+            f"{API_PREFIX}/dashboards/{DASHBOARD_PATH_PARAM}"
+            "/ingestion-batches/{batch_id}/members/{member_id}"
+        ),
+        method="PUT",
+        enforcement_site=(
+            "service layer: IngestionBatchService.upload_member -> shared _batch "
+            "default gate -> ManagedDashboardGuard.authorize(db, dashboard_id, "
+            "DashboardPermission.EDIT, required=True) (called at entry and again "
+            "under the staging namespace lock; actorless/inactive/"
+            "force-password-change actor -> PERMISSION_DENIED 403) then "
+            "repo.get(batch_id) with batch.dashboard_id != dashboard_id -> "
+            "NOT_FOUND 404; admin bypass is role-gated "
+            "[P1-01 documented exemption, D-1 correction: no by-name upload_member "
+            "refusal test exists, so the shared _batch default-EDIT gate is cited "
+            "honestly; refusing-side covered; ownership cannot bypass; no gap]"
+        ),
+        refusing_side_tests=(
+            "tests/dashboard_packages/test_batch_api.py"
+            "::test_service_authorization_is_fresh_for_every_operation",
+            "tests/dashboard_packages/test_batch_api.py"
+            "::test_foreign_batch_member_and_closed_request_contracts",
+        ),
+    ),
+    ExemptOperation(
+        path=(
+            f"{API_PREFIX}/dashboards/{DASHBOARD_PATH_PARAM}"
+            "/ingestion-batches/{batch_id}/finalize"
+        ),
+        method="POST",
+        enforcement_site=(
+            "service layer: IngestionBatchService.finalize -> managed_target("
+            "lock=True) then shared _batch -> ManagedDashboardGuard.authorize(db, "
+            "dashboard_id, DashboardPermission.EDIT, required=True) (actorless/"
+            "inactive/force-password-change actor -> PERMISSION_DENIED 403; "
+            "non-owner editor/viewer with no DashboardAccess row -> "
+            "PERMISSION_DENIED 403) then existence-first DASHBOARD_NOT_FOUND 404; "
+            "admin bypass is role-gated "
+            "[P1-01 documented exemption, D-1: service-level EDIT gate; "
+            "refusing-side covered; ownership cannot bypass; no gap]"
+        ),
+        refusing_side_tests=(
+            "tests/dashboard_packages/test_batch_api.py"
+            "::test_service_authorization_is_fresh_for_every_operation",
+        ),
+    ),
+    ExemptOperation(
+        path=(
+            f"{API_PREFIX}/dashboards/{DASHBOARD_PATH_PARAM}"
+            "/ingestion-batches/{batch_id}/load"
+        ),
+        method="POST",
+        enforcement_site=(
+            "service layer: IngestionBatchService.load -> managed_target(lock=True) "
+            "then shared _batch -> ManagedDashboardGuard.authorize(db, "
+            "dashboard_id, DashboardPermission.EDIT, required=True) (actorless/"
+            "inactive/force-password-change actor -> PERMISSION_DENIED 403; "
+            "non-owner editor/viewer with no DashboardAccess row -> "
+            "PERMISSION_DENIED 403) then existence-first DASHBOARD_NOT_FOUND 404; "
+            "admin bypass is role-gated "
+            "[P1-01 documented exemption, D-1: no by-name load refusal test exists, "
+            "so the shared _batch EDIT gate is cited honestly; generation fencing "
+            "on load is separately covered by test_http_load_serializes_current_"
+            "warning_generation (fencing, not auth) ]"
+        ),
+        refusing_side_tests=(
+            "tests/dashboard_packages/test_batch_api.py"
+            "::test_service_authorization_is_fresh_for_every_operation",
+        ),
+    ),
+    ExemptOperation(
+        path=(
+            f"{API_PREFIX}/dashboards/{DASHBOARD_PATH_PARAM}"
+            "/ingestion-batches/{batch_id}/cancel"
+        ),
+        method="POST",
+        enforcement_site=(
+            "service layer: IngestionBatchService.cancel -> shared _batch default "
+            "gate -> ManagedDashboardGuard.authorize(db, dashboard_id, "
+            "DashboardPermission.EDIT, required=True) (actorless/inactive/"
+            "force-password-change actor -> PERMISSION_DENIED 403) then "
+            "repo.get(batch_id) with batch.dashboard_id != dashboard_id -> "
+            "NOT_FOUND 404; admin bypass is role-gated "
+            "[P1-01 documented exemption, D-1: service-level EDIT gate; "
+            "refusing-side covered; ownership cannot bypass; no gap]"
+        ),
+        refusing_side_tests=(
+            "tests/dashboard_packages/test_batch_api.py"
+            "::test_service_authorization_is_fresh_for_every_operation",
+        ),
+    ),
+    ExemptOperation(
+        path=f"{API_PREFIX}/dashboards/{DASHBOARD_PATH_PARAM}/data",
+        method="DELETE",
+        enforcement_site=(
+            "service layer: IngestionBatchService.clear -> "
+            "ManagedDashboardGuard.authorize(db, dashboard_id, "
+            "DashboardPermission.EDIT, required=True) (direct call after the "
+            "advisory-lock reload; actorless/inactive/force-password-change actor "
+            "-> PERMISSION_DENIED 403; non-owner editor/viewer with no "
+            "DashboardAccess row -> PERMISSION_DENIED 403) then existence-first "
+            "DASHBOARD_NOT_FOUND 404; admin bypass is role-gated "
+            "[P1-01 documented exemption, D-1: clear authorizes EDIT directly; "
+            "refusing-side covered; ownership cannot bypass; no gap]"
+        ),
+        refusing_side_tests=(
+            "tests/dashboard_packages/test_batch_api.py"
+            "::test_service_authorization_is_fresh_for_every_operation",
+        ),
+    ),
+    ExemptOperation(
+        path=(
+            f"{API_PREFIX}/dashboards/{DASHBOARD_PATH_PARAM}/package-query"
+        ),
+        method="POST",
+        enforcement_site=(
+            "service layer: DashboardQueryService.query -> _query_in_snapshot "
+            "-> ManagedDashboardGuard.authorize(db, dashboard_id, "
+            "DashboardPermission.VIEW, required=True) re-authorized inside the "
+            "service-owned Repeatable Read snapshot (actorless/inactive/"
+            "force-password-change actor -> PERMISSION_DENIED 403; a VIEW-or-"
+            "stronger DashboardAccess row admits; non-owner viewer with no "
+            "DashboardAccess row -> PERMISSION_DENIED 403) then existence-first "
+            "DASHBOARD_NOT_FOUND 404; admin bypass is role-gated "
+            "[D-1a documented exemption 2026-10-30: discovered by the empirical "
+            "GAP-8 run as an eighth service-authorized route; status/view gate "
+            "is VIEW, not EDIT; refusing-side covered; ownership cannot bypass; "
+            "no gap]"
+        ),
+        refusing_side_tests=(
+            "tests/dashboard_packages/test_dashboard_query_snapshot.py"
+            "::test_unrelated_actor_is_denied",
+            "tests/dashboard_packages/test_dashboard_query_snapshot.py"
+            "::test_inactive_actor_is_denied",
+            "tests/dashboard_packages/test_dashboard_query_snapshot.py"
+            "::test_revoked_acl_next_request_is_denied",
+        ),
+    ),
 )
 
 _EXEMPT_KEYS = frozenset(entry.key for entry in EXEMPT_OPERATIONS)
