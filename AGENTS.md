@@ -12,6 +12,7 @@ alwaysApply: true
 [Important context](C:\py_dev\mkobi\.ai\context)
 [Doc Maintenance Rules](C:\py_dev\mkobi\docs/00-overview/doc-maintenance-rules.md) — **read before any doc-modifying task**
 [API Capability Inventory](C:\py_dev\mkobi\docs\99-reference\api-capability-inventory.md)
+[Agent Verification Playbook](C:\py_dev\mkobi\docs\99-reference\agent-verification-playbook.md)
 
 
 # Agent Guidelines — mkobi BI Dashboard
