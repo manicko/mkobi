@@ -1,0 +1,657 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-10-30T08:53:36Z",
+  "generator": "See docs/99-reference/api-capability-inventory.md > Maintenance",
+  "operations": [
+    {
+      "auth": "anonymous",
+      "method": "GET",
+      "path": "/",
+      "response_model": "dict[str, str]",
+      "tags": [
+        "health"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "GET",
+      "path": "/api/v1/admin/logs/",
+      "response_model": "list[ProcessingLogRead]",
+      "tags": [
+        "admin",
+        "processing_logs"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "GET",
+      "path": "/api/v1/admin/logs/{log_id}",
+      "response_model": "ProcessingLogRead",
+      "tags": [
+        "admin",
+        "processing_logs"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "GET",
+      "path": "/api/v1/admin/registration-requests",
+      "response_model": "list[RegistrationRequestItem]",
+      "tags": [
+        "admin"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "POST",
+      "path": "/api/v1/admin/registration-requests/{request_id}/approve",
+      "response_model": "CredentialIssuedResponse",
+      "tags": [
+        "admin"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "POST",
+      "path": "/api/v1/admin/registration-requests/{request_id}/reject",
+      "response_model": "SuccessResponse",
+      "tags": [
+        "admin"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "POST",
+      "path": "/api/v1/admin/temp-passwords",
+      "response_model": "TempPasswordResponse",
+      "tags": [
+        "admin"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "GET",
+      "path": "/api/v1/admin/temp-passwords/{retrieval_token}",
+      "response_model": "TempPasswordResponse",
+      "tags": [
+        "admin"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "GET",
+      "path": "/api/v1/admin/users",
+      "response_model": "list[UserRead]",
+      "tags": [
+        "admin"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "DELETE",
+      "path": "/api/v1/admin/users/{user_id}",
+      "response_model": null,
+      "tags": [
+        "admin"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "PATCH",
+      "path": "/api/v1/admin/users/{user_id}/active",
+      "response_model": "UserRead",
+      "tags": [
+        "admin"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "POST",
+      "path": "/api/v1/admin/users/{user_id}/reset-password",
+      "response_model": "CredentialIssuedResponse",
+      "tags": [
+        "admin"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "PATCH",
+      "path": "/api/v1/admin/users/{user_id}/role",
+      "response_model": "UserRead",
+      "tags": [
+        "admin"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "POST",
+      "path": "/api/v1/auth/change-password",
+      "response_model": "SuccessResponse",
+      "tags": [
+        "auth"
+      ]
+    },
+    {
+      "auth": "anonymous",
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "response_model": "TokenWithUser",
+      "tags": [
+        "auth"
+      ]
+    },
+    {
+      "auth": "anonymous",
+      "method": "POST",
+      "path": "/api/v1/auth/login/form",
+      "response_model": "TokenWithUser",
+      "tags": [
+        "auth"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "POST",
+      "path": "/api/v1/auth/logout",
+      "response_model": "SuccessResponse",
+      "tags": [
+        "auth"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "GET",
+      "path": "/api/v1/auth/me",
+      "response_model": "UserRead",
+      "tags": [
+        "auth"
+      ]
+    },
+    {
+      "auth": "anonymous",
+      "method": "POST",
+      "path": "/api/v1/auth/refresh",
+      "response_model": "Token",
+      "tags": [
+        "auth"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "POST",
+      "path": "/api/v1/auth/register",
+      "response_model": "Token",
+      "tags": [
+        "auth"
+      ]
+    },
+    {
+      "auth": "anonymous",
+      "method": "POST",
+      "path": "/api/v1/auth/register-request",
+      "response_model": "RegistrationRequestResponse",
+      "tags": [
+        "auth"
+      ]
+    },
+    {
+      "auth": "anonymous",
+      "method": "POST",
+      "path": "/api/v1/client-errors",
+      "response_model": null,
+      "tags": [
+        "client-errors"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "GET",
+      "path": "/api/v1/dashboards/",
+      "response_model": "list[DashboardAdmin]",
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "POST",
+      "path": "/api/v1/dashboards/",
+      "response_model": "DashboardRead",
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "GET",
+      "path": "/api/v1/dashboards/my",
+      "response_model": "list[DashboardSummary]",
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "POST",
+      "path": "/api/v1/dashboards/packages/{package_key}/apply",
+      "response_model": "DashboardPackageApplyResult",
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "POST",
+      "path": "/api/v1/dashboards/packages/{package_key}/preview",
+      "response_model": "DashboardPackagePreview",
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "dashboard:admin",
+      "method": "DELETE",
+      "path": "/api/v1/dashboards/{dashboard_id}",
+      "response_model": null,
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "GET",
+      "path": "/api/v1/dashboards/{dashboard_id}",
+      "response_model": "DashboardRead",
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "dashboard:edit",
+      "method": "PUT",
+      "path": "/api/v1/dashboards/{dashboard_id}",
+      "response_model": "DashboardRead",
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "dashboard:admin",
+      "method": "GET",
+      "path": "/api/v1/dashboards/{dashboard_id}/access",
+      "response_model": "list[dict]",
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "dashboard:admin",
+      "method": "POST",
+      "path": "/api/v1/dashboards/{dashboard_id}/access",
+      "response_model": "AccessGrantResponse",
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "dashboard:admin",
+      "method": "DELETE",
+      "path": "/api/v1/dashboards/{dashboard_id}/access/{user_id}",
+      "response_model": "SuccessResponse",
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "service:ingestion-batch(edit)",
+      "method": "DELETE",
+      "path": "/api/v1/dashboards/{dashboard_id}/data",
+      "response_model": "BatchClearResult",
+      "tags": [
+        "ingestion-batches"
+      ]
+    },
+    {
+      "auth": "dashboard:view",
+      "method": "GET",
+      "path": "/api/v1/dashboards/{dashboard_id}/filter-values",
+      "response_model": "FilterValuesResponse",
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "dashboard:view",
+      "method": "GET",
+      "path": "/api/v1/dashboards/{dashboard_id}/filters",
+      "response_model": "list[dict]",
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "dashboard:admin",
+      "method": "POST",
+      "path": "/api/v1/dashboards/{dashboard_id}/filters",
+      "response_model": "DashboardFilterBindResponse",
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "dashboard:admin",
+      "method": "DELETE",
+      "path": "/api/v1/dashboards/{dashboard_id}/filters/{filter_id}",
+      "response_model": "SuccessResponse",
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "dashboard:view",
+      "method": "GET",
+      "path": "/api/v1/dashboards/{dashboard_id}/graphs",
+      "response_model": "list[GraphRead]",
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "dashboard:admin",
+      "method": "POST",
+      "path": "/api/v1/dashboards/{dashboard_id}/graphs",
+      "response_model": "GraphRead",
+      "tags": [
+        "dashboards"
+      ]
+    },
+    {
+      "auth": "service:ingestion-batch(edit)",
+      "method": "POST",
+      "path": "/api/v1/dashboards/{dashboard_id}/ingestion-batches",
+      "response_model": "BatchStatus",
+      "tags": [
+        "ingestion-batches"
+      ]
+    },
+    {
+      "auth": "service:ingestion-batch(view)",
+      "method": "GET",
+      "path": "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}",
+      "response_model": "BatchStatus",
+      "tags": [
+        "ingestion-batches"
+      ]
+    },
+    {
+      "auth": "service:ingestion-batch(edit)",
+      "method": "POST",
+      "path": "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/cancel",
+      "response_model": "BatchStatus",
+      "tags": [
+        "ingestion-batches"
+      ]
+    },
+    {
+      "auth": "service:ingestion-batch(edit)",
+      "method": "POST",
+      "path": "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/finalize",
+      "response_model": "BatchStatus",
+      "tags": [
+        "ingestion-batches"
+      ]
+    },
+    {
+      "auth": "service:ingestion-batch(edit)",
+      "method": "POST",
+      "path": "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load",
+      "response_model": "BatchStatus",
+      "tags": [
+        "ingestion-batches"
+      ]
+    },
+    {
+      "auth": "service:ingestion-batch(edit)",
+      "method": "PUT",
+      "path": "/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/members/{member_id}",
+      "response_model": "BatchStatus",
+      "tags": [
+        "ingestion-batches"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "POST",
+      "path": "/api/v1/dashboards/{dashboard_id}/package-query",
+      "response_model": "DashboardPackageQueryResponse",
+      "tags": [
+        "dashboard-queries"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "GET",
+      "path": "/api/v1/data/aggregated",
+      "response_model": "AggregatedDataResponse",
+      "tags": [
+        "data"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "GET",
+      "path": "/api/v1/graphs/",
+      "response_model": "list[GraphRead]",
+      "tags": [
+        "graphs"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "POST",
+      "path": "/api/v1/graphs/",
+      "response_model": "GraphRead",
+      "tags": [
+        "graphs"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "DELETE",
+      "path": "/api/v1/graphs/{graph_id}",
+      "response_model": null,
+      "tags": [
+        "graphs"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "GET",
+      "path": "/api/v1/graphs/{graph_id}",
+      "response_model": "GraphRead",
+      "tags": [
+        "graphs"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "PUT",
+      "path": "/api/v1/graphs/{graph_id}",
+      "response_model": "GraphRead",
+      "tags": [
+        "graphs"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "GET",
+      "path": "/api/v1/layouts",
+      "response_model": "list[LayoutRead]",
+      "tags": [
+        "layouts"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "POST",
+      "path": "/api/v1/layouts",
+      "response_model": "LayoutRead",
+      "tags": [
+        "layouts"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "DELETE",
+      "path": "/api/v1/layouts/{layout_id}",
+      "response_model": null,
+      "tags": [
+        "layouts"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "GET",
+      "path": "/api/v1/layouts/{layout_id}",
+      "response_model": "LayoutRead",
+      "tags": [
+        "layouts"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "PUT",
+      "path": "/api/v1/layouts/{layout_id}",
+      "response_model": "LayoutRead",
+      "tags": [
+        "layouts"
+      ]
+    },
+    {
+      "auth": "dashboard:edit",
+      "method": "DELETE",
+      "path": "/api/v1/processing-configs/{dashboard_id}",
+      "response_model": null,
+      "tags": [
+        "processing_configs"
+      ]
+    },
+    {
+      "auth": "dashboard:view",
+      "method": "GET",
+      "path": "/api/v1/processing-configs/{dashboard_id}",
+      "response_model": "ProcessingConfigRead",
+      "tags": [
+        "processing_configs"
+      ]
+    },
+    {
+      "auth": "dashboard:edit",
+      "method": "PUT",
+      "path": "/api/v1/processing-configs/{dashboard_id}",
+      "response_model": "ProcessingConfigRead",
+      "tags": [
+        "processing_configs"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "GET",
+      "path": "/api/v1/upload/result/{task_id}",
+      "response_model": "ProcessingResult",
+      "tags": [
+        "upload"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "GET",
+      "path": "/api/v1/upload/status/{task_id}",
+      "response_model": "ProcessingStatusResponse",
+      "tags": [
+        "upload"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "POST",
+      "path": "/api/v1/upload/{dashboard_id}",
+      "response_model": "UploadResponse",
+      "tags": [
+        "upload"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "GET",
+      "path": "/api/v1/users/",
+      "response_model": "list[UserRead]",
+      "tags": [
+        "users"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "POST",
+      "path": "/api/v1/users/",
+      "response_model": "UserRead",
+      "tags": [
+        "users"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "DELETE",
+      "path": "/api/v1/users/me",
+      "response_model": null,
+      "tags": [
+        "users"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "DELETE",
+      "path": "/api/v1/users/{user_id}",
+      "response_model": null,
+      "tags": [
+        "users"
+      ]
+    },
+    {
+      "auth": "authenticated",
+      "method": "GET",
+      "path": "/api/v1/users/{user_id}",
+      "response_model": "UserRead",
+      "tags": [
+        "users"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "PUT",
+      "path": "/api/v1/users/{user_id}",
+      "response_model": "UserRead",
+      "tags": [
+        "users"
+      ]
+    },
+    {
+      "auth": "anonymous",
+      "method": "GET",
+      "path": "/health",
+      "response_model": null,
+      "tags": [
+        "health"
+      ]
+    },
+    {
+      "auth": "admin",
+      "method": "GET",
+      "path": "/health/detailed",
+      "response_model": "dict[str, Any]",
+      "tags": [
+        "health"
+      ]
+    }
+  ]
+}
