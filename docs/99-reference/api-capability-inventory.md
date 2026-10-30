@@ -10,6 +10,7 @@ tags:
 related:
   - swagger-guide
   - error-handling-guide
+  - agent-verification-playbook
   - testing
   - access-control
   - backend-architecture
@@ -199,8 +200,8 @@ dependency callables in `src/mkobi/api/deps.py` is:
 
 | Method | Path (relative to the host) | Gate | Response model | Class | Verified by |
 |---|---|---|---|---|---|
-| POST | `/api/v1/dashboards/packages/{package_key}/preview` | authenticated | `DashboardPackagePreview` | DQ | `tests/dashboard_packages/test_package_provisioning_api.py`, `tests/dashboard_packages/test_package_lifecycle.py` |
-| POST | `/api/v1/dashboards/packages/{package_key}/apply` | authenticated | `DashboardPackageApplyResult` | BO | `tests/dashboard_packages/test_package_provisioning_api.py`, `tests/dashboard_packages/test_package_managed_guards.py` |
+| POST | `/api/v1/dashboards/packages/{package_key}/preview` | authenticated | `DashboardPackagePreview` | DQ | `tests/dashboard_packages/test_package_provisioning_api.py`, `tests/dashboard_packages/test_package_lifecycle.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
+| POST | `/api/v1/dashboards/packages/{package_key}/apply` | authenticated | `DashboardPackageApplyResult` | BO | `tests/dashboard_packages/test_package_provisioning_api.py`, `tests/dashboard_packages/test_package_managed_guards.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
 
 > **MG-1** — package provisioning (`preview`/`apply`) is an API-only admin surface
 > by design (no UI provisioning screen; the packaged definitions are provisioned
@@ -211,19 +212,19 @@ dependency callables in `src/mkobi/api/deps.py` is:
 
 | Method | Path (relative to the host) | Gate | Response model | Class | Verified by |
 |---|---|---|---|---|---|
-| POST | `/api/v1/dashboards/{dashboard_id}/package-query` | authenticated | `DashboardPackageQueryResponse` | DQ | `tests/dashboard_packages/test_dashboard_query_api.py`, `tests/dashboard_packages/test_dashboard_query_snapshot.py`, `tests/dashboard_packages/test_dashboard_query_calculations.py`, `tests/dashboard_packages/test_dashboard_query_options.py` |
+| POST | `/api/v1/dashboards/{dashboard_id}/package-query` | authenticated | `DashboardPackageQueryResponse` | DQ | `tests/dashboard_packages/test_dashboard_query_api.py`, `tests/dashboard_packages/test_dashboard_query_snapshot.py`, `tests/dashboard_packages/test_dashboard_query_calculations.py`, `tests/dashboard_packages/test_dashboard_query_options.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
 
 ### Ingestion batches (managed, seven operations)
 
 | Method | Path (relative to the host) | Gate | Response model | Class | Verified by |
 |---|---|---|---|---|---|
-| POST | `/api/v1/dashboards/{dashboard_id}/ingestion-batches` | service:ingestion-batch(edit) | `BatchStatus` | BO | `tests/dashboard_packages/test_batch_api.py` |
-| GET | `/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}` | service:ingestion-batch(view) | `BatchStatus` | SI | `tests/dashboard_packages/test_batch_api.py` |
-| PUT | `/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/members/{member_id}` | service:ingestion-batch(edit) | `BatchStatus` | BO | `tests/dashboard_packages/test_batch_api.py`, `tests/dashboard_packages/test_batch_transport.py` |
-| POST | `/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/finalize` | service:ingestion-batch(edit) | `BatchStatus` | BO | `tests/dashboard_packages/test_batch_api.py`, `tests/dashboard_packages/test_batch_preparation.py` |
-| POST | `/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load` | service:ingestion-batch(edit) | `BatchStatus` | BO | `tests/dashboard_packages/test_batch_api.py`, `tests/dashboard_packages/test_batch_publication.py`, `tests/dashboard_packages/test_batch_recovery.py` |
-| POST | `/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/cancel` | service:ingestion-batch(edit) | `BatchStatus` | BO | `tests/dashboard_packages/test_batch_api.py` |
-| DELETE | `/api/v1/dashboards/{dashboard_id}/data` | service:ingestion-batch(edit) | `BatchClearResult` | BO | `tests/dashboard_packages/test_batch_api.py` |
+| POST | `/api/v1/dashboards/{dashboard_id}/ingestion-batches` | service:ingestion-batch(edit) | `BatchStatus` | BO | `tests/dashboard_packages/test_batch_api.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
+| GET | `/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}` | service:ingestion-batch(view) | `BatchStatus` | SI | `tests/dashboard_packages/test_batch_api.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
+| PUT | `/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/members/{member_id}` | service:ingestion-batch(edit) | `BatchStatus` | BO | `tests/dashboard_packages/test_batch_api.py`, `tests/dashboard_packages/test_batch_transport.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
+| POST | `/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/finalize` | service:ingestion-batch(edit) | `BatchStatus` | BO | `tests/dashboard_packages/test_batch_api.py`, `tests/dashboard_packages/test_batch_preparation.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
+| POST | `/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load` | service:ingestion-batch(edit) | `BatchStatus` | BO | `tests/dashboard_packages/test_batch_api.py`, `tests/dashboard_packages/test_batch_publication.py`, `tests/dashboard_packages/test_batch_recovery.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
+| POST | `/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/cancel` | service:ingestion-batch(edit) | `BatchStatus` | BO | `tests/dashboard_packages/test_batch_api.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
+| DELETE | `/api/v1/dashboards/{dashboard_id}/data` | service:ingestion-batch(edit) | `BatchClearResult` | BO | `tests/dashboard_packages/test_batch_api.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
 
 ### Legacy upload and processing status
 
@@ -296,8 +297,8 @@ Current counts (for cross-reference; corrected per the migration plan validation
 
 | Location | Count |
 |---|---|
-| `tests/test_*.py` (root) | 92 |
-| `tests/dashboard_packages/test_*.py` | 23 (plus `conftest.py`, `query_fixtures.py`) |
+| `tests/test_*.py` (root) | 93 |
+| `tests/dashboard_packages/test_*.py` | 24 (plus `conftest.py`, `query_fixtures.py`) |
 | `tests/api/` | 1 |
 | `tests/core/` | 1 |
 
@@ -324,11 +325,11 @@ recipe, from the repository root after `.\Makefile.ps1 test-up`:
 ```powershell
 # 1. Scratch the generator (never committed; the source is preserved below).
 #    Path: .ai/tmp/gen_api_inventory.py
-# 2. Copy it into a scratch container and run it (the .ai tree is not mounted
-#    into the test image, so it must be copied in):
+# 2. Run it inside a scratch container. The test-app service mounts the .ai tree
+#    read-only at /app/.ai (decision D-5, docker/docker-compose.test.yml), so the
+#    generator is reachable at /app/.ai/tmp/gen_api_inventory.py without a copy-in:
 docker compose -p mkobi-test -f docker/docker-compose.test.yml run --rm --no-deps -d --name mkobi-gen-scratch test-app tail -f /dev/null
-docker cp .ai\tmp\gen_api_inventory.py mkobi-gen-scratch:/app/gen_api_inventory.py
-docker exec mkobi-gen-scratch python -c "import json,sys,logging; logging.disable(logging.CRITICAL); sys.path.insert(0,'/app'); exec(open('/app/gen_api_inventory.py').read().replace('if __name__','if False and __name__')); print(json.dumps(collect(), indent=2, sort_keys=True))" > .ai\tmp\api-inventory.raw.json
+docker exec mkobi-gen-scratch python -c "import json,sys,logging; logging.disable(logging.CRITICAL); sys.path.insert(0,'/app'); exec(open('/app/.ai/tmp/gen_api_inventory.py').read().replace('if __name__','if False and __name__')); print(json.dumps(collect(), indent=2, sort_keys=True))" > .ai\tmp\api-inventory.raw.json
 # 3. Wrap the raw operation array with the schema_version / generated_at /
 #    generator metadata and write .ai/context/api-inventory.json.
 docker rm -f mkobi-gen-scratch
@@ -347,6 +348,8 @@ by `(path, method)`. Two consecutive runs produce byte-identical output.
 
 - [Swagger UI guide](swagger.md) — the interactive OpenAPI surface per tier.
 - [Error handling guide](error-handling-guide.md) — RFC 7807 error contracts.
+- [Agent verification playbook](agent-verification-playbook.md) — the executable
+  recipes for calling each capability end-to-end without a browser.
 - [Testing](../06-backend/testing.md) — the browserless verification tiers and
   per-run test databases.
 - [Access control](../08-security/access-control.md) — the authorization model

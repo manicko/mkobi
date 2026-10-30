@@ -31,10 +31,11 @@ The project uses **pytest** as its testing framework with async support via `pyt
 
 ## Test Structure
 
-The suite holds **91 test modules**: 89 at the root of `tests/`, one in
-`tests/api/`, and one in `tests/core/`, plus the shared `tests/conftest.py`.
-`tests/api/` and `tests/core/` group modules that mirror the corresponding
-`src/mkobi/` subpackages. The tree below is the full root inventory.
+The suite holds **119 test modules**: 93 at the root of `tests/`, 24 in
+`tests/dashboard_packages/`, one in `tests/api/`, and one in `tests/core/`, plus
+the shared `tests/conftest.py`. `tests/api/` and `tests/core/` group modules that
+mirror the corresponding `src/mkobi/` subpackages. The tree below is the full
+root inventory; `tests/dashboard_packages/` is not expanded here.
 
 The agent-first guards live beside the code they police. The meta-test
 `tests/test_agent_entry_documentation.py` (select with `-k agent_entry`) fails
@@ -84,6 +85,7 @@ tests/
 ├── test_dev_seeders.py                  # Development seeders
 ├── test_e2e_upload.py                   # End-to-end upload workflow
 ├── test_enum_db_consistency.py          # Enum/DB consistency
+├── test_error_code_vocabulary_guards.py # Meta-test: ErrorCode vocabulary guards
 ├── test_error_response_format.py        # RFC 9457 error format
 ├── test_file_cleanup.py                 # Stale temp-file sweep
 ├── test_filter_payload_bounds.py        # Filter payload bounds
@@ -91,6 +93,7 @@ tests/
 ├── test_filter_values_consistency.py    # Filter-value consistency
 ├── test_force_password_change_backend.py
 ├── test_force_password_change_enforcement.py
+├── test_graph_name_boundary.py          # Graph-name boundary validation
 ├── test_graph_service.py                # GraphService unit tests
 ├── test_graphs.py                       # Graph API tests
 ├── test_health.py                       # Health endpoint
@@ -116,6 +119,7 @@ tests/
 ├── test_resource_access_control.py      # Resource access control
 ├── test_revocation_store_outage.py      # Revocation store outage
 ├── test_route_error_detail_vocabulary.py
+├── test_route_response_shapes.py        # Route response shape contracts
 ├── test_router_declarations.py          # Router declarations
 ├── test_rq_worker.py                    # RQ worker
 ├── test_security_headers_500.py         # Security headers on 500
