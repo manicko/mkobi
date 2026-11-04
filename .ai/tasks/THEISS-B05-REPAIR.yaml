@@ -75,6 +75,11 @@ remaining_gate: Actual desktop/narrow browser acceptance; source integration has
 browser_remediation:
   status: in_progress
   accepted_source_commit: a235c20c
+  additional_accepted_source_commits:
+    - 3942c644
+    - 4938283a
+    - 0176b6b0
+  additional_evidence: .ai/plans/_code-context/theiss-handoff-repair-verification.md
   evidence: .ai/plans/_code-context/theiss-b05-browser-evidence-2026-10-29/desktop-discovery.jpg
   scope:
     - frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx
@@ -88,6 +93,8 @@ browser_remediation:
   required_proof:
     - Named natural keyboard measure selection and complete persisted/API date intervals; preserve menu focus and debounce behavior.
     - Actual 1440x1000 and 390x844 rechecks for label overlap, date/calendar clipping and horizontal overflow.
+    - Annual and weekly total annotations use matching categorical positions, with readable display labels and unchanged supplied numbers.
+    - Mobile header/actions and ordinary control wrappers fit their viewport; unavailable scatter notes wrap below the plot without obscuring axes.
 priority: high
 depends_on: []
 blocked_by: []
@@ -197,7 +204,7 @@ accepted_prerequisites:
   documentation_commit: 289eac00
   contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B05-REPAIR-accepted.yaml
   evidence: .ai/plans/_code-context/theiss-b05-accepted-presentation-contract.md
-implementation_state: Frozen for independent review; bounded full frontend coverage passed, independent slice acceptance and actual browser acceptance remain pending.
+implementation_state: Source integration and three additional browser-discovered fixes have independent GO; updated full coverage and completion of actual browser matrix remain pending.
 context_references:
   - .ai/plans/_code-context/theiss-b05-accepted-presentation-contract.md
   - .ai/plans/_code-context/completed-task-contracts/THEISS-B05-REPAIR-accepted.yaml
@@ -269,8 +276,9 @@ original_verification_contract: .ai/plans/_code-context/completed-task-contracts
 supersedes:
 - VERIFY-THEISS-B05
 verification_evidence:
+  current_full_frontend: Run 83069 on 2026-11-04 failed with 449 passed and 6 ManagedDashboardView failures out of 455 tests; investigation is pending. The earlier full pass below covers older sources only.
   bounded_full_frontend: All 435 tests in 43 files passed in 246.73s with --maxWorkers=2; every test and coverage threshold retained.
   coverage_percent: {statements: 72.11, branches: 65.37, functions: 65.47, lines: 72.65}
   default_worker_limit: Two default 15-worker runs had scheduling timeouts (433/435 and 434/435); these are not full passes. Global runner configuration remains unchanged.
-  independent_slice4_review: pending
+  independent_slice4_review: Source GO at c672b6f7; additional control/mobile/category/title-note repairs independently accepted at a235c20c, 3942c644, 4938283a and 0176b6b0.
   actual_browser: pending

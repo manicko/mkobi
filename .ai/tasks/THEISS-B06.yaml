@@ -11,6 +11,8 @@ source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-e
 source_section: B06 managed batch and data-only reset UI
 context_references:
   - .ai/problems/01_theiss_real_data_dashboard_spec.md
+  - .ai/plans/_code-context/theiss-b06-current-interface-audit-2026-10-29.md
+  - .ai/plans/_code-context/theiss-b06-selected-design-2026-10-29.md
   - .ai/plans/_code-context/completed-task-contracts/THEISS-B03-C.yaml
   - .ai/plans/_code-context/completed-task-contracts/THEISS-B05.yaml
   - .ai/tasks/THEISS-B05-REPAIR.yaml
@@ -39,10 +41,17 @@ settled_constraints:
   - Upload bytes100 means transferred only; every member plus publication must commit before overall completion.
   - Clear imported data/options/coverage only; preserve dashboard definition, graphs, access and UUID.
   - UI permissions mirror accepted VIEW/EDIT contracts; server remains the authorization authority.
+  - Every UI action uses an exported callable/API seam; presentation and headless clients share the same logic.
+  - Existing C service owns business rules; historical batch completion never establishes current dashboard freshness.
 non_goals:
   - No backend admission/publication/recovery changes, resumable byte protocol, idempotency API or broker controls.
   - No client schema parsing, raw-file hashes, partition ledger, automatic period deletion or source preview subsystem.
   - No real export import or actual user data reset during this development phase.
+risk_assessment:
+  level: high
+  surfaces: [mutating HTTP, shared 401 interceptor, authenticated persistence, response authority, metadata/cache reset races]
+  containment: Single-send client writes; opt-in auth behavior; actor/dashboard scope; existing producer business authority and fencing.
+  gate: Independent preimplementation GO remains required after research and this Planner refresh.
 acceptance_criteria:
   - All slices and independent verification pass with no premature success or duplicated mutation.
   - Overlap Load/Cancel, per-file/overall progress and clear confirmation work against accepted C/API.
@@ -60,6 +69,17 @@ accepted_prerequisites:
   - f63d13a8
   contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B03-C.yaml
   evidence: .ai/plans/_code-context/theiss-b03-independent-validation-2026-10-29.md
+planning_state:
+  refreshed_on: '2026-10-29'
+  audit: .ai/plans/_code-context/theiss-b06-current-interface-audit-2026-10-29.md
+  selected_research: .ai/plans/_code-context/theiss-b06-selected-design-2026-10-29.md
+  independent_preimplementation_go: pending
+  b05_actual_browser_and_overall_go: pending
+  revision_for_VAL_B06_01:
+    status: corrected_pending_independent_recheck
+    scope: Synchronous revocation, bounded authenticated logout/login HTTP ordering, revision-fenced cleanup and asynchronous auth publishers/replays.
+    precedence: This explicit correction supersedes finally-only logout cleanup in the selected research note; its other selected contracts remain intact.
+  limitation: Planner refreshed this task only; no implementation, runtime or acceptance is claimed.
 ---
 id: THEISS-B06-GATE
 title: Refresh accepted batch and managed UI interfaces and approve high-risk plan
@@ -72,6 +92,7 @@ blocked_by:
 readiness_conditions:
   - Accepted C implementation and B05 integration interfaces must be refreshed by exact commit, route/status/permission/count/generation/cancel/limit and invalidation contracts according to freeze_public_contracts and close_interface_gaps.
   - Required research, refreshed Planner handoff and independent high-risk preimplementation Validator GO remain mandatory before the first Implementor.
+  - Current audit and selected research above replace provisional interface assumptions; refresh later B05 seam changes by exact accepted commit.
 source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
 source_section: B06 accepted-interface and independent validation gate
 description: >
@@ -104,6 +125,15 @@ changes:
       generation ordering. Confirm B05 can cancel old chart/option requests and
       replace metadata/results coherently after clear. Return any missing backend
       contract to parent as a precise gap, without expanding this task to redesign.
+  - action: validate_selected_high_risk_path
+    description: >
+      Research now selects one exported callable controller with thin React hook,
+      serialized read/write lane, minimal pre-dispatch persisted operation identity,
+      finite transport/observation budgets, opt-in skipAuthRefresh and no mutation
+      replay. Validate this design and exact A/B/C ownership before implementation.
+      Current B05 full-generation rejection stays; add forced metadata freshness,
+      awaited scoped cancellation/removal, actor/reset-bound control restoration
+      and history-only terminal restore. No producer protocol extension is selected.
 acceptance_criteria:
   - Exact accepted contracts and allowable state transitions are documented in handoff.
   - Research choice, refreshed Planner task and independent preimplementation Validator GO exist.
@@ -117,7 +147,7 @@ accepted_prerequisites:
   evidence: .ai/plans/_code-context/theiss-b03-independent-validation-2026-10-29.md
 ---
 id: THEISS-B06-A
-title: Add typed batch API, polling and mutation reconciliation
+title: Add typed single-send API and a callable managed batch controller
 status: blocked
 priority: high
 depends_on:
@@ -142,16 +172,63 @@ files:
   - path: frontend/src/features/upload/api/ingestionBatchApi.ts
     targets:
       - {type: module, name: ingestionBatchApi and batchStatusQueryKey}
-      - {type: function, name: useIngestionBatchStatus}
+      - {type: interface, name: BatchRequestOptions/MemberRequestOptions}
   - path: frontend/src/features/upload/model/managedBatchState.ts
     targets:
-      - {type: module, name: batch identity, pending operations and safe status reconciliation}
+      - {type: module, name: batch identity/pending operations/safe status reconciliation}
+  - path: frontend/src/features/upload/model/useManagedBatchController.ts
+    targets:
+      - {type: function, name: createManagedBatchController}
+      - {type: function, name: useManagedBatchController}
+  - path: frontend/src/features/upload/index.ts
+    targets:
+      - {type: module, name: public controller and wire-type exports}
+  - path: frontend/src/shared/api/axiosRequestConfig.ts
+    targets:
+      - {type: module, name: AxiosRequestConfig skipAuthRefresh/authSessionRevision/preserveLogoutAuthorization augmentation}
+  - path: frontend/src/shared/api/axiosInstance.ts
+    targets:
+      - {type: module, name: request Authorization interceptor/401 refresh owner/failedQueue/processQueue/refresh completion}
+  - path: frontend/src/shared/auth/sessionStorage.ts
+    targets:
+      - {type: constant, name: authenticated-session storage prefix}
+      - {type: function, name: clearAuthenticatedSessionStorage}
+  - path: frontend/src/shared/auth/actions.ts
+    targets:
+      - {type: function, name: logout/registerLogoutHandler}
+      - {type: interface, name: LogoutContext}
+  - path: frontend/src/shared/auth/tokenStore.ts
+    targets:
+      - {type: module, name: existing authenticated-session authority and token subscription}
+      - {type: function, name: getAuthenticatedSessionAuthority/revokeAuthenticatedSession/beginAuthenticatedSession}
+  - path: frontend/src/features/auth/model/useAuth.ts
+    targets:
+      - {type: function, name: loadIdentity/registered identity loader/registered logout handler/useAuth.login/useAuth.getProfile/useAuth.logout}
+  - path: frontend/src/features/auth/api/authApi.ts
+    targets:
+      - {type: function, name: logout/logoutClient/login/refreshToken/getProfile session-bound request options}
+      - {type: module, name: bounded built-in pending logout HTTP request slot}
   - path: frontend/src/features/upload/model/errorMessages.ts
     targets:
       - {type: constant, name: uploadErrorMessages}
   - path: frontend/src/features/upload/__tests__/ingestionBatchApi.test.tsx
   - path: frontend/src/features/upload/__tests__/managedBatchState.test.ts
-provisional_api:
+  - path: frontend/src/features/upload/__tests__/useManagedBatchController.test.tsx
+  - path: frontend/src/shared/api/__tests__/axiosInstance.test.ts
+  - path: frontend/src/shared/auth/__tests__/sessionStorage.test.ts
+  - path: frontend/src/shared/auth/__tests__/actions.test.ts
+  - path: frontend/src/shared/auth/__tests__/tokenStore.test.ts
+  - path: frontend/src/features/auth/model/__tests__/useAuth.test.tsx
+  - path: frontend/src/features/auth/__tests__/authApi.test.ts
+  - path: frontend/src/features/auth/__tests__/authFlow.test.tsx
+  - path: frontend/src/shared/types/__tests__/enums.test.ts
+implementation_sequence:
+  - Mirror exact wire contracts and consumed enums; add seven typed single-send API methods.
+  - Complete auth foundation first: opt-in401 exclusion, session-revision publisher/replay guards, synchronous revoke, captured-credential bounded logout, login HTTP ordering and guarded cleanup.
+  - Pass auth foundation deferred HTTP/session/cookie-bootstrap regression tests before controller execution is enabled; this is an internal A prerequisite, not a new task ID.
+  - Add pure state/persistence then callable controller/serialized lane and thin React subscriber.
+  - Freeze public exports and prove deferred races, lost responses, budgets and reload before B.
+accepted_api:
   - POST /dashboards/{dashboard_id}/ingestion-batches with fixed filename/extension inventory returns server batch/member IDs.
   - PUT /dashboards/{dashboard_id}/ingestion-batches/{batch_id}/members/{member_id} sends one multipart file to its declared slot.
   - POST /dashboards/{dashboard_id}/ingestion-batches/{batch_id}/finalize accepts complete uploaded inventory.
@@ -168,6 +245,133 @@ changes:
       actually consumed StrEnums and adjust SERVER_ONLY_FAMILIES/parity tests;
       unused delivery internals stay server-only. Inline operation errors should
       not produce duplicate interceptor toasts. No automatic mutation retry.
+      Exact wire types are BatchInput, BatchCreateRequest, BatchLoadRequest,
+      BatchCounts, BatchFailure, BatchMemberStatus, BatchPublicationResult,
+      BatchStatus and BatchClearResult; mirror required/default/null fields from
+      models/ingestion_batch.py. BatchFailure.code uses ErrorCode; clear uses
+      DashboardPackageDataState. published_revision and delivery_uncertain remain
+      nullable. Do not add bytes/deadlines/frozen_epoch/response sequence. Mirror
+      whole IngestionBatchStatus/IngestionMemberStatus/IngestionCleanupStatus/
+      FileExtensionEnum, remove precisely these four from SERVER_ONLY_FAMILIES
+      and register parity; IngestionDeliveryStatus stays server-only. API exports
+      create/uploadMember/finalize/getStatus/load/cancel/clearData. Required request
+      options carry AbortSignal; multipart field is file with automatic boundary.
+      All requests set finite timeout, skipErrorToast:true and skipAuthRefresh:true.
+      Status key is ['ingestionBatch',actorId,dashboardId,batchId]. Success codes
+      are create201, finalize/Load202, others200; audit permission/refusals apply.
+  - action: opt_in_auth_and_logout_boundary
+    description: >
+      Add skipAuthRefresh?:boolean to request augmentation and check at the start
+      of401 branch before queue/refresh/replay, rejecting original401 unchanged.
+      Legacy request behavior stays. Pause B06 for reauthentication and GET known
+      ID after established identity returns; no second silent-refresh loop. Add
+      small authenticated-session key prefix and prefix-only cleanup helper.
+      Shared logout captures current access credential in memory, synchronously
+      revokes local session authority and clears this prefix BEFORE calling/awaiting
+      registered remote handler; retain revision-guarded finally cleanup as defense.
+      Never depend on Header navigation or handler settlement.
+      Use existing tokenStore for a minimal in-memory authority revision and revoked
+      flag, with getAuthenticatedSessionAuthority/revokeAuthenticatedSession/
+      beginAuthenticatedSession. Revoke advances revision and marks revoked before
+      synchronously removing token through existing token subscribers. Late work
+      cannot restore old authority. A successful explicit useAuth.login begins a
+      new revision before publishing token/identity; setToken/token refresh alone
+      cannot clear revoked. Initial fresh-runtime cookie restoration keeps existing
+      behavior; unresolved initial identity does not count as logout. No additional
+      callback registry/global workflow service or broad auth redesign. Storage
+      cleanup exceptions cannot undo revocation or prevent remote logout attempt;
+      cleanup removes only authenticated prefix, preserving unrelated storage.
+      Preserve null subscriber notification even if development token-key removal
+      throws, so mounted owners synchronously abort; authority flag is already
+      revoked and cannot depend on storage availability.
+  - action: preserve_authenticated_remote_logout
+    description: >
+      Backend /auth/logout requires the old access Bearer credential. Extend shared
+      LogoutHandler with a memory-only LogoutContext carrying captured accessToken
+      and the revision returned by synchronous revoke. Never persist/log this token.
+      The registered useAuth handler passes context to authApi.logout, which sends
+      exactly one POST /auth/logout with captured Bearer, skipAuthRefresh:true,
+      skipErrorToast:true,15s timeout plus AbortController deadline, no retry/refresh.
+      Add a narrowly named per-request preserveLogoutAuthorization flag accepted
+      only for exact /auth/logout with those opt-outs. Request interceptor preserves
+      that explicit captured Authorization rather than reading/replacing it with a
+      new token or dropping it because current token was removed. It grants no
+      authority to other paths or queued replay. If context is stale before dispatch,
+      do not send using the newer session. Missing/expired credential never triggers
+      refresh or credential substitution; local revocation remains effective and
+      remote inability is not reported as proven server revocation. Abort/deadline
+      settles this built-in remote handler; arbitrary registered handler may still
+      never settle and cannot delay local revocation. Preserve established cookie/
+      server logout semantics when the captured authenticated request succeeds.
+  - action: order_new_login_after_bounded_logout_http
+    description: >
+      /auth/logout also deletes the refresh cookie; a late old logout response must
+      not normally arrive after a newly dispatched login response. In existing
+      authApi keep one private slot for the actual built-in bounded logout HTTP
+      request, its captured revision and settlement promise. Fill before dispatch,
+      clear only if still the same slot on success/refusal/abort/deadline. Do not
+      register arbitrary handlers or controller callbacks here. Explicit login
+      captures its starting authority revision at invocation and awaits any active
+      built-in logout request settlement, then rechecks revision and the slot before
+      sending POST /auth/login. A new logout while waiting invalidates that login
+      attempt; no request adopts a newer revision. Only the actual HTTP slot is
+      awaited, never shared logout's arbitrary registered-handler promise. A custom
+      never-settling handler that sends no HTTP therefore cannot block new explicit
+      login. A stale handler trying to send logout after a new session is established
+      is refused by its captured revision. No generic auth queue/registry is added.
+      The slot is bounded by the logout15s timeout/AbortController deadline; after
+      an unknown/aborted outcome it releases for a new explicit login without
+      claiming server logout was proved. Successful normal-response ordering puts
+      old logout response/cookie processing before new login dispatch. A timeout or
+      abort cannot roll back cookies already processed or prove the server stopped;
+      retain this residual Set-Cookie uncertainty explicitly in auth recovery
+      guidance/evidence. Revision guards protect client authority/state, not browser
+      cookie rollback. Deferred adapter tests prove client send/settlement order;
+      they must not be reported as proof of browser cookie or server cancellation.
+  - action: fence_old_logout_completion_and_storage_cleanup
+    description: >
+      Every delayed logout cleanup carries captured logout revision. authApi.logoutClient
+      removes token only if that revision is still current and revoked. Shared logout
+      finally clears authenticated prefix only under the same check; prefix was already
+      cleared synchronously, so an old completion must never sweep records belonging
+      to a new explicit login, including same actor/dashboard keys. useAuth.logout
+      clears identity synchronously for its own revoked revision or guards any delayed
+      setIdentity(null) by it; old handler success/failure/deadline must not clear new
+      token, identity or storage. Old controller disposal/marker cleanup uses captured
+      authority too. Do not solve this by deleting all storage or by persistent session
+      revisions: record format remains actor/dashboard scoped and reload bootstrap
+      unchanged. New session records survive because old cleanup is forbidden after
+      revision changes, not because old records may write after revoke.
+  - action: fence_asynchronous_auth_publishers_and_replays
+    description: >
+      Session authority applies to the existing auth publishers as well as B06.
+      Capture request revision before asynchronous request processing; use existing
+      Axios request interceptor in synchronous mode to stamp ordinary requests,
+      and pass explicitly captured revision from auth API/controller calls. Before
+      normal Authorization assignment or dispatch/replay require captured revision
+      still current and nonrevoked; only explicit login and captured logout have
+      their narrowly described authenticated-session exceptions. Existing public
+      auth registration request remains usable while logged out without restoring
+      authority; public auth requests still cannot adopt a different revision.
+      A request bound to old
+      revision must never acquire a newer credential. Refresh owner and failedQueue
+      entries carry revision; check before starting refresh, after awaited handler,
+      before setToken, processQueue resolution, Authorization assignment and each
+      queued/original replay. Process/reject only that owner's queued entries; old
+      finally cannot reset a newer refresh owner. Stale refresh success/failure
+      performs no token removal, toast/redirect, identity or replay effect on newer
+      session. Existing same-session legacy refresh/replay behavior remains intact.
+      Capture revision in loadIdentity, registered identity loader and getProfile;
+      recheck after each refresh/profile await and before token/identity publication
+      or failure cleanup. A stale loader rejects as superseded instead of returning
+      a profile to QueryClient. Explicit login captures starting revision before
+      apiLogin; only a response whose start revision is still current may call
+      beginAuthenticatedSession and publish token/identity. A login started before
+      logout is discarded on late success/failure; one started after revoke may
+      establish a new session. Ordinary setToken/refresh cannot un-revoke authority.
+      Fresh-runtime initial authority is nonrevoked: cookie-backed reload refresh/
+      profile flow still succeeds when its revision remains current, with no new
+      persistent auth flag or second refresh mechanism.
   - action: authoritative_polling
     description: >
       Cache by authenticated actor/dashboard/batch; poll active states at bounded
@@ -178,6 +382,43 @@ changes:
       reconciliation or cancel/invalidate earlier reads where no sequence field
       exists. Cleanup failure stays a separate retryable diagnostic on COMPLETED;
       bounded explicit refresh can observe cleanup without endless success polling.
+      Export createManagedBatchController from useManagedBatchController.ts with
+      typed API/QueryClient plus narrow clock/storage seams and read-only snapshot;
+      thin hook subscribes to that same controller. One owner outside modal per
+      actor/dashboard; no second useIngestionBatchStatus polling hook. Immutable
+      actor/dashboard/batch/session scope, operation ID and lane epoch guard every
+      response. Before write synchronously claim lane/stop timers, abort and await
+      earlier status plus exact-key cancelQueries, then dispatch once. Queued work
+      rechecks authority. Controller schedules fetchQuery staleTime:0/retry:false
+      with consumed signal only after earlier request settles. Validate response
+      dashboard/batch/member IDs and contiguous ordinal inventory. Current lower
+      generation pauses for explicit recheck; higher generation replaces warning/
+      counts/phase/progress and may reduce progress. No invented same-generation
+      state ranking. GET delivery_uncertain:null does not prove broker recovery.
+      Capture tokenStore session revision in controller scope. The existing token
+      subscription disposes/aborts the owner synchronously on explicit revocation;
+      every command, timer, continuation, storage/cache write and host callback
+      also checks captured revision equals current and is not revoked before acting.
+      Revocation remains effective without navigation or React unmount. Controller
+      created while revoked refuses writes/restoration; ordinary refresh/setToken
+      cannot revive it. Successful explicit login builds a new revision-bound owner.
+  - action: controller_owned_inventory_and_progress
+    description: >
+      Controller/pure state own draft local IDs, suffix/basename/public count checks,
+      admitted ordinal mapping and sequential transfer. Public count is1-64; names
+      are basenames1-255 without slash/backslash/NUL with matching csv/csv.gz suffix.
+      Freeze membership after create; configured422 preserves draft. Verify returned
+      contiguous inventory before binding server IDs by ordinal. Finalize only when
+      all members are authoritatively UPLOADED, never from byte callbacks; definite
+      member failure pauses whole admission for observe/cancel. State projections
+      preserve byte/phase distinction, literal server progress/counts and merged
+      immutable results. uploaded_members includes FAILED; no summing member counts
+      into batch aggregate totals or fabricated preparation percentages. COMPLETED
+      with noncompleted members is contract error requiring refresh. Only actual
+      AWAITING_CONFIRMATION enables Load with current tuple. Hide retains the outer
+      owner; explicit Stop aborts/settles transfer, reads status then sends at most
+      one admissible Cancel. Navigation/dispose sends no Cancel. A owns all this
+      logic before B renders it, avoiding dialog-specific duplicate orchestration.
   - action: durable_identity_and_uncertainty
     description: >
       Keep only minimal authenticated actor/dashboard/batch identity in session
@@ -189,16 +430,83 @@ changes:
       uncertain and never silently creates another batch. Hide/close/abort transport
       are distinct from server cancellation. Clear identity on logout/access loss
       and prevent previous actor/dashboard responses from populating new views.
+      Persist version1 actorId/dashboardId/batchId plus minimal pendingWrite only:
+      upload/memberId, finalize, Load/generation/warningRevision, Cancel. Separate
+      create_outcome_unknown/clear_outcome_unknown actor/dashboard sentinels cannot
+      overwrite known record. Before each write synchronously save and validate
+      readback of attempted identity. On throw/mismatch return typed
+      persistence_unavailable and send no HTTP; draft/observation remain usable.
+      Post-create ID-save failure keeps ID in memory, stops further writes and
+      observes; old unknown-create sentinel survives reload. Failed marker removal
+      remains conservative until later persistence/reconciliation. Never store
+      files/bytes/filenames/tokens/results/frozen epoch/hashes. Noncritical cleanup
+      failure cannot undo committed publication/clear. Known-ID GET precedes any
+      subsequent action after uncertain dispatched write, including unexpected5xx
+      or local abort after send. DECLARED does not authorize ambiguous PUT replay;
+      unchanged ADMITTING does not authorize finalize replay; never repeat attempted
+      Load tuple. Cancel unknown persists until actual terminal/refusal. Lost clear
+      reads current metadata but cannot prove causal execution. Reload lacks Files:
+      observe/cancel, never same-name byte resume. Fully uploaded admission may
+      explicitly finalize only with validated current record/no unresolved finalize;
+      old/invalid record is observation-only. Unknown create acknowledgment sends
+      nothing and only permits a disclosed new explicit attempt. Transition refusal
+      requires fresh status; fresh401/403/404 stop unauthorized observation/actions.
+transport_budgets:
+  authenticated_remote_logout: '15s timeout plus AbortController deadline; one captured-credential request without refresh/replay'
+  status_and_metadata_get: '10s timeout plus AbortController deadline; retry:false'
+  create_finalize_load_cancel_clear: '15s timeout plus deadline; single-send'
+  member_put: '30s maximum, clipped to remaining local admission budget'
+  local_admission: '110s from create dispatch; exhausted budget stops new writes, preserves observation/cancel'
+  healthy_poll: '2s after settled read, foreground only; stop at300 reads or15min, then explicit Refresh status'
+  transient_read_errors: '2/5/10s backoff then pause; no retry for fresh auth/access/notfound/business refusal'
+  rate_limit: 'Honor finite Retry-After<=30s; otherwise pause'
+  uncertain_write_reconcile: 'At most3 GETs and45s overall; unchanged status never permits replay'
+  focus_reopen: 'One coalesced fresh GET in same lane; no unauthorized/terminal polling revival'
+public_action_matrix:
+  - {ui: draft selection/removal/reorder, callable: setFiles/removeDraftMember/reorderDraftMembers, authority: pure draft transitions, proof: duplicate-name stable-ID immutable-inventory tests}
+  - {ui: Start upload, callable: start, authority: create/uploadMember/finalize API and C service, proof: one inventory/sequential slots/one finalize/storage refusal}
+  - {ui: Observe/Refresh status, callable: observeKnownBatch/refreshStatus, authority: getStatus API and C status, proof: scoped bounded polling/reload/lost-response tests}
+  - {ui: Load overlap, callable: loadObservedWarning, authority: load API and C service, proof: exact tuple/single-send/repeated-warning tests}
+  - {ui: Cancel/Stop, callable: cancel, authority: settle transfer then status/cancel API, proof: abort/cancel/publication race tests}
+  - {ui: Hide/reopen/release view, callable: setVisible/dispose, authority: controller lifecycle, proof: hide retains operation/dispose sends no Cancel}
+  - {ui: Acknowledge unknown create, callable: acknowledgeUnknownCreate, authority: local disclosed sentinel, proof: no HTTP/no invented ID/new explicit attempt}
+  - {ui: Open/dismiss/confirm clear, callable: scoped confirmation state/confirmClear, authority: clearData API and C service, proof: no-dismiss-request/one DELETE/no replay}
+  - {ui: Logout while operation exists, callable: shared auth actions.logout, authority: synchronous revoke/prefix cleanup plus bounded captured-credential remote request, proof: authenticated logout/never-settling handler/old completion versus new login tests}
 acceptance_criteria:
-  - Provisional contracts are replaced by accepted signatures before code is written.
+  - Exact accepted signatures and four enum families match the producer; no provisional API remains.
+  - Exported controller works headlessly and is the same command authority used by UI.
+  - Storage throw/readback failure sends no write; reload retains unresolved operation identity.
+  - Real401 interceptor tests prove B06 never refreshes/queues/replays while legacy behavior remains.
+  - Calling shared logout immediately revokes B06 authority and prefix-cleans before a never-settling handler; no late response recreates records or dispatches writes.
+  - Remote logout uses captured old Bearer once without refresh/substitution; new explicit-login token/identity/records survive delayed old cleanup.
+  - Explicit login waits for the built-in bounded logout HTTP slot only; unknown/aborted remote cookie outcome is not falsely reported as proven revocation or rollback.
+  - Old refresh/queue/identity/login completions cannot publish credentials or replay requests across logout; unchanged fresh-runtime cookie bootstrap passes.
   - Stale poll, lost response and retry tests prove no duplicate mutation or false failure/success.
   - Known batch can be observed after reopen/reload; no unsupported resume or recovery API is invented.
   - Error/cleanup/result projections preserve safe server vocabulary and immutable result counts.
 tests_to_run:
-  - npm run test -- --run src/features/upload/__tests__/ingestionBatchApi.test.tsx src/features/upload/__tests__/managedBatchState.test.ts src/shared/types/__tests__/enums.test.ts
+  - npm run test -- --run src/features/upload/__tests__/ingestionBatchApi.test.tsx src/features/upload/__tests__/managedBatchState.test.ts src/features/upload/__tests__/useManagedBatchController.test.tsx src/shared/types/__tests__/enums.test.ts --maxWorkers=2
+  - npm run test -- --run src/shared/api/__tests__/axiosInstance.test.ts src/shared/api/__tests__/errorSurfaces.test.ts src/shared/auth/__tests__/sessionStorage.test.ts src/shared/auth/__tests__/actions.test.ts src/shared/auth/__tests__/tokenStore.test.ts --maxWorkers=2
+  - npm run test -- --run src/features/auth/model/__tests__/useAuth.test.tsx src/features/auth/__tests__/authApi.test.ts src/features/auth/__tests__/authFlow.test.tsx --maxWorkers=2
+  - npm run lint
+  - npm run build
+required_behavioral_checks:
+  - Inject commit-then-response-loss for every write; assert single send and unchanged-state uncertainty after GET.
+  - Fake timers/deferred responses cover deadlines/caps, stale scope/lane/same-generation poll, generation reset and terminal cleanup refresh.
+  - Inject storage throw/readback mismatch, post-create ID-save failure, marker removal failure and restored pending identities.
+  - First restored terminal status is history without new completion effect; unmount abort never server-cancels.
+  - Call shared logout programmatically without navigation with a never-settling registered handler; synchronously assert revision revoked/token removed/prefix cleared and unrelated storage intact before awaiting anything.
+  - After that logout resolve deferred create/PUT/status/clear responses and timers; assert no recovery record/cache/host callback recreation and no subsequent transfer/finalize/Load/clear dispatch.
+  - Prove setToken/refresh cannot un-revoke authority; successful explicit login creates a new revision while old controller stays inert. Cover no registered handler, rejecting handler and cleanup exceptions.
+  - With real Axios interceptors assert remote logout gets captured old Bearer after local removal, exactly once with finite deadline/no refresh; intervening new token is never substituted.
+  - Defer old remote logout; explicitly login and write new same-actor/dashboard recovery/control records, then resolve/reject/time out old handler; new token/identity/records and unrelated storage remain intact.
+  - Defer built-in logout HTTP and invoke new login; assert no login POST until logout HTTP settles, old Bearer remains captured, and login then uses its own response/new authority. Separate the HTTP slot from delayed handler cleanup when testing old cleanup after new session.
+  - With fake timers abort/time out built-in logout at15s; slot releases for explicit login with remote outcome unknown, never a cookie rollback/server-cancellation claim. Custom never-settling handler with no HTTP slot does not block login; new logout revision while login waits invalidates that attempt.
+  - Defer401 refresh plus queued legacy requests, then logout; resolving old refresh sends no replay/Authorization/token publication. Repeat with new explicit login before old completion; new session and refresh owner are untouched.
+  - Defer loadIdentity/getProfile or explicit login started before logout; late success/failure cannot recreate token/identity or remove newer session. A fresh-runtime cookie-backed bootstrap without logout still succeeds.
 ---
 id: THEISS-B06-B
-title: Add managed multi-file dialog, overlap decisions and truthful progress
+title: Add controller-backed multi-file dialog, overlap decisions and truthful progress
 status: blocked
 priority: high
 depends_on:
@@ -224,12 +532,19 @@ files:
   - path: frontend/src/features/upload/ui/BatchFileDropzone.tsx
     targets:
       - {type: component, name: BatchFileDropzone}
-  - path: frontend/src/features/upload/model/managedBatchState.ts
+  - path: frontend/src/features/upload/index.ts
     targets:
-      - {type: module, name: draft member identities and server ordinal reconciliation}
+      - {type: module, name: managed modal/progress public exports}
   - path: frontend/src/features/upload/__tests__/ManagedBatchUploadModal.test.tsx
   - path: frontend/src/features/upload/__tests__/BatchProgress.test.tsx
 changes:
+  - action: shared_controller_presentation
+    description: >
+      Render A public controller/snapshot without dialog-owned HTTP/polling or
+      duplicated transitions. Buttons call its exported commands, including draft
+      removal/reorder, visibility, uncertainty acknowledgment and refresh. Stable
+      drafts, projections and recovery policy remain A-owned; return interface
+      defects there rather than creating a second business/action implementation.
   - action: fixed_inventory_transfer
     description: >
       Accept .csv/.csv.gz through accessible selection with accepted server member
@@ -241,6 +556,8 @@ changes:
       after all server statuses are UPLOADED. Show server validation failures and
       cancel/observe the known admission rather than publishing a partial set.
       Accepted membership is not discarded merely because a network response failed.
+      Local declaration checks cover suffix and valid basename<=255; server owns
+      configured count/MIME/schema/bounds. Show configured422 without discarding draft.
   - action: overlap_load_cancel
     description: >
       Only AWAITING_CONFIRMATION shows simple incoming-period-already-loaded warning
@@ -262,6 +579,10 @@ changes:
       Show immutable source/eligible/excluded/aggregate result counts, including
       zero-eligible success with unchanged prior data. Cleanup failure is separate
       from successful publication and never changes historic result counts.
+      Explain uploaded_members includes processed transfer slots, including FAILED.
+      An inconsistent COMPLETED payload with uncompleted members is contract error,
+      not UI success. Warn only by actual AWAITING_CONFIRMATION status, not retained
+      non-null warning fields after Load.
   - action: cancellation_and_visibility
     description: >
       Server state decides cancellability; PUBLISHING cannot be cancelled directly.
@@ -271,17 +592,24 @@ changes:
       handling, then reconcile server state. On terminal failure/cancel/expiry show
       reviewed detail and enable a new explicitly started batch without automatic
       file replay; release local File references when no longer needed.
+      The outer controller survives modal hide; navigation/disposal only aborts
+      local transport. Explicit Stop settles transfer, GET-reconciles, then sends
+      one admissible Cancel. Surface storage refusal/known ID/unknown outcomes
+      and read-only retry controls. UI must not imply byte resume after reload.
 acceptance_criteria:
+  - All dialog actions call the same exported headless controller; no second response or polling owner exists.
   - One selected set creates exactly one batch, all declared slots and one finalization.
   - Same-name files remain independent; failure of member2 cannot report all-file success.
   - Both warning decisions and repeated warning after revision change work without extra conflict categories.
   - Per-file transferred/prepared states and overall committed completion remain distinct.
   - Closing/reopening and transport errors preserve truthful operation status and active identity.
 tests_to_run:
-  - npm run test -- --run src/features/upload/__tests__/ManagedBatchUploadModal.test.tsx src/features/upload/__tests__/BatchProgress.test.tsx src/features/upload/__tests__/FileDropzone.test.tsx
+  - npm run test -- --run src/features/upload/__tests__/ManagedBatchUploadModal.test.tsx src/features/upload/__tests__/BatchProgress.test.tsx src/features/upload/__tests__/FileDropzone.test.tsx --maxWorkers=2
+  - npm run lint
+  - npm run build
 ---
 id: THEISS-B06-C
-title: Integrate managed actions, publication refresh and confirmed data-only clear
+title: Integrate managed actions and an awaited publication/reset generation barrier
 status: blocked
 priority: high
 depends_on:
@@ -298,31 +626,86 @@ description: >
 goals:
   - Keep displayed results/options coherent after publication or reset and preserve managed identity.
 files:
+  - path: frontend/src/features/dashboards/ui/DashboardView.tsx
+    targets:
+      - {type: component, name: DashboardView managed headerActions composition}
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardActions.tsx
+    targets:
+      - {type: component, name: ManagedDashboardActions}
+  - path: frontend/src/features/dashboards/ui/managed/managedDashboardViewState.ts
+    targets:
+      - {type: interface, name: ManagedHeaderSeamContext/ManagedDataActions}
   - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
     targets:
-      - {type: component, name: ManagedDashboardView action/status seam}
+      - {type: component, name: ManagedDashboardView/ManagedBody}
+      - {type: function, name: refreshGeneration/cancelOptionOperation}
+      - {type: module, name: transition authority/seamContext}
+  - path: frontend/src/features/dashboards/model/managedDashboardState.ts
+    targets:
+      - {type: interface, name: UseManagedDashboardControlsParams}
+      - {type: function, name: useManagedDashboardControls/loadStoredSelections/persistSelections/resetAll}
   - path: frontend/src/features/dashboards/ui/managed/ClearDashboardDataDialog.tsx
     targets:
       - {type: component, name: ClearDashboardDataDialog}
   - path: frontend/src/features/dashboards/api/dashboardApi.ts
     targets:
-      - {type: function, name: useInvalidateDashboard managed cache methods}
-  - path: frontend/src/features/upload/api/ingestionBatchApi.ts
+      - {type: function, name: dashboardApi.getDashboard/useDashboard/useInvalidateDashboard}
+  - path: frontend/src/features/dashboards/api/managedDashboardApi.ts
     targets:
-      - {type: function, name: clearData and accepted terminal refresh integration}
+      - {type: module, name: managed query/option enablement and scoped cache prefixes}
   - path: frontend/src/features/dashboards/__tests__/ManagedDashboardActions.test.tsx
   - path: frontend/src/features/dashboards/__tests__/ClearDashboardDataDialog.test.tsx
   - path: frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+  - path: frontend/src/features/dashboards/__tests__/managedDashboardState.test.ts
+  - path: frontend/src/features/dashboards/__tests__/DashboardView.upload-invalidation.test.tsx
+  - path: frontend/src/features/dashboards/__tests__/dashboardApi.queryKey.test.tsx
+implementation_sequence:
+  - Consume metadata AbortSignal and force freshness; make managed cache cancellation/removal awaitable/scoped.
+  - Extend control restoration to actor/reset epoch and preserve internal reset/debounce cancellation.
+  - Implement view-owned serialized transition barrier and narrow seam callbacks.
+  - Compose one upload controller-backed header plus scoped confirmation; preserve unmanaged branch.
+  - Prove delayed detail/chart/page/debounce and historical-completion races under real5min QueryClient defaults.
 changes:
+  - action: narrow_fsd_action_composition
+    description: >
+      Preserve dashboard/query/dataStatus in ManagedHeaderSeamContext and add
+      refreshAfterBatch(batch with id/generation/status/result), acceptClearResult,
+      reconcileCurrentData Promise callbacks and dataTransitionPending. Validate
+      current actor/dashboard. Do not expose mutable controls/raw resetAll to upload.
+      ManagedDashboardActions composes upload public exports and clear dialog,
+      mounts one useManagedBatchController and uses existing DashboardView
+      render-function headerActions. Upload feature never imports dashboard
+      internals. Current identity reflects ACL/system ADMIN. Recovery header remains
+      outside incompatible/body errors; create refused while clear/status/cancel
+      remain available according to producer. Legacy unmanaged branch is preserved.
+      Capture A tokenStore authority revision for the host barrier as well as actor/
+      dashboard. Check it before every metadata/cache/control commit or callback;
+      explicit logout revokes pending barrier work even if remote handler never
+      settles and this route stays mounted. Do not let stale identity alone create
+      an actionable controller while the current authority is revoked.
+  - action: finite_forced_metadata_reads
+    description: >
+      Extend dashboardApi.getDashboard with optional signal/skipAuthRefresh/timeout;
+      useDashboard consumes query signal. Every force-refresh path including
+      refreshGeneration uses fetchQuery staleTime:0/retry:false and consumed signal.
+      B06 barrier metadata GET adds10s timeout/deadline/skipAuthRefresh:true. Global
+      staleTime5min stays; invalidation alone is not a network-read contract.
+      Managed invalidators become async and await cancellation; only small combined
+      scoped cancel/remove helper if needed, with view retaining ordering ownership.
   - action: permission_and_terminal_integration
     description: >
       EDIT/ADMIN sees managed upload and Delete all data; VIEW may observe authorized
       status without mutation controls. Unmanaged view retains existing UploadModal.
-      Track completion by batch identity with a guarded effect resilient to React
-      remount/poll repeats, not first-file callbacks. Only authoritative COMPLETED
-      triggers success and scoped metadata/chart/options invalidation. Cancel old
-      reads before coherent refresh; include zero-eligible completion without
-      inventing a new revision. FAILED/CANCELLED/EXPIRED never trigger success.
+      First restored terminal GET is history and triggers no new success effect.
+      Mounted nonterminal-to-COMPLETED consumes actor/dashboard/batch/generation
+      once before its refresh barrier; repeated effects cannot restart it. Remount
+      treats terminal as history, no persistent success ledger. Refresh failure
+      retries reads only. For locally created work retain locally observed resetEpoch
+      in memory only, never call it server frozen epoch. After fresh metadata suppress
+      current-upload success if epoch changed. Restored operation uses neutral Batch
+      completed history even if completion occurs while observing. Zero-eligible may
+      retain revision but refreshes once. Never stamp historical result into metadata.
+      FAILED/CANCELLED/EXPIRED never trigger success.
       403/404/auth expiry stop unauthorized polling and present existing error flow.
   - action: confirmed_data_only_clear
     description: >
@@ -334,6 +717,13 @@ changes:
       local clearing, authorizes the empty-state transition. On error show reviewed
       detail and retain current data; uncertain network outcome requests metadata
       refresh and remains explicit, with no automatic destructive retry.
+      Capture confirmation scope on open, invalidate on dashboard/actor change.
+      Explain imported options/coverage removal and retained charts/configuration/
+      filters/access. Confirm uses A callable confirmClear with pre-dispatch sentinel
+      and same lane, never separate untracked mutation. Fresh metadata after lost
+      DELETE establishes current state, not causal proof. Another reset requires
+      new confirmation. Once200 accepted, later GET failure cannot undo deletion or
+      claim reset failed; retain returned EMPTY with refresh error and read-only retry.
   - action: reset_generation_boundary
     description: >
       On confirmed reset cancel/discard old managed chart/options reads, invalidate
@@ -345,12 +735,47 @@ changes:
       through C's epoch fencing; client cancellation is not a substitute for server
       fencing. New batches use current reset generation. Keep unrelated dashboards
       and legacy filter caches untouched except existing scoped methods.
+      Serialize one view-owned barrier. Synchronously claim newest actor/dashboard
+      authority, gate chart/option hooks and direct option actions, abort/revoke
+      page/Select-all and drop retained candidates/metadata/failures BEFORE awaiting.
+      Await cancellation of exact metadata key and scoped managed prefixes, including
+      previous refreshGeneration reads. Remove scoped managed results/pages, keeping
+      definitions/layouts/legacy and other dashboards untouched. For accepted clear200
+      validate dashboard/EMPTY, patch only config.package_data_state using returned
+      revision/epoch and reset controls/storage/debounce before reads resume. Then
+      force current metadata GET; newer concurrent publication may legitimately win
+      and must not be overwritten by replayed clear patch. Completion/lost clear force
+      GET without invented reset state. Commit only newest still-owned metadata,
+      invalidate managed prefixes refetchType:none, release gate for current hooks.
+      Retain full-generation guards. Refresh failure withholds charts/options and
+      offers inline read retry, never stale fallback/repeated mutation. Local clear/
+      upload writes cannot overlap a pending barrier; background-job reset relies
+      on actual server epoch fencing rather than local Cancel.
+  - action: actor_reset_bound_controls
+    description: >
+      Add actorId/resetEpoch params and authenticated-prefix actor/dashboard storage
+      key. Store fingerprint/resetEpoch/selections; restore only exact actor and
+      both generation fields. Ignore old fingerprint-only records and remove legacy
+      dashboard entry on reset. Epoch change cancels300ms debounce, removes saved
+      data-derived choices/invalidity and restores declared defaults. EMPTY requires
+      audience choice if options cannot establish default. Same-epoch publication
+      preserves valid choices with existing validity. External clear and reload use
+      same path. Shared control methods/query API/enumeration remain headless action
+      seams; no UI-only filter/pagination/sort/search logic is introduced.
+      Pending debounce and storage persistence also capture A authority revision;
+      after logout no late control effect recreates authenticated-prefix records.
+public_action_matrix:
+  - {ui: Open/dismiss/confirm clear, callable: scoped confirmation state/confirmClear, authority: A clearData/C clear, proof: scope/no-dismiss-request/one DELETE/refusal/unknown}
+  - {ui: Retry post-publication/reset refresh, callable: refreshAfterBatch/acceptClearResult/reconcileCurrentData, authority: view-owned barrier, proof: forced network/awaited cancel/no mutation replay}
+  - {ui: Reset/choose controls and page/Select-all/retry options, callable: existing control methods/enumerateAllOptionValues/query transport, authority: shared state/backend query, proof: actor/epoch/debounce/filter/pagination/order tests}
 acceptance_criteria:
   - Permission tests cover VIEW/EDIT/ADMIN and fresh403/404/auth loss during active work.
   - Confirm-cancel sends no mutation; confirm-delete calls only data endpoint once.
-  - Successful clear updates generation/empty controls; failure retains data and offers retry explicitly.
+  - Successful clear updates generation/empty controls; refusal retains data and unknown outcome offers read-only reconciliation.
   - Late pre-clear queries and old batch completions cannot restore cleared charts/options.
   - Publication refresh is exactly once per observed completion and is coherent across metadata/options/charts.
+  - Actual network metadata GET occurs despite fresh5min cache; signal cancellation and newest barrier authority are proved.
+  - Terminal restoration stays history; same-fingerprint reset/late detail/pending debounce cannot revive old data or saved choices.
 independent_behavior_fixture:
   - Two synthetic member IDs with same filename, separate local byte events and server states; file1 PREPARED while file2 PREPARING remains incomplete.
   - Incoming split values100+150 have committed batch result250; old exact-key100 becomes250, absent historical key survives; UI consumes result, never calculates persistence.
@@ -359,20 +784,25 @@ independent_behavior_fixture:
   - Inject upload/finalize/Load/Cancel response loss, stale polls, delayed prior generation response, broker uncertainty and terminal cleanup failure.
   - Clear races with queued/active batch and old chart/options response; accepted reset epoch wins and old server job cannot repopulate.
   - FAILED/CANCELLED/EXPIRED, current403, unknown create outcome and lost clear response remain distinct from success.
+  - Fresh5min metadata/chart/options plus deferred detail/chart/page/Select-all/debounce; clear same fingerprint/new epoch and resolve old work last.
+  - Metadata GET failure, external clear, newer concurrent publication, zero-eligible same revision and completed history after clear/remount.
 tests_to_run:
-  - npm run test -- --run src/features/upload src/features/dashboards/__tests__/ManagedDashboardActions.test.tsx src/features/dashboards/__tests__/ClearDashboardDataDialog.test.tsx src/features/dashboards/__tests__/ManagedDashboardView.test.tsx src/features/dashboards/__tests__/DashboardView.upload-invalidation.test.tsx
+  - npm run test -- --run src/features/upload src/features/dashboards/__tests__/ManagedDashboardActions.test.tsx src/features/dashboards/__tests__/ClearDashboardDataDialog.test.tsx src/features/dashboards/__tests__/ManagedDashboardView.test.tsx src/features/dashboards/__tests__/managedDashboardState.test.ts src/features/dashboards/__tests__/dashboardApi.queryKey.test.tsx src/features/dashboards/__tests__/DashboardView.upload-invalidation.test.tsx --maxWorkers=2
   - npm run test -- --run src/shared/types/__tests__/enums.test.ts src/shared/api/__tests__/errorSurfaces.test.ts
   - npm run build
   - npm run lint
 backend_contract_checks:
-  - docker compose -f docker/docker-compose.test.yml ps
-  - uv run pytest tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_package_data_boundaries.py tests/test_error_code_vocabulary_guards.py -q
+  - docker compose -p mkobi-test -f docker/docker-compose.test.yml ps
+  - docker compose -p mkobi-test -f docker/docker-compose.test.yml run --rm test-app uv run --no-sync pytest tests/dashboard_packages/test_batch_api.py tests/dashboard_packages/test_batch_publication.py tests/dashboard_packages/test_package_data_boundaries.py tests/test_error_code_vocabulary_guards.py -q
 verification_notes:
   - Docker health check and backend commands run from repository root; npm commands run from frontend.
   - Backend checks use isolated test DB/Redis6381 settings, never production data. Refresh test paths from accepted C if renamed.
   - Frontend build includes TypeScript checks; no nonexistent typecheck script is assumed.
   - UI mocks verify interactions and request shapes; actual browser/API evidence is also required.
   - Planner ran no tests or actual uploads/clear. Baseline failures/skips remain explicit, never reported as passing.
+  - Real QueryClient uses production staleTime5min; deferred requests/fake timers prove race outcomes rather than globally stale fixtures.
+  - Headless callable/API tests prove behavior; components and actual browser separately prove presentation/integration.
+  - Any ownership expansion or unsolved contract returns to parent before edits.
 ---
 id: VERIFY-THEISS-B06
 title: Verify managed batch journey, uncertainty, reset races and legacy compatibility
@@ -391,15 +821,28 @@ verification_steps:
   - test: Verify repeated overlap decision, same-name identity, zero-eligible result and cleanup failure separate from publication.
   - test: Verify clear Cancel/Confirm/error/network uncertainty, old request rejection and epoch-aware refresh.
   - test: Run scoped frontend checks and accepted backend contract tests, preserving legacy unmanaged upload regression evidence.
+  - test: Public controller commands run without rendering; inject persistence/readback failure and unresolved writes across reload.
+  - test: Real401 interceptor proves opt-in no-refresh/queue/replay and unchanged legacy auth behavior; programmatic logout revokes authority/prefix-cleans before a never-settling handler, without navigation or unmount.
+  - test: Resolve old controller, metadata and debounce work after logout; no record/cache/callback resurrection or new write occurs. Token refresh cannot revive old authority; new explicit login isolates a new revision.
+  - test: Authenticated remote logout preserves captured old Bearer once; delayed old logout cleanup never clears newer token/identity/same-actor records.
+  - test: Deferred Axios refresh/queued replays/profile/identity/login publishers are revision-fenced, including a login started before logout; unchanged fresh-runtime cookie bootstrap succeeds.
+  - test: Real5min QueryClient/deferred detail/chart/page/debounce proves awaited cancellation/removal and current metadata freshness after clear/publication.
+  - test: npm run test -- --run --maxWorkers=2
+  - lint: npm run lint
+  - build: npm run build
   - manual: Use disposable synthetic managed dashboard in actual browser; select at least two files and watch real transfer/preparation/publication.
   - manual: Exercise nonoverlap, overlapping Cancel then Load, one malformed member, dialog hide/reopen and known-batch reload.
   - manual: Confirm Delete all data on disposable fixture only; verify same dashboard/graphs/access survive, controls empty and old job cannot refill.
+  - manual: Inspect accessible actions/progress/uncertainty/confirmation at desktop/narrow widths; record fixture/generation, viewport, steps and screenshots.
   - review: Record actual API/UI observations and fixture identities; full35-file import/resource capacity and deployed topology belong to B07.
 pass_criteria:
   - Required local checks and actual synthetic UI journey pass with independent evidence.
   - No unresolved authorization, premature completion, transport duplication or reset-resurrection blocker remains.
+  - Every new user action maps to callable/API authority and meaningful browser-free tests.
   - B07 receives accepted API/UI interfaces, tested synthetic journey and explicit remaining real-data gates.
 failure_action: Return scoped defects to one Implementor, validate repairs locally and independently revalidate before acceptance.
 documentation_handoff:
   - D01 updates upload/reset SSOT with implemented phases, Load/Cancel, APPEND meaning, progress, cleanup and recovery limits.
   - Clear confirmation copy must state actual retained configuration/access behavior; no speculative undo/resume promise.
+  - D01 documents opt-in no-auth-replay and scoped authenticated-session cleanup where security/recovery guidance is affected.
+  - Auth recovery guidance records bounded logout-before-login HTTP ordering and residual Set-Cookie uncertainty after timeout/abort; local revocation does not prove remote cancellation or browser-cookie rollback.
