@@ -369,7 +369,7 @@ paths.
 | 1 | `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches` | `{"members":[{"filename":"a.csv","extension":"csv"}]}` | 201 | `BatchStatus` |
 | 2 | `PUT /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/members/{member_id}` | multipart `file=<csv>` | 200 | `BatchStatus` |
 | 3 | `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/finalize` | — | 202 | `BatchStatus` |
-| 4 | `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load` | `{"generation":1,"warning_revision":0}` | 202 | `BatchStatus` |
+| 4 | `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load` | JSON with the observed integer `generation` and `warning_revision` | 202 | `BatchStatus` |
 | 5 | `POST /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/cancel` | — | 200 | `BatchStatus` |
 | 6 | `GET /api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}` | — | 200 | `BatchStatus` |
 | 7 | `DELETE /api/v1/dashboards/{dashboard_id}/data` | — | 200 | `BatchClearResult` |
@@ -378,12 +378,21 @@ Notes:
 
 - Extension must be `csv` or `csv.gz`; the declared filename must end in that
   extension. Batch members are declared up front (1–64), then streamed.
-- **Load/Cancel fork:** after `finalize` the batch is `queued`. If the finalized
-  period does not overlap published data, `load` takes `{"generation":1,
-  "warning_revision":0}` and answers 202. If a warning applies, `load` without
-  the matching `warning_revision` is refused (400); call `cancel` instead. Poll
-  `GET .../{batch_id}` for truthful `BatchStatus` (per-member statuses, `counts`,
-  `progress`, `published_revision`, `cleanup_status`).
+- **Load/Cancel fork:** after `finalize`, poll `GET .../{batch_id}`. The worker
+  publishes automatically when no date overlap requires confirmation. Only an
+  observed `awaiting_confirmation` state enables Load: submit that status's exact
+  `generation` and `warning_revision` to accept the warning. Acceptance answers
+  202/`queued` and advances generation; poll again. A later publication can require
+  another confirmation. Do not send Load for an ordinary queued batch or hardcode
+  the tuple. Stale or invalid transitions answer 400 `INVALID_TRANSITION`;
+  missing required body fields answer 422.
+  For example, a status with generation 4 and warning revision 2 requires
+  `{"generation":4,"warning_revision":2}`.
+- Cancel is available for live `admitting`, `queued`, `preparing` and
+  `awaiting_confirmation` batches. Publishing, terminal or expired batches refuse
+  cancellation with 400 `INVALID_TRANSITION`. Successful cancellation returns
+  200/`cancelled`. Status remains the authority for per-member states, `counts`,
+  `progress`, `published_revision` and `cleanup_status`.
 - **Clear (`DELETE .../data`)** resets the dashboard's data only and bumps
   `data_state.reset_epoch`; stale jobs are fenced by the epoch.
 
@@ -410,7 +419,7 @@ generation conflict.
 |---|---|---|---|---|
 | 1 | `POST /api/v1/dashboards/{dashboard_id}/package-query` | `{"chart_ids": ["..."], "audience": "..."}` | 200 | `DashboardPackageQueryResponse` |
 | 2 | same (options only) | `{"chart_ids": [], "options": [{"control_id":"...","offset":0,"limit":100}]}` | 200 | `DashboardPackageQueryResponse` |
-| 3 | same (rebind) | `{..., "expected_generation": {"reset_epoch":0,"definition_revision":1,"fingerprint":"..."}}` | 200 / 409 | `DashboardPackageQueryResponse` |
+| 3 | same (rebind) | `{..., "expected_generation": {"published_revision":1,"reset_epoch":0,"definition_revision":1,"fingerprint":"..."}}` | 200 / 409 | `DashboardPackageQueryResponse` |
 
 Notes:
 
@@ -418,12 +427,14 @@ Notes:
   — an options-only discovery request. `audience` is required for any chart
   query and is ignored for an options-only request.
 - Option pages carry `offset`/`limit` (≤200), `total_count`, and `validity`
-  (`valid`/`invalid` selected values). Omit `chart_ids` to avoid re-sending full
-  chart math during discovery.
-- Pass the value returned in the response's `generation` block as
-  `expected_generation` on the next request. A stale value answers **409** with a
-  distinct code so the client rebinds rather than loops; the whole generation is
-  compared all-or-none.
+  (`valid`/`invalid` selected values). Send `chart_ids: []` to avoid chart
+  calculations during discovery.
+- Project exactly `published_revision`, `reset_epoch`, `definition_revision` and
+  `fingerprint` from the response's `generation` into `expected_generation` on the
+  next request. Preserve the actual nullable `published_revision`; do not assume
+  revision 1. Other response-generation fields are forbidden in this closed
+  request object and cause 422. A stale four-field projection answers **409**
+  `DASHBOARD_PACKAGE_GENERATION_CONFLICT`, so the client refreshes its generation.
 
 **Twin tests.** `tests/dashboard_packages/test_dashboard_query_api.py`,
 `test_dashboard_query_options.py`, `test_dashboard_query_calculations.py`.
