@@ -367,6 +367,17 @@ class DashboardQueryService:
         context = self._context(definition, selected_measure, reference_date)
         scope_base = self._base_scope(request, definition)
 
+        market_rank: dict[str, int] | None = None
+        if request.entity_scope is not None and requested_chart_ids:
+            if any(selected_measure not in charts[chart_id].measure_ids for chart_id in requested_chart_ids):
+                raise AppException(ErrorCode.VALIDATION_ERROR, detail="Selected measure is not bound to every chart")
+            rank_chart = self._market_rank_source(definition, selected_measure)
+            rank_scope = self._chart_scope(rank_chart, scope_base, selected_measure, None)
+            _, ranked_ids = await self.repo.market_entity_rank(
+                graphs[rank_chart.id], dashboard_id, rank_scope, min(self.max_rows_per_graph, self.max_rows_total), db,
+            )
+            market_rank = {group_id: index for index, group_id in enumerate(ranked_ids)}
+
         ordered_ids = self._ordered_chart_ids(requested_chart_ids, definition)
 
         results: list[ChartResult] = []
@@ -380,7 +391,7 @@ class DashboardQueryService:
                 raise AppException(ErrorCode.GRAPH_NOT_FOUND, detail="Chart graph not found")
             result, consumed = await self._chart_result(
                 definition, chart, graph_id, dashboard_id, scope_base, request,
-                selected_measure, active_week_threshold, reference_date, remaining_budget, db,
+                selected_measure, active_week_threshold, reference_date, remaining_budget, db, market_rank=market_rank,
             )
             if result.status == DashboardQueryRowStatus.OUTPUT_LIMIT:
                 output_limit = True
@@ -435,19 +446,33 @@ class DashboardQueryService:
                 raise AppException(ErrorCode.VALIDATION_ERROR, detail="Search is not supported for this option control")
 
     @staticmethod
-    def _validate_v2_chart_set(charts: list[PackageChartDefinition]) -> None:
-        unsupported = [
-            chart.id for chart in charts
-            if (chart.kind, chart.period, chart.denominator) not in _V2_MARKET_CALCULATIONS
-            or chart.segment_field is not None
-            or (chart.kind == PackageChartKind.BAR_LINE and not chart.previous_year_total_line)
-        ]
+    def _is_v2_market_chart(chart: PackageChartDefinition) -> bool:
+        return (
+            (chart.kind, chart.period, chart.denominator) in _V2_MARKET_CALCULATIONS
+            and chart.segment_field is None
+            and (chart.kind != PackageChartKind.BAR_LINE or chart.previous_year_total_line)
+        )
+
+    def _validate_v2_chart_set(self, charts: list[PackageChartDefinition]) -> None:
+        unsupported = [chart.id for chart in charts if not self._is_v2_market_chart(chart)]
         if unsupported:
             raise AppException(
                 ErrorCode.VALIDATION_ERROR,
                 detail="Entity scope is not supported for every requested chart",
                 details={"charts": unsupported},
             )
+
+    def _market_rank_source(
+        self, definition: DashboardPackageDefinition, selected_measure: str,
+    ) -> PackageChartDefinition:
+        for chart in definition.charts:
+            if (
+                self._is_v2_market_chart(chart)
+                and chart.dimensions == definition.processing.base_grain
+                and selected_measure in chart.measure_ids
+            ):
+                return chart
+        raise AppException(ErrorCode.VALIDATION_ERROR, detail="No retained market rank source for selected measure")
 
     def _resolve_chart_ids(
         self, request: DashboardPackageQueryRequest, definition: DashboardPackageDefinition
@@ -639,7 +664,7 @@ class DashboardQueryService:
         self, definition: DashboardPackageDefinition, chart: PackageChartDefinition, graph_id: UUID, dashboard_id: UUID,
         scope_base: RowScope, request: DashboardPackageQueryRequest,
         selected_measure: str, active_week_threshold: float, reference_date: date,
-        remaining_budget: int, db: AsyncSession,
+        remaining_budget: int, db: AsyncSession, *, market_rank: dict[str, int] | None,
     ) -> tuple[ChartResult, int]:
         if chart.period in _PROFILE_PERIODS:
             return await self._profile_chart(
@@ -654,18 +679,18 @@ class DashboardQueryService:
         if chart.period == PackagePeriodPolicy.ISO_WEEK_PREVIOUS_YEAR:
             return await self._weekly_chart(
                 chart, graph_id, dashboard_id, scope_base, selected_measure,
-                remaining_budget, db,
+                remaining_budget, db, market_rank=market_rank,
             )
         return await self._annual_chart(
             chart, graph_id, dashboard_id, scope_base, selected_measure,
-            remaining_budget, db,
+            remaining_budget, db, market_rank=market_rank,
         )
 
     # --- Annual (G01-G03) ---------------------------------------------------
 
     async def _annual_chart(
         self, chart: PackageChartDefinition, graph_id: UUID, dashboard_id: UUID, scope_base: RowScope,
-        selected_measure: str, remaining_budget: int, db: AsyncSession,
+        selected_measure: str, remaining_budget: int, db: AsyncSession, *, market_rank: dict[str, int] | None,
     ) -> tuple[ChartResult, int]:
         scope = self._chart_scope(chart, scope_base, selected_measure, None)
         budget = min(self.max_rows_per_graph, remaining_budget)
@@ -696,13 +721,13 @@ class DashboardQueryService:
                     values={"value": TypedValue.of(total)},
                 ))
         annotations = await self._stack_annotations(rows, weekly=False) if chart.show_totals else []
-        return self._finalize(chart, rows, [], annotations, [], [], scope, remaining_budget)
+        return self._finalize(chart, rows, [], annotations, [], [], scope, remaining_budget, market_rank=market_rank)
 
     # --- Weekly comparison (G04) --------------------------------------------
 
     async def _weekly_chart(
         self, chart: PackageChartDefinition, graph_id: UUID, dashboard_id: UUID, scope_base: RowScope,
-        selected_measure: str, remaining_budget: int, db: AsyncSession,
+        selected_measure: str, remaining_budget: int, db: AsyncSession, *, market_rank: dict[str, int] | None,
     ) -> tuple[ChartResult, int]:
         scope = self._chart_scope(chart, scope_base, selected_measure, None)
         budget = min(self.max_rows_per_graph, remaining_budget)
@@ -753,7 +778,7 @@ class DashboardQueryService:
         annotations = await self._stack_annotations(rows, weekly=True) if chart.show_totals else []
         return self._finalize(
             chart, rows, comparisons, annotations, [], [], scope, remaining_budget,
-            scope_override=chart_scope,
+            scope_override=chart_scope, market_rank=market_rank,
         )
 
     @staticmethod
@@ -1011,7 +1036,7 @@ class DashboardQueryService:
         annotations: list[ChartAnnotation], scatter_points: list[ScatterPoint],
         scatter_summaries: list[ScatterSummary], scope: RowScope | QueryScope,
         remaining_budget: int, *, scope_override: QueryScope | None = None,
-        count_override: int | None = None,
+        count_override: int | None = None, market_rank: dict[str, int] | None = None,
     ) -> tuple[ChartResult, int]:
         """Count exact final rows and refuse OUTPUT_LIMIT before any partial payload."""
         true_count = count_override if count_override is not None else len(rows)
@@ -1042,8 +1067,15 @@ class DashboardQueryService:
             )
         group_ids = {str(row.key["group"]) for row in rows if "group" in row.key}
         group_ids.update(point.group.id for point in scatter_points)
+        named_ids = group_ids - {"others"}
+        if market_rank is None:
+            named_order = sorted(named_ids)
+        else:
+            if not named_ids.issubset(market_rank):
+                raise AppException(ErrorCode.INTERNAL_ERROR, detail="Market rank is missing a displayed entity")
+            named_order = sorted(named_ids, key=market_rank.__getitem__)
         groups: list[GroupIdentity] = []
-        for group_id in sorted(group_ids - {"others"}):
+        for group_id in named_order:
             kind, _, value = group_id.partition(":")
             groups.append(GroupIdentity(kind=DashboardQueryGroupKind(kind), value=value, id=group_id, label=value))
         if "others" in group_ids:

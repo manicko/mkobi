@@ -565,6 +565,10 @@ class IDashboardQueryRepository(Protocol):
         self, graph_id: UUID, dashboard_id: UUID, audience: str | None, db: AsyncSession,
     ) -> tuple[date | None, date | None, int]: ...
 
+    async def market_entity_rank(
+        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
+    ) -> tuple[int, list[str]]: ...
+
     async def annual_totals(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
     ) -> tuple[int, list[tuple[int, str, str | None, float]]]: ...

@@ -310,6 +310,25 @@ class DashboardQueryRepository:
             raise RuntimeError("Managed query count changed inside its snapshot")
         return count, rows
 
+    async def market_entity_rank(
+        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
+        budget: int, db: AsyncSession,
+    ) -> tuple[int, list[str]]:
+        """Count named groups and return their IDs in global volume order when bounded."""
+        if scope.entity_scope is None:
+            raise ValueError("Market rank requires an entity scope")
+        typed = self._filtered_relation(graph_id, dashboard_id, scope)
+        named_value = typed.c.group_value.collate("C")
+        query = (
+            select(named_value.label("group_value"))
+            .where(typed.c.group_value.is_not(None))
+            .group_by(named_value)
+            .order_by(func.sum(typed.c.measure_value).desc(), named_value)
+        )
+        count, rows = await self._count_and_fetch(query, budget, db)
+        mode = scope.entity_scope.dimension_mode.value
+        return count, [f"{mode}:{row.group_value}" for row in rows]
+
     async def annual_totals(
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
         budget: int, db: AsyncSession,

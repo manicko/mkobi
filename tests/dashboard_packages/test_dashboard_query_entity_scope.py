@@ -2,10 +2,11 @@
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 import hashlib
 import json
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 from fastapi import FastAPI
@@ -68,18 +69,23 @@ def _v2_resource_payload() -> dict[str, Any]:
     data["layout"]["top_filter_ids"] = [
         replacements.get(control_id, control_id) for control_id in data["layout"]["top_filter_ids"]
     ]
+    data["layout"]["sections"][0]["chart_ids"].reverse()
     return data
 
 
 def _rows() -> tuple[fx.SourceRow, ...]:
     current, prior = fx.CURRENT_ROWS[0], fx.PRIOR_ROWS[0]
     return (
-        replace(current, brand="Shared", advertiser="Parent", category="C1", ratings=(40, 40, 40, 40)),
-        replace(current, brand="OTHERS", advertiser="Shared", category="C2", ratings=(20, 20, 20, 20)),
-        replace(current, brand="Other", advertiser="OTHERS", category="C2", ratings=(10, 10, 10, 10)),
+        replace(current, brand="Shared", advertiser="Parent", category="C1", ratings=(40, 5, 40, 40)),
+        replace(current, brand="OTHERS", advertiser="Shared", category="C2", ratings=(20, 30, 20, 20)),
+        replace(current, brand="Other", advertiser="OTHERS", category="C2", ratings=(10, 30, 10, 10)),
         replace(current, brand="Zero", advertiser="Zero", category="C2", ratings=(0, 0, 0, 0)),
+        replace(
+            current, day=date(2026, 1, 12), brand="OTHERS", advertiser="Shared", category="C2",
+            ratings=(50, 10, 50, 50),
+        ),
         replace(current, brand="Out", advertiser="Out", category="C3", ratings=(100, 100, 100, 100)),
-        replace(current, brand="Off", advertiser="Off", category="C2", audience="A2"),
+        replace(current, brand="Off", advertiser="Off", category="C2", audience="A2", ratings=(200, 200, 200, 200)),
         replace(prior, brand="Shared", advertiser="Parent", category="C1", ratings=(30, 30, 30, 30)),
         replace(prior, brand="OTHERS", advertiser="Shared", category="C2", ratings=(20, 20, 20, 20)),
         replace(prior, brand="Out", advertiser="Out", category="C3", ratings=(90, 90, 90, 90)),
@@ -95,6 +101,7 @@ class _QueryEnv:
     maker: async_sessionmaker[AsyncSession]
     package_service: DashboardPackageService
     query_service: DashboardQueryService
+    rank_spy: AsyncMock
     result: DashboardPackageApplyResult
 
     @property
@@ -120,6 +127,8 @@ async def scope_env(
         await db.commit()
     await fx.seed_bases(maker, result, _rows())
     query_service = fx.build_service(maker, actor)
+    rank_spy = AsyncMock(wraps=query_service.repo.market_entity_rank)
+    monkeypatch.setattr(query_service.repo, "market_entity_rank", rank_spy)
     user = UserRead(
         id=actor, email=f"{actor}@package.example.com", role=UserRole.ADMIN,
         is_active=True, created_at=datetime.now(tz=UTC),
@@ -130,7 +139,7 @@ async def scope_env(
     app.dependency_overrides[get_dashboard_query_service] = lambda: query_service
     app.dependency_overrides[get_current_user_dependency] = lambda: user
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        yield _QueryEnv(client, maker, package_service, query_service, result)
+        yield _QueryEnv(client, maker, package_service, query_service, rank_spy, result)
 
 
 def _scope(
@@ -165,7 +174,7 @@ async def test_market_scope_preserves_totals_and_real_identities(
     assert payload["entity_scope"] == _scope(mode, ("C1", "C2"), entities)
     for chart in payload["charts"]:
         assert "entity_scope" not in chart["scope"]
-        assert {group["id"] for group in chart["groups"]} == set(expected)
+        assert [group["id"] for group in chart["groups"]] == list(expected)
         assert {row["key"]["group"]: row["values"]["value"]["value"] for row in chart["rows"]} == expected
         for group in chart["groups"]:
             assert (group["kind"], group["value"]) == (
@@ -179,19 +188,104 @@ async def test_market_scope_preserves_totals_and_real_identities(
     assert all(line["values"]["prior"] == {"value": 50, "reason": None} for line in weekly["comparisons"])
 
 
-async def test_ungrouped_scope_refuses_over_budget_without_partial_rows(scope_env: _QueryEnv):
-    scope_env.query_service.max_rows_per_graph = 2
+async def test_market_rank_uses_one_canonical_graph_for_every_chart_subset(scope_env: _QueryEnv):
+    chart_ids = [scope_env.chart(code) for code in ("G04", "G02", "G01")]
+    body = {
+        "audience": "A1", "date_interval": {"start": "2026-01-05", "end": "2026-01-05"},
+        "entity_scope": _scope(categories=("C1", "C2"), entities=("Zero", "Other", "OTHERS", "Missing")),
+    }
+    canonical_graph = scope_env.result.binding.runtime_ids.graphs[scope_env.chart("G01")]
+    expected_order = ["brand:OTHERS", "brand:Other", "brand:Zero", "others"]
+    combined: dict[str, Any] = {}
+    generation: dict[str, Any] = {}
+    for subset in (chart_ids, *([chart_id] for chart_id in chart_ids)):
+        scope_env.rank_spy.reset_mock()
+        response = await scope_env.client.post(scope_env.url, json={**body, "chart_ids": subset})
+        assert response.status_code == 200, response.text
+        scope_env.rank_spy.assert_awaited_once()
+        call = scope_env.rank_spy.await_args
+        assert call is not None
+        assert call.args[:2] == (canonical_graph, scope_env.result.dashboard_id)
+        payload = response.json()
+        for chart in payload["charts"]:
+            assert [group["id"] for group in chart["groups"]] == expected_order
+        if subset == chart_ids:
+            generation = payload["generation"]
+            combined = {chart["chart_id"]: chart for chart in payload["charts"]}
+        else:
+            assert payload["generation"] == generation
+            assert payload["charts"] == [combined[subset[0]]]
+
+
+@pytest.mark.parametrize(
+    ("measure", "end", "expected"),
+    [
+        ("StandRtgPerSum", "2026-01-05", {"brand:OTHERS": 30, "brand:Other": 30, "brand:Shared": 5, "brand:Zero": 0}),
+        ("RtgPerSum", "2026-01-12", {"brand:OTHERS": 70, "brand:Shared": 40, "brand:Other": 10, "brand:Zero": 0}),
+    ],
+)
+async def test_rank_uses_the_selected_measure_and_entire_global_interval(
+    scope_env: _QueryEnv, measure: str, end: str, expected: dict[str, int],
+):
     response = await scope_env.client.post(scope_env.url, json={
-        "chart_ids": [scope_env.chart("G01")], "audience": "A1",
-        "date_interval": {"start": "2026-01-05", "end": "2026-01-05"},
+        "chart_ids": [scope_env.chart("G04")], "audience": "A1", "measure": measure,
+        "date_interval": {"start": "2026-01-05", "end": end},
         "entity_scope": _scope(categories=("C1", "C2")),
     })
     assert response.status_code == 200, response.text
+    chart, = response.json()["charts"]
+    assert [group["id"] for group in chart["groups"]] == list(expected)
+    totals: dict[str, float] = {}
+    for row in chart["rows"]:
+        group = row["key"]["group"]
+        totals[group] = totals.get(group, 0) + row["values"]["value"]["value"]
+    assert totals == expected
+
+
+@pytest.mark.parametrize(
+    ("code", "graph_budget", "total_budget", "chart_count", "rank_transfers"),
+    [("G01", 2, 8, 4, []), ("G04", 8, 4, 5, [4])],
+)
+async def test_ungrouped_scope_counts_rank_and_buckets_before_bounded_transfer(
+    scope_env: _QueryEnv, code: str, graph_budget: int, total_budget: int,
+    chart_count: int, rank_transfers: list[int],
+):
+    scope_env.query_service.max_rows_per_graph = graph_budget
+    scope_env.query_service.max_rows_total = total_budget
+    with fx.capture_query_reads(scope_env.maker) as reads:
+        response = await scope_env.client.post(scope_env.url, json={
+            "chart_ids": [scope_env.chart(code)], "audience": "A1",
+            "date_interval": {"start": "2026-01-05", "end": "2026-01-12"},
+            "entity_scope": _scope(categories=("C1", "C2")),
+        })
+    assert response.status_code == 200, response.text
+    rank_reads = [read for read in reads if 'COLLATE "C"' in read.sql]
+    assert len(rank_reads) == 1 + len(rank_transfers)
+    assert rank_reads[0].limit() is None
+    assert [read.transferred_rows for read in rank_reads[1:]] == rank_transfers
+    assert all(read.limit() == min(graph_budget, total_budget) for read in rank_reads[1:])
     payload = response.json()
     assert payload["output_limit_reached"] is True
     chart, = payload["charts"]
-    assert (chart["status"], chart["true_row_count"], chart["returned_row_count"]) == ("output_limit", 4, 0)
+    assert (chart["status"], chart["true_row_count"], chart["returned_row_count"]) == ("output_limit", chart_count, 0)
     assert chart["groups"] == chart["rows"] == []
+
+
+async def test_complete_chart_refuses_a_named_group_missing_from_canonical_rank(scope_env: _QueryEnv):
+    share_id = scope_env.chart("G02")
+    async with scope_env.maker() as db:
+        await fx.insert_bases(
+            db, scope_env.result.dashboard_id, {share_id: scope_env.result.binding.runtime_ids.graphs[share_id]},
+            (replace(_rows()[0], brand="Share only"),),
+        )
+        await db.commit()
+    response = await scope_env.client.post(scope_env.url, json={
+        "chart_ids": [share_id], "audience": "A1",
+        "date_interval": {"start": "2026-01-05", "end": "2026-01-05"},
+        "entity_scope": _scope(categories=("C1", "C2")),
+    })
+    assert response.status_code == 500
+    assert response.json()["code"] == ErrorCode.INTERNAL_ERROR
 
 
 async def test_mode_and_entity_discovery_use_distinct_contextual_dimensions(scope_env: _QueryEnv):
@@ -200,6 +294,7 @@ async def test_mode_and_entity_discovery_use_distinct_contextual_dimensions(scop
         "options": [{"control_id": name} for name in ("dimension_mode", "entity_ids", "category")],
     })
     assert response.status_code == 200, response.text
+    scope_env.rank_spy.assert_not_awaited()
     modes, entities, categories = response.json()["options"]
     assert [value["value"] for value in modes["values"]] == ["brand", "advertiser"]
     assert modes["validity"]["valid"] == ["advertiser"]
@@ -242,6 +337,7 @@ async def test_unfinished_marked_chart_sets_refuse_before_data_reads(scope_env: 
         response = await scope_env.client.post(scope_env.url, json=body)
     assert response.status_code == 422
     assert response.json()["code"] == ErrorCode.VALIDATION_ERROR
+    scope_env.rank_spy.assert_not_awaited()
     assert reads == []
 
 
@@ -282,6 +378,7 @@ async def test_v1_runtime_remains_compatible(scope_env: _QueryEnv):
     assert applied.binding == binding
     response = await scope_env.client.post(scope_env.url, json={"audience": "A1"})
     assert response.status_code == 200, response.text
+    scope_env.rank_spy.assert_not_awaited()
     payload = response.json()
     assert "entity_scope" not in payload
     assert len(payload["charts"]) == 11
