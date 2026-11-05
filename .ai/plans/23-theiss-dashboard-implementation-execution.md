@@ -2,6 +2,8 @@
 
 Date: 2026-10-26. Source: [agreed specification](../problems/01_theiss_real_data_dashboard_spec.md), committed in `1dc285d`. Workflow: `.agents/skills/implement-plan-multiagent/references/workflow.md`. All business rules are resolved. Parent is orchestrator only, implementation is delegated, and communication is English.
 
+**Design update on 2026-11-05.** [Plan 26](26-theiss-dashboard-design-v2-execution.md) owns the revised managed query, chart presentation and export. The [confirmed design rules](../problems/02_theiss_dashboard_design_v2_spec.md) supersede this plan's incompatible B04/B05 requirements, including the G03 annual slice and G11's two-year comparison. Carry compatible B05 regression evidence into the new browser gate. This plan continues to own ingestion, reset, the B06 workflow and real-data acceptance. Refresh B06 and B07 against the accepted v2 host and query contract before their implementation and acceptance.
+
 ## Controlling context
 
 [Initial independent audit](./_code-context/theiss-dashboard-implementation-code-context.md) was returned as text and preserved by the coordinator. Static observations are not runtime acceptance. The existing DB entity remains the dashboard identity. Preserve actual installed React19/MUI9 dependencies. Test database/Redis are running on5434/6381. Do not restore unrelated deleted audits/plans or change user task files/.gitignore/.kilo.

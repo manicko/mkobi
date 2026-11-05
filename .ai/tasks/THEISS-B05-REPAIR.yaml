@@ -276,7 +276,8 @@ original_verification_contract: .ai/plans/_code-context/completed-task-contracts
 supersedes:
 - VERIFY-THEISS-B05
 verification_evidence:
-  current_full_frontend: Run 83069 on 2026-11-04 failed with 449 passed and 6 ManagedDashboardView failures out of 455 tests; investigation is pending. The earlier full pass below covers older sources only.
+  current_full_frontend: Run 87709 on 2026-11-05 passed all 455 tests in 44 files with maxWorkers 1 and coverage thresholds intact. The same six cases passed in isolated run 15000. Run 83069 with two workers remains a recorded 449/455 failure. No assertions, timeouts or global settings changed.
+  design_rebase: .ai/plans/26-theiss-dashboard-design-v2-execution.md
   bounded_full_frontend: All 435 tests in 43 files passed in 246.73s with --maxWorkers=2; every test and coverage threshold retained.
   coverage_percent: {statements: 72.11, branches: 65.37, functions: 65.47, lines: 72.65}
   default_worker_limit: Two default 15-worker runs had scheduling timeouts (433/435 and 434/435); these are not full passes. Global runner configuration remains unchanged.
