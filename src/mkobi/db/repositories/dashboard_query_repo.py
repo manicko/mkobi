@@ -46,7 +46,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from mkobi.db.models import aggregated_data as model_module
-from mkobi.models.enums import DashboardQueryGroupKind
+from mkobi.models.dashboard_query import QueryEntityScope
+from mkobi.models.enums import DashboardQueryDimensionMode, DashboardQueryGroupKind
 
 Model = model_module.AggregatedData
 
@@ -84,6 +85,7 @@ class RowScope:
         date_end: date | None = None,
         profile_year: int | None = None,
         display_brands: tuple[str, ...] = (),
+        entity_scope: QueryEntityScope | None = None,
     ) -> None:
         if measure not in _MEASURE_KEYS:
             raise ValueError(f"Unsupported measure: {measure}")
@@ -95,6 +97,7 @@ class RowScope:
         self.date_end = date_end
         self.profile_year = profile_year
         self.display_brands = display_brands
+        self.entity_scope = entity_scope
 
 
 class DashboardQueryRepository:
@@ -147,6 +150,8 @@ class DashboardQueryRepository:
             conditions.append(Model.dims[_AUDIENCE].astext == scope.audience)
         if scope.category is not None:
             conditions.append(Model.dims[_CATEGORY].astext == scope.category)
+        if scope.entity_scope and scope.entity_scope.category_ids:
+            conditions.append(_matches_values(Model.dims[_CATEGORY].astext, tuple(scope.entity_scope.category_ids)))
         if scope.advertisers:
             conditions.append(_matches_values(Model.dims[_ADVERTISER].astext, scope.advertisers))
         if scope.date_start is not None:
@@ -158,7 +163,16 @@ class DashboardQueryRepository:
         return conditions
 
     def _group_kind_column(self, scope: RowScope) -> Any:
-        """The collision-free group kind: a real selected brand or pooled OTHERS."""
+        """The collision-free group kind: a real entity or pooled OTHERS."""
+        if scope.entity_scope is not None:
+            kind = literal(scope.entity_scope.dimension_mode.value)
+            selected = tuple(scope.entity_scope.entity_ids)
+            if not selected:
+                return kind
+            return case(
+                (_matches_values(self._entity_value(scope.entity_scope), selected), kind),
+                else_=literal(DashboardQueryGroupKind.OTHERS.value),
+            )
         brand = Model.dims[_BRAND].astext
         if not scope.display_brands:
             return literal(DashboardQueryGroupKind.OTHERS.value)
@@ -168,7 +182,16 @@ class DashboardQueryRepository:
         )
 
     def _group_value_column(self, scope: RowScope) -> Any:
-        """The exact brand value for a selected group, SQL ``NULL`` for OTHERS."""
+        """The exact entity value for a real group, SQL ``NULL`` for OTHERS."""
+        if scope.entity_scope is not None:
+            entity = self._entity_value(scope.entity_scope)
+            selected = tuple(scope.entity_scope.entity_ids)
+            if not selected:
+                return entity
+            return case(
+                (_matches_values(entity, selected), entity),
+                else_=cast(literal(None), entity.type),
+            )
         brand = Model.dims[_BRAND].astext
         if not scope.display_brands:
             return cast(literal(None), Model.dims[_BRAND].astext.type)
@@ -176,6 +199,11 @@ class DashboardQueryRepository:
             (_matches_values(brand, scope.display_brands), brand),
             else_=cast(literal(None), Model.dims[_BRAND].astext.type),
         )
+
+    @staticmethod
+    def _entity_value(scope: QueryEntityScope) -> Any:
+        key = _BRAND if scope.dimension_mode == DashboardQueryDimensionMode.BRAND else _ADVERTISER
+        return Model.dims[key].astext
 
     def _filtered_relation(
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
@@ -361,6 +389,8 @@ class DashboardQueryRepository:
             category=scope.category,
             advertisers=scope.advertisers,
             profile_year=None,
+            entity_scope=(scope.entity_scope.model_copy(update={"entity_ids": []})
+                          if scope.entity_scope is not None else None),
         )
         typed = self._filtered_relation(graph_id, dashboard_id, prior_scope)
         iso_year = extract("isoyear", typed.c.typed_date)
@@ -509,7 +539,7 @@ class DashboardQueryRepository:
     async def option_page(
         self, graph_id: UUID, dashboard_id: UUID, dim_key: str, context: RowScope,
         exclude_values: tuple[str, ...], selected_values: tuple[str, ...],
-        offset: int, limit: int, db: AsyncSession,
+        offset: int, limit: int, db: AsyncSession, *, search: str | None = None,
     ) -> tuple[int, list[str], list[str]]:
         """Return exact candidate count, SQL page and bounded selected membership."""
         if dim_key == "date":
@@ -530,6 +560,8 @@ class DashboardQueryRepository:
         candidates = select(complete_relation.c.value)
         if exclude_values:
             candidates = candidates.where(~_matches_values(complete_relation.c.value, exclude_values))
+        if search is not None:
+            candidates = candidates.where(complete_relation.c.value.icontains(search, autoescape=True))
         count = int(await db.scalar(select(func.count()).select_from(candidates.subquery())) or 0)
         page = (
             list(await db.scalars(candidates.order_by(complete_relation.c.value).offset(offset).limit(limit)))

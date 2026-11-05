@@ -18,11 +18,15 @@ from datetime import date
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, field_validator,
+    model_serializer, model_validator,
+)
 
 from mkobi.models.enums import (
     DashboardQueryAnnotationKind,
     DashboardQueryCoverage,
+    DashboardQueryDimensionMode,
     DashboardQueryGroupKind,
     DashboardQueryRowStatus,
     DashboardQueryValueReason,
@@ -89,11 +93,36 @@ class QueryDateInterval(QueryContract):
 class QueryOptionControl(QueryContract):
     """One requested option page; the caller addresses a known control id."""
 
+    model_config = ConfigDict(json_schema_mode_override="validation")
+
     control_id: BoundedValue
     offset: int = Field(default=0, ge=0)
     limit: int = Field(
         default=DEFAULT_OPTION_PAGE_LIMIT, ge=1, le=MAX_OPTION_PAGE_LIMIT
     )
+    search: BoundedValue | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_option(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        """Keep absent search out of the V1 normalized request bytes."""
+        values: dict[str, object] = handler(self)
+        if "search" not in self.model_fields_set:
+            values.pop("search", None)
+        return values
+
+
+class QueryEntityScope(QueryContract):
+    """V2 market categories and display selection in one real entity dimension."""
+
+    dimension_mode: DashboardQueryDimensionMode
+    category_ids: list[BoundedValue] = Field(default_factory=list, max_length=MAX_SELECTION_VALUES)
+    entity_ids: list[BoundedValue] = Field(default_factory=list, max_length=MAX_SELECTION_VALUES)
+
+    @field_validator("category_ids", "entity_ids")
+    @classmethod
+    def unique_values(cls, values: list[str]) -> list[str]:
+        """Keep exact canonical values while treating each selection as a set."""
+        return list(dict.fromkeys(values))
 
 
 class DashboardPackageQueryRequest(QueryContract):
@@ -104,6 +133,8 @@ class DashboardPackageQueryRequest(QueryContract):
     query and may be omitted only for an options-only request. Every other field
     is optional and resolves to the frozen resource default.
     """
+
+    model_config = ConfigDict(json_schema_mode_override="validation")
 
     chart_ids: list[BoundedValue] | None = Field(
         default=None, max_length=MAX_CHART_IDS
@@ -124,6 +155,15 @@ class DashboardPackageQueryRequest(QueryContract):
         default_factory=list, max_length=MAX_OPTION_CONTROLS
     )
     expected_generation: ExpectedGeneration | None = None
+    entity_scope: QueryEntityScope | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_request(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        """Keep the original V1 defaults and omit only the absent V2 scope."""
+        values: dict[str, object] = handler(self)
+        if "entity_scope" not in self.model_fields_set:
+            values.pop("entity_scope", None)
+        return values
 
     @model_validator(mode="after")
     def unique_references(self) -> "DashboardPackageQueryRequest":
@@ -191,10 +231,9 @@ class TypedValue(QueryContract):
 class GroupIdentity(QueryContract):
     """Collision-free display group identity.
 
-    ``id`` is ``brand:<exact name>`` for a real brand (including a brand whose
-    visible label is literally ``OTHERS``) and ``others`` for the single pooled
-    group. ``value`` is the exact brand name for :attr:`DashboardQueryGroupKind.BRAND`
-    and ``None`` for :attr:`DashboardQueryGroupKind.OTHERS`.
+    ``id`` is ``brand:<exact name>`` or ``advertiser:<exact name>`` for a real
+    entity and ``others`` for the single pooled group. A real label ``OTHERS``
+    retains its exact value and real-entity identity.
     """
 
     kind: DashboardQueryGroupKind
@@ -204,13 +243,12 @@ class GroupIdentity(QueryContract):
 
     @model_validator(mode="after")
     def consistent_identity(self) -> "GroupIdentity":
-        expected_id = "others" if self.kind == DashboardQueryGroupKind.OTHERS else f"brand:{self.value}"
+        is_pool = self.kind == DashboardQueryGroupKind.OTHERS
+        expected_id = "others" if is_pool else f"{self.kind.value}:{self.value}"
         if self.id != expected_id:
             raise ValueError("group identity id does not match kind/value")
-        if self.kind == DashboardQueryGroupKind.OTHERS and self.value is not None:
-            raise ValueError("pooled others group must not carry a brand value")
-        if self.kind == DashboardQueryGroupKind.BRAND and self.value is None:
-            raise ValueError("brand group requires an exact brand value")
+        if is_pool != (self.value is None):
+            raise ValueError("only the pooled others group must have a null value")
         return self
 
     @classmethod
@@ -457,6 +495,8 @@ class QueryContext(QueryContract):
 class DashboardPackageQueryResponse(QueryContract):
     """The complete managed query response: one generation, all results."""
 
+    model_config = ConfigDict(json_schema_mode_override="validation")
+
     generation: DashboardQueryGeneration
     context: "QueryContext"
     charts: list[ChartResult] = Field(default_factory=list)
@@ -464,6 +504,15 @@ class DashboardPackageQueryResponse(QueryContract):
     coverage: CoverageMetadata = Field(default_factory=CoverageMetadata)
     total_returned_rows: int = Field(default=0, ge=0)
     output_limit_reached: bool = False
+    entity_scope: QueryEntityScope | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_response(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        """Echo the shared market scope once, without changing V1 results."""
+        values: dict[str, object] = handler(self)
+        if self.entity_scope is None:
+            values.pop("entity_scope", None)
+        return values
 
 
 DashboardPackageQueryResponse.model_rebuild()

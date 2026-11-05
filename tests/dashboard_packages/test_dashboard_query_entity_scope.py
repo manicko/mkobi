@@ -1,0 +1,353 @@
+"""HTTP and retained-data compatibility for the dormant managed V2 scope."""
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+import hashlib
+import json
+from typing import Any
+from uuid import UUID
+
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from pydantic import ValidationError
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from mkobi.api.deps import get_current_user_dependency, get_dashboard_query_service
+from mkobi.api.routes.dashboard_queries import router as query_router
+from mkobi.dashboard_packages.models import DashboardPackageDefinition
+from mkobi.dashboard_packages.registry import load_dashboard_package
+from mkobi.models.dashboard_package import (
+    DashboardPackageApplyRequest,
+    DashboardPackageApplyResult,
+    DashboardPackageBinding,
+    DashboardPackagePreviewRequest,
+    definition_fingerprints,
+)
+from mkobi.models.dashboard_query import DashboardPackageQueryRequest, MAX_REQUEST_BYTES
+from mkobi.models.enums import DashboardPackageCapability, ErrorCode, UserRole
+from mkobi.models.user import UserRead
+from mkobi.services.dashboard_package_service import DashboardPackageService
+from mkobi.services.dashboard_query_service import DashboardQueryService
+from mkobi.utils.exceptions import add_exception_handlers
+from tests.dashboard_packages import query_fixtures as fx
+from tests.dashboard_packages.test_package_lifecycle import package_env as package_env
+
+pytestmark = pytest.mark.usefixtures("setup_test_database")
+
+_V1_HASHES = (
+    "dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57",
+    "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0",
+)
+_V1_REQUEST_HASHES = (
+    "150d5058748333b22d1cfba473eff1dceb9c2e69cfcdcc95869390b7aac7dafd",
+    "991d53bae94a54c604e3f9f96f4343e8884f0f88b4d2dad1b30b150b1ce3b72b",
+)
+
+
+def _v2_resource_payload() -> dict[str, Any]:
+    """Make a trusted test-only revision with unchanged chart and data grains."""
+    data = load_dashboard_package("theiss").model_dump(mode="json")
+    data["manifest"]["required_capabilities"].append(DashboardPackageCapability.ENTITY_SCOPE_V2.value)
+    for control in data["filters"]:
+        if control["id"] == "category":
+            control.update(kind="multiselect", multiple=True)
+        elif control["id"] == "advertiser":
+            control.update(
+                id="dimension_mode", label="Entity mode", kind="select", binding="parameter",
+                field=None, parameter="dimension_mode", multiple=False, default="brand",
+                default_policy=None, empty_means_all=False, options_from_data=False,
+            )
+        elif control["id"] == "brand":
+            control.update(
+                id="entity_ids", label="Entities", binding="parameter", field=None,
+                parameter="entity_ids", empty_means_all=True,
+            )
+    replacements = {"advertiser": "dimension_mode", "brand": "entity_ids"}
+    data["layout"]["top_filter_ids"] = [
+        replacements.get(control_id, control_id) for control_id in data["layout"]["top_filter_ids"]
+    ]
+    return data
+
+
+def _rows() -> tuple[fx.SourceRow, ...]:
+    current, prior = fx.CURRENT_ROWS[0], fx.PRIOR_ROWS[0]
+    return (
+        replace(current, brand="Shared", advertiser="Parent", category="C1", ratings=(40, 40, 40, 40)),
+        replace(current, brand="OTHERS", advertiser="Shared", category="C2", ratings=(20, 20, 20, 20)),
+        replace(current, brand="Other", advertiser="OTHERS", category="C2", ratings=(10, 10, 10, 10)),
+        replace(current, brand="Zero", advertiser="Zero", category="C2", ratings=(0, 0, 0, 0)),
+        replace(current, brand="Out", advertiser="Out", category="C3", ratings=(100, 100, 100, 100)),
+        replace(current, brand="Off", advertiser="Off", category="C2", audience="A2"),
+        replace(prior, brand="Shared", advertiser="Parent", category="C1", ratings=(30, 30, 30, 30)),
+        replace(prior, brand="OTHERS", advertiser="Shared", category="C2", ratings=(20, 20, 20, 20)),
+        replace(prior, brand="Out", advertiser="Out", category="C3", ratings=(90, 90, 90, 90)),
+        replace(current, brand="Literal 100%_\\Value", category="Tag%_\\One", audience="A2"),
+        replace(current, brand="Literal 100xx\\Value", category="TagXX\\One", audience="A2"),
+        replace(current, brand="Literal 100%_XValue", category="Tag%_XOne", audience="A2"),
+    )
+
+
+@dataclass(frozen=True)
+class _QueryEnv:
+    client: AsyncClient
+    maker: async_sessionmaker[AsyncSession]
+    package_service: DashboardPackageService
+    query_service: DashboardQueryService
+    result: DashboardPackageApplyResult
+
+    @property
+    def url(self) -> str:
+        return f"/dashboards/{self.result.dashboard_id}/package-query"
+
+    def chart(self, code: str) -> str:
+        return fx.chart_id_for(self.result.binding.snapshot, code)
+
+
+@pytest.fixture
+async def scope_env(
+    package_env: tuple[async_sessionmaker[AsyncSession], UUID, DashboardPackageService],
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> AsyncIterator[_QueryEnv]:
+    maker, actor, package_service = package_env
+    if getattr(request, "param", True):
+        definition = DashboardPackageDefinition.model_validate_json(json.dumps(_v2_resource_payload()))
+        monkeypatch.setattr(package_service, "_load_definition", lambda _: definition)
+    async with maker() as db:
+        result = await package_service.apply("theiss", DashboardPackageApplyRequest(), db)
+        await db.commit()
+    await fx.seed_bases(maker, result, _rows())
+    query_service = fx.build_service(maker, actor)
+    user = UserRead(
+        id=actor, email=f"{actor}@package.example.com", role=UserRole.ADMIN,
+        is_active=True, created_at=datetime.now(tz=UTC),
+    )
+    app = FastAPI()
+    add_exception_handlers(app)
+    app.include_router(query_router)
+    app.dependency_overrides[get_dashboard_query_service] = lambda: query_service
+    app.dependency_overrides[get_current_user_dependency] = lambda: user
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        yield _QueryEnv(client, maker, package_service, query_service, result)
+
+
+def _scope(
+    mode: str = "brand", categories: tuple[str, ...] = (), entities: tuple[str, ...] = (),
+) -> dict[str, str | list[str]]:
+    return {"dimension_mode": mode, "category_ids": list(categories), "entity_ids": list(entities)}
+
+
+@pytest.mark.parametrize(
+    ("mode", "entities", "expected"),
+    [
+        ("brand", (), {"brand:Shared": 40, "brand:OTHERS": 20, "brand:Other": 10, "brand:Zero": 0}),
+        ("advertiser", (), {"advertiser:Parent": 40, "advertiser:Shared": 20, "advertiser:OTHERS": 10, "advertiser:Zero": 0}),
+        ("brand", ("Shared",), {"brand:Shared": 40, "others": 30}),
+        ("advertiser", ("Shared",), {"advertiser:Shared": 20, "others": 50}),
+        ("brand", ("OTHERS", "Zero", "Missing"), {"brand:OTHERS": 20, "brand:Zero": 0, "others": 50}),
+        ("brand", ("Shared", "OTHERS", "Other", "Zero"), {"brand:Shared": 40, "brand:OTHERS": 20, "brand:Other": 10, "brand:Zero": 0}),
+    ],
+)
+async def test_market_scope_preserves_totals_and_real_identities(
+    scope_env: _QueryEnv, mode: str, entities: tuple[str, ...], expected: dict[str, int],
+):
+    body = {
+        "chart_ids": [scope_env.chart(code) for code in ("G01", "G02", "G04")],
+        "audience": "A1",
+        "date_interval": {"start": "2026-01-05", "end": "2026-01-05"},
+        "entity_scope": _scope(mode, ("C1", "C2", "C2"), entities),
+    }
+    response = await scope_env.client.post(scope_env.url, json=body)
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["entity_scope"] == _scope(mode, ("C1", "C2"), entities)
+    for chart in payload["charts"]:
+        assert "entity_scope" not in chart["scope"]
+        assert {group["id"] for group in chart["groups"]} == set(expected)
+        assert {row["key"]["group"]: row["values"]["value"]["value"] for row in chart["rows"]} == expected
+        for group in chart["groups"]:
+            assert (group["kind"], group["value"]) == (
+                ("others", None) if group["id"] == "others" else (mode, group["id"].split(":", 1)[1])
+            )
+    share = next(chart for chart in payload["charts"] if chart["chart_id"] == scope_env.chart("G02"))
+    for row in share["rows"]:
+        assert row["values"]["share"]["value"] == pytest.approx(expected[row["key"]["group"]] / 70)
+    weekly = next(chart for chart in payload["charts"] if chart["chart_id"] == scope_env.chart("G04"))
+    assert len(weekly["comparisons"]) == len(expected)
+    assert all(line["values"]["prior"] == {"value": 50, "reason": None} for line in weekly["comparisons"])
+
+
+async def test_ungrouped_scope_refuses_over_budget_without_partial_rows(scope_env: _QueryEnv):
+    scope_env.query_service.max_rows_per_graph = 2
+    response = await scope_env.client.post(scope_env.url, json={
+        "chart_ids": [scope_env.chart("G01")], "audience": "A1",
+        "date_interval": {"start": "2026-01-05", "end": "2026-01-05"},
+        "entity_scope": _scope(categories=("C1", "C2")),
+    })
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["output_limit_reached"] is True
+    chart, = payload["charts"]
+    assert (chart["status"], chart["true_row_count"], chart["returned_row_count"]) == ("output_limit", 4, 0)
+    assert chart["groups"] == chart["rows"] == []
+
+
+async def test_mode_and_entity_discovery_use_distinct_contextual_dimensions(scope_env: _QueryEnv):
+    response = await scope_env.client.post(scope_env.url, json={
+        "chart_ids": [], "entity_scope": _scope("advertiser", ("C1",)),
+        "options": [{"control_id": name} for name in ("dimension_mode", "entity_ids", "category")],
+    })
+    assert response.status_code == 200, response.text
+    modes, entities, categories = response.json()["options"]
+    assert [value["value"] for value in modes["values"]] == ["brand", "advertiser"]
+    assert modes["validity"]["valid"] == ["advertiser"]
+    assert [value["value"] for value in entities["values"]] == ["Parent"]
+    assert "C2" in {value["value"] for value in categories["values"]}
+    assert categories["validity"]["valid"] == ["C1"]
+
+
+@pytest.mark.parametrize("offset", [0, 1])
+async def test_literal_search_does_not_limit_selected_validity(scope_env: _QueryEnv, offset: int):
+    response = await scope_env.client.post(scope_env.url, json={
+        "chart_ids": [], "audience": "A2",
+        "entity_scope": _scope(entities=("Off", "Missing")),
+        "options": [
+            {"control_id": "entity_ids", "search": "lItErAl 100%_\\v", "offset": offset, "limit": 1},
+            {"control_id": "category", "search": "tAG%_\\", "limit": 1},
+        ],
+    })
+    assert response.status_code == 200, response.text
+    entities, categories = response.json()["options"]
+    assert entities["total_count"] == 1
+    assert [value["value"] for value in entities["values"]] == (["Literal 100%_\\Value"] if offset == 0 else [])
+    assert entities["validity"] == {"control_id": "entity_ids", "valid": ["Off"], "invalid": ["Missing"]}
+    assert categories["total_count"] == 1
+    assert [value["value"] for value in categories["values"]] == ["Tag%_\\One"]
+
+
+@pytest.mark.parametrize("selection", ["omitted", "null", "mixed", "unfinished"])
+async def test_unfinished_marked_chart_sets_refuse_before_data_reads(scope_env: _QueryEnv, selection: str):
+    body: dict[str, Any] = {
+        "audience": "A1", "entity_scope": _scope(), "options": [{"control_id": "entity_ids"}],
+    }
+    if selection == "null":
+        body["chart_ids"] = None
+    elif selection == "mixed":
+        body["chart_ids"] = [scope_env.chart("G01"), scope_env.chart("G11")]
+    elif selection == "unfinished":
+        body["chart_ids"] = [scope_env.chart("G03")]
+    with fx.capture_query_reads(scope_env.maker) as reads:
+        response = await scope_env.client.post(scope_env.url, json=body)
+    assert response.status_code == 422
+    assert response.json()["code"] == ErrorCode.VALIDATION_ERROR
+    assert reads == []
+
+
+@pytest.mark.parametrize("legacy", [{"category": None}, {"advertisers": []}, {"display_brands": []}, {"active_week_threshold": None}])
+async def test_marked_scope_rejects_explicit_legacy_defaults(scope_env: _QueryEnv, legacy: dict[str, Any]):
+    response = await scope_env.client.post(scope_env.url, json={"chart_ids": [], "entity_scope": _scope(), **legacy})
+    assert response.status_code == 422
+    assert response.json()["code"] == ErrorCode.VALIDATION_ERROR
+
+
+async def test_marked_scope_required_and_generation_precedes_scope_refusal(scope_env: _QueryEnv):
+    response = await scope_env.client.post(scope_env.url, json={"chart_ids": []})
+    assert response.status_code == 422
+    assert response.json()["code"] == ErrorCode.VALIDATION_ERROR
+    response = await scope_env.client.post(scope_env.url, json={
+        "chart_ids": [], "expected_generation": {
+            "published_revision": None, "reset_epoch": 0, "definition_revision": 999,
+            "fingerprint": scope_env.result.binding.fingerprint,
+        },
+    })
+    assert response.status_code == 409
+    assert response.json()["code"] == ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT
+
+
+@pytest.mark.parametrize("scope_env", [False], indirect=True)
+async def test_v1_runtime_remains_compatible(scope_env: _QueryEnv):
+    binding = scope_env.result.binding
+    assert definition_fingerprints(binding.snapshot) == _V1_HASHES
+    assert DashboardPackageBinding.model_validate_json(binding.model_dump_json()) == binding
+    async with scope_env.maker() as db:
+        preview = await scope_env.package_service.preview(
+            "theiss", DashboardPackagePreviewRequest(dashboard_id=scope_env.result.dashboard_id), db,
+        )
+        applied = await scope_env.package_service.apply(
+            "theiss", DashboardPackageApplyRequest(dashboard_id=scope_env.result.dashboard_id), db,
+        )
+    assert preview.changes == [] and not applied.changed
+    assert applied.binding == binding
+    response = await scope_env.client.post(scope_env.url, json={"audience": "A1"})
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert "entity_scope" not in payload
+    assert len(payload["charts"]) == 11
+    first = next(chart for chart in payload["charts"] if chart["chart_id"] == scope_env.chart("G01"))
+    assert [group["id"] for group in first["groups"]] == ["others"]
+    for body in (
+        {"chart_ids": [], "entity_scope": _scope()},
+        {"chart_ids": [], "entity_scope": None},
+        {"chart_ids": [], "options": [{"control_id": "category", "search": "C"}]},
+        {"chart_ids": [], "options": [{"control_id": "category", "search": None}]},
+    ):
+        refused = await scope_env.client.post(scope_env.url, json=body)
+        assert refused.status_code == 422
+        assert refused.json()["code"] == ErrorCode.VALIDATION_ERROR
+
+
+def test_resource_marker_requires_valid_controls_and_preserves_data_fingerprint():
+    definition = DashboardPackageDefinition.model_validate_json(json.dumps(_v2_resource_payload()))
+    definition_hash, data_hash = definition_fingerprints(definition)
+    assert definition_hash != _V1_HASHES[0]
+    assert data_hash == _V1_HASHES[1]
+    data = _v2_resource_payload()
+    mode = next(control for control in data["filters"] if control["id"] == "dimension_mode")
+    mode["default"] = "unsupported"
+    with pytest.raises(ValidationError, match="supported static default"):
+        DashboardPackageDefinition.model_validate_json(json.dumps(data))
+
+
+def test_explicit_null_scope_and_search_survive_request_round_trip():
+    request = DashboardPackageQueryRequest.model_validate({
+        "chart_ids": [], "entity_scope": None, "options": [{"control_id": "category", "search": None}],
+    })
+    encoded = request.model_dump_json()
+    payload = json.loads(encoded)
+    assert payload["entity_scope"] is None
+    assert payload["options"][0]["search"] is None
+    restored = DashboardPackageQueryRequest.model_validate_json(encoded)
+    assert "entity_scope" in restored.model_fields_set
+    assert "search" in restored.options[0].model_fields_set
+
+
+@pytest.mark.parametrize("delta", [0, 1])
+def test_original_v1_option_byte_boundary(delta: int):
+    payload: dict[str, Any] = {
+        "chart_ids": [], "measure": None, "audience": None, "category": "X",
+        "advertisers": ["\u00e9" * 256] * 2000, "date_interval": None,
+        "display_brands": [], "profile_year": None, "active_week_threshold": None,
+        "options": [{"control_id": "category", "offset": 0, "limit": 100}],
+        "expected_generation": None,
+    }
+
+    def encode() -> bytes:
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    target = MAX_REQUEST_BYTES + delta
+    full, remaining = divmod(target - len(encode()), 259)
+    payload["advertisers"].extend(["x" * 256] * full)
+    if remaining >= 4:
+        payload["advertisers"].append("x" * (remaining - 3))
+    else:
+        payload["category"] += "x" * remaining
+    encoded = encode()
+    assert len(encoded) == target
+    assert hashlib.sha256(encoded).hexdigest() == _V1_REQUEST_HASHES[delta]
+    if delta == 0:
+        assert DashboardPackageQueryRequest.model_validate(payload).model_dump_json().encode("utf-8") == encoded
+    else:
+        with pytest.raises(ValidationError, match="normalized query exceeds maximum request bytes"):
+            DashboardPackageQueryRequest.model_validate(payload)

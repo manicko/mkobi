@@ -45,7 +45,6 @@ from mkobi.models.dashboard_package import (
     DashboardPackageDataState,
 )
 from mkobi.models.dashboard_query import (
-    DEFAULT_OPTION_PAGE_LIMIT,
     ChartAnnotation,
     ChartResult,
     ComparisonLine,
@@ -60,6 +59,7 @@ from mkobi.models.dashboard_query import (
     OptionPage,
     OptionValue,
     QueryContext,
+    QueryOptionControl,
     QueryScope,
     QueryWeekScope,
     ScatterPoint,
@@ -69,12 +69,15 @@ from mkobi.models.dashboard_query import (
     TypedValue,
 )
 from mkobi.models.enums import (
+    DashboardPackageCapability,
     DashboardPermission,
     DashboardQueryAnnotationKind,
+    DashboardQueryDimensionMode,
     DashboardQueryGroupKind,
     DashboardQueryRowStatus,
     DashboardQueryValueReason,
     ErrorCode,
+    PackageChartKind,
     PackageDenominator,
     PackagePeriodPolicy,
 )
@@ -90,6 +93,12 @@ logger = logging.getLogger(__name__)
 
 # Period policies that share one calendar profile year.
 _PROFILE_PERIODS = frozenset({PackagePeriodPolicy.PROFILE_YEAR})
+_V1_ENTITY_FIELDS = frozenset({"category", "advertisers", "display_brands", "active_week_threshold"})
+_V2_MARKET_CALCULATIONS = frozenset({
+    (PackageChartKind.STACKED_BAR, PackagePeriodPolicy.CALENDAR_YEAR, PackageDenominator.NONE),
+    (PackageChartKind.SHARE_BAR, PackagePeriodPolicy.CALENDAR_YEAR, PackageDenominator.ELIGIBLE_YEAR),
+    (PackageChartKind.BAR_LINE, PackagePeriodPolicy.ISO_WEEK_PREVIOUS_YEAR, PackageDenominator.NONE),
+})
 # The four distinct rating measures, in resource order.
 _DURATION_SCALE_DEFAULT = 20.0
 
@@ -337,7 +346,10 @@ class DashboardQueryService:
         charts = {chart.id: chart for chart in definition.charts}
         measures = {measure.id: measure for measure in definition.metrics.measures}
 
+        self._validate_entity_request(request, definition)
         requested_chart_ids = self._resolve_chart_ids(request, definition)
+        if request.entity_scope is not None:
+            self._validate_v2_chart_set([charts[chart_id] for chart_id in requested_chart_ids])
         await self._verify_graph_ownership(
             requested_chart_ids, graphs, charts, definition, dashboard_id, db
         )
@@ -391,11 +403,51 @@ class DashboardQueryService:
             coverage=coverage,
             total_returned_rows=returned,
             output_limit_reached=output_limit,
+            entity_scope=request.entity_scope,
         )
         await _assembly_checkpoint()
         return response
 
     # --- Planning -----------------------------------------------------------
+
+    @staticmethod
+    def _validate_entity_request(
+        request: DashboardPackageQueryRequest, definition: DashboardPackageDefinition,
+    ) -> None:
+        marked = DashboardPackageCapability.ENTITY_SCOPE_V2 in definition.manifest.required_capabilities
+        if marked:
+            if request.entity_scope is None or _V1_ENTITY_FIELDS.intersection(request.model_fields_set):
+                raise AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    detail="This package requires entity_scope without legacy entity fields",
+                )
+        elif "entity_scope" in request.model_fields_set:
+            raise AppException(ErrorCode.VALIDATION_ERROR, detail="This package does not support entity_scope")
+
+        controls = {control.id: control for control in definition.filters}
+        for page in request.options:
+            if "search" not in page.model_fields_set:
+                continue
+            control = controls.get(page.control_id)
+            if not marked or control is None or not (
+                control.field == "category" or control.parameter == "entity_ids"
+            ):
+                raise AppException(ErrorCode.VALIDATION_ERROR, detail="Search is not supported for this option control")
+
+    @staticmethod
+    def _validate_v2_chart_set(charts: list[PackageChartDefinition]) -> None:
+        unsupported = [
+            chart.id for chart in charts
+            if (chart.kind, chart.period, chart.denominator) not in _V2_MARKET_CALCULATIONS
+            or chart.segment_field is not None
+            or (chart.kind == PackageChartKind.BAR_LINE and not chart.previous_year_total_line)
+        ]
+        if unsupported:
+            raise AppException(
+                ErrorCode.VALIDATION_ERROR,
+                detail="Entity scope is not supported for every requested chart",
+                details={"charts": unsupported},
+            )
 
     def _resolve_chart_ids(
         self, request: DashboardPackageQueryRequest, definition: DashboardPackageDefinition
@@ -552,6 +604,7 @@ class DashboardQueryService:
             date_start=request.date_interval.start if request.date_interval else None,
             date_end=request.date_interval.end if request.date_interval else None,
             display_brands=tuple(request.display_brands),
+            entity_scope=request.entity_scope,
         )
 
     def _chart_scope(
@@ -568,6 +621,7 @@ class DashboardQueryService:
             date_end=None if is_scatter else scope_base.date_end,
             profile_year=None if is_scatter else profile_year,
             display_brands=scope_base.display_brands,
+            entity_scope=scope_base.entity_scope,
         )
 
     # --- Chart dispatch -----------------------------------------------------
@@ -988,7 +1042,10 @@ class DashboardQueryService:
             )
         group_ids = {str(row.key["group"]) for row in rows if "group" in row.key}
         group_ids.update(point.group.id for point in scatter_points)
-        groups = [GroupIdentity.brand(gid[6:]) for gid in sorted(group_ids) if gid.startswith("brand:")]
+        groups: list[GroupIdentity] = []
+        for group_id in sorted(group_ids - {"others"}):
+            kind, _, value = group_id.partition(":")
+            groups.append(GroupIdentity(kind=DashboardQueryGroupKind(kind), value=value, id=group_id, label=value))
         if "others" in group_ids:
             groups.append(GroupIdentity.others("OTHERS"))
         return (
@@ -1031,29 +1088,33 @@ class DashboardQueryService:
                 raise AppException(ErrorCode.VALIDATION_ERROR, detail="Unknown option control")
             pages.append(
                 await self._option_page(
-                    control, common_graph_id, dashboard_id, scope_base, request, db
+                    control, common_graph_id, dashboard_id, scope_base, request, page_request, db,
                 )
             )
         return pages
 
     async def _option_page(
         self, control: PackageFilterDefinition, graph_id: UUID, dashboard_id: UUID, scope_base: RowScope,
-        request: DashboardPackageQueryRequest, db: AsyncSession,
+        request: DashboardPackageQueryRequest, page_request: QueryOptionControl, db: AsyncSession,
     ) -> OptionPage:
         """Page alternative candidates and validate selections against the full context."""
-        dim_key = self._option_dim_key(control)
         context = self._option_context(control, scope_base)
-        selected = self._selected_values(control, request)
-        offset, limit = self._page_window(request, control.id)
-        if control.parameter == "measure" or control.options_from_data is False:
+        selected = self._own_selections(control, request)
+        offset, limit = page_request.offset, page_request.limit
+        if request.entity_scope is not None and control.parameter == "dimension_mode":
+            complete = [mode.value for mode in DashboardQueryDimensionMode]
+            count = len(complete)
+            page = complete[offset:offset + limit]
+        elif control.parameter == "measure" or control.options_from_data is False:
             values = self._static_option_values(control)
             complete = self._static_complete_values(control)
             count = len(values)
             page = values[offset:offset + limit]
         else:
+            dim_key = self._option_dim_key(control, request)
             count, page, complete = await self.repo.option_page(
                 graph_id, dashboard_id, dim_key, context,
-                self._own_selections(control, request), tuple(selected), offset, limit, db,
+                selected, selected, offset, limit, db, search=page_request.search,
             )
         valid_values = set(complete)
         return OptionPage(
@@ -1079,17 +1140,10 @@ class DashboardQueryService:
         return []
 
     @staticmethod
-    def _page_window(
-        request: DashboardPackageQueryRequest, control_id: str
-    ) -> tuple[int, int]:
-        for item in request.options:
-            if item.control_id == control_id:
-                return item.offset, item.limit
-        return 0, DEFAULT_OPTION_PAGE_LIMIT
-
-    @staticmethod
-    def _option_dim_key(control: PackageFilterDefinition) -> str:
+    def _option_dim_key(control: PackageFilterDefinition, request: DashboardPackageQueryRequest) -> str:
         """The allowlisted JSONB/derived key for a data-derived control."""
+        if request.entity_scope is not None and control.parameter == "entity_ids":
+            return request.entity_scope.dimension_mode.value
         if control.field == "year":
             return "year"
         if control.field == "date":
@@ -1100,6 +1154,13 @@ class DashboardQueryService:
         self, control: PackageFilterDefinition, request: DashboardPackageQueryRequest
     ) -> tuple[str, ...]:
         """The values a control's own selection excludes from discovery."""
+        if request.entity_scope is not None:
+            if control.field == "category":
+                return tuple(request.entity_scope.category_ids)
+            if control.parameter == "entity_ids":
+                return tuple(request.entity_scope.entity_ids)
+            if control.parameter == "dimension_mode":
+                return (request.entity_scope.dimension_mode.value,)
         if control.field == "audience":
             return (request.audience,) if request.audience else ()
         if control.field == "category":
@@ -1109,19 +1170,6 @@ class DashboardQueryService:
         if control.field == "brand":
             return tuple(request.display_brands)
         return ()
-
-    def _selected_values(
-        self, control: PackageFilterDefinition, request: DashboardPackageQueryRequest
-    ) -> list[str]:
-        if control.field == "audience":
-            return [request.audience] if request.audience else []
-        if control.field == "category":
-            return [request.category] if request.category else []
-        if control.field == "advertiser":
-            return list(request.advertisers)
-        if control.field == "brand":
-            return list(request.display_brands)
-        return []
 
     def _option_context(self, control: PackageFilterDefinition, scope_base: RowScope) -> RowScope:
         """Applicable row context with the control's own field excluded.
@@ -1133,6 +1181,9 @@ class DashboardQueryService:
         Measure/display-brand selection never restricts eligibility, so display
         brands are cleared here.
         """
+        entity_scope = scope_base.entity_scope
+        if entity_scope is not None and control.field == "category":
+            entity_scope = entity_scope.model_copy(update={"category_ids": []})
         return RowScope(
             audience=None if control.field == "audience" else scope_base.audience,
             measure=scope_base.measure,
@@ -1142,6 +1193,7 @@ class DashboardQueryService:
             date_end=None if control.field == "date" else scope_base.date_end,
             profile_year=None,
             display_brands=(),
+            entity_scope=entity_scope,
         )
 
     # --- Coverage -----------------------------------------------------------
@@ -1200,7 +1252,7 @@ class DashboardQueryService:
     def _group_id(kind: str, value: str | None) -> str:
         if kind == DashboardQueryGroupKind.OTHERS.value or value is None:
             return "others"
-        return f"brand:{value}"
+        return f"{kind}:{value}"
 
 
 

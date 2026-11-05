@@ -599,7 +599,7 @@ class IDashboardQueryRepository(Protocol):
     async def option_page(
         self, graph_id: UUID, dashboard_id: UUID, dim_key: str, context: "RowScope",
         exclude_values: tuple[str, ...], selected_values: tuple[str, ...],
-        offset: int, limit: int, db: AsyncSession,
+        offset: int, limit: int, db: AsyncSession, *, search: str | None = None,
     ) -> tuple[int, list[str], list[str]]: ...
 
     async def scatter_group_count(

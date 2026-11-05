@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from mkobi.models.enums import (
     AggregationFunctionEnum,
+    DashboardPackageCapability,
+    DashboardQueryDimensionMode,
     OrientationEnum,
     PackageBindingKind,
     PackageChartKind,
@@ -347,7 +349,48 @@ class DashboardPackageDefinition(ResourceModel):
         _unique(placed_filters, "control placements")
         if set(placed_charts) != set(charts) or set(placed_filters) != set(filters):
             raise ValueError("Layout must place every chart and control exactly once")
+        if DashboardPackageCapability.ENTITY_SCOPE_V2 in self.manifest.required_capabilities:
+            self._validate_entity_scope_controls(set(charts))
         return self
+
+    def _validate_entity_scope_controls(self, chart_ids: set[str]) -> None:
+        if not {"category", "brand", "advertiser"}.issubset(self.processing.base_grain):
+            raise ValueError("Entity scope requires category, brand and advertiser in the base grain")
+        categories = [
+            control for control in self.filters
+            if control.binding == PackageBindingKind.ROW and control.field == "category"
+        ]
+        modes = [
+            control for control in self.filters
+            if control.binding == PackageBindingKind.PARAMETER and control.parameter == "dimension_mode"
+        ]
+        entities = [
+            control for control in self.filters
+            if control.binding == PackageBindingKind.PARAMETER and control.parameter == "entity_ids"
+        ]
+        if any(len(controls) != 1 for controls in (categories, modes, entities)):
+            raise ValueError("Entity scope requires one category, mode and entity control")
+        category, mode, entity = categories[0], modes[0], entities[0]
+        if any(
+            control.scope != PackageScope.GLOBAL or set(control.chart_ids) != chart_ids
+            for control in (category, mode, entity)
+        ):
+            raise ValueError("Entity scope controls must be global and apply to every chart")
+        if (
+            mode.kind != PackageControlKind.SELECT
+            or mode.multiple
+            or mode.options_from_data
+            or mode.default not in tuple(member.value for member in DashboardQueryDimensionMode)
+        ):
+            raise ValueError("Entity mode control requires a supported static default")
+        if any(
+            control.kind != PackageControlKind.MULTISELECT
+            or not control.multiple
+            or not control.empty_means_all
+            or not control.options_from_data
+            for control in (category, entity)
+        ):
+            raise ValueError("Category and entity controls must be data-driven multi-selects with empty meaning all")
 
 
 def _unique(values: list[str], context: str) -> None:

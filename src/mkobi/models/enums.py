@@ -523,16 +523,28 @@ class DashboardQueryAnnotationKind(StrEnum):
     STACK_TOTAL = "stack_total"
 
 
+class DashboardPackageCapability(StrEnum):
+    """Recognized capabilities of a frozen dashboard package."""
+
+    ENTITY_SCOPE_V2 = "entity_scope_v2"
+
+
+class DashboardQueryDimensionMode(StrEnum):
+    """Allowed real entity dimensions for managed queries."""
+
+    BRAND = "brand"
+    ADVERTISER = "advertiser"
+
+
 class DashboardQueryGroupKind(StrEnum):
     """Collision-free display group identity for managed chart results.
 
-    A real selected clean brand named ``OTHERS`` is ``kind=BRAND`` with
-    ``value=OTHERS``; every unselected brand is pooled into one ``kind=OTHERS``
-    group whose ``value`` is null. Identifying a group solely by its visible
-    label would let those two collide.
+    A real entity named ``OTHERS`` retains its dimension and exact value. The
+    pooled group has ``kind=OTHERS`` and a null value.
     """
 
     BRAND = "brand"
+    ADVERTISER = "advertiser"
     OTHERS = "others"
 
 

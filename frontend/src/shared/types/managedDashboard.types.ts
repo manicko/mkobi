@@ -18,6 +18,7 @@
 import type {
   DashboardQueryAnnotationKind,
   DashboardQueryCoverage,
+  DashboardQueryDimensionMode,
   DashboardQueryGroupKind,
   DashboardQueryRowStatus,
   DashboardQueryValueReason,
@@ -71,6 +72,14 @@ export interface QueryOptionControl {
   control_id: string
   offset: number
   limit: number
+  search?: string | null
+}
+
+/** Market categories and display selection for an opted-in V2 definition. */
+export interface QueryEntityScope {
+  dimension_mode: DashboardQueryDimensionMode
+  category_ids: string[]
+  entity_ids: string[]
 }
 
 /**
@@ -93,6 +102,7 @@ export interface DashboardPackageQueryRequest {
   active_week_threshold?: Finite | null
   options?: QueryOptionControl[]
   expected_generation?: ExpectedGeneration | null
+  entity_scope?: QueryEntityScope | null
 }
 
 /**
@@ -125,10 +135,8 @@ export interface PresentTypedValue extends TypedValue {
 /**
  * Collision-free display group identity.
  *
- * ``id`` is ``brand:<exact name>`` for a real brand (including a brand whose
- * visible label is literally ``OTHERS``) and ``others`` for the single pooled
- * group. ``value`` is the exact brand name for {@link DashboardQueryGroupKind}
- * ``BRAND`` and ``null`` for ``OTHERS``.
+ * A real group is keyed by its dimension and exact name, including a literal
+ * ``OTHERS`` label. The synthetic pool is keyed by ``others`` with a null value.
  */
 export interface GroupIdentity {
   kind: DashboardQueryGroupKind
@@ -341,6 +349,7 @@ export interface DashboardPackageQueryResponse {
   coverage: CoverageMetadata
   total_returned_rows: number
   output_limit_reached: boolean
+  entity_scope?: QueryEntityScope
 }
 
 /**

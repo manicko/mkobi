@@ -198,6 +198,17 @@ export const PackageEntityKind = {
 } as const
 export type PackageEntityKind = (typeof PackageEntityKind)[keyof typeof PackageEntityKind]
 
+export const DashboardPackageCapability = {
+  ENTITY_SCOPE_V2: 'entity_scope_v2',
+} as const
+export type DashboardPackageCapability = (typeof DashboardPackageCapability)[keyof typeof DashboardPackageCapability]
+
+export const DashboardQueryDimensionMode = {
+  BRAND: 'brand',
+  ADVERTISER: 'advertiser',
+} as const
+export type DashboardQueryDimensionMode = (typeof DashboardQueryDimensionMode)[keyof typeof DashboardQueryDimensionMode]
+
 /**
  * Managed-query display group identity, mirroring the backend
  * ``DashboardQueryGroupKind`` (``src/mkobi/models/enums.py``). A real selected
@@ -206,6 +217,7 @@ export type PackageEntityKind = (typeof PackageEntityKind)[keyof typeof PackageE
  */
 export const DashboardQueryGroupKind = {
   BRAND: 'brand',
+  ADVERTISER: 'advertiser',
   OTHERS: 'others',
 } as const
 export type DashboardQueryGroupKind = (typeof DashboardQueryGroupKind)[keyof typeof DashboardQueryGroupKind]
