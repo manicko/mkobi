@@ -13,7 +13,7 @@ related:
 
 Reconcile the supplied design with the managed dashboard already in the repository. This is the design delta to [plan 23](23-theiss-dashboard-implementation-execution.md). The [primary Markdown requirements](design/MKOBI_REQUIREMENTS_V2.md) govern the delta. The prototype and screenshots establish appearance. Their numbers are illustrative. The original PDF establishes the chart families.
 
-**Status.** Independent preflight approved the dormant DV2-1A implementation on 2026-11-05. The V1 coverage baseline passed. [Product decisions](../problems/02_theiss_dashboard_design_v2_spec.md), [backend review](_code-context/design-v2-backend-review-2026-11-04.md) and [frontend review](_code-context/design-v2-frontend-review-2026-11-04.md).
+**Status.** Dormant entity scope and market rank are accepted at `d0f63624` and `22ec1aef`. The V1 coverage baseline passed. Comparable YTD and structure calculations are next. [Product decisions](../problems/02_theiss_dashboard_design_v2_spec.md), [backend review](_code-context/design-v2-backend-review-2026-11-04.md), [frontend review](_code-context/design-v2-frontend-review-2026-11-04.md) and [calculator handoff](_code-context/design-v2-calculator-handoff-2026-11-05.md).
 
 ## Current baseline
 
@@ -59,8 +59,11 @@ The numbered layout in sections 3 and 10 and both supplied mockups specify pairs
 | DV2-1A · Entity scope and discovery | DV2-0 | Implement the closed additive scope, mode-aware query-time fold and contextual options on the existing route. Exercise the capability with trusted test definitions while the distributed definition remains V1. | Browser-free API tests for both modes, category OR, typed identities, selection and denominators, search and paging, explicit zero, limits and generation conflicts. |
 | DV2-1B · Market rank | DV2-1A | Rank named groups for G01/G02/G04 from one complete market scope in the authorized snapshot. Preserve the existing G04 prior comparison and reuse the group order in the server response. | Literal totals and rank, ties, Others placement, equivalent chart subsets, no duplicate contributions, complete bounded results and V1 regressions. |
 | DV2-1-VERIFY · Accept the scope and rank | DV2-1A and DV2-1B | Independently verify the additive API and frozen V1 behaviour before proceeding to the remaining calculators. | Confirm exact generation and ownership checks, totals, bounds, V1 no-op compatibility and shared TypeScript mirrors. |
-| DV2-2 · Chart calculations | DV2-1-VERIFY | Add separate G03 YTD window selection, one calendar-year structure scope, shared structure rank, channel layer rank and one-year G11 points and centres. Preserve G04 ISO prior comparison and duration Av semantics. | Literal cross-year and leap-day windows, partial/no-data coverage, prior week 53, unequal-weight scatter example, zero weeks, group pooling, two audiences and four measures. Assert the exact values sent to the UI. |
-| DV2-3 · Managed presentation | DV2-2 | Update managed controls, host/query keys, layout, cards, chart conversion and renderer using resource capabilities. Apply the specified order and labels, stable palette identities, legend positioning and real scatter axes. Use an atomic civil-date range and an independently scoped structure year. | Headless control/HTTP tests and callable palette/figure tests. Section-year changes query only G05–G11. Palette changes trigger no data request. Actual Plotly checks cover the axis intersection, long legends, colour identity, supported interactions and target viewports. |
+| DV2-2A · Comparable YTD | DV2-1-VERIFY | Add G03's observed cutoff, bounded comparable windows and latest-year rank. | Literal leap-day, omitted-year, observed-zero and limit cases. |
+| DV2-2B1 · Structure year and channels | DV2-2A | Share calendar scope and named rank across G05–G10. Add G10 channel order. | Exact scopes, ratios and channel order, plus duration and Unknown regressions. |
+| DV2-2B2 · Observed-week scatter | DV2-2B1 | Reuse structure scope and return bounded G11 points with full-market centres. | Literal weighted-centre, zero-week and ISO-year boundary cases. |
+| DV2-2-VERIFY · Accept calculators | DV2-2B2 | Independently check all marked families, existing V1 compatibility and dormant release safety. | Headless full-set, focused regressions and literal fingerprint checks. |
+| DV2-3 · Managed presentation | DV2-2-VERIFY | Update managed controls, host/query keys, layout, cards, chart conversion and renderer using resource capabilities. Apply the specified order and labels, stable palette identities, legend positioning and real scatter axes. Use an atomic civil-date range and an independently scoped structure year. | Headless control/HTTP tests and callable palette/figure tests. Section-year changes query only G05–G11. Palette changes trigger no data request. Actual Plotly checks cover the axis intersection, long legends, colour identity, supported interactions and target viewports. |
 | DV2-4 · Dashboard export | DV2-3 | Keep per-chart PNG. Capture a complete consistent set of eleven figures, active filters, scope and palette for a full PDF. Expose a callable export seam shared by UI commands. Keep page composition separate from query calculations. | Headless tests for snapshot integrity, generation changes, order and palette. Render and inspect PNG and PDF for legibility, pagination and preserved values. |
 | DV2-5 · Integrate and accept | DV2-3 and DV2-4 | Reconcile the B05 verifier, B06 host/cache work and B07 real-data acceptance with the revised query contract. Update capability inventory/playbook only for changed public contracts. | Current full frontend coverage, backend contract/integration and static checks, synthetic live API and browser verification, then the original real-data acceptance under plan 23. |
 
@@ -112,7 +115,8 @@ These task records live in this plan. Run the slices sequentially with one imple
 ```yaml
 id: DV2-1A
 title: Add capability-gated entity scope and discovery
-status: in_progress
+status: complete
+implementation_commit: d0f63624
 priority: high
 depends_on: [DV2-0]
 source_reference: .ai/plans/26-theiss-dashboard-design-v2-execution.md
@@ -162,7 +166,8 @@ tests_to_run:
 ```yaml
 id: DV2-1B
 title: Return one bounded server market rank
-status: pending
+status: complete
+implementation_commit: 22ec1aef
 priority: high
 depends_on: [DV2-1A]
 source_reference: .ai/plans/26-theiss-dashboard-design-v2-execution.md
@@ -179,15 +184,17 @@ files:
   - path: tests/dashboard_packages/test_dashboard_query_entity_scope.py
     targets: [shared market rank and subset cases]
 changes:
-  - Compute named volume rank once from one verified common retained graph within the current request snapshot. Use the complete filtered period and selected measure and sort by descending volume then stable entity ID ascending.
+  - Compute named volume rank once per marked chart request inside the owned snapshot, after resolving and checking the full requested set. Select the first matching market capability from the complete frozen definition, independent of the requested chart subset or layout. The current Theiss definition resolves to the annual volume graph. Require the common retained grain and selected measure. Reuse the existing full mapping ownership check.
+  - Use the global dates, audience, category set, mode and named selection. Exclude the synthetic pool in SQL, group observed real values and sum the selected measure. Order by volume descending, then canonical value ascending with deterministic C collation. Keep observed zero and omit absent selections. Reuse the existing count-before-fetch helper and transfer only identities within the smaller graph and total row budget. Options-only and V1 requests do not compute the rank.
   - Define market_entity_rank on the query repository protocol and implementation with graph ID, dashboard ID, RowScope, budget and session arguments. Return the exact named-group count and the ordered named IDs within budget, or the count and an empty result on overflow. Keep any affected test doubles aligned.
   - Select the affected market families through their declared annual-total, annual-share and weekly comparison capabilities. Project the same rank onto the groups observed for each result. Append the synthetic pool and keep the prior line separate.
-  - Bound rank transfer and retain the existing OUTPUT_LIMIT behaviour. Reuse the rank across results and preserve the V1 ordering branch. Leave comparable YTD and structure-specific ranks to DV2-2.
+  - Preserve each chart's counted result rows when refusing overflow. Rank cardinality cannot substitute for chart row count. For equivalent retained grains, every same-scope chart has at least one row per observed named group. Fail closed if an apparently complete result is missing a required rank identity. Preserve the V1 ordering branch. Comparable YTD and structure ranks belong to DV2-2.
 acceptance_criteria:
-  - Combined and separate G01/G02/G04 requests produce the same named order for one generation and scope, with deterministic ties and Others last in the bottom-to-top group list.
+  - Combined and separate G01/G02/G04 requests produce the same named order for one generation and scope, with deterministic ties and Others last in the bottom-to-top group list. Spy through the real repository to prove a single rank call and the same canonical runtime graph for G02-only and G04-only. Confirm no rank call for V1, options-only and refused mixed requests.
   - Literal amounts and denominators survive ordering. Missing groups have no fabricated rows. G04 retains its full-market prior comparison.
-  - Rank is computed before transfer limits, and an overflow never produces a partial order or false totals. Work stays inside the existing snapshot and deadline.
+  - Fixtures distinguish selected measures, date-period crossovers, equal totals, excluded high-volume category/audience values, real zero and absent names. Rank is computed before transfer limits. Use an overflow with more chart bucket rows than rank entries to prove the refusal retains the actual chart count. Work stays inside the existing snapshot and deadline.
 tests_to_run:
+  - tests/dashboard_packages/test_dashboard_query_entity_scope.py for the marked fixture and rank authority
   - tests/dashboard_packages/test_dashboard_query_calculations.py for rank and bound fixtures
   - tests/dashboard_packages/test_dashboard_query_api.py and test_dashboard_query_snapshot.py for subset, generation and ownership proofs
 ```
@@ -196,7 +203,7 @@ tests_to_run:
 id: DV2-1-VERIFY
 title: Verify additive entity scope and market rank
 type: verification
-status: pending
+status: complete
 depends_on: [DV2-1A, DV2-1B]
 verifies: [DV2-1A, DV2-1B]
 verification_steps:
@@ -209,7 +216,111 @@ pass_criteria:
 failure_action: Return the failing slice to the implementor before starting DV2-2.
 ```
 
+## DV2-2 · Calculator tasks
+
+Use [spec 02](../problems/02_theiss_dashboard_design_v2_spec.md) and the [calculator handoff](_code-context/design-v2-calculator-handoff-2026-11-05.md). Each slice requires independent preflight before edits and acceptance before its successor. Keep task records here. Use trusted marked test definitions on `dashboard_queries.package_query_endpoint` with stable chart IDs, order, dimensions, measures and processor. Retain the distributed V1 resource, request fields, route, storage grain and schema. All reductions use one verified graph each inside the existing authorized Repeatable Read snapshot, with the existing deadline and generation checks. Before any option lookup or reduction, reject the whole marked request with `VALIDATION_ERROR` if the resolved chart set includes an unfinished family. This covers mixed requests and omitted or null `chart_ids` resolving to all charts. Keep V1 dispatch unchanged.
+
+### DV2-2A · Comparable YTD
+
+```yaml
+id: DV2-2A
+title: Calculate comparable YTD on the G03 graph
+type: implementation
+status: in_progress
+depends_on: [DV2-1-VERIFY]
+risk_level: high
+semantic_targets:
+  - src/mkobi/models/enums.py::PackagePeriodPolicy
+  - src/mkobi/dashboard_packages/models.py::PackageChartDefinition.validate_calculation, DashboardPackageDefinition.validate_references
+  - src/mkobi/interfaces/repository_interfaces.py::IDashboardQueryRepository.comparable_ytd_bounds, comparable_ytd_totals (add)
+  - src/mkobi/db/repositories/dashboard_query_repo.py::DashboardQueryRepository.comparable_ytd_bounds, comparable_ytd_totals (add)
+  - src/mkobi/services/dashboard_query_service.py::DashboardQueryService._validate_v2_chart_set, _query_in_snapshot, _chart_result, _finalize, _comparable_ytd_chart (add)
+  - src/mkobi/models/dashboard_query.py::ChartResult and frontend/src/shared/types/managedDashboard.types.ts::ChartResult
+  - frontend/src/shared/types/api.types.ts::PackagePeriodPolicy
+  - tests/dashboard_packages/test_dashboard_query_comparable_ytd.py (add), test_dashboard_query_entity_scope.py and affected protocol doubles
+```
+
+- Admit trusted `grouped_bar` / `comparable_ytd` / `none` with no segment under `entity_scope_v2`. Keep G03 outside `_V2_MARKET_CALCULATIONS`. Dispatch it before legacy annual fallback. Move marked measure validation out of the market-rank branch so all marked chart requests remain checked. Call `_market_rank_source` for market rank only when a market-rank chart is requested. G03-only requests use G03's own verified graph and rank.
+- Read `MIN/MAX` eligible dates with one cutoff query on G03, applying global date bounds, audience and category union and ignoring entity display selection. No observations yield `EMPTY` with no YTD payload. The comparison years run from the requested start year, or the earliest observed year without an interval, through `cutoff.year`. Reduce the same eligible audience and categories with global date bounds replaced by the bound year range and `month < cutoff.month OR (month = cutoff.month AND day <= cutoff.day)`. Derive from civil dates before grouping. This handles February 29 in non-leap years without constructing invalid dates in SQL. Use one set-based relation grouped by `(year, group_kind, group_value)` with the existing display fold and full-market observed `MIN/MAX(date)` for each represented year. Reuse `_count_and_fetch`. Transfer no daily rows and issue no per-year queries.
+- Keep `TypedRow` keys `year`, `group` and `values.value`. Omit unobserved groups and years, preserve observed zero, rank cutoff-year names by volume descending then canonical ID ascending, append older-only names in canonical order, then Others. After a complete bounded fetch, build `ChartResult.comparable_ytd` with `cutoff` and chronological `windows` containing `year`, `start`, `end`, `observed_start`, `observed_end`. `start` is January 1 and `end` is the cutoff month/day clamped to the calendar year's valid date. Omit the field from V1, unrelated charts and overflow using local serialization. Extend `ChartResult.limit_carries_no_payload` and retain V1 null/default wire fields.
+- Independent preflight approved the G03 contract. Use inclusive date bounds that also work for year 9999, and preserve the typed OpenAPI response when omitting the new field. Verify that an unselected entity can set the cutoff, reject a comparable tuple with an invalid declaration or missing capability, and move the unfinished-family fixture to a profile chart.
+- Test April 2021–December 2024 with cutoff `2024-02-29`, January 2021 A=60, February 28 2021 Zero=0 and March 1 2021 excluded. Expect 2021 window end `2021-02-28` and observed January start/February 28 end. Omit 2022 with only October data, missing 2023 and 2020 outside the range. Later excluded-audience and excluded-category rows leave cutoff unchanged. With 2024 A=1 and B=9, rank B ahead of A. Cover canonical ties, older-only names, Others, absent pairs, omitted interval, empty interval and exact group/year count refusal with no payload or budget charge. Compare G03 alone and with completed market charts. G05–G11 still fail whole-set validation.
+
+Run `.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_comparable_ytd.py tests/dashboard_packages/test_dashboard_query_entity_scope.py tests/dashboard_packages/test_dashboard_query_calculations.py -q`.
+
+### DV2-2B1 · Structure year and channels
+
+```yaml
+id: DV2-2B1
+title: Share the structure scope and rank across G05–G10
+type: implementation
+status: planned
+depends_on: [DV2-2A]
+blocked_by: [Independent DV2-2B1 preflight]
+risk_level: high
+semantic_targets:
+  - src/mkobi/services/dashboard_query_service.py::DashboardQueryService._validate_v2_chart_set, _query_in_snapshot, _market_rank_source, _profile_chart, _sort_profile_rows, _finalize, _resolve_v2_structure_scope (add)
+  - src/mkobi/interfaces/repository_interfaces.py::IDashboardQueryRepository.profile_segments
+  - src/mkobi/db/repositories/dashboard_query_repo.py::DashboardQueryRepository.latest_profile_year, market_entity_rank, profile_segments, duration_family_totals
+  - src/mkobi/models/dashboard_query.py::ChartResult and frontend/src/shared/types/managedDashboard.types.ts::ChartResult
+  - tests/dashboard_packages/test_dashboard_query_structure.py (add), test_dashboard_query_entity_scope.py and affected protocol doubles
+```
+
+- Admit only `profile_year` / `display_group` with `stacked_bar` and `duration_seconds` or `share_bar` and one of `ad_type`, `distribution`, `prime_status`, `position`, `channel`. Resolve one year and one named rank for the requested structure set, including G10-only, from the verified canonical common-grain source. Default via one `latest_profile_year` read in the global market scope. Honor explicit 1–9999 even when empty. Set each `QueryScope.profile_year` and intersect the inclusive global range with January 1–December 31. A disjoint range yields `EMPTY` with the year and absent date bounds. No eligible default year also yields `EMPTY`. Skip structure year and rank reads on options-only or G01–G04-only calls. Year options derive from global dates with their own selection excluded.
+- Use `market_entity_rank` once on the narrowed structure scope and project that order onto present identities. Append Others when present. Preserve each chart's own exact refusal count on rank overflow and fail closed if a complete result misses a required identity. Reuse the full per-group share and duration reductions, including `duration_scale_seconds * sum(standard) / sum(raw)`, observed zero-duration rows and `ZERO_DENOMINATOR`. Keep G08 `Unknown` distinct through the fold.
+- For G10 add keyword-only `rank_segments: bool = False` to `profile_segments`. When enabled, order the complete SQL fold by summed rating volume per canonical channel descending and channel ID ascending on ties. Use segment totals rather than shares. Include contributions in Others once and preserve canonical suffix merging. Assemble `ChartResult.segment_order` bottom-to-top from the bounded SQL result before V1 row sorting can change encounter order. Apply the same omission and limit-payload checks as G03. DV2-3 owns legend reversal. Keep G11 refused at this checkpoint.
+- Test shared scope, one year/rank resolution and identical values together or separately, with two audiences, both modes and all four measures. Verify explicit disjoint year, omitted year, ties, zeros, per-chart overflow, canonical graph use and unchanged G01–G04 on structure year change. In G10, A has Ch-A=7 and Ch-B=2, and pooled B has Ch-B=12. Expect order Ch-B then Ch-A, A shares `7/9` and `2/9` respectively for Ch-A and Ch-B, and Others' Ch-B share `1`. Add suffix merge and canonical tie cases. In G05 use duration 0 (raw 4, standard 0) and duration 20 (raw 6, standard 6) with scale 20, and assert widths 4 and 6, shares `0.4` and `0.6`, Av 12 seconds and a separate zero-raw case. Assert G08 Unknown retains its value and share after pooling.
+
+Run `.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_structure.py tests/dashboard_packages/test_dashboard_query_entity_scope.py tests/dashboard_packages/test_dashboard_query_options.py tests/dashboard_packages/test_dashboard_query_calculations.py -q`.
+
+### DV2-2B2 · Observed-week scatter
+
+```yaml
+id: DV2-2B2
+title: Calculate calendar-year G11 points and market centres
+type: implementation
+status: planned
+depends_on: [DV2-2B1]
+blocked_by: [Independent DV2-2B2 preflight]
+risk_level: high
+semantic_targets:
+  - src/mkobi/models/enums.py::PackageDenominator and frontend/src/shared/types/api.types.ts::PackageDenominator
+  - src/mkobi/dashboard_packages/models.py::PackageChartDefinition.validate_calculation, DashboardPackageDefinition.validate_references
+  - src/mkobi/interfaces/repository_interfaces.py::IDashboardQueryRepository.profile_scatter (add)
+  - src/mkobi/db/repositories/dashboard_query_repo.py::DashboardQueryRepository.profile_scatter (add)
+  - src/mkobi/services/dashboard_query_service.py::DashboardQueryService._validate_v2_chart_set, _chart_result, _resolve_v2_structure_scope, _finalize, _profile_scatter_chart (add)
+  - src/mkobi/models/dashboard_query.py::ChartResult and frontend/src/shared/types/managedDashboard.types.ts::ChartResult
+  - tests/dashboard_packages/test_dashboard_query_structure.py, test_dashboard_query_entity_scope.py and affected protocol doubles
+```
+
+- Admit trusted `scatter` / `profile_year` / `observed_weeks`, without segment, legacy scatter config or arrows, only under `entity_scope_v2`. Validate and dispatch before generic profile and legacy scatter. Preserve V1 scatter threshold validation and arrays. Use the same verified structure scope and rank, including G11-only requests.
+- Filter dates before grouping the normalized real entity and `(ISO year, ISO week)`. Reduce each entity to total rating `R` and distinct observed week count `W`, including a zero-rating week once across selected categories and channels. Compute `N`, `sum(R)`, `sum(W)` over the complete real-entity relation before applying entity selection. Count visible points and transfer only bounded visible entity aggregates and one scalar summary. Order points by the shared named rank. Keep real `OTHERS` identities addressable and exclude the synthetic Others point.
+- Return `ChartResult.profile_scatter` with `year`, ordered points (`group`, `total_rating`, `observed_weeks`, `aww = R/W`), and typed `x_center = sum(W)/N`, `y_center = sum(R)/sum(W)`. Use the visible point count for `true_row_count` and budget. An empty visible set can carry populated full-market centres. A resolved year with no eligible entities carries `NO_DATA` centres. An unresolved year returns `EMPTY` without the payload. Include point identities in `_finalize`'s group list and avoid fabricated rows. Apply local omission and `limit_carries_no_payload` as above. Preserve legacy arrays and zero-row allocation.
+- Test A `(R=500,W=5)` and B `(800,10)` with points `(5,100)`, `(10,80)` and centres `(7.5,1300/15)`, unchanged when only A is selected. Add C `(0,1,0)` for rating/weeks/AWW and expect centres `(16/3,1300/16)` even when C's week is duplicated across channels/categories. Verify January 1 and December 31 of 2018 count as distinct week-1 observations, partial-week clipping, a real `OTHERS` identity, omitted selection, no visible points, no eligible data, a single entity and exact visible-point refusal. Check that a refused chart leaves the later chart's layout-order budget available. Compare G11-only against the combined structure set.
+
+Run `.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_structure.py tests/dashboard_packages/test_dashboard_query_entity_scope.py tests/dashboard_packages/test_dashboard_query_calculations.py tests/dashboard_packages/test_dashboard_query_deadline.py -q`.
+
+### DV2-2-VERIFY · Calculator acceptance
+
+```yaml
+id: DV2-2-VERIFY
+title: Verify the marked calculator set and V1 compatibility
+type: verification
+status: planned
+depends_on: [DV2-2B2]
+verifies: [DV2-2A, DV2-2B1, DV2-2B2]
+failure_action: Return failing slices before starting DV2-3.
+```
+
+- Check the implemented family gates at each slice, then exercise omitted and explicit full chart sets with a complete marked fixture. Preserve G04 clipping, full prior ISO week, missing prior week 53 and observed zero. Check graph mapping ownership, ACL, generation, deadline, and per-chart/total limits (defaults 2,000/20,000) using complete relation counts and layout-order allocation. Verify no daily rows, entity-week rows or unselected entity lists cross the repository boundary.
+- Reassert the literal DV2-0 V1 definition/data hashes, exact V1 byte boundary, V1 response shape, saved binding, queued publication fence and V1 no-op lifecycle. A marked definition changes the definition hash while preserving the data hash. The distributed resource stays V1.
+- From repository root run `.\Makefile.ps1 test-select tests/dashboard_packages -q`, `npm --prefix frontend run test -- src/shared/types/__tests__/enums.test.ts --coverage.enabled=false --maxWorkers=1`, and `npm --prefix frontend run build`. Run `uv run --frozen --no-sync ruff check src/mkobi/dashboard_packages/models.py src/mkobi/models/enums.py src/mkobi/models/dashboard_query.py src/mkobi/interfaces/repository_interfaces.py src/mkobi/db/repositories/dashboard_query_repo.py src/mkobi/services/dashboard_query_service.py` and the same file list with `uv run --frozen --no-sync mypy`. Record marked and V1 checks separately. Independent acceptance gates DV2-3.
+
 ## Release and activation
+
+DV2-1A passed independent source review after preserving explicit null request fields and refusing them under V1. Parent Docker runs 70662 and 79268 passed 160 existing regressions and 73 marked API/snapshot/deadline cases. The 26 enum parity tests, frontend lint/build and scoped Ruff and six-module mypy passed. Both original package hashes and the exact V1 request byte boundary were unchanged after implementation. The Docker cache warning concerns pytest's temporary cache path. The distributed Theiss resource remains V1.
+
+DV2-1B passed independent source review, 176 existing query/snapshot/deadline tests (31872), all 29 entity scope and ranking HTTP tests (74572), scoped Ruff and six-module mypy. Combined and separate market requests used the same authorized rank source and preserved chart bucket counts on overflow. The distributed definition and frontend presentation are unchanged. This closes DV2-1 verification and leaves activation for the later integration step.
 
 1. Validate DV2-1A and DV2-1B with capability-marked test definitions and the existing distributed V1 resources. The one-worker full coverage baseline passed 455 tests in 44 files, with 75.88% statements, 71.1% branches, 69.03% functions and 76.52% lines. Preserve the separate two-worker failure record.
 2. Complete DV2-2 through DV2-4 before shipping a V2 Theiss definition. Prepare its manifest version, capabilities, chart semantics, controls and layout together. Use the same backend, worker and frontend release for activation. Verify a saved V1 binding and queued snapshot using the new code before applying any new definition.
