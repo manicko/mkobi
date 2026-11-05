@@ -424,8 +424,10 @@ generation conflict.
 Notes:
 
 - `chart_ids` **omitted** means "all charts"; an **empty list** means "no charts"
-  — an options-only discovery request. `audience` is required for any chart
-  query and is ignored for an options-only request.
+  — an options-only discovery request. `audience` is required for chart queries
+  and optional for options-only discovery. When supplied, it scopes other
+  contextual option lists, such as Brand. The audience option list omits the
+  current audience from its own scope so alternatives remain discoverable.
 - Option pages carry `offset`/`limit` (≤200), `total_count`, and `validity`
   (`valid`/`invalid` selected values). Send `chart_ids: []` to avoid chart
   calculations during discovery.
