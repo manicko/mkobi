@@ -597,7 +597,7 @@ class IDashboardQueryRepository(Protocol):
 
     async def profile_segments(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
-        segment_key: str, budget: int, db: AsyncSession,
+        segment_key: str, budget: int, db: AsyncSession, *, rank_segments: bool = False,
     ) -> tuple[int, list[tuple[str, str | None, str, float, float]]]: ...
 
     async def duration_family_totals(

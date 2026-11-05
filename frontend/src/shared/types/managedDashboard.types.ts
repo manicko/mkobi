@@ -229,6 +229,7 @@ export interface ChartResult {
   returned_row_count: number
   unavailable_reason: DashboardQueryValueReason | null
   comparable_ytd?: ComparableYTD
+  segment_order?: string[]
 }
 
 /**

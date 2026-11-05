@@ -102,6 +102,7 @@ _V2_MARKET_CALCULATIONS = frozenset({
     (PackageChartKind.SHARE_BAR, PackagePeriodPolicy.CALENDAR_YEAR, PackageDenominator.ELIGIBLE_YEAR),
     (PackageChartKind.BAR_LINE, PackagePeriodPolicy.ISO_WEEK_PREVIOUS_YEAR, PackageDenominator.NONE),
 })
+_V2_PROFILE_SHARE_SEGMENTS = frozenset({"ad_type", "distribution", "prime_status", "position", "channel"})
 # The four distinct rating measures, in resource order.
 _DURATION_SCALE_DEFAULT = 20.0
 
@@ -351,8 +352,9 @@ class DashboardQueryService:
 
         self._validate_entity_request(request, definition)
         requested_chart_ids = self._resolve_chart_ids(request, definition)
+        requested_charts = [charts[chart_id] for chart_id in requested_chart_ids]
         if request.entity_scope is not None:
-            self._validate_v2_chart_set([charts[chart_id] for chart_id in requested_chart_ids])
+            self._validate_v2_chart_set(requested_charts)
         await self._verify_graph_ownership(
             requested_chart_ids, graphs, charts, definition, dashboard_id, db
         )
@@ -371,23 +373,27 @@ class DashboardQueryService:
         scope_base = self._base_scope(request, definition)
 
         market_rank: dict[str, int] | None = None
+        structure_scope: RowScope | None = None
+        structure_rank: dict[str, int] | None = None
         if request.entity_scope is not None:
-            if any(
-                selected_measure not in charts[chart_id].measure_ids for chart_id in requested_chart_ids
-            ):
+            if any(selected_measure not in chart.measure_ids for chart in requested_charts):
                 raise AppException(
                     ErrorCode.VALIDATION_ERROR, detail="Selected measure is not bound to every chart",
                 )
-            if any(
-                self._is_v2_market_chart(charts[chart_id]) for chart_id in requested_chart_ids
-            ):
+            needs_market = any(self._is_v2_market_chart(chart) for chart in requested_charts)
+            needs_structure = any(self._is_v2_structure_chart(chart) for chart in requested_charts)
+            if needs_market or needs_structure:
                 rank_chart = self._market_rank_source(definition, selected_measure)
+                rank_graph_id = graphs[rank_chart.id]
                 rank_scope = self._chart_scope(rank_chart, scope_base, selected_measure, None)
-                rank_budget = min(self.max_rows_per_graph, self.max_rows_total)
-                _, ranked_ids = await self.repo.market_entity_rank(
-                    graphs[rank_chart.id], dashboard_id, rank_scope, rank_budget, db,
-                )
-                market_rank = {group_id: index for index, group_id in enumerate(ranked_ids)}
+                if needs_structure:
+                    structure_scope = await self._resolve_v2_structure_scope(
+                        rank_graph_id, dashboard_id, rank_scope, request.profile_year, db,
+                    )
+                    if structure_scope.date_start is not None:
+                        structure_rank = await self._entity_rank(rank_graph_id, dashboard_id, structure_scope, db)
+                if needs_market:
+                    market_rank = await self._entity_rank(rank_graph_id, dashboard_id, rank_scope, db)
 
         ordered_ids = self._ordered_chart_ids(requested_chart_ids, definition)
 
@@ -402,7 +408,8 @@ class DashboardQueryService:
                 raise AppException(ErrorCode.GRAPH_NOT_FOUND, detail="Chart graph not found")
             result, consumed = await self._chart_result(
                 definition, chart, graph_id, dashboard_id, scope_base, request,
-                selected_measure, active_week_threshold, reference_date, remaining_budget, db, market_rank=market_rank,
+                selected_measure, active_week_threshold, reference_date, remaining_budget, db,
+                market_rank=market_rank, structure_scope=structure_scope, structure_rank=structure_rank,
             )
             if result.status == DashboardQueryRowStatus.OUTPUT_LIMIT:
                 output_limit = True
@@ -464,10 +471,23 @@ class DashboardQueryService:
             and (chart.kind != PackageChartKind.BAR_LINE or chart.previous_year_total_line)
         )
 
+    @staticmethod
+    def _is_v2_structure_chart(chart: PackageChartDefinition) -> bool:
+        if chart.is_duration_profile:
+            return chart.show_duration_average
+        return (
+            chart.kind == PackageChartKind.SHARE_BAR
+            and chart.period == PackagePeriodPolicy.PROFILE_YEAR
+            and chart.denominator == PackageDenominator.DISPLAY_GROUP
+            and chart.segment_field in _V2_PROFILE_SHARE_SEGMENTS
+        )
+
     def _validate_v2_chart_set(self, charts: list[PackageChartDefinition]) -> None:
         unsupported = [
             chart.id for chart in charts
-            if chart.period != PackagePeriodPolicy.COMPARABLE_YTD and not self._is_v2_market_chart(chart)
+            if chart.period != PackagePeriodPolicy.COMPARABLE_YTD
+            and not self._is_v2_market_chart(chart)
+            and not self._is_v2_structure_chart(chart)
         ]
         if unsupported:
             raise AppException(
@@ -487,6 +507,34 @@ class DashboardQueryService:
             ):
                 return chart
         raise AppException(ErrorCode.VALIDATION_ERROR, detail="No retained market rank source for selected measure")
+
+    async def _entity_rank(
+        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope, db: AsyncSession,
+    ) -> dict[str, int]:
+        budget = min(self.max_rows_per_graph, self.max_rows_total)
+        _, ranked_ids = await self.repo.market_entity_rank(graph_id, dashboard_id, scope, budget, db)
+        return {group_id: index for index, group_id in enumerate(ranked_ids)}
+
+    async def _resolve_v2_structure_scope(
+        self, graph_id: UUID, dashboard_id: UUID, global_scope: RowScope,
+        year: int | None, db: AsyncSession,
+    ) -> RowScope:
+        if year is None:
+            year = await self.repo.latest_profile_year(graph_id, dashboard_id, global_scope, db)
+        date_start: date | None = None
+        date_end: date | None = None
+        if year is not None:
+            if not date.min.year <= year <= date.max.year:
+                raise AppException(ErrorCode.VALIDATION_ERROR, detail="Structure year must be from 1 to 9999")
+            year_start, year_end = date(year, 1, 1), date(year, 12, 31)
+            start = max(global_scope.date_start or year_start, year_start)
+            end = min(global_scope.date_end or year_end, year_end)
+            if start <= end:
+                date_start, date_end = start, end
+        return RowScope(
+            audience=global_scope.audience, measure=global_scope.measure, entity_scope=global_scope.entity_scope,
+            profile_year=year, date_start=date_start, date_end=date_end,
+        )
 
     def _resolve_chart_ids(
         self, request: DashboardPackageQueryRequest, definition: DashboardPackageDefinition
@@ -679,6 +727,7 @@ class DashboardQueryService:
         scope_base: RowScope, request: DashboardPackageQueryRequest,
         selected_measure: str, active_week_threshold: float, reference_date: date,
         remaining_budget: int, db: AsyncSession, *, market_rank: dict[str, int] | None,
+        structure_scope: RowScope | None, structure_rank: dict[str, int] | None,
     ) -> tuple[ChartResult, int]:
         if chart.period == PackagePeriodPolicy.COMPARABLE_YTD:
             return await self._comparable_ytd_chart(
@@ -687,7 +736,7 @@ class DashboardQueryService:
         if chart.period in _PROFILE_PERIODS:
             return await self._profile_chart(
                 definition, chart, graph_id, dashboard_id, scope_base, request,
-                selected_measure, remaining_budget, db,
+                selected_measure, remaining_budget, db, structure_scope=structure_scope, structure_rank=structure_rank,
             )
         if chart.period == PackagePeriodPolicy.CURRENT_ISO_YTD:
             return await self._scatter_chart(
@@ -865,20 +914,28 @@ class DashboardQueryService:
         self, definition: DashboardPackageDefinition, chart: PackageChartDefinition, graph_id: UUID, dashboard_id: UUID,
         scope_base: RowScope, request: DashboardPackageQueryRequest,
         selected_measure: str, remaining_budget: int, db: AsyncSession,
+        *, structure_scope: RowScope | None, structure_rank: dict[str, int] | None,
     ) -> tuple[ChartResult, int]:
-        profile_year = request.profile_year
-        if profile_year is None:
-            pending = self._chart_scope(chart, scope_base, selected_measure, None)
-            profile_year = await self.repo.latest_profile_year(graph_id, dashboard_id, pending, db)
-        scope = self._chart_scope(chart, scope_base, selected_measure, profile_year)
+        if structure_scope is not None:
+            scope = structure_scope
+            if scope.date_start is None:
+                return self._finalize(chart, [], [], [], [], [], scope, remaining_budget)
+        else:
+            profile_year = request.profile_year
+            if profile_year is None:
+                pending = self._chart_scope(chart, scope_base, selected_measure, None)
+                profile_year = await self.repo.latest_profile_year(graph_id, dashboard_id, pending, db)
+            scope = self._chart_scope(chart, scope_base, selected_measure, profile_year)
         budget = min(self.max_rows_per_graph, remaining_budget)
         if chart.segment_field is None:
             raise AppException(ErrorCode.VALIDATION_ERROR, detail="Profile chart requires a segment field")
+        rank_segments = structure_scope is not None and chart.segment_field == "channel"
         count, segments = await self.repo.profile_segments(
-            graph_id, dashboard_id, scope, chart.segment_field, budget, db
+            graph_id, dashboard_id, scope, chart.segment_field, budget, db, rank_segments=rank_segments,
         )
         if count > budget:
             return self._finalize(chart, [], [], [], [], [], scope, remaining_budget, count_override=count)
+        segment_order = list(dict.fromkeys(segment for _, _, segment, _, _ in segments)) if rank_segments else None
         rows: list[TypedRow] = []
         for index, (kind, value, segment, segment_total, group_total) in enumerate(segments):
             await _assembly_checkpoint(index)
@@ -925,7 +982,8 @@ class DashboardQueryService:
                     )
                 )
         return self._finalize(
-            chart, rows, [], annotations, [], [], scope, remaining_budget
+            chart, rows, [], annotations, [], [], scope, remaining_budget,
+            market_rank=structure_rank, segment_order=segment_order,
         )
 
     @staticmethod
@@ -1105,6 +1163,7 @@ class DashboardQueryService:
         remaining_budget: int, *, scope_override: QueryScope | None = None,
         count_override: int | None = None, market_rank: dict[str, int] | None = None,
         comparable_ytd: ComparableYTD | None = None,
+        segment_order: list[str] | None = None,
     ) -> tuple[ChartResult, int]:
         """Count exact final rows and refuse OUTPUT_LIMIT before any partial payload."""
         true_count = count_override if count_override is not None else len(rows)
@@ -1157,6 +1216,7 @@ class DashboardQueryService:
                 scatter_points=scatter_points, scatter_summaries=scatter_summaries,
                 true_row_count=true_count, returned_row_count=true_count,
                 comparable_ytd=comparable_ytd,
+                segment_order=segment_order,
             ),
             true_count,
         )
@@ -1213,9 +1273,10 @@ class DashboardQueryService:
             page = values[offset:offset + limit]
         else:
             dim_key = self._option_dim_key(control, request)
+            excluded = () if request.entity_scope is not None and dim_key == "year" else selected
             count, page, complete = await self.repo.option_page(
                 graph_id, dashboard_id, dim_key, context,
-                selected, selected, offset, limit, db, search=page_request.search,
+                excluded, selected, offset, limit, db, search=page_request.search,
             )
         valid_values = set(complete)
         return OptionPage(
@@ -1262,6 +1323,8 @@ class DashboardQueryService:
                 return tuple(request.entity_scope.entity_ids)
             if control.parameter == "dimension_mode":
                 return (request.entity_scope.dimension_mode.value,)
+            if control.field == "year" and request.profile_year is not None:
+                return (str(request.profile_year),)
         if control.field == "audience":
             return (request.audience,) if request.audience else ()
         if control.field == "category":

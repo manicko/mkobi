@@ -365,6 +365,7 @@ class ChartResult(_QueryResponseContract):
     returned_row_count: int = Field(default=0, ge=0)
     unavailable_reason: DashboardQueryValueReason | None = None
     comparable_ytd: ComparableYTD | None = None
+    segment_order: list[str] | None = None
 
     @model_serializer(mode="wrap")
     def serialize_chart(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
@@ -372,6 +373,8 @@ class ChartResult(_QueryResponseContract):
         values: dict[str, object] = handler(self)
         if self.comparable_ytd is None:
             values.pop("comparable_ytd", None)
+        if self.segment_order is None:
+            values.pop("segment_order", None)
         return values
 
     @model_validator(mode="after")
@@ -381,6 +384,7 @@ class ChartResult(_QueryResponseContract):
                 self.rows or self.comparisons or self.annotations
                 or self.scatter_points or self.scatter_summaries
                 or self.comparable_ytd is not None
+                or self.segment_order is not None
             ):
                 raise ValueError("an output-limited chart carries no partial payload")
             if self.unavailable_reason != DashboardQueryValueReason.OUTPUT_LIMIT:

@@ -151,7 +151,8 @@ class DashboardQueryRepository:
         (``None``) only for options-only discovery, where every audience is
         eligible. Category and advertiser restrict eligible rows. Dates use the
         canonical stored string compared against the typed date, so the
-        comparison is inclusive and typed. YTD opts into finite endpoint binds.
+        comparison is inclusive and typed. YTD and marked structure scopes
+        retain finite endpoints even at the Python date limits.
         """
         conditions: list[Any] = [
             Model.dashboard_id == dashboard_id,
@@ -165,6 +166,9 @@ class DashboardQueryRepository:
             conditions.append(_matches_values(Model.dims[_CATEGORY].astext, tuple(scope.entity_scope.category_ids)))
         if scope.advertisers:
             conditions.append(_matches_values(Model.dims[_ADVERTISER].astext, scope.advertisers))
+        finite_date_bounds = finite_date_bounds or (
+            scope.entity_scope is not None and scope.profile_year is not None
+        )
         if scope.date_start is not None:
             start = self._bound_civil_date(scope.date_start, finite=finite_date_bounds)
             conditions.append(self._typed_date() >= start)
@@ -499,6 +503,8 @@ class DashboardQueryRepository:
         segment_key: str,
         budget: int,
         db: AsyncSession,
+        *,
+        rank_segments: bool = False,
     ) -> tuple[int, list[tuple[str, str | None, str, float, float]]]:
         """G05-G10: (group_kind, group_value, segment, segment_sum, group_total).
 
@@ -550,6 +556,12 @@ class DashboardQueryRepository:
             )
             .order_by(grouped.c.group_kind, grouped.c.group_value, grouped.c.segment)
         )
+        if rank_segments:
+            segment_volume = func.sum(grouped.c.segment_total).over(partition_by=grouped.c.segment)
+            query = query.order_by(None).order_by(
+                segment_volume.desc(), grouped.c.segment.collate("C"),
+                grouped.c.group_kind, grouped.c.group_value,
+            )
         count, rows = await self._count_and_fetch(query, budget, db)
         return count, [
             (r.group_kind, r.group_value, str(r.segment), float(r.segment_total), float(r.group_total))
@@ -609,7 +621,9 @@ class DashboardQueryRepository:
         """Resolve the default year with one scalar over the complete row context."""
         year = await db.scalar(
             select(func.max(extract("year", self._typed_date())))
-            .where(*self.row_conditions(graph_id, dashboard_id, scope))
+            .where(*self.row_conditions(
+                graph_id, dashboard_id, scope, finite_date_bounds=scope.entity_scope is not None,
+            ))
         )
         return int(year) if year is not None else None
 
@@ -631,9 +645,13 @@ class DashboardQueryRepository:
             cast(extract("year", self._typed_date()), Model.dims[_DATE].astext.type)
             if dim_key == "year" else Model.dims[dim_key].astext
         )
+        conditions = self.row_conditions(
+            graph_id, dashboard_id, context,
+            finite_date_bounds=dim_key == "year" and context.entity_scope is not None,
+        )
         complete_relation = (
             select(value.label("value")).distinct()
-            .where(*self.row_conditions(graph_id, dashboard_id, context), value.is_not(None))
+            .where(*conditions, value.is_not(None))
             .subquery()
         )
         candidates = select(complete_relation.c.value)

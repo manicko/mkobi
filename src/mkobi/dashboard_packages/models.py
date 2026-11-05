@@ -205,6 +205,15 @@ class PackageChartDefinition(ResourceModel):
     missing_comparison: Annotated[str, Field(pattern=r"^unavailable$")] = "unavailable"
     scatter: PackageScatterDefinition | None = None
 
+    @property
+    def is_duration_profile(self) -> bool:
+        return (
+            self.kind == PackageChartKind.STACKED_BAR
+            and self.period == PackagePeriodPolicy.PROFILE_YEAR
+            and self.denominator == PackageDenominator.DISPLAY_GROUP
+            and self.segment_field == "duration_seconds"
+        )
+
     @model_validator(mode="after")
     def validate_calculation(self) -> Self:
         """Keep special calculations attached to their declared capabilities."""
@@ -325,6 +334,8 @@ class DashboardPackageDefinition(ResourceModel):
             _references(chart.measure_ids, measures, "chart measures")
             if chart.period == PackagePeriodPolicy.COMPARABLE_YTD and not entity_scope_v2:
                 raise ValueError("Comparable YTD requires the entity_scope_v2 capability")
+            if entity_scope_v2 and chart.is_duration_profile:
+                self._validate_v2_duration_profile(chart)
             if chart.segment_field is not None:
                 _references([chart.segment_field], set(chart.dimensions), "chart segment")
             if not set(self.processing.base_grain).issubset(chart.dimensions):
@@ -361,6 +372,15 @@ class DashboardPackageDefinition(ResourceModel):
         if entity_scope_v2:
             self._validate_entity_scope_controls(set(charts))
         return self
+
+    def _validate_v2_duration_profile(self, chart: PackageChartDefinition) -> None:
+        if not chart.show_duration_average:
+            raise ValueError("Entity scope duration profile requires the average duration annotation")
+        bound_measures = set(chart.measure_ids)
+        families = {measure.family for measure in self.metrics.measures if measure.id in bound_measures}
+        for pair in self.metrics.duration_families:
+            if pair.family in families and not {pair.raw_measure, pair.standard_measure} <= bound_measures:
+                raise ValueError("Entity scope duration profile must bind both measures in each rating family")
 
     def _validate_entity_scope_controls(self, chart_ids: set[str]) -> None:
         if not {"category", "brand", "advertiser"}.issubset(self.processing.base_grain):

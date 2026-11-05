@@ -339,7 +339,7 @@ async def test_unfinished_marked_chart_sets_refuse_before_data_reads(scope_env: 
     elif selection == "mixed":
         body["chart_ids"] = [scope_env.chart("G01"), scope_env.chart("G11")]
     elif selection == "unfinished":
-        body["chart_ids"] = [scope_env.chart("G05")]
+        body["chart_ids"] = [scope_env.chart("G11")]
     with fx.capture_query_reads(scope_env.maker) as reads:
         response = await scope_env.client.post(scope_env.url, json=body)
     assert response.status_code == 422
@@ -390,6 +390,7 @@ async def test_v1_runtime_remains_compatible(scope_env: _QueryEnv):
     assert "entity_scope" not in payload
     assert len(payload["charts"]) == 11
     assert all("comparable_ytd" not in chart for chart in payload["charts"])
+    assert all("segment_order" not in chart for chart in payload["charts"])
     first = next(chart for chart in payload["charts"] if chart["chart_id"] == scope_env.chart("G01"))
     assert [group["id"] for group in first["groups"]] == ["others"]
     for body in (
