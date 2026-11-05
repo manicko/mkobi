@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from calendar import monthrange
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
@@ -47,6 +48,8 @@ from mkobi.models.dashboard_package import (
 from mkobi.models.dashboard_query import (
     ChartAnnotation,
     ChartResult,
+    ComparableYTD,
+    ComparableYTDWindow,
     ComparisonLine,
     CoverageMetadata,
     DashboardMeasures,
@@ -368,15 +371,23 @@ class DashboardQueryService:
         scope_base = self._base_scope(request, definition)
 
         market_rank: dict[str, int] | None = None
-        if request.entity_scope is not None and requested_chart_ids:
-            if any(selected_measure not in charts[chart_id].measure_ids for chart_id in requested_chart_ids):
-                raise AppException(ErrorCode.VALIDATION_ERROR, detail="Selected measure is not bound to every chart")
-            rank_chart = self._market_rank_source(definition, selected_measure)
-            rank_scope = self._chart_scope(rank_chart, scope_base, selected_measure, None)
-            _, ranked_ids = await self.repo.market_entity_rank(
-                graphs[rank_chart.id], dashboard_id, rank_scope, min(self.max_rows_per_graph, self.max_rows_total), db,
-            )
-            market_rank = {group_id: index for index, group_id in enumerate(ranked_ids)}
+        if request.entity_scope is not None:
+            if any(
+                selected_measure not in charts[chart_id].measure_ids for chart_id in requested_chart_ids
+            ):
+                raise AppException(
+                    ErrorCode.VALIDATION_ERROR, detail="Selected measure is not bound to every chart",
+                )
+            if any(
+                self._is_v2_market_chart(charts[chart_id]) for chart_id in requested_chart_ids
+            ):
+                rank_chart = self._market_rank_source(definition, selected_measure)
+                rank_scope = self._chart_scope(rank_chart, scope_base, selected_measure, None)
+                rank_budget = min(self.max_rows_per_graph, self.max_rows_total)
+                _, ranked_ids = await self.repo.market_entity_rank(
+                    graphs[rank_chart.id], dashboard_id, rank_scope, rank_budget, db,
+                )
+                market_rank = {group_id: index for index, group_id in enumerate(ranked_ids)}
 
         ordered_ids = self._ordered_chart_ids(requested_chart_ids, definition)
 
@@ -454,7 +465,10 @@ class DashboardQueryService:
         )
 
     def _validate_v2_chart_set(self, charts: list[PackageChartDefinition]) -> None:
-        unsupported = [chart.id for chart in charts if not self._is_v2_market_chart(chart)]
+        unsupported = [
+            chart.id for chart in charts
+            if chart.period != PackagePeriodPolicy.COMPARABLE_YTD and not self._is_v2_market_chart(chart)
+        ]
         if unsupported:
             raise AppException(
                 ErrorCode.VALIDATION_ERROR,
@@ -666,6 +680,10 @@ class DashboardQueryService:
         selected_measure: str, active_week_threshold: float, reference_date: date,
         remaining_budget: int, db: AsyncSession, *, market_rank: dict[str, int] | None,
     ) -> tuple[ChartResult, int]:
+        if chart.period == PackagePeriodPolicy.COMPARABLE_YTD:
+            return await self._comparable_ytd_chart(
+                chart, graph_id, dashboard_id, scope_base, selected_measure, remaining_budget, db,
+            )
         if chart.period in _PROFILE_PERIODS:
             return await self._profile_chart(
                 definition, chart, graph_id, dashboard_id, scope_base, request,
@@ -687,6 +705,55 @@ class DashboardQueryService:
         )
 
     # --- Annual (G01-G03) ---------------------------------------------------
+
+    async def _comparable_ytd_chart(
+        self, chart: PackageChartDefinition, graph_id: UUID, dashboard_id: UUID, scope_base: RowScope,
+        selected_measure: str, remaining_budget: int, db: AsyncSession,
+    ) -> tuple[ChartResult, int]:
+        scope = self._chart_scope(chart, scope_base, selected_measure, None)
+        earliest, cutoff = await self.repo.comparable_ytd_bounds(graph_id, dashboard_id, scope, db)
+        if earliest is None or cutoff is None:
+            return self._finalize(chart, [], [], [], [], [], scope, remaining_budget)
+
+        first_year = (scope.date_start or earliest).year
+        budget = min(self.max_rows_per_graph, remaining_budget)
+        count, totals = await self.repo.comparable_ytd_totals(
+            graph_id, dashboard_id, scope, first_year, cutoff, budget, db,
+        )
+        if count > budget:
+            return self._finalize(
+                chart, [], [], [], [], [], scope, remaining_budget, count_override=count,
+            )
+
+        rows: list[TypedRow] = []
+        windows: dict[int, ComparableYTDWindow] = {}
+        names: set[str] = set()
+        latest_totals: dict[str, float] = {}
+        for index, (year, kind, value, total, observed_start, observed_end) in enumerate(totals):
+            await _assembly_checkpoint(index)
+            group_id = self._group_id(kind, value)
+            rows.append(TypedRow(
+                key={"year": year, "group": group_id}, values={"value": TypedValue.of(total)},
+            ))
+            if group_id != "others":
+                names.add(group_id)
+                if year == cutoff.year:
+                    latest_totals[group_id] = total
+            if year not in windows:
+                last_day = min(cutoff.day, monthrange(year, cutoff.month)[1])
+                windows[year] = ComparableYTDWindow(
+                    year=year, start=date(year, 1, 1), end=date(year, cutoff.month, last_day),
+                    observed_start=observed_start, observed_end=observed_end,
+                )
+
+        ranked_names = sorted(latest_totals, key=lambda group_id: (-latest_totals[group_id], group_id))
+        ranked_names.extend(sorted(names.difference(latest_totals)))
+        metadata = ComparableYTD(cutoff=cutoff, windows=[windows[year] for year in sorted(windows)])
+        return self._finalize(
+            chart, rows, [], [], [], [], scope, remaining_budget,
+            market_rank={group_id: index for index, group_id in enumerate(ranked_names)},
+            comparable_ytd=metadata,
+        )
 
     async def _annual_chart(
         self, chart: PackageChartDefinition, graph_id: UUID, dashboard_id: UUID, scope_base: RowScope,
@@ -1037,6 +1104,7 @@ class DashboardQueryService:
         scatter_summaries: list[ScatterSummary], scope: RowScope | QueryScope,
         remaining_budget: int, *, scope_override: QueryScope | None = None,
         count_override: int | None = None, market_rank: dict[str, int] | None = None,
+        comparable_ytd: ComparableYTD | None = None,
     ) -> tuple[ChartResult, int]:
         """Count exact final rows and refuse OUTPUT_LIMIT before any partial payload."""
         true_count = count_override if count_override is not None else len(rows)
@@ -1088,6 +1156,7 @@ class DashboardQueryService:
                 rows=rows, comparisons=comparisons, annotations=annotations,
                 scatter_points=scatter_points, scatter_summaries=scatter_summaries,
                 true_row_count=true_count, returned_row_count=true_count,
+                comparable_ytd=comparable_ytd,
             ),
             true_count,
         )

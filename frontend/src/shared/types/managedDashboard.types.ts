@@ -195,6 +195,19 @@ export interface ScatterSummary {
   mean_active_weeks: TypedValue
 }
 
+export interface ComparableYTDWindow {
+  year: number
+  start: string
+  end: string
+  observed_start: string
+  observed_end: string
+}
+
+export interface ComparableYTD {
+  cutoff: string
+  windows: ComparableYTDWindow[]
+}
+
 /**
  * One chart's complete typed result within the generation.
  *
@@ -215,6 +228,7 @@ export interface ChartResult {
   true_row_count: number
   returned_row_count: number
   unavailable_reason: DashboardQueryValueReason | null
+  comparable_ytd?: ComparableYTD
 }
 
 /**

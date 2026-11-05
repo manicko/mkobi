@@ -39,6 +39,7 @@ from sqlalchemy import (
     extract,
     func,
     literal,
+    or_,
     select,
 )
 from sqlalchemy.dialects.postgresql import ARRAY
@@ -131,8 +132,18 @@ class DashboardQueryRepository:
             return cast(Model.dims[key].astext, Float)
         return Model.dims[key].astext
 
+    @staticmethod
+    def _bound_civil_date(
+        value: date, *, finite: bool,
+    ) -> date | ColumnElement[date]:
+        # asyncpg maps the Python endpoint dates to PostgreSQL infinities.
+        if finite and value in (date.min, date.max):
+            return cast(literal(value.isoformat()), Date)
+        return value
+
     def row_conditions(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope
+        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
+        *, finite_date_bounds: bool = False,
     ) -> list[Any]:
         """Equality/list/period predicates with every client value bound.
 
@@ -140,7 +151,7 @@ class DashboardQueryRepository:
         (``None``) only for options-only discovery, where every audience is
         eligible. Category and advertiser restrict eligible rows. Dates use the
         canonical stored string compared against the typed date, so the
-        comparison is inclusive and typed.
+        comparison is inclusive and typed. YTD opts into finite endpoint binds.
         """
         conditions: list[Any] = [
             Model.dashboard_id == dashboard_id,
@@ -155,9 +166,11 @@ class DashboardQueryRepository:
         if scope.advertisers:
             conditions.append(_matches_values(Model.dims[_ADVERTISER].astext, scope.advertisers))
         if scope.date_start is not None:
-            conditions.append(self._typed_date() >= scope.date_start)
+            start = self._bound_civil_date(scope.date_start, finite=finite_date_bounds)
+            conditions.append(self._typed_date() >= start)
         if scope.date_end is not None:
-            conditions.append(self._typed_date() <= scope.date_end)
+            end = self._bound_civil_date(scope.date_end, finite=finite_date_bounds)
+            conditions.append(self._typed_date() <= end)
         if scope.profile_year is not None:
             conditions.append(extract("year", self._typed_date()) == scope.profile_year)
         return conditions
@@ -208,6 +221,7 @@ class DashboardQueryRepository:
     def _filtered_relation(
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
         extra_columns: dict[str, Any] | None = None,
+        *, finite_date_bounds: bool = False,
     ) -> Any:
         """Eligible rows carrying typed date, group kind/value and the measure.
 
@@ -225,11 +239,10 @@ class DashboardQueryRepository:
         ]
         for name, expression in (extra_columns or {}).items():
             columns.append(expression.label(name))
-        return (
-            select(*columns)
-            .where(*self.row_conditions(graph_id, dashboard_id, scope))
-            .subquery()
+        conditions = self.row_conditions(
+            graph_id, dashboard_id, scope, finite_date_bounds=finite_date_bounds,
         )
+        return select(*columns).where(*conditions).subquery()
 
     # --- Observed coverage --------------------------------------------------
 
@@ -358,6 +371,53 @@ class DashboardQueryRepository:
         return count, [
             (int(r.year), r.group_kind, r.group_value, float(r.total), float(r.year_total))
             for r in rows
+        ]
+
+    async def comparable_ytd_bounds(
+        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope, db: AsyncSession,
+    ) -> tuple[date | None, date | None]:
+        """Find eligible dates in the global interval before the display fold."""
+        day = self._typed_date()
+        conditions = self.row_conditions(graph_id, dashboard_id, scope, finite_date_bounds=True)
+        bounds = (await db.execute(select(func.min(day), func.max(day)).where(*conditions))).one()
+        return bounds[0], bounds[1]
+
+    async def comparable_ytd_totals(
+        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
+        first_year: int, cutoff: date, budget: int, db: AsyncSession,
+    ) -> tuple[int, list[tuple[int, str, str | None, float, date, date]]]:
+        """Count and bound year/group totals with each year's observed bounds."""
+        window_scope = RowScope(
+            audience=scope.audience, measure=scope.measure, entity_scope=scope.entity_scope,
+            date_start=date(first_year, 1, 1), date_end=cutoff,
+        )
+        typed = self._filtered_relation(graph_id, dashboard_id, window_scope, finite_date_bounds=True)
+        year = extract("year", typed.c.typed_date)
+        month = extract("month", typed.c.typed_date)
+        day = extract("day", typed.c.typed_date)
+        grouped = (
+            select(
+                year.label("year"), typed.c.group_kind, typed.c.group_value,
+                func.sum(typed.c.measure_value).label("total"),
+                func.min(typed.c.typed_date).label("first_day"),
+                func.max(typed.c.typed_date).label("last_day"),
+            )
+            .where(or_(month < cutoff.month, and_(month == cutoff.month, day <= cutoff.day)))
+            .group_by(year, typed.c.group_kind, typed.c.group_value)
+            .subquery()
+        )
+        query = select(
+            grouped.c.year, grouped.c.group_kind, grouped.c.group_value, grouped.c.total,
+            func.min(grouped.c.first_day).over(partition_by=grouped.c.year).label("observed_start"),
+            func.max(grouped.c.last_day).over(partition_by=grouped.c.year).label("observed_end"),
+        ).order_by(grouped.c.year, grouped.c.group_kind, grouped.c.group_value)
+        count, rows = await self._count_and_fetch(query, budget, db)
+        return count, [
+            (
+                int(row.year), row.group_kind, row.group_value, float(row.total),
+                row.observed_start, row.observed_end,
+            )
+            for row in rows
         ]
 
     # --- Weekly comparison (G04) --------------------------------------------

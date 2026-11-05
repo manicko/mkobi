@@ -528,7 +528,12 @@ export interface PackageMetricsDefinition {
   duration_families: Array<PackageDurationFamily>
 }
 export type PackageParser = 'text' | 'date' | 'decimal' | 'eligibility'
-export type PackagePeriodPolicy = 'calendar_year' | 'iso_week_previous_year' | 'profile_year' | 'current_iso_ytd'
+export type PackagePeriodPolicy =
+  | 'calendar_year'
+  | 'comparable_ytd'
+  | 'iso_week_previous_year'
+  | 'profile_year'
+  | 'current_iso_ytd'
 
 export interface PackageProcessingDefinition {
   delimiter: string

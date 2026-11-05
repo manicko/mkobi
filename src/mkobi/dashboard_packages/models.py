@@ -212,6 +212,12 @@ class PackageChartDefinition(ResourceModel):
         _unique(self.measure_ids, "chart measures")
         if not self.measure_ids:
             raise ValueError("Chart must bind at least one measure")
+        if self.period == PackagePeriodPolicy.COMPARABLE_YTD and (
+            self.kind != PackageChartKind.GROUPED_BAR
+            or self.denominator != PackageDenominator.NONE
+            or self.segment_field is not None
+        ):
+            raise ValueError("Comparable YTD requires a grouped bar without a segment or denominator")
         if (self.kind == PackageChartKind.SCATTER) != (self.scatter is not None):
             raise ValueError("Scatter capability and calculation must be declared together")
         if self.previous_year_total_line and self.kind != PackageChartKind.BAR_LINE:
@@ -307,6 +313,7 @@ class DashboardPackageDefinition(ResourceModel):
         measures = {item.id for item in self.metrics.measures}
         charts = {item.id: item for item in self.charts}
         filters = {item.id: item for item in self.filters}
+        entity_scope_v2 = DashboardPackageCapability.ENTITY_SCOPE_V2 in self.manifest.required_capabilities
         for measure in self.metrics.measures:
             mapped = next(
                 (item for item in self.processing.fields if item.field == measure.field), None
@@ -316,6 +323,8 @@ class DashboardPackageDefinition(ResourceModel):
         for chart in self.charts:
             _references(chart.dimensions, canonical, "chart dimensions")
             _references(chart.measure_ids, measures, "chart measures")
+            if chart.period == PackagePeriodPolicy.COMPARABLE_YTD and not entity_scope_v2:
+                raise ValueError("Comparable YTD requires the entity_scope_v2 capability")
             if chart.segment_field is not None:
                 _references([chart.segment_field], set(chart.dimensions), "chart segment")
             if not set(self.processing.base_grain).issubset(chart.dimensions):
@@ -349,7 +358,7 @@ class DashboardPackageDefinition(ResourceModel):
         _unique(placed_filters, "control placements")
         if set(placed_charts) != set(charts) or set(placed_filters) != set(filters):
             raise ValueError("Layout must place every chart and control exactly once")
-        if DashboardPackageCapability.ENTITY_SCOPE_V2 in self.manifest.required_capabilities:
+        if entity_scope_v2:
             self._validate_entity_scope_controls(set(charts))
         return self
 

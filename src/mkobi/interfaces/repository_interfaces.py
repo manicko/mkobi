@@ -577,6 +577,15 @@ class IDashboardQueryRepository(Protocol):
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
     ) -> tuple[int, list[tuple[int, str, str | None, float, float]]]: ...
 
+    async def comparable_ytd_bounds(
+        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", db: AsyncSession,
+    ) -> tuple[date | None, date | None]: ...
+
+    async def comparable_ytd_totals(
+        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
+        first_year: int, cutoff: date, budget: int, db: AsyncSession,
+    ) -> tuple[int, list[tuple[int, str, str | None, float, date, date]]]: ...
+
     async def weekly_current(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
     ) -> tuple[int, list[tuple[int, int, str, str | None, float]]]: ...

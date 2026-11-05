@@ -436,6 +436,7 @@ class PackagePeriodPolicy(StrEnum):
     """Effective chart period and comparison semantics."""
 
     CALENDAR_YEAR = "calendar_year"
+    COMPARABLE_YTD = "comparable_ytd"
     ISO_WEEK_PREVIOUS_YEAR = "iso_week_previous_year"
     PROFILE_YEAR = "profile_year"
     CURRENT_ISO_YTD = "current_iso_ytd"

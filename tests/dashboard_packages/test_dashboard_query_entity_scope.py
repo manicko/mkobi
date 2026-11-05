@@ -51,6 +51,7 @@ def _v2_resource_payload() -> dict[str, Any]:
     """Make a trusted test-only revision with unchanged chart and data grains."""
     data = load_dashboard_package("theiss").model_dump(mode="json")
     data["manifest"]["required_capabilities"].append(DashboardPackageCapability.ENTITY_SCOPE_V2.value)
+    next(chart for chart in data["charts"] if chart["code"] == "G03")["period"] = "comparable_ytd"
     for control in data["filters"]:
         if control["id"] == "category":
             control.update(kind="multiselect", multiple=True)
@@ -113,10 +114,16 @@ class _QueryEnv:
 
 
 @pytest.fixture
+def scope_rows() -> tuple[fx.SourceRow, ...]:
+    return _rows()
+
+
+@pytest.fixture
 async def scope_env(
     package_env: tuple[async_sessionmaker[AsyncSession], UUID, DashboardPackageService],
     request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
+    scope_rows: tuple[fx.SourceRow, ...],
 ) -> AsyncIterator[_QueryEnv]:
     maker, actor, package_service = package_env
     if getattr(request, "param", True):
@@ -125,7 +132,7 @@ async def scope_env(
     async with maker() as db:
         result = await package_service.apply("theiss", DashboardPackageApplyRequest(), db)
         await db.commit()
-    await fx.seed_bases(maker, result, _rows())
+    await fx.seed_bases(maker, result, scope_rows)
     query_service = fx.build_service(maker, actor)
     rank_spy = AsyncMock(wraps=query_service.repo.market_entity_rank)
     monkeypatch.setattr(query_service.repo, "market_entity_rank", rank_spy)
@@ -332,7 +339,7 @@ async def test_unfinished_marked_chart_sets_refuse_before_data_reads(scope_env: 
     elif selection == "mixed":
         body["chart_ids"] = [scope_env.chart("G01"), scope_env.chart("G11")]
     elif selection == "unfinished":
-        body["chart_ids"] = [scope_env.chart("G03")]
+        body["chart_ids"] = [scope_env.chart("G05")]
     with fx.capture_query_reads(scope_env.maker) as reads:
         response = await scope_env.client.post(scope_env.url, json=body)
     assert response.status_code == 422
@@ -382,6 +389,7 @@ async def test_v1_runtime_remains_compatible(scope_env: _QueryEnv):
     payload = response.json()
     assert "entity_scope" not in payload
     assert len(payload["charts"]) == 11
+    assert all("comparable_ytd" not in chart for chart in payload["charts"])
     first = next(chart for chart in payload["charts"] if chart["chart_id"] == scope_env.chart("G01"))
     assert [group["id"] for group in first["groups"]] == ["others"]
     for body in (

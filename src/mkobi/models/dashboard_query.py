@@ -15,13 +15,15 @@ average, a missing ISO week). See
 """
 
 from datetime import date
-from typing import Annotated
+from typing import Annotated, cast
 from uuid import UUID
 
 from pydantic import (
-    BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, field_validator,
+    BaseModel, ConfigDict, Field, GetJsonSchemaHandler, SerializerFunctionWrapHandler, field_validator,
     model_serializer, model_validator,
 )
+from pydantic.json_schema import JsonSchemaValue
+from pydantic_core import CoreSchema
 
 from mkobi.models.enums import (
     DashboardQueryAnnotationKind,
@@ -60,6 +62,23 @@ class QueryContract(BaseModel):
     """Closed, frozen contract: unknown keys and coercion are refused."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+
+class _QueryResponseContract(QueryContract):
+    """Document the model fields when a wrap serializer only omits optional keys."""
+
+    @classmethod
+    def __get_pydantic_json_schema__(
+        cls, schema: CoreSchema, handler: GetJsonSchemaHandler,
+    ) -> JsonSchemaValue:
+        documented = dict(schema)
+        model = documented
+        if schema["type"] == "function-after":
+            # ChartResult's after-validator wraps the model schema.
+            model = dict(schema["schema"])
+            documented["schema"] = model
+        model.pop("serialization", None)
+        return handler(cast(CoreSchema, documented))
 
 
 class ExpectedGeneration(QueryContract):
@@ -308,7 +327,24 @@ class ScatterSummary(QueryContract):
     mean_active_weeks: TypedValue
 
 
-class ChartResult(QueryContract):
+class ComparableYTDWindow(QueryContract):
+    """One represented calendar year with effective and observed dates."""
+
+    year: int = Field(ge=1, le=9999)
+    start: date
+    end: date
+    observed_start: date
+    observed_end: date
+
+
+class ComparableYTD(QueryContract):
+    """Latest eligible cutoff and its comparable observed-year windows."""
+
+    cutoff: date
+    windows: list[ComparableYTDWindow] = Field(min_length=1)
+
+
+class ChartResult(_QueryResponseContract):
     """One chart's complete typed result within the generation.
 
     A complete chart carries ``rows``; an ``OUTPUT_LIMIT`` chart carries only
@@ -328,11 +364,24 @@ class ChartResult(QueryContract):
     true_row_count: int = Field(default=0, ge=0)
     returned_row_count: int = Field(default=0, ge=0)
     unavailable_reason: DashboardQueryValueReason | None = None
+    comparable_ytd: ComparableYTD | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_chart(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        """Omit absent additive metadata without changing the V1 defaults."""
+        values: dict[str, object] = handler(self)
+        if self.comparable_ytd is None:
+            values.pop("comparable_ytd", None)
+        return values
 
     @model_validator(mode="after")
     def limit_carries_no_payload(self) -> "ChartResult":
         if self.status == DashboardQueryRowStatus.OUTPUT_LIMIT:
-            if self.rows or self.comparisons or self.annotations or self.scatter_points or self.scatter_summaries:
+            if (
+                self.rows or self.comparisons or self.annotations
+                or self.scatter_points or self.scatter_summaries
+                or self.comparable_ytd is not None
+            ):
                 raise ValueError("an output-limited chart carries no partial payload")
             if self.unavailable_reason != DashboardQueryValueReason.OUTPUT_LIMIT:
                 raise ValueError("an output-limited chart must carry OUTPUT_LIMIT")
@@ -492,10 +541,8 @@ class QueryContext(QueryContract):
     reference_date: date
 
 
-class DashboardPackageQueryResponse(QueryContract):
+class DashboardPackageQueryResponse(_QueryResponseContract):
     """The complete managed query response: one generation, all results."""
-
-    model_config = ConfigDict(json_schema_mode_override="validation")
 
     generation: DashboardQueryGeneration
     context: "QueryContext"
