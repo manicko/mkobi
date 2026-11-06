@@ -17,6 +17,14 @@ declare module 'axios' {
      * cannot infer the displaying surface from the error shape alone.
      */
     skipErrorToast?: boolean
+    /** Return an original 401 without acquiring or replaying a credential. */
+    skipAuthRefresh?: boolean
+    /** The exact authority revision captured before dispatch. */
+    authSessionRevision?: number
+    /** Preserve only a captured Bearer on the built-in, opted-out logout. */
+    preserveLogoutAuthorization?: boolean
+    /** Internal marker for the single legacy same-session replay. */
+    authRefreshAttempted?: boolean
   }
 }
 

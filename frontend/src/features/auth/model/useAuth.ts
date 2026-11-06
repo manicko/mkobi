@@ -10,10 +10,12 @@ import {
   logoutClient,
   refreshToken as apiRefreshToken,
 } from '../api/authApi'
-import { getToken, setToken, removeToken } from '../../../shared/auth/tokenStore'
-import { useAuthToken } from '../../../shared/auth/tokenStore'
 import {
-  AUTH_IDENTITY_QUERY_KEY,
+  AuthSessionSupersededError, beginAuthenticatedSession, getAuthenticatedSessionAuthority,
+  getToken, isAuthenticatedSessionCurrent, removeToken, setToken, useAuthToken,
+} from '../../../shared/auth/tokenStore'
+import {
+  authIdentityQueryKey,
   registerIdentityLoader,
   useAuthIdentity,
 } from '../../../shared/auth/identity'
@@ -28,33 +30,44 @@ import { registerLogoutHandler, logout as performLogout } from '../../../shared/
  * failure message is carried on the error's `message`; there is one arm, not
  * two byte-identical ones.
  */
-async function loadIdentity(): Promise<UserProfile | null> {
+async function loadIdentity(revision: number, signal: AbortSignal): Promise<UserProfile> {
+  const requireCurrent = () => {
+    signal.throwIfAborted()
+    if (!isAuthenticatedSessionCurrent(revision)) throw new AuthSessionSupersededError()
+  }
+  requireCurrent()
   const token = getToken()
   if (!token) {
-    const refreshed = await apiRefreshToken()
+    const refreshed = await apiRefreshToken(revision)
+    requireCurrent()
     setToken(refreshed.access_token)
   }
-  return apiGetProfile()
+  const profile = await apiGetProfile(revision, signal)
+  requireCurrent()
+  return profile
 }
 
 // Register once at module load. The shared layer reads identity through the
 // registered loader; the auth feature never has to be imported by `shared/`.
-registerIdentityLoader(async () => {
+registerIdentityLoader(async (revision, signal) => {
   try {
-    return await loadIdentity()
+    return await loadIdentity(revision, signal)
   } catch (error) {
-    removeToken()
+    if (!signal.aborted && isAuthenticatedSessionCurrent(revision) && !(error instanceof AuthSessionSupersededError)) {
+      removeToken()
+    }
     throw error
   }
 })
 
-registerLogoutHandler(async () => {
+registerLogoutHandler(async (context) => {
   try {
-    await apiLogout()
+    await apiLogout(context)
   } catch {
-    // Ignore errors - user may already be logged out server-side
+    // Local revocation is already effective. Remote cleanup may be uncertain.
+  } finally {
+    logoutClient(context.revision)
   }
-  logoutClient()
 })
 
 export function useAuth() {
@@ -73,47 +86,62 @@ export function useAuth() {
   }, [user?.force_password_change, navigate])
 
   const setIdentity = useCallback(
-    (profile: UserProfile | null) => {
-      queryClient.setQueryData(AUTH_IDENTITY_QUERY_KEY, profile)
+    (revision: number, profile: UserProfile | null) => {
+      if (isAuthenticatedSessionCurrent(revision)) {
+        queryClient.setQueryData(authIdentityQueryKey(revision), profile)
+      }
     },
     [queryClient],
   )
 
   const getProfile = useCallback(async () => {
+    const { revision } = getAuthenticatedSessionAuthority()
     try {
-      const profile = await apiGetProfile()
-      setIdentity(profile)
+      const profile = await apiGetProfile(revision)
+      if (!isAuthenticatedSessionCurrent(revision)) throw new AuthSessionSupersededError()
+      setIdentity(revision, profile)
     } catch (error) {
-      removeToken()
-      setIdentity(null)
+      if (isAuthenticatedSessionCurrent(revision) && !(error instanceof AuthSessionSupersededError)) {
+        removeToken()
+        setIdentity(revision, null)
+      }
       throw error
     }
   }, [setIdentity])
 
   const login = useCallback(
     async (email: string, password: string): Promise<AuthResponse> => {
+      const { revision } = getAuthenticatedSessionAuthority()
       try {
-        const response = await apiLogin(email, password)
-        setToken(response.access_token)
-        setIdentity(response.user)
-        return response
+        return await apiLogin(email, password, revision, (response) => {
+          if (getAuthenticatedSessionAuthority().revision !== revision) throw new AuthSessionSupersededError()
+          const acceptedRevision = beginAuthenticatedSession(response.access_token, (nextRevision) => {
+            setIdentity(nextRevision, response.user)
+          })
+          if (!isAuthenticatedSessionCurrent(acceptedRevision)) throw new AuthSessionSupersededError()
+          queryClient.removeQueries({ queryKey: authIdentityQueryKey(revision), exact: true })
+        })
       } catch (error) {
-        removeToken()
-        setIdentity(null)
+        if (isAuthenticatedSessionCurrent(revision) && !(error instanceof AuthSessionSupersededError)) {
+          removeToken()
+          setIdentity(revision, null)
+        }
         throw error
       }
     },
-    [setIdentity],
+    [queryClient, setIdentity],
   )
 
   const registerRequest = useCallback(async (email: string) => {
     await apiRegisterRequest(email)
   }, [])
 
-  const logout = useCallback(async () => {
-    await performLogout()
-    setIdentity(null)
-  }, [setIdentity])
+  const logout = useCallback(() => {
+    const { revision } = getAuthenticatedSessionAuthority()
+    const completion = performLogout()
+    queryClient.removeQueries({ queryKey: authIdentityQueryKey(revision), exact: true })
+    return completion
+  }, [queryClient])
 
   return {
     user,

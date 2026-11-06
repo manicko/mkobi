@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { ChangePasswordPage } from '../ChangePasswordPage'
 
 // Capture the navigate function so assertions can inspect it.
@@ -20,11 +20,6 @@ vi.mock('../../api/userApi', () => ({
   changePassword: vi.fn(),
 }))
 
-// Mock the auth API: the success path must call logoutClient.
-vi.mock('../../../auth/api/authApi', () => ({
-  logoutClient: vi.fn(),
-}))
-
 // Mock toasts so the assertions do not depend on the toast renderer.
 vi.mock('react-hot-toast', () => ({
   toast: {
@@ -34,10 +29,10 @@ vi.mock('react-hot-toast', () => ({
 }))
 
 import { changePassword } from '../../api/userApi'
-import { logoutClient } from '../../../auth/api/authApi'
+import { toast } from 'react-hot-toast'
+import { beginAuthenticatedSession, getAuthenticatedSessionAuthority, getToken } from '../../../../shared/auth/tokenStore'
 
 const mockChangePassword = vi.mocked(changePassword)
-const mockLogoutClient = vi.mocked(logoutClient)
 
 function fillAndSubmit() {
   fireEvent.change(screen.getByLabelText(/current password/i), {
@@ -55,6 +50,7 @@ function fillAndSubmit() {
 describe('ChangePasswordPage - success path', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    beginAuthenticatedSession('old-token')
   })
 
   it('clears the client token and navigates to /login on success', async () => {
@@ -67,9 +63,8 @@ describe('ChangePasswordPage - success path', () => {
       expect(mockChangePassword).toHaveBeenCalledTimes(1)
     })
 
-    // The success path must clear the now-revoked token exactly once...
-    expect(mockLogoutClient).toHaveBeenCalledTimes(1)
-    // ...and send the user to the login screen, not /profile.
+    expect(getToken()).toBeNull()
+    expect(getAuthenticatedSessionAuthority().revoked).toBe(true)
     expect(navigateMock).toHaveBeenCalledWith('/login')
     expect(navigateMock).not.toHaveBeenCalledWith('/profile')
   })
@@ -84,7 +79,26 @@ describe('ChangePasswordPage - success path', () => {
       expect(mockChangePassword).toHaveBeenCalledTimes(1)
     })
 
-    expect(mockLogoutClient).not.toHaveBeenCalled()
+    expect(getToken()).toBe('old-token')
     expect(navigateMock).not.toHaveBeenCalledWith('/login')
+  })
+
+  it.each([false, true])('ignores a stale outcome after same-actor relogin (fails=%s)', async (fails) => {
+    const original = getAuthenticatedSessionAuthority().revision
+    let finish!: () => void
+    mockChangePassword.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => { if (fails) reject(new Error('old failure')); else resolve() }
+    }))
+    render(<ChangePasswordPage />)
+    fillAndSubmit()
+    await waitFor(() => expect(mockChangePassword).toHaveBeenCalledWith(expect.any(Object), original))
+    let next!: number
+    act(() => { next = beginAuthenticatedSession('new-token') })
+    await act(() => Promise.resolve().then(finish))
+    expect(getAuthenticatedSessionAuthority()).toEqual({ revision: next, revoked: false })
+    expect(getToken()).toBe('new-token')
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(navigateMock).not.toHaveBeenCalled()
   })
 })

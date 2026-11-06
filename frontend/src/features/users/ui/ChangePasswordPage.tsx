@@ -5,7 +5,10 @@ import { Box, Button, TextField, Typography, Alert } from '@mui/material'
 import { useState } from 'react'
 import { changePasswordSchema, type ChangePasswordFormData } from '../../../shared/types/formSchemas'
 import { changePassword } from '../api/userApi'
-import { logoutClient } from '../../auth/api/authApi'
+import { revokeLocalAuthenticatedSession } from '../../../shared/auth/actions'
+import {
+  getAuthenticatedSessionAuthority, isAuthenticatedSessionCurrent, isRevokedSessionCurrent, useAuthenticatedSessionAuthority,
+} from '../../../shared/auth/tokenStore'
 import { toast } from 'react-hot-toast'
 
 const SIGN_IN_AGAIN_MESSAGE =
@@ -16,7 +19,9 @@ export function ChangePasswordPage() {
   const [searchParams] = useSearchParams()
   const isForceMode = searchParams.get('force') === 'true'
   const [error, setError] = useState<string | null>(null)
-  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [submittingRevision, setSubmittingRevision] = useState<number | null>(null)
+  const { revision: activeRevision } = useAuthenticatedSessionAuthority()
+  const isSubmitting = submittingRevision === activeRevision
 
   const {
     register,
@@ -27,24 +32,26 @@ export function ChangePasswordPage() {
   })
 
   const onFormSubmit = async (data: ChangePasswordFormData) => {
+    const { revision, revoked } = getAuthenticatedSessionAuthority()
+    if (revoked) return
     try {
       setError(null)
-      setIsSubmitting(true)
-      await changePassword(data)
+      setSubmittingRevision(revision)
+      await changePassword(data, revision)
+      if (!isAuthenticatedSessionCurrent(revision)) return
+      // The password change already invalidated the server session.
+      const revokedRevision = revokeLocalAuthenticatedSession()
+      if (!isRevokedSessionCurrent(revokedRevision)) return
       toast.success('Password changed successfully')
-      // The server revoked this session's token upon the change, so clear the
-      // client token before navigating. Otherwise the redirect target would fire
-      // an authenticated request with the now-dead token and the interceptor
-      // would sign the user out with a misleading "session expired" notice.
-      logoutClient()
       toast.success(SIGN_IN_AGAIN_MESSAGE)
       void navigate('/login')
     } catch (err) {
+      if (!isAuthenticatedSessionCurrent(revision)) return
       const message = err instanceof Error ? err.message : 'Failed to change password'
       setError(message)
       toast.error(message)
     } finally {
-      setIsSubmitting(false)
+      if (isAuthenticatedSessionCurrent(revision)) setSubmittingRevision(null)
     }
   }
 

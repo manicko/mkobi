@@ -66,12 +66,66 @@ export function parseJWTPayload(token: string): JWTPayload {
 let memoryToken: string | null = null
 const TOKEN_KEY = 'access_token'
 
+export interface AuthenticatedSessionAuthority {
+  readonly revision: number
+  readonly revoked: boolean
+}
+
+let authority: AuthenticatedSessionAuthority = { revision: 0, revoked: false }
+
+/** Auth work no longer belongs to the session allowed to publish or dispatch it. */
+export class AuthSessionSupersededError extends Error {
+  constructor(message = 'Authenticated session changed') {
+    super(message)
+    this.name = 'AuthSessionSupersededError'
+  }
+}
+
+export function getAuthenticatedSessionAuthority(): AuthenticatedSessionAuthority {
+  return authority
+}
+
+export function isAuthenticatedSessionCurrent(revision: number): boolean {
+  return authority.revision === revision && !authority.revoked
+}
+
+export function isRevokedSessionCurrent(revision: number): boolean {
+  return authority.revision === revision && authority.revoked
+}
+
+export function revokeAuthenticatedSession(beforeNotify?: (revision: number) => void): number {
+  const revision = authority.revision + 1
+  authority = { revision, revoked: true }
+  clearTokenStorage()
+  try {
+    beforeNotify?.(revision)
+  } finally {
+    if (isRevokedSessionCurrent(revision)) notifyTokenListeners(null)
+  }
+  return revision
+}
+
+/** Stage the new credential before any identity or token subscribers can run. */
+export function beginAuthenticatedSession(token?: string, seedIdentity?: (revision: number) => void): number {
+  const revision = authority.revision + 1
+  authority = { revision, revoked: false }
+  if (token === undefined) clearTokenStorage()
+  else storeToken(token)
+  try {
+    seedIdentity?.(revision)
+  } finally {
+    if (isAuthenticatedSessionCurrent(revision)) notifyTokenListeners(getCurrentToken())
+  }
+  return revision
+}
+
 // Check if we're in a browser environment
 const isBrowser = typeof window !== 'undefined'
 
 // When true (production build), tokens are stored in memory only.
 // When false (development), sessionStorage is used as a convenience fallback.
 const USE_MEMORY_STORAGE = import.meta.env.PROD
+let useDevelopmentStorage = !USE_MEMORY_STORAGE && isBrowser
 
 // Subscriber list for reactive token updates
 type TokenListener = (token: string | null) => void
@@ -82,11 +136,16 @@ const tokenListeners: Set<TokenListener> = new Set()
  * Returns the correct token based on storage mode.
  */
 function getCurrentToken(): string | null {
-  if (USE_MEMORY_STORAGE) {
-    return memoryToken
+  if (authority.revoked) return null
+  if (useDevelopmentStorage) {
+    try {
+      return sessionStorage.getItem(TOKEN_KEY)
+    } catch {
+      // Storage may be unavailable in development.
+      useDevelopmentStorage = false
+    }
   }
-  // Fallback to sessionStorage for development
-  return isBrowser ? sessionStorage.getItem(TOKEN_KEY) : null
+  return memoryToken
 }
 
 /**
@@ -117,11 +176,7 @@ export function subscribeToken(listener: TokenListener): () => void {
  * Get current token snapshot for useSyncExternalStore.
  */
 export function getSnapshot(): string | null {
-  if (USE_MEMORY_STORAGE) {
-    return memoryToken
-  }
-  // Fallback to sessionStorage for development
-  return isBrowser ? sessionStorage.getItem(TOKEN_KEY) : null
+  return getCurrentToken()
 }
 
 /**
@@ -132,34 +187,50 @@ export function getServerSnapshot(): string | null {
 }
 
 export function getToken(): string | null {
-  if (USE_MEMORY_STORAGE) {
-    return memoryToken
+  return getCurrentToken()
+}
+
+function storeToken(token: string): void {
+  memoryToken = token
+  if (useDevelopmentStorage) {
+    try {
+      sessionStorage.setItem(TOKEN_KEY, token)
+    } catch {
+      // Keep the current token in memory when storage is unavailable.
+      useDevelopmentStorage = false
+    }
   }
-  // Fallback to sessionStorage for development
-  return isBrowser ? sessionStorage.getItem(TOKEN_KEY) : null
+}
+
+function clearTokenStorage(): void {
+  memoryToken = null
+  if (useDevelopmentStorage) {
+    try {
+      sessionStorage.removeItem(TOKEN_KEY)
+    } catch {
+      // A storage failure must not prevent synchronous notification.
+      useDevelopmentStorage = false
+    }
+  }
+}
+
+function notifyTokenListeners(token: string | null): void {
+  const revision = authority.revision
+  for (const listener of tokenListeners) {
+    if (authority.revision !== revision) break
+    listener(token)
+  }
 }
 
 export function setToken(token: string): void {
-  if (USE_MEMORY_STORAGE) {
-    memoryToken = token
-  } else {
-    // Use sessionStorage for development
-    if (isBrowser) {
-      sessionStorage.setItem(TOKEN_KEY, token)
-    }
-  }
-  // Notify all listeners of the token change
-  const currentToken = getCurrentToken()
-  tokenListeners.forEach((listener) => listener(currentToken))
+  if (authority.revoked) return
+  storeToken(token)
+  notifyTokenListeners(getCurrentToken())
 }
 
 export function removeToken(): void {
-  memoryToken = null
-  if (isBrowser) {
-    sessionStorage.removeItem(TOKEN_KEY)
-  }
-  // Notify all listeners of the token change
-  tokenListeners.forEach((listener) => listener(null))
+  clearTokenStorage()
+  notifyTokenListeners(null)
 }
 
 // Token expiration check (if JWT has expiration)
@@ -195,4 +266,10 @@ export function getTokenWithExpirationCheck(): string | null {
  */
 export function useAuthToken(): string | null {
   return useSyncExternalStore(subscribeToken, getSnapshot, getServerSnapshot)
+}
+
+const initialAuthority: AuthenticatedSessionAuthority = { revision: 0, revoked: false }
+
+export function useAuthenticatedSessionAuthority(): AuthenticatedSessionAuthority {
+  return useSyncExternalStore(subscribeToken, getAuthenticatedSessionAuthority, () => initialAuthority)
 }

@@ -9,14 +9,23 @@
  * mount, and keeps the dependency arrow pointing shared ← features.
  */
 
-import { useQuery } from '@tanstack/react-query'
+import { useEffect } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { UserProfile } from '../types/api.types'
+import {
+  AuthSessionSupersededError, getAuthenticatedSessionAuthority, isAuthenticatedSessionCurrent,
+  subscribeToken, useAuthenticatedSessionAuthority,
+} from './tokenStore'
 
 /** The one cache key under which the signed-in identity lives. */
 export const AUTH_IDENTITY_QUERY_KEY = ['auth', 'identity'] as const
 
+export function authIdentityQueryKey(revision: number) {
+  return [...AUTH_IDENTITY_QUERY_KEY, revision] as const
+}
+
 /** Loads the signed-in profile, or `null` when nobody is signed in. */
-export type IdentityLoader = () => Promise<UserProfile | null>
+export type IdentityLoader = (revision: number, signal: AbortSignal) => Promise<UserProfile | null>
 
 let identityLoader: IdentityLoader | null = null
 
@@ -47,13 +56,25 @@ export interface AuthIdentity {
  * how many components called this hook.
  */
 export function useAuthIdentity(): AuthIdentity {
+  const { revision, revoked } = useAuthenticatedSessionAuthority()
+  const queryClient = useQueryClient()
+  useEffect(() => subscribeToken(() => {
+    if (getAuthenticatedSessionAuthority().revision !== revision) {
+      queryClient.removeQueries({ queryKey: authIdentityQueryKey(revision), exact: true })
+    }
+  }), [queryClient, revision])
   const { data, isLoading } = useQuery({
-    queryKey: AUTH_IDENTITY_QUERY_KEY,
-    queryFn: async (): Promise<UserProfile | null> => {
+    queryKey: authIdentityQueryKey(revision),
+    enabled: !revoked,
+    queryFn: async ({ queryKey: [, , requestedRevision], signal }): Promise<UserProfile | null> => {
+      if (!isAuthenticatedSessionCurrent(requestedRevision)) throw new AuthSessionSupersededError()
       const loader = getIdentityLoader()
       if (!loader) return null
-      return loader()
+      const profile = await loader(requestedRevision, signal)
+      signal.throwIfAborted()
+      if (!isAuthenticatedSessionCurrent(requestedRevision)) throw new AuthSessionSupersededError()
+      return profile
     },
   })
-  return { user: data ?? null, isLoading }
+  return { user: revoked ? null : data ?? null, isLoading: !revoked && isLoading }
 }

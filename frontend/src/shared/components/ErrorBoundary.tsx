@@ -2,6 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { Outlet } from 'react-router-dom'
 import { ErrorPage } from './ErrorPage'
 import { axiosInstance } from '../api/axiosInstance'
+import { getAuthenticatedSessionAuthority } from '../auth/tokenStore'
 
 interface ErrorBoundaryProps {
   children?: ReactNode
@@ -49,6 +50,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
    * one place failures vanish.
    */
   private async reportError(error: Error, componentStack: string | null): Promise<void> {
+    const { revision } = getAuthenticatedSessionAuthority()
     const payload = {
       error: { name: error.name, message: error.message, stack: error.stack },
       componentStack,
@@ -57,7 +59,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       timestamp: new Date().toISOString(),
     }
     try {
-      await axiosInstance.post('/client-errors', payload, { skipErrorToast: true })
+      await axiosInstance.post('/client-errors', payload, {
+        authSessionRevision: revision, skipAuthRefresh: true, skipErrorToast: true,
+      })
     } catch (reportingError: unknown) {
       logger.error('[ErrorBoundary] failed to report client error', reportingError)
     }

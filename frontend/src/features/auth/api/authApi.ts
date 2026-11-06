@@ -1,16 +1,148 @@
 import { axiosInstance } from '../../../shared/api/axiosInstance'
 import type { AuthResponse, Token, UserProfile, RegistrationResponse, SuccessResponse } from '../../../shared/types/api.types'
-import { removeToken } from '../../../shared/auth/tokenStore'
+import type { LogoutContext } from '../../../shared/auth/actions'
+import {
+  AuthSessionSupersededError, getAuthenticatedSessionAuthority, isAuthenticatedSessionCurrent,
+  isRevokedSessionCurrent, isTokenExpired, removeToken, subscribeToken,
+} from '../../../shared/auth/tokenStore'
 import { registerRefreshHandler } from '../../../shared/api/refreshHandler'
 
-export async function login(email: string, password: string): Promise<AuthResponse> {
-  const response = await axiosInstance.post<AuthResponse>('/auth/login', { email, password })
-  return response.data
+const WRITER_TIMEOUT_MS = 15_000
+const RESERVATION_TIMEOUT_MS = 30_000
+const MAX_PENDING_WRITERS = 2
+
+type CookieWriterKind = 'login' | 'refresh' | 'logout'
+
+interface CookieWriter {
+  kind: CookieWriterKind
+  revision: number
+  expiresAt: number
+  admissionTimer?: ReturnType<typeof setTimeout>
+  controller?: AbortController
+  run: (signal: AbortSignal) => Promise<void>
+  reject: (error: unknown) => void
 }
 
-export async function refreshToken(): Promise<Token> {
-  const response = await axiosInstance.post<Token>('/auth/refresh')
-  return response.data
+let activeWriter: CookieWriter | undefined
+const pendingWriters: CookieWriter[] = []
+let lastLogoutRevision: number | undefined
+let sharedRefresh: { revision: number; result: Promise<Token> } | undefined
+
+function writerIsCurrent({ kind, revision }: Pick<CookieWriter, 'kind' | 'revision'>): boolean {
+  if (kind === 'logout') return isRevokedSessionCurrent(revision)
+  if (kind === 'refresh') return isAuthenticatedSessionCurrent(revision)
+  return getAuthenticatedSessionAuthority().revision === revision
+}
+
+function rejectPendingWriter(writer: CookieWriter, error: Error): void {
+  const index = pendingWriters.indexOf(writer)
+  if (index < 0) return
+  pendingWriters.splice(index, 1)
+  clearTimeout(writer.admissionTimer)
+  writer.reject(error)
+}
+
+// One credentialed cookie writer in this document. Wait for terminal transport
+// handling after abort before releasing its slot to a successor.
+function dispatchNextWriter(): void {
+  if (activeWriter) return
+  const writer = pendingWriters.shift()
+  if (!writer) return
+  clearTimeout(writer.admissionTimer)
+  if (!writerIsCurrent(writer) || Date.now() >= writer.expiresAt) {
+    writer.reject(new AuthSessionSupersededError('Cookie writer reservation expired or became stale'))
+    dispatchNextWriter()
+    return
+  }
+  activeWriter = writer
+  const controller = new AbortController()
+  writer.controller = controller
+  const deadline = setTimeout(() => controller.abort(), WRITER_TIMEOUT_MS)
+  void (async () => {
+    try {
+      await writer.run(controller.signal)
+    } catch (error) {
+      writer.reject(error)
+    } finally {
+      clearTimeout(deadline)
+      if (activeWriter === writer) {
+        activeWriter = undefined
+        dispatchNextWriter()
+      }
+    }
+  })()
+}
+
+function reserveWriter<T>(
+  kind: CookieWriterKind,
+  revision: number,
+  send: (signal: AbortSignal) => Promise<T>,
+  onAccepted?: (response: T) => void,
+): Promise<T> {
+  const occupied = activeWriter?.kind === kind && activeWriter.revision === revision
+  if (!writerIsCurrent({ kind, revision }) || occupied ||
+      pendingWriters.length >= MAX_PENDING_WRITERS || pendingWriters.some((writer) => writer.kind === kind) ||
+      (kind === 'refresh' && activeWriter !== undefined)) {
+    return Promise.reject(new AuthSessionSupersededError('Cookie writer reservation was refused'))
+  }
+  return new Promise<T>((resolve, reject) => {
+    const writer: CookieWriter = {
+      kind, revision, expiresAt: Date.now() + RESERVATION_TIMEOUT_MS, reject,
+      run: async (signal) => {
+        const response = await send(signal)
+        // A successful sign-in publishes authority before releasing this slot.
+        writer.controller = undefined
+        signal.throwIfAborted()
+        if (!writerIsCurrent(writer)) throw new AuthSessionSupersededError()
+        onAccepted?.(response)
+        resolve(response)
+      },
+    }
+    writer.admissionTimer = setTimeout(() => {
+      rejectPendingWriter(writer, new AuthSessionSupersededError('Cookie writer reservation expired'))
+    }, RESERVATION_TIMEOUT_MS)
+    pendingWriters.push(writer)
+    dispatchNextWriter()
+  })
+}
+
+subscribeToken(() => {
+  if (activeWriter && activeWriter.kind !== 'logout' && !writerIsCurrent(activeWriter)) {
+    activeWriter.controller?.abort()
+  }
+  for (const writer of [...pendingWriters]) {
+    if (!writerIsCurrent(writer)) rejectPendingWriter(writer, new AuthSessionSupersededError())
+  }
+})
+
+function writerConfig(authSessionRevision: number, signal: AbortSignal) {
+  return { authSessionRevision, signal, timeout: WRITER_TIMEOUT_MS, skipAuthRefresh: true, skipErrorToast: true }
+}
+
+export function login(
+  email: string,
+  password: string,
+  revision = getAuthenticatedSessionAuthority().revision,
+  onAccepted?: (response: AuthResponse) => void,
+): Promise<AuthResponse> {
+  return reserveWriter('login', revision, async (signal) => {
+    const response = await axiosInstance.post<AuthResponse>('/auth/login', { email, password }, writerConfig(revision, signal))
+    return response.data
+  }, onAccepted)
+}
+
+export function refreshToken(revision = getAuthenticatedSessionAuthority().revision): Promise<Token> {
+  if (!isAuthenticatedSessionCurrent(revision)) return Promise.reject(new AuthSessionSupersededError())
+  if (sharedRefresh?.revision === revision) return sharedRefresh.result
+  const result = reserveWriter('refresh', revision, async (signal) => {
+    const response = await axiosInstance.post<Token>('/auth/refresh', undefined, writerConfig(revision, signal))
+    return response.data
+  })
+  const owner = { revision, result }
+  sharedRefresh = owner
+  const release = () => { if (sharedRefresh === owner) sharedRefresh = undefined }
+  void result.then(release, release)
+  return result
 }
 
 export async function registerRequest(email: string): Promise<RegistrationResponse> {
@@ -18,18 +150,27 @@ export async function registerRequest(email: string): Promise<RegistrationRespon
   return response.data
 }
 
-export async function getProfile(): Promise<UserProfile> {
-  const response = await axiosInstance.get<UserProfile>('/auth/me')
+export async function getProfile(revision = getAuthenticatedSessionAuthority().revision, signal?: AbortSignal): Promise<UserProfile> {
+  const response = await axiosInstance.get<UserProfile>('/auth/me', { authSessionRevision: revision, signal })
   return response.data
 }
 
-export async function logout(): Promise<SuccessResponse> {
-  const response = await axiosInstance.post<SuccessResponse>('/auth/logout')
-  return response.data
+export function logout({ accessToken, revision }: LogoutContext): Promise<SuccessResponse> {
+  if (!isRevokedSessionCurrent(revision) || revision === lastLogoutRevision || !accessToken || isTokenExpired(accessToken)) {
+    return Promise.reject(new AuthSessionSupersededError('Remote logout requires its live captured credential'))
+  }
+  lastLogoutRevision = revision
+  return reserveWriter('logout', revision, async (signal) => {
+    const response = await axiosInstance.post<SuccessResponse>('/auth/logout', undefined, {
+      ...writerConfig(revision, signal), preserveLogoutAuthorization: true,
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+    return response.data
+  })
 }
 
-export function logoutClient(): void {
-  removeToken()
+export function logoutClient(revision: number): void {
+  if (isRevokedSessionCurrent(revision)) removeToken()
 }
 
 // Register the refresh handler to break circular dependency

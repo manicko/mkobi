@@ -6,6 +6,9 @@ import {
   isTokenExpired,
   getTokenWithExpirationCheck,
   parseJWTPayload,
+  beginAuthenticatedSession,
+  getAuthenticatedSessionAuthority,
+  revokeAuthenticatedSession,
 } from '../tokenStore'
 
 // In test environment (DEV), USE_MEMORY_STORAGE is false, so sessionStorage is used.
@@ -48,6 +51,18 @@ describe('authToken', () => {
       expect(() => removeToken()).not.toThrow()
       expect(getToken()).toBeNull()
     })
+  })
+
+  it('only an explicit new session can restore authority after revocation', () => {
+    const old = getAuthenticatedSessionAuthority().revision
+    setToken('old')
+    expect(revokeAuthenticatedSession()).toBe(old + 1)
+    setToken('late refresh')
+    expect(getToken()).toBeNull()
+    expect(getAuthenticatedSessionAuthority()).toEqual({ revision: old + 1, revoked: true })
+    expect(beginAuthenticatedSession()).toBe(old + 2)
+    setToken('new explicit login')
+    expect(getToken()).toBe('new explicit login')
   })
 
   describe('parseJWTPayload', () => {

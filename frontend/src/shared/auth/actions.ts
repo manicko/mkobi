@@ -6,8 +6,16 @@
  * feature. The arrow stays shared ← features.
  */
 
-/** Signs the current user out and clears the cached identity. */
-export type LogoutHandler = () => Promise<void>
+import { clearAuthenticatedSessionStorage } from './sessionStorage'
+import { getToken, isRevokedSessionCurrent, revokeAuthenticatedSession } from './tokenStore'
+
+export interface LogoutContext {
+  /** Captured only in memory for the authenticated remote logout attempt. */
+  readonly accessToken: string | null
+  readonly revision: number
+}
+
+export type LogoutHandler = (context: LogoutContext) => Promise<void>
 
 let logoutHandler: LogoutHandler | null = null
 
@@ -21,10 +29,26 @@ export function getLogoutHandler(): LogoutHandler | null {
   return logoutHandler
 }
 
-/** Invokes the registered logout handler; a no-op before registration. */
-export async function logout(): Promise<void> {
-  const handler = getLogoutHandler()
-  if (handler) {
-    await handler()
+/** Synchronously end local authority and clear only session-owned records. */
+export function revokeLocalAuthenticatedSession(beforeNotify?: (revision: number) => void): number {
+  return revokeAuthenticatedSession((revision) => {
+    clearAuthenticatedSessionStorage()
+    beforeNotify?.(revision)
+  })
+}
+
+/** Revoke before remote work and return the revision owned by this logout. */
+export async function logout(): Promise<number> {
+  const accessToken = getToken()
+  let remote: Promise<void> | undefined
+  const revision = revokeLocalAuthenticatedSession((revokedRevision) => {
+    // Reserve the built-in HTTP writer before token listeners can reenter login.
+    remote = getLogoutHandler()?.({ accessToken, revision: revokedRevision })
+  })
+  try {
+    await remote
+  } finally {
+    if (isRevokedSessionCurrent(revision)) clearAuthenticatedSessionStorage()
   }
+  return revision
 }

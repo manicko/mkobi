@@ -5,18 +5,23 @@ import { useQuery } from '@tanstack/react-query'
 import { getProfile, deleteAccount } from '../api/userApi'
 import { useAuth } from '../../auth/model/useAuth'
 import { toast } from 'react-hot-toast'
+import {
+  getAuthenticatedSessionAuthority, isAuthenticatedSessionCurrent, isRevokedSessionCurrent, useAuthenticatedSessionAuthority,
+} from '../../../shared/auth/tokenStore'
 
 // getProfile is re-exported from authApi.ts to maintain backwards compatibility
 
 export function UserProfile() {
   const navigate = useNavigate()
   const { logout } = useAuth()
+  const { revision: activeRevision, revoked } = useAuthenticatedSessionAuthority()
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
 
   const { data: profile, isLoading, error } = useQuery({
-    queryKey: ['profile'],
-    queryFn: getProfile,
+    queryKey: ['profile', activeRevision],
+    queryFn: ({ signal }) => getProfile(activeRevision, signal),
+    enabled: !revoked,
   })
 
   const handleDeleteClick = () => {
@@ -29,18 +34,23 @@ export function UserProfile() {
   }
 
   const handleDeleteConfirm = async () => {
+    const { revision, revoked } = getAuthenticatedSessionAuthority()
+    if (revoked) return
     try {
       setDeleteError(null)
-      await deleteAccount()
+      await deleteAccount(revision)
+      if (!isAuthenticatedSessionCurrent(revision)) return
       toast.success('Account deleted successfully')
-      await logout()
-      void navigate('/login')
+      setDeleteDialogOpen(false)
+      const revokedRevision = await logout()
+      if (isRevokedSessionCurrent(revokedRevision)) void navigate('/login')
     } catch (err) {
+      if (!isAuthenticatedSessionCurrent(revision)) return
       const message = err instanceof Error ? err.message : 'Failed to delete account'
       setDeleteError(message)
       toast.error(message)
     } finally {
-      setDeleteDialogOpen(false)
+      if (isAuthenticatedSessionCurrent(revision)) setDeleteDialogOpen(false)
     }
   }
 
