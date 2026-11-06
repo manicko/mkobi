@@ -2,7 +2,7 @@
 
 Date: 2026-10-26. Source: [agreed specification](../problems/01_theiss_real_data_dashboard_spec.md), committed in `1dc285d`. Workflow: `.agents/skills/implement-plan-multiagent/references/workflow.md`. All business rules are resolved. Parent is orchestrator only, implementation is delegated, and communication is English.
 
-**Design update on 2026-11-05.** [Plan 26](26-theiss-dashboard-design-v2-execution.md) owns the revised managed query, chart presentation and export. The [confirmed design rules](../problems/02_theiss_dashboard_design_v2_spec.md) supersede this plan's incompatible B04/B05 requirements, including the G03 annual slice and G11's two-year comparison. Carry compatible B05 regression evidence into the new browser gate. This plan continues to own ingestion, reset, the B06 workflow and real-data acceptance. Refresh the batch and dashboard integration slices of B06 and B07 against the accepted V2 host and query contract. B06-A0 has its own shared-authority preflight.
+**Design update on 2026-11-05.** [Plan 26](26-theiss-dashboard-design-v2-execution.md) owns the revised managed query, chart presentation and export and maintains the [current project roadmap](26-theiss-dashboard-design-v2-execution.md#project-roadmap). The [confirmed design rules](../problems/02_theiss_dashboard_design_v2_spec.md) supersede this plan's incompatible B04/B05 requirements, including the G03 annual slice and G11's two-year comparison. Carry compatible B05 regression evidence into the new browser gate. This plan continues to own ingestion, reset, the B06 workflow and real-data acceptance. Refresh the batch and dashboard integration slices of B06 and B07 against the accepted V2 host and query contract.
 
 ## Controlling context
 
@@ -36,7 +36,7 @@ Actual browser discovery additionally found label/date/accessibility defects; th
 | B03 | Durable multi-file batch, period-only warning, atomic APPEND publication, progress/cleanup and data-only reset | B02 | High: all five agents sequentially | Accepted independent validation with cf13d778/f63d13a8; producer gap resolved |
 | B04 | Server-side chart queries, filtering/folding/regrouping and all11 calculations | B03 | High: all five agents sequentially | Accepted repair a8c39376/40017a69/893d9097; wire and docs accepted 289eac00 |
 | B05 | Preserved V1 and shared managed dashboard behavior | B04 | Accepted source repairs, independent V1/common browser gate | Scoped browser verification pending. DV2-3-VERIFY owns V2 visuals |
-| B06-A0 | Shared authority revision, revoke/cleanup, logout/login ordering and replay fencing | Independent B06-A0-GATE | High: focused shared auth preflight and independent acceptance | Preflight pending |
+| B06-A0 | Shared authority revision, revoke/cleanup, logout/login ordering and replay fencing | Independent B06-A0-GATE | High: focused shared auth preflight and independent acceptance | Accepted `83ba630e` |
 | B06 | Batch upload UI, Load/Cancel warning, truthful progress and clear-data action | B06-A0 and B06-GATE, which requires accepted B03, compatible B05 evidence and DV2-3-VERIFY | High: all five agents sequentially | Batch slices blocked on the refreshed gate |
 | B07 | Installed packaging/API-worker compatibility, deployment and real-data UI acceptance | B02-B06 and accepted DV2-5 | High: all five agents sequentially | Pending |
 | D01 | Affected documentation, separate commit | B07 | docs-specialist | Pending |
@@ -51,7 +51,7 @@ Reconciled 2026-10-29 at the user's request to keep only unfinished work in `.ai
 | Phase | Detailed task | Remaining execution structure |
 |---|---|---|
 | B05 repair | [V1 and shared managed regressions](../tasks/THEISS-B05-REPAIR.yaml) | Accepted source and recorded coverage. V1/common actual desktop and narrow browser checks pending |
-| B06-A0 | [Shared session authority](../tasks/THEISS-B06.yaml) | Independent high-risk preflight, shared auth implementation and headless acceptance before V2 authority integration |
+| B06-A0 | [Shared session authority](../tasks/THEISS-B06.yaml) | Accepted `83ba630e`. [Browser evidence](./_code-context/theiss-b06-a0-browser-verification-2026-11-06.md) |
 | B06 | [Managed batch UI](../tasks/THEISS-B06.yaml) | Compatible B05 repair and V2 presentation verification, accepted C interface refresh and independent Validator gate before A/B/C implementation |
 | B07 | [Packaging, measured deployment and real UI acceptance](../tasks/THEISS-B07.yaml) | After DV2-5, refresh the B07 gate for installed/deployed compatibility, bounded all35 sizing, representative/full UI import and independent verification |
 | D01 | [Affected documentation](../tasks/THEISS-D01.yaml) | Existing SSOT updates after accepted B07 evidence; separate documentation commit |
