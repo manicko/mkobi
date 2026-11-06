@@ -195,6 +195,20 @@ export interface ScatterSummary {
   mean_active_weeks: TypedValue
 }
 
+export interface ProfileScatterPoint {
+  group: GroupIdentity
+  total_rating: number
+  observed_weeks: number
+  aww: number
+}
+
+export interface ProfileScatter {
+  year: number
+  points: ProfileScatterPoint[]
+  x_center: TypedValue
+  y_center: TypedValue
+}
+
 export interface ComparableYTDWindow {
   year: number
   start: string
@@ -230,6 +244,7 @@ export interface ChartResult {
   unavailable_reason: DashboardQueryValueReason | null
   comparable_ytd?: ComparableYTD
   segment_order?: string[]
+  profile_scatter?: ProfileScatter
 }
 
 /**

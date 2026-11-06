@@ -47,11 +47,20 @@ _V1_REQUEST_HASHES = (
 )
 
 
-def _v2_resource_payload() -> dict[str, Any]:
+def _v2_resource_payload(*, observed_scatter: bool = True) -> dict[str, Any]:
     """Make a trusted test-only revision with unchanged chart and data grains."""
     data = load_dashboard_package("theiss").model_dump(mode="json")
     data["manifest"]["required_capabilities"].append(DashboardPackageCapability.ENTITY_SCOPE_V2.value)
     next(chart for chart in data["charts"] if chart["code"] == "G03")["period"] = "comparable_ytd"
+    if observed_scatter:
+        scatter = next(chart for chart in data["charts"] if chart["code"] == "G11")
+        threshold = scatter["scatter"]["threshold_filter"]
+        scatter.update(period="profile_year", denominator="observed_weeks", scatter=None, prior_to_current_arrows=False)
+        data["filters"] = [control for control in data["filters"] if control["id"] != threshold]
+        year = next(control for control in data["filters"] if control["field"] == "year")
+        year["chart_ids"].append(scatter["id"])
+        for section in data["layout"]["sections"]:
+            section["filter_ids"] = [control_id for control_id in section["filter_ids"] if control_id != threshold]
     for control in data["filters"]:
         if control["id"] == "category":
             control.update(kind="multiselect", multiple=True)
@@ -126,8 +135,13 @@ async def scope_env(
     scope_rows: tuple[fx.SourceRow, ...],
 ) -> AsyncIterator[_QueryEnv]:
     maker, actor, package_service = package_env
-    if getattr(request, "param", True):
-        definition = DashboardPackageDefinition.model_validate_json(json.dumps(_v2_resource_payload()))
+    fixture = getattr(request, "param", True)
+    if fixture is not False:
+        payload = _v2_resource_payload(observed_scatter=fixture != "legacy_scatter")
+        if fixture == "scatter_first":
+            sections = payload["layout"]["sections"]
+            sections.insert(1, sections.pop())
+        definition = DashboardPackageDefinition.model_validate_json(json.dumps(payload))
         monkeypatch.setattr(package_service, "_load_definition", lambda _: definition)
     async with maker() as db:
         result = await package_service.apply("theiss", DashboardPackageApplyRequest(), db)
@@ -329,6 +343,7 @@ async def test_literal_search_does_not_limit_selected_validity(scope_env: _Query
     assert [value["value"] for value in categories["values"]] == ["Tag%_\\One"]
 
 
+@pytest.mark.parametrize("scope_env", ["legacy_scatter"], indirect=True)
 @pytest.mark.parametrize("selection", ["omitted", "null", "mixed", "unfinished"])
 async def test_unfinished_marked_chart_sets_refuse_before_data_reads(scope_env: _QueryEnv, selection: str):
     body: dict[str, Any] = {
@@ -346,6 +361,24 @@ async def test_unfinished_marked_chart_sets_refuse_before_data_reads(scope_env: 
     assert response.json()["code"] == ErrorCode.VALIDATION_ERROR
     scope_env.rank_spy.assert_not_awaited()
     assert reads == []
+
+
+async def test_marked_full_chart_sets_include_observed_scatter(scope_env: _QueryEnv):
+    scatter_id = scope_env.chart("G11")
+    snapshot = scope_env.result.binding.snapshot
+    year = next(control for control in snapshot.filters if control.id == "profile-year")
+    assert scatter_id in year.chart_ids
+    body = {"audience": "A1", "entity_scope": _scope()}
+    baseline = await scope_env.client.post(scope_env.url, json=body)
+    assert baseline.status_code == 200, baseline.text
+    payload = baseline.json()
+    assert len(payload["charts"]) == 11
+    assert {chart["chart_id"] for chart in payload["charts"] if "profile_scatter" in chart} == {scatter_id}
+    assert "active-week-threshold" not in {control["control_id"] for control in payload["context"]["controls"]}
+    for selection in (None, [chart.id for chart in reversed(snapshot.charts)]):
+        explicit = await scope_env.client.post(scope_env.url, json={**body, "chart_ids": selection})
+        assert explicit.status_code == 200, explicit.text
+        assert explicit.json()["charts"] == payload["charts"]
 
 
 @pytest.mark.parametrize("legacy", [{"category": None}, {"advertisers": []}, {"display_brands": []}, {"active_week_threshold": None}])
@@ -391,6 +424,7 @@ async def test_v1_runtime_remains_compatible(scope_env: _QueryEnv):
     assert len(payload["charts"]) == 11
     assert all("comparable_ytd" not in chart for chart in payload["charts"])
     assert all("segment_order" not in chart for chart in payload["charts"])
+    assert all("profile_scatter" not in chart for chart in payload["charts"])
     first = next(chart for chart in payload["charts"] if chart["chart_id"] == scope_env.chart("G01"))
     assert [group["id"] for group in first["groups"]] == ["others"]
     for body in (

@@ -689,6 +689,64 @@ class DashboardQueryRepository:
 
     # --- Scatter (G11) ------------------------------------------------------
 
+    async def profile_scatter(
+        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope, budget: int, db: AsyncSession,
+    ) -> tuple[int, tuple[int, float, int], list[tuple[str, float, int]]]:
+        """Return visible count, market (entities, rating, weeks), and bounded points."""
+        if (
+            scope.entity_scope is None or scope.profile_year is None
+            or scope.date_start is None or scope.date_end is None
+        ):
+            raise ValueError("Profile scatter requires a bounded structure scope")
+        day = self._typed_date()
+        facts = (
+            select(
+                self._entity_value(scope.entity_scope).label("entity"),
+                extract("isoyear", day).label("iso_year"),
+                extract("week", day).label("iso_week"),
+                self._measure_value(scope.measure).label("rating"),
+            )
+            .where(*self.row_conditions(graph_id, dashboard_id, scope))
+            .subquery()
+        )
+        weeks = (
+            select(facts.c.entity, func.sum(facts.c.rating).label("week_rating"))
+            .where(facts.c.entity.is_not(None))
+            .group_by(facts.c.entity, facts.c.iso_year, facts.c.iso_week)
+            .subquery()
+        )
+        entities = (
+            select(
+                weeks.c.entity,
+                func.sum(weeks.c.week_rating).label("total_rating"),
+                func.count().label("observed_weeks"),
+            )
+            .group_by(weeks.c.entity)
+            .subquery()
+        )
+        selected = tuple(scope.entity_scope.entity_ids)
+        visible = _matches_values(entities.c.entity, selected) if selected else literal(True)
+        summary = (await db.execute(select(
+            func.count().filter(visible).label("visible_count"),
+            func.count().label("entity_count"),
+            func.sum(entities.c.total_rating).label("market_rating"),
+            func.sum(entities.c.observed_weeks).label("market_weeks"),
+        ).select_from(entities))).one()
+        count = int(summary.visible_count)
+        market_size = int(summary.entity_count)
+        market = (
+            (market_size, float(summary.market_rating), int(summary.market_weeks))
+            if market_size else (0, 0.0, 0)
+        )
+        if count == 0 or count > budget:
+            return count, market, []
+        rows = (await db.execute(select(entities).where(visible).limit(budget))).all()
+        if len(rows) != count:
+            raise RuntimeError("Managed profile scatter count changed inside its snapshot")
+        return count, market, [
+            (row.entity, float(row.total_rating), int(row.observed_weeks)) for row in rows
+        ]
+
     def _scatter_window(
         self, typed: Any, iso_year: int, start: date, end: date,
     ) -> Any:

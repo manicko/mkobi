@@ -2,11 +2,12 @@
 
 import json
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from pydantic import ValidationError
 
 from mkobi.dashboard_packages.models import DashboardPackageDefinition
 from mkobi.models.dashboard_package import DashboardPackagePreviewRequest
@@ -57,6 +58,33 @@ def scope_rows() -> tuple[fx.SourceRow, ...]:
             prime_status=prime,
         )
 
+    first_week = date(2026, 1, 5)
+    scatter_population = tuple(
+        row(
+            (first_week + timedelta(weeks=index)).isoformat(),
+            brand,
+            advertiser,
+            "Ch-Scatter",
+            (rating, rating, rating, rating),
+            category="Scatter",
+        )
+        for brand, advertiser, rating, count in (
+            ("A", "ZZ-A", 100, 5),
+            ("B", "AA-B", 80, 10),
+        )
+        for index in range(count)
+    )
+    scatter_budget = tuple(
+        row(
+            "2026-10-05",
+            brand,
+            brand,
+            "Ch-Budget",
+            (1, 1, 1, 1),
+            category="ScatterBudget",
+        )
+        for brand in ("X", "Y", "Z")
+    )
     return (
         row("2025-01-06", "Old", "Old", "Ch-Old", (30, 30, 30, 30)),
         row(
@@ -115,6 +143,58 @@ def scope_rows() -> tuple[fx.SourceRow, ...]:
             "Ch-Last",
             (1, 1, 1, 1),
             category="CalendarLimits",
+        ),
+        *scatter_population,
+        row("2026-01-06", "C", "CC", "Ch-1", (0, 0, 0, 0), category="ScatterZero1"),
+        row("2026-01-07", "C", "CC", "Ch-2", (0, 0, 0, 0), category="ScatterZero2"),
+        row(
+            "2017-12-31",
+            "OTHERS",
+            "OTHERS",
+            "Ch-Edge",
+            (999, 999, 999, 999),
+            category="ScatterEdges",
+        ),
+        row(
+            "2018-01-01",
+            "OTHERS",
+            "OTHERS",
+            "Ch-Edge",
+            (10, 10, 10, 10),
+            category="ScatterEdges",
+        ),
+        row(
+            "2018-01-07",
+            "OTHERS",
+            "OTHERS",
+            "Ch-Edge",
+            (5, 5, 5, 5),
+            category="ScatterEdges",
+        ),
+        row(
+            "2018-12-31",
+            "OTHERS",
+            "OTHERS",
+            "Ch-Edge",
+            (20, 20, 20, 20),
+            category="ScatterEdges",
+        ),
+        row(
+            "2019-01-01",
+            "OTHERS",
+            "OTHERS",
+            "Ch-Edge",
+            (999, 999, 999, 999),
+            category="ScatterEdges",
+        ),
+        *scatter_budget,
+        row(
+            "2027-01-01",
+            "Next",
+            "Next",
+            "Ch-Budget",
+            (1, 1, 1, 1),
+            category="ScatterBudget",
         ),
     )
 
@@ -446,3 +526,276 @@ async def test_invalid_duration_definition_has_typed_trusted_preview_refusal(
     assert failure.value.code == ErrorCode.VALIDATION_ERROR
     assert reason in failure.value.detail
     assert reads == []
+
+
+def _scatter_request(scope_env: _QueryEnv, *codes: str) -> dict[str, Any]:
+    return {
+        **_request(scope_env, *codes),
+        "profile_year": 2026,
+        "date_interval": {"start": "2026-01-01", "end": "2026-12-31"},
+        "entity_scope": _scope(categories=("Scatter",)),
+    }
+
+
+@pytest.mark.parametrize(
+    ("mode", "selection", "expected"),
+    [
+        ("brand", (), [("brand:B", 800, 10, 80), ("brand:A", 500, 5, 100)]),
+        ("brand", ("A",), [("brand:A", 500, 5, 100)]),
+        ("advertiser", ("ZZ-A",), [("advertiser:ZZ-A", 500, 5, 100)]),
+    ],
+)
+async def test_scatter_centres_are_weighted_over_the_full_market(
+    scope_env: _QueryEnv,
+    mode: str,
+    selection: tuple[str, ...],
+    expected: list[tuple[str, int, int, int]],
+):
+    request = _scatter_request(scope_env, "G11")
+    request["entity_scope"] = _scope(mode, ("Scatter",), selection)
+    with fx.capture_query_reads(scope_env.maker) as reads:
+        response = await scope_env.client.post(scope_env.url, json=request)
+    assert response.status_code == 200, response.text
+    (chart,) = response.json()["charts"]
+    assert chart["status"] == "complete"
+    assert chart["true_row_count"] == chart["returned_row_count"] == len(expected)
+    assert chart["rows"] == chart["scatter_points"] == chart["scatter_summaries"] == []
+    scatter = chart["profile_scatter"]
+    assert scatter["year"] == 2026
+    assert scatter["x_center"] == {"value": 7.5, "reason": None}
+    assert scatter["y_center"]["value"] == pytest.approx(1300 / 15)
+    assert scatter["y_center"]["reason"] is None
+    assert [
+        (
+            point["group"]["id"],
+            point["total_rating"],
+            point["observed_weeks"],
+            point["aww"],
+        )
+        for point in scatter["points"]
+    ] == expected
+    assert chart["groups"] == [point["group"] for point in scatter["points"]]
+    summary, visible = [read for read in reads if "week_rating" in read.sql]
+    assert "visible_count" in summary.sql and summary.transferred_rows == 1
+    assert summary.limit() is None
+    assert (
+        visible.transferred_rows == len(expected)
+        and visible.limit() == scope_env.query_service.max_rows_per_graph
+    )
+
+
+@pytest.mark.parametrize("include_nonzero", [False, True])
+async def test_scatter_counts_a_duplicated_zero_week_once(
+    scope_env: _QueryEnv, include_nonzero: bool
+):
+    request = _scatter_request(scope_env, "G11")
+    categories = ("ScatterZero1", "ScatterZero2")
+    if include_nonzero:
+        categories = (*categories, "Scatter")
+    request["entity_scope"] = _scope(categories=categories)
+    response = await scope_env.client.post(scope_env.url, json=request)
+    assert response.status_code == 200, response.text
+    (chart,) = response.json()["charts"]
+    scatter = chart["profile_scatter"]
+    assert scatter["x_center"]["value"] == pytest.approx(
+        16 / 3 if include_nonzero else 1
+    )
+    assert scatter["y_center"]["value"] == pytest.approx(
+        1300 / 16 if include_nonzero else 0
+    )
+    ids = [point["group"]["id"] for point in scatter["points"]]
+    assert ids == (
+        ["brand:B", "brand:A", "brand:C"] if include_nonzero else ["brand:C"]
+    )
+    zero = scatter["points"][-1]
+    assert (zero["total_rating"], zero["observed_weeks"], zero["aww"]) == (0, 1, 0)
+
+
+@pytest.mark.parametrize(("start", "total"), [("2017-12-31", 35), ("2018-01-03", 25)])
+async def test_scatter_clips_civil_dates_and_distinguishes_iso_years(
+    scope_env: _QueryEnv,
+    start: str,
+    total: int,
+):
+    request = _scatter_request(scope_env, "G11")
+    request.update(
+        profile_year=2018,
+        date_interval={"start": start, "end": "2019-01-01"},
+        entity_scope=_scope(categories=("ScatterEdges",), entities=("OTHERS",)),
+    )
+    response = await scope_env.client.post(scope_env.url, json=request)
+    assert response.status_code == 200, response.text
+    (chart,) = response.json()["charts"]
+    assert chart["scope"]["date_start"] == max(start, "2018-01-01")
+    assert chart["scope"]["date_end"] == "2018-12-31"
+    scatter = chart["profile_scatter"]
+    (point,) = scatter["points"]
+    assert point["group"] == {
+        "id": "brand:OTHERS",
+        "label": "OTHERS",
+        "value": "OTHERS",
+        "kind": "brand",
+    }
+    assert (point["total_rating"], point["observed_weeks"], point["aww"]) == (
+        total,
+        2,
+        total / 2,
+    )
+    assert (
+        scatter["x_center"]["value"] == 2 and scatter["y_center"]["value"] == total / 2
+    )
+
+
+async def test_scatter_alone_matches_combined_structure_on_the_canonical_scope(
+    scope_env: _QueryEnv,
+    year_spy: AsyncMock,
+):
+    request = _scatter_request(scope_env, "G11")
+    del request["profile_year"]
+    canonical_graph = scope_env.result.binding.runtime_ids.graphs[
+        scope_env.chart("G01")
+    ]
+    alone = await scope_env.client.post(scope_env.url, json=request)
+    assert alone.status_code == 200, alone.text
+    for spy in (year_spy, scope_env.rank_spy):
+        spy.assert_awaited_once()
+        assert spy.await_args is not None and spy.await_args.args[0] == canonical_graph
+        spy.reset_mock()
+    all_ids = [scope_env.chart(code) for code in (*_PROFILE_CHARTS, "G11")]
+    combined = await scope_env.client.post(
+        scope_env.url, json={**request, "chart_ids": all_ids}
+    )
+    assert combined.status_code == 200, combined.text
+    assert len(combined.json()["charts"]) == 7
+    results = {chart["chart_id"]: chart for chart in combined.json()["charts"]}
+    assert alone.json()["charts"] == [results[scope_env.chart("G11")]]
+    for spy in (year_spy, scope_env.rank_spy):
+        spy.assert_awaited_once()
+        assert spy.await_args is not None and spy.await_args.args[0] == canonical_graph
+
+
+@pytest.mark.parametrize("case", ["no-visible", "no-market", "disjoint", "unresolved"])
+async def test_scatter_distinguishes_its_empty_states(scope_env: _QueryEnv, case: str):
+    request = _scatter_request(scope_env, "G11")
+    if case == "no-visible":
+        request["entity_scope"] = _scope(categories=("Scatter",), entities=("Missing",))
+    elif case in {"no-market", "unresolved"}:
+        request["entity_scope"] = _scope(categories=("Missing",))
+        if case == "unresolved":
+            del request["profile_year"]
+    else:
+        request["profile_year"] = 2025
+    with fx.capture_query_reads(scope_env.maker) as reads:
+        response = await scope_env.client.post(scope_env.url, json=request)
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    (chart,) = payload["charts"]
+    assert chart["status"] == "empty"
+    assert (
+        chart["true_row_count"]
+        == chart["returned_row_count"]
+        == payload["total_returned_rows"]
+        == 0
+    )
+    assert chart["rows"] == chart["groups"] == []
+    scatter_reads = [read for read in reads if "week_rating" in read.sql]
+    if case in {"disjoint", "unresolved"}:
+        scope_env.rank_spy.assert_not_awaited()
+        assert scatter_reads == []
+        assert (
+            chart["scope"]["date_start"] is None and chart["scope"]["date_end"] is None
+        )
+    else:
+        (summary,) = scatter_reads
+        assert "visible_count" in summary.sql and summary.limit() is None
+    if case == "unresolved":
+        assert "profile_scatter" not in chart and chart["scope"]["profile_year"] is None
+        return
+    scatter = chart["profile_scatter"]
+    assert scatter["year"] == chart["scope"]["profile_year"] == request["profile_year"]
+    assert scatter["points"] == []
+    if case == "no-visible":
+        assert scatter["x_center"] == {"value": 7.5, "reason": None}
+        assert scatter["y_center"]["value"] == pytest.approx(1300 / 15)
+    else:
+        assert (
+            scatter["x_center"]
+            == scatter["y_center"]
+            == {"value": None, "reason": DashboardQueryValueReason.NO_DATA}
+        )
+
+
+@pytest.mark.parametrize("scope_env", ["scatter_first"], indirect=True)
+@pytest.mark.parametrize("overflow", [False, True])
+async def test_scatter_empty_and_overflow_leave_the_later_chart_budget(
+    scope_env: _QueryEnv,
+    overflow: bool,
+):
+    scope_env.query_service.max_rows_total = 1
+    later_code = "G03" if overflow else "G10"
+    request = _scatter_request(scope_env, later_code, "G11")
+    request.update(
+        date_interval={"start": "2026-10-01", "end": "2027-01-01"},
+        entity_scope=_scope(
+            categories=("ScatterBudget",), entities=() if overflow else ("Missing",)
+        ),
+    )
+    with fx.capture_query_reads(scope_env.maker) as reads:
+        response = await scope_env.client.post(scope_env.url, json=request)
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    scatter, later = payload["charts"]
+    assert scatter["chart_id"] == scope_env.chart("G11")
+    assert (
+        scatter["returned_row_count"] == 0
+        and scatter["groups"] == scatter["rows"] == []
+    )
+    if overflow:
+        assert scatter["status"] == "output_limit" and scatter["true_row_count"] == 3
+        assert "profile_scatter" not in scatter
+    else:
+        assert scatter["status"] == "empty" and scatter["true_row_count"] == 0
+        assert scatter["profile_scatter"]["points"] == []
+    assert later["chart_id"] == scope_env.chart(later_code)
+    assert (
+        later["status"] == "complete"
+        and later["returned_row_count"] == payload["total_returned_rows"] == 1
+    )
+    (summary,) = [read for read in reads if "week_rating" in read.sql]
+    assert "visible_count" in summary.sql and summary.limit() is None
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"period": "current_iso_ytd"},
+        {"kind": "share_bar"},
+        {"segment_field": "brand"},
+        {"prior_to_current_arrows": True},
+        {"scatter": True},
+    ],
+)
+def test_observed_scatter_requires_its_exact_resource_shape(changes: dict[str, Any]):
+    payload = _v2_resource_payload()
+    chart = next(chart for chart in payload["charts"] if chart["code"] == "G11")
+    chart.update(changes)
+    if chart["scatter"] is True:
+        legacy = _v2_resource_payload(observed_scatter=False)
+        chart["scatter"] = next(
+            chart for chart in legacy["charts"] if chart["code"] == "G11"
+        )["scatter"]
+    with pytest.raises(ValidationError, match="Observed weeks require profile scatter"):
+        DashboardPackageDefinition.model_validate_json(json.dumps(payload))
+
+
+def test_observed_scatter_requires_the_entity_scope_marker():
+    payload = _v2_resource_payload()
+    payload["manifest"]["required_capabilities"].remove("entity_scope_v2")
+    next(chart for chart in payload["charts"] if chart["code"] == "G03")["period"] = (
+        "calendar_year"
+    )
+    with pytest.raises(
+        ValidationError,
+        match="Observed-week scatter requires the entity_scope_v2 capability",
+    ):
+        DashboardPackageDefinition.model_validate_json(json.dumps(payload))

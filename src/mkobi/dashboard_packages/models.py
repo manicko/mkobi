@@ -214,6 +214,14 @@ class PackageChartDefinition(ResourceModel):
             and self.segment_field == "duration_seconds"
         )
 
+    @property
+    def is_observed_scatter(self) -> bool:
+        return (
+            self.kind == PackageChartKind.SCATTER
+            and self.period == PackagePeriodPolicy.PROFILE_YEAR
+            and self.denominator == PackageDenominator.OBSERVED_WEEKS
+        )
+
     @model_validator(mode="after")
     def validate_calculation(self) -> Self:
         """Keep special calculations attached to their declared capabilities."""
@@ -227,7 +235,13 @@ class PackageChartDefinition(ResourceModel):
             or self.segment_field is not None
         ):
             raise ValueError("Comparable YTD requires a grouped bar without a segment or denominator")
-        if (self.kind == PackageChartKind.SCATTER) != (self.scatter is not None):
+        if self.denominator == PackageDenominator.OBSERVED_WEEKS:
+            if (
+                not self.is_observed_scatter or self.segment_field is not None
+                or self.scatter is not None or self.prior_to_current_arrows
+            ):
+                raise ValueError("Observed weeks require profile scatter without segments, legacy settings or arrows")
+        elif (self.kind == PackageChartKind.SCATTER) != (self.scatter is not None):
             raise ValueError("Scatter capability and calculation must be declared together")
         if self.previous_year_total_line and self.kind != PackageChartKind.BAR_LINE:
             raise ValueError("Previous-year total line requires bar_line capability")
@@ -334,6 +348,8 @@ class DashboardPackageDefinition(ResourceModel):
             _references(chart.measure_ids, measures, "chart measures")
             if chart.period == PackagePeriodPolicy.COMPARABLE_YTD and not entity_scope_v2:
                 raise ValueError("Comparable YTD requires the entity_scope_v2 capability")
+            if chart.is_observed_scatter and not entity_scope_v2:
+                raise ValueError("Observed-week scatter requires the entity_scope_v2 capability")
             if entity_scope_v2 and chart.is_duration_profile:
                 self._validate_v2_duration_profile(chart)
             if chart.segment_field is not None:

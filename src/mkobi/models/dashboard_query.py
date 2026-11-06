@@ -327,6 +327,24 @@ class ScatterSummary(QueryContract):
     mean_active_weeks: TypedValue
 
 
+class ProfileScatterPoint(QueryContract):
+    """One real entity's rating volume and observed airing weeks."""
+
+    group: GroupIdentity
+    total_rating: Finite
+    observed_weeks: int = Field(gt=0)
+    aww: Finite
+
+
+class ProfileScatter(QueryContract):
+    """Visible points and full-market centres within one calendar year."""
+
+    year: int = Field(ge=1, le=9999)
+    points: list[ProfileScatterPoint]
+    x_center: TypedValue
+    y_center: TypedValue
+
+
 class ComparableYTDWindow(QueryContract):
     """One represented calendar year with effective and observed dates."""
 
@@ -366,6 +384,7 @@ class ChartResult(_QueryResponseContract):
     unavailable_reason: DashboardQueryValueReason | None = None
     comparable_ytd: ComparableYTD | None = None
     segment_order: list[str] | None = None
+    profile_scatter: ProfileScatter | None = None
 
     @model_serializer(mode="wrap")
     def serialize_chart(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
@@ -375,6 +394,8 @@ class ChartResult(_QueryResponseContract):
             values.pop("comparable_ytd", None)
         if self.segment_order is None:
             values.pop("segment_order", None)
+        if self.profile_scatter is None:
+            values.pop("profile_scatter", None)
         return values
 
     @model_validator(mode="after")
@@ -385,6 +406,7 @@ class ChartResult(_QueryResponseContract):
                 or self.scatter_points or self.scatter_summaries
                 or self.comparable_ytd is not None
                 or self.segment_order is not None
+                or self.profile_scatter is not None
             ):
                 raise ValueError("an output-limited chart carries no partial payload")
             if self.unavailable_reason != DashboardQueryValueReason.OUTPUT_LIMIT:

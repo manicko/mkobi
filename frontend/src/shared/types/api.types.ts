@@ -468,7 +468,7 @@ export interface PackageChartDefinition {
 export type PackageChartKind = 'stacked_bar' | 'share_bar' | 'grouped_bar' | 'bar_line' | 'scatter'
 export type PackageControlKind = 'select' | 'multiselect' | 'date_interval' | 'segmented' | 'number'
 export type PackageDefaultPolicy = 'all' | 'loaded_range' | 'require_choice' | 'latest_year'
-export type PackageDenominator = 'none' | 'eligible_year' | 'display_group' | 'qualifying_weeks'
+export type PackageDenominator = 'none' | 'eligible_year' | 'display_group' | 'qualifying_weeks' | 'observed_weeks'
 
 export interface PackageDurationFamily {
   family: PackageMeasureFamily

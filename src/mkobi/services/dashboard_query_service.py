@@ -61,6 +61,8 @@ from mkobi.models.dashboard_query import (
     OptionControl,
     OptionPage,
     OptionValue,
+    ProfileScatter,
+    ProfileScatterPoint,
     QueryContext,
     QueryOptionControl,
     QueryScope,
@@ -473,6 +475,8 @@ class DashboardQueryService:
 
     @staticmethod
     def _is_v2_structure_chart(chart: PackageChartDefinition) -> bool:
+        if chart.is_observed_scatter:
+            return True
         if chart.is_duration_profile:
             return chart.show_duration_average
         return (
@@ -732,6 +736,13 @@ class DashboardQueryService:
         if chart.period == PackagePeriodPolicy.COMPARABLE_YTD:
             return await self._comparable_ytd_chart(
                 chart, graph_id, dashboard_id, scope_base, selected_measure, remaining_budget, db,
+            )
+        if chart.is_observed_scatter:
+            if structure_scope is None:
+                raise AppException(ErrorCode.INTERNAL_ERROR, detail="Profile scatter requires a structure scope")
+            return await self._profile_scatter_chart(
+                chart, graph_id, dashboard_id, structure_scope, remaining_budget, db,
+                structure_rank=structure_rank,
             )
         if chart.period in _PROFILE_PERIODS:
             return await self._profile_chart(
@@ -1009,6 +1020,47 @@ class DashboardQueryService:
 
     # --- Scatter (G11) ------------------------------------------------------
 
+    async def _profile_scatter_chart(
+        self, chart: PackageChartDefinition, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
+        remaining_budget: int, db: AsyncSession, *, structure_rank: dict[str, int] | None,
+    ) -> tuple[ChartResult, int]:
+        year = scope.profile_year
+        if year is None:
+            return self._finalize(chart, [], [], [], [], [], scope, remaining_budget)
+        if scope.entity_scope is None:
+            raise AppException(ErrorCode.INTERNAL_ERROR, detail="Profile scatter requires an entity scope")
+
+        budget = min(self.max_rows_per_graph, remaining_budget)
+        count = market_size = market_weeks = 0
+        market_rating = 0.0
+        entities: list[tuple[str, float, int]] = []
+        if scope.date_start is not None:
+            count, (market_size, market_rating, market_weeks), entities = await self.repo.profile_scatter(
+                graph_id, dashboard_id, scope, budget, db,
+            )
+        if count > budget:
+            return self._finalize(
+                chart, [], [], [], [], [], scope, remaining_budget, count_override=count,
+            )
+
+        kind = DashboardQueryGroupKind(scope.entity_scope.dimension_mode.value)
+        points: list[ProfileScatterPoint] = []
+        for index, (entity, rating, weeks) in enumerate(entities):
+            await _assembly_checkpoint(index)
+            points.append(ProfileScatterPoint(
+                group=GroupIdentity(kind=kind, value=entity, id=self._group_id(kind, entity), label=entity),
+                total_rating=rating, observed_weeks=weeks, aww=rating / weeks,
+            ))
+        metadata = ProfileScatter(
+            year=year, points=points,
+            x_center=TypedValue.of(market_weeks / market_size if market_size else None),
+            y_center=TypedValue.of(market_rating / market_weeks if market_weeks else None),
+        )
+        return self._finalize(
+            chart, [], [], [], [], [], scope, remaining_budget, count_override=count,
+            market_rank=structure_rank, profile_scatter=metadata,
+        )
+
     async def _scatter_chart(
         self, chart: PackageChartDefinition, graph_id: UUID, dashboard_id: UUID, scope_base: RowScope,
         selected_measure: str, active_week_threshold: float, reference_date: date,
@@ -1164,6 +1216,7 @@ class DashboardQueryService:
         count_override: int | None = None, market_rank: dict[str, int] | None = None,
         comparable_ytd: ComparableYTD | None = None,
         segment_order: list[str] | None = None,
+        profile_scatter: ProfileScatter | None = None,
     ) -> tuple[ChartResult, int]:
         """Count exact final rows and refuse OUTPUT_LIMIT before any partial payload."""
         true_count = count_override if count_override is not None else len(rows)
@@ -1176,6 +1229,7 @@ class DashboardQueryService:
                     status=DashboardQueryRowStatus.EMPTY,
                     scope=chart_scope,
                     true_row_count=0, returned_row_count=0,
+                    profile_scatter=profile_scatter,
                 ),
                 0,
             )
@@ -1194,6 +1248,11 @@ class DashboardQueryService:
             )
         group_ids = {str(row.key["group"]) for row in rows if "group" in row.key}
         group_ids.update(point.group.id for point in scatter_points)
+        profile_points = (
+            {point.group.id: point for point in profile_scatter.points}
+            if profile_scatter is not None else {}
+        )
+        group_ids.update(profile_points)
         named_ids = group_ids - {"others"}
         if market_rank is None:
             named_order = sorted(named_ids)
@@ -1207,6 +1266,10 @@ class DashboardQueryService:
             groups.append(GroupIdentity(kind=DashboardQueryGroupKind(kind), value=value, id=group_id, label=value))
         if "others" in group_ids:
             groups.append(GroupIdentity.others("OTHERS"))
+        if profile_scatter is not None:
+            profile_scatter = profile_scatter.model_copy(update={
+                "points": [profile_points[group_id] for group_id in named_order if group_id in profile_points],
+            })
         return (
             ChartResult(
                 chart_id=chart.id,
@@ -1217,6 +1280,7 @@ class DashboardQueryService:
                 true_row_count=true_count, returned_row_count=true_count,
                 comparable_ytd=comparable_ytd,
                 segment_order=segment_order,
+                profile_scatter=profile_scatter,
             ),
             true_count,
         )

@@ -449,6 +449,7 @@ class PackageDenominator(StrEnum):
     ELIGIBLE_YEAR = "eligible_year"
     DISPLAY_GROUP = "display_group"
     QUALIFYING_WEEKS = "qualifying_weeks"
+    OBSERVED_WEEKS = "observed_weeks"
 
 
 class PackageDefaultPolicy(StrEnum):
