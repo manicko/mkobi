@@ -1,14 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, renderHook, waitFor } from '@testing-library/react'
+import { act, render, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import type { AggregatedDataResponse, FilterValuesResponse } from '../../../shared/types/api.types'
+import type { AggregatedDataResponse, DashboardDetail, FilterValuesResponse, UserProfile } from '../../../shared/types/api.types'
+import { authIdentityQueryKey, getIdentityLoader, registerIdentityLoader } from '../../../shared/auth/identity'
+import { beginAuthenticatedSession } from '../../../shared/auth/tokenStore'
+import { UserRole } from '../../../shared/types/enums'
 
 // The aggregated-data cache key must include the graph id. Two per-graph
 // fetches for one dashboard with identical filters must land on two distinct
 // cache entries; otherwise the second graph renders the first graph's data.
 
-const { aggregatedGet, filterValuesGet } = vi.hoisted(() => ({
+const { aggregatedGet, filterValuesGet, detailGet } = vi.hoisted(() => ({
+  detailGet: vi.fn<(url: string, config: { signal?: AbortSignal; authSessionRevision?: number }) => Promise<{ data: DashboardDetail }>>(),
   aggregatedGet: vi.fn<
     (url: string, config: { params: { graph_id?: string } }) => Promise<{
       data: AggregatedDataResponse
@@ -25,23 +29,64 @@ vi.mock('../../../shared/api/axiosInstance', () => ({
   default: {
     get: (
       url: string,
-      config: { params: { graph_id?: string; filter_name?: string } }
+      config: { params: { graph_id?: string; filter_name?: string }; signal?: AbortSignal; authSessionRevision?: number }
     ) =>
       url.endsWith('/filter-values')
         ? filterValuesGet(url, config)
-        : aggregatedGet(url, config),
+        : url.startsWith('/dashboards/') ? detailGet(url, config) : aggregatedGet(url, config),
   },
 }))
 
-vi.mock('../../../shared/auth/tokenStore', () => ({
-  useAuthToken: () => 'test-token',
+vi.mock('../../../shared/auth/tokenStore', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../shared/auth/tokenStore')>(), useAuthToken: () => 'test-token',
 }))
 
 import {
+  dashboardDetailQueryKey,
   useAggregatedData,
+  useDashboard,
   useFilterValues,
   useInvalidateDashboard,
 } from '../api/dashboardApi'
+
+describe('useDashboard actor and revision detail key', () => {
+  it('waits for identity, deduplicates subscribers, aborts old reads and ignores their same-actor relogin results', async ({ onTestFinished }) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    const actor: UserProfile = { id: 'same-actor', email: 'actor@example.test', display_name: 'Actor', role: UserRole.VIEWER,
+      created_at: '', force_password_change: false }
+    const oldRevision = beginAuthenticatedSession('old')
+    const detail = (name: string): DashboardDetail => ({ id: 'dash-1', name, description: '', config: { graph_types: [] },
+      permission: 'view', layout_id: null, layout: null, created_at: '', updated_at: '' })
+    client.setQueryData(['dashboards', 'dash-1'], detail('Actorless old cache'))
+    let release!: (value: { data: DashboardDetail }) => void
+    const old = new Promise<{ data: DashboardDetail }>((resolve) => { release = resolve })
+    let resolveIdentity!: (value: UserProfile) => void
+    const identity = new Promise<UserProfile>((resolve) => { resolveIdentity = resolve })
+    const originalLoader = getIdentityLoader()
+    registerIdentityLoader(() => identity)
+    onTestFinished(() => { registerIdentityLoader(originalLoader ?? (() => Promise.resolve(null))); client.clear() })
+    detailGet.mockReset().mockReturnValueOnce(old).mockResolvedValueOnce({ data: detail('Current') })
+    const { result, unmount } = renderHook(() => [useDashboard('dash-1'), useDashboard('dash-1')], {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    })
+    expect(result.current.every((view) => !view.data)).toBe(true)
+    expect(detailGet).not.toHaveBeenCalled()
+    await act(async () => { resolveIdentity(actor); await identity })
+    await waitFor(() => expect(detailGet).toHaveBeenCalledTimes(1))
+    const oldSignal = detailGet.mock.calls[0][1].signal
+    expect(oldSignal).toBeInstanceOf(AbortSignal)
+    let nextRevision = 0
+    act(() => { nextRevision = beginAuthenticatedSession('next', (revision) => client.setQueryData(authIdentityQueryKey(revision), actor)) })
+    await waitFor(() => expect(result.current.map((view) => view.data?.name)).toEqual(['Current', 'Current']))
+    expect(oldSignal?.aborted).toBe(true)
+    await act(async () => { release({ data: detail('Late old') }); await old })
+    expect(detailGet).toHaveBeenCalledTimes(2)
+    expect(detailGet.mock.calls.map(([, config]) => config.authSessionRevision)).toEqual([oldRevision, nextRevision])
+    expect(client.getQueryData(dashboardDetailQueryKey('dash-1', { actorId: actor.id, sessionRevision: oldRevision }))).toBeUndefined()
+    expect(client.getQueryData(dashboardDetailQueryKey('dash-1', { actorId: actor.id, sessionRevision: nextRevision }))).toEqual(detail('Current'))
+    unmount()
+  })
+})
 
 function renderProbe(children: ReactNode, queryClient: QueryClient) {
   return render(

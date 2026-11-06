@@ -4,6 +4,7 @@ import { useDashboard } from '../api/dashboardApi'
 import { UnmanagedDashboardView } from './UnmanagedDashboardView'
 import { ManagedDashboardView } from './managed/ManagedDashboardView'
 import { DASHBOARD_LOAD_FAILED_MESSAGE } from '../../../shared/api/errorSurfaces'
+import { isManagedV2 } from '../model/managedDashboardState'
 
 /**
  * Dashboard host.
@@ -26,6 +27,7 @@ export function DashboardView() {
     data: dashboard,
     isLoading,
     error,
+    authority,
   } = useDashboard(id || '')
 
   if (isLoading) {
@@ -36,16 +38,17 @@ export function DashboardView() {
     )
   }
 
+  const binding = dashboard?.config.package_binding
+  if (dashboard && binding && (!error || isManagedV2(binding))) {
+    return <ManagedDashboardView dashboardId={id || ''} dashboard={dashboard} authority={authority} metadataError={error} />
+  }
+
   if (error || !dashboard) {
     return (
       <Alert severity="error" sx={{ m: 2 }}>
         {DASHBOARD_LOAD_FAILED_MESSAGE}
       </Alert>
     )
-  }
-
-  if (dashboard.config.package_binding) {
-    return <ManagedDashboardView dashboardId={id || ''} dashboard={dashboard} />
   }
 
   return <UnmanagedDashboardView />

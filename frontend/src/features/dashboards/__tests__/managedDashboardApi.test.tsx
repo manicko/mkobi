@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { DashboardPackageBinding, PackageChartDefinition } from '../../../shared/types/api.types'
 import type { DashboardPackageQueryResponse, DashboardPackageQueryRequest } from '../../../shared/types/managedDashboard.types'
+import { beginAuthenticatedSession, AuthSessionSupersededError } from '../../../shared/auth/tokenStore'
 
 // ---------------------------------------------------------------------------
 // The managed query client is the generation-safe boundary for B05-A. These
@@ -19,7 +20,7 @@ const { post } = vi.hoisted(() => ({
     (
       url: string,
       body: unknown,
-      config: { signal?: AbortSignal; skipErrorToast?: boolean }
+      config: { signal?: AbortSignal; skipErrorToast?: boolean; skipAuthRefresh?: boolean; authSessionRevision?: number }
     ) => Promise<{ data: DashboardPackageQueryResponse }>
   >(),
 }))
@@ -28,8 +29,8 @@ vi.mock('../../../shared/api/axiosInstance', () => ({
   default: { post },
 }))
 
-vi.mock('../../../shared/auth/tokenStore', () => ({
-  useAuthToken: () => 'test-token',
+vi.mock('../../../shared/auth/tokenStore', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../shared/auth/tokenStore')>(), useAuthToken: () => 'test-token',
 }))
 
 import {
@@ -41,7 +42,9 @@ import {
   managedOptionPageQueryKey,
   managedV2DashboardQueryKey,
   managedV2OptionPageQueryKey,
+  ManagedV2ResponseMismatchError,
   managedQueryPath,
+  requestManagedV2Query,
   useManagedDashboardQuery,
   guardedManagedQuery,
   SupersededManagedRequestError,
@@ -187,6 +190,26 @@ describe('callable V2 managed query commands', () => {
       category: null, advertisers: [], display_brands: [], active_week_threshold: null,
     },
   }
+
+  it('sends the key body once, rejects a mismatched response and skips auth replay', async () => {
+    const sessionRevision = beginAuthenticatedSession('current')
+    const request = buildManagedV2OptionsRequest({ ...input, options: [{ control_id: 'names', offset: 12, limit: 20, search: '%_' }] })
+    const { signal } = new AbortController()
+    const caller = { ...authority, sessionRevision }
+    const valid: DashboardPackageQueryResponse = {
+      ...makeResponse(), generation, entity_scope: request.entity_scope,
+      options: [{ control_id: 'names', offset: 12, limit: 20, total_count: 0, values: [], validity: null }],
+    }
+    post.mockResolvedValueOnce({ data: valid }).mockResolvedValueOnce({ data: { ...valid,
+      entity_scope: { ...request.entity_scope, entity_ids: [] } } })
+    await expect(requestManagedV2Query('dash-1', request, caller, signal)).resolves.toEqual(valid)
+    expect(post.mock.calls[0]).toEqual([managedQueryPath('dash-1'), request,
+      { signal, skipAuthRefresh: true, skipErrorToast: true, authSessionRevision: sessionRevision }])
+    await expect(requestManagedV2Query('dash-1', request, caller, signal)).rejects.toBeInstanceOf(ManagedV2ResponseMismatchError)
+    beginAuthenticatedSession('replacement')
+    await expect(requestManagedV2Query('dash-1', request, caller, signal)).rejects.toBeInstanceOf(AuthSessionSupersededError)
+    expect(post).toHaveBeenCalledTimes(2)
+  })
 
   it('emits exact market and structure wire objects from declaration tuples and layout order', () => {
     const market = buildManagedV2ChartRequest({ ...input, options: [{ control_id: 'sample', offset: 0, limit: 100 }] })

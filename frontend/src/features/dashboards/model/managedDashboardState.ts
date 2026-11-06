@@ -79,7 +79,7 @@ export type ManagedV2QueryContext = Pick<
 > & { entity_scope: QueryEntityScope }
 
 export function isManagedV2(binding: DashboardPackageBinding): boolean {
-  return binding.snapshot.manifest.required_capabilities.includes(DashboardPackageCapability.ENTITY_SCOPE_V2)
+  return binding.snapshot?.manifest?.required_capabilities?.includes(DashboardPackageCapability.ENTITY_SCOPE_V2) === true
 }
 
 /** The debounce delay (ms) shared by the continuous controls (dates/slider/number). */
@@ -708,6 +708,32 @@ export interface ManagedDashboardControls {
   audienceReady: boolean
   requestEnabled: boolean
   context: ManagedQueryContextInput
+}
+
+/** The V2 host keys this state by authority, dashboard and frozen definition. */
+export function useManagedV2DashboardControls(binding: DashboardPackageBinding) {
+  const [state, setState] = useState(() => ({
+    fingerprint: binding.fingerprint,
+    selections: buildInitialSelections(binding.snapshot.filters, true),
+  }))
+  const selections = state.fingerprint === binding.fingerprint ? state.selections : buildInitialSelections(binding.snapshot.filters, true)
+  if (state.fingerprint !== binding.fingerprint) {
+    setState({ fingerprint: binding.fingerprint, selections })
+  }
+  const setSelection = useCallback((id: string, value: ManagedControlValue) => {
+    setState((previous) => {
+      const next = transitionManagedV2Selection(binding, previous.selections, id, value)
+      return next === previous.selections ? previous : { ...previous, selections: next }
+    })
+  }, [binding])
+  const applyValidity = useCallback((pages: readonly OptionPage[], accepts: (selections: ManagedControlSelections) => boolean) => {
+    setState((previous) => {
+      if (!accepts(previous.selections)) return previous
+      const next = revalidateSelections(binding.snapshot.filters, previous.selections, pages, true)
+      return Object.keys(next.removed).length ? { ...previous, selections: next.selections } : previous
+    })
+  }, [binding])
+  return { selections, setSelection, applyValidity }
 }
 
 /**

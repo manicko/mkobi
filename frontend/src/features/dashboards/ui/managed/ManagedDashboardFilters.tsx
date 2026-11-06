@@ -13,6 +13,7 @@ import {
   ListItemText,
   MenuItem,
   Paper,
+  Popover,
   Select,
   Slider,
   Stack,
@@ -24,6 +25,7 @@ import {
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider'
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns'
 import { DatePicker } from '@mui/x-date-pickers/DatePicker'
+import { DateCalendar } from '@mui/x-date-pickers/DateCalendar'
 import type { SelectChangeEvent } from '@mui/material/Select'
 import { PackageControlKind } from '../../../../shared/types/enums'
 import type {
@@ -37,6 +39,7 @@ import {
   ManagedRequestSlot,
   civilDaySpan,
   formatCivilDate,
+  isCivilDateInterval,
   parseCivilDate,
   resolveRequestSlot,
   type ManagedControlSelections,
@@ -70,6 +73,9 @@ export interface ManagedOptionActions {
   optionErrors?: Record<string, string>
   hasMoreOptions?: Record<string, boolean>
   optionActionsDisabled?: boolean
+  entityScopeV2?: boolean
+  optionSearch?: Readonly<Record<string, string>>
+  onSearchOptions?: (controlId: string, search: string) => void
 }
 
 interface ManagedDashboardFiltersProps extends ManagedOptionActions {
@@ -126,6 +132,9 @@ export function ManagedDashboardFilters({
   optionErrors,
   hasMoreOptions,
   optionActionsDisabled,
+  entityScopeV2,
+  optionSearch,
+  onSearchOptions,
   headerExtra,
 }: ManagedDashboardFiltersProps) {
   const controls = topControls(filters, topFilterIds)
@@ -177,6 +186,9 @@ export function ManagedDashboardFilters({
               busy={busyControlId === filter.id}
               actionError={optionErrors?.[filter.id]}
               actionsDisabled={optionActionsDisabled || !!busyControlId}
+              entityScopeV2={entityScopeV2}
+              searchValue={optionSearch?.[filter.id]}
+              onSearchOptions={onSearchOptions}
             />
           </Box>
         ))}
@@ -200,6 +212,9 @@ export interface ManagedFilterControlProps {
   actionsDisabled?: boolean
   busy?: boolean
   actionError?: string | null
+  entityScopeV2?: boolean
+  searchValue?: string
+  onSearchOptions?: (controlId: string, search: string) => void
 }
 
 /**
@@ -224,8 +239,11 @@ export function ManagedFilterControl({
   actionsDisabled,
   busy,
   actionError,
+  entityScopeV2 = false,
+  searchValue,
+  onSearchOptions,
 }: ManagedFilterControlProps) {
-  const slot = resolveRequestSlot(filter)
+  const slot = resolveRequestSlot(filter, entityScopeV2)
   const label = filter.label
 
   if (slot === null) {
@@ -248,6 +266,7 @@ export function ManagedFilterControl({
             ? measureCatalog.map((measure) => ({ value: measure.id, label: measure.label }))
             : options}
           invalidValues={invalidValues}
+          allowEmpty={slot !== ManagedRequestSlot.DIMENSION_MODE}
         />
       )
 
@@ -260,11 +279,17 @@ export function ManagedFilterControl({
           onChange={onChange}
           options={options}
           invalidValues={invalidValues}
+          search={entityScopeV2 && onSearchOptions && (
+            slot === ManagedRequestSlot.ENTITY_IDS || slot === ManagedRequestSlot.CATEGORY
+          ) ? { value: searchValue ?? '', onChange: (text) => onSearchOptions(filter.id, text) } : undefined}
+          fullPopulation={entityScopeV2}
         />
       )
 
     case PackageControlKind.DATE_INTERVAL:
-      return (
+      return entityScopeV2 ? (
+        <CivilRangeControl label={label} value={isInterval(value) ? value : null} onChange={onChange} observedRange={observedRange} />
+      ) : (
         <DateIntervalControl
           label={label}
           value={isInterval(value) ? value : null}
@@ -309,7 +334,9 @@ export function ManagedFilterControl({
       {renderControl()}
       {optionBacked && (
         <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
-          {filter.select_all_and_clear && (
+          {entityScopeV2 && (slot === ManagedRequestSlot.ENTITY_IDS || slot === ManagedRequestSlot.CATEGORY) ? (
+            <Button size="small" onClick={() => onChange([])}>{`All ${label}`}</Button>
+          ) : filter.select_all_and_clear && (
             <>
               <Button size="small" disabled={actionsDisabled} onClick={() => onSelectAll?.(filter.id)}>Select all</Button>
               <Button size="small" onClick={() => onChange([])}>Clear</Button>
@@ -341,9 +368,10 @@ interface SelectControlProps {
   onChange: (value: ManagedControlValue) => void
   options: OptionValue[]
   invalidValues: string[]
+  allowEmpty?: boolean
 }
 
-function SelectControl({ label, value, onChange, options, invalidValues }: SelectControlProps) {
+function SelectControl({ label, value, onChange, options, invalidValues, allowEmpty = true }: SelectControlProps) {
   const labelId = useId()
   const invalid = invalidValues.length > 0
   return (
@@ -352,16 +380,14 @@ function SelectControl({ label, value, onChange, options, invalidValues }: Selec
       <Select
         labelId={labelId}
         label={label}
-        value={value ?? ''}
+        value={value && (allowEmpty || options.some((option) => option.value === value)) ? value : ''}
         displayEmpty
         onChange={(event: SelectChangeEvent<string>) => {
           const next = event.target.value
           onChange(next === '' ? null : next)
         }}
       >
-        <MenuItem value="">
-          <em>{MANAGED_ALL_SELECTION_LABEL}</em>
-        </MenuItem>
+        {allowEmpty && <MenuItem value=""><em>{MANAGED_ALL_SELECTION_LABEL}</em></MenuItem>}
         {options.map((option) => (
           <MenuItem key={option.value} value={option.value}>
             {option.label}
@@ -382,6 +408,8 @@ interface MultiSelectControlProps {
   onChange: (value: ManagedControlValue) => void
   options: OptionValue[]
   invalidValues: string[]
+  search?: { value: string; onChange: (text: string) => void }
+  fullPopulation?: boolean
 }
 
 function MultiSelectControl({
@@ -391,9 +419,11 @@ function MultiSelectControl({
   onChange,
   options,
   invalidValues,
+  search,
+  fullPopulation,
 }: MultiSelectControlProps) {
   const emptyHint =
-    filter.unselected_label ?? MANAGED_ALL_SELECTION_LABEL
+    fullPopulation ? MANAGED_ALL_SELECTION_LABEL : filter.unselected_label ?? MANAGED_ALL_SELECTION_LABEL
   const invalid = invalidValues.length > 0
   const selectAllId = `managed-multiselect-${filter.id}`
   const listRef = useRef<HTMLUListElement>(null)
@@ -412,6 +442,9 @@ function MultiSelectControl({
   }, [options])
 
   return (
+    <>
+    {search && <TextField size="small" label={`${label} search`} value={search.value}
+      onChange={(event) => search.onChange(event.target.value)} />}
     <FormControl fullWidth size="small" error={invalid}>
       <InputLabel id={selectAllId}>{label}</InputLabel>
       <Select<string[]>
@@ -458,6 +491,7 @@ function MultiSelectControl({
         <FormHelperText>{MANAGED_INVALID_SELECTION_MESSAGE}</FormHelperText>
       )}
     </FormControl>
+    </>
   )
 }
 
@@ -467,6 +501,52 @@ interface DateIntervalControlProps {
   onChange: (value: ManagedControlValue) => void
   observedRange: ManagedObservedRange
   synchronized: boolean
+}
+
+function CivilRangeControl({ label, value, onChange, observedRange }: Omit<DateIntervalControlProps, 'synchronized'>) {
+  const [draft, setDraft] = useState<{ start: string | null; anchor: HTMLButtonElement } | null>(null)
+  const close = () => setDraft(null)
+  const start = draft?.start ?? null
+  const endpoints = [observedRange.start, observedRange.end, value?.start, value?.end, start]
+    .flatMap((day) => day ? [day] : []).sort()
+  const minimum = parseCivilDate(endpoints[0] ?? '')
+  const maximum = parseCivilDate(endpoints.at(-1) ?? '')
+  const boundedYears = minimum !== null && maximum !== null && maximum.getFullYear() - minimum.getFullYear() < 150
+  return (
+    <>
+      <Button variant="outlined" aria-label={label} aria-haspopup="dialog"
+        aria-expanded={draft !== null} onClick={(event) => setDraft({ start: null, anchor: event.currentTarget })}>
+        {value ? `${value.start} – ${value.end}` : label}
+      </Button>
+      <Popover open={draft !== null} anchorEl={draft?.anchor ?? null} onClose={close}
+        slotProps={{ paper: { role: 'dialog', 'aria-label': label } }}>
+        {draft && <Stack spacing={1} sx={{ p: 1 }}>
+          <Typography sx={{ px: 2 }} aria-live="polite">{start ? 'Choose end date' : 'Choose start date'}</Typography>
+          <LocalizationProvider dateAdapter={AdapterDateFns}>
+            <DateCalendar key={start === null ? 'start' : 'end'} autoFocus value={null}
+              views={boundedYears ? ['year', 'day'] : ['day']} openTo="day"
+              minDate={parseCivilDate(start ?? '') ?? (boundedYears ? minimum : parseCivilDate('0001-01-01')) ?? undefined}
+              maxDate={(boundedYears ? maximum : parseCivilDate('9999-12-31')) ?? undefined}
+              referenceDate={parseCivilDate(start ?? value?.start ?? '') ?? (boundedYears ? maximum : undefined)}
+              onChange={(date, selectionState, selectedView) => {
+                if (selectionState !== 'finish' || selectedView !== 'day') return
+                const day = formatCivilDate(date)
+                if (!day) return
+                if (!start) setDraft({ ...draft, start: day })
+                else if (isCivilDateInterval({ start, end: day })) {
+                  onChange({ start, end: day })
+                  close()
+                }
+              }} />
+          </LocalizationProvider>
+          <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
+            <Button onClick={close}>Cancel</Button>
+            {value && <Button onClick={() => { onChange(null); close() }}>Clear range</Button>}
+          </Stack>
+        </Stack>}
+      </Popover>
+    </>
+  )
 }
 
 function DateIntervalControl({

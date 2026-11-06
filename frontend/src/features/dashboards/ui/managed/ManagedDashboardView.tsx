@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Alert, CircularProgress, Stack, Typography, Paper } from '@mui/material'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import type { DashboardDetail } from '../../../../shared/types/api.types'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
 import { ErrorCode } from '../../../../shared/types/enums'
+import { AuthSessionSupersededError, subscribeToken } from '../../../../shared/auth/tokenStore'
 import {
   DEFAULT_OPTION_PAGE_LIMIT,
   MAX_SELECTION_VALUES,
+  MAX_VALUE_LENGTH,
   type ChartResult,
   type DashboardPackageQueryResponse,
   type OptionPage,
@@ -18,16 +20,36 @@ import {
   useManagedOptionPage,
   managedDashboardContextSignature,
   managedGenerationSignature,
+  buildManagedV2ChartRequest,
+  buildManagedV2OptionsRequest,
+  classifyManagedQueryError,
+  managedV2DashboardQueryKey,
+  managedV2OptionPageQueryKey,
+  MANAGED_V2_QUERY_POLICY,
+  ManagedV2ResponseMismatchError,
+  requestManagedV2Query,
   type ManagedQueryContextInput,
   type ManagedGenerationRefresh,
+  type ManagedQueryFailure,
+  type ManagedV2QueryRequest,
+  type ManagedV2Scope,
   type UseManagedDashboardQueryParams,
 } from '../../api/managedDashboardApi'
-import { dashboardApi } from '../../api/dashboardApi'
+import {
+  dashboardApi, dashboardDetailCacheWrite, dashboardDetailQueryKey, ownsDashboardAuthority,
+  readDashboardDetail, reserveDashboardDetailRecovery,
+  type DashboardDetailAuthority,
+} from '../../api/dashboardApi'
 import {
   declaredControls,
   isSupportedControl,
+  isManagedV2,
+  ManagedRequestSlot,
   observedRangeFrom,
+  resolveRequestSlot,
   useManagedDashboardControls,
+  useManagedV2DashboardControls,
+  type ManagedControlSelections,
   type ManagedControlValue,
 } from '../../model/managedDashboardState'
 import {
@@ -51,6 +73,7 @@ import {
   UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE,
   ManagedDashboardQueryLifecycle,
   buildExpectedGeneration,
+  buildManagedGeneration,
   isBlankFingerprint,
   type ManagedDashboardQueryResult,
   type ManagedDashboardViewProps,
@@ -268,10 +291,11 @@ function ManagedBody({
  * state rather than a silent empty pane (the A1 hook stays disabled for a falsy
  * fingerprint, but the hook call itself is unconditional, as hooks must be).
  */
-export function ManagedDashboardView({
+function ManagedV1DashboardView({
   dashboardId,
   dashboard,
   headerActions,
+  authority,
 }: ManagedDashboardViewProps) {
   const queryClient = useQueryClient()
 
@@ -300,10 +324,13 @@ export function ManagedDashboardView({
   // Returning null means the binding is gone or the refetch failed, which the
   // hook surfaces as an explicit generation-conflict state.
   const refreshGeneration = useCallback(async (): Promise<ManagedGenerationRefresh | null> => {
+    if (!authority || !ownsDashboardAuthority(queryClient, authority)) return null
     try {
       const refreshed = await queryClient.fetchQuery({
-        queryKey: ['dashboards', dashboardId],
-        queryFn: () => dashboardApi.getDashboard(dashboardId),
+        queryKey: dashboardDetailQueryKey(dashboardId, authority),
+        structuralSharing: dashboardDetailCacheWrite(queryClient, dashboardId, authority),
+        staleTime: 0,
+        queryFn: ({ signal }) => readDashboardDetail(queryClient, dashboardId, authority, signal),
       })
       const refreshedBinding = refreshed.config.package_binding ?? null
       const nextFingerprint = refreshedBinding?.fingerprint ?? ''
@@ -320,7 +347,7 @@ export function ManagedDashboardView({
     } catch {
       return null
     }
-  }, [queryClient, dashboardId])
+  }, [queryClient, dashboardId, authority])
 
   // One option-page read per supported non-number control, so a control can
   // offer its alternatives before any chart is requested.
@@ -618,4 +645,399 @@ export function ManagedDashboardView({
       )}
     </Stack>
   )
+}
+
+interface V2OptionOperation {
+  controlId: string
+  scope: ManagedV2Scope
+  context: string
+  search: string
+  offset: number
+  controller: AbortController
+  key: QueryKey
+}
+
+interface V2OptionResult {
+  context: string
+  search: string
+  page?: OptionPage
+  failedOffset?: number
+}
+
+function v2Terminal(error: unknown, failure: ManagedQueryFailure): boolean {
+  return error instanceof ManagedV2ResponseMismatchError || failure.status === 401 ||
+    failure.kind === 'forbidden' || failure.kind === 'not_found' || failure.kind === 'data_incompatible'
+}
+
+function ManagedV2DashboardView({
+  dashboardId, dashboard: detail, authority, metadataError, headerActions,
+}: ManagedDashboardViewProps & { authority: DashboardDetailAuthority }) {
+  const queryClient = useQueryClient()
+  const [rebound, setRebound] = useState<{ source: string; dashboard: DashboardDetail } | null>(null)
+  const [problem, setProblem] = useState<{ generation: string; failure: ManagedQueryFailure; recovering: boolean } | null>(null)
+  const detailBinding = detail.config.package_binding!
+  const detailGeneration = managedGenerationSignature(buildManagedGeneration(dashboardId, detailBinding, detail.config.package_data_state))
+  const dashboard = rebound?.source === detailGeneration ? rebound.dashboard : detail
+  const binding = dashboard.config.package_binding!
+  const generation = buildManagedGeneration(dashboardId, binding, dashboard.config.package_data_state)
+  const generationId = managedGenerationSignature(generation)
+  const scopedAuthority = { ...authority, generation }
+  const expectedGeneration = buildExpectedGeneration(binding, dashboard.config.package_data_state)
+  const { selections, setSelection, applyValidity } = useManagedV2DashboardControls(binding)
+  const filters = binding.snapshot.filters
+  const yearControl = filters.find((control) => resolveRequestSlot(control, true) === ManagedRequestSlot.PROFILE_YEAR)
+  const option = (control_id: string): QueryOptionControl => ({ control_id, offset: 0, limit: DEFAULT_OPTION_PAGE_LIMIT })
+  const globalOptions = filters.filter((control) => control.scope === 'global' && isSupportedControl(control, true))
+    .map((control) => option(control.id))
+  const chartRequest = (scope: ManagedV2Scope, values: ManagedControlSelections) => buildManagedV2ChartRequest({
+    binding, selections: values, scope, expectedGeneration,
+    options: scope === 'market' ? globalOptions : yearControl ? [option(yearControl.id)] : [],
+  })
+  const marketRequest = chartRequest('market', selections)
+  const structureRequest = chartRequest('structure', selections)
+  const marketKey = managedV2DashboardQueryKey(dashboardId, scopedAuthority, marketRequest)
+  const structureKey = managedV2DashboardQueryKey(dashboardId, scopedAuthority, structureRequest)
+  const marketId = JSON.stringify(marketKey)
+  const structureId = JSON.stringify(structureKey)
+  const owned = ownsDashboardAuthority(queryClient, authority)
+  const blank = isBlankFingerprint(binding.fingerprint)
+  const dataIncompatible = dashboard.config.package_data_state?.status === 'reupload_required'
+  const currentProblem = problem?.generation === generationId ? problem : null
+  const detailFailure = metadataError ? classifyManagedQueryError(metadataError) : null
+  const terminalMetadata = !!detailFailure && v2Terminal(metadataError, detailFailure)
+  if (terminalMetadata && !currentProblem) setProblem({ generation: generationId, failure: detailFailure, recovering: false })
+  const blocked = !owned || blank || dataIncompatible || !!metadataError || !!currentProblem
+  const frame = { generationId, marketId, structureId, marketKey, structureKey, blocked }
+  const frameRef = useRef(frame)
+  frameRef.current = frame
+  const fenced = useRef(new Set<string>())
+  const attempted = useRef(new Set<string>())
+  const recovery = useRef<AbortController | null>(null)
+  const operation = useRef<V2OptionOperation | null>(null)
+  const inFlight = useRef(new Map<string, { generation: string; key: QueryKey; controller: AbortController }>())
+  const [activeOperation, setActiveOperation] = useState<V2OptionOperation | null>(null)
+  const [optionCache, setOptionCache] = useState<{ marketId: string; structureId: string; results: Record<string, V2OptionResult> }>(
+    () => ({ marketId, structureId, results: {} }),
+  )
+  const contextFor = (id: string) => id === yearControl?.id ? structureId : marketId
+  if (optionCache.marketId !== marketId || optionCache.structureId !== structureId) {
+    const results = Object.fromEntries(Object.entries(optionCache.results).filter(([id, result]) => result.context === contextFor(id)))
+    setOptionCache({ marketId, structureId, results })
+  }
+  const optionResults = optionCache.results
+
+  const stopOption = useCallback((cancelQuery = true) => {
+    const pending = operation.current
+    pending?.controller.abort()
+    if (pending && cancelQuery) void queryClient.cancelQueries({ queryKey: pending.key, exact: true })
+    operation.current = null
+    setActiveOperation(null)
+  }, [queryClient])
+
+  useEffect(() => {
+    const stop = () => {
+      operation.current?.controller.abort()
+      recovery.current?.abort()
+    }
+    const unsubscribe = subscribeToken(() => {
+      if (!ownsDashboardAuthority(queryClient, authority)) {
+        stop()
+        for (const pending of inFlight.current.values()) pending.controller.abort()
+      }
+    })
+    return () => { unsubscribe(); stop() }
+  }, [queryClient, authority.actorId, authority.sessionRevision]) // eslint-disable-line react-hooks/exhaustive-deps -- authority values define the subscription
+
+  function fence(failure: ManagedQueryFailure, wantsRecovery: boolean) {
+    if (fenced.current.has(generationId) || frameRef.current.generationId !== generationId || !ownsDashboardAuthority(queryClient, authority)) return
+    fenced.current.add(generationId)
+    const detailRecovery = wantsRecovery && !attempted.current.has(generationId)
+      ? reserveDashboardDetailRecovery(queryClient, dashboardId, authority) : null
+    const canRecover = detailRecovery !== null
+    if (canRecover) attempted.current.add(generationId)
+    const current = frameRef.current
+    const keys = new Map<string, QueryKey>([[current.marketId, current.marketKey], [current.structureId, current.structureKey]])
+    for (const [id, pending] of inFlight.current) {
+      if (pending.generation !== generationId) continue
+      keys.set(id, pending.key)
+      pending.controller.abort()
+    }
+    if (operation.current) keys.set(JSON.stringify(operation.current.key), operation.current.key)
+    stopOption(false)
+    setProblem({ generation: generationId, failure, recovering: canRecover })
+    const detailKey = dashboardDetailQueryKey(dashboardId, authority)
+    if (canRecover) keys.set(JSON.stringify(detailKey), detailKey)
+    const controller = new AbortController()
+    if (detailRecovery) {
+      recovery.current = controller
+      controller.signal.addEventListener('abort', detailRecovery.release, { once: true })
+    }
+    const ownsRecovery = () => recovery.current === controller && !controller.signal.aborted && ownsDashboardAuthority(queryClient, authority)
+    void (async () => {
+      try {
+        await Promise.all([...keys.values()].map((queryKey) => queryClient.cancelQueries({ queryKey, exact: true })))
+        if (!detailRecovery || !ownsRecovery() || frameRef.current.generationId !== generationId) return
+        // Cancel any exact-key retryer created while the first cancellation barrier was settling.
+        // TanStack cancels synchronously. Start the validated fetch in this turn before awaiting both operations.
+        const cancelledDetail = queryClient.cancelQueries({ queryKey: detailKey, exact: true })
+        const refreshedDetail = queryClient.fetchQuery({
+          queryKey: detailKey, staleTime: 0, retry: false,
+          structuralSharing: dashboardDetailCacheWrite(queryClient, dashboardId, authority),
+          queryFn: async ({ signal }) => {
+            const combined = AbortSignal.any([signal, controller.signal])
+            if (!ownsRecovery()) throw new AuthSessionSupersededError()
+            const next = await dashboardApi.getDashboard(dashboardId, { authority, signal: combined, singleSend: true })
+            if (!ownsRecovery() || frameRef.current.generationId !== generationId) throw new AuthSessionSupersededError()
+            const nextBinding = next.config.package_binding
+            const state = next.config.package_data_state
+            if (!nextBinding || !isManagedV2(nextBinding) || isBlankFingerprint(nextBinding.fingerprint) ||
+                state?.status === 'reupload_required' ||
+                (state?.published_contract_fingerprint && state.published_contract_fingerprint !== nextBinding.data_contract_fingerprint)) {
+              throw new ManagedV2ResponseMismatchError()
+            }
+            const nextGeneration = managedGenerationSignature(buildManagedGeneration(dashboardId, nextBinding, state))
+            if (nextGeneration === generationId) throw new ManagedV2ResponseMismatchError()
+            if (!detailRecovery.validate(next)) throw new AuthSessionSupersededError()
+            attempted.current.add(nextGeneration)
+            return next
+          },
+        })
+        const [refreshed] = await Promise.all([refreshedDetail, cancelledDetail])
+        if (!ownsRecovery()) return
+        setRebound({ source: generationId, dashboard: refreshed })
+        setProblem((previous) => previous?.generation === generationId ? null : previous)
+      } catch (error) {
+        if (canRecover && ownsRecovery()) {
+          const refreshedFailure = classifyManagedQueryError(error)
+          setProblem((previous) => previous?.generation === generationId ? { generation: generationId,
+            failure: v2Terminal(error, refreshedFailure) && !(error instanceof ManagedV2ResponseMismatchError) ? refreshedFailure : failure,
+            recovering: false } : previous)
+        }
+      } finally {
+        detailRecovery?.release()
+        if (recovery.current === controller) recovery.current = null
+      }
+    })()
+  }
+
+  async function execute(
+    request: ManagedV2QueryRequest, key: QueryKey, signal: AbortSignal, paging?: V2OptionOperation,
+  ): Promise<DashboardPackageQueryResponse> {
+    const id = JSON.stringify(key)
+    const current = () => {
+      const live = frameRef.current
+      return !live.blocked && live.generationId === generationId && !fenced.current.has(generationId) &&
+        ownsDashboardAuthority(queryClient, authority) && (paging
+          ? operation.current === paging && paging.context === (paging.scope === 'market' ? live.marketId : live.structureId)
+          : id === live.marketId || id === live.structureId)
+    }
+    const controller = new AbortController()
+    const combined = AbortSignal.any([signal, controller.signal, ...(paging ? [paging.controller.signal] : [])])
+    combined.throwIfAborted()
+    if (!current()) throw new AuthSessionSupersededError()
+    const pending = { generation: generationId, key, controller }
+    inFlight.current.set(id, pending)
+    try {
+      const response = await requestManagedV2Query(dashboardId, request, scopedAuthority, combined)
+      if (!current()) throw new AuthSessionSupersededError()
+      return response
+    } catch (error) {
+      if (current() && !combined.aborted) {
+        const failure = classifyManagedQueryError(error)
+        if (failure.kind === 'generation_conflict') fence(failure, true)
+        else if (v2Terminal(error, failure)) fence(failure, false)
+      }
+      throw error
+    } finally {
+      if (inFlight.current.get(id) === pending) inFlight.current.delete(id)
+    }
+  }
+
+  const marketQuery = useQuery({ ...MANAGED_V2_QUERY_POLICY, queryKey: marketKey, enabled: !blocked,
+    queryFn: ({ signal }) => execute(marketRequest, marketKey, signal) })
+  const structureQuery = useQuery({ ...MANAGED_V2_QUERY_POLICY, queryKey: structureKey,
+    enabled: !blocked && !!marketRequest.audience,
+    queryFn: ({ signal }) => execute(structureRequest, structureKey, signal) })
+  const market = !blocked && !marketQuery.error ? marketQuery.data : undefined
+  const structure = !blocked && !structureQuery.error && marketRequest.audience ? structureQuery.data : undefined
+  const yearPage = structure?.options.find((page) => page.control_id === yearControl?.id)
+  const resolvedYear = structure?.charts.find((chart) => chart.scope.profile_year != null)?.scope.profile_year
+  const [retainedYear, setRetainedYear] = useState<{ marketId: string; page: OptionPage; year?: number | null } | null>(null)
+  if (retainedYear && retainedYear.marketId !== marketId) setRetainedYear(null)
+  useEffect(() => {
+    if (yearPage) setRetainedYear({ marketId, page: { ...yearPage, validity: null }, year: resolvedYear })
+  }, [yearPage, marketId, resolvedYear])
+
+  useEffect(() => {
+    const current = operation.current
+    if (current && (blocked || current.context !== (current.scope === 'market' ? marketId : structureId))) stopOption()
+  }, [blocked, marketId, structureId, stopOption])
+
+  useEffect(() => {
+    if (!metadataError) return
+    if (terminalMetadata) fenced.current.add(generationId)
+    for (const pending of inFlight.current.values()) {
+      if (pending.generation !== generationId) continue
+      pending.controller.abort()
+      void queryClient.cancelQueries({ queryKey: pending.key, exact: true })
+    }
+  }, [metadataError, terminalMetadata, generationId, queryClient])
+
+  const basePages = Object.fromEntries([...(market?.options ?? []), ...(structure?.options ?? [])]
+    .map((page) => [page.control_id, page]))
+  if (yearControl && !yearPage && retainedYear?.marketId === marketId) basePages[yearControl.id] = retainedYear.page
+  const overlays = Object.fromEntries(Object.entries(optionResults).filter(([id, result]) => result.context === contextFor(id)))
+  const pages: Record<string, OptionPage> = { ...basePages }
+  for (const [id, overlay] of Object.entries(overlays)) {
+    if (overlay.page) pages[id] = overlay.page
+    else if (overlay.search) delete pages[id]
+  }
+
+  useEffect(() => {
+    if (!market || !ownsDashboardAuthority(queryClient, authority)) return
+    const category = filters.find((control) => resolveRequestSlot(control, true) === ManagedRequestSlot.CATEGORY)
+    const categoryPage = market.options.find((page) => page.control_id === category?.id)
+    const reported = new Set([...(categoryPage?.validity?.valid ?? []), ...(categoryPage?.validity?.invalid ?? [])])
+    if (reported.size !== marketRequest.entity_scope.category_ids.length ||
+        marketRequest.entity_scope.category_ids.some((id) => !reported.has(id))) return
+    const liveOptions = Object.values(optionResults).filter((result) => result.context === marketId || result.context === structureId)
+      .flatMap((result) => result.page ? [result.page] : [])
+    applyValidity([...market.options, ...(structure?.options ?? []), ...liveOptions, ...(categoryPage ? [categoryPage] : [])], (current) => {
+      const live = frameRef.current
+      return !live.blocked && live.marketId === marketId && live.structureId === structureId &&
+        JSON.stringify(managedV2DashboardQueryKey(dashboardId, scopedAuthority, chartRequest('market', current))) === marketId &&
+        JSON.stringify(managedV2DashboardQueryKey(dashboardId, scopedAuthority, chartRequest('structure', current))) === structureId
+    })
+  // Key IDs cover the captured builders and authority; the response refs change only on accepted cache writes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [market, structure, marketId, structureId, optionResults, applyValidity])
+
+  function fetchOptions(controlId: string, offset: number, search: string) {
+    if (!market || blocked || fenced.current.has(generationId) || !ownsDashboardAuthority(queryClient, authority)) return
+    stopOption()
+    const scope = controlId === yearControl?.id ? 'structure' : 'market'
+    const context = contextFor(controlId)
+    const request = buildManagedV2OptionsRequest({ binding, selections, scope, expectedGeneration,
+      options: [{ ...option(controlId), offset, ...(search ? { search } : {}) }] })
+    const key = managedV2OptionPageQueryKey(dashboardId, scopedAuthority, request)
+    const pending = { controlId, scope, context, search, offset, key, controller: new AbortController() } as const
+    operation.current = pending
+    setActiveOperation(pending)
+    const prior = offset > 0 ? pages[controlId] : undefined
+    const updateResult = (result: V2OptionResult) => setOptionCache((previous) => ({ ...previous,
+      results: { ...previous.results, [controlId]: result } }))
+    updateResult({ context, search, page: prior })
+    const admitted = () => {
+      const live = frameRef.current
+      return operation.current === pending && !pending.controller.signal.aborted && !live.blocked &&
+        pending.context === (scope === 'market' ? live.marketId : live.structureId) && ownsDashboardAuthority(queryClient, authority)
+    }
+    void queryClient.fetchQuery({ queryKey: key, staleTime: 0, retry: false,
+      queryFn: ({ signal }) => execute(request, key, signal, pending),
+    }).then((data) => {
+      if (!admitted()) return
+      const [page] = data.options
+      const values = new Map((prior?.values ?? []).map((value) => [value.value, value]))
+      for (const value of page.values) values.set(value.value, value)
+      updateResult({ context, search, page: { ...page, values: [...values.values()] } })
+    }).catch(() => {
+      if (admitted()) updateResult({ context, search, page: prior, failedOffset: offset })
+    }).finally(() => {
+      if (operation.current === pending) {
+        operation.current = null
+        setActiveOperation(null)
+      }
+    })
+  }
+
+  const handleChange = (id: string, value: ManagedControlValue) => {
+    if (operation.current && (id !== yearControl?.id || operation.current.scope === 'structure')) stopOption()
+    setSelection(id, value)
+  }
+  const hasMoreOptions: Record<string, boolean> = {}
+  for (const page of Object.values(pages)) {
+    hasMoreOptions[page.control_id] = page.offset + page.limit < page.total_count
+    const value = selections[page.control_id]
+    const selected = Array.isArray(value) ? value : typeof value === 'string' || typeof value === 'number' ? [String(value)] : []
+    const known = new Set(page.values.map((item) => item.value))
+    const offPage = (page.validity?.valid ?? []).filter((id) => selected.includes(id) && !known.has(id))
+    if (offPage.length) pages[page.control_id] = { ...page, values: [...page.values, ...offPage.map((id) => ({ value: id, label: id }))] }
+  }
+  const optionActions: ManagedOptionActions = {
+    entityScopeV2: true,
+    optionSearch: Object.fromEntries(Object.entries(overlays).map(([id, result]) => [id, result.search])),
+    onSearchOptions: (id, search) => {
+      if (Array.from(search).length <= MAX_VALUE_LENGTH && search !== (overlays[id]?.search ?? '')) fetchOptions(id, 0, search)
+    },
+    onLoadMore: (id) => {
+      const page = pages[id]
+      if (page) fetchOptions(id, page.offset + page.limit, overlays[id]?.search ?? '')
+    },
+    onRetryOptions: (id) => {
+      const overlay = overlays[id]
+      if (overlay?.failedOffset !== undefined) fetchOptions(id, overlay.failedOffset, overlay.search)
+    },
+    busyControlId: activeOperation && activeOperation.context === contextFor(activeOperation.controlId) ? activeOperation.controlId : null,
+    optionErrors: Object.fromEntries(Object.entries(overlays).filter(([, result]) => result.failedOffset !== undefined)
+      .map(([id]) => [id, 'Could not load options. Try again.'])),
+    hasMoreOptions,
+    optionActionsDisabled: !market,
+  }
+
+  const failed = currentProblem?.failure ?? detailFailure ?? (marketQuery.error || (marketRequest.audience && structureQuery.error)
+    ? classifyManagedQueryError(marketQuery.error ?? structureQuery.error) : null)
+  const loading = currentProblem?.recovering || marketQuery.isLoading || (!!marketRequest.audience && structureQuery.isLoading)
+  const result: ManagedDashboardQueryResult = {
+    generation: market?.generation ?? structure?.generation ?? null,
+    coverage: market?.coverage ?? structure?.coverage ?? null,
+    status: currentProblem?.recovering ? ManagedDashboardQueryLifecycle.LOADING : blocked || failed
+      ? ManagedDashboardQueryLifecycle.ERROR : loading ? ManagedDashboardQueryLifecycle.LOADING
+        : market && structure ? ManagedDashboardQueryLifecycle.READY : ManagedDashboardQueryLifecycle.EMPTY,
+    failureKind: failed,
+  }
+  const actions = typeof headerActions === 'function' ? headerActions({
+    dashboard, query: result, dataStatus: dashboard.config.package_data_state?.status ?? null,
+  }) : headerActions
+  const displayYear = resolvedYear ?? (retainedYear?.marketId === marketId ? retainedYear.year : null)
+  const displaySelections = yearControl && selections[yearControl.id] == null && displayYear != null
+    ? { ...selections, [yearControl.id]: displayYear } : selections
+  const filterProps = {
+    filters, selections: displaySelections, onChange: handleChange, optionPages: pages,
+    invalidByControl: {}, measureCatalog: market?.context.measures.catalog ?? binding.snapshot.metrics.measures,
+    observedRange: observedRangeFrom(market), ...optionActions,
+  }
+  const results = new Map([...(market?.charts ?? []).map((chart) => [chart.chart_id, { chart, response: market! }] as const),
+    ...(structure?.charts ?? []).map((chart) => [chart.chart_id, { chart, response: structure! }] as const)])
+  let state: ReactNode = null
+  if (blank) state = <Alert severity="warning">{UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE}</Alert>
+  else if (currentProblem?.recovering && !metadataError) state = <Alert severity="info">{MANAGED_LOADING_MESSAGE}</Alert>
+  else if (dataIncompatible || failed?.kind === 'data_incompatible') state = <Alert severity="error">{MANAGED_DATA_INCOMPATIBLE_MESSAGE}</Alert>
+  else if (failed?.kind === 'forbidden' || failed?.status === 401) state = <Alert severity="error">{MANAGED_ACCESS_DENIED_MESSAGE}</Alert>
+  else if (currentProblem?.failure.kind === 'generation_conflict') state = <Alert severity="warning">{MANAGED_GENERATION_CONFLICT_MESSAGE}</Alert>
+  else if (failed) state = <Alert severity="error">{MANAGED_QUERY_FAILED_MESSAGE}</Alert>
+  else if (loading) state = <Alert severity="info">{MANAGED_LOADING_MESSAGE}</Alert>
+  else if (!marketRequest.audience) state = <Alert severity="info">{MANAGED_AUDIENCE_REQUIRED_MESSAGE}</Alert>
+
+  if (!owned) return <Alert severity="error">{MANAGED_ACCESS_DENIED_MESSAGE}</Alert>
+  return <Stack sx={{ p: 3 }} spacing={2}>
+    <HeaderRegion dashboard={dashboard} actions={actions} />
+    {!blocked && <ManagedDashboardFilters {...filterProps} topFilterIds={binding.snapshot.layout.top_filter_ids} />}
+    {state}
+    {!blocked && <ManagedDashboardLayout {...filterProps} layout={binding.snapshot.layout} charts={binding.snapshot.charts}
+      renderChart={(definition) => {
+        const row = results.get(definition.id)
+        return row ? <ManagedChartCard chart={definition} result={row.chart}
+          measureLabel={row.response.context.measures.selected_label} audience={row.chart.scope.audience}
+          effectivePeriod={effectivePeriodFromScope(row.chart.scope)} referenceDate={row.response.context.reference_date}
+          businessTimezone={row.response.context.business_timezone} coverage={row.response.coverage} /> : null
+      }} />}
+  </Stack>
+}
+
+export function ManagedDashboardView(props: ManagedDashboardViewProps) {
+  const binding = props.dashboard.config.package_binding
+  if (!binding || !isManagedV2(binding)) return <ManagedV1DashboardView {...props} />
+  if (!props.authority) return <Alert severity="error">{MANAGED_ACCESS_DENIED_MESSAGE}</Alert>
+  const key = JSON.stringify([props.dashboardId, props.authority.actorId, props.authority.sessionRevision])
+  return <ManagedV2DashboardView key={key} {...props} authority={props.authority} />
 }

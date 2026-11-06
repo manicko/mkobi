@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import type { PackageFilterDefinition } from '../../../shared/types/api.types'
@@ -136,6 +136,40 @@ describe('topControls', () => {
 })
 
 describe('ManagedDashboardFilters', () => {
+  it('uses one V2 calendar for keyboard draft, same-day commit, year navigation and dismissal', async () => {
+    const filter = makeFilter({ id: 'period', label: 'Period', kind: PackageControlKind.DATE_INTERVAL, field: 'date' })
+    const change = vi.fn()
+    const user = userEvent.setup()
+    render(<ManagedDashboardFilters filters={[filter]} topFilterIds={['period']} selections={{}} onChange={change}
+      optionPages={{}} invalidByControl={{}} measureCatalog={[]} entityScopeV2
+      observedRange={{ start: '2025-12-01', end: '2026-01-31' }} />)
+    const trigger = screen.getByRole('button', { name: 'Period' })
+    await user.tab()
+    expect(trigger).toHaveFocus()
+    await user.keyboard('{Enter}')
+    const dialog = await screen.findByRole('dialog', { name: 'Period' })
+    await user.click(within(dialog).getByRole('button', { name: /switch to year view/i }))
+    await user.click(within(dialog).getByRole('radio', { name: '2026' }))
+    expect(within(dialog).getByText('Choose start date')).toBeInTheDocument()
+    expect(change).not.toHaveBeenCalled()
+
+    const day = within(dialog).getByRole('gridcell', { name: '31' })
+    day.focus()
+    await user.keyboard('{Enter}')
+    expect(within(dialog).getByText('Choose end date')).toBeInTheDocument()
+    expect(change).not.toHaveBeenCalled()
+    expect(within(dialog).getByRole('gridcell', { name: '31' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(change).toHaveBeenCalledExactlyOnceWith('period', { start: '2026-01-31', end: '2026-01-31' })
+    await waitFor(() => expect(trigger).toHaveFocus())
+
+    await user.keyboard('{Enter}{Enter}')
+    expect(await screen.findByText('Choose end date')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(trigger).toHaveFocus())
+    expect(change).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps empty selectors named and applies keyboard selection and All clearing', async () => {
     const user = userEvent.setup()
     const onChange = vi.fn()

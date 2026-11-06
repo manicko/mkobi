@@ -1,11 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Data } from 'plotly.js'
 import type { DashboardDetail, PackageChartDefinition } from '../../../shared/types/api.types'
 import type { ChartResult, DashboardPackageQueryRequest, DashboardPackageQueryResponse } from '../../../shared/types/managedDashboard.types'
 import { ErrorCode } from '../../../shared/types/enums'
+import { authIdentityQueryKey } from '../../../shared/auth/identity'
+import { beginAuthenticatedSession, getAuthenticatedSessionAuthority } from '../../../shared/auth/tokenStore'
+import { dashboardDetailCacheWrite, dashboardDetailQueryKey, readDashboardDetail } from '../api/dashboardApi'
+import { MANAGED_QUERY_KEY_PREFIX } from '../api/managedDashboardApi'
 
 // Exercise the real host, query client, state, MUI controls and chart conversion;
 // intercept only the HTTP boundary and Plotly canvas.
@@ -13,12 +17,15 @@ const { post, get } = vi.hoisted(() => ({
   post: vi.fn<(
     url: string,
     body: DashboardPackageQueryRequest,
-    config: { signal?: AbortSignal; skipErrorToast?: boolean },
+    config: { signal?: AbortSignal; skipErrorToast?: boolean; skipAuthRefresh?: boolean; authSessionRevision?: number },
   ) => Promise<{ data: DashboardPackageQueryResponse }>>(),
-  get: vi.fn(),
+  get: vi.fn<(url: string, config: { signal?: AbortSignal; skipErrorToast?: boolean; skipAuthRefresh?: boolean;
+    authSessionRevision?: number }) => Promise<{ data: DashboardDetail }>>(),
 }))
 vi.mock('../../../shared/api/axiosInstance', () => ({ default: { post, get } }))
-vi.mock('../../../shared/auth/tokenStore', () => ({ useAuthToken: () => 'test-token' }))
+vi.mock('../../../shared/auth/tokenStore', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../shared/auth/tokenStore')>(), useAuthToken: () => 'test-token',
+}))
 vi.mock('../ui/charts/PlotlyChart', () => ({
   PlotlyChart: ({ data }: { data: Data[] }) => (
     <div data-testid="plotly-values">{JSON.stringify(data.map((trace) => 'y' in trace ? trace.y : []))}</div>
@@ -29,6 +36,7 @@ import { ManagedDashboardView } from '../ui/managed/ManagedDashboardView'
 import { managedSelectionsStorageKey } from '../model/managedDashboardState'
 import {
   buildExpectedGeneration,
+  buildManagedGeneration,
   MANAGED_AUDIENCE_REQUIRED_MESSAGE,
   MANAGED_DATA_INCOMPATIBLE_MESSAGE,
   MANAGED_EMPTY_DATA_MESSAGE,
@@ -127,6 +135,68 @@ function makeResponse(request: DashboardPackageQueryRequest = {}): DashboardPack
   }
 }
 
+function makeV2Dashboard(): DashboardDetail {
+  const dashboard = makeDashboard()
+  const snapshot = dashboard.config.package_binding!.snapshot
+  snapshot.manifest.required_capabilities = ['entity_scope_v2']
+  const [audience, category] = snapshot.filters
+  snapshot.filters = [audience, { ...category, kind: 'multiselect', scope: 'global', chart_ids: [] },
+    { id: 'mode', label: 'Entity type', kind: 'select', binding: 'parameter', parameter: 'dimension_mode',
+      scope: 'global', chart_ids: [], default: 'brand' },
+    { id: 'entities', label: 'Entities', kind: 'multiselect', binding: 'parameter', parameter: 'entity_ids',
+      scope: 'global', chart_ids: [], default_policy: 'all' },
+    { id: 'profile', label: 'Profile year', kind: 'segmented', binding: 'row', field: 'year',
+      scope: 'profile', chart_ids: ['channels'] },
+  ]
+  snapshot.charts = [{ ...chart }, { ...chart, id: 'channels', code: 'channels', title: 'Channel mix', kind: 'share_bar',
+    period: 'profile_year', dimensions: ['group', 'channel'], denominator: 'display_group', segment_field: 'channel' }]
+  snapshot.layout.top_filter_ids = ['audience', 'category', 'mode', 'entities']
+  snapshot.layout.sections = [{ id: 'market', chart_ids: ['annual'], filter_ids: [] },
+    { id: 'structure', chart_ids: ['channels'], filter_ids: ['profile'] }]
+  return dashboard
+}
+
+const v2Candidates: Record<string, string[]> = {
+  audience: ['Adults 18+', 'Adults 25+'], category: ['Retail', 'Unverified'], mode: ['brand', 'advertiser'],
+  entities: ['Named', 'Other named', ...Array.from({ length: 100 }, (_, i) => `Competitor ${i}`)], profile: ['2026', '2025'],
+}
+
+function makeV2Response(request: DashboardPackageQueryRequest, dashboard: DashboardDetail): DashboardPackageQueryResponse {
+  const response = makeResponse({ ...request, chart_ids: ['annual'] })
+  const binding = dashboard.config.package_binding!
+  const { entity_scope: scope, profile_year: year } = request
+  const selected: Record<string, string[]> = {
+    audience: request.audience ? [request.audience] : [], category: scope?.category_ids ?? [],
+    entities: scope?.entity_ids ?? [], profile: year ? [String(year)] : [],
+  }
+  return {
+    ...response, entity_scope: scope ?? undefined,
+    generation: buildManagedGeneration(dashboard.id, binding, dashboard.config.package_data_state),
+    charts: (request.chart_ids ?? []).map((id) => {
+      const original = response.charts[0]
+      return id === 'annual' ? original : {
+        ...original, chart_id: id, scope: { ...original.scope, profile_year: year ?? 2026 },
+        rows: [{ key: { group: 'brand:Acme', channel: 'First' }, values: { share: { value: 1, reason: null } } }],
+      }
+    }),
+    options: (request.options ?? []).map(({ control_id, offset, limit, search }) => {
+      const candidates = v2Candidates[control_id] ?? []
+      const eligible = candidates.filter((value) => search == null || value.includes(search))
+      const values = eligible.slice(offset, offset + limit).map((value) => ({ value, label: value }))
+      return { control_id, offset, limit, total_count: eligible.length, values,
+        validity: { control_id, valid: (selected[control_id] ?? []).filter((id) => candidates.includes(id)),
+          invalid: (selected[control_id] ?? []).filter((id) => !candidates.includes(id)) } }
+    }),
+  }
+}
+
+function hold<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
 function apiError(status: number, code: ErrorCode) {
   return Object.assign(new Error('Fixture failure'), {
     response: { status, data: { type: 'about:blank', title: 'Query failed', status, code, detail: 'Fixture failure' } },
@@ -136,14 +206,18 @@ function apiError(status: number, code: ErrorCode) {
 const clients: QueryClient[] = []
 function renderView(dashboard = makeDashboard(), headerActions?: ManagedHeaderActions) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const authority = { actorId: 'actor-1', sessionRevision: getAuthenticatedSessionAuthority().revision }
+  client.setQueryData(authIdentityQueryKey(authority.sessionRevision), { id: authority.actorId })
   clients.push(client)
-  const view = (detail: DashboardDetail) => (
+  const view = (detail: DashboardDetail, metadataError?: Error) => (
     <QueryClientProvider client={client}>
-      <ManagedDashboardView dashboardId={detail.id} dashboard={detail} headerActions={headerActions} />
+      <ManagedDashboardView dashboardId={detail.id} dashboard={detail} headerActions={headerActions} authority={authority}
+        metadataError={metadataError} />
     </QueryClientProvider>
   )
   const result = render(view(dashboard))
-  return { ...result, rerenderDashboard: (detail: DashboardDetail) => result.rerender(view(detail)) }
+  return { ...result, client, authority,
+    rerenderDashboard: (detail: DashboardDetail, metadataError?: Error) => result.rerender(view(detail, metadataError)) }
 }
 
 async function choose(label: string, value: string) {
@@ -205,6 +279,7 @@ async function toggleBrand(label: string) {
 
 beforeEach(() => {
   sessionStorage.clear()
+  beginAuthenticatedSession('test-token')
   post.mockReset()
   get.mockReset()
   post.mockImplementation((_url, request) => Promise.resolve({ data: makeResponse(request) }))
@@ -816,7 +891,10 @@ describe('ManagedDashboardView audience and recovery integration', () => {
     post.mockRejectedValueOnce(apiError(409, ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT))
     const view = renderView()
     expect(await screen.findByText(MANAGED_GENERATION_CONFLICT_MESSAGE)).toBeInTheDocument()
-    expect(get).toHaveBeenCalledWith('/dashboards/managed-1', { skipErrorToast: true })
+    expect(get.mock.calls[0]?.[0]).toBe('/dashboards/managed-1')
+    const { signal, ...refresh } = get.mock.calls[0][1]
+    expect(signal).toBeInstanceOf(AbortSignal)
+    expect(refresh).toEqual({ skipErrorToast: true, authSessionRevision: view.authority.sessionRevision })
     expect(post).toHaveBeenCalledTimes(2)
     expect(post.mock.calls[1][1].expected_generation).toEqual({ published_revision: 5, reset_epoch: 1, definition_revision: 9, fingerprint: 'fp-next' })
     view.rerenderDashboard(refreshed)
@@ -838,5 +916,247 @@ describe('ManagedDashboardView audience and recovery integration', () => {
 
   it('keeps an absent publication distinct from the first publication in expected generation', () => {
     expect(buildExpectedGeneration(makeDashboard().config.package_binding!, null)).toEqual({ published_revision: null, reset_epoch: 0, definition_revision: 7, fingerprint: 'fp-abc' })
+  })
+})
+
+describe('ManagedDashboardView V2 request and authority integration', () => {
+  it('discovers only market options, then keeps the market request and card stable on year changes', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const legacy = JSON.stringify({ selections: { audience: 'Adults 25+' } })
+    sessionStorage.setItem(managedSelectionsStorageKey(dashboard.id), legacy)
+    const { authority } = renderView(dashboard)
+    expect(await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
+    expect(post.mock.calls.map(([, request]) => [request.chart_ids, request.audience, request.options?.map((option) => option.control_id)]))
+      .toEqual([[[], null, ['audience', 'category', 'mode', 'entities']]])
+
+    await choose('Audience', 'Adults 18+')
+    const initialYear = await screen.findByRole('button', { name: '2026' })
+    expect(initialYear).toHaveAttribute('aria-pressed', 'true')
+    const market = screen.getByText('Annual volume')
+    expect(post.mock.calls.slice(1).map(([, body]) => body.chart_ids)).toEqual([['annual'], ['channels']])
+    expect(post.mock.calls[2][1]).not.toHaveProperty('profile_year')
+    for (const [, body, { signal, ...options }] of post.mock.calls) {
+      expect(body.entity_scope).toEqual({ dimension_mode: 'brand', category_ids: [], entity_ids: [] })
+      expect(signal).toBeInstanceOf(AbortSignal)
+      expect(options).toEqual({ skipAuthRefresh: true, skipErrorToast: true, authSessionRevision: authority.sessionRevision })
+    }
+
+    await userEvent.click(screen.getByRole('button', { name: '2025' }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(4))
+    expect(post.mock.calls[3][1]).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 })
+    expect(screen.getByText('Annual volume')).toBe(market)
+    expect(sessionStorage.getItem(managedSelectionsStorageKey(dashboard.id))).toBe(legacy)
+  })
+
+  it('pages entities headlessly and aborts a literal search when the entity mode changes', async () => {
+    const dashboard = makeV2Dashboard()
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    post.mockImplementation((_url, request) => request.options?.some((option) => option.search)
+      ? held.promise : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const user = userEvent.setup()
+    renderView(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    await user.click(screen.getByRole('button', { name: 'Load more' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument())
+    expect(post.mock.calls[1][1]).toMatchObject({ chart_ids: [], options: [{ control_id: 'entities', offset: 100, limit: 100 }] })
+    const search = screen.getByRole('textbox', { name: 'Entities search' })
+    await user.type(search, '%')
+    const [, request, config] = post.mock.calls.at(-1)!
+    expect(request).toMatchObject({ chart_ids: [], options: [{ control_id: 'entities', offset: 0, limit: 100, search: '%' }] })
+    await choose('Entity type', 'advertiser')
+    expect(config.signal?.aborted).toBe(true)
+    await act(async () => { held.resolve({ data: makeV2Response(request, dashboard) }); await held.promise })
+    expect(screen.getByRole('textbox', { name: 'Entities search' })).toHaveValue('')
+    expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ entity_scope: { dimension_mode: 'advertiser', entity_ids: [] } })
+    await choose('Entity type', 'brand')
+    expect(await screen.findByRole('button', { name: 'Load more' })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Entities search' })).toHaveValue('')
+  })
+
+  it('settles category validity before consuming provisional entity or year refusals', async () => {
+    const dashboard = makeV2Dashboard()
+    const filters = dashboard.config.package_binding!.snapshot.filters
+    filters[0].default = 'Adults 18+'
+    filters[1].default = ['Retail', 'Unverified']
+    filters[3].default = ['Named']
+    filters[4].default = 2025
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    post.mockImplementation((_url, request) => {
+      const data = makeV2Response(request, dashboard)
+      const provisional = request.entity_scope?.category_ids.includes('Unverified')
+      if (provisional) {
+        for (const page of data.options) {
+          const refused = page.control_id === 'category' ? 'Unverified' : page.control_id === 'entities' ? 'Named'
+            : page.control_id === 'profile' ? '2025' : null
+          if (refused && page.validity) {
+            page.validity.valid = page.validity.valid.filter((id) => id !== refused)
+            page.validity.invalid = [refused]
+          }
+        }
+      }
+      return provisional && request.chart_ids?.includes('annual') ? held.promise : Promise.resolve({ data })
+    })
+    renderView(dashboard)
+    await screen.findByText('Channel mix')
+    expect(post).toHaveBeenCalledTimes(2)
+    const firstMarket = post.mock.calls.find(([, request]) => request.chart_ids?.includes('annual'))![1]
+    const corrected = makeV2Response(firstMarket, dashboard)
+    const category = corrected.options.find((page) => page.control_id === 'category')!
+    category.validity = { control_id: 'category', valid: ['Retail'], invalid: ['Unverified'] }
+    const names = corrected.options.find((page) => page.control_id === 'entities')!
+    names.validity = { control_id: 'entities', valid: [], invalid: ['Named'] }
+    await act(async () => { held.resolve({ data: corrected }); await held.promise })
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(4))
+    const rebound = post.mock.calls.slice(2).map(([, request]) => request)
+    for (const request of rebound) expect(request.entity_scope).toEqual({ dimension_mode: 'brand', category_ids: ['Retail'], entity_ids: ['Named'] })
+    expect(rebound.find((request) => request.chart_ids?.includes('channels'))?.profile_year).toBe(2025)
+  })
+
+  it('reserves detail through exact cancellations, reads changed IDs once and stops on a rebound conflict', async () => {
+    const dashboard = makeV2Dashboard()
+    dashboard.config.package_binding!.snapshot.filters[0].default = 'Adults 18+'
+    const next = makeV2Dashboard()
+    const nextBinding = next.config.package_binding!
+    nextBinding.fingerprint = 'fp-rebound'
+    nextBinding.definition_revision = 8
+    nextBinding.snapshot.filters[0].default = 'Adults 25+'
+    for (const filter of nextBinding.snapshot.filters) {
+      filter.id = `new-${filter.id}`
+      filter.chart_ids = filter.chart_ids.map((id) => `new-${id}`)
+    }
+    for (const chart of nextBinding.snapshot.charts) chart.id = `new-${chart.id}`
+    const nextLayout = nextBinding.snapshot.layout
+    nextLayout.top_filter_ids = nextLayout.top_filter_ids.map((id) => `new-${id}`)
+    for (const section of nextLayout.sections) {
+      section.chart_ids = section.chart_ids.map((id) => `new-${id}`)
+      section.filter_ids = section.filter_ids.map((id) => `new-${id}`)
+    }
+    next.config.package_data_state!.published_revision = 4
+    const market = hold<{ data: DashboardPackageQueryResponse }>()
+    const structure = hold<{ data: DashboardPackageQueryResponse }>()
+    const rebound = hold<{ data: DashboardPackageQueryResponse }>()
+    const oldDetail = hold<{ data: DashboardDetail }>()
+    const cancel = hold<void>()
+    const conflict = apiError(409, ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT)
+    post.mockImplementation((_url, request) => request.expected_generation?.published_revision === 4
+      ? rebound.promise : request.chart_ids?.includes('annual') ? market.promise : structure.promise)
+    get.mockReturnValueOnce(oldDetail.promise).mockResolvedValueOnce({ data: next })
+    const { client, authority } = renderView(dashboard, <button>Header action</button>)
+    const detailKey = dashboardDetailQueryKey(dashboard.id, authority)
+    client.setQueryData(detailKey, dashboard)
+    const normalRead = () => client.fetchQuery({ queryKey: detailKey, staleTime: 0, retry: 1,
+      structuralSharing: dashboardDetailCacheWrite(client, dashboard.id, authority),
+      queryFn: ({ signal }) => readDashboardDetail(client, dashboard.id, authority, signal) })
+    const alreadyRunning = normalRead()
+    const routineSignal = get.mock.calls[0][1].signal
+    const cancelQueries = client.cancelQueries.bind(client)
+    const cancelled = vi.spyOn(client, 'cancelQueries').mockImplementation(async (filters) => {
+      await cancelQueries(filters)
+      if (filters?.queryKey?.[0] === MANAGED_QUERY_KEY_PREFIX) await cancel.promise
+    })
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    const previousSignals = post.mock.calls.map(([, , config]) => config.signal)
+    await act(async () => { market.reject(conflict); structure.reject(conflict); await Promise.allSettled([market.promise, structure.promise]) })
+    expect(previousSignals.every((signal) => signal?.aborted)).toBe(true)
+    expect(cancelled.mock.calls.filter(([filters]) => filters?.exact)).toHaveLength(3)
+    expect(routineSignal?.aborted).toBe(true)
+    await expect(alreadyRunning).resolves.toEqual(dashboard)
+    await expect(normalRead()).resolves.toEqual(dashboard)
+    expect(get).toHaveBeenCalledTimes(1)
+    // Exercise the actual cache write after queryFn: raw data has already left the normal read boundary.
+    const raw = { ...dashboard, name: 'Resolved just before reservation' }
+    expect(client.setQueryData(detailKey, raw)).toBe(dashboard)
+    expect(client.getQueryData(detailKey)).toBe(dashboard)
+    expect(screen.getByRole('button', { name: 'Header action' })).toBeInTheDocument()
+    await act(async () => { cancel.resolve(); await cancel.promise })
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(4))
+    expect(get).toHaveBeenCalledTimes(2)
+    const [url, { signal, ...refresh }] = get.mock.calls[1]
+    expect(url).toBe('/dashboards/managed-1')
+    expect(signal).toBeInstanceOf(AbortSignal)
+    expect(refresh).toEqual({ skipErrorToast: true, authSessionRevision: authority.sessionRevision, skipAuthRefresh: true })
+    expect(cancelled.mock.calls.filter(([filters]) => filters?.exact &&
+      JSON.stringify(filters.queryKey) === JSON.stringify(detailKey))).toHaveLength(3)
+    const request = { measure: 'rating', audience: 'Adults 25+', date_interval: null,
+      entity_scope: { dimension_mode: 'brand', category_ids: [], entity_ids: [] },
+      expected_generation: { published_revision: 4, reset_epoch: 2, definition_revision: 8, fingerprint: 'fp-rebound' } }
+    const options = (ids: string[]) => ids.map((id) => ({ control_id: `new-${id}`, offset: 0, limit: 100 }))
+    expect(post.mock.calls.slice(2).map(([, body]) => body)).toEqual([
+      { ...request, chart_ids: ['new-annual'], options: options(['audience', 'category', 'mode', 'entities']) },
+      { ...request, chart_ids: ['new-channels'], options: options(['profile']) },
+    ])
+    await act(async () => {
+      oldDetail.resolve({ data: { ...dashboard, name: 'Stale routine detail' } })
+      await oldDetail.promise
+    })
+    expect(client.getQueryData(detailKey)).toEqual(next)
+    await act(async () => { rebound.reject(conflict); await Promise.allSettled([rebound.promise]) })
+    expect(await screen.findByText(MANAGED_GENERATION_CONFLICT_MESSAGE)).toBeInTheDocument()
+    const readCount = post.mock.calls.length
+    act(() => { focusManager.setFocused(false); onlineManager.setOnline(false) })
+    act(() => { focusManager.setFocused(true); onlineManager.setOnline(true) })
+    expect(post).toHaveBeenCalledTimes(readCount)
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText('Annual volume')).not.toBeInTheDocument()
+    focusManager.setFocused(undefined)
+  })
+
+  it('keeps the header and previous detail cache when the recovery reply is incompatible', async () => {
+    const dashboard = makeV2Dashboard()
+    const wrong = makeV2Dashboard()
+    wrong.name = 'Wrong dashboard metadata'
+    wrong.config.package_binding!.fingerprint = 'different'
+    wrong.config.package_data_state!.published_contract_fingerprint = 'wrong-contract'
+    get.mockResolvedValue({ data: wrong })
+    post.mockRejectedValue(apiError(409, ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT))
+    const { client, authority } = renderView(dashboard, <button>Header action</button>)
+    const key = dashboardDetailQueryKey(dashboard.id, authority)
+    client.setQueryData(key, dashboard)
+    expect(await screen.findByText(MANAGED_GENERATION_CONFLICT_MESSAGE)).toBeInTheDocument()
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(client.getQueryData(key)).toEqual(dashboard)
+    expect(screen.getByRole('button', { name: 'Header action' })).toBeInTheDocument()
+    expect(screen.queryByText(wrong.name)).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+  })
+
+  it('cancels in-flight chart work for transient detail errors and resumes under the same metadata generation', async () => {
+    const dashboard = makeV2Dashboard()
+    dashboard.config.package_binding!.snapshot.filters[0].default = 'Adults 18+'
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    post.mockReturnValueOnce(held.promise)
+    const view = renderView(dashboard, <button>Header action</button>)
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    const [, first, initial] = post.mock.calls[0]
+    expect(first.chart_ids).toEqual(['annual'])
+    view.rerenderDashboard(dashboard, apiError(503, ErrorCode.INTERNAL_ERROR))
+    expect(await screen.findByText(MANAGED_QUERY_FAILED_MESSAGE)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Header action' })).toBeInTheDocument()
+    expect(initial.signal?.aborted).toBe(true)
+    expect(screen.queryByText('Channel mix')).not.toBeInTheDocument()
+    await act(async () => { held.resolve({ data: makeV2Response(first, dashboard) }); await held.promise })
+    expect(screen.queryByText('Annual volume')).not.toBeInTheDocument()
+    view.rerenderDashboard(dashboard)
+    expect(await screen.findByText('Annual volume')).toBeInTheDocument()
+    expect(post.mock.calls.filter(([, body]) => body.chart_ids?.includes('annual'))).toHaveLength(2)
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it.each([503, 403])('retains market only on a transient structure error (%i)', async (status) => {
+    const dashboard = makeV2Dashboard()
+    dashboard.config.package_binding!.snapshot.filters[0].default = 'Adults 18+'
+    const held = hold<{ data: DashboardPackageQueryResponse }>()
+    post.mockImplementation((_url, request) => request.chart_ids?.includes('channels')
+      ? held.promise : Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard, <button>Header action</button>)
+    const market = await screen.findByText('Annual volume')
+    const error = status === 403 ? apiError(status, ErrorCode.PERMISSION_DENIED) : apiError(status, ErrorCode.INTERNAL_ERROR)
+    await act(async () => { held.reject(error); await Promise.allSettled([held.promise]) })
+    expect(await screen.findByText(status === 403 ? MANAGED_ACCESS_DENIED_MESSAGE : MANAGED_QUERY_FAILED_MESSAGE)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Header action' })).toBeInTheDocument()
+    expect(screen.queryByText('Annual volume')).toBe(status === 403 ? null : market)
+    expect(get).not.toHaveBeenCalled()
   })
 })

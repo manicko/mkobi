@@ -32,7 +32,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { UseQueryResult } from '@tanstack/react-query'
 import axiosInstance from '../../../shared/api/axiosInstance'
 import { extractApiError } from '../../../shared/api/errorHandler'
-import { useAuthToken } from '../../../shared/auth/tokenStore'
+import { AuthSessionSupersededError, isAuthenticatedSessionCurrent, useAuthToken } from '../../../shared/auth/tokenStore'
 import { ErrorCode } from '../../../shared/types/enums'
 import type { DashboardPackageBinding, PackageChartDefinition } from '../../../shared/types/api.types'
 import {
@@ -279,6 +279,18 @@ export interface ManagedV2RequestAuthority {
   generation: DashboardQueryGeneration
 }
 
+export const MANAGED_V2_QUERY_POLICY = {
+  retry: false, retryOnMount: false, refetchOnMount: false,
+  refetchOnWindowFocus: false, refetchOnReconnect: false,
+} as const
+
+export class ManagedV2ResponseMismatchError extends Error {
+  constructor() {
+    super('Managed response does not match its request scope and generation')
+    this.name = 'ManagedV2ResponseMismatchError'
+  }
+}
+
 function managedV2Key(
   prefix: typeof MANAGED_QUERY_KEY_PREFIX | typeof MANAGED_OPTION_PAGE_KEY_PREFIX,
   dashboardId: string,
@@ -307,6 +319,38 @@ export function managedV2OptionPageQueryKey(
   dashboardId: string, authority: ManagedV2RequestAuthority, request: ManagedV2QueryRequest,
 ) {
   return managedV2Key(MANAGED_OPTION_PAGE_KEY_PREFIX, dashboardId, authority, request)
+}
+
+/** Send the exact V2 key body once. The host owns recovery on a typed conflict. */
+export async function requestManagedV2Query(
+  dashboardId: string,
+  request: ManagedV2QueryRequest,
+  authority: ManagedV2RequestAuthority,
+  signal: AbortSignal,
+): Promise<DashboardPackageQueryResponse> {
+  const requireCurrent = () => {
+    signal.throwIfAborted()
+    if (!isAuthenticatedSessionCurrent(authority.sessionRevision)) throw new AuthSessionSupersededError()
+  }
+  requireCurrent()
+  const { data } = await axiosInstance.post<DashboardPackageQueryResponse>(managedQueryPath(dashboardId), request, {
+    signal, authSessionRevision: authority.sessionRevision, skipErrorToast: true, skipAuthRefresh: true,
+  })
+  requireCurrent()
+  const echoed = data.entity_scope
+  const expected = request.entity_scope
+  const matches = data.generation && managedGenerationSignature(data.generation) === managedGenerationSignature(authority.generation) &&
+    echoed?.dimension_mode === expected.dimension_mode &&
+    JSON.stringify(echoed.category_ids) === JSON.stringify(expected.category_ids) &&
+    JSON.stringify(echoed.entity_ids) === JSON.stringify(expected.entity_ids) &&
+    (request.chart_ids == null || JSON.stringify(data.charts.map((chart) => chart.chart_id)) === JSON.stringify(request.chart_ids)) &&
+    data.options.length === (request.options?.length ?? 0) &&
+    (request.options ?? []).every((option, index) => {
+      const page = data.options[index]
+      return page.control_id === option.control_id && page.offset === option.offset && page.limit === option.limit
+    })
+  if (!matches) throw new ManagedV2ResponseMismatchError()
+  return data
 }
 
 /**

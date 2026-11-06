@@ -1,6 +1,9 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { CancelledError, replaceEqualDeep, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import axiosInstance from '../../../shared/api/axiosInstance'
-import { useAuthToken } from '../../../shared/auth/tokenStore'
+import { authIdentityQueryKey, useAuthIdentity } from '../../../shared/auth/identity'
+import {
+  AuthSessionSupersededError, isAuthenticatedSessionCurrent, useAuthenticatedSessionAuthority, useAuthToken,
+} from '../../../shared/auth/tokenStore'
 import {
   MANAGED_OPTION_PAGE_KEY_PREFIX,
   MANAGED_QUERY_KEY_PREFIX,
@@ -11,7 +14,79 @@ import type {
   AggregatedDataRequest,
   AggregatedDataResponse,
   FilterValuesResponse,
+  UserProfile,
 } from '../../../shared/types/api.types'
+
+export interface DashboardDetailAuthority {
+  actorId: string
+  sessionRevision: number
+}
+
+export function dashboardDetailQueryKey(dashboardId: string, authority: DashboardDetailAuthority | null) {
+  return ['dashboards', dashboardId, authority?.actorId ?? null, authority?.sessionRevision ?? null] as const
+}
+
+interface ReservedDetail {
+  accepted: DashboardDetail | undefined
+  validated?: DashboardDetail
+}
+
+const detailRecoveries = new WeakMap<QueryClient, Map<string, ReservedDetail>>()
+
+/** Reserve the exact detail key while a V2 host cancels work and validates replacement metadata. */
+export function reserveDashboardDetailRecovery(
+  queryClient: QueryClient, dashboardId: string, authority: DashboardDetailAuthority,
+) {
+  let recoveries = detailRecoveries.get(queryClient)
+  if (!recoveries) {
+    recoveries = new Map()
+    detailRecoveries.set(queryClient, recoveries)
+  }
+  const active = recoveries
+  const queryKey = dashboardDetailQueryKey(dashboardId, authority)
+  const key = JSON.stringify(queryKey)
+  if (active.has(key)) return null
+  const owner: ReservedDetail = { accepted: queryClient.getQueryData(queryKey) }
+  active.set(key, owner)
+  return {
+    validate: (detail: DashboardDetail) => {
+      if (active.get(key) !== owner) return false
+      owner.validated = detail
+      return true
+    },
+    release: () => {
+      if (active.get(key) === owner) active.delete(key)
+    },
+  }
+}
+
+export function ownsDashboardAuthority(queryClient: QueryClient, authority: DashboardDetailAuthority): boolean {
+  return isAuthenticatedSessionCurrent(authority.sessionRevision) &&
+    queryClient.getQueryData<UserProfile | null>(authIdentityQueryKey(authority.sessionRevision))?.id === authority.actorId
+}
+
+/** Admit detail at the cache write, including the interval between query resolution and setData. */
+export function dashboardDetailCacheWrite(
+  queryClient: QueryClient, dashboardId: string, authority: DashboardDetailAuthority | null,
+) {
+  const key = JSON.stringify(dashboardDetailQueryKey(dashboardId, authority))
+  return (previous: unknown, incoming: unknown): unknown => {
+    if (!authority || !ownsDashboardAuthority(queryClient, authority)) return previous
+    const recovery = detailRecoveries.get(queryClient)?.get(key)
+    if (!recovery) return replaceEqualDeep(previous, incoming)
+
+    // Post-mutation invalidation must await or cancel recovery before replacing this detail key.
+    const validated = recovery.validated
+    if (validated && incoming === validated) recovery.accepted = replaceEqualDeep(recovery.accepted, validated)
+    return recovery.accepted
+  }
+}
+
+export interface DashboardDetailRequest {
+  authority: DashboardDetailAuthority
+  signal?: AbortSignal
+  singleSend?: boolean
+}
 
 export const dashboardApi = {
   getMyDashboards: async (): Promise<DashboardSummary[]> => {
@@ -21,10 +96,18 @@ export const dashboardApi = {
 
   // The dashboard main view renders a persistent inline error, so the shared
   // interceptor must not also raise a toast for these requests (`skipErrorToast`).
-  getDashboard: async (id: string): Promise<DashboardDetail> => {
+  getDashboard: async (id: string, request?: DashboardDetailRequest): Promise<DashboardDetail> => {
+    const revision = request?.authority.sessionRevision
+    request?.signal?.throwIfAborted()
+    if (revision !== undefined && !isAuthenticatedSessionCurrent(revision)) throw new AuthSessionSupersededError()
     const response = await axiosInstance.get<DashboardDetail>(`/dashboards/${id}`, {
       skipErrorToast: true,
+      ...(request ? { authSessionRevision: revision, signal: request.signal } : {}),
+      ...(request?.singleSend ? { skipAuthRefresh: true } : {}),
     })
+    request?.signal?.throwIfAborted()
+    if (revision !== undefined && !isAuthenticatedSessionCurrent(revision)) throw new AuthSessionSupersededError()
+    if (response.data?.id !== id) throw new Error('Dashboard response does not match the request')
     return response.data
   },
 
@@ -50,6 +133,26 @@ export const dashboardApi = {
   },
 }
 
+/** The normal detail query cannot write to a key reserved for validated recovery. */
+export async function readDashboardDetail(
+  queryClient: QueryClient, dashboardId: string, authority: DashboardDetailAuthority, signal: AbortSignal,
+): Promise<DashboardDetail> {
+  const requireReadable = () => {
+    signal.throwIfAborted()
+    if (!ownsDashboardAuthority(queryClient, authority)) throw new AuthSessionSupersededError()
+    const key = dashboardDetailQueryKey(dashboardId, authority)
+    if (detailRecoveries.get(queryClient)?.has(JSON.stringify(key))) {
+      // Cancel this retryer so the observer retains its last accepted detail and never retries the blocked read.
+      void queryClient.cancelQueries({ queryKey: key, exact: true })
+      throw new CancelledError({ revert: true })
+    }
+  }
+  requireReadable()
+  const dashboard = await dashboardApi.getDashboard(dashboardId, { authority, signal })
+  requireReadable()
+  return dashboard
+}
+
 export function useMyDashboards() {
   const accessToken = useAuthToken()
   return useQuery({
@@ -60,12 +163,22 @@ export function useMyDashboards() {
 }
 
 export function useDashboard(id: string) {
+  const queryClient = useQueryClient()
+  const { user, isLoading: identityLoading } = useAuthIdentity()
+  const { revision, revoked } = useAuthenticatedSessionAuthority()
   const accessToken = useAuthToken()
-  return useQuery({
-    queryKey: ['dashboards', id],
-    queryFn: () => dashboardApi.getDashboard(id),
-    enabled: !!id && !!accessToken,
+  const authority = user && !revoked ? { actorId: user.id, sessionRevision: revision } : null
+  const owned = authority !== null && ownsDashboardAuthority(queryClient, authority)
+  const query = useQuery({
+    queryKey: dashboardDetailQueryKey(id, authority),
+    structuralSharing: dashboardDetailCacheWrite(queryClient, id, authority),
+    queryFn: ({ signal }) => {
+      if (!authority) throw new AuthSessionSupersededError()
+      return readDashboardDetail(queryClient, id, authority, signal)
+    },
+    enabled: !!id && !!accessToken && owned,
   })
+  return { ...query, data: owned ? query.data : undefined, isLoading: identityLoading || query.isLoading, authority }
 }
 
 export function useAggregatedData(

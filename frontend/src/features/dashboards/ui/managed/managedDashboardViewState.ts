@@ -21,6 +21,7 @@ import type {
 } from '../../../../shared/types/managedDashboard.types'
 import type { PackageDataStatus } from '../../../../shared/types/enums'
 import type { ManagedDashboardQueryState } from '../../api/managedDashboardApi'
+import type { DashboardDetailAuthority } from '../../api/dashboardApi'
 
 /** Shown when a binding is present but its fingerprint is blank/absent. */
 export const UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE =
@@ -105,6 +106,8 @@ export interface ManagedDashboardViewProps {
   dashboardId: string
   dashboard: DashboardDetail
   headerActions?: ManagedHeaderActions
+  authority?: DashboardDetailAuthority | null
+  metadataError?: Error | null
 }
 
 /** A blank/whitespace-only fingerprint is treated as no fingerprint at all. */
