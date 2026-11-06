@@ -177,13 +177,15 @@ verification: Independent preflight approved the revised A0 contract after freez
 id: THEISS-B06-A0
 title: Fence shared authenticated-session authority and request replay
 type: implementation
-status: in_progress
+status: complete
 priority: high
 depends_on: [THEISS-B06-A0-GATE]
 source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
 source_section: B06 shared authority and batch dependencies
 context_references:
   - .ai/plans/_code-context/theiss-b06-a0-cookie-handoff-2026-11-05.md
+  - .ai/plans/_code-context/theiss-b06-a0-browser-verification-2026-11-06.md
+verification: Accepted in 83ba630e after independent source review, 88 focused cases, ESLint, a production build, 507 frontend cases with coverage and isolated browser cookie verification. The first coverage run timed out on one existing dashboard interaction. Both targeted cases and the full retry passed without a timeout change.
 description: >
   Extract the shared auth foundation previously embedded in B06-A. Provide one
   actor session revision, synchronous revocation and ordered built-in cookie writers.
