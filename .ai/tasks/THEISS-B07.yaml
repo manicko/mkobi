@@ -5,6 +5,7 @@ priority: high
 depends_on:
 - VERIFY-THEISS-B05-REPAIR
 - VERIFY-THEISS-B06
+- DV2-5
 - THEISS-B07-C
 blocked_by:
   - THEISS-B07-GATE
@@ -12,6 +13,8 @@ source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-e
 source_section: B07 packaging deployment sizing and real UI acceptance
 context_references:
   - .ai/problems/01_theiss_real_data_dashboard_spec.md
+  - .ai/problems/02_theiss_dashboard_design_v2_spec.md
+  - .ai/plans/26-theiss-dashboard-design-v2-execution.md
   - .ai/plans/_code-context/completed-task-contracts/THEISS-B03-C.yaml
   - .ai/plans/_code-context/completed-task-contracts/THEISS-B04.yaml
   - .ai/plans/_code-context/completed-task-contracts/THEISS-B05.yaml
@@ -34,7 +37,7 @@ goals:
   - Choose finite bounds from measured evidence and retain explicit safe refusals.
   - Verify all eleven charts and the approved upload/filter/calculation journey.
 execution_dag:
-  - Accepted B02/C/B04 prerequisites + VERIFY-THEISS-B05-REPAIR + VERIFY-THEISS-B06 -> THEISS-B07-GATE
+  - Accepted B02/C/B04 prerequisites + VERIFY-THEISS-B05-REPAIR + VERIFY-THEISS-B06 + DV2-5 -> THEISS-B07-GATE
   - THEISS-B07-GATE -> THEISS-B07-A -> THEISS-B07-B -> THEISS-B07-C
   - THEISS-B07-C -> THEISS-B07 -> VERIFY-THEISS-B07 -> THEISS-D01
 execution_policy:
@@ -80,12 +83,14 @@ priority: high
 depends_on:
 - VERIFY-THEISS-B05-REPAIR
 - VERIFY-THEISS-B06
+- DV2-5
 blocked_by:
 - VERIFY-THEISS-B05-REPAIR
 - VERIFY-THEISS-B06
+- DV2-5
 readiness_conditions:
   - THEISS-B07-GATE owns the preimplementation independent Validator review described in validate_plan_and_authorization; it cannot complete until that review returns GO on the resolved execution manifest, scope, stop gates and actual authorization.
-  - Exact accepted producer/query/UI commits and contracts must be refreshed before runtime implementation, with every detailed audit/research/manifest requirement below preserved.
+  - Exact accepted producer/query/UI commits and DV2-5 integration evidence must be refreshed before runtime implementation, with every detailed audit/research/manifest requirement below preserved.
 source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
 source_section: B07 readiness gate
 description: >
@@ -97,8 +102,9 @@ changes:
     description: >
       Auditor records B02-B06 accepted commits, exact API/worker callable, batch
       settings, queue identity, migrations, resource fingerprint/processor version,
-      query generation/schema, browser route and final test evidence. Use the current independent C/B03 report and accepted repair/proof commits;
-      historical smoke/eight-test milestones alone are not acceptance.
+      query generation/schema, browser route and final test evidence. Use the current
+      independent C/B03 report, accepted repair/proof commits and accepted DV2-5
+      candidate and isolated compatibility evidence.
       Review code as current truth rather than copying proposed signatures.
   - action: research_runtime_decisions
     description: >
@@ -130,7 +136,7 @@ acceptance_criteria:
   - Every runtime command has a resolved disposable target and finite stop bound.
   - Remaining genuine authorization gaps are identified precisely; none is inferred from elapsed time.
 stop_conditions:
-  - Missing accepted B03/B04/B05/B06 output or incompatible public contract.
+  - Missing accepted B03/B04/B05/B06 or DV2-5 evidence, or incompatible public contract.
   - Unresolved artifact/target identity, live database side effect or absent required authorization.
   - Runtime tooling cannot provide actual installed/UI evidence; static evidence is insufficient.
 outputs:
@@ -380,12 +386,13 @@ changes:
     description: >
       Compare independently calculated selected real-data slices with API and
       rendered values for four measures, eligibility/audience isolation, clean
-      dimensions, pooled OTHERS, shares, duration family ratio and channel suffix
-      folding. Use bounded projected Polars/reference arithmetic separate from
-      production query functions; avoid dumping data. G11 follows actual business
-      date, even when export has no current-year rows: show unavailable honestly,
-      and use independent clock-controlled synthetic tests for numerical YTD.
-      No historical-year substitution to make a plot look populated.
+      dimensions, synthetic Others and real entity identities, shares, duration
+      family ratio and channel suffix folding. Use bounded projected Polars/reference arithmetic separate from
+      production query functions and avoid dumping data. Check G03 against its
+      observed comparable cutoff and G11 against the structure calendar year clipped
+      to the global interval. Count real observed weeks including eligible zero and
+      verify market centres independently of visible selection. Use accepted synthetic
+      cases for edges absent in the real export.
   - action: full_logical_batch
     description: >
       After representative success, import exact inventory of35 files through
@@ -401,15 +408,13 @@ changes:
       including API concurrency. Store exact actual metrics against each budget.
   - action: actual_chart_and_controls_inspection
     description: >
-      Capture each G01-G11 in accepted layout, duration p4 beside ad type with no
-      duplicate, distribution/prime pair, visible legends/annotations and both
-      scatter summaries without focal highlighting. Exercise all four measures,
-      required audience, category, advertiser, empty/selected/all display brands,
-      date inputs/slider, single shared profile year and AWW threshold. Verify
-      G05-G10 move together; G01-G04 ignore profile year; G11 keeps server ISO-YTD
-      scope independent of dates/year. Check null/zero/gap/week53/output-limit
-      presentation with synthetic fixtures where export cannot exercise it.
-      Inspect wide and narrow viewports and actual Plotly rendering, not just props.
+      Capture actual real-data results for G01-G11 in the V2 layout accepted by
+      DV2-3-VERIFY. Exercise all four measures, audience, categories, both entity
+      modes, empty and explicit entity selections, the civil interval and shared
+      structure year. Verify G05-G11 follow that year and G01-G04 keep their market
+      scopes. Check displayed values, labels, coverage and unavailable states at
+      desktop and narrow sizes. Reuse accepted synthetic geometry and edge evidence
+      from DV2-3-VERIFY and DV2-5. Record deployed regressions if observed.
   - action: safe_failure_and_reset_smoke
     description: >
       On synthetic disposable fixture only, observe overlapping Cancel/Load,

@@ -63,9 +63,16 @@ The numbered layout in sections 3 and 10 and both supplied mockups specify pairs
 | DV2-2B1 · Structure year and channels | DV2-2A | Share calendar scope and named rank across G05–G10. Add G10 channel order. | Exact scopes, ratios and channel order, plus duration and Unknown regressions. |
 | DV2-2B2 · Observed-week scatter | DV2-2B1 | Reuse structure scope and return bounded G11 points with full-market centres. | Literal weighted-centre, zero-week and ISO-year boundary cases. |
 | DV2-2-VERIFY · Accept calculators | DV2-2B2 | Independently check all marked families, existing V1 compatibility and dormant release safety. | Headless full-set, focused regressions and literal fingerprint checks. |
-| DV2-3 · Managed presentation | DV2-2-VERIFY | Update managed controls, host/query keys, layout, cards, chart conversion and renderer using resource capabilities. Apply the specified order and labels, stable palette identities, legend positioning and real scatter axes. Use an atomic civil-date range and an independently scoped structure year. | Headless control/HTTP tests and callable palette/figure tests. Section-year changes query only G05–G11. Palette changes trigger no data request. Actual Plotly checks cover the axis intersection, long legends, colour identity, supported interactions and target viewports. |
-| DV2-4 · Dashboard export | DV2-3 | Keep per-chart PNG. Capture a complete consistent set of eleven figures, active filters, scope and palette for a full PDF. Expose a callable export seam shared by UI commands. Keep page composition separate from query calculations. | Headless tests for snapshot integrity, generation changes, order and palette. Render and inspect PNG and PDF for legibility, pagination and preserved values. |
-| DV2-5 · Integrate and accept | DV2-3 and DV2-4 | Reconcile the B05 verifier, B06 host/cache work and B07 real-data acceptance with the revised query contract. Update capability inventory/playbook only for changed public contracts. | Current full frontend coverage, backend contract/integration and static checks, synthetic live API and browser verification, then the original real-data acceptance under plan 23. |
+| DV2-3A · Scoped commands | DV2-2-VERIFY | Add callable V2 selection transitions, request construction and cache keys. | Exact body and key identity, declaration-based scopes and civil dates. |
+| DV2-3B · Host and controls | DV2-3A and accepted THEISS-B06-A0 | Wire market, structure and option requests with authority and generation fences, and expose the controls. | HTTP request counts, same-actor revision isolation, single metadata refresh, keyboard and option parity. |
+| DV2-3C · Trusted layout | DV2-3B | Render the declared headings, controls, rows, context and chart cards. | V1 frozen hashes and layout plus exact marked order and section association. |
+| DV2-3D · Figures and palette | DV2-3C | Convert sparse results into pure figures with stable palettes and native scatter axes. | Literal API-shaped results, exact trace/legend/axis semantics and zero requests on palette change. |
+| DV2-3-VERIFY · Accept presentation | DV2-3D | Independently verify real requests, Plotly layout and the B06 integration contract. | Frontend suite, headless API parity and actual browser geometry at the target sizes. |
+| DV2-4A · Snapshot and commands | Accepted THEISS-B06-A0 and DV2-3-VERIFY | Admit scoped results, capture immutable export state and expose typed callable commands. | Exact chart sets, shared authority, truthful status cards and no partial output. |
+| DV2-4B · Plotly images and PNG | DV2-4A | Render bounded offscreen figures and wire the managed chart PNG action. | Exact figure/PNG metadata, abort and failure handling, unchanged V1 and unmanaged modebar. |
+| DV2-4C · Full dashboard PDF | DV2-4B | Plan pages from frozen rows and encode them with a lazy PDF/font adapter. | Exact order, pair fallback, embedded labels and metadata, limits and lazy loading. |
+| DV2-4 · Accept export | DV2-4C | Independently verify callable parity and rendered files before integration. | Real browser PNG/PDF, font and metadata checks, measured render bounds and stale-download refusal. |
+| DV2-5 · Integrate and accept | Accepted THEISS-B06-A0, DV2-3-VERIFY, DV2-4 and VERIFY-THEISS-B06 | Verify shared authority, accepted V2 presentation/export and B06 on the same candidate. Reconcile B07 real-data acceptance and changed public contracts. | Synthetic lifecycle, stale-session and export gates before activation. Carry evidence to B07 for deployed and real-data acceptance under Plan 23. |
 
 ## DV2-0 · Contract freeze and compatibility gate
 
@@ -226,7 +233,7 @@ Use [spec 02](../problems/02_theiss_dashboard_design_v2_spec.md) and the [calcul
 id: DV2-2A
 title: Calculate comparable YTD on the G03 graph
 type: implementation
-status: in_progress
+status: complete
 depends_on: [DV2-1-VERIFY]
 risk_level: high
 semantic_targets:
@@ -248,30 +255,35 @@ semantic_targets:
 
 Run `.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_comparable_ytd.py tests/dashboard_packages/test_dashboard_query_entity_scope.py tests/dashboard_packages/test_dashboard_query_calculations.py -q`.
 
+Accepted in `3a0340f8`. Independent source review and Docker run 52702 passed all 216 query tests, including the actual OpenAPI schema, V1 hashes and no-op activation, and exact output bounds. Scoped Ruff and mypy, the frontend build, and 26 enum checks passed. The finite civil-date workaround is limited to G03. The distributed resource stays V1.
+
 ### DV2-2B1 · Structure year and channels
 
 ```yaml
 id: DV2-2B1
 title: Share the structure scope and rank across G05–G10
 type: implementation
-status: planned
+status: complete
 depends_on: [DV2-2A]
-blocked_by: [Independent DV2-2B1 preflight]
 risk_level: high
 semantic_targets:
-  - src/mkobi/services/dashboard_query_service.py::DashboardQueryService._validate_v2_chart_set, _query_in_snapshot, _market_rank_source, _profile_chart, _sort_profile_rows, _finalize, _resolve_v2_structure_scope (add)
+  - src/mkobi/dashboard_packages/models.py::PackageChartDefinition.validate_calculation, DashboardPackageDefinition.validate_references
+  - src/mkobi/services/dashboard_query_service.py::DashboardQueryService._validate_v2_chart_set, _query_in_snapshot, _market_rank_source, _profile_chart, _measure_family_pair, _sort_profile_rows, _finalize, _resolve_v2_structure_scope (add), _own_selections, _option_page
   - src/mkobi/interfaces/repository_interfaces.py::IDashboardQueryRepository.profile_segments
   - src/mkobi/db/repositories/dashboard_query_repo.py::DashboardQueryRepository.latest_profile_year, market_entity_rank, profile_segments, duration_family_totals
   - src/mkobi/models/dashboard_query.py::ChartResult and frontend/src/shared/types/managedDashboard.types.ts::ChartResult
   - tests/dashboard_packages/test_dashboard_query_structure.py (add), test_dashboard_query_entity_scope.py and affected protocol doubles
 ```
 
-- Admit only `profile_year` / `display_group` with `stacked_bar` and `duration_seconds` or `share_bar` and one of `ad_type`, `distribution`, `prime_status`, `position`, `channel`. Resolve one year and one named rank for the requested structure set, including G10-only, from the verified canonical common-grain source. Default via one `latest_profile_year` read in the global market scope. Honor explicit 1–9999 even when empty. Set each `QueryScope.profile_year` and intersect the inclusive global range with January 1–December 31. A disjoint range yields `EMPTY` with the year and absent date bounds. No eligible default year also yields `EMPTY`. Skip structure year and rank reads on options-only or G01–G04-only calls. Year options derive from global dates with their own selection excluded.
+- Admit only `profile_year` / `display_group` with `stacked_bar` and `duration_seconds` or `share_bar` and one of `ad_type`, `distribution`, `prime_status`, `position`, `channel`. Require `show_duration_average` for marked G05 and bind both raw and standard family companions on the chart for every supported G05 measure. Validate the trusted definition and fail the entire invalid marked request with typed `VALIDATION_ERROR` before calculation or option queries. Preserve V1 validation and dispatch.
+- Resolve one year and one named rank for the requested structure set, including G10-only, from the verified canonical common-grain source. Default via one `latest_profile_year` read in the global market scope. Honor explicit 1–9999 even when empty. Set each `QueryScope.profile_year` and intersect the inclusive global range with January 1–December 31. A disjoint range yields `EMPTY` with the year and absent date bounds. No eligible default year also yields `EMPTY`. Skip structure year and rank reads on options-only or G01–G04-only calls. V2 year options derive from the global dates independently of the selected year. Keep an eligible selected year in the candidate relation and validate its membership against the complete relation independently of the current page. Preserve V1 option behaviour.
 - Use `market_entity_rank` once on the narrowed structure scope and project that order onto present identities. Append Others when present. Preserve each chart's own exact refusal count on rank overflow and fail closed if a complete result misses a required identity. Reuse the full per-group share and duration reductions, including `duration_scale_seconds * sum(standard) / sum(raw)`, observed zero-duration rows and `ZERO_DENOMINATOR`. Keep G08 `Unknown` distinct through the fold.
 - For G10 add keyword-only `rank_segments: bool = False` to `profile_segments`. When enabled, order the complete SQL fold by summed rating volume per canonical channel descending and channel ID ascending on ties. Use segment totals rather than shares. Include contributions in Others once and preserve canonical suffix merging. Assemble `ChartResult.segment_order` bottom-to-top from the bounded SQL result before V1 row sorting can change encounter order. Apply the same omission and limit-payload checks as G03. DV2-3 owns legend reversal. Keep G11 refused at this checkpoint.
-- Test shared scope, one year/rank resolution and identical values together or separately, with two audiences, both modes and all four measures. Verify explicit disjoint year, omitted year, ties, zeros, per-chart overflow, canonical graph use and unchanged G01–G04 on structure year change. In G10, A has Ch-A=7 and Ch-B=2, and pooled B has Ch-B=12. Expect order Ch-B then Ch-A, A shares `7/9` and `2/9` respectively for Ch-A and Ch-B, and Others' Ch-B share `1`. Add suffix merge and canonical tie cases. In G05 use duration 0 (raw 4, standard 0) and duration 20 (raw 6, standard 6) with scale 20, and assert widths 4 and 6, shares `0.4` and `0.6`, Av 12 seconds and a separate zero-raw case. Assert G08 Unknown retains its value and share after pooling.
+- Test shared scope, one year/rank resolution and identical values together or separately, with two audiences, both modes and all four measures. Verify explicit disjoint year, omitted year, ties, zeros, per-chart overflow, canonical graph use and unchanged G01–G04 on structure year change. Request an options-only year page with the selected year outside that page, confirm it remains valid and discoverable on its own page, and assert no structure year or rank resolution. Check an ineligible selected year is invalid. In G10, A has Ch-A=7 and Ch-B=2, and pooled B has Ch-B=12. Expect order Ch-B then Ch-A, A shares `7/9` and `2/9` respectively for Ch-A and Ch-B, and Others' Ch-B share `1`. Add suffix merge and canonical tie cases. In G05 use duration 0 (raw 4, standard 0) and duration 20 (raw 6, standard 6) with scale 20, and assert widths 4 and 6, shares `0.4` and `0.6`, Av 12 seconds and a separate zero-raw case. Exercise a missing G05 flag or family companion and assert typed refusal before any calculations or option queries. Assert G08 Unknown retains its value and share after pooling.
 
 Run `.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_structure.py tests/dashboard_packages/test_dashboard_query_entity_scope.py tests/dashboard_packages/test_dashboard_query_options.py tests/dashboard_packages/test_dashboard_query_calculations.py -q`.
+
+Accepted in `6179361d` after independent source review, 176 focused checks in Docker run 42247, and 187 query and YTD compatibility checks in run 17272. Scoped Ruff and mypy and the frontend build passed. G11 stays gated until DV2-2B2.
 
 ### DV2-2B2 · Observed-week scatter
 
@@ -279,9 +291,8 @@ Run `.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_st
 id: DV2-2B2
 title: Calculate calendar-year G11 points and market centres
 type: implementation
-status: planned
+status: complete
 depends_on: [DV2-2B1]
-blocked_by: [Independent DV2-2B2 preflight]
 risk_level: high
 semantic_targets:
   - src/mkobi/models/enums.py::PackageDenominator and frontend/src/shared/types/api.types.ts::PackageDenominator
@@ -293,12 +304,14 @@ semantic_targets:
   - tests/dashboard_packages/test_dashboard_query_structure.py, test_dashboard_query_entity_scope.py and affected protocol doubles
 ```
 
-- Admit trusted `scatter` / `profile_year` / `observed_weeks`, without segment, legacy scatter config or arrows, only under `entity_scope_v2`. Validate and dispatch before generic profile and legacy scatter. Preserve V1 scatter threshold validation and arrays. Use the same verified structure scope and rank, including G11-only requests.
-- Filter dates before grouping the normalized real entity and `(ISO year, ISO week)`. Reduce each entity to total rating `R` and distinct observed week count `W`, including a zero-rating week once across selected categories and channels. Compute `N`, `sum(R)`, `sum(W)` over the complete real-entity relation before applying entity selection. Count visible points and transfer only bounded visible entity aggregates and one scalar summary. Order points by the shared named rank. Keep real `OTHERS` identities addressable and exclude the synthetic Others point.
-- Return `ChartResult.profile_scatter` with `year`, ordered points (`group`, `total_rating`, `observed_weeks`, `aww = R/W`), and typed `x_center = sum(W)/N`, `y_center = sum(R)/sum(W)`. Use the visible point count for `true_row_count` and budget. An empty visible set can carry populated full-market centres. A resolved year with no eligible entities carries `NO_DATA` centres. An unresolved year returns `EMPTY` without the payload. Include point identities in `_finalize`'s group list and avoid fabricated rows. Apply local omission and `limit_carries_no_payload` as above. Preserve legacy arrays and zero-row allocation.
-- Test A `(R=500,W=5)` and B `(800,10)` with points `(5,100)`, `(10,80)` and centres `(7.5,1300/15)`, unchanged when only A is selected. Add C `(0,1,0)` for rating/weeks/AWW and expect centres `(16/3,1300/16)` even when C's week is duplicated across channels/categories. Verify January 1 and December 31 of 2018 count as distinct week-1 observations, partial-week clipping, a real `OTHERS` identity, omitted selection, no visible points, no eligible data, a single entity and exact visible-point refusal. Check that a refused chart leaves the later chart's layout-order budget available. Compare G11-only against the combined structure set.
+- Admit trusted `scatter` / `profile_year` / `observed_weeks`, without segment, legacy scatter config or arrows, only under `entity_scope_v2`. Validate and dispatch before generic profile and legacy scatter. In the marked test fixture bind the structure year control to G11 and remove the legacy threshold control and its layout references. Preserve the distributed V1 definition, threshold validation and arrays. Use the same verified structure scope and rank, including G11-only requests.
+- Filter dates before grouping by raw real entity identity from `_entity_value` in the selected mode and `(ISO year, ISO week)`. Reduce each entity to total rating `R` and distinct observed week count `W`, including a zero-rating week once across selected categories and channels. Read one SQL scalar summary with full-relation `N`, `sum(R)`, `sum(W)` and `COUNT(*) FILTER (WHERE <visible entity predicate>)`. An empty entity selection makes every real entity visible. If the count fits the remaining and per-chart budget, fetch only the visible aggregates with a bounded query in the same snapshot. Refuse overflow before fetching points. Order points by the shared named rank. Keep real `OTHERS` identities addressable and exclude the synthetic Others point.
+- Return `ChartResult.profile_scatter` with `year`, ordered points (`group`, `total_rating`, `observed_weeks`, `aww = R/W`), and typed `x_center = sum(W)/N`, `y_center = sum(R)/sum(W)`. Use the visible point count for `true_row_count` and budget. For a resolved year with zero visible points return `EMPTY` with zero allocation and scatter metadata. The centres remain known when the eligible market has entities but the selection has no matches. When the eligible market is empty, both centres carry `NO_DATA`, including an explicit disjoint year handled without scatter or structure-rank SQL. An unresolved year returns `EMPTY` with zero allocation and no scatter metadata. Include point identities in `_finalize`'s group list and avoid fabricated rows. Apply local omission and `limit_carries_no_payload` as above. Preserve legacy arrays.
+- Test A `(R=500,W=5)` and B `(800,10)` with points `(5,100)`, `(10,80)` and centres `(7.5,1300/15)`, unchanged when only A is selected. Add C `(0,1,0)` for rating/weeks/AWW and expect centres `(16/3,1300/16)` even when C's week is duplicated across channels/categories. Verify January 1 and December 31 of 2018 count as distinct week-1 observations, partial-week clipping, a real `OTHERS` identity, omitted selection, a single entity and exact visible-point refusal. Assert zero allocation and the exact metadata for a selection with no matches, an empty eligible market, an explicit disjoint year and an unresolved year. Verify disjoint G11 skips scatter and structure-rank SQL. Check that an empty or refused chart leaves the later chart's layout-order budget available. Compare G11-only against the combined structure set.
 
 Run `.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_structure.py tests/dashboard_packages/test_dashboard_query_entity_scope.py tests/dashboard_packages/test_dashboard_query_calculations.py tests/dashboard_packages/test_dashboard_query_deadline.py -q`.
+
+Accepted in `6e5415ba` after independent source review. The full dashboard package run 95769 passed 498 tests. It covers full-market centres, observed zero weeks, calendar and ISO boundaries, exact point budgets, marked resource controls and V1 compatibility. Scoped Ruff, mypy, the frontend build and 26 enum checks passed.
 
 ### DV2-2-VERIFY · Calculator acceptance
 
@@ -306,7 +319,7 @@ Run `.\Makefile.ps1 test-select tests/dashboard_packages/test_dashboard_query_st
 id: DV2-2-VERIFY
 title: Verify the marked calculator set and V1 compatibility
 type: verification
-status: planned
+status: complete
 depends_on: [DV2-2B2]
 verifies: [DV2-2A, DV2-2B1, DV2-2B2]
 failure_action: Return failing slices before starting DV2-3.
@@ -315,6 +328,252 @@ failure_action: Return failing slices before starting DV2-3.
 - Check the implemented family gates at each slice, then exercise omitted and explicit full chart sets with a complete marked fixture. Preserve G04 clipping, full prior ISO week, missing prior week 53 and observed zero. Check graph mapping ownership, ACL, generation, deadline, and per-chart/total limits (defaults 2,000/20,000) using complete relation counts and layout-order allocation. Verify no daily rows, entity-week rows or unselected entity lists cross the repository boundary.
 - Reassert the literal DV2-0 V1 definition/data hashes, exact V1 byte boundary, V1 response shape, saved binding, queued publication fence and V1 no-op lifecycle. A marked definition changes the definition hash while preserving the data hash. The distributed resource stays V1.
 - From repository root run `.\Makefile.ps1 test-select tests/dashboard_packages -q`, `npm --prefix frontend run test -- src/shared/types/__tests__/enums.test.ts --coverage.enabled=false --maxWorkers=1`, and `npm --prefix frontend run build`. Run `uv run --frozen --no-sync ruff check src/mkobi/dashboard_packages/models.py src/mkobi/models/enums.py src/mkobi/models/dashboard_query.py src/mkobi/interfaces/repository_interfaces.py src/mkobi/db/repositories/dashboard_query_repo.py src/mkobi/services/dashboard_query_service.py` and the same file list with `uv run --frozen --no-sync mypy`. Record marked and V1 checks separately. Independent acceptance gates DV2-3.
+
+Independent review and run 95769 accepted the eleven-chart marked API, V1 snapshots and publication fences, and the retained-data compatibility contract. The distributed resource stays V1 until integration.
+
+## DV2-3 · Presentation tasks
+
+Use the [presentation handoff](_code-context/design-v2-presentation-handoff-2026-11-05.md), [spec 02](../problems/02_theiss_dashboard_design_v2_spec.md) and the [design packet](design/MKOBI_REQUIREMENTS_V2.md). Require independent preflight before each slice and acceptance before its successor. Use a trusted capability-marked test fixture and the existing package query route. Retain the distributed V1 resource and existing managed and unmanaged paths. Each scoped HTTP request has its own server deadlines and result limits. Two valid scoped responses may together carry more rows than one combined request would accept. Use the same scopes in the headless verification and render server refusals directly. Add no client-side competitor cap.
+
+### DV2-3A · Scoped commands
+
+```yaml
+id: DV2-3A
+title: Build callable V2 selection transitions, requests and cache identities
+type: implementation
+status: in_progress
+depends_on: [DV2-2-VERIFY]
+risk_level: high
+semantic_targets:
+  - frontend/src/features/dashboards/model/managedDashboardState.ts::ManagedRequestSlot, resolveRequestSlot, normalizeManagedContext, revalidateSelections, parseCivilDate, formatCivilDate
+  - frontend/src/features/dashboards/api/managedDashboardApi.ts::managedGenerationSignature, managedDashboardContextSignature, managedDashboardQueryKey, managedOptionPageQueryKey, requestManagedQuery, optionRequest, requestManagedOptions
+  - frontend/src/features/dashboards/ui/managed/managedDashboardViewState.ts::buildExpectedGeneration
+  - frontend/src/features/dashboards/__tests__/managedDashboardApi.test.tsx and ManagedDashboardFilters.test.tsx
+```
+
+- Select V2 from the trusted binding's `entity_scope_v2` capability. Resolve control bindings by declaration, chart scope from the accepted calculator tuples and presentation order from layout. Build the market and structure requests through one callable V2 normalizer. Emit exact deduplicated, deterministically sorted category/entity IDs in `entity_scope` and omit legacy entity and threshold fields, including explicit nulls. Emit explicit market G01–G04 without `profile_year`, and structure G05–G11 with the selected year or an omitted year. Options-only requests always use `chart_ids: []`. Preserve the V1 wire path.
+- Keep `['managedQuery', dashboardId]` and `['managedOptionPage', dashboardId]` prefixes for B06. Under them key V2 by actor ID, session revision, full generation signature, scoped normalized context and exact response-shaping request fields. Include chart IDs and every option control ID, offset, limit and literal search as applicable. Distinguish explicit `[]` from null and omitted chart selection. A mode change changes both analytic identities even for equal entity strings. A year change affects only the structure identity. Search affects only the requested option operation. Palette is outside all analytic identities. Treat actor ID and session revision as pure key inputs here. DV2-3B wires the shared authority. Keep credentials out of keys.
+- Add callable transitions for mode and selections. Commit mode change and clear prior-mode entity IDs atomically. Preserve exact IDs and clear the category or entity list for the full-population action. Validate complete `YYYY-MM-DD` endpoints and commit a same-day or forward interval as one change. Keep civil string comparison in the transition and local `Date` conversion at the picker boundary. Correct year 1–99 mapping and test both supported endpoints, leap validity, reversed dates, clear and DST.
+- Verify the literal request bodies, options-only scope, normalized set equivalence, equal labels in different modes, different actors and same actor with different revisions, publication/reset and definition changes, option search/paging and V1 key/body regressions. Verify legacy field omission and that no UI-specific state changes the command contract.
+- Independent preflight approved this callable slice. Build request bodies without adding a transport. DV2-3B sends them through the shared client after A0 and owns single-send handling and 409 recovery. Key identity includes the nine response generation fields and exact chart ID field presence. Keep Gregorian validation independent of local time and keep A0 and host changes out of this slice.
+
+Run `npm --prefix frontend run test -- src/features/dashboards/__tests__/managedDashboardApi.test.tsx src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx --coverage.enabled=false --maxWorkers=1`.
+
+### DV2-3B · Host and controls
+
+```yaml
+id: DV2-3B
+title: Admit scoped results and wire parity controls
+type: implementation
+status: planned
+depends_on: [DV2-3A, THEISS-B06-A0]
+blocked_by: [Independent DV2-3B preflight, THEISS-B06-A0]
+risk_level: high
+semantic_targets:
+  - frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx::ManagedDashboardView, ManagedBody, HeaderRegion
+  - frontend/src/features/dashboards/ui/managed/managedDashboardViewState.ts::buildExpectedGeneration and ManagedDashboardQueryLifecycle
+  - frontend/src/features/dashboards/api/managedDashboardApi.ts::useManagedDashboardQuery, useManagedOptionPage, requestManagedQuery, requestManagedOptions, classifyManagedQueryError
+  - frontend/src/features/dashboards/api/dashboardApi.ts::dashboardApi.getDashboard, useDashboard
+  - frontend/src/features/dashboards/ui/DashboardView.tsx::DashboardView and frontend/src/shared/auth/identity.ts::useAuthIdentity and frontend/src/shared/auth/tokenStore.ts::getAuthenticatedSessionAuthority (read accepted A0 seams)
+  - frontend/src/features/dashboards/model/managedDashboardState.ts::useManagedDashboardControls, revalidateSelections
+  - frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx::ManagedDashboardFilters, ManagedFilterControl, MultiSelectControl, DateIntervalControl
+  - frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx, ManagedDashboardFilters.test.tsx, managedDashboardApi.test.tsx, dashboardApi.queryKey.test.tsx
+```
+
+- Send initial global option pages on the market request. Before audience selection send discovery with `chart_ids: []` and defer both chart sets. Request the year page and selected-year validity with structure. Display the server-resolved year without writing an explicit selection to mirror a default. On a year-only transition keep the market results and chart identities. While structure is pending, retain accepted year candidates only within the same actor, full generation and global context. Keep chart and option failures separate.
+- Run subsequent pages, literal entity search and their retries through the callable options-only command. Drop stale pages and pending operations when actor, revision, mode, analytic context, search or generation changes. Apply category validity first from a matching accepted response carrying those selections. If it changes the category set, commit that transition, discard downstream entity/year validity from the old context, and request fresh matching validity before pruning those selections. Apply complete-relation validity against the exact selections sent, preserving eligible off-page values. The complete population action clears the list even during search. Do not enumerate candidates for it. Preserve V1 option semantics and app header/action availability.
+- Wait for the shared auth actor and a live A0 session revision. Use one `['dashboards', dashboardId, actorId, sessionRevision]` detail key builder for the route's initial read before managed/unmanaged discrimination and the forced V2 metadata fetch. Preserve the dashboard prefix and the V1/unmanaged response and navigation behavior. Never admit metadata from another authority or fall back to an actorless cached detail. Gate cached and live metadata, chart and option responses on current authority, with full generation and scoped request identity where applicable. Propagate cancellation to all HTTP calls.
+- On a typed `DASHBOARD_PACKAGE_GENERATION_CONFLICT`, synchronously fence the old generation, abort its direct page/search and chart work, and await cancellation of its exact market, structure and option query keys and the exact actor/revision detail key before forcing metadata. Recheck authority after cancellation. Coalesce concurrent conflicts into one `staleTime: 0`, `retry: false` detail fetch for that recovery. Disable default retry and focus/reconnect/manual replay of conflicted V2 keys. A compatible refreshed binding creates fresh requests under fresh keys. A missing, unchanged, incompatible or denied refresh, or a further conflict on the rebound requests, ends that attempt. A terminal authority failure suppresses both chart sets, options and export eligibility. A transient structure failure can retain the current market result.
+- Use one labelled civil-range trigger with the locked Community MUI `DateCalendar` in a popover or dialog. Draft start and end locally, commit once through the callable transition, cancel draft on dismissal and restore focus. An incomplete draft sends no request. Keep category, audience, mode and entity changes on the same transitions used by programmatic calls.
+- Test exact request counts, audience-absent discovery, off-page validity, category pruning before fresh entity/year validity and year-only market preservation. For concurrent 409s use delayed old metadata/chart/option completions and changed binding/control IDs. Assert abort and exact awaited cancellation precede the single forced GET, no stale data or old-key replay, and same-actor relogin isolation. Exercise terminal authority and transient section failures independently. Test keyboard start/end, same day, dismissal, focus restoration and no draft request.
+- Consume the accepted [THEISS-B06-A0 authority](../tasks/THEISS-B06.yaml). Preserve B06's dashboard-prefix matching and current action seam. B06-C owns the awaited post-upload/reset barrier, cache removal, storage epochs and action mounting. DV2-5 verifies both paths together and carries `VAL-B06-02` through the integrated regression.
+
+Run `npm --prefix frontend run test -- src/features/dashboards/__tests__/ManagedDashboardView.test.tsx src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx src/features/dashboards/__tests__/managedDashboardApi.test.tsx src/features/dashboards/__tests__/dashboardApi.queryKey.test.tsx --coverage.enabled=false --maxWorkers=1`.
+
+### DV2-3C · Trusted layout
+
+```yaml
+id: DV2-3C
+title: Render the trusted dashboard rows, headings and chart cards
+type: implementation
+status: planned
+depends_on: [DV2-3B]
+blocked_by: [Independent DV2-3C preflight]
+risk_level: high
+semantic_targets:
+  - src/mkobi/dashboard_packages/models.py::PackageLayoutSection
+  - src/mkobi/models/dashboard_package.py::definition_fingerprints, DashboardPackageApplyResult.binding.snapshot (regression boundary)
+  - src/mkobi/api/routes/dashboard_packages.py::apply_dashboard_package_endpoint (OpenAPI boundary)
+  - frontend/src/shared/types/api.types.ts::PackageLayoutSection
+  - frontend/src/features/dashboards/ui/managed/managedDashboardLayoutState.ts::resolveLayoutSections, sectionGridColumns
+  - frontend/src/features/dashboards/ui/managed/ManagedDashboardLayout.tsx::ManagedDashboardLayout
+  - frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx::HeaderRegion, ManagedBody
+  - frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx::ManagedChartCard
+  - tests/dashboard_packages/test_resource_contracts.py and test_package_provisioning_api.py
+  - frontend/src/features/dashboards/__tests__/ManagedDashboardLayout.test.tsx and ManagedChartCard.test.tsx
+```
+
+- Add an optional heading to the layout section and TypeScript mirror. Use field-local omission when absent so trusted V1 dumps and hashes remain identical. Validate and render headings, chart titles and the section-year control from a marked fixture. Keep chart IDs, retained measure/dimension order and section references. Preserve exact rows `[1,2]`, `[3]`, `[4]`, `[5,6]`, `[7,8]`, `[9]`, `[10]`, `[11]`. The first market and structure rows receive their approved headings, with the year control beside the structure heading. Keep pairs at desktop widths and stack on narrow screens.
+- In the marked fixture and final definition, bind the global Period control to G11 explicitly. G11 intersects it with the shared structure year, so the declared scope must match the calculation. The V1 resource keeps its original control references.
+- Render one wrapping title per chart with the approved styling, one context summary with full labels and accessible details for chart-specific scope and observed coverage. Keep the shared header and existing action slot accessible on loading and errors. Verify exact declared order, two section headings, year-control placement, label wrapping, one title per chart and no duplicate duration card. Verify both literal DV2-0 V1 hashes and saved binding serialization plus marked data compatibility. Inspect the actual apply operation's `200` OpenAPI response through `DashboardPackageApplyResult.binding.snapshot.layout.sections` and assert optional string heading, following schema references. Assert marked apply emits the heading and V1 apply omits it. Preserve typed serialization when omitting the field.
+
+Run `.\Makefile.ps1 test-select tests/dashboard_packages/test_resource_contracts.py tests/dashboard_packages/test_package_provisioning_api.py -q` and `npm --prefix frontend run test -- src/features/dashboards/__tests__/ManagedDashboardLayout.test.tsx src/features/dashboards/__tests__/ManagedChartCard.test.tsx --coverage.enabled=false --maxWorkers=1`.
+
+### DV2-3D · Figures and palette
+
+```yaml
+id: DV2-3D
+title: Convert scoped results into sparse palette-aware figures
+type: implementation
+status: planned
+depends_on: [DV2-3C]
+blocked_by: [Independent DV2-3D preflight]
+risk_level: high
+semantic_targets:
+  - frontend/src/features/dashboards/ui/charts/managedChartConversion.ts::convertManagedChartPresentation, classifyManagedChart, escapeHtml
+  - frontend/src/features/dashboards/ui/charts/managedChartPalette.ts (add callable V2 palette catalogue and identity mapping)
+  - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.tsx::ManagedChartRenderer
+  - frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx::ManagedBody and ManagedChartCard.tsx::ManagedChartCard
+  - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts and ManagedChartRenderer.test.tsx
+  - frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+```
+
+- Extend the existing callable converter with a verified V2 presentation path and keep V1 default behavior. Use sparse per-series indexes and stable categorical ID coordinates with escaped tick labels and explicit ordering. Preserve numeric positions where annotations require them. Keep work proportional to returned observations and supported metadata. Avoid dense group/period or group/segment grids. For G04 retain a shared ordered week index and real nulls in the prior line to preserve gaps. Build fresh data/layout without mutating results. Consume server values, rank, windows, segment order and centres without recalculating them.
+- G01/G02/G04 use server trace order bottom-to-top, Others on top, reversed right-hand legend and a separate neutral G04 prior line last. Preserve totals, prior gaps, real zero and exact hover values. Use vertical segment labels with hover fallback on G04. G03 groups by stable entity ID, uses a chronological year legend above the plot and anchors vertical labels inside at the bar start with hover fallback. Report actual observed bounds and missing window ends. Hide Y axis and grid on G01–G04. G05–G09 show descending named rank top-to-bottom with Others last and horizontal wrapping legends above. Keep G05 absolute widths, percentage labels and a right-side Av rail keyed by group ID with known zero and typed unavailability. Preserve G08 Unknown. G10 uses server `segment_order` bottom-to-top, reversed right-side legend with full canonical channel labels and named rank left-to-right. Use supplied shares for share bars and retain exact values in hover.
+- G11 plots exact weeks and AWW in server order with point labels and full hover including total rating. Pad finite linear display ranges to contain both visible points and supplied centres, including degeneracy and zero. Use native X and Y axis lines with `anchor: 'free'`, `showline: true`, `showgrid: false`, `zeroline: false` and `fixedrange: true`. Project the opposite centre to its paper domain using `domainStart + (centre - rangeMin) / (rangeMax - rangeMin) * (domainEnd - domainStart)`. Preserve hover and responsive resize. Distinguish known market centres with no visible points from empty market and unresolved year. Keep legacy scatter isolated.
+- Use the five approved palettes from [the palette source](design/implementation/chartPalettes.ts), default D and validated local persistence under `mkobi.dashboard.chart_palette.v2`. Expose a callable palette selection/figure input shared with UI and export. Assign stable slots by typed entity and mode, year or canonical segment ID. Reserve neutral entity colour for the typed pool where entity is encoded by colour, keep segment/year colours on pooled bars, and use deterministic reuse plus distinguishing markers or patterns where supported. Keep labels and full hover. Palette updates change presentation and export state without any analytic request.
+- Test literal API-shaped results, large sparse cardinality, identical labels with different typed IDs, exact trace/legend direction, zero/gap/Unknown/Av, YTD coverage and all palette IDs. Verify stable identity across filtering. For G11 verify the weighted centres, one point, a centre outside visible points, negative rating, zero and all empty states. Assert native axis configuration, projected intersection and no auxiliary axis shapes.
+
+Run `npm --prefix frontend run test -- src/features/dashboards/ui/charts/managedChartConversion.test.ts src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx src/features/dashboards/__tests__/ManagedDashboardView.test.tsx --coverage.enabled=false --maxWorkers=1`.
+
+### DV2-3-VERIFY · Presentation acceptance
+
+```yaml
+id: DV2-3-VERIFY
+title: Verify scoped API parity and actual Plotly presentation
+type: verification
+status: planned
+depends_on: [DV2-3D]
+verifies: [DV2-3A, DV2-3B, DV2-3C, DV2-3D]
+failure_action: Return the failing slice before starting DV2-4.
+```
+
+- Run the focused commands above, `npm --prefix frontend run lint`, `npm --prefix frontend run build` and `npm --prefix frontend run test -- --maxWorkers=1`. Verify the touched backend layout model with `uv run --frozen --no-sync ruff check src/mkobi/dashboard_packages/models.py` and `uv run --frozen --no-sync mypy src/mkobi/dashboard_packages/models.py`. Record marked and V1 results separately.
+- Use the isolated fixture and credential/cleanup boundaries in the [browser verification recipe](_code-context/theiss-browser-validation-recipe.md) and [agent verification playbook](../../docs/99-reference/agent-verification-playbook.md). Adapt to a trusted marked fixture. First run the same two scoped POST bodies and options-only commands headlessly. Record exact chart sets, returned generation and status, and each request's independent budget/deadline. Verify the case in which both scoped requests succeed and a combined request hits its total-row budget. Check stale expected-generation refusal and same-binding V1 behavior. Carry the scoped recipe and per-request limit distinction to the existing DV2-5 playbook update.
+- In real Plotly at 1920×1080, 1366×768 and a narrow viewport, check the three pairs, right and wrapping legends, full labels, range keyboard flow and page width. Assert G11 native axis intersection at the known supplied centres before and after resize. Try zoom/pan and confirm fixed axes, then verify hover. Verify market chart identity across a year change, no HTTP on palette change, authority failure suppression, and managed, V1 and unmanaged navigation. Capture evidence from real API data and actual rendered axes. Activation and rendered export acceptance remain in their later slices.
+
+**Export handoff.** Accepted B06-A0 and DV2-3-VERIFY gate DV2-4. Full-dashboard export readiness requires the exact declared market and structure chart sets with one result per chart, matching current actor, session revision, full generation and scoped selection. Capture palette and the server-resolved year with the coherent result envelope. Recheck current authority before capture and again before releasing an artifact, including after asynchronous rendering. Refuse full PDF for any `OUTPUT_LIMIT`, missing, duplicate or unexpected result, or an incoherent envelope. Render complete labelled empty and unavailable states truthfully in the PDF. Suppress chart PNG when its result has no drawable figure. DV2-4 owns the callable output and render checks.
+
+## DV2-4 · Export tasks
+
+Use the [export handoff](_code-context/design-v2-export-handoff-2026-11-05.md) and [spec 02](../problems/02_theiss_dashboard_design_v2_spec.md). Require independent preflight before each slice and acceptance before its successor. The V2 UI and programmatic caller use the same exported commands and the already accepted scoped query results. Test the commands headlessly with injected render and encoding adapters. The production Plotly adapter runs in the existing browser runtime. Keep server query behavior, V1 and unmanaged rendering, and the distributed V1 resource intact. Use trusted capability-marked fixtures through acceptance.
+
+### DV2-4A · Snapshot and commands
+
+```yaml
+id: DV2-4A
+title: Capture immutable authorized snapshots for callable exports
+type: implementation
+status: planned
+depends_on: [THEISS-B06-A0, DV2-3-VERIFY]
+blocked_by: [Independent DV2-4A preflight]
+risk_level: high
+semantic_targets:
+  - frontend/src/features/dashboards/model/managedDashboardExport.ts::captureManagedExportSnapshot, exportManagedChartPng, exportManagedDashboardPdf (add)
+  - frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx::ManagedDashboardView, ManagedBody (accepted scope, authority and labels)
+  - frontend/src/features/dashboards/api/managedDashboardApi.ts::managedGenerationSignature and accepted scoped request key builders (read seams)
+  - frontend/src/shared/auth/tokenStore.ts::getAuthenticatedSessionAuthority (read accepted A0 seam)
+  - frontend/src/features/dashboards/ui/charts/managedChartConversion.ts::convertManagedChartPresentation (reuse)
+  - frontend/src/features/dashboards/model/managedDashboardExport.test.ts (add)
+```
+
+- Capture synchronously at invocation from the trusted binding, accepted market and structure request identities and envelopes, active palette and shared label resolver. Validate the current actor, session revision, dashboard, full generation and exact scoped contexts. Freeze declared layout order, figure inputs, full human labels and the server-resolved structure year. A null year requires an accepted unresolved year. Keep palette captured throughout rendering. Use accepted data and labels, independent of visible DOM, Plotly interaction state and incomplete candidate pages. Report missing required context explicitly and issue no analytic request from export.
+- For full PDF require the exact distinct market and structure chart sets from the binding and one matching result per ID. Reject missing, duplicate, unexpected, stale or `OUTPUT_LIMIT` results and inconsistent generation or scope. A coherent `EMPTY` or unavailable chart produces one labelled status placeholder in its declared position. Keep known zeros drawable and preserve partial-data notes. For PNG require the target's current accepted result, drawable figure and current server-resolved year evidence. A limit on an unrelated chart does not block this PNG when the target and context are complete.
+- Commands return a typed artifact with bytes, MIME and suggested filename, or an actionable refusal without bytes. Share the accepted figure converter and inject adapters for headless verification. Check live authority, generation and captured scoped request identities before render, between awaited work and immediately before release. Stop further work and discard late completion after authority loss or cancellation. Never release a partial document. The browser caller repeats the guard immediately before download.
+- Define the versioned UTF-8 metadata projection shared by PNG and PDF. Include `dimension_mode`, exact `category_ids`, `date_from`, `date_to`, `audience_id`, `rating_type`, exact `entity_ids`, resolved `structure_year`, `palette_id`, full human labels and generation provenance. Include chart ID for PNG. Exclude actor ID, session revision, credentials and cache keys. Use full labels in visible captions and reserve raw IDs for metadata unless they are actual source labels.
+- Test missing, duplicate, unexpected and limited results, exact scope/generation identity, same-actor relogin, late authority loss, partial and all-empty PDF placeholders, known-zero PNG and PNG with an unrelated limited chart. Test immutable palette, labels and year, deferred adapter failure, no partial bytes and zero export-triggered data requests.
+
+Run `npm --prefix frontend run test -- src/features/dashboards/model/managedDashboardExport.test.ts --coverage.enabled=false --maxWorkers=1`.
+
+### DV2-4B · Plotly images and PNG
+
+```yaml
+id: DV2-4B
+title: Render bounded Plotly figures and write managed PNG metadata
+type: implementation
+status: planned
+depends_on: [DV2-4A]
+blocked_by: [Independent DV2-4B preflight]
+risk_level: high
+semantic_targets:
+  - frontend/src/features/dashboards/ui/charts/managedChartExportRenderer.ts (add Plotly image adapter)
+  - frontend/src/features/dashboards/model/managedPngMetadata.ts (add bounded PNG metadata writer)
+  - frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx::ManagedChartCard and ManagedDashboardView.tsx::ManagedBody
+  - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.tsx::ManagedChartRenderer and frontend/src/shared/components/PlotlyComponent.tsx::PlotlyChart (existing config seam)
+  - frontend/src/features/dashboards/model/managedPngMetadata.test.ts (add), frontend/src/features/dashboards/__tests__/ManagedChartCard.test.tsx and frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+```
+
+- Confirm the existing Plotly bundle's figure-object `toImage` interop in Vite development and production. Build fresh figure objects using captured context and palette. Render in Plotly's offscreen path with explicit logical dimensions, white background and `scale: 2`. Choose sizing from the intended output, independently of viewport and current Plotly zoom or series toggles. Preserve source values, legends, scope notes and native scatter axes.
+- Freeze explicit finite logical size, per-image and cumulative decoded pixels, metadata, temporary buffers, encoded bytes and render-time limits in preflight. Admit one in-flight browser export at a time across PNG and PDF and refuse overlapping requests. Stop scheduling work after timeout, failure, cancellation or lost authority. Keep the slot until the active adapter settles and disposes its resources, including when the adapter cannot interrupt. Check actual bytes before release. Refuse over-limit output without reducing data or cropping labels. Dispose application-owned resources on all terminal paths. Plotly owns its internal offscreen host.
+- Insert one uncompressed PNG `iTXt` chunk keyed `mkobi.export.snapshot.v1` with UTF-8 snapshot JSON and valid CRC before `IEND`. Validate signature and chunk boundaries and preserve other image chunks. For both formats use an ASCII filename stem starting with `mkobi-` and up to 120 characters from lowercase letters, digits, and hyphens. Use a chart-code or dashboard fallback when sanitization empties the label. Append the exact format extension. Test malformed input, long and Cyrillic labels, path/control characters, correct CRC, preserved image data, exact metadata and byte-limit refusal.
+- Use the callable command for the V2 card PNG action. Suppress it when no drawable figure exists and remove Plotly's built-in `toImage` action only for V2. Preserve V1 and unmanaged modebars. Keep download and Blob URL disposal in a thin caller and prevent a deferred stale result from starting a download. Verify that PNG never loads the PDF encoder or font bundle.
+
+Run `npm --prefix frontend run test -- src/features/dashboards/model/managedPngMetadata.test.ts src/features/dashboards/model/managedDashboardExport.test.ts src/features/dashboards/__tests__/ManagedChartCard.test.tsx src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx --coverage.enabled=false --maxWorkers=1`.
+
+### DV2-4C · Full dashboard PDF
+
+```yaml
+id: DV2-4C
+title: Plan readable pages and compose full V2 dashboard PDF bytes
+type: implementation
+status: planned
+depends_on: [DV2-4B]
+blocked_by: [Independent DV2-4C preflight]
+risk_level: high
+semantic_targets:
+  - frontend/src/features/dashboards/model/managedDashboardPdfPlan.ts::planManagedPdfPages (add pure page plan)
+  - frontend/src/features/dashboards/ui/managed/managedDashboardPdf.ts (add lazy PDF adapter)
+  - frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx::HeaderRegion, ManagedDashboardView (export action and accepted state)
+  - frontend/package.json and frontend/package-lock.json (one pinned browser PDF writer and required types)
+  - frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts (add), frontend/src/features/dashboards/model/managedDashboardExport.test.ts and frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+```
+
+- Use a lazy `pdfmake` 0.3 browser adapter with bundled Roboto. Before dependency edits, verify the exact pin, license, types, Node 20 Docker compatibility, browser entry and production chunk isolation. Load encoder and fonts only for PDF. Use Plotly-generated in-memory images and bundled fonts, with labels passed as text and external resource references refused. Encode the shared UTF-8 snapshot JSON as a Unicode PDF document-info string under `MKOBIExportSnapshotV1`. Verify exact decoding with an independent parser. Keep context, headings, captions and status text as extractable text. Refuse with a specific error if a required glyph has no verified bundled fallback.
+- Plan from frozen rows `[1,2]`, `[3]`, `[4]`, `[5,6]`, `[7,8]`, `[9]`, `[10]`, `[11]` with a landscape baseline. Keep a pair only when both figures and full labels fit at the verified font floor. Split a pair onto consecutive pages in order when needed. Preserve section headings and allow context continuations for full labels. Use at most two charts per page. Fit images without aspect distortion. Give high-cardinality rows and long legends more height or a larger page within the measured bounds. Render sequentially using the same 2× adapter as PNG. Keep text/status separate from images and include all eleven chart positions.
+- Preflight freezes page-size, page-count, cumulative decoded pixels, working buffers and encoded document byte bounds plus a readable font floor in PDF points after placement and scaling. Measure actual fixture fit and memory before acceptance. On a complete figure that cannot fit, encoder failure or lost authority, return an explicit error without partial bytes. Preserve the active palette, G04 prior line, G05 Av, G08 Unknown, G10 channel order and G11 native axes.
+- Wire the V2 dashboard PDF action to the callable command through the existing header seam. Test exact order and pair fallback, caption and status placement, selected filter labels and metadata, font/size/byte refusal, lazy loading, encoder failure and authority recheck. Preserve B06 action mounting and V1/unmanaged UI.
+
+Run `npm --prefix frontend run test -- src/features/dashboards/model/managedDashboardPdfPlan.test.ts src/features/dashboards/model/managedDashboardExport.test.ts src/features/dashboards/__tests__/ManagedDashboardView.test.tsx --coverage.enabled=false --maxWorkers=1` and `npm --prefix frontend run build`.
+
+### DV2-4 · Export acceptance
+
+```yaml
+id: DV2-4
+title: Independently verify callable export and rendered artifacts
+type: verification
+status: planned
+depends_on: [DV2-4C]
+verifies: [DV2-4A, DV2-4B, DV2-4C]
+failure_action: Return scoped failures before DV2-5 integration.
+```
+
+- Run the focused commands above, `npm --prefix frontend run lint`, `npm --prefix frontend run build` and `npm --prefix frontend run test -- --maxWorkers=1`. Verify that user actions and headless calls use the same command/admission paths, with no analytical calls and no stale or partial bytes. Check saved V1 and unmanaged export regression behavior.
+- Use the isolated marked fixture to run actual Plotly and PDF paths in a browser, in development and production where interoperability differs. Inspect exported PNG pixels and PDF pages at actual dimensions. Exercise all three fitting pairs, split fallback, long Cyrillic labels, high cardinality, known zero, empty status cards, live palette changes and G11 axis placement. Verify expected series order, readable unclipped labels and the exact metadata round trip. Inspect PDF fonts and extractable text with `pdffonts` and `pdftotext`, document info with `pdfinfo`, and PNG `iTXt` and CRC with the independent fixture decoder. Record actual dimensions, font floors, encoded bytes and measured worst-case rendering against the agreed bounds.
+- Exercise renderer/encoder failure, exceeded limits and same-actor logout/relogin during deferred export. Verify no stale download or partial PDF and that application-owned URLs are cleaned up. Verify that initial dashboard and PNG paths skip the PDF/font chunk. Provide DV2-5 with artifact evidence and any observed compatibility limits. Activation remains behind the integration gate.
+
+## DV2-5 · Integration and activation gate
+
+```yaml
+id: DV2-5
+title: Verify integrated V2 presentation, export and managed batch authority
+type: verification
+status: planned
+depends_on: [THEISS-B06-A0, DV2-3-VERIFY, DV2-4, VERIFY-THEISS-B06]
+failure_action: Return the scoped failure to its owner before activation or B07 real-data acceptance.
+```
+
+- Reconcile compatible B05 browser evidence with DV2-3 and retain the accepted C/B03 producer proof. The [B06 batch gate](../tasks/THEISS-B06.yaml) uses that evidence and accepted DV2-3 before its A/B/C slices. This integration gate follows independent B06 acceptance. Exercise same-actor logout/relogin during delayed metadata, chart, option and export work. Retain anonymous current-revision `POST /client-errors` through `VAL-B06-02`. Prove upload/reset's awaited barrier removes only old owned data, suppresses stale completions and refreshes the current authority.
+- Verify exact export chart coverage, captured palette and resolved year, labelled empty and unavailable results, refusal on incomplete or limited PDF and no PNG for a nondrawable chart. Recheck authority across deferred rendering. Apply the existing release and rollback steps only after this gate and on authorized compatible preview. Preserve saved V1 and queued publication fences. Hand the accepted candidate and evidence to B07 for installed/deployed and real-data acceptance under [Plan 23](23-theiss-dashboard-implementation-execution.md). Update the API capability inventory and verification playbook for the actual V2 request scopes and per-request limits.
 
 ## Release and activation
 

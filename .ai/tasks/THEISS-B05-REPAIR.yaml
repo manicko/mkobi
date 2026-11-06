@@ -1,5 +1,5 @@
 id: THEISS-B05-REPAIR
-title: Repair managed controls and specified chart presentations
+title: Verify preserved V1 and shared managed dashboard repairs
 status: in_progress
 priority: high
 depends_on:
@@ -9,15 +9,20 @@ source_section: B05 repair after independently confirmed frontend findings
 context_references:
   - .ai/plans/_code-context/completed-task-contracts/THEISS-B05.yaml
   - .ai/problems/01_theiss_real_data_dashboard_spec.md
+  - .ai/problems/02_theiss_dashboard_design_v2_spec.md
+  - .ai/plans/26-theiss-dashboard-design-v2-execution.md
   - .ai/plans/_code-context/theiss-b05-code-context.md
   - .agents/skills/implement-plan-multiagent/references/workflow.md
 description: >
-  Restore the first audience journey, safe complete option selection, coherent
-  enumeration, specified annual comparison axes, readable scatter summaries,
-  and server-owned stack labels. Earlier passing tests/build/lint do not establish
-  these outcomes; repair misleading assertions alongside the affected behavior.
-  This task repairs the present B05 implementation and does not require the
-  incomplete original B05 visual-acceptance envelope to finish first.
+  Verify the preserved V1 and shared managed paths for audience discovery,
+  complete option selection, coherent enumeration, server-owned labels and
+  responsive controls. Earlier passing tests/build/lint are separate from the
+  outstanding browser evidence. DV2-3-VERIFY owns actual V2 visual acceptance.
+design_rebase:
+  current_gate: VERIFY-THEISS-B05-REPAIR for preserved V1 and common regressions
+  v2_visual_owner: DV2-3-VERIFY
+  retired_gate: Original G11 two-year scatter and threshold visual matrix
+  legacy_coverage: Keep frozen V1 API and headless chart regressions.
 execution_order:
 - THEISS-B05-REPAIR-4
 - VERIFY-THEISS-B05-REPAIR
@@ -35,12 +40,12 @@ documentation:
   - No domain documentation for these frontend bug fixes; backend interface documentation belongs to its accepted repair.
   - Parent records gate evidence and final verification in existing planning artifacts after review.
 acceptance_criteria:
-  - All repair slices and independent behavioral/browser verification pass.
+  - All preserved repair behavior and the V1/common browser checks pass.
   - Recoverable errors leave usable correction controls; forbidden/incompatible states remain distinct.
   - No action token reaches selections, persistence or API payloads; genuine source strings remain selectable.
   - All selected valid values and all candidate pages remain individually reachable.
   - No stale or mixed-generation asynchronous operation commits selection state.
-  - G03 axes, G11 year key/summaries and G01/G04 labels satisfy the specification.
+  - Preserved V1 chart fixtures, server-owned G01/G04 labels and shared browser geometry pass their scoped checks.
 accepted_prerequisites:
 - id: THEISS-B05-REPAIR-1
   commit: aa710b32
@@ -68,10 +73,10 @@ historical_review:
   limitation: Historical complete status is preserved; an exact original approval report/commit is not present in that record. Cleanup adds no retrospective preimplementation GO.
 ---
 id: THEISS-B05-REPAIR-4
-title: Render accepted labels and truthful weekly and scatter scopes
+title: Preserve accepted server labels, scope metadata and responsive controls
 status: in_progress
 accepted_implementation_commit: c672b6f7
-remaining_gate: Actual desktop/narrow browser acceptance; source integration has independent GO.
+remaining_gate: V1/common desktop and narrow browser checks. Source integration has independent GO.
 browser_remediation:
   status: in_progress
   accepted_source_commit: a235c20c
@@ -94,7 +99,7 @@ browser_remediation:
     - Named natural keyboard measure selection and complete persisted/API date intervals; preserve menu focus and debounce behavior.
     - Actual 1440x1000 and 390x844 rechecks for label overlap, date/calendar clipping and horizontal overflow.
     - Annual and weekly total annotations use matching categorical positions, with readable display labels and unchanged supplied numbers.
-    - Mobile header/actions and ordinary control wrappers fit their viewport; unavailable scatter notes wrap below the plot without obscuring axes.
+    - Mobile header/actions and ordinary control wrappers fit their viewport. Chart status and scope notes wrap outside the plot without obscuring axes.
 priority: high
 depends_on: []
 blocked_by: []
@@ -170,27 +175,22 @@ changes:
       wiring so G04 visibly identifies each returned ISO year/week, its full week
       dates, effective clipped current dates, supplied partial-week flag and full
       prior baseline dates or MISSING_ISO_WEEK reason. Keep this bounded metadata
-      readable in a wrapping or expandable card details region, without duplicating
-      a week entry per brand. For G11 show server ISO range, actual effective
-      current dates, current partial-week status, reference date/timezone and prior
-      dates or explicit prior-scope unavailability. Preserve missing-data reasons
-      separately from an impossible prior ISO week. Do not display the profile-year
-      or general date selection as G11 scope. Never calculate ISO boundaries,
-      partial flags, prior dates or source completeness in the browser; format the
-      supplied values only, and retain observed-only coverage language.
+      readable in a wrapping or expandable card details region without duplicating
+      a week entry per brand. Preserve the accepted V1 scope and unavailable reasons
+      with literal fixtures. Use supplied ISO boundaries, partial flags and prior
+      dates, and retain observed-only coverage language.
 acceptance_criteria:
   - Required kind/dimensions and DashboardQueryAnnotationKind parity match the accepted backend; old incomplete duration fixtures are updated.
   - Literal server total values are displayed at their matching year or ISO year/week without browser arithmetic.
   - Fixtures deliberately use supplied totals distinct from fixture segment sums to prove direct consumption.
   - G01 segment values, G01/G04 total labels and G05 duration Av remain distinct and visible.
   - Visible G04 text identifies clipped current periods and complete prior weeks across ISO-year boundaries; missing prior week53 is explicit and does not become a zero or substituted week52.
-  - Visible G11 text shows supplied current ISO week1 Monday through reference date, actual prior scope or reason, and the server partial-week status; Sunday does not acquire an invented partial warning.
   - Scope assertions inspect rendered card/host labels from literal fixtures, including missing current/prior data, rather than only checking TypeScript fields or formatter return values.
 tests_to_run:
   - npm run test -- --run src/features/dashboards/ui/charts/managedChartConversion.test.ts src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx src/features/dashboards/__tests__/ManagedChartCard.test.tsx src/features/dashboards/__tests__/ManagedDashboardView.test.tsx src/shared/types/__tests__/enums.test.ts
 browser_acceptance:
-  - At desktop and narrow widths, inspect actual G04 clipped-current/full-prior dates and G11 effective/prior ISO scope labels, partial-week warning and missing-prior reason with synthetic accepted wire fixtures.
-  - Confirm scope details and annotation/summary labels remain readable without overlap or clipping; record viewport, fixture, interaction and screenshot evidence for independent verification.
+  - At desktop and narrow widths, inspect actual G04 clipped-current and full-prior dates, partial-week warning and missing-prior reason with a synthetic V1 fixture.
+  - Confirm shared scope details, unavailable notes and server-owned annotation labels remain readable without overlap or clipping. Record viewport, fixture, interaction and screenshots.
 accepted_prerequisites:
 - id: THEISS-B05-REPAIR-3
   commit: 5f92506c
@@ -204,7 +204,7 @@ accepted_prerequisites:
   documentation_commit: 289eac00
   contract: .ai/plans/_code-context/completed-task-contracts/THEISS-B05-REPAIR-accepted.yaml
   evidence: .ai/plans/_code-context/theiss-b05-accepted-presentation-contract.md
-implementation_state: Source integration and three additional browser-discovered fixes have independent GO; updated full coverage and completion of actual browser matrix remain pending.
+implementation_state: Source integration and the additional browser-discovered fixes have independent GO. Current coverage evidence is recorded under VERIFY-THEISS-B05-REPAIR. V1/common browser evidence remains pending.
 context_references:
   - .ai/plans/_code-context/theiss-b05-accepted-presentation-contract.md
   - .ai/plans/_code-context/completed-task-contracts/THEISS-B05-REPAIR-accepted.yaml
@@ -216,7 +216,7 @@ accepted_interface_reference:
   requirement: Consume the exact required annotation kind/dimensions, enum values, integer dimensions, weekly/prior nullable fields and ISO invariants recorded at this semantic anchor; no interface field or invariant is optionalized by cleanup.
 ---
 id: VERIFY-THEISS-B05-REPAIR
-title: Independently verify managed recovery, selection and visible chart outcomes
+title: Independently verify preserved V1 and shared managed behavior
 type: verification
 status: pending
 priority: high
@@ -228,36 +228,23 @@ verifies:
   - THEISS-B05-REPAIR-3
   - THEISS-B05-REPAIR-4
 source_reference: .ai/tasks/THEISS-B05-REPAIR.yaml
-source_section: Final B05 repair acceptance
+source_section: Rebased B05 repair acceptance
 verification_steps:
-- behavior: 'Use an actual managed host/controls/query-client integration with intercepted API responses, not a mocked useManagedDashboardQuery result. Start with no stored audience, discover options, choose audience, assert outgoing chart payload and visible results, then recover from empty/error responses.
-
-    '
-- behavior: 'Exercise real MUI menus with pointer and keyboard. Assert the complete API payload and persisted selection after Select all, Clear and individual deselection. Include legitimate former-sentinel source values separately; distinguish their deliberate selection from any accidental action payload.
-
-    '
-- behavior: 'Use more than 200 candidates plus already-selected valid values excluded from candidates. Navigate later pages, repeat Select all, deselect earlier selections and clear. Assert exact union and MAX_SELECTION_VALUES refusal.
-
-    '
-- behavior: 'Defer page responses while publishing/resetting under the same definition fingerprint. Cover null-to-first publication, reset_epoch changes, bounded restart exhaustion, context/navigation replacement, abort and persistent failure with successful retry. No stale result changes newer selections.
-
-    '
-- geometry: 'Assert literal Plotly brand axes/year traces, supplied segment/total labels, distinct summary positions and visible year legend entries. Assertions must encode specification outcomes, not repeat converter helper logic.
-
-    '
-- test: npm run test -- --run --maxWorkers=2
+- behavior: Exercise the real managed host, controls and QueryClient with intercepted HTTP. Start without a stored audience, discover options, choose an audience, assert outgoing chart payload and visible results, and recover from empty/error responses.
+- behavior: Exercise V1 Select all, Clear and individual deselection through real pointer and keyboard menus. Assert complete API payload and persisted selection. Deliberately select genuine former-sentinel source values and verify no action token enters the request.
+- behavior: Use more than 200 candidates plus selected valid values excluded from the candidate pages. Navigate later pages, repeat Select all, deselect earlier values and clear. Assert exact union and MAX_SELECTION_VALUES refusal.
+- behavior: Defer page responses across null-to-first publication, same-fingerprint reset epoch changes, context/navigation replacement, abort, bounded restart exhaustion and explicit retry. Verify stale work cannot change newer selections.
+- test: Assert literal V1 figure coordinates and supplied values using accepted chart fixtures. Keep all eleven V1 fixture families and four measures, late response/409 refresh, restore validation, contextual scope and missing/zero/OUTPUT_LIMIT cases.
+- test: npm run test -- --run --maxWorkers=1
 - lint: npm run lint
 - build: npm run build
-- browser: 'Use synthetic accepted API data in an actual browser with real MUI and Plotly at desktop and narrow widths. Complete first audience selection, select/deselect a value beyond the first option page, use Select all/Clear and recover from an options error. Inspect G03 axes, G01/G04 labels and both G11 summary boxes/year key for overlap, clipping and legibility. Capture viewport, fixture identity, steps and screenshot evidence; this is synthetic visual acceptance, not real-data import or arithmetic acceptance.
-
-    '
-- review: Carry forward every original VERIFY-THEISS-B05-REPAIR obligation in the archived original contract, applying accepted repair contracts where superseded; original automated GO did not satisfy actual browser acceptance.
-- test: Check all eleven literal chart-family fixtures and all four measure selections, late response/409 refresh, restore validation, contextual control scopes, missing/zero/OUTPUT_LIMIT states, and unmanaged routing/upload regressions.
-- browser: In an actual synthetic managed host with accepted API data, inspect paired/wide and narrow stacking; exercise date inputs/slider, audience, full-page selection, shared year, threshold and source labels. Inspect all eleven chart forms, stacks/orientation, segment/total/Av labels, gray comparison line, scatter arrows/two summaries, zero/unavailable/ISO partial-week notes, long legends and absence of a duplicate duration panel. Record browser/viewport/fixture/generation, exact steps and screenshot evidence. Mocked Plotly props alone are insufficient.
+- browser: Use actual MUI and Plotly against synthetic V1 API data at 1440x1000 and 390x844. Complete first audience selection, later-page select/deselect, Select all/Clear and options-error recovery. Verify natural keyboard measure and date interactions, menu focus, complete intervals, label separation and no control or page overflow.
+- browser: Check the shared header and action seam, paired/wide rows and narrow stacking, long labels and wrapping state notes. Inspect actual G01/G04 supplied annotations and G04 scope details, including their categorical placement and clipping. Record browser, viewport, fixture, generation, exact steps and screenshots.
+- review: The archived contract preserves the original visual matrix as history. DV2-3-VERIFY owns actual V2 visuals. This gate covers V1 and shared regressions, including unmanaged navigation and upload invalidation.
 pass_criteria:
   - Full frontend checks pass, including unmanaged dashboard and upload invalidation regressions.
-  - Independent review confirms all specified behavioral and actual browser outcomes with recorded evidence.
-  - Browser inability or missing backend annotation acceptance leaves visual/final acceptance pending explicitly.
+  - Independent review confirms the preserved behavioral and scoped V1/common browser outcomes with recorded evidence.
+  - Browser inability or missing backend annotation acceptance leaves this scoped gate pending.
 failure_action: Return the owning repair slice to the single Implementor and independently revalidate the corrected behavior.
 accepted_prerequisites:
 - id: THEISS-B05-REPAIR-1
