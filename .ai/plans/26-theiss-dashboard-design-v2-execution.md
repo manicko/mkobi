@@ -341,7 +341,7 @@ Use the [presentation handoff](_code-context/design-v2-presentation-handoff-2026
 id: DV2-3A
 title: Build callable V2 selection transitions, requests and cache identities
 type: implementation
-status: in_progress
+status: complete
 depends_on: [DV2-2-VERIFY]
 risk_level: high
 semantic_targets:
@@ -358,6 +358,8 @@ semantic_targets:
 - Independent preflight approved this callable slice. Build request bodies without adding a transport. DV2-3B sends them through the shared client after A0 and owns single-send handling and 409 recovery. Key identity includes the nine response generation fields and exact chart ID field presence. Keep Gregorian validation independent of local time and keep A0 and host changes out of this slice.
 
 Run `npm --prefix frontend run test -- src/features/dashboards/__tests__/managedDashboardApi.test.tsx src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx --coverage.enabled=false --maxWorkers=1`.
+
+Accepted in `5f0d3b65`. Independent source review, 70 focused Vitest cases, ESLint and the production build passed. The shared date adapter now supports civil years 1–99. DV2-3B must send the exact builder-produced body used to form the cache key.
 
 ### DV2-3B · Host and controls
 

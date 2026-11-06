@@ -177,7 +177,7 @@ verification: Independent preflight approved the revised A0 contract after freez
 id: THEISS-B06-A0
 title: Fence shared authenticated-session authority and request replay
 type: implementation
-status: planned
+status: in_progress
 priority: high
 depends_on: [THEISS-B06-A0-GATE]
 source_reference: C:/py_dev/mkobi/.ai/plans/23-theiss-dashboard-implementation-execution.md
