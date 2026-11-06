@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
+import type { DashboardPackageBinding, PackageChartDefinition } from '../../../shared/types/api.types'
 import type { DashboardPackageQueryResponse, DashboardPackageQueryRequest } from '../../../shared/types/managedDashboard.types'
 
 // ---------------------------------------------------------------------------
@@ -33,9 +34,13 @@ vi.mock('../../../shared/auth/tokenStore', () => ({
 
 import {
   managedDashboardApi,
+  buildManagedV2ChartRequest,
+  buildManagedV2OptionsRequest,
   managedDashboardContextSignature,
   managedDashboardQueryKey,
   managedOptionPageQueryKey,
+  managedV2DashboardQueryKey,
+  managedV2OptionPageQueryKey,
   managedQueryPath,
   useManagedDashboardQuery,
   guardedManagedQuery,
@@ -45,6 +50,8 @@ import {
   enumerateAllOptionValues,
   MAX_SELECT_ALL_RESTARTS,
 } from '../api/managedDashboardApi'
+import { transitionManagedV2Selection, type ManagedControlSelections } from '../model/managedDashboardState'
+import { buildExpectedGeneration, buildManagedGeneration } from '../ui/managed/managedDashboardViewState'
 
 /** A minimal response whose shape matches the accepted B04 contract. */
 function makeResponse(
@@ -104,6 +111,207 @@ function newClient(): QueryClient {
 beforeEach(() => {
   post.mockReset()
   post.mockResolvedValue({ data: makeResponse() })
+})
+
+function v2Binding(): DashboardPackageBinding {
+  const profileShares: Partial<PackageChartDefinition>[] =
+    ['ad_type', 'distribution', 'prime_status', 'position', 'channel'].map((segment) => ({
+      id: `profile-${segment}`, kind: 'share_bar', period: 'profile_year', denominator: 'display_group', segment_field: segment,
+    }))
+  const declarations: Partial<PackageChartDefinition>[] = [
+    { id: 'volume' },
+    { id: 'share', kind: 'share_bar', denominator: 'eligible_year' },
+    { id: 'ytd', kind: 'grouped_bar', period: 'comparable_ytd' },
+    { id: 'week', kind: 'bar_line', period: 'iso_week_previous_year', previous_year_total_line: true },
+    { id: 'duration', period: 'profile_year', denominator: 'display_group', segment_field: 'duration_seconds', show_duration_average: true },
+    ...profileShares,
+    { id: 'points', kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' },
+    { id: 'unsupported', kind: 'grouped_bar' },
+  ]
+  const charts = declarations.map((chart, index): PackageChartDefinition => ({
+    id: `chart-${index}`, code: `G${index + 20}`, title: 'Renamed chart', kind: 'stacked_bar', orientation: 'v',
+    period: 'calendar_year', denominator: 'none', segment_labels: 'absolute', dimensions: [], measure_ids: ['rate'], ...chart,
+  }))
+  const chartIds = charts.map(({ id }) => id)
+  return {
+    package_key: 'marked-fixture', schema_version: 1, version: '2.0.0', processor_key: 'fixture', processor_version: 1,
+    definition_revision: 4, fingerprint: 'def-4', data_contract_fingerprint: 'data-1', runtime_ids: {},
+    snapshot: {
+      manifest: {
+        key: 'marked-fixture', schema_version: 1, version: '2.0.0', title: 'Fixture', processor: 'fixture', processor_version: 1,
+        required_capabilities: ['entity_scope_v2'], files: { processing: '', metrics: '', charts: '', filters: '', layout: '' },
+      },
+      processing: {
+        delimiter: ';', encoding: 'utf-8', decimal_separator: '.', date_format: '%Y-%m-%d',
+        fields: [], derived_fields: [], base_grain: [], eligibility_field: 'eligible', eligibility_value: 'yes',
+        channel_suffix: '', unknown_prime_values: [], unknown_prime_label: 'Unknown', ratings_are_supplied_sums: true,
+        multiply_ratings_by_quantity: false, preserve_zero_duration: true,
+      },
+      metrics: { default: 'rate', duration_scale_seconds: 20, duration_families: [], measures: [] },
+      charts,
+      filters: [
+        { id: 'rating-mode', label: 'Rating', kind: 'select', binding: 'measure', parameter: 'measure', scope: 'global', chart_ids: chartIds, default: 'rate' },
+        { id: 'sample', label: 'Audience', kind: 'select', binding: 'row', field: 'audience', scope: 'global', chart_ids: chartIds },
+        { id: 'market-cats', label: 'Categories', kind: 'multiselect', binding: 'row', field: 'category', scope: 'global', chart_ids: chartIds },
+        { id: 'group-by', label: 'Mode', kind: 'select', binding: 'parameter', parameter: 'dimension_mode', scope: 'global', chart_ids: chartIds, default: 'brand' },
+        { id: 'names', label: 'Names', kind: 'multiselect', binding: 'parameter', parameter: 'entity_ids', scope: 'global', chart_ids: chartIds },
+        { id: 'p', label: 'Period', kind: 'date_interval', binding: 'row', field: 'date', scope: 'global', chart_ids: chartIds },
+        { id: 'y', label: 'Year', kind: 'segmented', binding: 'row', field: 'year', scope: 'profile', chart_ids: ['points'] },
+      ],
+      layout: {
+        top_filter_ids: ['rating-mode', 'sample', 'market-cats', 'group-by', 'names', 'p'], stack_on_narrow_screens: true,
+        sections: [
+          { id: 'before', chart_ids: ['points', 'week'], filter_ids: ['y'] },
+          { id: 'annual', chart_ids: ['volume', 'ytd'], filter_ids: [] },
+          { id: 'profiles-1', chart_ids: ['profile-channel', 'duration'], filter_ids: [] },
+          { id: 'profiles-2', chart_ids: ['profile-position', 'profile-prime_status'], filter_ids: [] },
+          { id: 'profiles-3', chart_ids: ['profile-distribution', 'profile-ad_type'], filter_ids: [] },
+          { id: 'last', chart_ids: ['unsupported', 'share'], filter_ids: [] },
+        ],
+      },
+    },
+  }
+}
+
+describe('callable V2 managed query commands', () => {
+  const binding = v2Binding()
+  const publication = { published_revision: null, reset_epoch: 3 }
+  const expectedGeneration = buildExpectedGeneration(binding, publication)
+  const generation = buildManagedGeneration('dash-1', binding, publication)
+  const authority = { actorId: 'actor-1', sessionRevision: 12, generation }
+  const input = {
+    binding, expectedGeneration, scope: 'market' as const,
+    selections: {
+      sample: 'A', 'market-cats': ['Z', 'B', 'Z'], names: ['same', ' Same ', 'same'],
+      p: { start: '0001-01-01', end: '9999-12-31' }, y: 2026,
+      category: null, advertisers: [], display_brands: [], active_week_threshold: null,
+    },
+  }
+
+  it('emits exact market and structure wire objects from declaration tuples and layout order', () => {
+    const market = buildManagedV2ChartRequest({ ...input, options: [{ control_id: 'sample', offset: 0, limit: 100 }] })
+    expect(market).toEqual({
+      chart_ids: ['week', 'volume', 'ytd', 'share'], measure: 'rate', audience: 'A',
+      date_interval: { start: '0001-01-01', end: '9999-12-31' },
+      entity_scope: { dimension_mode: 'brand', category_ids: ['B', 'Z'], entity_ids: [' Same ', 'same'] },
+      options: [{ control_id: 'sample', offset: 0, limit: 100 }],
+      expected_generation: { published_revision: null, reset_epoch: 3, definition_revision: 4, fingerprint: 'def-4' },
+    })
+    const structure = buildManagedV2ChartRequest({ ...input, scope: 'structure' })
+    expect(structure).toEqual({
+      ...market,
+      chart_ids: ['points', 'profile-channel', 'duration', 'profile-position', 'profile-prime_status', 'profile-distribution', 'profile-ad_type'],
+      profile_year: 2026, options: [],
+    })
+    expect(buildManagedV2ChartRequest({ ...input, scope: 'structure', selections: { ...input.selections, y: null } }))
+      .not.toHaveProperty('profile_year')
+    expect(buildManagedV2ChartRequest({ ...input, selections: { ...input.selections, sample: null } }))
+      .toMatchObject({ audience: null, chart_ids: [] })
+    expect(() => buildManagedV2ChartRequest({ ...input, binding: {
+      ...binding, snapshot: { ...binding.snapshot, manifest: { ...binding.snapshot.manifest, required_capabilities: [] } },
+    } })).toThrow('entity_scope_v2')
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('deduplicates exact sets, keeps palette out, and isolates a year or mode change to its scopes', () => {
+    const marketKey = (request = buildManagedV2ChartRequest(input)) => managedV2DashboardQueryKey('dash-1', authority, request)
+    const structureKey = (year: number) => managedV2DashboardQueryKey('dash-1', authority, buildManagedV2ChartRequest({
+      ...input, scope: 'structure', selections: { ...input.selections, y: year },
+    }))
+    const equivalent = buildManagedV2ChartRequest({ ...input, selections: {
+      ...input.selections, 'market-cats': ['B', 'Z'], names: [' Same ', 'same'], y: 2025, palette: 'E',
+    } })
+    expect(marketKey(equivalent)).toEqual(marketKey())
+    const changedSelections: ManagedControlSelections[] = [
+      { sample: 'B' }, { 'rating-mode': 'alternate' }, { names: ['another'] }, { 'market-cats': ['Z'] },
+      { p: { start: '2026-01-01', end: '2026-01-02' } },
+    ]
+    for (const selections of changedSelections) {
+      expect(marketKey(buildManagedV2ChartRequest({ ...input, selections: { ...input.selections, ...selections } })))
+        .not.toEqual(marketKey())
+    }
+    expect(structureKey(2026)).not.toEqual(structureKey(2025))
+    const advertiser = { ...input.selections, 'group-by': 'advertiser' }
+    expect(marketKey(buildManagedV2ChartRequest({ ...input, selections: advertiser }))).not.toEqual(marketKey())
+    expect(managedV2DashboardQueryKey('dash-1', authority, buildManagedV2ChartRequest({
+      ...input, scope: 'structure', selections: advertiser,
+    }))).not.toEqual(structureKey(2026))
+  })
+
+  it('uses full metadata and authority and distinguishes omitted, null and empty chart selections', () => {
+    const request = buildManagedV2ChartRequest(input)
+    const key = managedV2DashboardQueryKey('dash-1', authority, request)
+    expect(key.slice(0, 2)).toEqual(['managedQuery', 'dash-1'])
+    expect(generation).toEqual({
+      dashboard_id: 'dash-1', package_key: 'marked-fixture', schema_version: 1, version: '2.0.0',
+      data_contract_fingerprint: 'data-1', ...expectedGeneration,
+    })
+    for (const change of [{ actorId: 'actor-2' }, { sessionRevision: 13 }, ...[
+      { dashboard_id: 'dash-2' }, { package_key: 'another' }, { schema_version: 2 }, { version: '2.1.0' },
+      { data_contract_fingerprint: 'data-2' }, { fingerprint: 'def-5' }, { definition_revision: 5 },
+      { published_revision: 1 }, { reset_epoch: 4 },
+    ].map((patch) => ({ generation: { ...generation, ...patch } }))]) {
+      expect(managedV2DashboardQueryKey('dash-1', { ...authority, ...change }, request)).not.toEqual(key)
+    }
+    expect(new Set([undefined, null, []].map((chart_ids) => JSON.stringify(
+      managedV2DashboardQueryKey('dash-1', authority, { ...request, chart_ids }),
+    ))).size).toBe(3)
+    expect(managedV2DashboardQueryKey('dash-1', authority, { ...request, chart_ids: ['share'] })).not.toEqual(key)
+  })
+
+  it('keeps options-only page shape and literal search independent of chart identity', () => {
+    const search = ' 100%_\\ Case '
+    const options = [
+      { control_id: 'names', offset: 200, limit: 25, search },
+      { control_id: 'market-cats', offset: 0, limit: 15 },
+    ]
+    const read = buildManagedV2OptionsRequest({ ...input, options })
+    expect(read).toMatchObject({ chart_ids: [], options })
+    expect(read).not.toHaveProperty('profile_year')
+    const optionKey = managedV2OptionPageQueryKey('dash-1', authority, read)
+    expect(optionKey.slice(0, 2)).toEqual(['managedOptionPage', 'dash-1'])
+    for (const change of [
+      { search: search.toLowerCase() }, { search: null }, { search: undefined },
+      { control_id: 'market-cats' }, { offset: 201 }, { limit: 26 },
+    ]) {
+      const changed = buildManagedV2OptionsRequest({ ...input, options: [{ ...options[0], ...change }, options[1]] })
+      expect(managedV2OptionPageQueryKey('dash-1', authority, changed)).not.toEqual(optionKey)
+    }
+    expect(managedV2OptionPageQueryKey('dash-1', authority, buildManagedV2OptionsRequest({
+      ...input, options, selections: { ...input.selections, y: 2027 },
+    }))).toEqual(optionKey)
+    expect(managedV2OptionPageQueryKey('dash-1', authority, buildManagedV2OptionsRequest({
+      ...input, options: [{ ...options[0], search: undefined }, { ...options[1], limit: 16 }],
+    }))).not.toEqual(optionKey)
+    expect(buildManagedV2ChartRequest({ ...input, selections: { ...input.selections, 'search-draft': search } }))
+      .toEqual(buildManagedV2ChartRequest(input))
+    expect(buildManagedV2OptionsRequest({ ...input, scope: 'structure', options: [{ control_id: 'y', offset: 0, limit: 1 }] }))
+      .toMatchObject({ chart_ids: [], profile_year: 2026, options: [{ control_id: 'y', offset: 0, limit: 1 }] })
+  })
+
+  it('switches mode and clears prior IDs in one transition, and clears complete populations without pages', () => {
+    const switched = transitionManagedV2Selection(binding, input.selections, 'group-by', 'advertiser')
+    expect(switched).toEqual({ ...input.selections, 'group-by': 'advertiser', names: [] })
+    expect(input.selections.names).toEqual(['same', ' Same ', 'same'])
+    const selected = transitionManagedV2Selection(binding, switched, 'names', ['B', ' A ', 'B'])
+    expect(selected.names).toEqual([' A ', 'B'])
+    expect(transitionManagedV2Selection(binding, selected, 'group-by', 'advertiser')).toBe(selected)
+    const all = transitionManagedV2Selection(binding,
+      transitionManagedV2Selection(binding, selected, 'names', []), 'market-cats', [])
+    expect(buildManagedV2ChartRequest({ ...input, selections: all }).entity_scope)
+      .toEqual({ dimension_mode: 'advertiser', category_ids: [], entity_ids: [] })
+  })
+
+  it('commits a complete same-day civil interval atomically and leaves incomplete drafts untouched', () => {
+    const draft = { start: '2000-02-29', end: '2000-02-29' }
+    const committed = transitionManagedV2Selection(binding, input.selections, 'p', draft)
+    draft.end = ''
+    expect(committed.p).toEqual({ start: '2000-02-29', end: '2000-02-29' })
+    expect(transitionManagedV2Selection(binding, committed, 'p', draft)).toBe(committed)
+    expect(transitionManagedV2Selection(binding, committed, 'p', { start: '2000-03-01', end: '2000-02-29' })).toBe(committed)
+    expect(transitionManagedV2Selection(binding, committed, 'p', { start: '1900-02-29', end: '1900-03-01' })).toBe(committed)
+    expect(buildManagedV2ChartRequest({ ...input, selections: transitionManagedV2Selection(binding, committed, 'p', null) }).date_interval).toBeNull()
+  })
 })
 
 describe('complete candidate enumeration', () => {

@@ -23,16 +23,20 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
+  DashboardPackageBinding,
   PackageBindingKind,
   PackageFilterDefinition,
 } from '../../../shared/types/api.types'
 import {
+  DashboardPackageCapability,
+  DashboardQueryDimensionMode,
   PackageControlKind,
 } from '../../../shared/types/enums'
 import type {
   DashboardPackageQueryResponse,
   OptionPage,
   QueryDateInterval,
+  QueryEntityScope,
 } from '../../../shared/types/managedDashboard.types'
 import type { ManagedQueryContextInput } from '../api/managedDashboardApi'
 
@@ -49,6 +53,8 @@ export const ManagedRequestSlot = {
   CATEGORY: 'category',
   ADVERTISERS: 'advertisers',
   DISPLAY_BRANDS: 'display_brands',
+  DIMENSION_MODE: 'dimension_mode',
+  ENTITY_IDS: 'entity_ids',
   DATE_INTERVAL: 'date_interval',
   PROFILE_YEAR: 'profile_year',
   ACTIVE_WEEK_THRESHOLD: 'active_week_threshold',
@@ -67,6 +73,14 @@ export type ManagedControlValue =
 
 /** All control selections addressed by declared control id. */
 export type ManagedControlSelections = Record<string, ManagedControlValue>
+
+export type ManagedV2QueryContext = Pick<
+  ManagedQueryContextInput, 'measure' | 'audience' | 'date_interval' | 'profile_year'
+> & { entity_scope: QueryEntityScope }
+
+export function isManagedV2(binding: DashboardPackageBinding): boolean {
+  return binding.snapshot.manifest.required_capabilities.includes(DashboardPackageCapability.ENTITY_SCOPE_V2)
+}
 
 /** The debounce delay (ms) shared by the continuous controls (dates/slider/number). */
 export const MANAGED_CONTROL_DEBOUNCE_MS = 300
@@ -88,8 +102,8 @@ export function declaredControls(
 }
 
 /** Whether a control shape is understood by this renderer. */
-export function isSupportedControl(filter: PackageFilterDefinition): boolean {
-  if (resolveRequestSlot(filter) === null) {
+export function isSupportedControl(filter: PackageFilterDefinition, entityScopeV2 = false): boolean {
+  if (resolveRequestSlot(filter, entityScopeV2) === null) {
     return false
   }
   switch (filter.kind) {
@@ -110,6 +124,7 @@ export function isSupportedControl(filter: PackageFilterDefinition): boolean {
  */
 export function resolveRequestSlot(
   filter: PackageFilterDefinition,
+  entityScopeV2 = false,
 ): ManagedRequestSlot | null {
   const binding: PackageBindingKind = filter.binding
   const field = filter.field ?? null
@@ -120,6 +135,12 @@ export function resolveRequestSlot(
   }
   if (binding === 'parameter' && parameter === 'active_week_threshold') {
     return ManagedRequestSlot.ACTIVE_WEEK_THRESHOLD
+  }
+  if (entityScopeV2 && binding === 'parameter' && parameter === 'dimension_mode') {
+    return ManagedRequestSlot.DIMENSION_MODE
+  }
+  if (entityScopeV2 && binding === 'parameter' && parameter === 'entity_ids') {
+    return ManagedRequestSlot.ENTITY_IDS
   }
   if (binding === 'display_group') {
     return ManagedRequestSlot.DISPLAY_BRANDS
@@ -194,10 +215,11 @@ export function defaultControlValue(
 /** Build the initial selection for every declared, supported control. */
 export function buildInitialSelections(
   filters: readonly PackageFilterDefinition[],
+  entityScopeV2 = false,
 ): ManagedControlSelections {
   const selections: ManagedControlSelections = {}
   for (const filter of declaredControls(filters)) {
-    if (!isSupportedControl(filter)) {
+    if (!isSupportedControl(filter, entityScopeV2)) {
       continue
     }
     selections[filter.id] = defaultControlValue(filter)
@@ -330,6 +352,98 @@ export function normalizeManagedContext(
   return context
 }
 
+/** Canonical set order for exact stored IDs. */
+export function normalizeManagedV2Ids(values: readonly string[]): string[] {
+  return [...new Set(values)].sort()
+}
+
+function isDimensionMode(value: ManagedControlValue): value is DashboardQueryDimensionMode {
+  return value === DashboardQueryDimensionMode.BRAND || value === DashboardQueryDimensionMode.ADVERTISER
+}
+
+function isCivilYear(value: ManagedControlValue): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 9999
+}
+
+function v2Filters(binding: DashboardPackageBinding): readonly PackageFilterDefinition[] {
+  if (!isManagedV2(binding)) {
+    throw new Error('Managed V2 commands require an entity_scope_v2 binding')
+  }
+  return binding.snapshot.filters
+}
+
+/** Resolve only V2 scope fields from the trusted binding and committed controls. */
+export function normalizeManagedV2Context(
+  binding: DashboardPackageBinding,
+  selections: ManagedControlSelections,
+): ManagedV2QueryContext {
+  const filters = v2Filters(binding)
+  const mode = filters.find((filter) => resolveRequestSlot(filter, true) === ManagedRequestSlot.DIMENSION_MODE)
+  const defaultMode = mode ? defaultControlValue(mode) : null
+  if (!mode || !isDimensionMode(defaultMode)) {
+    throw new Error('Managed V2 binding requires a default entity mode')
+  }
+  const selectedMode = selections[mode.id]
+  const dimensionMode = isDimensionMode(selectedMode) ? selectedMode : defaultMode
+  const selectedIds = (slot: ManagedRequestSlot) => {
+    const control = filters.find((filter) => resolveRequestSlot(filter, true) === slot)
+    const values = control ? selections[control.id] ?? defaultControlValue(control) : null
+    return normalizeManagedV2Ids(asStringArray(values))
+  }
+  const { measure, audience, date_interval, profile_year } = normalizeManagedContext(
+    filters, selections, binding.snapshot.metrics.default,
+  )
+  return {
+    measure, audience,
+    date_interval: date_interval && isCivilDateInterval(date_interval) ? { ...date_interval } : null,
+    profile_year: profile_year != null && isCivilYear(profile_year) ? profile_year : null,
+    entity_scope: {
+      dimension_mode: dimensionMode,
+      category_ids: selectedIds(ManagedRequestSlot.CATEGORY),
+      entity_ids: selectedIds(ManagedRequestSlot.ENTITY_IDS),
+    },
+  }
+}
+
+/** Apply one complete V2 selection change. Invalid or incomplete edits keep the committed state. */
+export function transitionManagedV2Selection(
+  binding: DashboardPackageBinding,
+  selections: ManagedControlSelections,
+  controlId: string,
+  value: ManagedControlValue,
+): ManagedControlSelections {
+  const filters = v2Filters(binding)
+  const control = filters.find((filter) => filter.id === controlId)
+  if (!control) return selections
+  const slot = resolveRequestSlot(control, true)
+  switch (slot) {
+    case ManagedRequestSlot.DIMENSION_MODE: {
+      if (!isDimensionMode(value) || value === (selections[controlId] ?? defaultControlValue(control))) {
+        return selections
+      }
+      const entities = filters.find((filter) => resolveRequestSlot(filter, true) === ManagedRequestSlot.ENTITY_IDS)
+      if (!entities) throw new Error('Managed V2 binding requires an entity control')
+      return { ...selections, [controlId]: value, [entities.id]: [] }
+    }
+    case ManagedRequestSlot.CATEGORY:
+    case ManagedRequestSlot.ENTITY_IDS:
+      return value === null || Array.isArray(value)
+        ? { ...selections, [controlId]: normalizeManagedV2Ids(value ?? []) }
+        : selections
+    case ManagedRequestSlot.DATE_INTERVAL:
+      return value === null || isCivilDateInterval(value)
+        ? { ...selections, [controlId]: value === null ? null : { ...value } }
+        : selections
+    case ManagedRequestSlot.PROFILE_YEAR:
+      return value === null || isCivilYear(value) ? { ...selections, [controlId]: value } : selections
+    case ManagedRequestSlot.MEASURE:
+    case ManagedRequestSlot.AUDIENCE:
+      return value === null || typeof value === 'string' ? { ...selections, [controlId]: value } : selections
+    default:
+      return selections
+  }
+}
+
 /** A complete, ordered civil-date interval. */
 export function isCompleteInterval(value: ManagedControlValue): value is QueryDateInterval {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -345,22 +459,30 @@ export function isCompleteInterval(value: ManagedControlValue): value is QueryDa
   )
 }
 
-/**
- * Parse a civil ``YYYY-MM-DD`` string into a local ``Date`` without a UTC shift.
- *
- * The three-component ``Date`` constructor builds the date in local time, and
- * {@link formatCivilDate} reads it back with the same local components, so the
- * value never round-trips through UTC.
- */
-export function parseCivilDate(value: string): Date | null {
+function civilDateParts(value: string): [year: number, month: number, day: number] | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
-  if (!match) {
-    return null
-  }
+  if (!match || value.length !== 10) return null
   const year = Number(match[1])
   const month = Number(match[2])
   const day = Number(match[3])
-  const date = new Date(year, month - 1, day)
+  if (year < 1 || month < 1 || month > 12 || day < 1) return null
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  return day <= days[month - 1] ? [year, month, day] : null
+}
+
+export function isCivilDateInterval(value: ManagedControlValue): value is QueryDateInterval {
+  return isCompleteInterval(value) && civilDateParts(value.start) !== null && civilDateParts(value.end) !== null
+}
+
+/** Adapt a Gregorian civil date to the picker's local date representation. */
+export function parseCivilDate(value: string): Date | null {
+  const parts = civilDateParts(value)
+  if (!parts) return null
+  const [year, month, day] = parts
+  const date = new Date(0)
+  date.setFullYear(year, month - 1, day)
+  date.setHours(0, 0, 0, 0)
   if (
     date.getFullYear() !== year ||
     date.getMonth() !== month - 1 ||
@@ -376,7 +498,9 @@ export function formatCivilDate(date: Date | null): string | null {
   if (!date || Number.isNaN(date.getTime())) {
     return null
   }
-  const year = String(date.getFullYear()).padStart(4, '0')
+  const fullYear = date.getFullYear()
+  if (!isCivilYear(fullYear)) return null
+  const year = String(fullYear).padStart(4, '0')
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
@@ -439,13 +563,14 @@ export function invalidValuesByControl(
  *
  * Returns the selections with only the offending values removed; the offending
  * values themselves are returned so the view can show them and require a
- * corrective choice. Single-valued controls are left untouched here: an invalid
- * audience/category choice is surfaced as an explicit invalid selection.
+ * corrective choice. V1 leaves single-valued controls untouched. V2 revalidates
+ * categories before applying entity or structure-year validity.
  */
 export function revalidateSelections(
   filters: readonly PackageFilterDefinition[],
   selections: ManagedControlSelections,
   pages: readonly OptionPage[],
+  entityScopeV2 = false,
 ): { selections: ManagedControlSelections; removed: Record<string, string[]> } {
   const validityByControl = new Map(
     pages
@@ -454,6 +579,32 @@ export function revalidateSelections(
   )
   const next: ManagedControlSelections = { ...selections }
   const removed: Record<string, string[]> = {}
+
+  if (entityScopeV2) {
+    // The caller admits pages against their request context before pruning.
+    for (const slot of [ManagedRequestSlot.CATEGORY, ManagedRequestSlot.ENTITY_IDS, ManagedRequestSlot.PROFILE_YEAR]) {
+      const filter = filters.find((control) => resolveRequestSlot(control, true) === slot)
+      if (!filter) continue
+      const validity = validityByControl.get(filter.id)
+      if (!validity) continue
+      const value = selections[filter.id]
+      const current = slot === ManagedRequestSlot.PROFILE_YEAR
+        ? (isCivilYear(value) ? [String(value)] : [])
+        : normalizeManagedV2Ids(asStringArray(value))
+      const reported = new Set([...validity.valid, ...validity.invalid])
+      if (reported.size !== current.length || current.some((id) => !reported.has(id))) continue
+      const invalid = new Set(validity.invalid)
+      const dropped = current.filter((id) => invalid.has(id))
+      if (dropped.length === 0) continue
+      next[filter.id] = slot === ManagedRequestSlot.PROFILE_YEAR
+        ? null
+        : current.filter((id) => !invalid.has(id))
+      removed[filter.id] = dropped
+      // Entity and year validity must be refreshed after the category changes.
+      if (slot === ManagedRequestSlot.CATEGORY) break
+    }
+    return { selections: next, removed }
+  }
 
   for (const filter of declaredControls(filters)) {
     const validity = validityByControl.get(filter.id)

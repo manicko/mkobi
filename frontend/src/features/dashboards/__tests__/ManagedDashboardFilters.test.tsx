@@ -6,6 +6,9 @@ import type { PackageFilterDefinition } from '../../../shared/types/api.types'
 import { PackageControlKind } from '../../../shared/types/enums'
 import type { OptionPage } from '../../../shared/types/managedDashboard.types'
 import {
+  buildInitialSelections, civilDaySpan, formatCivilDate, isCivilDateInterval, parseCivilDate, revalidateSelections,
+} from '../model/managedDashboardState'
+import {
   MANAGED_INVALID_SELECTION_MESSAGE,
   ManagedDashboardFilters,
   topControls,
@@ -61,6 +64,64 @@ const optionPages: Record<string, OptionPage> = {
 }
 
 const observedRange = { start: '2026-01-01', end: '2026-01-31' }
+
+describe('callable V2 filter rules', () => {
+  it('initializes V2 parameter controls only for the marked contract', () => {
+    const filters = [
+      makeFilter({ id: 'mode', binding: 'parameter', field: null, parameter: 'dimension_mode', default: 'brand' }),
+      makeFilter({ id: 'names', kind: 'multiselect', binding: 'parameter', field: null, parameter: 'entity_ids' }),
+    ]
+    expect(buildInitialSelections(filters)).toEqual({})
+    expect(buildInitialSelections(filters, true)).toEqual({ mode: 'brand', names: [] })
+  })
+
+  it.each(['0001-01-01', '0099-12-31', '2000-02-29', '9999-12-31'])('round-trips supported civil date %s', (day) => {
+    expect(isCivilDateInterval({ start: day, end: day })).toBe(true)
+    expect(formatCivilDate(parseCivilDate(day))).toBe(day)
+  })
+
+  it.each(['0000-01-01', '1900-02-29', '2026-04-31', '2026-13-01', '2026-01-00', '2026-1-01', '2026-01-01\n'])(
+    'refuses invalid Gregorian date %j', (day) => {
+      expect(isCivilDateInterval({ start: day, end: day })).toBe(false)
+      expect(parseCivilDate(day)).toBeNull()
+    },
+  )
+
+  it('keeps civil dates and day spans across the spring and autumn clock changes', () => {
+    for (const [start, end] of [['2026-03-28', '2026-03-30'], ['2026-10-24', '2026-10-26']]) {
+      expect(isCivilDateInterval({ start, end })).toBe(true)
+      expect(civilDaySpan(start, end)).toBe(2)
+      expect(formatCivilDate(parseCivilDate(start))).toBe(start)
+      expect(formatCivilDate(parseCivilDate(end))).toBe(end)
+    }
+  })
+
+  it('prunes categories first, ignores mismatched validity, and keeps eligible off-page values', () => {
+    const filters = [
+      makeFilter({ id: 'names', kind: 'multiselect', binding: 'parameter', field: null, parameter: 'entity_ids' }),
+      makeFilter({ id: 'market-cats', kind: 'multiselect', field: 'category' }),
+      makeFilter({ id: 'year', kind: 'segmented', field: 'year', scope: 'profile' }),
+    ]
+    const page = (control_id: string, valid: string[], invalid: string[]): OptionPage => ({
+      control_id, offset: 0, limit: 1, total_count: 1, values: [{ value: 'visible', label: 'Visible' }],
+      validity: { control_id, valid, invalid },
+    })
+    const selections = { 'market-cats': ['A', 'B'], names: ['off-page', 'invalid'], year: 2024 }
+    const first = revalidateSelections(filters, selections, [
+      page('names', ['off-page'], ['invalid']), page('year', [], ['2024']), page('market-cats', ['A'], ['B']),
+    ], true)
+    expect(first).toEqual({
+      selections: { ...selections, 'market-cats': ['A'] }, removed: { 'market-cats': ['B'] },
+    })
+    const stale = revalidateSelections(filters, first.selections, [page('names', [], ['old-name'])], true)
+    expect(stale).toEqual({ selections: first.selections, removed: {} })
+    expect(revalidateSelections(filters, first.selections, [
+      page('market-cats', ['A'], []), page('names', ['off-page'], ['invalid']), page('year', [], ['2024']),
+    ], true)).toEqual({
+      selections: { 'market-cats': ['A'], names: ['off-page'], year: null }, removed: { names: ['invalid'], year: ['2024'] },
+    })
+  })
+})
 
 describe('topControls', () => {
   it('returns declared filters in the top_filter_ids order', () => {

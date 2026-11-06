@@ -131,3 +131,19 @@ export function buildExpectedGeneration(
     fingerprint: binding.fingerprint,
   }
 }
+
+/** Build the full cache and response identity from trusted dashboard metadata. */
+export function buildManagedGeneration(
+  dashboardId: string,
+  binding: DashboardPackageBinding,
+  dataState: Pick<DashboardPackageDataState, 'published_revision' | 'reset_epoch'> | null | undefined,
+): DashboardQueryGeneration {
+  return {
+    dashboard_id: dashboardId,
+    package_key: binding.package_key,
+    schema_version: binding.schema_version,
+    version: binding.version,
+    data_contract_fingerprint: binding.data_contract_fingerprint,
+    ...buildExpectedGeneration(binding, dataState),
+  }
+}

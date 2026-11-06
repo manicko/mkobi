@@ -34,6 +34,7 @@ import axiosInstance from '../../../shared/api/axiosInstance'
 import { extractApiError } from '../../../shared/api/errorHandler'
 import { useAuthToken } from '../../../shared/auth/tokenStore'
 import { ErrorCode } from '../../../shared/types/enums'
+import type { DashboardPackageBinding, PackageChartDefinition } from '../../../shared/types/api.types'
 import {
   DEFAULT_OPTION_PAGE_LIMIT,
   MAX_OPTION_PAGE_LIMIT,
@@ -45,8 +46,15 @@ import type {
   DashboardQueryGeneration,
   ExpectedGeneration,
   QueryDateInterval,
+  QueryEntityScope,
   QueryOptionControl,
 } from '../../../shared/types/managedDashboard.types'
+import {
+  normalizeManagedV2Context,
+  normalizeManagedV2Ids,
+  type ManagedControlSelections,
+  type ManagedV2QueryContext,
+} from '../model/managedDashboardState'
 
 /** The chart query cache-key prefix; the dashboard id follows immediately. */
 export const MANAGED_QUERY_KEY_PREFIX = 'managedQuery' as const
@@ -115,8 +123,21 @@ function normalizeSet(values: readonly string[] | null | undefined): string[] {
  * the same signature.
  */
 export function managedDashboardContextSignature(
-  input: ManagedQueryContextInput
+  input: ManagedQueryContextInput | ManagedV2QueryContext
 ): string {
+  if ('entity_scope' in input) {
+    return JSON.stringify({
+      measure: input.measure,
+      audience: input.audience,
+      date_interval: input.date_interval && { start: input.date_interval.start, end: input.date_interval.end },
+      profile_year: input.profile_year,
+      entity_scope: {
+        dimension_mode: input.entity_scope.dimension_mode,
+        category_ids: normalizeManagedV2Ids(input.entity_scope.category_ids),
+        entity_ids: normalizeManagedV2Ids(input.entity_scope.entity_ids),
+      },
+    })
+  }
   return JSON.stringify({
     measure: input.measure ?? null,
     audience: input.audience ?? null,
@@ -174,6 +195,118 @@ export function managedOptionPageQueryKey(
     limit,
     contextSignature,
   ] as const
+}
+
+export type ManagedV2Scope = 'market' | 'structure'
+
+export type ManagedV2QueryRequest = Omit<
+  DashboardPackageQueryRequest,
+  'category' | 'advertisers' | 'display_brands' | 'active_week_threshold' | 'entity_scope'
+> & { entity_scope: QueryEntityScope }
+
+export interface ManagedV2RequestInput {
+  binding: DashboardPackageBinding
+  selections: ManagedControlSelections
+  scope: ManagedV2Scope
+  expectedGeneration: ExpectedGeneration
+  options?: readonly QueryOptionControl[]
+}
+
+const PROFILE_SHARE_SEGMENTS = new Set(['ad_type', 'distribution', 'prime_status', 'position', 'channel'])
+
+function chartScope(chart: PackageChartDefinition): ManagedV2Scope | null {
+  const { kind, period, denominator, segment_field: segment } = chart
+  if (segment == null) {
+    if (period === 'calendar_year' && (
+      (kind === 'stacked_bar' && denominator === 'none') || (kind === 'share_bar' && denominator === 'eligible_year')
+    )) return 'market'
+    if (period === 'comparable_ytd' && kind === 'grouped_bar' && denominator === 'none') return 'market'
+    if (period === 'iso_week_previous_year' && kind === 'bar_line' && denominator === 'none' && chart.previous_year_total_line) {
+      return 'market'
+    }
+    if (period === 'profile_year' && kind === 'scatter' && denominator === 'observed_weeks' &&
+        chart.scatter == null && !chart.prior_to_current_arrows) return 'structure'
+  }
+  if (period === 'profile_year' && denominator === 'display_group') {
+    if (kind === 'stacked_bar' && segment === 'duration_seconds' && chart.show_duration_average) return 'structure'
+    if (kind === 'share_bar' && segment != null && PROFILE_SHARE_SEGMENTS.has(segment)) return 'structure'
+  }
+  return null
+}
+
+function copyOption({ control_id, offset, limit, search }: QueryOptionControl): QueryOptionControl {
+  return { control_id, offset, limit, ...(search === undefined ? {} : { search }) }
+}
+
+function copyExpectedGeneration(expected: ExpectedGeneration): ExpectedGeneration {
+  return {
+    published_revision: expected.published_revision,
+    reset_epoch: expected.reset_epoch,
+    definition_revision: expected.definition_revision,
+    fingerprint: expected.fingerprint,
+  }
+}
+
+function buildManagedV2Request(input: ManagedV2RequestInput, optionsOnly: boolean): ManagedV2QueryRequest {
+  const { binding, scope, selections, expectedGeneration, options } = input
+  const { measure, audience, date_interval, profile_year, entity_scope } = normalizeManagedV2Context(binding, selections)
+  let chart_ids: string[] = []
+  if (!optionsOnly && audience) {
+    const allowed = new Set(binding.snapshot.charts.filter((chart) => chartScope(chart) === scope).map((chart) => chart.id))
+    chart_ids = binding.snapshot.layout.sections.flatMap((section) => section.chart_ids.filter((id) => allowed.has(id)))
+  }
+  return {
+    chart_ids, measure, audience, date_interval, entity_scope,
+    ...(scope === 'structure' && profile_year != null ? { profile_year } : {}),
+    options: (options ?? []).map(copyOption),
+    expected_generation: copyExpectedGeneration(expectedGeneration),
+  }
+}
+
+/** Build a scoped chart request, or initial discovery when audience is still unset. */
+export function buildManagedV2ChartRequest(input: ManagedV2RequestInput): ManagedV2QueryRequest {
+  return buildManagedV2Request(input, false)
+}
+
+/** Build a page/search request that cannot fall through to implicit all-chart selection. */
+export function buildManagedV2OptionsRequest(input: ManagedV2RequestInput): ManagedV2QueryRequest {
+  return buildManagedV2Request(input, true)
+}
+
+export interface ManagedV2RequestAuthority {
+  actorId: string
+  sessionRevision: number
+  generation: DashboardQueryGeneration
+}
+
+function managedV2Key(
+  prefix: typeof MANAGED_QUERY_KEY_PREFIX | typeof MANAGED_OPTION_PAGE_KEY_PREFIX,
+  dashboardId: string,
+  authority: ManagedV2RequestAuthority,
+  request: ManagedV2QueryRequest,
+) {
+  const expected = request.expected_generation
+  const shape = JSON.stringify({
+    chart_ids: request.chart_ids,
+    options: request.options?.map(copyOption),
+    expected_generation: expected ? copyExpectedGeneration(expected) : expected,
+  })
+  return [
+    prefix, dashboardId, 'v2', authority.actorId, authority.sessionRevision,
+    managedGenerationSignature(authority.generation), managedDashboardContextSignature(request), shape,
+  ] as const
+}
+
+export function managedV2DashboardQueryKey(
+  dashboardId: string, authority: ManagedV2RequestAuthority, request: ManagedV2QueryRequest,
+) {
+  return managedV2Key(MANAGED_QUERY_KEY_PREFIX, dashboardId, authority, request)
+}
+
+export function managedV2OptionPageQueryKey(
+  dashboardId: string, authority: ManagedV2RequestAuthority, request: ManagedV2QueryRequest,
+) {
+  return managedV2Key(MANAGED_OPTION_PAGE_KEY_PREFIX, dashboardId, authority, request)
 }
 
 /**
