@@ -19,6 +19,10 @@ import type {
   PackageFilterDefinition,
   PackageLayoutSection,
 } from '../../../../shared/types/api.types'
+import type { MeasureOption, OptionPage } from '../../../../shared/types/managedDashboard.types'
+import type { ManagedV2QueryRequest } from '../../api/managedDashboardApi'
+import { ManagedRequestSlot, resolveRequestSlot } from '../../model/managedDashboardState'
+import theissV2Presentation from './theissV2Presentation.json'
 
 /** Shown when a layout section references a chart the snapshot does not declare. */
 export const UNKNOWN_CHART_REFERENCE_MESSAGE =
@@ -31,6 +35,59 @@ export const UNKNOWN_FILTER_REFERENCE_MESSAGE =
 /** Shown when a section control is declared with an unsupported shape. */
 export const UNSUPPORTED_SECTION_CONTROL_MESSAGE =
   'This section control is declared with an unsupported shape and is not rendered.'
+
+/** Resolve display copy using the committed request and its accepted option pages. */
+export function resolveV2DashboardPresentation({
+  packageKey, filters, optionPages, request, measureCatalog, selectedMeasureLabel,
+}: {
+  packageKey: string
+  filters: PackageFilterDefinition[]
+  optionPages: Record<string, OptionPage>
+  request: Pick<ManagedV2QueryRequest, 'entity_scope' | 'measure' | 'audience'>
+  measureCatalog: MeasureOption[]
+  selectedMeasureLabel?: string | null
+}): { filters: PackageFilterDefinition[]; optionPages: Record<string, OptionPage>; summary: string } {
+  const { dimension_mode: mode, category_ids: categories, entity_ids: entities } = request.entity_scope
+  const copy = packageKey === 'theiss' ? theissV2Presentation : null
+  const modeCopy = copy?.modes[mode]
+  const controlId = (slot: ManagedRequestSlot) => filters.find((filter) => resolveRequestSlot(filter, true) === slot)?.id
+  const modeId = controlId(ManagedRequestSlot.DIMENSION_MODE)
+  const modePage = modeId ? optionPages[modeId] : undefined
+  const entityId = controlId(ManagedRequestSlot.ENTITY_IDS)
+  const labelFor = (id: string | undefined, value: string) =>
+    (id ? optionPages[id]?.values.find((option) => option.value === value)?.label : undefined) ?? value
+
+  const categoryId = controlId(ManagedRequestSlot.CATEGORY)
+  const categoryLabel = categories.length > 0
+    ? categories.map((value) => labelFor(categoryId, value)).join(', ')
+    : copy?.allCategories ?? 'All categories'
+  const audienceLabel = request.audience
+    ? labelFor(controlId(ManagedRequestSlot.AUDIENCE), request.audience)
+    : copy?.chooseAudience ?? 'Choose an audience'
+  const measureLabel = selectedMeasureLabel
+    ?? measureCatalog.find((measure) => measure.id === request.measure)?.label ?? request.measure
+
+  return {
+    filters: copy && modeCopy
+      ? filters.map((filter) => {
+        if (filter.id === entityId) return { ...filter, label: modeCopy.singular, unselected_label: modeCopy.all }
+        if (filter.id === categoryId) return { ...filter, unselected_label: copy.allCategories }
+        return filter
+      })
+      : filters,
+    optionPages: copy && modeId && modePage ? {
+      ...optionPages,
+      [modeId]: {
+        ...modePage,
+        values: modePage.values.map((option) => option.value === 'brand' || option.value === 'advertiser'
+          ? { ...option, label: copy.modes[option.value].singular }
+          : option),
+      },
+    } : optionPages,
+    summary: [modeCopy ? (entities.length > 0 ? modeCopy.plural : modeCopy.all) : labelFor(modeId, mode),
+      categoryLabel, measureLabel, audienceLabel].filter(Boolean).join(' · '),
+  }
+}
 
 /** A section with its resolved charts and section-owned filters, in declared order. */
 export interface ResolvedLayoutSection {

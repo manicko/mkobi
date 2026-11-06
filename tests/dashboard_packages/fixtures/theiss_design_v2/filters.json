@@ -1,0 +1,84 @@
+[
+  {
+    "id": "category",
+    "label": "Категория",
+    "kind": "multiselect",
+    "binding": "row",
+    "field": "category",
+    "scope": "global",
+    "default_policy": "all",
+    "empty_means_all": true,
+    "chart_ids": ["annual-brand-volume", "annual-brand-share", "brand-year-comparison", "weekly-brand-comparison", "duration-mix", "ad-type-mix", "distribution-mix", "prime-mix", "position-mix", "channel-mix", "weekly-weight-scatter"],
+    "multiple": true
+  },
+  {
+    "id": "period",
+    "label": "Период",
+    "kind": "date_interval",
+    "binding": "row",
+    "field": "date",
+    "scope": "global",
+    "default_policy": "loaded_range",
+    "synchronized_slider": true,
+    "chart_ids": ["annual-brand-volume", "annual-brand-share", "brand-year-comparison", "weekly-brand-comparison", "duration-mix", "ad-type-mix", "distribution-mix", "prime-mix", "position-mix", "channel-mix", "weekly-weight-scatter"]
+  },
+  {
+    "id": "rating",
+    "label": "Тип рейтингов",
+    "kind": "select",
+    "binding": "measure",
+    "parameter": "measure",
+    "scope": "global",
+    "required": true,
+    "default": "RtgPerSum",
+    "options_from_data": false,
+    "chart_ids": ["annual-brand-volume", "annual-brand-share", "brand-year-comparison", "weekly-brand-comparison", "duration-mix", "ad-type-mix", "distribution-mix", "prime-mix", "position-mix", "channel-mix", "weekly-weight-scatter"]
+  },
+  {
+    "id": "audience",
+    "label": "Аудитория",
+    "kind": "select",
+    "binding": "row",
+    "field": "audience",
+    "scope": "global",
+    "required": true,
+    "default_policy": "require_choice",
+    "chart_ids": ["annual-brand-volume", "annual-brand-share", "brand-year-comparison", "weekly-brand-comparison", "duration-mix", "ad-type-mix", "distribution-mix", "prime-mix", "position-mix", "channel-mix", "weekly-weight-scatter"]
+  },
+  {
+    "id": "dimension_mode",
+    "label": "Режим",
+    "kind": "select",
+    "binding": "parameter",
+    "scope": "global",
+    "multiple": false,
+    "empty_means_all": false,
+    "chart_ids": ["annual-brand-volume", "annual-brand-share", "brand-year-comparison", "weekly-brand-comparison", "duration-mix", "ad-type-mix", "distribution-mix", "prime-mix", "position-mix", "channel-mix", "weekly-weight-scatter"],
+    "parameter": "dimension_mode",
+    "default": "brand",
+    "options_from_data": false
+  },
+  {
+    "id": "entity_ids",
+    "label": "Бренд",
+    "kind": "multiselect",
+    "binding": "parameter",
+    "scope": "global",
+    "multiple": true,
+    "default": [],
+    "chart_ids": ["annual-brand-volume", "annual-brand-share", "brand-year-comparison", "weekly-brand-comparison", "duration-mix", "ad-type-mix", "distribution-mix", "prime-mix", "position-mix", "channel-mix", "weekly-weight-scatter"],
+    "parameter": "entity_ids",
+    "empty_means_all": true
+  },
+  {
+    "id": "profile-year",
+    "label": "Год",
+    "kind": "segmented",
+    "binding": "row",
+    "field": "year",
+    "scope": "profile",
+    "required": true,
+    "default_policy": "latest_year",
+    "chart_ids": ["duration-mix", "ad-type-mix", "distribution-mix", "prime-mix", "position-mix", "channel-mix", "weekly-weight-scatter"]
+  }
+]

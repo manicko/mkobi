@@ -1,0 +1,8 @@
+{
+  "modes": {
+    "brand": { "singular": "Бренд", "plural": "Бренды", "all": "Все бренды" },
+    "advertiser": { "singular": "Рекламодатель", "plural": "Рекламодатели", "all": "Все рекламодатели" }
+  },
+  "allCategories": "Все категории",
+  "chooseAudience": "Выберите аудиторию"
+}

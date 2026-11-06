@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import type {
   PackageChartDefinition,
   PackageLayoutDefinition,
@@ -9,6 +9,7 @@ import {
   UNKNOWN_CHART_REFERENCE_MESSAGE,
   resolveLayoutSections,
   resolveSectionCharts,
+  sectionGridColumns,
 } from '../ui/managed/managedDashboardLayoutState'
 
 function makeChart(id: string): PackageChartDefinition {
@@ -62,6 +63,36 @@ describe('resolveLayoutSections', () => {
 })
 
 describe('ManagedDashboardLayout', () => {
+  it('keeps the resolved year beside its heading above the declared chart pair', () => {
+    const heading = 'Structure'
+    const years = Array.from({ length: 24 }, (_, index) => String(2025 - index))
+    render(
+      <ManagedDashboardLayout
+        entityScopeV2
+        layout={{ ...layout, sections: [{ ...layout.sections[0], heading, filter_ids: ['year'] }] }}
+        charts={[chartA, chartB]}
+        filters={[{ id: 'year', label: 'Year', kind: 'segmented', binding: 'row', field: 'year', scope: 'profile', chart_ids: ['a', 'b'] }]}
+        selections={{ year: 2025 }}
+        onChange={vi.fn()}
+        optionPages={{ year: { control_id: 'year', total_count: years.length, offset: 0, limit: 100, validity: null, values: years.map((year) => ({ value: year, label: year })) } }}
+        invalidByControl={{}}
+        measureCatalog={[]}
+        observedRange={observedRange}
+        renderChart={(chart) => <h3>{chart.title}</h3>}
+      />,
+    )
+
+    const section = within(screen.getByRole('region', { name: heading }))
+    const title = section.getByRole('heading', { level: 2, name: heading })
+    const year = section.getByRole('group', { name: 'Year' })
+    expect(title.parentElement).toContainElement(year)
+    expect(year).toHaveStyle({ flexWrap: 'wrap' })
+    expect(within(year).getAllByRole('button')).toHaveLength(years.length)
+    expect(within(year).getByRole('button', { name: '2025' })).toHaveAttribute('aria-pressed', 'true')
+    expect(section.getAllByRole('heading', { level: 3 }).map((card) => card.textContent)).toEqual([chartA.title, chartB.title])
+    expect(sectionGridColumns(2, true)).toEqual({ xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))' })
+  })
+
   it('renders sections and calls renderChart for each resolved chart in declared order', () => {
     const renderChart = vi.fn((chart: PackageChartDefinition) => (
       <div data-testid={`rendered-${chart.id}`}>{chart.title}</div>

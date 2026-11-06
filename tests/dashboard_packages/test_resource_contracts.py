@@ -1,13 +1,15 @@
 """Resource relationships and the agreed Theiss definition contract."""
 
 import json
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
 from mkobi.dashboard_packages.__main__ import main
-from mkobi.dashboard_packages.models import DashboardPackageDefinition
+from mkobi.dashboard_packages.models import DashboardPackageDefinition, PackageLayoutSection
 from mkobi.dashboard_packages.registry import get_preprocessor, load_dashboard_package
+from mkobi.models.dashboard_package import definition_fingerprints
 from mkobi.models.enums import (
     PackageBindingKind,
     PackageChartKind,
@@ -16,6 +18,57 @@ from mkobi.models.enums import (
     PackageScope,
     PackageSummaryKind,
 )
+
+V1_THEISS_FINGERPRINTS = (
+    "dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57",
+    "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0",
+)
+
+
+def load_theiss_design_v2() -> DashboardPackageDefinition:
+    """Load the complete test-only presentation definition over V1's retained-data files."""
+    fixture = Path(__file__).parent / "fixtures" / "theiss_design_v2"
+    document = load_dashboard_package("theiss").model_dump(mode="json")
+    for role in ("manifest", "charts", "filters", "layout"):
+        document[role] = json.loads((fixture / f"{role}.json").read_text(encoding="utf-8"))
+    return DashboardPackageDefinition.model_validate_json(json.dumps(document))
+
+
+def test_presentation_definition_preserves_v1_and_binds_all_structure_rows() -> None:
+    v1 = load_dashboard_package("theiss")
+    v2 = load_theiss_design_v2()
+    assert definition_fingerprints(v1) == V1_THEISS_FINGERPRINTS
+    v2_definition, v2_data = definition_fingerprints(v2)
+    assert v2_definition != V1_THEISS_FINGERPRINTS[0]
+    assert v2_data == V1_THEISS_FINGERPRINTS[1]
+    for mode in ("python", "json"):
+        assert all("heading" not in section for section in v1.model_dump(mode=mode)["layout"]["sections"])
+    charts = {chart.id: chart.code for chart in v2.charts}
+    assert [[charts[chart_id] for chart_id in row.chart_ids] for row in v2.layout.sections] == [
+        ["G01", "G02"], ["G03"], ["G04"], ["G05", "G06"], ["G07", "G08"], ["G09"], ["G10"], ["G11"],
+    ]
+    assert [i for i, row in enumerate(v2.layout.sections) if row.heading] == [0, 3]
+    assert v2.layout.sections[3].filter_ids == ["profile-year"]
+    assert v2.layout.stack_on_narrow_screens
+    assert v2.layout.top_filter_ids == ["dimension_mode", "category", "period", "audience", "rating", "entity_ids"]
+    controls = {control.id: control for control in v2.filters}
+    assert controls["period"].chart_ids == list(charts)
+    assert [charts[chart_id] for chart_id in controls["profile-year"].chart_ids] == [
+        "G05", "G06", "G07", "G08", "G09", "G10", "G11",
+    ]
+    assert len({chart.title for chart in v2.charts}) == 11
+    assert sum(chart.segment_field == "duration_seconds" for chart in v2.charts) == 1
+
+
+def test_layout_heading_validates_and_round_trips_in_both_dump_modes() -> None:
+    fields = {"id": "market", "chart_ids": ["volume"], "filter_ids": []}
+    absent = PackageLayoutSection.model_validate(fields)
+    present = PackageLayoutSection.model_validate({**fields, "heading": "Market"})
+    for mode in ("python", "json"):
+        assert absent.model_dump(mode=mode) == fields
+        assert present.model_dump(mode=mode) == {**fields, "heading": "Market"}
+    with pytest.raises(ValidationError, match="at least 1 character"):
+        PackageLayoutSection.model_validate({**fields, "heading": ""})
 
 
 def test_resource_loads_outside_repository_and_has_exact_chart_measure_contract(

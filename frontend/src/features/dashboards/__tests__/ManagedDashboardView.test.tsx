@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Data } from 'plotly.js'
@@ -10,6 +10,8 @@ import { authIdentityQueryKey } from '../../../shared/auth/identity'
 import { beginAuthenticatedSession, getAuthenticatedSessionAuthority } from '../../../shared/auth/tokenStore'
 import { dashboardDetailCacheWrite, dashboardDetailQueryKey, readDashboardDetail } from '../api/dashboardApi'
 import { MANAGED_QUERY_KEY_PREFIX } from '../api/managedDashboardApi'
+import presentationCopy from '../ui/managed/theissV2Presentation.json'
+import presentationFixture from './theissV2Layout.fixture.json'
 
 // Exercise the real host, query client, state, MUI controls and chart conversion;
 // intercept only the HTTP boundary and Plotly canvas.
@@ -920,6 +922,103 @@ describe('ManagedDashboardView audience and recovery integration', () => {
 })
 
 describe('ManagedDashboardView V2 request and authority integration', () => {
+  it('renders the marked resource order and labels while keeping the action seam through a failure', async () => {
+    const dashboard = makeV2Dashboard()
+    const binding = dashboard.config.package_binding!
+    binding.package_key = 'theiss'
+    binding.snapshot.manifest.key = 'theiss'
+    const { headings, labels, titles } = presentationFixture
+    const chartKinds: Array<Partial<PackageChartDefinition>> = [
+      {},
+      { kind: 'share_bar', denominator: 'eligible_year' },
+      { kind: 'grouped_bar', period: 'comparable_ytd' },
+      { kind: 'bar_line', period: 'iso_week_previous_year', previous_year_total_line: true },
+      { kind: 'stacked_bar', period: 'profile_year', orientation: 'h', segment_field: 'duration_seconds', denominator: 'display_group', show_duration_average: true },
+      ...['ad_type', 'distribution', 'prime_status', 'position', 'channel'].map((segment_field): Partial<PackageChartDefinition> => ({
+        kind: 'share_bar', period: 'profile_year', orientation: segment_field === 'channel' ? 'v' : 'h', segment_field, denominator: 'display_group',
+      })),
+      { kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' },
+    ]
+    const chartId = (number: number) => `chart-${number}`
+    binding.snapshot.charts = titles.map((title, index) => ({
+      ...chart, ...chartKinds[index], id: chartId(index + 1), code: `G${String(index + 1).padStart(2, '0')}`, title,
+    }))
+    const controlLabels: Record<string, string> = labels
+    binding.snapshot.filters = binding.snapshot.filters.map((filter) => ({
+      ...filter,
+      label: controlLabels[filter.id] ?? filter.label,
+      ...(filter.id === 'category' ? { default: ['bank', 'telecom'] } : {}),
+    }))
+    binding.snapshot.filters.push(
+      { id: 'period', label: labels.period, kind: 'date_interval', binding: 'row', field: 'date', scope: 'global', chart_ids: [] },
+      { id: 'rating', label: labels.rating, kind: 'select', binding: 'measure', scope: 'global', chart_ids: [] },
+    )
+    binding.snapshot.layout = {
+      top_filter_ids: ['mode', 'category', 'period', 'audience', 'rating', 'entities'],
+      stack_on_narrow_screens: true,
+      sections: [[1, 2], [3], [4], [5, 6], [7, 8], [9], [10], [11]].map((numbers, index) => ({
+        id: `row-${index + 1}`, chart_ids: numbers.map(chartId), filter_ids: index === 3 ? ['profile'] : [],
+        heading: index === 0 ? headings[0] : index === 3 ? headings[1] : undefined,
+      })),
+    }
+    const categories = [
+      { value: 'bank', label: 'Bank networks and affiliated institutions' },
+      { value: 'telecom', label: 'Telecommunication networks and regional operators' },
+    ]
+    post.mockImplementation((_url, request) => {
+      const data = makeV2Response(request, dashboard)
+      data.context.measures.selected_label = 'TVR'
+      data.context.measures.catalog = binding.snapshot.metrics.measures
+      data.charts = data.charts.map((result) => ({
+        ...result,
+        status: 'empty', rows: [], groups: [], true_row_count: 0, returned_row_count: 0,
+        scope: { ...result.scope, profile_year: binding.snapshot.charts.find((chart) => chart.id === result.chart_id)?.period === 'profile_year' ? 2026 : null },
+      }))
+      data.total_returned_rows = 0
+      data.options = data.options.map((page) => {
+        const values = page.control_id === 'category' ? categories
+          : page.control_id === 'rating' ? [{ value: 'rating', label: 'TVR' }] : page.values
+        return {
+          ...page, values, total_count: values.length,
+          validity: page.control_id === 'category'
+            ? { control_id: page.control_id, valid: request.entity_scope?.category_ids ?? [], invalid: [] } : page.validity,
+        }
+      })
+      return Promise.resolve({ data })
+    })
+
+    const { rerenderDashboard } = renderView(dashboard, <button>Dashboard action</button>)
+    const action = screen.getByRole('button', { name: 'Dashboard action' })
+    await choose(labels.audience, 'Adults 18+')
+    await screen.findByRole('heading', { level: 3, name: titles.at(-1) })
+    expect(screen.queryByText(dashboard.name)).not.toBeInTheDocument()
+    expect(screen.queryByText(dashboard.description!)).not.toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(headings)
+    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(titles)
+    const structure = within(screen.getByRole('region', { name: headings[1] }))
+    const year = structure.getByRole('group', { name: labels.profile })
+    expect(within(year).getByRole('button', { name: '2026' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getAllByRole('group', { name: labels.profile })).toHaveLength(1)
+    const categoryText = categories.map((item) => item.label).join(', ')
+    const brandSummary = `${presentationCopy.modes.brand.all} · ${categoryText} · TVR · Adults 18+`
+    expect(screen.getByText(brandSummary)).toHaveAttribute('title', brandSummary)
+    expect(screen.getByRole('button', { name: presentationCopy.modes.brand.all })).toBeInTheDocument()
+
+    await choose(labels.mode, presentationCopy.modes.advertiser.singular)
+    expect(await screen.findByRole('combobox', { name: presentationCopy.modes.advertiser.singular })).toBeInTheDocument()
+    const advertiserSummary = `${presentationCopy.modes.advertiser.all} · ${categoryText} · TVR · Adults 18+`
+    expect(await screen.findByText(advertiserSummary)).toBeVisible()
+    expect(screen.getByRole('button', { name: presentationCopy.modes.advertiser.all })).toBeInTheDocument()
+    await waitFor(() => expect(post.mock.calls.at(-1)?.[1].entity_scope?.dimension_mode).toBe('advertiser'))
+    await userEvent.click(screen.getByRole('button', { name: presentationCopy.allCategories }))
+    const allCategoriesSummary = `${presentationCopy.modes.advertiser.all} · ${presentationCopy.allCategories} · TVR · Adults 18+`
+    expect(await screen.findByText(allCategoriesSummary)).toBeVisible()
+    await waitFor(() => expect(post.mock.calls.at(-1)?.[1].entity_scope?.category_ids).toEqual([]))
+    rerenderDashboard(dashboard, apiError(403, ErrorCode.PERMISSION_DENIED))
+    expect(screen.getByRole('button', { name: 'Dashboard action' })).toBe(action)
+    expect(screen.queryByText(allCategoriesSummary)).not.toBeInTheDocument()
+  })
+
   it('discovers only market options, then keeps the market request and card stable on year changes', async () => {
     const dashboard = makeV2Dashboard()
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))

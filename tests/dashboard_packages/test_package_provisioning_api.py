@@ -17,13 +17,14 @@ from mkobi.db.models.graphs import Graph
 from mkobi.db.models.layout import Layout
 from mkobi.db.models.processing_configs import ProcessingConfig
 from mkobi.db.models.user import User
-from mkobi.models.dashboard_package import DashboardPackageApplyRequest, DashboardPackagePreviewRequest
+from mkobi.models.dashboard_package import DashboardPackageApplyRequest, DashboardPackagePreviewRequest, definition_fingerprints
 from mkobi.models.enums import DashboardPermission, ErrorCode, UserRole
 from mkobi.models.user import UserRead
 from mkobi.services.dashboard_package_service import DashboardPackageService
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.utils.exceptions import AppException, add_exception_handlers
 from tests.dashboard_packages import test_package_lifecycle as lifecycle
+from tests.dashboard_packages.test_resource_contracts import V1_THEISS_FINGERPRINTS, load_theiss_design_v2
 
 activate = lifecycle.activate
 package_env = lifecycle.package_env
@@ -197,6 +198,8 @@ async def test_http_package_preview_apply_and_noop_serialize_complete_contract(p
         activated = applied.json()
         assert activated["changed"] is True
         assert len(activated["binding"]["snapshot"]["charts"]) == 11
+        assert all("heading" not in row for row in activated["binding"]["snapshot"]["layout"]["sections"])
+        assert (activated["binding"]["fingerprint"], activated["binding"]["data_contract_fingerprint"]) == V1_THEISS_FINGERPRINTS
         assert len(activated["binding"]["runtime_ids"]["graphs"]) == 11
         assert activated["data_state"]["status"] == "empty"
         request = {"dashboard_id": activated["dashboard_id"]}
@@ -210,3 +213,61 @@ async def test_http_package_preview_apply_and_noop_serialize_complete_contract(p
     async with maker() as observer:
         dashboard = await observer.get(Dashboard, activated["dashboard_id"])
         assert dashboard.config["package_binding"] == activated["binding"]
+
+
+def test_package_apply_openapi_exposes_typed_optional_section_heading():
+    app = FastAPI()
+    app.include_router(dashboard_router)
+    openapi = app.openapi()
+    response = openapi["paths"]["/dashboards/packages/{package_key}/apply"]["post"]["responses"]["200"]
+
+    def resolve(schema):
+        return openapi["components"]["schemas"][schema["$ref"].rsplit("/", 1)[1]] if "$ref" in schema else schema
+
+    schema = resolve(response["content"]["application/json"]["schema"])
+    for field in ("binding", "snapshot", "layout", "sections"):
+        schema = resolve(schema["properties"][field])
+    section = resolve(schema["items"])
+    assert {"id", "chart_ids", "filter_ids"} <= set(section["required"])
+    assert "heading" not in section["required"]
+    heading = resolve(section["properties"]["heading"])
+    assert {variant["type"] for variant in heading["anyOf"]} == {"string", "null"}
+
+
+async def test_http_marked_presentation_apply_emits_headings_and_preserves_retained_contract(package_env, monkeypatch):
+    maker, actor, service = package_env
+    original = await activate(package_env)
+    definition = load_theiss_design_v2()
+    monkeypatch.setattr("mkobi.services.dashboard_package_service.load_dashboard_package", lambda _package_key: definition)
+    async with maker() as db:
+        current_user = UserRead.model_validate(await db.get(User, actor))
+    app = FastAPI()
+    add_exception_handlers(app)
+    app.include_router(dashboard_router)
+
+    async def session():
+        async with maker() as db:
+            yield db
+
+    app.dependency_overrides[deps.get_db_dependency] = session
+    app.dependency_overrides[deps.get_current_user_dependency] = lambda: current_user
+    app.dependency_overrides[deps.get_managed_dashboard_guard] = lambda: service.guard
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        reply = await client.post("/dashboards/packages/theiss/apply", json={"dashboard_id": str(original.dashboard_id)})
+    assert reply.status_code == 200, reply.text
+    applied = reply.json()
+    binding = applied["binding"]
+    assert (binding["fingerprint"], binding["data_contract_fingerprint"]) == definition_fingerprints(definition)
+    assert binding["fingerprint"] != V1_THEISS_FINGERPRINTS[0]
+    assert binding["data_contract_fingerprint"] == V1_THEISS_FINGERPRINTS[1]
+    assert binding["definition_revision"] == original.binding.definition_revision + 1
+    assert binding["runtime_ids"]["graphs"] == original.binding.model_dump(mode="json")["runtime_ids"]["graphs"]
+    assert applied["data_state"] == original.data_state.model_dump(mode="json")
+    rows = binding["snapshot"]["layout"]["sections"]
+    assert [row["heading"] for row in rows if "heading" in row] == [
+        row.heading for row in definition.layout.sections if row.heading
+    ]
+    assert [index for index, row in enumerate(rows) if "heading" in row] == [0, 3]
+    async with maker() as db:
+        saved = await db.get(Dashboard, original.dashboard_id)
+        assert saved.config["package_binding"] == binding

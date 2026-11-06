@@ -116,11 +116,35 @@ function renderCard(props: Partial<Parameters<typeof ManagedChartCard>[0]> = {})
       referenceDate={props.referenceDate ?? '2026-03-20'}
       businessTimezone={props.businessTimezone ?? 'Europe/Podgorica'}
       coverage={props.coverage ?? coverage}
+      entityScopeV2={props.entityScopeV2}
     />,
   )
 }
 
 describe('ManagedChartCard', () => {
+  it('shows a single marked title and makes exact requested and observed windows available in the disclosure', async () => {
+    const title = 'Comparable year-to-date chart with a long heading'
+    renderCard({
+      entityScopeV2: true,
+      chart: chart({ title, kind: 'grouped_bar', period: 'comparable_ytd' }),
+      result: result({
+        comparable_ytd: {
+          cutoff: '2024-02-29',
+          windows: [{ year: 2023, start: '2023-01-01', end: '2023-02-28', observed_start: '2023-01-09', observed_end: '2023-02-27' }],
+        },
+      }),
+    })
+
+    expect(screen.getAllByRole('heading', { level: 3, name: title })).toHaveLength(1)
+    expect(screen.queryByText('Measure: Rating')).not.toBeInTheDocument()
+    const observed = screen.getByText('2023 requested 2023-01-01 to 2023-02-28, observed 2023-01-09 to 2023-02-27')
+    expect(observed).not.toBeVisible()
+    await userEvent.click(screen.getByText('Scope and observed coverage'))
+    expect(observed).toBeVisible()
+    expect(screen.getByText('Comparable YTD cutoff: 2024-02-29')).toBeVisible()
+    expect(screen.getByText(/Query coverage:/)).toHaveTextContent('with gaps')
+  })
+
   it('expands supplied weekly clipping and complete prior weeks once per bucket across the ISO year boundary', async () => {
     const user = userEvent.setup()
     renderCard({ chart: chart({ kind: 'bar_line', period: 'iso_week_previous_year' }), result: result({ scope: scope({

@@ -1,0 +1,14 @@
+{
+  "top_filter_ids": ["dimension_mode", "category", "period", "audience", "rating", "entity_ids"],
+  "stack_on_narrow_screens": true,
+  "sections": [
+    {"id": "overview", "chart_ids": ["annual-brand-volume", "annual-brand-share"], "filter_ids": [], "heading": "01 · Рынок и динамика"},
+    {"id": "annual-comparison", "chart_ids": ["brand-year-comparison"], "filter_ids": []},
+    {"id": "weekly-comparison", "chart_ids": ["weekly-brand-comparison"], "filter_ids": []},
+    {"id": "duration-and-ad-type", "chart_ids": ["duration-mix", "ad-type-mix"], "filter_ids": ["profile-year"], "heading": "02 · Структура размещения"},
+    {"id": "distribution-and-prime", "chart_ids": ["distribution-mix", "prime-mix"], "filter_ids": []},
+    {"id": "position", "chart_ids": ["position-mix"], "filter_ids": []},
+    {"id": "channel", "chart_ids": ["channel-mix"], "filter_ids": []},
+    {"id": "weekly-weight", "chart_ids": ["weekly-weight-scatter"], "filter_ids": []}
+  ]
+}

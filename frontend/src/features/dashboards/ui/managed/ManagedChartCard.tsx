@@ -52,6 +52,8 @@ export interface ManagedChartCardProps {
   businessTimezone?: string | null
   /** The generation coverage metadata, when the caller has it. */
   coverage?: CoverageMetadata | null
+  /** Compact presentation for a trusted V2 result. */
+  entityScopeV2?: boolean
 }
 
 /** A compact `label: value` fragment; omitted entirely when the value is absent. */
@@ -107,6 +109,7 @@ export function ManagedChartCard({
   referenceDate,
   businessTimezone,
   coverage,
+  entityScopeV2 = false,
 }: ManagedChartCardProps) {
   const state = classifyManagedChart(result)
   const chip = stateChip(state)
@@ -117,6 +120,10 @@ export function ManagedChartCard({
   const priorScope = scope.prior_reason
     ? `Unavailable: ${UNAVAILABLE_REASON_TEXT[scope.prior_reason]}`
     : `${scope.prior_date_start ?? '—'} to ${scope.prior_date_end ?? '—'}`
+  const reference = referenceDate && (businessTimezone ? `${referenceDate} (${businessTimezone})` : referenceDate)
+  const dateRange = (scope.date_start || scope.date_end) && `${scope.date_start ?? '—'} to ${scope.date_end ?? '—'}`
+  const comparable = result.comparable_ytd
+  const hasScopeDetails = !!(isoScope || dateRange || scope.profile_year || coverageLine || reference || comparable)
 
   return (
     <Paper
@@ -125,31 +132,48 @@ export function ManagedChartCard({
       data-chart-state={state.kind}
       sx={{ p: 2, height: '100%', display: 'flex', flexDirection: 'column' }}
     >
-      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'flex-start', mb: 1 }}>
-        <Typography variant="subtitle1" component="h3">
+      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'flex-start', mb: 1, ...(entityScopeV2 && { gap: 1 }) }}>
+        <Typography variant="subtitle1" component="h3" sx={entityScopeV2 ? { fontSize: 16, fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' } : undefined}>
           {chart.title}
         </Typography>
-        <Chip size="small" label={chip.label} color={chip.color} variant="outlined" />
+        {(!entityScopeV2 || state.kind !== 'ready') && <Chip size="small" label={chip.label} color={chip.color} variant="outlined" />}
       </Stack>
 
-      <Stack direction="row" spacing={2} sx={{ flexWrap: 'wrap', mb: 1 }}>
+      {!entityScopeV2 && <Stack direction="row" spacing={2} sx={{ flexWrap: 'wrap', mb: 1 }}>
         {measureLabel && <ScopeFragment label="Measure" value={measureLabel} />}
         {audience && <ScopeFragment label="Audience" value={audience} />}
         {effectivePeriod && scope.iso_year === null && <ScopeFragment label="Period" value={effectivePeriod} />}
-      </Stack>
+      </Stack>}
 
-      <Stack direction="row" spacing={2} sx={{ flexWrap: 'wrap', mb: 1 }}>
+      {!entityScopeV2 && <Stack direction="row" spacing={2} sx={{ flexWrap: 'wrap', mb: 1 }}>
         {isoScope && <ScopeFragment label="ISO scope" value={isoScope} />}
         {isoScope && <ScopeFragment label="Current ISO period" value={`${scope.date_start ?? '—'} to ${scope.date_end ?? '—'}`} />}
         {isoScope && <ScopeFragment label="Prior ISO period" value={priorScope} />}
-        {referenceDate && (
-          <ScopeFragment
-            label="Reference"
-            value={businessTimezone ? `${referenceDate} (${businessTimezone})` : referenceDate}
-          />
-        )}
+        {reference && <ScopeFragment label="Reference" value={reference} />}
         {coverageLine && <ScopeFragment label="Coverage" value={coverageLine} />}
-      </Stack>
+      </Stack>}
+
+      {entityScopeV2 && hasScopeDetails && (
+        <details style={{ marginBottom: 8, overflowWrap: 'anywhere' }}>
+          <summary>Scope and observed coverage</summary>
+          <Stack spacing={0.5} sx={{ mt: 0.5 }}>
+            {isoScope && <ScopeFragment label="ISO scope" value={isoScope} />}
+            {dateRange && <ScopeFragment label={isoScope ? 'Current ISO period' : 'Effective period'} value={dateRange} />}
+            {isoScope && <ScopeFragment label="Prior ISO period" value={priorScope} />}
+            {scope.profile_year !== null && <ScopeFragment label="Structure year" value={String(scope.profile_year)} />}
+            {reference && <ScopeFragment label="Reference" value={reference} />}
+            {coverageLine && <ScopeFragment label="Query coverage" value={coverageLine} />}
+            {comparable && <ScopeFragment label="Comparable YTD cutoff" value={comparable.cutoff} />}
+            {comparable && <Stack component="ul" sx={{ pl: 2, my: 0 }}>
+              {comparable.windows.map((window) => (
+                <Typography component="li" variant="caption" key={window.year}>
+                  {`${window.year} requested ${window.start} to ${window.end}, observed ${window.observed_start} to ${window.observed_end}`}
+                </Typography>
+              ))}
+            </Stack>}
+          </Stack>
+        </details>
+      )}
 
       {scope.weekly_periods.length > 0 && (
         <details style={{ marginBottom: 8 }}>

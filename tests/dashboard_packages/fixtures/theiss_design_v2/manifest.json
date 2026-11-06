@@ -1,0 +1,29 @@
+{
+  "key": "theiss",
+  "schema_version": 1,
+  "version": "2.0.0",
+  "title": "Theiss",
+  "processor": "theiss_v1",
+  "processor_version": 1,
+  "required_capabilities": [
+    "measure_selection",
+    "display_brand_folding",
+    "scoped_filters",
+    "daily_base_reduction",
+    "mixed_bar_line",
+    "horizontal_stacks",
+    "absolute_stacks_percent_labels",
+    "duration_annotations",
+    "iso_ytd_scatter",
+    "display_group_summaries",
+    "paired_layout",
+    "entity_scope_v2"
+  ],
+  "files": {
+    "processing": "processing.json",
+    "metrics": "metrics.json",
+    "charts": "charts.json",
+    "filters": "filters.json",
+    "layout": "layout.json"
+  }
+}

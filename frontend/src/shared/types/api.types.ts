@@ -509,6 +509,7 @@ export interface PackageLayoutSection {
   id: string
   chart_ids: Array<string>
   filter_ids: Array<string>
+  heading?: string | null
 }
 
 export interface PackageMeasureDefinition {

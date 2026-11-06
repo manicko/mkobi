@@ -1,8 +1,13 @@
 """Portable resource contracts, separate from persisted runtime configuration."""
 
-from typing import Annotated, Self
+from typing import Annotated, Self, cast
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel, ConfigDict, Field, GetJsonSchemaHandler, SerializerFunctionWrapHandler,
+    model_serializer, model_validator,
+)
+from pydantic.json_schema import JsonSchemaValue
+from pydantic_core import CoreSchema
 
 from mkobi.models.enums import (
     AggregationFunctionEnum,
@@ -304,6 +309,24 @@ class PackageLayoutSection(ResourceModel):
     id: LocalId
     chart_ids: Annotated[list[LocalId], Field(min_length=1, max_length=2)]
     filter_ids: list[LocalId]
+    heading: Label | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_section(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        """Omit an absent heading from the frozen legacy layout document."""
+        data: dict[str, object] = handler(self)
+        if self.heading is None:
+            data.pop("heading", None)
+        return data
+
+    @classmethod
+    def __get_pydantic_json_schema__(
+        cls, schema: CoreSchema, handler: GetJsonSchemaHandler,
+    ) -> JsonSchemaValue:
+        """Describe the typed fields even when the serializer omits the heading."""
+        documented = dict(schema)
+        documented.pop("serialization", None)
+        return handler(cast(CoreSchema, documented))
 
 
 class PackageLayoutDefinition(ResourceModel):

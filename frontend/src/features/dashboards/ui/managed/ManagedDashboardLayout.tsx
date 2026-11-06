@@ -19,8 +19,8 @@
  * ``react-refresh/only-export-components`` invariant).
  */
 
-import { Alert, Box, Paper, Stack } from '@mui/material'
-import type { ReactNode } from 'react'
+import { Alert, Box, Paper, Stack, Typography } from '@mui/material'
+import { useId, type ReactNode } from 'react'
 import { PackageControlKind } from '../../../../shared/types/enums'
 import type {
   PackageChartDefinition,
@@ -83,7 +83,11 @@ export function ManagedDashboardLayout({
   optionErrors,
   hasMoreOptions,
   optionActionsDisabled,
+  entityScopeV2,
+  optionSearch,
+  onSearchOptions,
 }: ManagedDashboardLayoutProps) {
+  const headingPrefix = useId()
   const sections = resolveLayoutSections(
     layout,
     charts,
@@ -98,7 +102,7 @@ export function ManagedDashboardLayout({
         const hasUnknownCharts = resolved.unknownChartIds.length > 0
         const hasUnknownFilters = resolved.unknownFilterIds.length > 0
         const hasUnsupportedControls = resolved.filters.some(
-          (filter) => !isSupportedControl(filter),
+          (filter) => !isSupportedControl(filter, entityScopeV2),
         )
         const isEmpty = sectionCharts.length === 0 && resolved.filters.length === 0
 
@@ -106,49 +110,69 @@ export function ManagedDashboardLayout({
           return null
         }
 
+        const headingId = section.heading ? `${headingPrefix}-${section.id}` : undefined
+        const heading = section.heading && (
+          <Typography id={headingId} component="h2" variant="h6" sx={{ fontWeight: 700, overflowWrap: 'anywhere' }}>
+            {section.heading}
+          </Typography>
+        )
+        const controls = resolved.filters.length > 0 && (
+          <Stack
+            direction={{ xs: 'column', md: 'row' }}
+            spacing={2}
+            sx={entityScopeV2 ? { flexWrap: 'wrap', minWidth: 0, maxWidth: '100%' } : { flexWrap: 'wrap' }}
+          >
+            {resolved.filters.map((filter) => (
+              <Box
+                key={filter.id}
+                sx={entityScopeV2 ? { minWidth: 0, maxWidth: '100%' } : filter.kind === PackageControlKind.DATE_INTERVAL
+                  ? {
+                    minWidth: { xs: 0, md: 440 },
+                    width: { xs: '100%', md: 'auto' },
+                    flex: { xs: '1 1 auto', md: '1 1 440px' },
+                  }
+                  : {
+                    minWidth: { xs: 0, md: 200 },
+                    width: { xs: '100%', md: 'auto' },
+                    flex: { xs: '1 1 auto', md: '1 1 200px' },
+                  }}
+              >
+                <ManagedFilterControl
+                  filter={filter}
+                  value={selections[filter.id]}
+                  onChange={(value) => onChange(filter.id, value)}
+                  options={optionPages[filter.id]?.values ?? []}
+                  measureCatalog={measureCatalog}
+                  invalidValues={invalidByControl[filter.id] ?? []}
+                  observedRange={observedRange}
+                  onSelectAll={onSelectAll}
+                  onLoadMore={onLoadMore}
+                  onRetryOptions={onRetryOptions}
+                  hasMore={hasMoreOptions?.[filter.id]}
+                  busy={busyControlId === filter.id}
+                  actionError={optionErrors?.[filter.id]}
+                  actionsDisabled={optionActionsDisabled || !!busyControlId}
+                  entityScopeV2={entityScopeV2}
+                  searchValue={optionSearch?.[filter.id]}
+                  onSearchOptions={onSearchOptions}
+                />
+              </Box>
+            ))}
+          </Stack>
+        )
+
         return (
-          <Box component="section" key={section.id} data-testid={`managed-section-${section.id}`}>
-            {resolved.filters.length > 0 && (
+          <Box component="section" aria-labelledby={headingId} key={section.id} data-testid={`managed-section-${section.id}`}>
+            {entityScopeV2 && (heading || controls) && (
+              <Stack direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 2, mb: 2 }}>
+                {heading}
+                {controls}
+              </Stack>
+            )}
+            {!entityScopeV2 && heading}
+            {!entityScopeV2 && controls && (
               <Paper variant="outlined" elevation={0} sx={{ p: 2, mb: 2 }}>
-                <Stack
-                  direction={{ xs: 'column', md: 'row' }}
-                  spacing={2}
-                  sx={{ flexWrap: 'wrap' }}
-                >
-                  {resolved.filters.map((filter) => (
-                    <Box
-                      key={filter.id}
-                      sx={filter.kind === PackageControlKind.DATE_INTERVAL
-                        ? {
-                          minWidth: { xs: 0, md: 440 },
-                          width: { xs: '100%', md: 'auto' },
-                          flex: { xs: '1 1 auto', md: '1 1 440px' },
-                        }
-                        : {
-                          minWidth: { xs: 0, md: 200 },
-                          width: { xs: '100%', md: 'auto' },
-                          flex: { xs: '1 1 auto', md: '1 1 200px' },
-                        }}
-                    >
-                      <ManagedFilterControl
-                        filter={filter}
-                        value={selections[filter.id]}
-                        onChange={(value) => onChange(filter.id, value)}
-                        options={optionPages[filter.id]?.values ?? []}
-                        measureCatalog={measureCatalog}
-                        invalidValues={invalidByControl[filter.id] ?? []}
-                        observedRange={observedRange}
-                        onSelectAll={onSelectAll}
-                        onLoadMore={onLoadMore}
-                        onRetryOptions={onRetryOptions}
-                        hasMore={hasMoreOptions?.[filter.id]}
-                        busy={busyControlId === filter.id}
-                        actionError={optionErrors?.[filter.id]}
-                        actionsDisabled={optionActionsDisabled || !!busyControlId}
-                      />
-                    </Box>
-                  ))}
-                </Stack>
+                {controls}
               </Paper>
             )}
 
@@ -174,7 +198,7 @@ export function ManagedDashboardLayout({
               <Box
                 sx={{
                   display: 'grid',
-                  gap: 2,
+                  gap: entityScopeV2 ? { xs: 1.5, xl: 2 } : 2,
                   gridTemplateColumns: sectionGridColumns(
                     sectionCharts.length,
                     layout.stack_on_narrow_screens,

@@ -62,6 +62,7 @@ import {
   type ManagedDashboardLayoutProps,
 } from './ManagedDashboardLayout'
 import { ManagedChartCard } from './ManagedChartCard'
+import { resolveV2DashboardPresentation } from './managedDashboardLayoutState'
 import {
   MANAGED_ACCESS_DENIED_MESSAGE,
   MANAGED_AUDIENCE_REQUIRED_MESSAGE,
@@ -95,23 +96,28 @@ interface ManagedOptionOperation {
 function HeaderRegion({
   dashboard,
   actions,
+  showTitle = true,
 }: {
   dashboard: DashboardDetail
   actions: ReactNode
+  showTitle?: boolean
 }) {
   return (
     <Stack
       direction="row"
-      sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 3 }}
+      sx={{
+        display: !showTitle && !actions ? 'none' : undefined,
+        justifyContent: showTitle ? 'space-between' : 'flex-end', alignItems: 'center', mb: showTitle ? 3 : 0,
+      }}
     >
-      <Stack>
+      {showTitle && <Stack>
         <Typography variant="h4">{dashboard.name}</Typography>
         {dashboard.description && (
           <Typography variant="body1" color="text.secondary" component="p" sx={{ mt: 1 }}>
             {dashboard.description}
           </Typography>
         )}
-      </Stack>
+      </Stack>}
       <Stack direction="row" spacing={1}>
         {actions}
       </Stack>
@@ -867,6 +873,7 @@ function ManagedV2DashboardView({
   useEffect(() => {
     if (yearPage) setRetainedYear({ marketId, page: { ...yearPage, validity: null }, year: resolvedYear })
   }, [yearPage, marketId, resolvedYear])
+  const pendingYear = !structure && structureQuery.isFetching && retainedYear?.marketId === marketId ? retainedYear : null
 
   useEffect(() => {
     const current = operation.current
@@ -885,7 +892,7 @@ function ManagedV2DashboardView({
 
   const basePages = Object.fromEntries([...(market?.options ?? []), ...(structure?.options ?? [])]
     .map((page) => [page.control_id, page]))
-  if (yearControl && !yearPage && retainedYear?.marketId === marketId) basePages[yearControl.id] = retainedYear.page
+  if (yearControl && pendingYear) basePages[yearControl.id] = pendingYear.page
   const overlays = Object.fromEntries(Object.entries(optionResults).filter(([id, result]) => result.context === contextFor(id)))
   const pages: Record<string, OptionPage> = { ...basePages }
   for (const [id, overlay] of Object.entries(overlays)) {
@@ -998,12 +1005,21 @@ function ManagedV2DashboardView({
   const actions = typeof headerActions === 'function' ? headerActions({
     dashboard, query: result, dataStatus: dashboard.config.package_data_state?.status ?? null,
   }) : headerActions
-  const displayYear = resolvedYear ?? (retainedYear?.marketId === marketId ? retainedYear.year : null)
+  const displayYear = structure ? resolvedYear : pendingYear?.year
   const displaySelections = yearControl && selections[yearControl.id] == null && displayYear != null
     ? { ...selections, [yearControl.id]: displayYear } : selections
+  const measureCatalog = market?.context.measures.catalog ?? binding.snapshot.metrics.measures
+  const presentation = resolveV2DashboardPresentation({
+    packageKey: binding.package_key,
+    filters,
+    optionPages: pages,
+    request: marketRequest,
+    measureCatalog,
+    selectedMeasureLabel: market?.context.measures.selected_label,
+  })
   const filterProps = {
-    filters, selections: displaySelections, onChange: handleChange, optionPages: pages,
-    invalidByControl: {}, measureCatalog: market?.context.measures.catalog ?? binding.snapshot.metrics.measures,
+    filters: presentation.filters, selections: displaySelections, onChange: handleChange, optionPages: presentation.optionPages,
+    invalidByControl: {}, measureCatalog,
     observedRange: observedRangeFrom(market), ...optionActions,
   }
   const results = new Map([...(market?.charts ?? []).map((chart) => [chart.chart_id, { chart, response: market! }] as const),
@@ -1020,8 +1036,11 @@ function ManagedV2DashboardView({
 
   if (!owned) return <Alert severity="error">{MANAGED_ACCESS_DENIED_MESSAGE}</Alert>
   return <Stack sx={{ p: 3 }} spacing={2}>
-    <HeaderRegion dashboard={dashboard} actions={actions} />
+    <HeaderRegion dashboard={dashboard} actions={actions} showTitle={false} />
     {!blocked && <ManagedDashboardFilters {...filterProps} topFilterIds={binding.snapshot.layout.top_filter_ids} />}
+    {!blocked && <Typography component="p" title={presentation.summary} sx={{ fontSize: { xs: 20, xl: 24 }, fontWeight: 700, overflowWrap: 'anywhere' }}>
+      {presentation.summary}
+    </Typography>}
     {state}
     {!blocked && <ManagedDashboardLayout {...filterProps} layout={binding.snapshot.layout} charts={binding.snapshot.charts}
       renderChart={(definition) => {
@@ -1029,7 +1048,7 @@ function ManagedV2DashboardView({
         return row ? <ManagedChartCard chart={definition} result={row.chart}
           measureLabel={row.response.context.measures.selected_label} audience={row.chart.scope.audience}
           effectivePeriod={effectivePeriodFromScope(row.chart.scope)} referenceDate={row.response.context.reference_date}
-          businessTimezone={row.response.context.business_timezone} coverage={row.response.coverage} /> : null
+          businessTimezone={row.response.context.business_timezone} coverage={row.response.coverage} entityScopeV2 /> : null
       }} />}
   </Stack>
 }

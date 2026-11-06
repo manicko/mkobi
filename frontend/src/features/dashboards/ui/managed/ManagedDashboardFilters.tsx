@@ -144,22 +144,30 @@ export function ManagedDashboardFilters({
 
   return (
     <Paper variant="outlined" elevation={0} sx={{ p: 2 }}>
-      <Stack
-        direction="row"
-        sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 1 }}
-      >
-        <Typography variant="h6">Filters</Typography>
-        {headerExtra}
-      </Stack>
+      {!entityScopeV2 && (
+        <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
+          <Typography variant="h6">Filters</Typography>
+          {headerExtra}
+        </Stack>
+      )}
       <Stack
         direction={{ xs: 'column', md: 'row' }}
-        spacing={2}
-        sx={{ flexWrap: 'wrap' }}
+        spacing={entityScopeV2 ? 0 : 2}
+        sx={entityScopeV2 ? {
+          display: 'grid',
+          gap: 2,
+          alignItems: 'start',
+          gridTemplateColumns: {
+            xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))',
+            md: 'repeat(3, minmax(0, 1fr))',
+            xl: 'minmax(0, 1fr) minmax(0, 1.23fr) minmax(0, 1.65fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.23fr)',
+          },
+        } : { flexWrap: 'wrap' }}
       >
         {controls.map((filter) => (
           <Box
             key={filter.id}
-            sx={filter.kind === PackageControlKind.DATE_INTERVAL
+            sx={entityScopeV2 ? { minWidth: 0 } : filter.kind === PackageControlKind.DATE_INTERVAL
               ? {
                 minWidth: { xs: 0, md: 440 },
                 width: { xs: '100%', md: 'auto' },
@@ -193,6 +201,7 @@ export function ManagedDashboardFilters({
           </Box>
         ))}
       </Stack>
+      {entityScopeV2 && headerExtra && <Stack direction="row" sx={{ justifyContent: 'flex-end', mt: 1 }}>{headerExtra}</Stack>}
     </Paper>
   )
 }
@@ -282,7 +291,6 @@ export function ManagedFilterControl({
           search={entityScopeV2 && onSearchOptions && (
             slot === ManagedRequestSlot.ENTITY_IDS || slot === ManagedRequestSlot.CATEGORY
           ) ? { value: searchValue ?? '', onChange: (text) => onSearchOptions(filter.id, text) } : undefined}
-          fullPopulation={entityScopeV2}
         />
       )
 
@@ -306,6 +314,7 @@ export function ManagedFilterControl({
           value={typeof value === 'number' ? value : null}
           onChange={onChange}
           options={options}
+          wrap={entityScopeV2}
         />
       )
 
@@ -335,7 +344,7 @@ export function ManagedFilterControl({
       {optionBacked && (
         <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
           {entityScopeV2 && (slot === ManagedRequestSlot.ENTITY_IDS || slot === ManagedRequestSlot.CATEGORY) ? (
-            <Button size="small" onClick={() => onChange([])}>{`All ${label}`}</Button>
+            <Button size="small" onClick={() => onChange([])}>{filter.unselected_label ?? `All ${label}`}</Button>
           ) : filter.select_all_and_clear && (
             <>
               <Button size="small" disabled={actionsDisabled} onClick={() => onSelectAll?.(filter.id)}>Select all</Button>
@@ -409,7 +418,6 @@ interface MultiSelectControlProps {
   options: OptionValue[]
   invalidValues: string[]
   search?: { value: string; onChange: (text: string) => void }
-  fullPopulation?: boolean
 }
 
 function MultiSelectControl({
@@ -420,10 +428,8 @@ function MultiSelectControl({
   options,
   invalidValues,
   search,
-  fullPopulation,
 }: MultiSelectControlProps) {
-  const emptyHint =
-    fullPopulation ? MANAGED_ALL_SELECTION_LABEL : filter.unselected_label ?? MANAGED_ALL_SELECTION_LABEL
+  const emptyHint = filter.unselected_label ?? MANAGED_ALL_SELECTION_LABEL
   const invalid = invalidValues.length > 0
   const selectAllId = `managed-multiselect-${filter.id}`
   const listRef = useRef<HTMLUListElement>(null)
@@ -514,7 +520,7 @@ function CivilRangeControl({ label, value, onChange, observedRange }: Omit<DateI
   const boundedYears = minimum !== null && maximum !== null && maximum.getFullYear() - minimum.getFullYear() < 150
   return (
     <>
-      <Button variant="outlined" aria-label={label} aria-haspopup="dialog"
+      <Button variant="outlined" aria-label={label} aria-haspopup="dialog" sx={{ width: '100%', minHeight: 40 }}
         aria-expanded={draft !== null} onClick={(event) => setDraft({ start: null, anchor: event.currentTarget })}>
         {value ? `${value.start} – ${value.end}` : label}
       </Button>
@@ -677,9 +683,10 @@ interface SegmentedControlProps {
   value: number | null
   onChange: (value: ManagedControlValue) => void
   options: OptionValue[]
+  wrap?: boolean
 }
 
-function SegmentedControl({ label, value, onChange, options }: SegmentedControlProps) {
+function SegmentedControl({ label, value, onChange, options, wrap }: SegmentedControlProps) {
   const numeric = options
     .map((option) => ({ ...option, year: Number(option.value) }))
     .filter((option) => Number.isFinite(option.year))
@@ -690,9 +697,14 @@ function SegmentedControl({ label, value, onChange, options }: SegmentedControlP
         {label}
       </Typography>
       <ToggleButtonGroup
+        aria-label={label}
         exclusive
         size="small"
         value={value}
+        sx={wrap ? {
+          flexWrap: 'wrap', maxWidth: '100%', gap: 0.5,
+          '& .MuiToggleButtonGroup-grouped.MuiToggleButton-root': { margin: 0, border: '1px solid', borderColor: 'divider', borderRadius: 1 },
+        } : undefined}
         onChange={(_event, next: number | null) => {
           onChange(next)
         }}
