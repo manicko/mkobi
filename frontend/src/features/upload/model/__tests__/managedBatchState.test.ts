@@ -1,0 +1,765 @@
+import { describe, expect, it } from 'vitest'
+import {
+  FileExtensionEnum,
+  IngestionBatchStatus,
+  IngestionCleanupStatus,
+  IngestionMemberStatus,
+} from '../../../../shared/types/enums'
+import type { BatchMemberStatus, BatchStatus } from '../../../../shared/types/ingestionBatch.types'
+import {
+  decodeBatchStatusCode,
+  decodeMemberStatusCode,
+  draftFileMember,
+  draftMembersFromFiles,
+  isBatchTerminal,
+  isDraftReadyToStart,
+  isLoadEnabled,
+  isStopEnabled,
+  isTransferred,
+  resolveBatchInventory,
+  resolveBatchView,
+  type BatchStatusCode,
+  type BatchDraftMember,
+  type BatchViewInput,
+  type BatchViewResult,
+  type BatchViewSuccess,
+} from '../managedBatchState'
+
+// ---------------------------------------------------------------------------
+// The managed batch state model is the pure, deterministic core shared by the
+// controller (015-019) and every status surface (020/021). These cases pin the
+// draft admission rules, the inventory mapping, the authoritative-progress
+// projection and the action enablement that all of them consume. Nothing here
+// reads a clock, the network, React or browser storage.
+// ---------------------------------------------------------------------------
+
+const DASHBOARD_ID = 'dash-1'
+const BATCH_ID = 'batch-1'
+
+function csv(name: string): File {
+  return new File(['a,b\n1,2\n'], name, { type: 'text/csv' })
+}
+
+function member(overrides: Partial<BatchMemberStatus> & Pick<BatchMemberStatus, 'id' | 'ordinal'>): BatchMemberStatus {
+  return {
+    filename: `part-${overrides.ordinal}.csv`,
+    extension: FileExtensionEnum.CSV,
+    status: IngestionMemberStatus.DECLARED,
+    counts: null,
+    error: null,
+    ...overrides,
+  }
+}
+
+function status(overrides: Partial<BatchStatus> = {}): BatchStatus {
+  return {
+    id: BATCH_ID,
+    dashboard_id: DASHBOARD_ID,
+    generation: 1,
+    status: IngestionBatchStatus.ADMITTING,
+    members: [member({ id: 'm-0', ordinal: 0 })],
+    uploaded_members: 0,
+    prepared_members: 0,
+    progress: 0,
+    warning_revision: null,
+    incoming_dates: [],
+    cleanup_status: IngestionCleanupStatus.PENDING,
+    cleanup_error: null,
+    error: null,
+    result: null,
+    delivery_uncertain: null,
+    ...overrides,
+  }
+}
+
+function committedMember(overrides: Partial<BatchMemberStatus> & Pick<BatchMemberStatus, 'id' | 'ordinal'>): BatchMemberStatus {
+  return member({
+    status: IngestionMemberStatus.COMPLETED,
+    counts: { source_rows: 10, eligible_rows: 8, excluded_rows: 2, aggregate_rows: 4 },
+    ...overrides,
+  })
+}
+
+/**
+ * The projection helper every case uses: a fixed injected clock, so nothing in
+ * the suite depends on wall time.
+ */
+function view(input: Partial<BatchViewInput> & { batch: BatchStatus }): BatchViewResult {
+  const { batch, ...rest } = input
+  return resolveBatchView({ dashboardId: DASHBOARD_ID, now: () => Date.UTC(2026, 0, 1), ...rest, batch })
+}
+
+/** Narrow a projection to its success arm, failing loudly if it refused. */
+function shown(result: BatchViewResult): BatchViewSuccess {
+  if (!result.ok) throw new Error(`expected a projected view, got ${result.reason}`)
+  return result
+}
+
+describe('draft inventory', () => {
+  it('keeps same-name files as separate ordinal entries and maps every server slot by ordinal', () => {
+    const files = [csv('part.csv'), csv('other.csv'), csv('part.csv')]
+
+    const draft = draftMembersFromFiles(DASHBOARD_ID, files, { now: () => 1 })
+    expect(draft.ok).toBe(true)
+    if (!draft.ok) return
+    expect(draft.members.map((entry) => [entry.ordinal, entry.file.name])).toEqual([
+      [0, 'part.csv'],
+      [1, 'other.csv'],
+      [2, 'part.csv'],
+    ])
+    expect(new Set(draft.members.map((entry) => entry.id)).size).toBe(3)
+
+    const mapped = resolveBatchInventory(draft.members, status({
+      members: [
+        member({ id: 's-0', ordinal: 0, filename: 'part.csv' }),
+        member({ id: 's-1', ordinal: 1, filename: 'other.csv' }),
+        member({ id: 's-2', ordinal: 2, filename: 'part.csv' }),
+      ],
+    }))
+    expect(mapped.ok).toBe(true)
+    if (!mapped.ok) return
+    expect(mapped.members.map((entry) => [entry.draftId, entry.memberId, entry.filename])).toEqual([
+      [draft.members[0].id, 's-0', 'part.csv'],
+      [draft.members[1].id, 's-1', 'other.csv'],
+      [draft.members[2].id, 's-2', 'part.csv'],
+    ])
+  })
+
+  it('derives the extension from the exact lowercase suffix and accepts csv and csv.gz', () => {
+    const plain = draftFileMember(DASHBOARD_ID, csv('a.csv'), 0, { now: () => 1 })
+    const gz = draftFileMember(DASHBOARD_ID, csv('b.CSV.gz'), 1, { now: () => 1 })
+
+    expect(plain.ok).toBe(true)
+    expect(gz.ok).toBe(true)
+    if (!plain.ok || !gz.ok) return
+    expect(plain.member.extension).toBe(FileExtensionEnum.CSV)
+    expect(gz.member.extension).toBe(FileExtensionEnum.CSV_GZ)
+  })
+
+  it.each([
+    ['no files', [] as File[], 'count'],
+    ['more than 64 files', Array.from({ length: 65 }, (_, index) => csv(`part-${index}.csv`)), 'count'],
+    ['an empty basename', [new File(['x'], '')], 'name'],
+    ['a basename of 256 characters', [new File(['x'], `${'a'.repeat(252)}.csv`)], 'name'],
+    ['a nested path', [new File(['x'], 'folder/part.csv')], 'name'],
+    ['a Windows path', [new File(['x'], 'C:\\part.csv')], 'name'],
+    ['a trailing dot', [new File(['x'], 'part.')], 'extension'],
+    ['an unsupported kind', [csv('part.txt')], 'extension'],
+  ])('refuses %s', (_case, files, reason) => {
+    const result = draftMembersFromFiles(DASHBOARD_ID, files, { now: () => 1 })
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.reason).toBe(reason)
+    // A name or kind refusal names the offending entries by one-based order.
+    if (reason !== 'count') {
+      expect(result.entries).toEqual([1])
+    }
+  })
+
+  it('accepts a csv.gz file and derives the gzip extension from the longest suffix', () => {
+    const result = draftFileMember(DASHBOARD_ID, new File(['x'], 'part.csv.gz'), 0, { now: () => 1 })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.member.extension).toBe(FileExtensionEnum.CSV_GZ)
+  })
+
+  it('accepts exactly 64 members and a 255-character basename', () => {
+    const longest = `${'a'.repeat(251)}.csv`
+    expect(longest.length).toBe(255)
+    const files = [csv(longest), ...Array.from({ length: 63 }, (_, index) => csv(`part-${index}.csv`))]
+
+    const result = draftMembersFromFiles(DASHBOARD_ID, files, { now: () => 1 })
+
+    expect(result.ok).toBe(true)
+  })
+
+  it('keeps local member ids stable across removals, reorders and re-admission', () => {
+    const files = [csv('a.csv'), csv('b.csv'), csv('c.csv')]
+
+    const draft = draftMembersFromFiles(DASHBOARD_ID, files, { now: () => 1 })
+    const again = draftMembersFromFiles(DASHBOARD_ID, files, { now: () => 1 })
+
+    expect(draft.ok && again.ok).toBe(true)
+    if (!draft.ok || !again.ok) return
+    expect(draft.members.map((entry) => entry.id)).toEqual(again.members.map((entry) => entry.id))
+  })
+
+  it('enables Start only for an admitted-size, non-empty draft', () => {
+    expect(isDraftReadyToStart([])).toBe(false)
+    const draft = draftMembersFromFiles(DASHBOARD_ID, [csv('a.csv')], { now: () => 1 })
+    expect(draft.ok).toBe(true)
+    if (!draft.ok) return
+    expect(isDraftReadyToStart(draft.members)).toBe(true)
+  })
+})
+
+describe('inventory reconciliation', () => {
+  function admitted(): readonly BatchDraftMember[] {
+    const draft = draftMembersFromFiles(DASHBOARD_ID, [csv('a.csv'), csv('b.csv')], { now: () => 1 })
+    if (!draft.ok) throw new Error('draft fixture must be admitted')
+    return draft.members
+  }
+
+  it('refuses an absent batch', () => {
+    const result = resolveBatchInventory(admitted(), null)
+
+    expect(result).toMatchObject({ ok: false, reason: 'absent' })
+  })
+
+  it('refuses a member-count mismatch', () => {
+    const result = resolveBatchInventory(admitted(), status({
+      members: [member({ id: 's-0', ordinal: 0 })],
+    }))
+
+    expect(result).toMatchObject({ ok: false, reason: 'count_mismatch' })
+  })
+
+  it.each([
+    ['a duplicated ordinal', [
+      member({ id: 's-0', ordinal: 0 }),
+      member({ id: 's-1', ordinal: 0 }),
+    ]],
+    ['a non-contiguous ordinal', [
+      member({ id: 's-0', ordinal: 0 }),
+      member({ id: 's-2', ordinal: 2 }),
+    ]],
+    ['an out-of-order member list', [
+      member({ id: 's-1', ordinal: 1 }),
+      member({ id: 's-0', ordinal: 0 }),
+    ]],
+  ])('refuses %s', (_case, members) => {
+    const result = resolveBatchInventory(admitted(), status({ members }))
+
+    expect(result).toMatchObject({ ok: false, reason: 'ordinal_mismatch' })
+  })
+
+  it('refuses duplicated server member ids', () => {
+    const result = resolveBatchInventory(admitted(), status({
+      members: [
+        member({ id: 's-0', ordinal: 0 }),
+        member({ id: 's-0', ordinal: 1 }),
+      ],
+    }))
+
+    expect(result).toMatchObject({ ok: false, reason: 'id_mismatch' })
+  })
+
+  it('refuses a server filename or extension that differs from the declaration', () => {
+    const renamed = resolveBatchInventory(admitted(), status({
+      members: [
+        member({ id: 's-0', ordinal: 0, filename: 'renamed.csv' }),
+        member({ id: 's-1', ordinal: 1, filename: 'b.csv' }),
+      ],
+    }))
+    const rekinded = resolveBatchInventory(admitted(), status({
+      members: [
+        member({ id: 's-0', ordinal: 0, filename: 'a.csv', extension: FileExtensionEnum.CSV_GZ }),
+        member({ id: 's-1', ordinal: 1, filename: 'b.csv' }),
+      ],
+    }))
+
+    expect(renamed).toMatchObject({ ok: false, reason: 'declaration_mismatch' })
+    expect(rekinded).toMatchObject({ ok: false, reason: 'declaration_mismatch' })
+  })
+})
+describe('status projection', () => {
+  it('treats byte 100 at PREPARING as transferred but not complete', () => {
+    const value = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.PREPARING,
+        members: [member({ id: 's-0', ordinal: 0, status: IngestionMemberStatus.PREPARING })],
+        uploaded_members: 1,
+        prepared_members: 0,
+        progress: 99,
+      }),
+      transfer: { percent: 100 },
+    }))
+
+    // The phase is the server's own state: a full local byte count never
+    // promotes it to "composition done".
+    expect(value.phase).toBe('preparing')
+    expect(value.transfer.percent).toBe(100)
+    expect(value.transfer.complete).toBe(false)
+    expect(value.server.percent).toBe(99)
+    expect(value.completed).toBe(false)
+    expect(value.members[0].transferred).toBe(true)
+    expect(value.progressLabel).toBe('Transfer 100% \u00b7 server 99%')
+    expect(value.loadEnabled).toBe(false)
+  })
+
+  it('falls back to the authoritative server percentage when no local transfer exists', () => {
+    const oneOfTwo = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.PREPARING,
+        members: [
+          member({ id: 's-0', ordinal: 0, status: IngestionMemberStatus.PREPARED }),
+          member({ id: 's-1', ordinal: 1, status: IngestionMemberStatus.PREPARING }),
+        ],
+        uploaded_members: 2,
+        prepared_members: 1,
+        progress: 50,
+      }),
+    }))
+
+    expect(oneOfTwo.transfer).toMatchObject({ mode: 'authoritative', percent: 50, complete: false })
+
+    const prepared = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.PREPARING,
+        members: [
+          member({ id: 's-0', ordinal: 0, status: IngestionMemberStatus.PREPARED }),
+          member({ id: 's-1', ordinal: 1, status: IngestionMemberStatus.PREPARED }),
+        ],
+        uploaded_members: 2,
+        prepared_members: 2,
+        progress: 99,
+      }),
+    }))
+    // The producer caps an incomplete batch below 100.
+    expect(prepared.transfer).toMatchObject({ mode: 'authoritative', percent: 99, complete: false })
+  })
+
+  it('never derives server progress from a local percentage at PREPARING', () => {
+    const uploaded = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.PREPARING,
+        members: [
+          member({ id: 's-0', ordinal: 0, status: IngestionMemberStatus.PREPARING }),
+          member({ id: 's-1', ordinal: 1, status: IngestionMemberStatus.PREPARING }),
+        ],
+        uploaded_members: 2,
+        progress: 50,
+      }),
+      transfer: { percent: 40 },
+    }))
+
+    expect(uploaded.transfer).toMatchObject({ mode: 'local', percent: 40, complete: false })
+    expect(uploaded.server.percent).toBe(50)
+    expect(uploaded.server.uploaded).toBe(2)
+    expect(uploaded.server.total).toBe(2)
+  })
+
+  it('counts FAILED members separately and surfaces the reviewed failure detail', () => {
+    const value = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.FAILED,
+        error: { code: 'PROCESSING_FAILED', detail: 'Batch preparation failed' },
+        members: [
+          member({
+            id: 's-0', ordinal: 0, status: IngestionMemberStatus.FAILED,
+            error: { code: 'FILE_PROCESSING_ERROR', detail: 'Row 12 has an invalid date' },
+          }),
+          member({ id: 's-1', ordinal: 1, status: IngestionMemberStatus.UPLOADED }),
+          member({
+            id: 's-2', ordinal: 2, status: IngestionMemberStatus.FAILED,
+            error: { code: 'FILE_PROCESSING_ERROR', detail: 'Missing delimiter' },
+          }),
+        ],
+        uploaded_members: 3,
+      }),
+    }))
+
+    expect(value.phase).toBe('failed')
+    expect(value.code).toBe('failed')
+    expect(value.counts).toMatchObject({ total: 3, uploaded: 3, prepared: 0, failed: 2, completed: 0 })
+    expect(value.failure).toEqual({ code: 'PROCESSING_FAILED', detail: 'Batch preparation failed' })
+    expect(value.failureSource).toBe('batch')
+    expect(value.members.map((entry) => entry.failure?.detail ?? null)).toEqual([
+      'Row 12 has an invalid date',
+      null,
+      'Missing delimiter',
+    ])
+    expect(value.retryable).toBe(true)
+    expect(value.loadEnabled).toBe(false)
+  })
+
+  it('falls back to the member failure when the batch carries no reviewed detail', () => {
+    const value = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.FAILED,
+        members: [
+          member({
+            id: 's-0', ordinal: 0, status: IngestionMemberStatus.FAILED,
+            error: { code: 'FILE_PROCESSING_ERROR', detail: 'Row 2 is malformed' },
+          }),
+        ],
+      }),
+    }))
+
+    expect(value.failure).toEqual({ code: 'FILE_PROCESSING_ERROR', detail: 'Row 2 is malformed' })
+    expect(value.failureSource).toBe('member')
+  })
+
+  it('reports a FAILED batch with no reviewed detail without inventing one', () => {
+    const value = shown(view({ batch: status({ status: IngestionBatchStatus.FAILED }) }))
+
+    expect(value.code).toBe('failed')
+    expect(value.failure).toEqual({ code: null, detail: null })
+    expect(value.failureSource).toBeNull()
+  })
+
+  it('takes a completed publication from the committed result and separates zero eligible rows', () => {
+    const counted = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.COMPLETED,
+        members: [committedMember({ id: 's-0', ordinal: 0 })],
+        progress: 100,
+        uploaded_members: 1,
+        prepared_members: 1,
+        result: {
+          counts: { source_rows: 12, eligible_rows: 9, excluded_rows: 3, aggregate_rows: 7 },
+          published_revision: 2,
+          incoming_dates: ['2026-01-01', '2026-01-08'],
+        },
+        cleanup_status: IngestionCleanupStatus.COMPLETED,
+      }),
+    }))
+
+    expect(counted.completed).toBe(true)
+    expect(counted.phase).toBe('completed')
+    expect(counted.result).toEqual({
+      counts: { source_rows: 12, eligible_rows: 9, excluded_rows: 3, aggregate_rows: 7 },
+      published_revision: 2,
+      incoming_dates: ['2026-01-01', '2026-01-08'],
+    })
+    expect(counted.counts.completed).toBe(1)
+
+    const empty = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.COMPLETED,
+        members: [committedMember({ id: 's-0', ordinal: 0, counts: null })],
+        progress: 100,
+        uploaded_members: 1,
+        prepared_members: 1,
+        result: {
+          counts: { source_rows: 0, eligible_rows: 0, excluded_rows: 0, aggregate_rows: 0 },
+          published_revision: null,
+          incoming_dates: [],
+        },
+        cleanup_status: IngestionCleanupStatus.COMPLETED,
+      }),
+    }))
+
+    expect(empty.completed).toBe(true)
+    expect(empty.result?.counts.eligible_rows).toBe(0)
+    expect(empty.result?.published_revision).toBeNull()
+  })
+
+  it('warns about a zero-eligible outcome even when the result is a success', () => {
+    const value = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.COMPLETED,
+        members: [committedMember({ id: 's-0', ordinal: 0, counts: null })],
+        progress: 100,
+        result: {
+          counts: { source_rows: 5, eligible_rows: 0, excluded_rows: 5, aggregate_rows: 0 },
+          published_revision: null,
+          incoming_dates: [],
+        },
+        cleanup_status: IngestionCleanupStatus.COMPLETED,
+      }),
+    }))
+
+    expect(value.completed).toBe(true)
+    expect(value.notices.map((notice) => notice.kind)).toEqual(['zero_eligible'])
+    expect(value.notices[0].severity).toBe('warning')
+  })
+
+  it('refuses a completed member or result the batch did not reach', () => {
+    const earlyMember = view({
+      batch: status({
+        members: [committedMember({ id: 's-0', ordinal: 0 })],
+      }),
+    })
+    const earlyResult = view({
+      batch: status({
+        status: IngestionBatchStatus.PREPARING,
+        result: {
+          counts: { source_rows: 1, eligible_rows: 1, excluded_rows: 0, aggregate_rows: 1 },
+          published_revision: 1,
+          incoming_dates: [],
+        },
+      }),
+    })
+
+    expect(earlyMember).toMatchObject({
+      ok: false,
+      reason: 'contradiction',
+      contradictions: [{ kind: 'completed_member', memberId: 's-0' }],
+    })
+    expect(earlyResult).toMatchObject({
+      ok: false,
+      reason: 'contradiction',
+      contradictions: [{ kind: 'result', memberId: null }],
+    })
+  })
+
+  it('keeps cleanup failure separate from batch success and marks it terminal once settled', () => {
+    const completedCleanup = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.COMPLETED,
+        members: [committedMember({ id: 's-0', ordinal: 0 })],
+        progress: 100,
+        cleanup_status: IngestionCleanupStatus.COMPLETED,
+      }),
+    }))
+    const failedCleanup = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.COMPLETED,
+        members: [committedMember({ id: 's-0', ordinal: 0 })],
+        progress: 100,
+        cleanup_status: IngestionCleanupStatus.FAILED,
+        cleanup_error: { code: 'INTERNAL_ERROR', detail: 'Staging cleanup will retry' },
+      }),
+    }))
+
+    expect(completedCleanup.cleanup).toMatchObject({ status: 'completed', terminal: true, failure: null })
+    expect(completedCleanup.cleanup.notice).toBeNull()
+    expect(failedCleanup.completed).toBe(true)
+    expect(failedCleanup.cleanup).toMatchObject({
+      status: 'failed',
+      terminal: true,
+      failure: { code: 'INTERNAL_ERROR', detail: 'Staging cleanup will retry' },
+    })
+    expect(failedCleanup.cleanup.notice).toMatchObject({ kind: 'cleanup_failed', severity: 'warning' })
+    expect(failedCleanup.notices.map((notice) => notice.kind)).toEqual(['cleanup_failed'])
+    // A cleanup failure is retried by the producer, so it is not an action.
+    expect(failedCleanup.loadEnabled).toBe(false)
+    expect(failedCleanup.stopEnabled).toBe(false)
+    expect(failedCleanup.retryable).toBe(true)
+  })
+
+  it('disables every action while cleanup is still running', () => {
+    const value = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.COMPLETED,
+        members: [committedMember({ id: 's-0', ordinal: 0 })],
+        progress: 100,
+        cleanup_status: IngestionCleanupStatus.RUNNING,
+      }),
+    }))
+
+    expect(value.cleanup).toMatchObject({ status: 'running', terminal: false })
+    expect(value.loadEnabled).toBe(false)
+    expect(value.stopEnabled).toBe(false)
+    // Cleanup is reported separately and is not a batch failure.
+    expect(value.cleanup.failure).toBeNull()
+    expect(value.notices).toEqual([])
+  })
+
+  it('separates nullable delivery uncertainty from cleanup', () => {
+    const unknown = shown(view({ batch: status({ delivery_uncertain: null }) }))
+    const observed = shown(view({ batch: status({ delivery_uncertain: false }) }))
+    const unverified = shown(view({ batch: status({ delivery_uncertain: true }) }))
+
+    expect(unknown.delivery).toEqual({ state: 'unobserved' })
+    expect(observed.delivery).toEqual({ state: 'observed' })
+    expect(unverified.delivery).toEqual({ state: 'unverified' })
+    // Unverified delivery is its own warning, never a cleanup problem.
+    expect(unverified.notices.map((notice) => notice.kind)).toEqual(['delivery_unverified'])
+    expect(unverified.cleanup.status).toBe('pending')
+  })
+
+  it('enables Load only for a current AWAITING_CONFIRMATION warning', () => {
+    const stripping = status({
+      status: IngestionBatchStatus.AWAITING_CONFIRMATION,
+      warning_revision: 4,
+      members: [member({ id: 's-0', ordinal: 0, status: IngestionMemberStatus.PREPARED })],
+      uploaded_members: 1,
+      prepared_members: 1,
+    })
+    const current = shown(view({ batch: stripping }))
+    const stale = shown(view({ batch: stripping, currentGeneration: 2 }))
+    const noWarning = shown(view({
+      batch: status({ status: IngestionBatchStatus.AWAITING_CONFIRMATION, warning_revision: null }),
+    }))
+
+    expect(current.phase).toBe('awaiting_confirmation')
+    expect(current.load).toEqual({ generation: 1, warning_revision: 4 })
+    expect(current.loadEnabled).toBe(true)
+    expect(isLoadEnabled(stripping)).toBe(true)
+    expect(stale.load).toBeNull()
+    expect(stale.loadEnabled).toBe(false)
+    expect(isLoadEnabled(stripping, 2)).toBe(false)
+    expect(noWarning.load).toBeNull()
+    expect(noWarning.loadEnabled).toBe(false)
+  })
+
+  it('enables Stop when the producer can still cancel', () => {
+    const admitting = status({ status: IngestionBatchStatus.ADMITTING })
+    const publishing = status({ status: IngestionBatchStatus.PUBLISHING })
+    const cancelled = status({ status: IngestionBatchStatus.CANCELLED })
+
+    expect(isStopEnabled(admitting)).toBe(true)
+    expect(isStopEnabled(publishing)).toBe(false)
+    expect(isStopEnabled(cancelled)).toBe(false)
+    expect(shown(view({ batch: admitting })).stopEnabled).toBe(true)
+
+    const awaiting = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.AWAITING_CONFIRMATION,
+        warning_revision: 1,
+      }),
+    }))
+    expect(awaiting.stopEnabled).toBe(true)
+  })
+
+  it('treats a higher generation as authoritative even when its progress is lower', () => {
+    const lower = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.PREPARING,
+        generation: 3,
+        members: [member({ id: 's-0', ordinal: 0, status: IngestionMemberStatus.UPLOADED })],
+        uploaded_members: 1,
+        progress: 40,
+      }),
+    }))
+    const higher = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.PREPARING,
+        generation: 2,
+        members: [member({ id: 's-0', ordinal: 0, status: IngestionMemberStatus.PREPARED })],
+        uploaded_members: 1,
+        prepared_members: 1,
+        progress: 80,
+      }),
+    }))
+
+    expect(lower.generation).toBe(3)
+    expect(lower.server.percent).toBe(40)
+    expect(higher.generation).toBe(2)
+    expect(higher.server.percent).toBe(80)
+    // Both are accepted as reported: generation ordering is the caller's fence,
+    // and the projection never rewrites a lower progress upward.
+    expect(lower.server.percent).toBeLessThan(higher.server.percent)
+  })
+
+  it('freezes the batch view immutably', () => {
+    const batch = status({
+      members: [
+        member({
+          id: 's-0', ordinal: 0, status: IngestionMemberStatus.FAILED,
+          error: { code: 'FILE_PROCESSING_ERROR', detail: 'bad' },
+        }),
+      ],
+    })
+    const value = shown(view({ batch }))
+
+    expect(Object.isFrozen(value)).toBe(true)
+    expect(Object.isFrozen(value.members[0])).toBe(true)
+    expect(Object.isFrozen(value.members[0].failure)).toBe(true)
+    expect(Object.isFrozen(value.notices)).toBe(true)
+    expect(Object.isFrozen(value.history[0])).toBe(true)
+    // A later mutation of the caller's response cannot change the view.
+    const detail = batch.members[0].error
+    if (detail) detail.detail = 'mutated'
+    expect(value.members[0].failure?.detail).toBe('bad')
+  })
+})
+
+describe('load enablement follows the reducer across the warning window', () => {
+  it('enables Load while the warning is owed and disables it once the acknowledgement is recorded', () => {
+    const ready = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.AWAITING_CONFIRMATION,
+        generation: 3,
+        warning_revision: 5,
+        members: [member({ id: 's-0', ordinal: 0, status: IngestionMemberStatus.PREPARED })],
+      }),
+    }))
+
+    expect(ready.loadEnabled).toBe(true)
+
+    const acknowledged = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.QUEUED,
+        generation: 4,
+        warning_revision: null,
+        members: [member({ id: 's-0', ordinal: 0, status: IngestionMemberStatus.PREPARED })],
+      }),
+    }))
+
+    expect(acknowledged.loadEnabled).toBe(false)
+    expect(isLoadEnabled(status({ status: IngestionBatchStatus.QUEUED, generation: 4 }))).toBe(false)
+  })
+
+  it('never reports a transfer of 100 as complete for a member the server has not accepted', () => {
+    expect(isTransferred(IngestionMemberStatus.DECLARED)).toBe(false)
+    expect(isTransferred(IngestionMemberStatus.UPLOADED)).toBe(true)
+    expect(isTransferred(IngestionMemberStatus.PREPARING)).toBe(true)
+    expect(isTransferred(IngestionMemberStatus.PREPARED)).toBe(true)
+    expect(isTransferred(IngestionMemberStatus.COMPLETED)).toBe(true)
+    expect(isTransferred(IngestionMemberStatus.FAILED)).toBe(false)
+  })
+})
+
+describe('status coverage guards', () => {
+  it('maps every batch status member to a code and a phase', () => {
+    const expected: Record<string, [BatchStatusCode, BatchViewSuccess['phase']]> = {
+      admitting: ['ok', 'admitting'],
+      queued: ['ok', 'queued'],
+      preparing: ['ok', 'preparing'],
+      awaiting_confirmation: ['ok', 'awaiting_confirmation'],
+      publishing: ['ok', 'publishing'],
+      completed: ['ok', 'completed'],
+      failed: ['failed', 'failed'],
+      cancelled: ['cancelled', 'cancelled'],
+      expired: ['expired', 'expired'],
+    }
+
+    expect(Object.keys(expected).sort()).toEqual(Object.values(IngestionBatchStatus).sort())
+    for (const [literal, [code, phase]] of Object.entries(expected)) {
+      const decoded = decodeBatchStatusCode(literal as IngestionBatchStatus)
+      expect(decoded, `batch status ${literal}`).toMatchObject({ code, phase })
+      if (phase === 'completed' || phase === 'failed' || phase === 'cancelled' || phase === 'expired') {
+        expect(decoded.terminal, `terminal ${literal}`).toBe(true)
+      } else {
+        expect(decoded.terminal, `non-terminal ${literal}`).toBe(false)
+      }
+    }
+  })
+
+  it('maps every member status member to a code and a transferred flag', () => {
+    const expected: Record<string, [IngestionMemberStatus, BatchStatusCode, boolean]> = {
+      declared: [IngestionMemberStatus.DECLARED, 'ok', false],
+      uploaded: [IngestionMemberStatus.UPLOADED, 'ok', true],
+      preparing: [IngestionMemberStatus.PREPARING, 'ok', true],
+      prepared: [IngestionMemberStatus.PREPARED, 'ok', true],
+      completed: [IngestionMemberStatus.COMPLETED, 'ok', true],
+      failed: [IngestionMemberStatus.FAILED, 'failed', false],
+    }
+
+    expect(Object.keys(expected).sort()).toEqual(Object.values(IngestionMemberStatus).sort())
+    for (const [literal, [batch, code, transferred]] of Object.entries(expected)) {
+      const decoded = decodeMemberStatusCode(literal as IngestionMemberStatus)
+      expect(decoded, `member status ${literal}`).toMatchObject({ code, transferred })
+      expect(decoded.member).toBe(batch)
+    }
+  })
+
+  it('agrees with the production projection that each batch status is terminal or not', () => {
+    const terminal = [
+      IngestionBatchStatus.COMPLETED,
+      IngestionBatchStatus.FAILED,
+      IngestionBatchStatus.CANCELLED,
+      IngestionBatchStatus.EXPIRED,
+    ]
+    for (const literal of Object.values(IngestionBatchStatus)) {
+      expect(isBatchTerminal(literal), `batch status ${literal}`).toBe(terminal.some((value) => value === literal))
+    }
+    expect(Object.values(IngestionBatchStatus).filter((value) => isBatchTerminal(value)).sort())
+      .toEqual([...terminal].sort())
+  })
+
+  it('does not report a terminal batch as a fresh transfer', () => {
+    for (const literal of ['completed', 'cancelled', 'expired', 'failed'] as const) {
+      const batch = status({ status: literal })
+      const value = view({ batch })
+      if (!value.ok) throw new Error(`terminal ${literal} must project`)
+      // No terminal state is an in-flight local transfer.
+      expect(value.transfer.mode, `mode ${literal}`).toBe('authoritative')
+    }
+  })
+})

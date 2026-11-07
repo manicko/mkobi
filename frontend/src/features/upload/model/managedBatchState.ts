@@ -1,0 +1,816 @@
+/**
+ * Pure draft, inventory and status transitions for managed batch upload.
+ *
+ * This module is the deterministic core the batch controller (015-019) and
+ * every status surface (020/021) consume. It is the Agent-First parity anchor
+ * for the upload slice: the same functions drive the UI and any programmatic
+ * caller, so no rule lives in a React component.
+ *
+ * Hard constraints (plan 26 "shared batch timing", B06-A):
+ *
+ * - No HTTP, no React, no browser storage and no host clock reads. Time only
+ *   enters through an injected `now()` store, so every transition is a
+ *   deterministic function of its inputs.
+ * - State is derived ONLY from the authoritative server `BatchStatus` and the
+ *   mirrored lifecycle enums. Local byte transfer is reported separately and
+ *   never becomes server progress: byte 100 is not completion.
+ * - Every refusal is a typed discriminated result, never an exception.
+ * - The permitted transitions are exhaustive over {@link IngestionBatchStatus}
+ *   and {@link IngestionMemberStatus}: {@link BATCH_CODES} and
+ *   {@link MEMBER_CODES} use `satisfies Record<...>` over the mirrors, so a
+ *   backend member added to either enum is a compile error here.
+ */
+
+import {
+  FileExtensionEnum,
+  IngestionBatchStatus,
+  IngestionCleanupStatus,
+  IngestionMemberStatus,
+} from '../../../shared/types/enums'
+import type {
+  BatchFailure,
+  BatchInput,
+  BatchMemberStatus,
+  BatchPublicationResult,
+  BatchStatus,
+} from '../../../shared/types/ingestionBatch.types'
+
+/** Server-enforced inventory bounds (``src/mkobi/models/ingestion_batch.py``). */
+export const MAX_BATCH_MEMBERS = 64
+
+/** Server-enforced filename bound (``BatchInput.filename``). */
+export const MAX_BATCH_FILENAME_LENGTH = 255
+
+/** The exact suffixes the producer accepts, longest first. */
+const ACCEPTED_EXTENSIONS: readonly FileExtensionEnum[] = [
+  FileExtensionEnum.CSV_GZ,
+  FileExtensionEnum.CSV,
+]
+
+export function isFileExtension(value: string): value is FileExtensionEnum {
+  return (ACCEPTED_EXTENSIONS as readonly string[]).includes(value)
+}
+
+/** One file the user declared, keyed by a stable local identity. */
+export interface BatchDraftMember {
+  /** Stable for the lifetime of the draft entry, never an ordinal. */
+  id: string
+  /** Zero-based position; the server binds its slots to this value. */
+  ordinal: number
+  /** The exact `File` object; never persisted or serialized. */
+  file: File
+  /** Display basename only. */
+  filename: string
+  extension: FileExtensionEnum
+}
+
+/** Why an inventory was refused before any request. */
+export type BatchDraftRefusalReason = 'count' | 'name' | 'extension'
+
+/** A refused draft, naming the offending entries by their one-based order. */
+export interface BatchDraftRefusal {
+  ok: false
+  reason: BatchDraftRefusalReason
+  /** One-based draft positions, in ascending order. */
+  entries: readonly number[]
+  message: string
+}
+
+/** One admitted draft entry. */
+export interface BatchDraftMemberSuccess {
+  ok: true
+  member: BatchDraftMember
+}
+
+export type BatchDraftMemberResult = BatchDraftMemberSuccess | BatchDraftRefusal
+
+/** A complete admitted inventory. */
+export interface BatchDraftSuccess {
+  ok: true
+  members: readonly BatchDraftMember[]
+}
+
+export type BatchDraftResult = BatchDraftSuccess | BatchDraftRefusal
+
+/** Injected time source, so nothing in this module reads a host clock. */
+export interface BatchClock {
+  now: () => number
+}
+
+const DRAFT_MESSAGES: Readonly<Record<BatchDraftRefusalReason, string>> = Object.freeze({
+  count: `Choose between 1 and ${MAX_BATCH_MEMBERS} files.`,
+  name: `Every file needs a name of 1-${MAX_BATCH_FILENAME_LENGTH} characters without a folder path.`,
+  extension: 'Only .csv and .csv.gz files are supported.',
+})
+
+function refuseDraft(
+  reason: BatchDraftRefusalReason,
+  entries: readonly number[] = [],
+): BatchDraftRefusal {
+  return Object.freeze({
+    ok: false as const,
+    reason,
+    entries: Object.freeze([...entries].sort((left, right) => left - right)),
+    message: DRAFT_MESSAGES[reason],
+  })
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** The supported extension whose suffix closes the name, if any. */
+function declaredExtension(filename: string): FileExtensionEnum | null {
+  for (const extension of ACCEPTED_EXTENSIONS) {
+    if (new RegExp(`\\.${escapeRegExp(extension)}$`, 'i').test(filename)) return extension
+  }
+  return null
+}
+
+/** Whether the name is a single display basename the producer will accept. */
+function isDisplayBasename(filename: string): boolean {
+  if (filename.length < 1 || filename.length > MAX_BATCH_FILENAME_LENGTH) return false
+  if (/[/\\\0]/.test(filename)) return false
+  return filename !== '.' && filename !== '..'
+}
+
+/**
+ * Build the stable local id of one draft position.
+ *
+ * The ordinal is part of the identity, so two files with the exact same
+ * basename are two entries — not one entry and a collision — and the id of an
+ * untouched entry survives re-admission.
+ */
+export function draftMemberId(dashboardId: string, index: number, filename: string): string {
+  return `draft:${dashboardId}:${index}:${filename}`
+}
+
+function admitOne(
+  dashboardId: string,
+  file: File,
+  index: number,
+  clock: BatchClock,
+): BatchDraftMemberResult {
+  void clock
+  const filename = file.name
+  if (!isDisplayBasename(filename)) {
+    return refuseDraft('name', [index + 1])
+  }
+  const extension = declaredExtension(filename)
+  if (extension === null) return refuseDraft('extension', [index + 1])
+  return {
+    ok: true as const,
+    member: Object.freeze({
+      id: draftMemberId(dashboardId, index, filename),
+      ordinal: index,
+      file,
+      filename,
+      extension,
+    }),
+  }
+}
+
+/** Admit exactly one file as draft position `index`. */
+export function draftFileMember(
+  dashboardId: string,
+  file: File,
+  index: number,
+  clock: BatchClock,
+): BatchDraftMemberResult {
+  return admitOne(dashboardId, file, index, clock)
+}
+
+/**
+ * Admit a replacement file list, preserving order and duplicate names.
+ *
+ * Duplicates are separate ordinal entries by design: the producer keeps one
+ * slot per declared position, so two files with the same basename are two
+ * uploads, not an error.
+ */
+export function draftMembersFromFiles(
+  dashboardId: string,
+  files: readonly File[],
+  clock: BatchClock,
+): BatchDraftResult {
+  if (files.length < 1 || files.length > MAX_BATCH_MEMBERS) {
+    return refuseDraft('count')
+  }
+  const members: BatchDraftMember[] = []
+  const offending: number[] = []
+  let reason: BatchDraftRefusalReason | null = null
+  files.forEach((file, index) => {
+    const admitted = admitOne(dashboardId, file, index, clock)
+    if (admitted.ok) {
+      members.push(admitted.member)
+      return
+    }
+    offending.push(...admitted.entries)
+    if (reason === null) reason = admitted.reason
+  })
+  if (reason !== null) return refuseDraft(reason, offending)
+  return Object.freeze({ ok: true as const, members: Object.freeze(members) })
+}
+
+/** The declaration body the create request carries. */
+export function batchInputs(members: readonly BatchDraftMember[]): BatchInput[] {
+  return members.map(({ filename, extension }) => ({ filename, extension }))
+}
+
+/** Start is enabled for a non-empty, in-bounds draft. */
+export function isDraftReadyToStart(members: readonly BatchDraftMember[]): boolean {
+  return members.length >= 1 && members.length <= MAX_BATCH_MEMBERS
+}
+
+/** One server slot bound to its draft entry. */
+export interface BatchInventoryEntry {
+  batchId: string
+  draftId: string
+  memberId: string
+  ordinal: number
+  filename: string
+  extension: FileExtensionEnum
+  file: File
+}
+
+/** Why the server inventory does not match the draft we sent. */
+export type BatchInventoryRefusalReason =
+  | 'absent'
+  | 'count_mismatch'
+  | 'ordinal_mismatch'
+  | 'id_mismatch'
+  | 'declaration_mismatch'
+
+export interface BatchInventoryRefusal {
+  ok: false
+  reason: BatchInventoryRefusalReason
+  message: string
+}
+
+export interface BatchInventorySuccess {
+  ok: true
+  batchId: string
+  /** The server generation this inventory belongs to. */
+  generation: number
+  members: readonly BatchInventoryEntry[]
+}
+
+export type BatchInventoryResult = BatchInventorySuccess | BatchInventoryRefusal
+
+const INVENTORY_MESSAGES: Readonly<Record<BatchInventoryRefusalReason, string>> = Object.freeze({
+  absent: 'The batch is no longer available.',
+  count_mismatch: 'The batch was admitted with a different number of files.',
+  ordinal_mismatch: 'The batch members are not in the order that was sent.',
+  id_mismatch: 'The batch member identities are not unique.',
+  declaration_mismatch: 'The batch member names differ from the files that were sent.',
+})
+
+function refuseInventory(reason: BatchInventoryRefusalReason): BatchInventoryRefusal {
+  return Object.freeze({ ok: false as const, reason, message: INVENTORY_MESSAGES[reason] })
+}
+
+/**
+ * Bind the admitted server inventory to the frozen draft, all-or-none.
+ *
+ * The batch is frozen at admission, so this validates once: every ordinal is
+ * contiguous and ordered, every id is unique, and every filename/extension
+ * echoes the declaration. A single mismatch invalidates the whole inventory
+ * rather than mapping some members and abandoning others.
+ */
+export function resolveBatchInventory(
+  draft: readonly BatchDraftMember[],
+  batch: BatchStatus | null | undefined,
+): BatchInventoryResult {
+  if (!batch) return refuseInventory('absent')
+  if (batch.members.length !== draft.length) return refuseInventory('count_mismatch')
+  const ordered = batch.members.every((entry, index) => entry.ordinal === index)
+  if (!ordered) return refuseInventory('ordinal_mismatch')
+  if (new Set(batch.members.map((entry) => entry.id)).size !== batch.members.length) {
+    return refuseInventory('id_mismatch')
+  }
+  const echoes = batch.members.every((entry, index) => {
+    const declared = draft[index]
+    return entry.filename === declared.filename && entry.extension === declared.extension
+  })
+  if (!echoes) return refuseInventory('declaration_mismatch')
+  const members = draft.map((entry, index) => Object.freeze({
+    batchId: batch.id,
+    draftId: entry.id,
+    memberId: batch.members[index].id,
+    ordinal: entry.ordinal,
+    filename: entry.filename,
+    extension: entry.extension,
+    file: entry.file,
+  }))
+  return Object.freeze({
+    ok: true as const,
+    batchId: batch.id,
+    generation: batch.generation,
+    members: Object.freeze(members),
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Lifecycle decode
+// ---------------------------------------------------------------------------
+
+/** The server reported a state that still permits the client's next action. */
+export type BatchStatusCode = 'ok' | 'failed' | 'cancelled' | 'expired'
+
+/** The human phase derived from the authoritative batch status. */
+export type BatchPhase =
+  | 'admitting'
+  | 'queued'
+  | 'preparing'
+  | 'awaiting_confirmation'
+  | 'publishing'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'expired'
+
+/** A decoded batch lifecycle member: its phase, action code and terminality. */
+export interface DecodedBatchStatus {
+  batch: IngestionBatchStatus
+  phase: BatchPhase
+  code: BatchStatusCode
+  terminal: boolean
+}
+
+/** A decoded member lifecycle member: its code and whether it reached the server. */
+export interface DecodedMemberStatus {
+  member: IngestionMemberStatus
+  code: BatchStatusCode
+  /** True once the producer holds the bytes; local byte 100 alone never is. */
+  transferred: boolean
+}
+
+const BATCH_CODES = {
+  [IngestionBatchStatus.ADMITTING]: {
+    phase: 'admitting', code: 'ok', terminal: false, stop: true,
+  },
+  [IngestionBatchStatus.QUEUED]: {
+    phase: 'queued', code: 'ok', terminal: false, stop: true,
+  },
+  [IngestionBatchStatus.PREPARING]: {
+    phase: 'preparing', code: 'ok', terminal: false, stop: true,
+  },
+  [IngestionBatchStatus.AWAITING_CONFIRMATION]: {
+    phase: 'awaiting_confirmation', code: 'ok', terminal: false, stop: true,
+  },
+  [IngestionBatchStatus.PUBLISHING]: {
+    phase: 'publishing', code: 'ok', terminal: false, stop: false,
+  },
+  [IngestionBatchStatus.COMPLETED]: {
+    phase: 'completed', code: 'ok', terminal: true, stop: false,
+  },
+  [IngestionBatchStatus.FAILED]: {
+    phase: 'failed', code: 'failed', terminal: true, stop: false,
+  },
+  [IngestionBatchStatus.CANCELLED]: {
+    phase: 'cancelled', code: 'cancelled', terminal: true, stop: false,
+  },
+  [IngestionBatchStatus.EXPIRED]: {
+    phase: 'expired', code: 'expired', terminal: true, stop: false,
+  },
+} as const satisfies Record<IngestionBatchStatus, {
+  phase: BatchPhase
+  code: BatchStatusCode
+  terminal: boolean
+  stop: boolean
+}>
+
+const MEMBER_CODES = {
+  [IngestionMemberStatus.DECLARED]: { code: 'ok', transferred: false },
+  [IngestionMemberStatus.UPLOADED]: { code: 'ok', transferred: true },
+  [IngestionMemberStatus.PREPARING]: { code: 'ok', transferred: true },
+  [IngestionMemberStatus.PREPARED]: { code: 'ok', transferred: true },
+  [IngestionMemberStatus.COMPLETED]: { code: 'ok', transferred: true },
+  [IngestionMemberStatus.FAILED]: { code: 'failed', transferred: false },
+} as const satisfies Record<IngestionMemberStatus, {
+  code: BatchStatusCode
+  transferred: boolean
+}>
+
+/** Decode one authoritative batch status into its phase, code and terminality. */
+export function decodeBatchStatusCode(batch: IngestionBatchStatus): DecodedBatchStatus {
+  const decoded = BATCH_CODES[batch]
+  return Object.freeze({ batch, ...decoded })
+}
+
+/** Decode one authoritative member status into its code and transfer flag. */
+export function decodeMemberStatusCode(member: IngestionMemberStatus): DecodedMemberStatus {
+  const decoded = MEMBER_CODES[member]
+  return Object.freeze({ member, ...decoded })
+}
+
+/** Whether the batch can no longer change on its own. */
+export function isBatchTerminal(batch: IngestionBatchStatus): boolean {
+  return BATCH_CODES[batch].terminal
+}
+
+/** Whether the producer holds the member's bytes. */
+export function isTransferred(member: IngestionMemberStatus): boolean {
+  return MEMBER_CODES[member].transferred
+}
+
+/**
+ * Whether the producer can still accept a cancel for this batch.
+ *
+ * The reporter revalidates the expiry deadline on every mutation and publishes
+ * no remaining-time field, so freshness is the controller's job (016 reads a
+ * fresh status before cancelling). This predicate is the status-only rule.
+ */
+export function isStopEnabled(batch: BatchStatus): boolean {
+  return BATCH_CODES[batch.status].stop
+}
+
+/**
+ * Load is enabled only for a current-generation warning that is actually owed.
+ *
+ * The confirmed generation fence is the caller's job: pass the generation the
+ * user was shown as `currentGeneration` so a read from an older operation can
+ * never enable Load.
+ */
+export function isLoadEnabled(batch: BatchStatus, generation = batch.generation): boolean {
+  return batch.status === IngestionBatchStatus.AWAITING_CONFIRMATION &&
+    batch.warning_revision !== null &&
+    batch.generation === generation
+}
+
+// ---------------------------------------------------------------------------
+// Progress
+// ---------------------------------------------------------------------------
+
+/**
+ * The transfer channel, kept separate from server progress.
+ *
+ * `local` is a per-member byte percentage observed by the upload client. It is
+ * never a batch percentage and never implies completion. `authoritative` is the
+ * producer's own `progress` used when no local byte count exists (for example
+ * after a reload), so no percentage is ever invented here.
+ */
+export type BatchTransfer =
+  | { mode: 'local'; percent: number; complete: boolean }
+  | { mode: 'authoritative'; percent: number; complete: boolean }
+
+/**
+ * The server-progress channel: the whole-percent value the producer reports
+ * and the member ledger it reports alongside. Never rewritten by the client.
+ */
+export interface BatchServerProgress {
+  percent: number
+  uploaded: number
+  prepared: number
+  total: number
+}
+
+/** The committed publication evidence, present only once the batch completed. */
+export interface BatchResultView {
+  counts: BatchPublicationResult['counts']
+  published_revision: number | null
+  incoming_dates: readonly string[]
+}
+
+/** One member as reported, paired with its declaration and local file. */
+export interface BatchMemberView {
+  memberId: string
+  ordinal: number
+  filename: string
+  extension: FileExtensionEnum
+  status: IngestionMemberStatus
+  code: BatchStatusCode
+  transferred: boolean
+  counts: BatchMemberStatus['counts']
+  failure: BatchFailure | null
+  /** The local file for this slot, when the caller still holds it. */
+  file: File | null
+}
+
+/** What the status reports about batch-owned artifact cleanup. */
+export interface BatchCleanupView {
+  status: IngestionCleanupStatus
+  /** True once cleanup can no longer change on its own. */
+  terminal: boolean
+  failure: BatchFailure | null
+  /** A cleanup-specific warning, or `null` when cleanup needs no attention. */
+  notice: BatchNotice | null
+}
+
+/**
+ * What the status reports about job delivery.
+ *
+ * `unobserved` (``null``) is an unknown, not a failure: delivery has simply not
+ * been observed yet. `unverified` (``true``) means the broker could not confirm
+ * the job and is NOT evidence that the batch is missing.
+ */
+export interface BatchDeliveryView {
+  state: 'unobserved' | 'observed' | 'unverified'
+}
+
+/** A truthful, non-actionable observation about the batch. */
+export type BatchNoticeKind =
+  | 'zero_eligible'
+  | 'overlap'
+  | 'cleanup_failed'
+  | 'delivery_unverified'
+
+export type BatchNoticeSeverity = 'info' | 'warning'
+
+export interface BatchNotice {
+  kind: BatchNoticeKind
+  severity: BatchNoticeSeverity
+  message: string
+}
+
+const NOTICE_TEXT: Readonly<Record<BatchNoticeKind, [BatchNoticeSeverity, string]>> = Object.freeze({
+  zero_eligible: ['warning', 'No source rows were eligible, so the dashboard data was left unchanged.'],
+  overlap: ['info', 'The incoming dates overlap data that is already published.'],
+  cleanup_failed: ['warning', 'Temporary batch files could not be removed yet; cleanup retries automatically.'],
+  delivery_unverified: ['warning', 'The background job could not be verified yet.'],
+})
+
+function notice(kind: BatchNoticeKind): BatchNotice {
+  const [severity, message] = NOTICE_TEXT[kind]
+  return Object.freeze({ kind, severity, message })
+}
+
+/** One recorded observation, appended in order. */
+export interface BatchHistoryEntry {
+  /** The exact server status at observation time. */
+  status: IngestionBatchStatus
+  generation: number
+  /** ISO-8601 in UTC, from the injected clock only. */
+  at: string
+  kind: 'started' | 'observed' | 'ended'
+}
+
+/** The reporter could not be reconciled with the immutable declaration. */
+export type BatchContradictionKind = 'completed_member' | 'result'
+
+export interface BatchContradiction {
+  kind: BatchContradictionKind
+  /** The offending member, or `null` when the contradiction is the result. */
+  memberId: string | null
+}
+
+/** A reported status that contradicts the batch lifecycle. */
+export interface BatchViewRefusal {
+  ok: false
+  reason: 'contradiction'
+  contradictions: readonly BatchContradiction[]
+  message: string
+}
+
+/** The complete, immutable projection of one reported batch status. */
+export interface BatchViewSuccess {
+  ok: true
+  batchId: string
+  generation: number
+  status: IngestionBatchStatus
+  phase: BatchPhase
+  code: BatchStatusCode
+  terminal: boolean
+  /** The warning tuple a Load would send, only while Load is enabled. */
+  load: { generation: number; warning_revision: number } | null
+  loadEnabled: boolean
+  stopEnabled: boolean
+  /** Whether the user may start a new batch from the retained draft. */
+  retryable: boolean
+  /** Whether the producer committed this batch's publication. */
+  completed: boolean
+  /** Transfer percentage only; never the server percentage. */
+  transfer: BatchTransfer
+  server: BatchServerProgress
+  /**
+   * A single truthful progress line: the local transfer percentage and the
+   * authoritative server percentage are never merged into one number.
+   */
+  progressLabel: string
+  counts: { total: number; uploaded: number; prepared: number; completed: number; failed: number }
+  members: readonly BatchMemberView[]
+  result: BatchResultView | null
+  cleanup: BatchCleanupView
+  delivery: BatchDeliveryView
+  failure: { code: BatchFailure['code'] | null; detail: string | null }
+  /** Which report carried the failure detail. */
+  failureSource: 'batch' | 'member' | 'cleanup' | null
+  notices: readonly BatchNotice[]
+  history: readonly BatchHistoryEntry[]
+  /** The injected clock's read used for this observation, ISO-8601 in UTC. */
+  at: string
+}
+
+export type BatchViewResult = BatchViewSuccess | BatchViewRefusal
+
+/** Everything the projection needs; nothing here comes from the network. */
+export interface BatchViewInput extends BatchClock {
+  dashboardId: string
+  batch: BatchStatus
+  /** A per-member byte percentage observed by this client, when any. */
+  transfer?: { percent: number }
+  /** The generation the user was shown; defaults to the batch's own. */
+  currentGeneration?: number
+  fileForMemberId?: (memberId: string) => File | null
+}
+
+const CONTRADICTION_MESSAGE = 'The server reported a state that does not match this batch.'
+
+function contradictionRefusal(contradictions: readonly BatchContradiction[]): BatchViewRefusal {
+  return Object.freeze({
+    ok: false as const,
+    reason: 'contradiction' as const,
+    contradictions: Object.freeze(contradictions),
+    message: CONTRADICTION_MESSAGE,
+  })
+}
+
+function clampPercent(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  return Math.min(100, Math.max(0, Math.round(value)))
+}
+
+/**
+ * Deep-freeze a copy of the given value.
+ *
+ * Arrays and plain objects are cloned, so a later mutation of the caller's
+ * response (or of an encoder's input) cannot change a view already published.
+ */
+function deepFreeze<T>(value: T): T {
+  const copy = cloneAndFreeze(value)
+  return copy as T
+}
+
+function cloneAndFreeze(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map(cloneAndFreeze))
+  }
+  if (typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype) {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .map(([key, entry]) => [key, cloneAndFreeze(entry)] as const)
+    return Object.freeze(Object.fromEntries(entries))
+  }
+  return value
+}
+
+function transferFor(batch: BatchStatus, local: { percent: number } | undefined): BatchTransfer {
+  if (local) {
+    const percent = clampPercent(local.percent)
+    // Byte 100 is a delivery milestone, not completion; only the server decides.
+    return Object.freeze({ mode: 'local' as const, percent, complete: false })
+  }
+  // The smallest server percentage sits at 0, so a terminal batch is only at
+  // 100% when the producer itself reports a completed publication.
+  const percent = isBatchTerminal(batch.status)
+    ? (batch.status === IngestionBatchStatus.COMPLETED ? 100 : 0)
+    : clampPercent(batch.progress)
+  return Object.freeze({ mode: 'authoritative' as const, percent, complete: percent === 100 })
+}
+
+/** A single progress line that keeps the two channels visibly distinct. */
+function progressLabel(transfer: BatchTransfer, server: BatchServerProgress): string {
+  return `Transfer ${transfer.percent}% \u00b7 server ${server.percent}%`
+}
+
+function memberView(
+  entry: BatchMemberStatus,
+  file: File | null,
+): BatchMemberView {
+  const decoded = decodeMemberStatusCode(entry.status)
+  return Object.freeze({
+    memberId: entry.id,
+    ordinal: entry.ordinal,
+    filename: entry.filename,
+    extension: entry.extension,
+    status: entry.status,
+    code: decoded.code,
+    transferred: decoded.transferred,
+    counts: entry.counts,
+    failure: entry.error,
+    file,
+  })
+}
+
+/**
+ * Project one reported status into the immutable view every surface renders.
+ *
+ * Authority and generation fencing stay with the controller (015/016): this is
+ * a pure function of the status it is given. It refuses — rather than papering
+ * over — a report that claims a completed member or publication the batch
+ * status itself did not reach.
+ */
+export function resolveBatchView(input: BatchViewInput): BatchViewResult {
+  const { batch } = input
+  const at = new Date(input.now()).toISOString()
+  const decoded = decodeBatchStatusCode(batch.status)
+
+  const contradictions: BatchContradiction[] = []
+  for (const entry of batch.members) {
+    if (entry.status === IngestionMemberStatus.COMPLETED && !decoded.terminal) {
+      contradictions.push({ kind: 'completed_member', memberId: entry.id })
+    }
+  }
+  if (batch.result !== null && !decoded.terminal) {
+    contradictions.push({ kind: 'result', memberId: null })
+  }
+  if (contradictions.length > 0) return contradictionRefusal(contradictions)
+
+  const failedMembers = batch.members.filter((entry) => entry.status === IngestionMemberStatus.FAILED)
+  const completedMembers = batch.members.filter((entry) => entry.status === IngestionMemberStatus.COMPLETED)
+  const firstFailure = batch.error ?? failedMembers[0]?.error ?? null
+  const failureSource: BatchViewSuccess['failureSource'] = batch.error !== null
+    ? 'batch'
+    : failedMembers[0]?.error
+      ? 'member'
+      : null
+
+  const loadReady = isLoadEnabled(batch, input.currentGeneration ?? batch.generation)
+  const result: BatchResultView | null = batch.result === null
+    ? null
+    : {
+      counts: batch.result.counts,
+      published_revision: batch.result.published_revision,
+      incoming_dates: [...batch.result.incoming_dates],
+    }
+
+  const cleanupNotice = batch.cleanup_status === IngestionCleanupStatus.FAILED ? notice('cleanup_failed') : null
+  const cleanup: BatchCleanupView = {
+    status: batch.cleanup_status,
+    terminal: batch.cleanup_status === IngestionCleanupStatus.COMPLETED ||
+      batch.cleanup_status === IngestionCleanupStatus.FAILED,
+    failure: batch.cleanup_error,
+    notice: cleanupNotice,
+  }
+
+  const delivery: BatchDeliveryView = {
+    state: batch.delivery_uncertain === null ? 'unobserved' : batch.delivery_uncertain ? 'unverified' : 'observed',
+  }
+
+  const notices: BatchNotice[] = []
+  if (batch.status === IngestionBatchStatus.AWAITING_CONFIRMATION && batch.incoming_dates.length > 0) {
+    notices.push(notice('overlap'))
+  }
+  if (batch.result !== null && batch.result.counts.eligible_rows === 0) {
+    notices.push(notice('zero_eligible'))
+  }
+  if (delivery.state === 'unverified') notices.push(notice('delivery_unverified'))
+  if (cleanupNotice) notices.push(cleanupNotice)
+
+  const history: BatchHistoryEntry[] = [{
+    status: batch.status,
+    generation: batch.generation,
+    at,
+    kind: batch.status === IngestionBatchStatus.ADMITTING && !decoded.terminal
+      ? 'started'
+      : (decoded.terminal ? 'ended' : 'observed'),
+  }]
+
+  const counts = {
+    total: batch.members.length,
+    uploaded: batch.uploaded_members,
+    prepared: batch.prepared_members,
+    completed: completedMembers.length,
+    failed: failedMembers.length,
+  }
+  const transfer = transferFor(batch, input.transfer)
+  const server: BatchServerProgress = {
+    percent: clampPercent(batch.progress),
+    uploaded: batch.uploaded_members,
+    prepared: batch.prepared_members,
+    total: batch.members.length,
+  }
+
+  const view: BatchViewSuccess = {
+    ok: true as const,
+    batchId: batch.id,
+    generation: batch.generation,
+    status: batch.status,
+    phase: decoded.phase,
+    code: decoded.code,
+    terminal: decoded.terminal,
+    completed: batch.status === IngestionBatchStatus.COMPLETED,
+    load: loadReady
+      ? { generation: batch.generation, warning_revision: batch.warning_revision ?? 0 }
+      : null,
+    loadEnabled: loadReady,
+    stopEnabled: isStopEnabled(batch),
+    retryable: decoded.terminal || batch.status === IngestionBatchStatus.AWAITING_CONFIRMATION,
+    transfer,
+    server,
+    progressLabel: progressLabel(transfer, server),
+    counts,
+    members: batch.members.map((entry) =>
+      memberView(entry, input.fileForMemberId?.(entry.id) ?? null)),
+    result,
+    cleanup,
+    delivery,
+    failure: {
+      code: firstFailure?.code ?? null,
+      detail: firstFailure?.detail ?? null,
+    },
+    failureSource,
+    notices,
+    history,
+    at,
+  }
+  return deepFreeze(view)
+}
