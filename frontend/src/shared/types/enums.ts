@@ -90,15 +90,11 @@ export type BarmodeEnum = (typeof BarmodeEnum)[keyof typeof BarmodeEnum]
  * not an undocumented absence.
  */
 export const SERVER_ONLY_FAMILIES = [
-  'IngestionBatchStatus',
-  'IngestionMemberStatus',
-  'IngestionCleanupStatus',
   'IngestionDeliveryStatus',
   'LeaseAcquisitionResult',
   'ReconcilerLeaseState',
   'EnvironmentEnum',
   'MimeTypeEnum',
-  'FileExtensionEnum',
   'ButtonVariant',
   'ComponentSize',
   'OrientationEnum',
@@ -286,3 +282,59 @@ export const PackageChartKind = {
   SCATTER: 'scatter',
 } as const
 export type PackageChartKind = (typeof PackageChartKind)[keyof typeof PackageChartKind]
+
+/**
+ * Supported managed-ingestion input kinds, mirroring the backend
+ * ``FileExtensionEnum`` (``src/mkobi/models/enums.py``). The value is the bare
+ * extension without a leading dot, so a filename suffix is
+ * ``'.' + FileExtensionEnum.CSV_GZ``.
+ */
+export const FileExtensionEnum = { CSV: 'csv', CSV_GZ: 'csv.gz' } as const
+export type FileExtensionEnum = (typeof FileExtensionEnum)[keyof typeof FileExtensionEnum]
+
+/**
+ * Durable managed-ingestion batch lifecycle, mirroring the backend
+ * ``IngestionBatchStatus`` (``src/mkobi/models/enums.py``). Mirrored
+ * client-visible so the batch controller (015) and status surfaces branch on a
+ * typed value instead of hardcoded string literals (project Rule 10, StrEnum).
+ */
+export const IngestionBatchStatus = {
+  ADMITTING: 'admitting',
+  QUEUED: 'queued',
+  PREPARING: 'preparing',
+  AWAITING_CONFIRMATION: 'awaiting_confirmation',
+  PUBLISHING: 'publishing',
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+  CANCELLED: 'cancelled',
+  EXPIRED: 'expired',
+} as const
+export type IngestionBatchStatus = (typeof IngestionBatchStatus)[keyof typeof IngestionBatchStatus]
+
+/**
+ * Per-member preparation state, mirroring the backend ``IngestionMemberStatus``
+ * (``src/mkobi/models/enums.py``). Preparation is separate from committed
+ * publication, so ``PREPARED`` does not mean the member's rows are visible.
+ */
+export const IngestionMemberStatus = {
+  DECLARED: 'declared',
+  UPLOADED: 'uploaded',
+  PREPARING: 'preparing',
+  PREPARED: 'prepared',
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+} as const
+export type IngestionMemberStatus = (typeof IngestionMemberStatus)[keyof typeof IngestionMemberStatus]
+
+/**
+ * Independently retryable cleanup of batch-owned artifacts, mirroring the
+ * backend ``IngestionCleanupStatus`` (``src/mkobi/models/enums.py``). A failed
+ * cleanup does not undo an already committed publication.
+ */
+export const IngestionCleanupStatus = {
+  PENDING: 'pending',
+  RUNNING: 'running',
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+} as const
+export type IngestionCleanupStatus = (typeof IngestionCleanupStatus)[keyof typeof IngestionCleanupStatus]

@@ -25,6 +25,10 @@ import {
   DashboardQueryValueReason,
   PackageControlKind,
   PackageChartKind,
+  IngestionBatchStatus,
+  IngestionMemberStatus,
+  IngestionCleanupStatus,
+  FileExtensionEnum,
   SERVER_ONLY_FAMILIES,
   CLIENT_ONLY_FAMILIES,
 } from '../enums'
@@ -108,6 +112,10 @@ describe('cross-tier enum parity', () => {
   DashboardQueryValueReason,
   PackageControlKind,
   PackageChartKind,
+  IngestionBatchStatus,
+  IngestionMemberStatus,
+  IngestionCleanupStatus,
+  FileExtensionEnum,
   }
   const mirrored = mirroredFamilies(backend, client)
   const serverOnly = Object.keys(backend).filter((name) => !(name in client))
@@ -138,6 +146,57 @@ describe('cross-tier enum parity', () => {
       expect(SERVER_ONLY_FAMILIES as readonly string[]).not.toContain(family)
       expect(CLIENT_ONLY_FAMILIES as readonly string[]).not.toContain(family)
     }
+  })
+
+  it.each([
+    'IngestionBatchStatus',
+    'IngestionMemberStatus',
+    'IngestionCleanupStatus',
+    'FileExtensionEnum',
+  ])('mirrors %s in both directions', (family) => {
+    expect(client[family]).toEqual(backend[family])
+    expect(Object.keys(client[family])).toEqual(Object.keys(backend[family]))
+  })
+
+  // D-08-3 negative contract: delivery status is internal to the producer and
+  // must stay server-only, so no client can branch on broker observations.
+  it('keeps IngestionDeliveryStatus server-only (D-08-3)', () => {
+    expect(backend.IngestionDeliveryStatus).toBeDefined()
+    expect(SERVER_ONLY_FAMILIES as readonly string[]).toContain('IngestionDeliveryStatus')
+    expect(client).not.toHaveProperty('IngestionDeliveryStatus')
+  })
+
+  it('exposes the exact batch lifecycle members the client consumes', () => {
+    expect(IngestionBatchStatus.AWAITING_CONFIRMATION).toBe('awaiting_confirmation')
+    expect(IngestionBatchStatus.CANCELLED).toBe('cancelled')
+    expect(IngestionBatchStatus.EXPIRED).toBe('expired')
+    expect(IngestionMemberStatus.PREPARED).toBe('prepared')
+    expect(IngestionCleanupStatus.RUNNING).toBe('running')
+    expect(FileExtensionEnum.CSV_GZ).toBe('csv.gz')
+  })
+
+  // A mirror that is exported but forgotten in the `client` literal would be
+  // invisible to the assertions above. Compare the actual module exports with
+  // the hand-maintained literal so that gap cannot open silently, then prove
+  // the two explicit lists still classify every backend family exactly once.
+  it('classifies every backend family exactly once', async () => {
+    const mod = (await import('../enums')) as Record<string, unknown>
+    const mirroredBySource = Object.keys(mod).filter(
+      (name) =>
+        name in backend &&
+        !(CLIENT_ONLY_FAMILIES as readonly string[]).includes(name) &&
+        !Array.isArray(mod[name]) &&
+        typeof mod[name] === 'object',
+    )
+    // FileUploadStatus is client-only by definition, so the mirrored set is
+    // the client literal without it.
+    const clientBacked = Object.keys(client).filter(
+      (name) => !(CLIENT_ONLY_FAMILIES as readonly string[]).includes(name),
+    )
+    expect(clientBacked.sort()).toEqual(mirroredBySource.sort())
+    const declared = [...mirroredBySource, ...SERVER_ONLY_FAMILIES]
+    expect(declared).toHaveLength(new Set(declared).size)
+    expect(declared.sort()).toEqual(Object.keys(backend).sort())
   })
 })
 
