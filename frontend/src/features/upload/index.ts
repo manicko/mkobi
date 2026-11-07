@@ -8,6 +8,7 @@
  */
 
 export {
+  OBSERVATION_LIMITS,
   activeManagedBatchLaneCount,
   createManagedBatchController,
   managedBatchStatusKey,
@@ -24,7 +25,12 @@ export {
   type ManagedBatchFailure,
   type ManagedBatchFailureKind,
   type ManagedBatchFaultKind,
+  type ManagedBatchObservationCommands,
+  type ManagedBatchObservationSignal,
+  type ManagedBatchObservationSnapshot,
+  type ManagedBatchObservationStop,
   type ManagedBatchPhase,
+  type ManagedBatchReconciliationCommands,
   type ManagedBatchRefusalReason,
   type ManagedBatchRequestOptions,
   type ManagedBatchSnapshot,

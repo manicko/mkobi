@@ -115,7 +115,41 @@ export interface ManagedBatchControllerPorts {
   identity: () => ManagedBatchControllerIdentity
   /** The injected clock, in epoch milliseconds. */
   clock: () => number
+  /** The injected foreground timer. Defaults to the host `setTimeout`. */
+  setTimeout?: (callback: () => void, delayMs: number) => number
+  /** The injected foreground timer cancel. Defaults to the host `clearTimeout`. */
+  clearTimeout?: (handle: number) => void
 }
+
+// ---------------------------------------------------------------------------
+// Observation budget (plan 26 "shared batch timing contract")
+// ---------------------------------------------------------------------------
+
+/**
+ * Every finite observation bound, as constants so a test and a caller read the
+ * same numbers instead of restating them.
+ */
+export const OBSERVATION_LIMITS = Object.freeze({
+  /** Delay between two polls after a settled healthy foreground read. */
+  pollIntervalMs: 2_000,
+  /** Hard cap on polls after that settled read, so the loop cannot run forever. */
+  maxPollReads: 300,
+  /** The 15-minute observation budget measured from the first poll. */
+  pollBudgetMs: 900_000,
+  /** Backoff after each transient read; the fourth transient pauses the loop. */
+  transientBackoffMs: Object.freeze([2_000, 5_000, 10_000]),
+  /** The largest finite `Retry-After` a transient read may request. */
+  maxRetryAfterMs: 30_000,
+  /** Reads on a normal budget that is counting down, never reset. */
+  boundedReads: 3,
+  /** The visible window in which those bounded reads are allowed. */
+  boundedWindowMs: 45_000,
+  /** Reads that reconcile a dispatch whose outcome is unknown. */
+  uncertainReads: 3,
+  /** How long an uncertain dispatch may be reconciled. */
+  uncertainWindowMs: 45_000,
+})
+
 
 // ---------------------------------------------------------------------------
 // Ownership registry
@@ -167,6 +201,7 @@ export type ManagedBatchRefusalReason =
   | 'frozen'
   | 'unknown_member'
   | 'invalid_ordinal'
+  | 'budget'
 
 /** Any refusal plus every classified failure kind. */
 export type ManagedBatchCommandReason = ManagedBatchRefusalReason | ManagedBatchFailureKind
@@ -214,10 +249,81 @@ export interface ManagedBatchSnapshot {
   readonly fault: ManagedBatchFailure | null
   /** The transfer percentage of each member uploading now, by server member id. */
   readonly progress: Readonly<Record<string, number>>
+  /** The observed state of the foreground read loop. */
+  readonly observation: ManagedBatchObservationSnapshot
+  /** Whether the surface that drives observation is showing. Defaults to visible. */
+  readonly visible: boolean
   /** The lane epoch; incremented by every published update. */
   readonly epoch: number
   readonly disposed: boolean
   readonly revoked: boolean
+}
+
+/**
+ * What the read channel knows right now, kept apart from the server's status.
+ *
+ * `signal` is `null` when a server normal answer is the latest word (a healthy
+ * status or an authoritative `FAILED`). `transient` is a failure that may
+ * resolve on its own; `transport_unknown` is a dispatched read whose answer was
+ * never received, and it is NEVER a server failure. The last published `view`
+ * stays in place through both, so a gap cannot be shown as `FAILED`.
+ */
+export type ManagedBatchObservationSignal =
+  | 'healthy'
+  | 'transient'
+  | 'transport_unknown'
+  | null
+
+/** Why the demand-driven read loop is not running. */
+export type ManagedBatchObservationStop =
+  | 'terminal'
+  | 'transient_exhausted'
+  | 'budget'
+  | 'not_found'
+  | 'forbidden'
+  | 'hidden'
+  | 'disposed'
+  | 'revoked'
+
+/** The observable state of bounded status observation. */
+export interface ManagedBatchObservationSnapshot {
+  /** Whether a read is dispatched or a timer is scheduled. */
+  readonly active: boolean
+  /** The latest read outcome; see {@link ManagedBatchObservationSignal}. */
+  readonly signal: ManagedBatchObservationSignal
+  /** Transient failures since the last healthy read, in the current backoff. */
+  readonly retries: number
+  /** Status reads dispatched by the current observation run. */
+  readonly reads: number
+  /** Why observation stopped, or `null` while it runs. */
+  readonly stop: ManagedBatchObservationStop | null
+  /** Reconciliation reads still held by the unknown-write budget. */
+  readonly uncertainReadsRemaining: number
+}
+
+/** The command surface of the bounded observation loop. */
+export interface ManagedBatchObservationCommands {
+  /** Read the known batch now and keep polling it while it is not terminal. */
+  observeKnownBatch(sessionRevision: number): Promise<ManagedBatchCommandResult>
+  /** Tell the lane whether its surface is showing; hiding pauses the loop. */
+  setVisible(visible: boolean): void
+  /** One foreground focus: a coalesced read, or nothing when one is already running. */
+  focus(): void
+  /** Cancel the read in flight and every scheduled poll. Sends nothing. */
+  abortObservation(): void
+}
+
+/** The reconciliation surface for a write whose outcome is unknown (017/019). */
+export interface ManagedBatchReconciliationCommands {
+  /**
+   * Mark that a write was dispatched without a proven outcome, which arms the
+   * finite read budget. Returns false when the lane cannot own it.
+   */
+  beginUncertainWrite(sessionRevision: number): boolean
+  /** Whether one reconciliation read is still allowed right now. */
+  afterUncertainWrite(): boolean
+  /** The reconciliation reads still held by the budget at this moment. */
+  uncertainReadsRemaining(): number
 }
 
 function isTransferPhase(phase: ManagedBatchPhase): boolean {
@@ -229,7 +335,8 @@ function isTransferPhase(phase: ManagedBatchPhase): boolean {
 // ---------------------------------------------------------------------------
 
 /** The imperative command surface of one lane. */
-export interface ManagedBatchController {
+export interface ManagedBatchController
+  extends ManagedBatchObservationCommands, ManagedBatchReconciliationCommands {
   /** The controller-owned status cache key of `batchId` (default: the known batch). */
   statusKey(batchId?: string | null): ManagedBatchStatusKey | null
 
@@ -276,6 +383,29 @@ interface LaneState {
   inFlight: Promise<ManagedBatchCommandResult> | null
 }
 
+/** The read loop's own state, separate from what the server reported. */
+interface ObservationState {
+  /** The id of the latest run started; a run token is never reused. */
+  sequence: number
+  /** The live run token, or `0` when no run is active. */
+  token: number
+  timer: number | null
+  /** The operation id of the read in flight, when one is dispatching. */
+  readOperationId: number | null
+  /** Whether the read that settled last was the first poll's foreground read. */
+  pollArmed: boolean
+  visible: boolean
+  signal: ManagedBatchObservationSignal
+  retries: number
+  reads: number
+  startedAt: number | null
+  stop: ManagedBatchObservationStop | null
+  /** The one read coalesced from foreground events, when any. */
+  foreground: Promise<ManagedBatchCommandResult> | null
+  /** The unknown-write reconciliation budget; `null` when no write is uncertain. */
+  uncertain: { readsAt: number[] } | null
+}
+
 /** The phase a batch's authoritative status implies once a transfer settles. */
 function restPhase(status: BatchStatus): ManagedBatchPhase {
   return isBatchTerminal(status.status) ? 'idle' : 'observing'
@@ -316,6 +446,55 @@ function rejection(
   return Object.freeze({ ok: false as const, reason, ...extra })
 }
 
+// ---------------------------------------------------------------------------
+// Observation helpers
+// ---------------------------------------------------------------------------
+
+/** A finite `Retry-After` header value in milliseconds, read only when present. */
+function finiteRetryAfterMs(error: unknown): number | null {
+  if (typeof error !== 'object' || error === null || !('response' in error)) return null
+  const response = (error as { response?: { headers?: unknown } }).response
+  if (typeof response !== 'object' || response === null) return null
+  const headers = response.headers
+  if (typeof headers !== 'object' || headers === null) return null
+  const raw = (headers as Record<string, unknown>)['retry-after']
+  if (typeof raw !== 'string' && typeof raw !== 'number') return null
+  const seconds = Number(raw)
+  if (!Number.isFinite(seconds) || seconds < 0) return null
+  return Math.round(seconds * 1000)
+}
+
+/**
+ * Scheduled delay after one transient read, or `null` when the rung is spent.
+ *
+ * The backoff ladder is 2, 5 and 10 seconds; a fourth consecutive transient
+ * read has no rung and pauses the loop. A finite `Retry-After` up to 30
+ * seconds raises the rung, never shortens it, so a server cannot speed the
+ * loop past the contract.
+ */
+function transientDelay(retries: number, cause: unknown): number | null {
+  const base = retries > 0 ? OBSERVATION_LIMITS.transientBackoffMs[retries - 1] : undefined
+  if (base === undefined) return null
+  const requested = finiteRetryAfterMs(cause)
+  if (requested !== null && requested <= OBSERVATION_LIMITS.maxRetryAfterMs) {
+    return Math.max(base, requested)
+  }
+  return base
+}
+
+/**
+ * Pause conditions that end observation for this run, never retried.
+ *
+ * A refusal to answer is not a server failure: 401/403/404 end the run and
+ * the lane keeps the last published view.
+ */
+function pauseStop(failure: ManagedBatchFailure): ManagedBatchObservationStop | null {
+  if (failure.status === 404 || failure.kind === 'not_found') return 'not_found'
+  if (failure.status === 403 || failure.kind === 'forbidden') return 'forbidden'
+  if (failure.status === 401) return 'forbidden'
+  return null
+}
+
 /**
  * Create the one lane for `ports.identity()`.
  *
@@ -327,6 +506,10 @@ export function createManagedBatchController(
 ): ManagedBatchCreateResult {
   const identity = Object.freeze({ ...ports.identity() })
   const api = ports.api ?? ingestionBatchApi
+  const clock = ports.clock
+  const scheduleTimeout = ports.setTimeout ??
+    ((callback: () => void, delayMs: number) => Number(setTimeout(callback, delayMs)))
+  const cancelTimeout = ports.clearTimeout ?? ((handle: number) => clearTimeout(handle))
   const key = laneKey(identity)
   let lanes = LANES.get(ports.storage)
   if (lanes?.has(key)) {
@@ -353,8 +536,54 @@ export function createManagedBatchController(
     inFlight: null,
   }
 
+  const observation: ObservationState = {
+    sequence: 0,
+    token: 0,
+    timer: null,
+    readOperationId: null,
+    pollArmed: false,
+    visible: true,
+    signal: null,
+    retries: 0,
+    reads: 0,
+    startedAt: null,
+    stop: null,
+    foreground: null,
+    uncertain: null,
+  }
+
   const listeners = new Set<() => void>()
   let snapshot: ManagedBatchSnapshot = buildSnapshot()
+
+  /**
+   * The unknown-write reconciliation budget: reads left, refusing past the window.
+   *
+   * At most three reads are allowed in any 45-second window. An empty slot is
+   * opened on first use, and every consumed read is stamped in order, so a
+   * fourth read inside the window is refused while the budget genuinely
+   * restores once the third read's 45 seconds have passed.
+   */
+  function uncertainRemaining(): number {
+    const window = OBSERVATION_LIMITS.uncertainWindowMs
+    const limit = OBSERVATION_LIMITS.uncertainReads
+    const now = clock()
+    const budget = observation.uncertain
+    if (budget === null) return limit
+    const live = budget.readsAt.filter((at) => now - at < window)
+    if (live.length !== budget.readsAt.length) budget.readsAt = live
+    return Math.max(0, limit - live.length)
+  }
+
+  function buildObservation(): ManagedBatchObservationSnapshot {
+    return Object.freeze({
+      active: observation.token > 0 && !state.disposed && !state.revoked,
+      signal: observation.signal,
+      retries: observation.retries,
+      reads: observation.reads,
+      stop: observation.stop,
+      uncertainReadsRemaining: uncertainRemaining(),
+    })
+  }
 
   function buildSnapshot(): ManagedBatchSnapshot {
     return Object.freeze({
@@ -367,6 +596,8 @@ export function createManagedBatchController(
       view: state.view,
       fault: state.fault,
       progress: state.progress,
+      observation: buildObservation(),
+      visible: observation.visible,
       epoch: state.epoch,
       disposed: state.disposed,
       revoked: state.revoked,
@@ -404,6 +635,44 @@ export function createManagedBatchController(
     return null
   }
 
+  // -- Observation teardown ------------------------------------------------
+
+  /**
+   * End the running observation: no timer and no read may continue.
+   *
+   * The token is cleared rather than advanced, so no response that settles
+   * afterwards can match a live run. The read in flight is aborted; nothing
+   * new is ever sent and no reason is recorded.
+   */
+  function endObservation(): void {
+    observation.token = 0
+    if (observation.timer !== null) {
+      cancelTimeout(observation.timer)
+      observation.timer = null
+    }
+    const readOperationId = observation.readOperationId
+    observation.readOperationId = null
+    observation.foreground = null
+    if (readOperationId !== null && state.operationId === readOperationId) state.abort?.abort()
+  }
+
+  /** End observation and freeze why it stopped. */
+  function stopObservation(stop: ManagedBatchObservationStop): void {
+    endObservation()
+    observation.stop = stop
+  }
+
+  /**
+   * Whether the busy slot is held by a read rather than a write.
+   *
+   * Reads are idempotent, so a second one may overlap the first: the newer
+   * operation wins and the older answer is dropped as stale. Writes stay
+   * exclusive, so a read can never overlap a transfer.
+   */
+  function isReadInFlight(): boolean {
+    return observation.readOperationId !== null && state.operationId === observation.readOperationId
+  }
+
   // -- Teardown ------------------------------------------------------------
 
   const unsubscribers: Array<() => void> = []
@@ -437,6 +706,7 @@ export function createManagedBatchController(
   function dispose(): void {
     if (state.disposed) return
     state.disposed = true
+    stopObservation('disposed')
     state.phase = 'disposed'
     abortInFlight()
     stopListeners()
@@ -451,11 +721,13 @@ export function createManagedBatchController(
   /**
    * Synchronously end this lane after its authority was revoked.
    *
-   * Revocation sends nothing by itself: the transfer is aborted, listeners are
-   * released and the lane is removed, but no Cancel request is ever issued.
+   * Revocation sends nothing by itself: observation stops, the transfer is
+   * aborted, listeners are released and the lane is removed, but no Cancel
+   * request is ever issued.
    */
   function revoke(): void {
     if (state.disposed || state.revoked) return
+    stopObservation('revoked')
     state.revoked = true
     state.phase = 'revoked'
     abortInFlight()
@@ -500,7 +772,13 @@ export function createManagedBatchController(
     if (state.batchId !== null && batch.id !== state.batchId) {
       return contractFailure('The response names another batch.', batch)
     }
-    const view = resolveBatchView({ dashboardId: identity.dashboardId, batch, now: ports.clock })
+    // A same-batch reply from a generation older than the published one is a
+    // stale read: it neither advances nor rolls back the current view.
+    const current = state.view
+    if (current?.ok === true && batch.generation < current.generation) {
+      return contractFailure('The response reports an older batch generation.', batch)
+    }
+    const view = resolveBatchView({ dashboardId: identity.dashboardId, batch, now: clock })
     state.batchId = batch.id
     state.fault = null
     state.view = view
@@ -606,7 +884,7 @@ export function createManagedBatchController(
       applyDraft([])
       return refusal('stale_draft')
     }
-    const admitted = draftMembersFromFiles(identity.dashboardId, files, { now: ports.clock })
+    const admitted = draftMembersFromFiles(identity.dashboardId, files, { now: clock })
     if (!admitted.ok) return rejection('stale_draft', { result: admitted.reason })
     return applyDraft(admitted.members)
   }
@@ -736,42 +1014,304 @@ export function createManagedBatchController(
     return null
   }
 
-  // -- refreshStatus -------------------------------------------------------
+  // -- Bounded read ---------------------------------------------------------
 
-  function refreshStatus(revision: number): Promise<ManagedBatchCommandResult> {
+  /**
+   * Whether one read may dispatch at all right now.
+   *
+   * An id that the lane does not own remains explicitly unknown and sends
+   * nothing. A hidden surface and terminal history never read. The returned
+   * refusal is the typed outcome the caller gets.
+   */
+  function readAdmission(startedBy: 'observe' | 'refresh'): ManagedBatchCommandResult | null {
+    if (state.disposed) return refusal('disposed')
+    if (state.revoked) return refusal('revoked')
+    if (!isAuthorityCurrent()) return refusal('stale_session')
+    if (state.inFlight && !isReadInFlight()) return refusal('busy')
+    if (state.batchId === null) return refusal('zero_owner')
+    if (!observation.visible) return refusal('budget')
+    const current = state.view
+    if (current?.ok === true && current.terminal) return refusal('budget')
+    if (startedBy === 'refresh' && uncertainRemaining() === 0) return refusal('budget')
+    return null
+  }
+
+  /** One owned read of the known batch, then its outcome published. */
+  async function readOnce(token: number | null): Promise<ManagedBatchCommandResult> {
+    const batchId = state.batchId
+    if (batchId === null) return refusal('zero_owner')
+    // Re-checked at dispatch: a read may be coalesced after the view that
+    // admitted it became terminal history, and history is never re-read.
+    if (state.view?.ok === true && state.view.terminal) return refusal('budget')
+    if (token !== null && (observation.token !== token || state.disposed || state.revoked)) {
+      return refusal('stale_session')
+    }
+    const { operationId } = beginOperation('observing')
+    const startedAt = observation.startedAt ?? clock()
+    observation.startedAt = startedAt
+    observation.reads += 1
+    // Every read taken while a write's outcome is unknown spends one label of
+    // the finite reconciliation budget, whichever entry point started it.
+    spendUncertainRead()
+    observation.readOperationId = operationId
+    if (observation.pollArmed) observation.stop = null
+    publish()
+
+    const signal = state.abortSignal ?? undefined
+    if (!isOperationCurrent(operationId)) {
+      observation.readOperationId = null
+      return refusal(state.disposed ? 'disposed' : 'stale_session')
+    }
+    let read: { ok: true; value: BatchStatus } | { ok: false; failure: ManagedBatchFailure }
+    try {
+      const value = await api.getStatus(identity.dashboardId, batchId, {
+        sessionRevision: identity.sessionRevision,
+        signal,
+      })
+      read = { ok: true, value }
+    } catch (error) {
+      // Every failed read is a transport outcome by definition: no answer is
+      // ever the same thing as a server-reported failure.
+      read = { ok: false, failure: classifyFailure(error) }
+    }
+    const owns = token === null || observation.token === token
+    if (observation.readOperationId === operationId) observation.readOperationId = null
+    if (!owns || state.disposed || state.revoked || state.operationId !== operationId) {
+      return refusal(state.disposed ? 'disposed' : 'stale_session')
+    }
+    if (read.ok && !isOperationCurrent(operationId)) {
+      return rejection('stale_session', { failure: contractFailure('The response arrived after a newer operation.', read.value) })
+    }
+
+    if (!read.ok) {
+      const stop = pauseStop(read.failure)
+      observation.foreground = null
+      if (stop !== null) {
+        // A refusal to answer is the latest word, not a transport gap: the
+        // last published view is kept and the lane records why it paused.
+        observation.signal = null
+        state.fault = read.failure
+        finishOperation(operationId, idledPhase())
+        stopObservation(stop)
+        publish()
+        return rejection(read.failure.kind, { failure: read.failure })
+      }
+      const delay = transientDelay(observation.retries + 1, read.failure.cause)
+      observation.signal = read.failure.kind === 'aborted' ? null : 'transport_unknown'
+      finishOperation(operationId, idledPhase())
+      if (read.failure.kind === 'aborted' || token === null || delay === null || !observation.visible) {
+        observation.stop = observation.visible ? 'transient_exhausted' : 'hidden'
+        stopObservation(observation.stop)
+        publish()
+        return rejection(read.failure.kind, { failure: read.failure })
+      }
+      // A transient gap may heal on its own, so the status is re-read on the
+      // backoff ladder; the dispatched answer itself is never replayed.
+      observation.signal = 'transient'
+      observation.retries += 1
+      if (observation.pollArmed) observation.stop = null
+      if (observation.timer !== null) cancelTimeout(observation.timer)
+      observation.timer = scheduleTimeout(() => {
+        if (observation.token !== token) return
+        observation.timer = null
+        void observeRead(token)
+      }, delay)
+      publish()
+      return rejection(read.failure.kind, { failure: read.failure })
+    }
+
+    const published = publishResponse(operationId, read.value)
+    if (published) return failOperation(operationId, published)
+    observation.signal = 'healthy'
+    observation.retries = 0
+    observation.foreground = null
+    finishOperation(operationId, restPhase(read.value))
+    settleTerminal(read.value)
+    if (isBatchTerminal(read.value.status)) {
+      stopObservation('terminal')
+      publish()
+    } else {
+      publish()
+      // The first healthy foreground read opens the poll budget; every later
+      // healthy poll re-arms within the same finite budget.
+      if (!observation.pollArmed) armFirstPoll(token)
+      else if (token !== null) armTimer(token)
+    }
+    return Object.freeze({
+      ok: true as const,
+      batchId: read.value.id,
+      status: read.value,
+    })
+  }
+
+  /** The idle phase a failed read returns the lane to. */
+  function idledPhase(): ManagedBatchPhase {
+    return state.draft.length > 0 ? 'draft' : 'idle'
+  }
+
+  /** Arm the poll loop after the first settled healthy foreground read. */
+  function armFirstPoll(token: number | null): void {
+    observation.pollArmed = true
+    observation.startedAt = clock()
+    observation.stop = null
+    if (token === null) return
+    armTimer(token)
+  }
+
+  /**
+   * Arm one poll only while the finite budget holds, and only while visible.
+   *
+   * The budget is checked on every arm: at most 300 reads and at most 15
+   * minutes after the settled read. Exhausting it pauses, never fails.
+   */
+  function armTimer(token: number): void {
+    if (observation.token !== token) return
+    const startedAt = observation.startedAt
+    const exhausted = observation.reads >= OBSERVATION_LIMITS.maxPollReads ||
+      (startedAt !== null && clock() - startedAt >= OBSERVATION_LIMITS.pollBudgetMs)
+    if (exhausted) {
+      stopObservation('budget')
+      publish()
+      return
+    }
+    if (!observation.visible) {
+      observation.stop = 'hidden'
+      publish()
+      return
+    }
+    if (observation.timer !== null) cancelTimeout(observation.timer)
+    observation.timer = scheduleTimeout(() => {
+      if (observation.token !== token) return
+      observation.timer = null
+      void observeRead(token)
+    }, OBSERVATION_LIMITS.pollIntervalMs)
+    publish()
+  }
+
+  /** The poll timer fired: one read, then re-arm or stop. */
+  async function observeRead(token: number): Promise<void> {
+    if (!observation.visible || observation.token !== token || state.disposed || state.revoked) return
+    await readOnce(token)
+  }
+
+  // -- Public observation commands ------------------------------------------
+
+  function observeKnownBatch(revision: number): Promise<ManagedBatchCommandResult> {
     const denied = admit(revision)
     if (denied) return Promise.resolve(denied)
-    if (state.inFlight) return Promise.resolve(refusal('busy'))
-    const batchId = state.batchId
-    if (batchId === null) return Promise.resolve(refusal('zero_owner'))
+    const refused = readAdmission('observe')
+    if (refused) return Promise.resolve(refused)
 
-    const { operationId } = beginOperation('observing')
-    publish()
-    const command = runRefresh(operationId, batchId)
+    // A new run starts a fresh budget but the same dispatched answer is never
+    // replayed: there is no automatic resend anywhere in this path.
+    endObservation()
+    observation.sequence += 1
+    observation.token = observation.sequence
+    observation.pollArmed = false
+    observation.reads = 0
+    observation.startedAt = null
+    observation.retries = 0
+    observation.stop = null
+    observation.signal = null
+    const token = observation.token
+    const command = readOnce(token)
     state.inFlight = command
     return command.finally(() => {
       if (state.inFlight === command) state.inFlight = null
     })
   }
 
-  async function runRefresh(operationId: number, batchId: string): Promise<ManagedBatchCommandResult> {
-    const signal = state.abortSignal ?? undefined
-    const read = await dispatch(operationId, () =>
-      api.getStatus(identity.dashboardId, batchId, {
-        sessionRevision: identity.sessionRevision,
-        signal,
-      }))
-    if (!read.ok) return failOperation(operationId, read.failure)
-    const published = publishResponse(operationId, read.value)
-    if (published) return failOperation(operationId, published)
-    finishOperation(operationId, restPhase(read.value))
-    settleTerminal(read.value)
-    publish()
-    return Object.freeze({
-      ok: true as const,
-      batchId: read.value.id,
-      status: read.value,
+  function refreshStatus(revision: number): Promise<ManagedBatchCommandResult> {
+    const denied = admit(revision)
+    if (denied) return Promise.resolve(denied)
+    const refused = readAdmission('refresh')
+    if (refused) return Promise.resolve(refused)
+    const command = readOnce(null)
+    state.inFlight = command
+    return command.finally(() => {
+      if (state.inFlight === command) state.inFlight = null
     })
+  }
+
+  /**
+   * One foreground event, coalesced.
+   *
+   * Reopen and focus both land here. While a read is dispatching, a poll is
+   * scheduled, or the coalesced foreground read is outstanding, the event
+   * joins that work and nothing new is sent. A terminal or hidden batch sends
+   * nothing at all.
+   */
+  function foregroundRead(): void {
+    if (observation.foreground !== null || isReadInFlight()) return
+    if (readAdmission('refresh') !== null) return
+    if (observation.timer !== null) return
+    const command = readOnce(observation.pollArmed ? observation.token : null)
+    observation.foreground = command
+    state.inFlight = command
+    void command.finally(() => {
+      if (observation.foreground === command) observation.foreground = null
+      if (state.inFlight === command) state.inFlight = null
+    })
+  }
+
+  function setVisible(visible: boolean): void {
+    if (observation.visible === visible) return
+    observation.visible = visible
+    if (state.disposed) return
+    if (visible) {
+      publish()
+      foregroundRead()
+      return
+    }
+    if (observation.timer !== null) {
+      cancelTimeout(observation.timer)
+      observation.timer = null
+    }
+    if (observation.token > 0) observation.stop = 'hidden'
+    publish()
+  }
+
+  function focus(): void {
+    if (state.disposed) return
+    foregroundRead()
+  }
+
+  function abortObservation(): void {
+    if (state.disposed) return
+    stopObservation(observation.visible ? 'budget' : 'hidden')
+    publish()
+  }
+
+  function beginUncertainWrite(revision: number): boolean {
+    if (admit(revision) !== null) return false
+    if (state.batchId === null) return false
+    observation.uncertain = { readsAt: [] }
+    publish()
+    return true
+  }
+
+  function afterUncertainWrite(): boolean {
+    if (state.disposed || state.revoked) return false
+    if (uncertainRemaining() === 0) return false
+    if (observation.uncertain === null) observation.uncertain = { readsAt: [] }
+    observation.uncertain.readsAt = [...observation.uncertain.readsAt, clock()]
+    publish()
+    return true
+  }
+
+  /**
+   * Spend one reconciliation read, if a write's outcome is unknown.
+   *
+   * This is the accounting the read itself performs, so `afterUncertainWrite`
+   * and the read path share one rule: a read is never counted twice.
+   */
+  function spendUncertainRead(): void {
+    if (observation.uncertain === null || uncertainRemaining() === 0) return
+    observation.uncertain.readsAt = [...observation.uncertain.readsAt, clock()]
+  }
+
+  function uncertainReadsRemaining(): number {
+    return uncertainRemaining()
   }
 
   // -- The public object ---------------------------------------------------
@@ -794,6 +1334,13 @@ export function createManagedBatchController(
     reorderDraftMembers,
     start,
     refreshStatus,
+    observeKnownBatch,
+    setVisible,
+    focus,
+    abortObservation,
+    beginUncertainWrite,
+    afterUncertainWrite,
+    uncertainReadsRemaining,
     dispose,
   }
 
