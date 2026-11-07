@@ -22,6 +22,7 @@ import { brandGroupId } from '../../../../shared/types/managedDashboard.types'
 import { insertManagedPngSnapshotMetadata } from '../../model/managedPngMetadata'
 import type {
   ManagedExportArtifactResult,
+  ManagedExportCaptureResult,
   ManagedExportCommandResult,
   ManagedExportCommands,
   ManagedExportControlInput,
@@ -134,6 +135,7 @@ function commandHarness(outcome: () => Promise<ManagedExportCommandResult>): Com
     commands: {
       exportManagedChartPng,
       exportManagedDashboardPdf: vi.fn(() => Promise.resolve(refusal('internal'))),
+      capture: vi.fn((): ManagedExportCaptureResult => ({ ok: false, reason: 'authority', chartIds: [], message: 'unused' })),
       isBusy,
       releaseArtifactUrl,
     },

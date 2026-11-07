@@ -62,6 +62,8 @@ import {
   type ManagedDashboardLayoutProps,
 } from './ManagedDashboardLayout'
 import { ManagedChartCard } from './ManagedChartCard'
+import { ManagedDashboardPdfAction } from './ManagedDashboardPdfAction'
+import { useManagedDashboardPdfAction } from './useManagedDashboardPdfAction'
 import { resolveV2DashboardPresentation } from './managedDashboardLayoutState'
 import type { ManagedExportCaptureInput } from '../../model/managedDashboardExport'
 import {
@@ -1046,6 +1048,7 @@ function ManagedV2DashboardView({
         },
       }
   const measureCatalog = market?.context.measures.catalog ?? binding.snapshot.metrics.measures
+  const pdf = useManagedDashboardPdfAction({ binding, capture: exportCapture })
   const presentation = resolveV2DashboardPresentation({
     packageKey: binding.package_key,
     filters,
@@ -1094,7 +1097,10 @@ function ManagedV2DashboardView({
 
   if (!owned) return <Alert severity="error">{MANAGED_ACCESS_DENIED_MESSAGE}</Alert>
   return <Stack sx={{ p: 3 }} spacing={2}>
-    <HeaderRegion dashboard={dashboard} actions={actions} showTitle={false} />
+    <HeaderRegion dashboard={dashboard} actions={<>
+      {actions}
+      <ManagedDashboardPdfAction action={pdf} />
+    </>} showTitle={false} />
     {!blocked && <ManagedDashboardFilters {...filterProps} topFilterIds={binding.snapshot.layout.top_filter_ids} headerExtra={paletteControl} />}
     {!blocked && <Typography component="p" title={presentation.summary} sx={{ fontSize: { xs: 20, xl: 24 }, fontWeight: 700, overflowWrap: 'anywhere' }}>
       {presentation.summary}

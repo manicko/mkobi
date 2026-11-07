@@ -45,9 +45,15 @@ import {
   type ManagedExportCommandResult,
   type ManagedExportCommands,
   type ManagedExportJobRefusal,
+  type ManagedExportPorts,
 } from '../../model/managedDashboardExport'
 import { captureManagedExportSnapshot, type ManagedExportSnapshotV1 } from '../../model/managedDashboardExportSnapshot'
 import { insertManagedPngSnapshotMetadata } from '../../model/managedPngMetadata'
+import {
+  ManagedPdfRefusalError,
+  createManagedDashboardPdfEncoder,
+  type ManagedDashboardPdfEncoder,
+} from './managedDashboardPdf'
 
 /**
  * The logical output size of one chart PNG.
@@ -89,28 +95,33 @@ function chartExportRenderer(loadPlotly?: () => Promise<ManagedPlotlyImageApi>):
 }
 
 /**
- * Create the production command set over one renderer.
+ * Create the production command set over one renderer and one PDF encoder.
  *
  * `render` is 007's adapter followed by 006's writer, so the data URL 005
  * byte-checks — and therefore the artifact it releases — already carries
- * `mkobi.export.snapshot.v1`. The PDF encoder is not wired by this task, so its
- * port refuses explicitly instead of silently producing a partial document.
+ * `mkobi.export.snapshot.v1`. `encode` is 010's encoder, so a dashboard PDF is
+ * encoded from the same accepted snapshot and the same in-memory images as a
+ * chart PNG (011). Both commands share the one reservation 005 creates below,
+ * which is what makes a running PNG block the PDF and a running PDF block every
+ * PNG.
  *
  * 005's `capture` port receives no PNG request, so the frozen projection is
  * remembered from the capture call and consumed by the `render` call that
  * belongs to the same job. The two run in order inside one job's synchronous
  * prologue, and the value is cleared before any await.
  */
-function createProductionCommands(exportRenderer: ManagedChartExportRenderer): ManagedExportCommands {
+function createProductionPorts(
+  exportRenderer: ManagedChartExportRenderer,
+  encodePdf: ManagedExportPorts['encode'],
+): ManagedExportPorts {
   let pending: ManagedExportSnapshotV1 | null = null
-  return createManagedExportCommands({
+  return {
     capture: (input, target) => {
       const result = captureManagedExportSnapshot(input, target)
       pending = result.ok ? result.snapshot : null
       return result
     },
     render: async (request) => {
-      if (request.chartId === '') throw new Error('The dashboard PDF is not wired by the chart PNG action.')
       const snapshot = pending
       pending = null
       if (!snapshot) throw new Error('The export snapshot was not frozen for this render.')
@@ -123,23 +134,64 @@ function createProductionCommands(exportRenderer: ManagedChartExportRenderer): M
       if (!embedded.ok) throw new Error(embedded.message)
       return embedded.dataUrl
     },
-    encode: () => {
-      throw new Error('The dashboard PDF encoder is not wired by the chart PNG action.')
-    },
+    encode: encodePdf,
     authority: () => getAuthenticatedSessionAuthority(),
     now: () => Date.now(),
     setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
     clearTimeout: (handle) => globalThis.clearTimeout(handle as number),
     createArtifactUrl: (blob) => URL.createObjectURL(blob),
     revokeArtifactUrl: (url) => URL.revokeObjectURL(url),
-  })
+  }
+}
+
+/**
+ * The one production PDF encoder.
+ *
+ * Created lazily so a dashboard mount never loads it; `pdfmake`'s own two
+ * chunks are loaded on the first encode that needs them (010).
+ */
+const pdfEncoder: { current: ManagedDashboardPdfEncoder | null } = { current: null }
+
+function dashboardPdfEncoder(): ManagedDashboardPdfEncoder {
+  pdfEncoder.current ??= createManagedDashboardPdfEncoder()
+  return pdfEncoder.current
+}
+
+/**
+ * The encode port for the dashboard PDF.
+ *
+ * 010's encoder plans from the request's own frozen snapshot and trusted
+ * binding when no plan is supplied, so this is exactly 005's `encode` shape.
+ * 011's preflight plan is an admission input only (the page count 005 checks);
+ * planning twice from the same pure input yields the same plan.
+ */
+function dashboardPdfPort(): ManagedExportPorts['encode'] {
+  const encoder = dashboardPdfEncoder()
+  return (request) => encoder.encode(request).then(
+    (outcome) => {
+      if (outcome.ok) return outcome.blob
+      throw new ManagedPdfRefusalError(outcome)
+    },
+  )
 }
 
 let production: ManagedExportCommands | null = null
 
-/** The command surface every card shares, so 005's reservation is global. */
+/**
+ * The command surface every card and the dashboard header share.
+ *
+ * One instance per module means 005's reservation is global: a PNG running for
+ * one chart and a dashboard PDF can never overlap. `ports` replaces the whole
+ * production port set (headless tests and a caller that owns its own renderer).
+ */
+export function createManagedChartPngCommands(options: { ports?: () => ManagedExportPorts } = {}): ManagedExportCommands {
+  const ports = options.ports ? options.ports() : createProductionPorts(chartExportRenderer(), dashboardPdfPort())
+  return createManagedExportCommands(ports)
+}
+
+/** The shared production commands, so 005's reservation is global. */
 export function managedChartPngCommands(): ManagedExportCommands {
-  production ??= createProductionCommands(chartExportRenderer())
+  production ??= createManagedChartPngCommands()
   return production
 }
 

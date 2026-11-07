@@ -1051,6 +1051,22 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(screen.queryByText(allCategoriesSummary)).not.toBeInTheDocument()
   })
 
+  it('mounts the dashboard PDF action beside the B06 header action without a request', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard, <button>Dashboard action</button>)
+    await choose('Audience', 'Adults 18+')
+    expect(await screen.findByRole('heading', { level: 3, name: 'Channel mix' })).toBeInTheDocument()
+    const calls = post.mock.calls.length
+    // At the frozen 1600 × 650 render size 009 refuses to place a real figure
+    // at its 9pt floor, so the truthful state is an explanation, not a button —
+    // and pressing nothing issues no request.
+    expect(screen.getByRole('button', { name: 'Dashboard action' })).toBeInTheDocument()
+    expect(screen.queryByTestId('managed-dashboard-pdf-action')).not.toBeInTheDocument()
+    expect(screen.getByTestId('managed-dashboard-pdf-message')).toHaveTextContent(/too small to keep its labels readable/)
+    expect(post.mock.calls.length).toBe(calls)
+  })
+
   it('discovers only market options, then keeps the market request and card stable on year changes', async () => {
     const dashboard = makeV2Dashboard()
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))

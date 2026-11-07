@@ -245,6 +245,14 @@ export interface ManagedExportCommands {
   isBusy: () => boolean
   /** Dispose an artifact URL; safe to call more than once. */
   releaseArtifactUrl: (url: string) => void
+  /**
+   * 004's projection over an already-accepted capture source.
+   *
+   * Read-only and synchronous, so a UI action that needs the frozen snapshot
+   * before it issues a command (011's page plan, card admission) reads exactly
+   * the projection the command will embed — same 004 call, never a copy.
+   */
+  capture: (input: ManagedExportCaptureInput, target: ManagedExportCaptureTarget) => ManagedExportCaptureResult
 }
 
 export type ManagedExportJobKind = 'png' | 'pdf'
@@ -1001,5 +1009,6 @@ export function createManagedExportCommands(ports: ManagedExportPorts): ManagedE
       released.add(url)
       ports.revokeArtifactUrl(url)
     },
+    capture: (input, target) => ports.capture(input, target),
   }
 }
