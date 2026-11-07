@@ -35,10 +35,16 @@ import {
   subscribeToken,
 } from '../../../shared/auth/tokenStore'
 import type {
+  BatchClearResult,
   BatchInput,
   BatchStatus,
+  DashboardPackageDataState,
 } from '../../../shared/types/ingestionBatch.types'
-import { IngestionBatchStatus, IngestionMemberStatus } from '../../../shared/types/enums'
+import {
+  IngestionBatchStatus,
+  IngestionMemberStatus,
+  PackageDataStatus,
+} from '../../../shared/types/enums'
 import { classifyIngestionBatchError, ingestionBatchApi } from '../api/ingestionBatchApi'
 import {
   draftMembersFromFiles,
@@ -130,6 +136,14 @@ export interface ManagedBatchControllerPorts {
    * Defaults follow the shared batch timing contract's 10-second status read.
    */
   timeouts?: ManagedBatchCommandTimeouts
+  /**
+   * The host's clear-data notifications (019): called exactly once per clear
+   * command, after its accepted or failed outcome. The host owns the dashboard
+   * barrier; the lane only reports the result and never touches the cache.
+   */
+  onCleared?: (event: ManagedBatchClearEvent) => void
+  /** The host's clear-data failure notification (019). See {@link onCleared}. */
+  onClearFailed?: (event: ManagedBatchClearEvent) => void
 }
 
 /** The finite bounds Stop (018) waits inside; nothing here polls. */
@@ -280,6 +294,13 @@ export type ManagedBatchRefusalReason =
    * client's own inventory does not already explain: no confirmation is owed.
    */
   | 'no_confirmation_owed'
+  /**
+   * Clear (019) was asked for a confirmation that is not this lane's to honour
+   * right now: another actor, dashboard or session revision, an empty token, a
+   * token already spent, or a second clear while the first DELETE is in flight.
+   * Nothing is persisted and nothing is sent.
+   */
+  | 'stale_confirmation'
 
 /** Any refusal plus every classified failure kind. */
 export type ManagedBatchCommandReason = ManagedBatchRefusalReason | ManagedBatchFailureKind
@@ -329,11 +350,21 @@ export interface ManagedBatchLoadedCommand {
   tuple: { generation: number; warningRevision: number }
 }
 
+/** The accepted data reset (019): the EMPTY state the producer returned. */
+export interface ManagedBatchClearedCommand {
+  ok: true
+  clear: {
+    dashboardId: string
+    dataState: DashboardPackageDataState
+  }
+}
+
 /** The typed outcome of one controller command. */
 export type ManagedBatchCommandResult =
   | { ok: true; batchId: string; status: BatchStatus }
   | ManagedBatchLoadedCommand
   | ManagedBatchStoppedCommand
+  | ManagedBatchClearedCommand
   | ManagedBatchDraftSuccess
   | { ok: false; reason: ManagedBatchCommandReason; failure?: ManagedBatchFailure; result?: BatchDraftRefusalReason }
 
@@ -510,6 +541,76 @@ export interface ManagedBatchLoadOptions {
   tuple?: { generation: number; warningRevision: number }
 }
 
+// ---------------------------------------------------------------------------
+// Clear data (019)
+// ---------------------------------------------------------------------------
+
+/**
+ * The explicit confirmation the caller obtained from its own dialog.
+ *
+ * The controller never asks a question: the host (024) shows the destructive
+ * confirmation, and hands the scope it was obtained for plus a token unique to
+ * that one user decision. Every field is checked against the lane's captured
+ * scope, and the token is spent by the first accepted command.
+ */
+export interface ManagedBatchClearConfirmation {
+  /** The dashboard the user confirmed the reset of. */
+  dashboardId: string
+  /** The actor the confirmation was shown to. */
+  actorId: string
+  /** The session authority revision the confirmation was shown under. */
+  sessionRevision: number
+  /** The one-decision token the host minted for this confirmation. Must be non-empty. */
+  token: string
+}
+
+/** Everything one `clearData` call is scoped by. */
+export interface ManagedBatchClearRequest {
+  /** The session revision the command is dispatched under. */
+  sessionRevision: number
+  /** The confirmation the host obtained from its dialog. */
+  confirmation: ManagedBatchClearConfirmation
+}
+
+/**
+ * The host notification a clear command produces, exactly once.
+ *
+ * `cleared` carries the EMPTY state the producer returned; `refused` carries
+ * the classified failure of a definite answer; `uncertain` means the DELETE was
+ * dispatched and its outcome was never observed — the dashboard must be
+ * reconciled read-only, never re-cleared.
+ */
+export type ManagedBatchClearEvent =
+  | {
+    readonly status: 'cleared'
+    readonly dashboardId: string
+    readonly dataState: DashboardPackageDataState
+  }
+  | {
+    readonly status: 'refused' | 'uncertain'
+    readonly dashboardId: string
+    readonly failure: ManagedBatchFailure
+  }
+
+/** The data-reset surface (019). */
+export interface ManagedBatchClearCommands {
+  /**
+   * Send exactly one `DELETE /data` for the dashboard the confirmation was
+   * obtained for.
+   *
+   * The `clear` sentinel is persisted and verified BEFORE the dispatch; a
+   * marker failure sends nothing. A confirmation for another scope, a spent or
+   * empty token, or a second call while the DELETE is in flight is a
+   * `stale_confirmation` refusal that sends nothing. An accepted answer must
+   * name this dashboard and report EMPTY, and is reported to `onCleared` once.
+   * A 4xx answer is a typed refusal reported to `onClearFailed`; a lost answer
+   * is `uncertain` — the sentinel is retained, the finite reconciliation budget
+   * is armed, and nothing is ever resent.
+   */
+  clearData(request: ManagedBatchClearRequest): Promise<ManagedBatchCommandResult>
+}
+
+
 /** The decision the lane recorded for one warning tuple (018). */
 export type ManagedBatchLoadDecision = 'sent' | 'refused' | 'unexplained'
 
@@ -542,7 +643,11 @@ export interface IndexedBatchDate {
 
 /** The imperative command surface of one lane. */
 export interface ManagedBatchController
-  extends ManagedBatchObservationCommands, ManagedBatchReconciliationCommands, ManagedBatchConfirmationCommands {
+  extends
+    ManagedBatchObservationCommands,
+    ManagedBatchReconciliationCommands,
+    ManagedBatchConfirmationCommands,
+    ManagedBatchClearCommands {
   /** The controller-owned status cache key of `batchId` (default: the known batch). */
   statusKey(batchId?: string | null): ManagedBatchStatusKey | null
 
@@ -648,6 +753,12 @@ interface AdmissionState {
    * warning (a NEW generation) is a fresh decision and owes a fresh Load.
    */
   loadDecisions: ReadonlyMap<string, ManagedBatchLoadDecision>
+  /**
+   * Every clear confirmation token this lane already honoured (019). A token is
+   * spent by the first accepted command, so a repeated or double confirmation
+   * can never send a second `DELETE /data`.
+   */
+  spentClearTokens: ReadonlySet<string>
 }
 
 /** The key of one warning decision. */
@@ -810,6 +921,7 @@ export function createManagedBatchController(
     ambiguous: null,
     intentsFrozen: false,
     loadDecisions: new Map<string, ManagedBatchLoadDecision>(),
+    spentClearTokens: new Set<string>(),
   }
 
   const listeners = new Set<() => void>()
@@ -2364,6 +2476,228 @@ export function createManagedBatchController(
     return draftMemberIds()
   }
 
+  // -- Clear data (019) -----------------------------------------------------
+
+  /**
+   * Whether a clear may dispatch at all right now, and why not otherwise.
+   *
+   * The lane must own its authority, no other command may hold the busy slot,
+   * and no dispatched write may be unresolved. A `clear` sentinel already in
+   * the record is exactly such an unresolved write: it is reconciled read-only,
+   * never re-sent.
+   */
+  function clearAdmission(confirmation: ManagedBatchClearConfirmation): ManagedBatchCommandResult | null {
+    if (state.disposed) return refusal('disposed')
+    if (state.revoked) return refusal('revoked')
+    if (!isAuthorityCurrent()) return refusal('stale_session')
+    // The confirmation is bound to the scope it was shown for: any mismatch,
+    // an empty token, a token already spent or a repeated one is refused before
+    // anything is persisted or sent.
+    if (confirmation.actorId !== identity.actorId ||
+      confirmation.dashboardId !== identity.dashboardId ||
+      confirmation.sessionRevision !== identity.sessionRevision ||
+      confirmation.token.trim().length === 0 ||
+      admission.spentClearTokens.has(confirmation.token)) {
+      return refusal('stale_confirmation')
+    }
+    // A second confirmation arriving while the first DELETE is in flight is the
+    // double-send this command exists to prevent: it is refused, never queued.
+    if (state.inFlight) return refusal('stale_confirmation')
+    const ambiguous = ambiguityRefusal()
+    if (ambiguous) return ambiguous
+    if (clearedDataPending()) return refusal('uncertain')
+    return null
+  }
+
+  /**
+   * Whether the persisted record still carries a `clear` that may have reached
+   * the producer. The reconciler of 021/022 reads the same sentinel.
+   */
+  function clearedDataPending(): boolean {
+    const read = intentStore.readBatchWriteIntent(ports.storage, writeIdentity())
+    return read.kind === 'current' && read.record.stages?.clear != null
+  }
+
+  /**
+   * Persist the `clear` sentinel BEFORE the dispatch.
+   *
+   * The record for this scope is amended when one is retained, so an inventory
+   * or Load already known is carried over; a fresh record is written only when
+   * none exists. The 014 write is verified by an exact readback, and any
+   * failure prevents the dispatch entirely.
+   */
+  function recordClearIntent(): ManagedBatchFailure | null {
+    try {
+      const read = intentStore.readBatchWriteIntent(ports.storage, writeIdentity())
+      if (read.kind === 'malformed') {
+        throw new BatchWriteIntentStorageError('The stored batch write intent cannot be read back.')
+      }
+      const retained = read.kind === 'current' ? read.record : null
+      const memberIds = retained === null ? draftMemberIds() : [...retained.known.memberIds]
+      recordBatchWriteIntent(ports.storage, {
+        identity: writeIdentity(),
+        dashboardId: identity.dashboardId,
+        // A clear writes no batch, so it needs no inventory unless one is
+        // already retained: a bare draft id list is what an empty clear uses.
+        memberIds: memberIds.length > 0 ? memberIds : [identity.dashboardId],
+        known: retained === null
+          ? null
+          : { batchId: retained.known.batchId, load: retained.known.load },
+        stages: { ...(retained?.stages ?? {}), clear: 'sent' },
+      })
+      return null
+    } catch (error) {
+      if (error instanceof BatchWriteIntentStorageError) return storageFailure(error)
+      throw error
+    }
+  }
+
+  /**
+   * The accepted reset, validated against the lane's own scope.
+   *
+   * The producer must answer for this dashboard and report an EMPTY data state;
+   * anything else is a contract failure. The accepted answer is final even when
+   * a later metadata read fails, so the host is told as soon as it is verified.
+   */
+  function settledClear(value: BatchClearResult): ManagedBatchClearedCommand | ManagedBatchFailure {
+    if (value.dashboard_id !== identity.dashboardId) {
+      return contractFailure('The clear response names another dashboard.', value)
+    }
+    if (value.data_state.status !== PackageDataStatus.EMPTY) {
+      return contractFailure('The clear response does not report an empty data state.', value)
+    }
+    return Object.freeze({
+      ok: true as const,
+      clear: Object.freeze({
+        dashboardId: value.dashboard_id,
+        dataState: value.data_state,
+      }),
+    })
+  }
+
+  function clearEvent(status: 'refused' | 'uncertain', failure: ManagedBatchFailure): ManagedBatchClearEvent {
+    return Object.freeze({ status, dashboardId: identity.dashboardId, failure })
+  }
+
+  /**
+   * Send exactly one `DELETE /data` for the confirmed scope.
+   *
+   * Every path that refuses before dispatch notifies no host callback: the
+   * caller already holds that refusal. Only a dispatched command produces one
+   * event — `cleared` for an accepted EMPTY answer, `refused` for a definite
+   * 4xx/contract failure, `uncertain` for an unobserved answer whose sentinel is
+   * retained and whose finite reconciliation budget is armed.
+   */
+  function clearData(request: ManagedBatchClearRequest): Promise<ManagedBatchCommandResult> {
+    const denied = admit(request.sessionRevision)
+    if (denied) return Promise.resolve(denied)
+    const refused = clearAdmission(request.confirmation)
+    if (refused) return Promise.resolve(refused)
+
+    const { operationId } = beginOperation('observing')
+    // The token is spent the moment the command owns the lane, so a concurrent
+    // or later repeat of the same confirmation can never reach the network.
+    const spent = new Set(admission.spentClearTokens)
+    spent.add(request.confirmation.token)
+    admission.spentClearTokens = spent
+    const command = runClear(operationId)
+    state.inFlight = command
+    return command.finally(() => {
+      if (state.inFlight === command) state.inFlight = null
+    })
+  }
+
+  /** The body of one confirmed reset; see {@link clearData}. */
+  async function runClear(operationId: number): Promise<ManagedBatchCommandResult> {
+    // 1. The sentinel is persisted and verified BEFORE dispatch. A failure here
+    // sends nothing at all: an unmarked destructive write must never leave.
+    const markerFailure = recordClearIntent()
+    if (markerFailure) {
+      finishOperation(operationId, idledPhase())
+      publish()
+      const result = rejection(markerFailure.kind, { failure: markerFailure })
+      notifyClearFailed(clearEvent('refused', markerFailure))
+      return result
+    }
+    if (!isOperationCurrent(operationId)) {
+      resolveIntent()
+      return refusal(state.disposed ? 'disposed' : 'stale_session')
+    }
+
+    // 2. Exactly one DELETE. The operation's own signal is captured so a later
+    // command cannot hijack it.
+    const signal = state.abortSignal ?? undefined
+    const sent = await dispatch(operationId, () =>
+      api.clearData(identity.dashboardId, { sessionRevision: identity.sessionRevision, signal }))
+    if (!sent.ok) {
+      if (isDefiniteRefusal(sent.failure)) {
+        // The producer answered: nothing is unknown, so the sentinel resolves.
+        resolveIntent()
+        finishOperation(operationId, idledPhase())
+        publish()
+        notifyClearFailed(clearEvent('refused', sent.failure))
+        return rejection(sent.failure.kind, { failure: sent.failure })
+      }
+      // No answer: the DELETE may have been accepted. The sentinel is retained,
+      // the unknown state is published and the finite read budget is armed.
+      markClearUncertain(operationId)
+      finishOperation(operationId, idledPhase())
+      publish()
+      notifyClearFailed(clearEvent('uncertain', sent.failure))
+      return rejection(sent.failure.kind, { failure: sent.failure })
+    }
+
+    const settled = settledClear(sent.value)
+    if ('kind' in settled) {
+      // The answer arrived but is not the accepted reset: the producer did
+      // answer, and the EMPTY state cannot be trusted.
+      markClearUncertain(operationId)
+      finishOperation(operationId, idledPhase())
+      publish()
+      notifyClearFailed(clearEvent('uncertain', settled))
+      return rejection(settled.kind, { failure: settled })
+    }
+    resolveIntent()
+    finishOperation(operationId, idledPhase())
+    publish()
+    notifyCleared(settled)
+    return settled
+  }
+
+  /** Publish the unknown clear and arm the finite reconciliation budget. */
+  function markClearUncertain(operationId: number): void {
+    admission.ambiguous ??= 'clear'
+    if (observation.uncertain === null) observation.uncertain = { readsAt: [] }
+    if (state.operationId === operationId) publish()
+  }
+
+  /**
+   * Call a host callback without letting a host exception escape the lane.
+   *
+   * The event is already published; a host that throws must not turn an
+   * accepted reset into a rejected command.
+   */
+  function notifyHost(callback: ((event: ManagedBatchClearEvent) => void) | undefined, event: ManagedBatchClearEvent): void {
+    if (callback === undefined) return
+    try {
+      callback(event)
+    } catch {
+      // The host owns its own error handling; the lane's outcome is final.
+    }
+  }
+
+  function notifyCleared(settled: ManagedBatchClearedCommand): void {
+    notifyHost(ports.onCleared, Object.freeze({
+      status: 'cleared' as const,
+      dashboardId: settled.clear.dashboardId,
+      dataState: settled.clear.dataState,
+    }))
+  }
+
+  function notifyClearFailed(event: ManagedBatchClearEvent): void {
+    notifyHost(ports.onClearFailed, event)
+  }
+
   // -- The public object ---------------------------------------------------
 
   const controller: ManagedBatchController = {
@@ -2386,6 +2720,7 @@ export function createManagedBatchController(
     refreshStatus,
     loadObservedWarning,
     cancel,
+    clearData,
     observeKnownBatch,
     setVisible,
     focus,
