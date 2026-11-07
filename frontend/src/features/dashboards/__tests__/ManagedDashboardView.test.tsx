@@ -7,6 +7,8 @@ import type { DashboardDetail, PackageChartDefinition } from '../../../shared/ty
 import type { ChartResult, DashboardPackageQueryRequest, DashboardPackageQueryResponse } from '../../../shared/types/managedDashboard.types'
 import { ErrorCode } from '../../../shared/types/enums'
 import { authIdentityQueryKey } from '../../../shared/auth/identity'
+import { revokeLocalAuthenticatedSession } from '../../../shared/auth/actions'
+import { clearAuthenticatedSessionStorage } from '../../../shared/auth/sessionStorage'
 import { beginAuthenticatedSession, getAuthenticatedSessionAuthority } from '../../../shared/auth/tokenStore'
 import { dashboardDetailCacheWrite, dashboardDetailQueryKey, readDashboardDetail } from '../api/dashboardApi'
 import { MANAGED_QUERY_KEY_PREFIX } from '../api/managedDashboardApi'
@@ -44,7 +46,7 @@ vi.mock('../ui/charts/PlotlyChart', () => ({
 }))
 
 import { ManagedDashboardView } from '../ui/managed/ManagedDashboardView'
-import { managedSelectionsStorageKey } from '../model/managedDashboardState'
+import { managedSelectionsStorageKey, managedV2SelectionsStorageKey } from '../model/managedDashboardState'
 import {
   buildExpectedGeneration,
   buildManagedGeneration,
@@ -1092,7 +1094,132 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(4))
     expect(post.mock.calls[3][1]).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 })
     expect(screen.getByText('Annual volume')).toBe(market)
+    // A legacy fingerprint-only record proves no scope, so it is never read or rewritten.
     expect(sessionStorage.getItem(managedSelectionsStorageKey(dashboard.id))).toBe(legacy)
+    // Only the required choice is persisted: without a V2 saved audience the
+    // host stays in options discovery, so nothing is restored from this record.
+    expect(JSON.parse(sessionStorage.getItem(managedV2SelectionsStorageKey(authority.actorId, dashboard.id))!))
+      .toMatchObject({ selections: { audience: 'Adults 18+' } })
+  })
+
+  it('restores a V2 record committed for the same actor, definition and epoch', async () => {
+    const dashboard = makeV2Dashboard()
+    // The committed record supplies the required audience on a reload.
+    dashboard.config.package_binding!.snapshot.filters[0].default = 'Adults 25+'
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const first = renderView(dashboard)
+    await choose('Audience', 'Adults 25+')
+    await userEvent.click(await screen.findByRole('button', { name: '2025' }))
+    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 }))
+    first.unmount()
+
+    const reloaded = makeV2Dashboard()
+    post.mockClear()
+    renderView(reloaded)
+    expect(await screen.findByTestId('managed-chart-card-annual')).toBeInTheDocument()
+    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], audience: 'Adults 25+', profile_year: 2025 }))
+    expect(screen.queryByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).not.toBeInTheDocument()
+  })
+
+  it('restores the selected year from the committed record on reload', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const first = renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await userEvent.click(await screen.findByRole('button', { name: '2025' }))
+    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 }))
+    first.unmount()
+
+    post.mockClear()
+    renderView(dashboard)
+    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 }))
+    expect(await screen.findByRole('button', { name: '2025' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('restores this actor dashboard selections after a reload without a fingerprint legacy record', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const first = renderView(dashboard)
+    await choose('Audience', 'Adults 25+')
+    await userEvent.click(await screen.findByRole('button', { name: '2025' }))
+    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 }))
+    expect(JSON.parse(sessionStorage.getItem(managedV2SelectionsStorageKey(first.authority.actorId, dashboard.id))!))
+      .toMatchObject({ actorId: first.authority.actorId, dashboardId: dashboard.id, fingerprint: 'fp-abc', resetEpoch: 2 })
+
+    first.unmount()
+    post.mockClear()
+    renderView(dashboard)
+    expect(await screen.findByTestId('managed-chart-card-annual')).toBeInTheDocument()
+    expect(post.mock.calls[0][1]).toMatchObject({ audience: 'Adults 25+', chart_ids: ['annual'] })
+    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], profile_year: 2025 }))
+    expect(screen.queryByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).not.toBeInTheDocument()
+  })
+
+  it('keeps the committed selections when the same generation is published again', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const view = renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await userEvent.click(await screen.findByRole('button', { name: '2025' }))
+    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ profile_year: 2025 }))
+
+    view.rerenderDashboard({ ...dashboard, config: { ...dashboard.config, package_data_state: { ...dashboard.config.package_data_state! } } })
+    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ chart_ids: ['channels'], audience: 'Adults 18+', profile_year: 2025 }))
+    expect(JSON.parse(sessionStorage.getItem(managedV2SelectionsStorageKey(view.authority.actorId, dashboard.id))!))
+      .toMatchObject({ selections: { audience: 'Adults 18+', profile: 2025 } })
+  })
+
+  it('restores nothing after a same-fingerprint reset epoch change', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const first = renderView(dashboard)
+    await choose('Audience', 'Adults 25+')
+    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ audience: 'Adults 25+' }))
+    first.unmount()
+    const key = managedV2SelectionsStorageKey(first.authority.actorId, dashboard.id)
+    expect(sessionStorage.getItem(key)).not.toBeNull()
+
+    const reset = makeV2Dashboard()
+    reset.config.package_data_state = { published_revision: 4, reset_epoch: 3, status: 'compatible' }
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, reset) }))
+    post.mockClear()
+    renderView(reset)
+    expect(await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
+    expect(post.mock.calls[0][1]).toMatchObject({ chart_ids: [], audience: null })
+    // The previous epoch's record is never applied to the new data.
+    expect(JSON.parse(sessionStorage.getItem(key) ?? '{}')).toMatchObject({ resetEpoch: 2, selections: {} })
+  })
+
+  it('restores nothing from an external clear of the session namespace', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const first = renderView(dashboard)
+    await choose('Audience', 'Adults 25+')
+    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ audience: 'Adults 25+' }))
+    first.unmount()
+
+    clearAuthenticatedSessionStorage()
+    post.mockClear()
+    renderView(dashboard)
+    expect(await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)).toBeInTheDocument()
+    expect(post.mock.calls[0][1]).toMatchObject({ chart_ids: [], audience: null })
+    expect(sessionStorage.getItem(managedV2SelectionsStorageKey(first.authority.actorId, dashboard.id))).toBeNull()
+  })
+
+  it('writes nothing once the session has logged out', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    const first = renderView(dashboard)
+    await choose('Audience', 'Adults 18+')
+    await waitFor(() => expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ audience: 'Adults 18+' }))
+    const key = managedV2SelectionsStorageKey(first.authority.actorId, dashboard.id)
+    expect(sessionStorage.getItem(key)).not.toBeNull()
+
+    revokeLocalAuthenticatedSession()
+    expect(sessionStorage.getItem(key)).toBeNull()
+    await act(async () => { await Promise.resolve() })
+    expect(sessionStorage.getItem(key)).toBeNull()
+    expect(sessionStorage.getItem(managedSelectionsStorageKey(dashboard.id))).toBeNull()
   })
 
   it('pages entities headlessly and aborts a literal search when the entity mode changes', async () => {

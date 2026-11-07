@@ -710,7 +710,10 @@ function ManagedV2DashboardView({
   const generationId = managedGenerationSignature(generation)
   const scopedAuthority = { ...authority, generation }
   const expectedGeneration = buildExpectedGeneration(binding, dashboard.config.package_data_state)
-  const { selections, setSelection, applyValidity } = useManagedV2DashboardControls(binding)
+  const savedScope = { actorId: authority.actorId, sessionRevision: authority.sessionRevision, dashboardId }
+  const { selections, setSelection, applyValidity } = useManagedV2DashboardControls(
+    binding, savedScope, dashboard.config.package_data_state, sessionStorage,
+  )
   const filters = binding.snapshot.filters
   const yearControl = filters.find((control) => resolveRequestSlot(control, true) === ManagedRequestSlot.PROFILE_YEAR)
   const option = (control_id: string): QueryOptionControl => ({ control_id, offset: 0, limit: DEFAULT_OPTION_PAGE_LIMIT })

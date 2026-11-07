@@ -22,8 +22,11 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AUTHENTICATED_SESSION_STORAGE_PREFIX } from '../../../shared/auth/sessionStorage'
+import { isAuthenticatedSessionCurrent } from '../../../shared/auth/tokenStore'
 import type {
   DashboardPackageBinding,
+  DashboardPackageDataState,
   PackageBindingKind,
   PackageFilterDefinition,
 } from '../../../shared/types/api.types'
@@ -688,6 +691,331 @@ export function clearStoredSelections(dashboardId: string): void {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Scoped V2 control restoration (B06-C)
+//
+// The V1 helpers above store `{fingerprint, selections}`: a record that cannot
+// prove who committed it or against which data reset it was made. A V2 record
+// must prove its scope, so it lives under its own versioned key instead. The
+// legacy key is never read for V2, which leaves old records inert without
+// deleting them.
+//
+// The record is keyed by `(actor, dashboard)` only — one saved snapshot per
+// actor and dashboard — while the A0 session revision and the reset epoch are
+// stored INSIDE the record and checked at read and write time:
+//
+// - another actor or dashboard never resolves to this record (different key);
+// - a changed definition fingerprint or an advanced reset epoch makes the
+//   saved selections inapplicable: they are ignored, never applied and never
+//   deleted by the reader;
+// - a write for a session that is no longer current (logged out, replaced) is
+//   refused, so a late commit can never be restored by a later session.
+// ---------------------------------------------------------------------------
+
+/** The only saved-control record version this module reads or writes. */
+export const MANAGED_V2_SAVED_CONTROL_VERSION = 1
+
+/**
+ * The key namespace of a V2 saved-control record.
+ *
+ * Kept under `AUTHENTICATED_SESSION_STORAGE_PREFIX`, so the existing logout
+ * helper (`clearAuthenticatedSessionStorage`) clears every record at once.
+ */
+export const MANAGED_V2_SELECTIONS_STORAGE_NAMESPACE =
+  `${AUTHENTICATED_SESSION_STORAGE_PREFIX}managed-selections-v2`
+
+/**
+ * The minimal key/value port the record is stored in.
+ *
+ * `Storage` (session storage) already satisfies it; production wiring passes
+ * the real object and tests pass a faithful in-memory implementation.
+ */
+export interface ManagedSavedControlStorage {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+  removeItem(key: string): void
+}
+
+/** The live scope a saved record must belong to before it can be applied. */
+export interface ManagedV2SavedControlScope {
+  /** The authenticated actor that committed the selections. */
+  actorId: string
+  /** The A0 session revision that committed the selections. */
+  sessionRevision: number
+  dashboardId: string
+  /** The definition fingerprint the selections were made against. */
+  fingerprint: string
+  /** The published data reset epoch the selections were made against. */
+  resetEpoch: number
+}
+
+/** The committed selections the record retains, by declared control id. */
+export type ManagedSavedControlSelections = Record<string, ManagedControlValue>
+
+/** The stored body of one record. */
+export interface ManagedV2SavedControlRecord extends ManagedV2SavedControlScope {
+  version: typeof MANAGED_V2_SAVED_CONTROL_VERSION
+  selections: ManagedSavedControlSelections
+}
+
+/** The reader outcome. Only `current` carries selections that may be applied. */
+export type ManagedV2SavedControlRead =
+  | { kind: 'absent' }
+  | { kind: 'malformed' }
+  | { kind: 'current'; record: ManagedV2SavedControlRecord }
+
+/** The identity one saved record is keyed by. */
+export function managedSavedControlId(actorId: string, dashboardId: string): string {
+  return `managed-selections\n${actorId}\n${dashboardId}`
+}
+
+/** The storage key of one actor's saved controls for one dashboard. */
+export function managedV2SelectionsStorageKey(actorId: string, dashboardId: string): string {
+  return `${MANAGED_V2_SELECTIONS_STORAGE_NAMESPACE}:${encodeURIComponent(actorId)}:${encodeURIComponent(dashboardId)}`
+}
+
+/**
+ * Adapt committed selections to the typed stored shape.
+ *
+ * Only declared, supported controls are retained, so a stale key that the
+ * live definition no longer declares can never come back through a record.
+ */
+export function savedManagedV2Controls(
+  filters: readonly PackageFilterDefinition[],
+  selections: ManagedControlSelections,
+): ManagedSavedControlSelections {
+  const saved: ManagedSavedControlSelections = {}
+  for (const filter of declaredControls(filters)) {
+    if (!isSupportedControl(filter, true) || !(filter.id in selections)) continue
+    saved[filter.id] = selections[filter.id]
+  }
+  return saved
+}
+
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isOptionalString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0
+}
+
+/** Decode one stored value for one declared control, or `undefined` when unsafe. */
+function isCompatibleStoredValue(
+  filter: PackageFilterDefinition,
+  value: unknown,
+): ManagedControlValue | undefined {
+  switch (filter.kind) {
+    case PackageControlKind.MULTISELECT: {
+      if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) return undefined
+      return normalizeManagedV2Ids(value)
+    }
+    case PackageControlKind.SEGMENTED: {
+      const slot = resolveRequestSlot(filter, true)
+      if (slot === ManagedRequestSlot.PROFILE_YEAR) {
+        if (typeof value !== 'number' || !isCivilYear(value)) return undefined
+        return value
+      }
+      if (slot === ManagedRequestSlot.DIMENSION_MODE) {
+        if (!isDimensionMode(value as ManagedControlValue)) return undefined
+        return value as DashboardQueryDimensionMode
+      }
+      return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+    }
+    case PackageControlKind.NUMBER: {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
+      if (filter.minimum != null && value < filter.minimum) return undefined
+      return value
+    }
+    case PackageControlKind.DATE_INTERVAL:
+      if (!isCivilDateInterval(value as ManagedControlValue)) return undefined
+      return { start: (value as QueryDateInterval).start, end: (value as QueryDateInterval).end }
+    case PackageControlKind.SELECT: {
+      if (filter.required === true) return isOptionalString(value) ? value : undefined
+      if (value === null) return null
+      return isOptionalString(value) ? value : undefined
+    }
+    default:
+      return undefined
+  }
+}
+
+function isSavedControlBody(raw: string): unknown {
+  try {
+    return JSON.parse(raw) as unknown
+  } catch {
+    return undefined
+  }
+}
+
+function parseSavedControlRecord(value: unknown): ManagedV2SavedControlRecord | null {
+  if (!isRecord(value)) return null
+  if (value.version !== MANAGED_V2_SAVED_CONTROL_VERSION) return null
+  if (!isOptionalString(value.actorId)) return null
+  if (!isOptionalString(value.dashboardId)) return null
+  if (!isOptionalString(value.fingerprint)) return null
+  if (typeof value.sessionRevision !== 'number' || !Number.isInteger(value.sessionRevision)) return null
+  if (typeof value.resetEpoch !== 'number' || !Number.isInteger(value.resetEpoch)) return null
+  if (!isRecord(value.selections)) return null
+  const selections: ManagedSavedControlSelections = {}
+  for (const [controlId, stored] of Object.entries(value.selections)) {
+    if (typeof stored === 'string' || stored === null ||
+        (typeof stored === 'number' && Number.isFinite(stored))) {
+      selections[controlId] = stored
+      continue
+    }
+    if (Array.isArray(stored) && stored.every((item) => typeof item === 'string')) {
+      selections[controlId] = [...stored]
+      continue
+    }
+    if (isRecord(stored) && typeof stored.start === 'string' && typeof stored.end === 'string') {
+      selections[controlId] = { start: stored.start, end: stored.end }
+      continue
+    }
+    return null
+  }
+  return {
+    version: MANAGED_V2_SAVED_CONTROL_VERSION,
+    actorId: value.actorId,
+    sessionRevision: value.sessionRevision,
+    dashboardId: value.dashboardId,
+    fingerprint: value.fingerprint,
+    resetEpoch: value.resetEpoch,
+    selections,
+  }
+}
+
+/**
+ * Read the record for one key. Never mutates or deletes the stored value.
+ *
+ * The body must name its own actor and dashboard and match the live
+ * fingerprint, reset epoch and saved-control version. A body that names another
+ * actor, dashboard, definition or epoch is reported as `absent`; a body for
+ * this scope that is incomplete or has an unknown version is `malformed`. Both
+ * are left in place for their owner.
+ */
+export function readManagedV2SavedControls(
+  storage: ManagedSavedControlStorage,
+  scope: ManagedV2SavedControlScope,
+): ManagedV2SavedControlRead {
+  let raw: string | null
+  try {
+    raw = storage.getItem(managedV2SelectionsStorageKey(scope.actorId, scope.dashboardId))
+  } catch {
+    return { kind: 'malformed' }
+  }
+  if (raw === null) return { kind: 'absent' }
+  const parsed = isSavedControlBody(raw)
+  if (parsed === undefined) return { kind: 'malformed' }
+  if (!isRecord(parsed) || parsed.actorId !== scope.actorId || parsed.dashboardId !== scope.dashboardId ||
+      parsed.fingerprint !== scope.fingerprint || parsed.resetEpoch !== scope.resetEpoch) {
+    return { kind: 'absent' }
+  }
+  const record = parseSavedControlRecord(parsed)
+  if (record === null) return { kind: 'malformed' }
+  return { kind: 'current', record }
+}
+
+/**
+ * Persist the committed selections for one scope.
+ *
+ * The write is refused — and nothing is stored — when the committing session is
+ * no longer the live A0 session. That is the write-time authority check: a
+ * debounced or late commit from a session that has since logged out can never
+ * be restored by the next session. Storage failures are swallowed, because
+ * losing a saved preference must never break an interactive dashboard.
+ */
+export function writeManagedV2Selections(
+  storage: ManagedSavedControlStorage,
+  scope: ManagedV2SavedControlScope,
+  selections: ManagedSavedControlSelections,
+): ManagedV2SavedControlRecord | null {
+  if (!scope.actorId || !scope.dashboardId || !scope.fingerprint) return null
+  if (!isAuthenticatedSessionCurrent(scope.sessionRevision)) return null
+  const record: ManagedV2SavedControlRecord = {
+    version: MANAGED_V2_SAVED_CONTROL_VERSION,
+    actorId: scope.actorId,
+    sessionRevision: scope.sessionRevision,
+    dashboardId: scope.dashboardId,
+    fingerprint: scope.fingerprint,
+    resetEpoch: scope.resetEpoch,
+    selections,
+  }
+  try {
+    storage.setItem(managedV2SelectionsStorageKey(scope.actorId, scope.dashboardId), JSON.stringify(record))
+  } catch {
+    return null
+  }
+  return record
+}
+
+/** Remove one actor's saved controls for one dashboard. Idempotent. */
+export function clearManagedV2Selections(
+  storage: ManagedSavedControlStorage,
+  actorId: string,
+  dashboardId: string,
+): void {
+  try {
+    storage.removeItem(managedV2SelectionsStorageKey(actorId, dashboardId))
+  } catch {
+    // Ignore unavailable storage.
+  }
+}
+
+/**
+ * The initial V2 selections for a freshly mounted host.
+ *
+ * Every declared control starts from its frozen default; a record that belongs
+ * to this actor, definition and reset epoch may then override the defaults with
+ * values the live definition still validates. Off-page bulk selections are
+ * retained as committed: option-package validity, not this reader, decides
+ * whether they still exist in the data.
+ */
+export function restoreManagedV2Selections(
+  storage: ManagedSavedControlStorage,
+  binding: DashboardPackageBinding,
+  dataState: Pick<DashboardPackageDataState, 'reset_epoch'> | null | undefined,
+  live: Omit<ManagedV2SavedControlScope, 'sessionRevision'>,
+  defaults: ManagedControlSelections,
+  sessionRevision: number,
+): { selections: ManagedControlSelections; removed: Record<string, string[]> } {
+  const filters = binding.snapshot.filters
+  const base = { ...buildInitialSelections(filters, true), ...defaults }
+  const read = readManagedV2SavedControls(storage, {
+    ...live,
+    fingerprint: binding.fingerprint,
+    resetEpoch: dataState?.reset_epoch ?? 0,
+    sessionRevision,
+  })
+  const removed: Record<string, string[]> = {}
+  if (read.kind !== 'current') {
+    return { selections: base, removed }
+  }
+  const restored = { ...base }
+  for (const filter of declaredControls(filters)) {
+    if (!(filter.id in read.record.selections) || !isSupportedControl(filter, true)) continue
+    const prior = read.record.selections[filter.id]
+    const value = isCompatibleStoredValue(filter, prior)
+    if (value === undefined) {
+      // A committed choice the live definition no longer accepts is dropped
+      // rather than applied; a multiselect reports it so the view can require a
+      // corrective choice. A cleared choice simply keeps the default.
+      const dropped = typeof prior === 'string' && prior.length > 0
+        ? [prior]
+        : typeof prior === 'number' && Number.isFinite(prior) ? [String(prior)]
+          : Array.isArray(prior) && prior.length > 0 && prior.every((item) => typeof item === 'string') ? [...prior] : []
+      if (dropped.length > 0) {
+        removed[filter.id] = dropped
+        restored[filter.id] = filter.kind === PackageControlKind.MULTISELECT ? [] : defaultControlValue(filter)
+      }
+      continue
+    }
+    restored[filter.id] = value
+  }
+  return { selections: restored, removed }
+}
+
 /** Input consumed by {@link useManagedDashboardControls}. */
 export interface UseManagedDashboardControlsParams {
   dashboardId: string
@@ -710,30 +1038,106 @@ export interface ManagedDashboardControls {
   context: ManagedQueryContextInput
 }
 
-/** The V2 host keys this state by authority, dashboard and frozen definition. */
-export function useManagedV2DashboardControls(binding: DashboardPackageBinding) {
-  const [state, setState] = useState(() => ({
-    fingerprint: binding.fingerprint,
-    selections: buildInitialSelections(binding.snapshot.filters, true),
-  }))
-  const selections = state.fingerprint === binding.fingerprint ? state.selections : buildInitialSelections(binding.snapshot.filters, true)
-  if (state.fingerprint !== binding.fingerprint) {
-    setState({ fingerprint: binding.fingerprint, selections })
-  }
-  const setSelection = useCallback((id: string, value: ManagedControlValue) => {
-    setState((previous) => {
-      const next = transitionManagedV2Selection(binding, previous.selections, id, value)
-      return next === previous.selections ? previous : { ...previous, selections: next }
-    })
-  }, [binding])
+/**
+ * The scope the V2 host owns one dashboard's saved controls under.
+ *
+ * The host binds the A0 actor/revision it already holds, while this module
+ * reads the reset epoch from the accepted data state it is given.
+ */
+export interface ManagedV2SavedControlsScope {
+  actorId: string
+  sessionRevision: number
+  dashboardId: string
+}
+
+/** The controlled surface {@link useManagedV2DashboardControls} returns. */
+export interface ManagedV2DashboardControls {
+  selections: ManagedControlSelections
+  setSelection: (controlId: string, value: ManagedControlValue) => void
+  applyValidity: (pages: readonly OptionPage[], accepts: (selections: ManagedControlSelections) => boolean) => void
+  resetAll: () => void
+}
+
+/**
+ * Own the typed V2 control state for one actor and dashboard.
+ *
+ * The initial state restores only a record that proves this actor, definition
+ * and reset epoch. A reset epoch change rebuilds the declared defaults and
+ * never re-requests with a value made against the previous data, and the stored
+ * record it replaced is removed so a later return cannot resurrect it. Every
+ * commit is written through the injected port and is refused once the
+ * committing session is no longer live.
+ */
+export function useManagedV2DashboardControls(
+  binding: DashboardPackageBinding,
+  scope: ManagedV2SavedControlsScope,
+  dataState: Pick<DashboardPackageDataState, 'reset_epoch'> | null | undefined,
+  storage: ManagedSavedControlStorage,
+): ManagedV2DashboardControls {
+  const { actorId, dashboardId, sessionRevision } = scope
+  const resetEpoch = dataState?.reset_epoch ?? 0
+  const epochRef = useRef(resetEpoch)
+  const savedScope = useMemo<ManagedV2SavedControlScope>(
+    () => ({ actorId, sessionRevision, dashboardId, fingerprint: binding.fingerprint, resetEpoch }),
+    [actorId, sessionRevision, dashboardId, binding.fingerprint, resetEpoch],
+  )
+  const [selections, setSelections] = useState<ManagedControlSelections>(
+    () => restoreManagedV2Selections(storage, binding, dataState, savedScope, {}, sessionRevision).selections,
+  )
+  const selectionsRef = useRef(selections)
+  /* eslint-disable-next-line react-hooks/refs -- latest-value ref mirrors the rendered state */
+  selectionsRef.current = selections
+
+  const commit = useCallback((controlId: string, value: ManagedControlValue) => {
+    const next = transitionManagedV2Selection(binding, selectionsRef.current, controlId, value)
+    if (next === selectionsRef.current) return
+    selectionsRef.current = next
+    writeManagedV2Selections(storage, savedScope, savedManagedV2Controls(binding.snapshot.filters, next))
+    setSelections(next)
+  }, [binding, savedScope, storage])
+
+  const setSelection = useCallback((controlId: string, value: ManagedControlValue) => {
+    commit(controlId, value)
+  }, [commit])
+
   const applyValidity = useCallback((pages: readonly OptionPage[], accepts: (selections: ManagedControlSelections) => boolean) => {
-    setState((previous) => {
-      if (!accepts(previous.selections)) return previous
-      const next = revalidateSelections(binding.snapshot.filters, previous.selections, pages, true)
-      return Object.keys(next.removed).length ? { ...previous, selections: next.selections } : previous
-    })
-  }, [binding])
-  return { selections, setSelection, applyValidity }
+    const current = selectionsRef.current
+    if (!accepts(current)) return
+    const next = revalidateSelections(binding.snapshot.filters, current, pages, true)
+    if (!Object.keys(next.removed).length) return
+    selectionsRef.current = next.selections
+    writeManagedV2Selections(storage, savedScope, savedManagedV2Controls(binding.snapshot.filters, next.selections))
+    setSelections(next.selections)
+  }, [binding, savedScope, storage])
+
+  const resetAll = useCallback(() => {
+    clearManagedV2Selections(storage, actorId, dashboardId)
+    const defaults = buildInitialSelections(binding.snapshot.filters, true)
+    selectionsRef.current = defaults
+    setSelections(defaults)
+  }, [storage, actorId, dashboardId, binding])
+
+  // A changed reset epoch or definition identity starts from declared defaults:
+  // stale values, validity and the saved record from the previous scope are
+  // discarded before the host builds its next request. Same-epoch publications
+  // keep the committed controls and revalidate them against live options.
+  useEffect(() => {
+    if (epochRef.current === resetEpoch) return
+    epochRef.current = resetEpoch
+    // `clearManagedV2Selections` removes the exact key; a logout also clears
+    // the whole authenticated namespace.
+    clearManagedV2Selections(storage, actorId, dashboardId)
+    const defaults = buildInitialSelections(binding.snapshot.filters, true)
+    selectionsRef.current = defaults
+    setSelections(defaults)
+  }, [resetEpoch, storage, actorId, dashboardId, binding])
+
+  return {
+    selections,
+    setSelection,
+    applyValidity,
+    resetAll,
+  }
 }
 
 /**
