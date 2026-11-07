@@ -50,6 +50,7 @@ import {
   type BatchDraftRefusalReason,
   type BatchViewResult,
 } from './managedBatchState'
+import { MAX_BATCH_MEMBERS, isTransferred } from './managedBatchState'
 import {
   BatchWriteIntentStorageError,
   recordBatchWriteIntent,
@@ -57,6 +58,7 @@ import {
   type BatchWriteIntentStorage,
   type BatchWriteStage,
 } from './managedBatchPersistence'
+import * as intentStore from './managedBatchPersistence'
 
 // ---------------------------------------------------------------------------
 // Failure vocabulary
@@ -150,6 +152,33 @@ export const OBSERVATION_LIMITS = Object.freeze({
   uncertainWindowMs: 45_000,
 })
 
+// ---------------------------------------------------------------------------
+// Admission budget (plan 26 "shared batch timing contract")
+// ---------------------------------------------------------------------------
+
+/**
+ * The local admission bounds, as constants so a caller and a test read the same
+ * numbers instead of restating them.
+ *
+ * These are the ACCEPTED bounds, not new ones: the member ceiling is the
+ * mirrored producer bound (013 `MAX_BATCH_MEMBERS`) and the 110-second deadline
+ * is the shared timing contract's whole local admission/transfer/finalize
+ * window, measured from the create dispatch. The server may configure a shorter
+ * deadline, which always remains authoritative.
+ */
+export const ADMISSION_LIMITS = Object.freeze({
+  /** The mirrored producer inventory ceiling (1-64 files). */
+  maxMembers: MAX_BATCH_MEMBERS,
+  /** The whole local admission/transfer/finalize window, from create dispatch. */
+  budgetMs: 110_000,
+  /** The longest one member PUT may run before the local deadline clips it. */
+  memberUploadMs: 30_000,
+  /** Reused from 016: the finite reads a lost write may be reconciled with. */
+  uncertainReads: OBSERVATION_LIMITS.uncertainReads,
+  /** Reused from 016: how long those reconciliation reads stay available. */
+  uncertainWindowMs: OBSERVATION_LIMITS.uncertainWindowMs,
+})
+
 
 // ---------------------------------------------------------------------------
 // Ownership registry
@@ -202,6 +231,11 @@ export type ManagedBatchRefusalReason =
   | 'unknown_member'
   | 'invalid_ordinal'
   | 'budget'
+  /**
+   * A dispatched write's outcome is unknown (017). The sentinel is retained and
+   * the write is reconciled, never replayed; no new write may start until it is.
+   */
+  | 'uncertain'
 
 /** Any refusal plus every classified failure kind. */
 export type ManagedBatchCommandReason = ManagedBatchRefusalReason | ManagedBatchFailureKind
@@ -255,8 +289,49 @@ export interface ManagedBatchSnapshot {
   readonly visible: boolean
   /** The lane epoch; incremented by every published update. */
   readonly epoch: number
+  /**
+   * Each draft member's transfer, by ordinal, while an admission is running
+   * (017). Empty outside a transfer, so no member is shown as sent that was not.
+   */
+  readonly transfer: readonly ManagedBatchMemberTransfer[]
+  /**
+   * Whether a dispatched write's outcome is unknown (017/019). True from the
+   * moment a create/PUT/finalize was sent without a proven answer until the
+   * next explicit command; it NEVER authorizes a replay.
+   */
+  readonly uncertain: boolean
   readonly disposed: boolean
   readonly revoked: boolean
+}
+
+/** Where one draft member stands in the running admission. */
+export type ManagedBatchMemberTransferState =
+  /** The member has not been dispatched yet. */
+  | 'not_sent'
+  /** The member PUT is in flight; `percent` is its last reported byte count. */
+  | 'uploading'
+  /** The producer acknowledged this exact slot as uploaded. */
+  | 'transferred'
+  /** The producer refused this exact slot. */
+  | 'failed'
+  /**
+   * The slot's PUT was dispatched and its outcome was never observed. It is
+   * ambiguous: it is neither resent nor skipped, and it must be reconciled.
+   */
+  | 'uncertain'
+
+/** One draft member's transfer, paired with the server slot it was bound to. */
+export interface ManagedBatchMemberTransfer {
+  /** The zero-based draft position; also the server binding ordinal. */
+  readonly ordinal: number
+  /** The stable local draft identity. */
+  readonly draftId: string
+  /** The server member id, once the create bound it; `null` before that. */
+  readonly memberId: string | null
+  readonly filename: string
+  readonly state: ManagedBatchMemberTransferState
+  /** The last local byte percentage, or `null` when none was reported. */
+  readonly percent: number | null
 }
 
 /**
@@ -375,6 +450,8 @@ interface LaneState {
   view: BatchViewResult | null
   fault: ManagedBatchFailure | null
   progress: Readonly<Record<string, number>>
+  /** The per-member transfer ledger of the running admission (017). */
+  transfer: readonly ManagedBatchMemberTransfer[]
   disposed: boolean
   revoked: boolean
   abort: AbortController | null
@@ -404,6 +481,28 @@ interface ObservationState {
   foreground: Promise<ManagedBatchCommandResult> | null
   /** The unknown-write reconciliation budget; `null` when no write is uncertain. */
   uncertain: { readsAt: number[] } | null
+}
+
+/**
+ * What the admission (017) remembers across its own awaited writes.
+ *
+ * `startedAt` is the injected clock read taken immediately before the create
+ * dispatch; the 110-second window is measured from there. An ambiguity is
+ * recorded the moment a dispatched write's outcome is unknown, so a later
+ * `start()` can refuse before it dispatches anything.
+ */
+interface AdmissionState {
+  /**
+   * The clock reading at the create dispatch, or `null` before one.
+   *
+   * Kept as an object so a clock that legitimately reads `0` is still an opened
+   * window: the presence of the reading, not its value, marks the deadline.
+   */
+  startedAt: { at: number } | null
+  /** The stage whose outcome is unknown, or `null` when nothing is ambiguous. */
+  ambiguous: BatchWriteStage | null
+  /** Whether the known batch id could not be persisted after an accepted create. */
+  intentsFrozen: boolean
 }
 
 /** The phase a batch's authoritative status implies once a transfer settles. */
@@ -529,6 +628,7 @@ export function createManagedBatchController(
     view: null,
     fault: null,
     progress: Object.freeze({}),
+    transfer: Object.freeze([]),
     disposed: false,
     revoked: false,
     abort: null,
@@ -550,6 +650,12 @@ export function createManagedBatchController(
     stop: null,
     foreground: null,
     uncertain: null,
+  }
+
+  const admission: AdmissionState = {
+    startedAt: null,
+    ambiguous: null,
+    intentsFrozen: false,
   }
 
   const listeners = new Set<() => void>()
@@ -599,6 +705,8 @@ export function createManagedBatchController(
       observation: buildObservation(),
       visible: observation.visible,
       epoch: state.epoch,
+      transfer: state.transfer,
+      uncertain: admission.ambiguous !== null,
       disposed: state.disposed,
       revoked: state.revoked,
     })
@@ -861,12 +969,68 @@ export function createManagedBatchController(
     }
   }
 
+  /**
+   * Amend the intent for a newly known batch id, mutating its stage sentinels
+   * without ever rewriting the retained inventory.
+   *
+   * The 014 record is rewritten (it carries the known id a reconciler needs)
+   * and the sentinels of an earlier attempt are carried over unchanged, so an
+   * abandoned create still reads as an unknown create only when no id was ever
+   * known. A storage failure here is fatal to the admission: the id is kept in
+   * memory and every later write stops (`intentsFrozen`).
+   */
+  function amendingIntent(
+    batchId: string,
+    stages: Partial<Record<BatchWriteStage, 'sent'>>,
+  ): ManagedBatchFailure | null {
+    try {
+      const read = intentStore.readBatchWriteIntent(ports.storage, writeIdentity())
+      if (read.kind === 'malformed') {
+        throw new BatchWriteIntentStorageError('The stored batch write intent cannot be read back.')
+      }
+      // The record now names the admitted batch; its sentinels keep every stage
+      // already sent and mark the create observed.
+      recordBatchWriteIntent(ports.storage, {
+        identity: writeIdentity(),
+        dashboardId: identity.dashboardId,
+        memberIds: draftMemberIds(),
+        known: { batchId },
+        stages: { ...(read.kind === 'current' ? read.record.stages ?? {} : {}), ...stages },
+      })
+      return null
+    } catch (error) {
+      if (error instanceof BatchWriteIntentStorageError) return storageFailure(error)
+      throw error
+    }
+  }
+
+  /**
+   * Drop the intent once a definite refusal proved that NOTHING was committed.
+   *
+   * A refusal with a reviewed 4xx answer is not an uncertain write: the
+   * producer answered, so the sentinel of that stage no longer describes a
+   * write whose outcome is unknown. Any other outcome (no answer, a timeout, an
+   * ambiguous 5xx) keeps the sentinel conservatively. A failed removal also
+   * keeps it: an uncertain dispatch is never forgotten by accident.
+   */
+  function resolveIntent(): void {
+    try {
+      intentStore.clearBatchWriteIntent(ports.storage, writeIdentity())
+    } catch {
+      // The record is conservative and stays in place; nothing is sent.
+    }
+  }
+
   // -- Draft commands ------------------------------------------------------
 
   function draftAdmission(): ManagedBatchCommandResult | null {
     const denied = admit(identity.sessionRevision)
     if (denied) return denied
+    // A draft is frozen while a transfer runs AND while a dispatched write is
+    // unresolved: an ambiguous create's inventory must not be reshaped under it.
     if (isTransferPhase(state.phase)) return refusal('frozen')
+    const ambiguous = ambiguityRefusal()
+    if (ambiguous) return ambiguous
     return null
   }
 
@@ -912,22 +1076,92 @@ export function createManagedBatchController(
 
   // -- start ---------------------------------------------------------------
 
+  /** Whether an earlier dispatched write is still waiting for reconciliation. */
+  function hasAmbiguousWrite(): boolean {
+    return admission.ambiguous !== null
+  }
+
+  /** The whole local admission window has passed. Never begins another write. */
+  function isBudgetSpent(): boolean {
+    const opened = admission.startedAt
+    return opened !== null && clock() - opened.at >= ADMISSION_LIMITS.budgetMs
+  }
+
+  /** The leading-freeze every command honours while a write is ambiguous. */
+  function ambiguityRefusal(): ManagedBatchCommandResult | null {
+    return hasAmbiguousWrite() ? refusal('uncertain') : null
+  }
+
   function start(revision: number): Promise<ManagedBatchCommandResult> {
     const denied = admit(revision)
     if (denied) return Promise.resolve(denied)
     if (state.inFlight) return Promise.resolve(refusal('busy'))
     if (!isDraftReadyToStart(state.draft)) return Promise.resolve(refusal('stale_draft'))
+    // A dispatched write whose outcome is unknown is reconciled, never replayed.
+    const ambiguous = ambiguityRefusal()
+    if (ambiguous) return Promise.resolve(ambiguous)
+    // The budget is checked BEFORE the first dispatch: nothing is sent, and
+    // nothing is persisted, when the admission window is already spent.
+    if (isBudgetSpent()) return Promise.resolve(refusal('budget'))
 
     const { operationId } = beginOperation('starting')
+    // The window opens at the create dispatch, with one clock read.
+    admission.startedAt = { at: clock() }
+    state.transfer = seedLedger(state.draft)
     publish()
 
     // The admission body runs as one owned operation; a busy flag prevents a
     // second concurrent start from beginning a parallel transfer.
     const command = runAdmission(operationId)
-    state.inFlight = command
-    return command.finally(() => {
-      if (state.inFlight === command) state.inFlight = null
+    // The window belongs to THIS attempt: whatever its outcome, the next
+    // explicit start opens a fresh one instead of inheriting a spent deadline.
+    const settled = command.finally(() => admission.startedAt = null)
+    state.inFlight = settled
+    return settled.finally(() => {
+      if (state.inFlight === settled) state.inFlight = null
     })
+  }
+
+  /** The per-member ledger of a fresh admission: nothing has been sent yet. */
+  function seedLedger(draft: readonly BatchDraftMember[]): readonly ManagedBatchMemberTransfer[] {
+    return Object.freeze(draft.map((member) => Object.freeze({
+      ordinal: member.ordinal,
+      draftId: member.id,
+      memberId: null,
+      filename: member.filename,
+      state: 'not_sent' as const,
+      percent: null,
+    })))
+  }
+
+  /**
+   * Replace one member's ledger entry and publish the result.
+   *
+   * The ledger is part of the snapshot, so a change here must reach subscribers
+   * even when the caller is about to publish a different change as well.
+   */
+  function patchTransfer(
+    ordinal: number,
+    patch: Partial<Pick<ManagedBatchMemberTransfer, 'memberId' | 'state' | 'percent'>>,
+  ): void {
+    state.transfer = Object.freeze(state.transfer.map((entry) =>
+      entry.ordinal === ordinal ? Object.freeze({ ...entry, ...patch }) : entry))
+    publish()
+  }
+
+  /**
+   * Mark the dispatched write as UNCERTAIN and arm the reconciliation budget.
+   *
+   * Called the moment a create/PUT/finalize was sent without a proven outcome.
+   * It records the stage in memory (so every later command refuses with
+   * `uncertain`), keeps the persisted sentinel, and opens the finite read window
+   * 016 already owns. It never resends anything.
+   */
+  function markUncertain(operationId: number, stage: BatchWriteStage): void {
+    if (admission.ambiguous === null) admission.ambiguous = stage
+    // The reconciliation budget is the one 016 defined; nothing new is added.
+    if (state.batchId !== null) beginUncertainWrite(identity.sessionRevision)
+    if (state.operationId === operationId) publish()
   }
 
   /** The admission body, kept separate so `start` can own the busy flag. */
@@ -943,7 +1177,7 @@ export function createManagedBatchController(
     const inputs: BatchInput[] = state.draft.map(({ filename, extension }) => ({ filename, extension }))
     const created = await dispatch(operationId, () =>
       api.create(identity.dashboardId, inputs, { sessionRevision: identity.sessionRevision, signal }))
-    if (!created.ok) return failOperation(operationId, created.failure)
+    if (!created.ok) return settleWriteFailure(operationId, 'create', created.failure)
     if (state.batchId !== null && state.batchId !== created.value.id) {
       return failOperation(operationId, contractFailure('The create response names another batch.', created.value))
     }
@@ -955,13 +1189,31 @@ export function createManagedBatchController(
     if (accepted) return failOperation(operationId, accepted)
     const batchId = inventory.batchId
 
-    // 3. Transfer each declared member sequentially, in ordinal order.
+    // The known id is persisted BEFORE the first member PUT. A failure here
+    // keeps the id in memory only and stops every later write.
+    const knownFailure = amendingIntent(batchId, { create: 'sent' })
+    if (knownFailure) {
+      admission.intentsFrozen = true
+      return failOperation(operationId, knownFailure)
+    }
+    state.transfer = Object.freeze(state.transfer.map((entry) => Object.freeze({
+      ...entry,
+      memberId: inventory.members[entry.ordinal]?.memberId ?? null,
+    })))
+    publish()
+
+    // 3. Transfer each declared member sequentially, in ordinal order, exactly
+    // once per attempt. A budget that ran out never begins another PUT.
     for (const slot of inventory.members) {
+      if (isBudgetSpent()) return budgetRefusal(operationId)
+      if (admission.intentsFrozen) {
+        return failOperation(operationId, frozenIntentFailure())
+      }
       const stageFailure = recordStage('upload')
       if (stageFailure) return failOperation(operationId, stageFailure)
       if (!isOperationCurrent(operationId)) return refusal(state.disposed ? 'disposed' : 'stale_session')
       state.phase = 'uploading'
-      publish()
+      patchTransfer(slot.ordinal, { state: 'uploading' })
       const uploaded = await dispatch(operationId, () =>
         api.uploadMember(identity.dashboardId, batchId, slot.memberId, slot.file, {
           sessionRevision: identity.sessionRevision,
@@ -969,17 +1221,31 @@ export function createManagedBatchController(
           onUploadProgress: (percent) => {
             if (!isOperationCurrent(operationId)) return
             state.progress = Object.freeze({ ...state.progress, [slot.memberId]: percent })
-            publish()
+            // Byte progress is a transfer milestone, never completion: only
+            // the member's own acknowledged status advances `state`.
+            patchTransfer(slot.ordinal, { percent })
           },
         }))
-      if (!uploaded.ok) return failOperation(operationId, uploaded.failure)
+      if (!uploaded.ok) return settleWriteFailure(operationId, 'upload', uploaded.failure, slot.ordinal)
       const memberFailure = failedMember(uploaded.value, slot.memberId)
-      if (memberFailure) return failOperation(operationId, memberFailure)
+      if (memberFailure) {
+        patchTransfer(slot.ordinal, { state: 'failed' })
+        return failOperation(operationId, memberFailure)
+      }
+      // Only the server's own acknowledgment of this slot marks it transferred.
+      patchTransfer(slot.ordinal, { state: 'transferred', percent: 100 })
       const published = publishResponse(operationId, uploaded.value)
-      if (published) return failOperation(operationId, published)
+      if (published) {
+        patchTransfer(slot.ordinal, { state: 'failed' })
+        return failOperation(operationId, published)
+      }
     }
 
     // 4. One finalize, only once every member is authoritatively uploaded.
+    if (isBudgetSpent()) return budgetRefusal(operationId)
+    if (admission.intentsFrozen) {
+      return failOperation(operationId, frozenIntentFailure())
+    }
     const finalizeFailure = recordStage('finalize')
     if (finalizeFailure) return failOperation(operationId, finalizeFailure)
     if (!isOperationCurrent(operationId)) return refusal(state.disposed ? 'disposed' : 'stale_session')
@@ -990,9 +1256,11 @@ export function createManagedBatchController(
         sessionRevision: identity.sessionRevision,
         signal,
       }))
-    if (!finalized.ok) return failOperation(operationId, finalized.failure)
+    if (!finalized.ok) return settleWriteFailure(operationId, 'finalize', finalized.failure)
     const finalPublished = publishResponse(operationId, finalized.value)
     if (finalPublished) return failOperation(operationId, finalPublished)
+    // Every write of this admission answered, so the intent is resolved.
+    resolveIntent()
     finishOperation(operationId, restPhase(finalized.value))
     settleTerminal(finalized.value)
     publish()
@@ -1003,6 +1271,79 @@ export function createManagedBatchController(
     })
   }
 
+  /** The failure a spent admission window reports. */
+  function budgetFailure(cause: unknown): ManagedBatchFailure {
+    return Object.freeze({
+      kind: 'timeout',
+      status: null,
+      message: 'The upload ran out of time; the accepted members can still be observed.',
+      cause,
+    })
+  }
+
+  /**
+   * End the admission because the 110-second window is spent.
+   *
+   * Nothing further is dispatched — not the next PUT, not the finalize — and the
+   * caller sees the typed `budget` refusal, so the known id and every accepted
+   * member are preserved for observation or a new explicit attempt.
+   */
+  function budgetRefusal(operationId: number): ManagedBatchCommandResult {
+    const failure = budgetFailure(null)
+    if (state.operationId === operationId) {
+      state.fault = null
+      finishOperation(operationId, state.draft.length > 0 ? 'draft' : 'idle')
+      publish()
+    }
+    return rejection('budget', { failure })
+  }
+
+  /**
+   * The failure a frozen write intent reports.
+   *
+   * The known batch id could not be persisted, so the producer holds a batch
+   * this lane can only observe in memory. No member PUT and no finalize may be
+   * sent after that point: an untracked write must never leave the client.
+   */
+  function frozenIntentFailure(): ManagedBatchFailure {
+    return Object.freeze({
+      kind: 'persistence_unavailable',
+      status: null,
+      message: 'The upload state could not be saved, so no further request was sent.',
+      cause: null,
+    })
+  }
+
+  /**
+   * Settle one dispatched write that did not answer.
+   *
+   * A reviewed server refusal (an answer arrived, with a 4xx status) is a
+   * definite outcome: the admission stops, that exact member is marked failed
+   * and the draft is retained. Anything else — no answer, a timeout, a client
+   * abort after dispatch, an unexpected 5xx — is an UNCERTAIN write: it is never
+   * replayed, the sentinel is kept and the reconciliation budget is armed. The
+   * distinction is made on the HTTP status alone, exactly as plan 26 requires.
+   */
+  function settleWriteFailure(
+    operationId: number,
+    stage: BatchWriteStage,
+    failure: ManagedBatchFailure,
+    ordinal?: number,
+  ): ManagedBatchCommandResult {
+    if (isDefiniteRefusal(failure)) {
+      if (ordinal !== undefined) patchTransfer(ordinal, { state: 'failed' })
+      return failOperation(operationId, failure)
+    }
+    if (ordinal !== undefined) patchTransfer(ordinal, { state: 'uncertain' })
+    markUncertain(operationId, stage)
+    return failOperation(operationId, failure)
+  }
+
+  /** Whether the producer answered with a reviewed refusal, so nothing committed. */
+  function isDefiniteRefusal(failure: ManagedBatchFailure): boolean {
+    return failure.status !== null && failure.status >= 400 && failure.status < 500
+  }
+
   /** Why one member response forbids continuing the transfer, if it does. */
   function failedMember(batch: BatchStatus, memberId: string): ManagedBatchFailure | null {
     const member = batch.members.find((candidate) => candidate.id === memberId)
@@ -1010,6 +1351,25 @@ export function createManagedBatchController(
     if (memberFailed || batch.status === IngestionBatchStatus.FAILED) {
       const detail = member?.error?.detail ?? batch.error?.detail ?? 'A member did not transfer.'
       return Object.freeze({ kind: 'invalid_response', status: null, message: detail, cause: batch })
+    }
+    // An acknowledged PUT must establish that THIS slot advanced. Byte 100
+    // alone is never an upload acknowledgment, and a member reported without a
+    // status is a contract failure rather than an inferred success.
+    if (member === undefined) {
+      return Object.freeze({
+        kind: 'invalid_response',
+        status: null,
+        message: 'The response does not report the member that was just sent.',
+        cause: batch,
+      })
+    }
+    if (!isTransferred(member.status)) {
+      return Object.freeze({
+        kind: 'invalid_response',
+        status: null,
+        message: 'The response does not confirm that the member was uploaded.',
+        cause: batch,
+      })
     }
     return null
   }
@@ -1032,6 +1392,8 @@ export function createManagedBatchController(
     if (!observation.visible) return refusal('budget')
     const current = state.view
     if (current?.ok === true && current.terminal) return refusal('budget')
+    // A dispatched write whose outcome is unknown is reconciled, never replayed:
+    // observation may only spend the finite budget 016 already bound.
     if (startedBy === 'refresh' && uncertainRemaining() === 0) return refusal('budget')
     return null
   }

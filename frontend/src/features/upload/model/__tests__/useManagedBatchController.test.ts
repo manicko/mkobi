@@ -151,9 +151,16 @@ function createApiPort() {
         })),
       }))
     },
-    uploadMember: (dashboardId, batchId, _memberId, _file, options) => {
+    uploadMember: (dashboardId, batchId, memberId, _file, options) => {
       calls.push({ op: 'upload', dashboardId, batchId, signal: options.signal })
-      return Promise.resolve(status({ id: batchId, status: IngestionBatchStatus.ADMITTING }))
+      // A real producer reports the member it just accepted as UPLOADED; an
+      // acknowledged PUT is the only thing that establishes that slot advanced.
+      return Promise.resolve(status({
+        id: batchId,
+        status: IngestionBatchStatus.ADMITTING,
+        members: [member({ id: memberId, ordinal: 0, status: IngestionMemberStatus.UPLOADED })],
+        uploaded_members: 1,
+      }))
     },
     finalize: (dashboardId, batchId, options) => {
       calls.push({ op: 'finalize', dashboardId, batchId, signal: options.signal })
@@ -362,11 +369,13 @@ describe('relogin isolation', () => {
   })
 
   it('scopes the persisted write intent to the captured actor, revision and dashboard', async () => {
-    const lane = mustOwn(createLane().controller)
+    const { controller, api } = createLane()
+    const lane = mustOwn(controller)
     lane.setFiles([csv('part.csv')])
-    const started = await lane.start(REVISION())
-    expect(started.ok).toBe(true)
-
+    const started = lane.start(REVISION())
+    // The intent exists while the admission is dispatching (before the create
+    // is answered), which is exactly when a later reload would reconcile it.
+    await Promise.resolve()
     const key = batchWriteIntentStorageKey({ actorId: ACTOR_ID, sessionRevision: REVISION(), dashboardId: DASHBOARD_ID })
     expect(storage.getItem(key)).not.toBeNull()
 
@@ -383,6 +392,11 @@ describe('relogin isolation', () => {
       dashboardId: DASHBOARD_ID,
     })
     expect(otherActor.kind).toBe('absent')
+
+    // Every write answered, so the admission resolves its intent.
+    await started
+    expect(api.calls.map((call) => call.op)).toEqual(['create', 'upload', 'finalize'])
+    expect(storage.getItem(key)).toBeNull()
     lane.dispose()
   })
 })

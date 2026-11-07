@@ -8,6 +8,7 @@
  */
 
 export {
+  ADMISSION_LIMITS,
   OBSERVATION_LIMITS,
   activeManagedBatchLaneCount,
   createManagedBatchController,
@@ -25,6 +26,8 @@ export {
   type ManagedBatchFailure,
   type ManagedBatchFailureKind,
   type ManagedBatchFaultKind,
+  type ManagedBatchMemberTransfer,
+  type ManagedBatchMemberTransferState,
   type ManagedBatchObservationCommands,
   type ManagedBatchObservationSignal,
   type ManagedBatchObservationSnapshot,
