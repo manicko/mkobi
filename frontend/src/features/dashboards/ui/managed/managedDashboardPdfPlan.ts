@@ -18,6 +18,7 @@ import {
   type ManagedPdfChartGeometry,
   type ManagedPdfPlanResult,
 } from '../../model/managedDashboardPdfPlan'
+import { MANAGED_V2_FIGURE_TYPE } from '../charts/managedChartV2Figure'
 import { MANAGED_PDF_VIEWPORT } from './managedDashboardPdf'
 
 /**
@@ -42,30 +43,22 @@ export const MANAGED_CSS_PX_TO_PT = 0.75
 /**
  * The figure's own text size in CSS pixels at natural size.
  *
- * The V2 figure draws in-plot data labels and its axis titles at 11 px and its
- * axis/tick/legend font at 12 px. The smallest text a reader must be able to
- * read is therefore 11 px, so that is the size the 9pt floor is measured on.
+ * Taken from the figure module's own constant, never restated: the size the
+ * planner measures is, by construction, the size the V2 figure draws (Tech Lead
+ * ruling 011-follow-up #2b). At 17 px the placed label is
+ * `17 × 0.75 × 0.7141 = 9.10 pt`, above 009's 9 pt floor.
  */
-export const MANAGED_DASHBOARD_PDF_FIGURE_LABEL_PX = 11
+export const MANAGED_DASHBOARD_PDF_FIGURE_LABEL_PX = MANAGED_V2_FIGURE_TYPE.labelPx
 
 /**
  * The measured render geometry of every drawable position.
  *
  * The figure is rendered at {@link MANAGED_DASHBOARD_PDF_VIEWPORT} with its
- * smallest text at {@link MANAGED_DASHBOARD_PDF_FIGURE_LABEL_PX}, so the planner
- * is told that size in points
+ * smallest in-figure text at {@link MANAGED_DASHBOARD_PDF_FIGURE_LABEL_PX}, so
+ * the planner is told that size in points
  * (`px × {@link MANAGED_CSS_PX_TO_PT}`) and checks the 9pt floor on the scaled
  * value — the exact number a reader sees after placement.
- *
- * At the frozen 1600 × 650 render size a figure is placed at ×0.714 of its
- * natural size, so its 12 px axis/tick/legend text reads at 6.4 pt and its
- * 11 px in-plot labels at 5.9 pt; the 9pt floor needs ≈ 16.8 px of in-figure
- * text at this render size. 009 therefore refuses every drawable figure and the
- * dashboard PDF action reports that refusal instead of emitting an unreadable
- * document. That is the truthful outcome of the frozen constants (Tech Lead
- * ruling #3 pins the render size), not a bug hidden by an optimistic
- * measurement.
- */
+ **/
 export function managedDashboardPdfGeometry(
   snapshot: ManagedExportSnapshotV1,
 ): Record<string, ManagedPdfChartGeometry> {

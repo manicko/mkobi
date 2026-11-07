@@ -36,7 +36,9 @@ import {
   type ManagedExportSnapshotV1,
 } from '../../model/managedDashboardExport'
 import type { ManagedExportPosition } from '../../model/managedDashboardExportSnapshot'
-import type { ManagedPdfPagePlan } from '../../model/managedDashboardPdfPlan'
+import type { ManagedPdfPlanResult } from '../../model/managedDashboardPdfPlan'
+import { MANAGED_V2_FIGURE_TYPE, convertManagedV2Figure } from '../charts/managedChartV2Figure'
+import { MANAGED_PDF_TYPE } from '../../model/managedDashboardPdfPlan'
 import { MANAGED_PDF_VIEWPORT } from './managedDashboardPdf'
 import {
   MANAGED_CSS_PX_TO_PT,
@@ -337,7 +339,7 @@ function renderAction(input: {
   capture?: ManagedExportCaptureInput | null
   commands: CommandHarness
   ports?: PortsHarness
-  planFor?: (binding: DashboardPackageBinding, snapshot: ManagedExportSnapshotV1) => ManagedPdfPagePlan
+  planFor?: (binding: DashboardPackageBinding, snapshot: ManagedExportSnapshotV1) => ManagedPdfPlanResult
 }) {
   const ports = input.ports ?? portsHarness()
   const hook = renderHook(() => useManagedDashboardPdfAction({
@@ -350,39 +352,6 @@ function renderAction(input: {
   return { ...hook, ports }
 }
 
-/**
- * A plan that places the eleven positions without 009's label floor.
- *
- * The frozen render size makes 009 refuse every real figure (see the page-plan
- * section), so the action's command/download behaviour is exercised over a plan
- * that admits. It is a test double for the planner only: the real default is
- * asserted separately in the same suite.
- */
-function admittingPlan(): ManagedPdfPagePlan {
-  const positions = positionsOf()
-  return {
-    ok: true,
-    pageCount: 1,
-    positions,
-    pages: [{
-      number: 1,
-      rows: [{ sectionId: 'row-1', chartIds: positions.slice(0, 2).map((entry) => entry.chartId),
-        chartCodes: positions.slice(0, 2).map((entry) => entry.code) }],
-      continuedSectionId: null,
-      blocks: positions.map((position) => ({
-        kind: 'chart' as const,
-        position,
-        caption: position.label,
-        captionLines: [position.label],
-        captionHeightPt: 16,
-        image: {
-          sourceWidth: MANAGED_DASHBOARD_PDF_VIEWPORT.width, sourceHeight: MANAGED_DASHBOARD_PDF_VIEWPORT.height,
-          availableWidthPt: 100, availableHeightPt: 100, widthPt: 100, heightPt: 40, scaledLabelPt: 12,
-        },
-      })),
-    }],
-  }
-}
 
 function commandInput(commands: CommandHarness, index = 0): ManagedExportControlInput {
   return commands.exportManagedDashboardPdf.mock.calls[index][0] as ManagedExportControlInput
@@ -438,44 +407,94 @@ describe('managed dashboard PDF — viewport unification with the encoder', () =
 })
 
 describe('managed dashboard PDF — page plan', () => {
-  it('measures the figure text the planner is told about from the real V2 render', () => {
-    // The V2 figure draws 12 px axis/tick/legend text and 11 px in-plot labels
-    // (managedChartV2Figure.ts). The planner's floor is in points, so the
-    // smallest in-figure text is converted once: 11 px × 0.75.
-    const geometry = managedDashboardPdfGeometry(snapshotOf())
+  it('feeds 009 the smallest text size the real figures actually draw', () => {
+    // Build the real figure for every declared position at the PDF viewport and
+    // read the smallest text size out of the produced layout. That number must
+    // be the figure module's own constant and exactly what the planner is told.
+    const frozen = snapshotOf()
+    const sizes = frozen.positions.map((position) => {
+      const definition = BINDING.snapshot.charts.find((chart) => chart.id === position.chartId) as PackageChartDefinition
+      const figure = convertManagedV2Figure(definition, frozen.results[position.chartId], frozen.figureInput)
+      return smallestTextSize(figure.layout)
+    })
+    expect(sizes).toHaveLength(11)
+    // A figure carries only these two text sizes, both from the one constant.
+    expect(sizes.every((size) =>
+      size === MANAGED_V2_FIGURE_TYPE.labelPx || size === MANAGED_V2_FIGURE_TYPE.axisPx)).toBe(true)
+    const smallest = Math.min(...sizes)
+    expect(smallest).toBe(Math.min(MANAGED_V2_FIGURE_TYPE.labelPx, MANAGED_V2_FIGURE_TYPE.axisPx))
+
+    const geometry = managedDashboardPdfGeometry(frozen)
     expect(Object.keys(geometry)).toHaveLength(11)
     for (const entry of Object.values(geometry)) {
       expect(entry.width).toBe(MANAGED_DASHBOARD_PDF_VIEWPORT.width)
       expect(entry.height).toBe(MANAGED_DASHBOARD_PDF_VIEWPORT.height)
-      expect(entry.labelPt).toBeCloseTo(MANAGED_DASHBOARD_PDF_FIGURE_LABEL_PX * MANAGED_CSS_PX_TO_PT, 9)
+      // 009 is told exactly the measured pixels, in points.
+      expect((entry.labelPt ?? 0) / MANAGED_CSS_PX_TO_PT).toBe(smallest)
     }
   })
 
-  it('refuses to place a real figure below 009\'s 9pt floor at the frozen render size', () => {
-    // 1600×650 is placed at ×0.714 of natural size, so 11 px text reads at
-    // ≈5.9pt. The truthful plan is a refusal, never an unreadable document.
-    const plan = planManagedDashboardPdf(BINDING, snapshotOf())
-    expect(plan.ok).toBe(false)
-    if (plan.ok) throw new Error('the frozen geometry must not pass the label floor')
-    expect(plan.reason).toBe('chart_label_floor')
-    expect(MANAGED_DASHBOARD_PDF_FIGURE_LABEL_PX * MANAGED_CSS_PX_TO_PT * 0.71409375).toBeLessThan(9)
-  })
-
-  it('measures the geometry from the unified render size and the real figure text', () => {
-    // A single imported constant pair: source size is the encoder's viewport,
-    // in-figure text is the V2 figure's own smallest label converted to points.
-    expect(MANAGED_DASHBOARD_PDF_FIGURE_LABEL_PX).toBe(11)
+  it('keeps the derived label size single-sourced from the figure module', () => {
+    expect(MANAGED_DASHBOARD_PDF_FIGURE_LABEL_PX).toBe(MANAGED_V2_FIGURE_TYPE.labelPx)
     expect(MANAGED_CSS_PX_TO_PT).toBe(0.75)
     expect(MANAGED_DASHBOARD_PDF_VIEWPORT).toBe(MANAGED_PDF_VIEWPORT)
   })
+
+  it('plans the default coherent all-eleven snapshot at its real placement', () => {
+    const plan = planManagedDashboardPdf(BINDING, snapshotOf())
+    expect(plan.ok).toBe(true)
+    if (!plan.ok) return
+    // 5 pages at best (two charts per page) and never past 009's 24-page cap.
+    expect(plan.pageCount).toBeGreaterThanOrEqual(5)
+    expect(plan.pageCount).toBeLessThanOrEqual(24)
+    const placed = new Map<string, number>()
+    for (const page of plan.pages) {
+      for (const block of page.blocks) {
+        if (block.kind !== 'chart') continue
+        placed.set(block.position.chartId, block.image.scaledLabelPt)
+        expect(block.image.scaledLabelPt).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+      }
+    }
+    expect(placed.size).toBe(11)
+    // Each chart occupies its own page at this fixture's real placement, so the
+    // exact count is asserted rather than a range: 11 is inside 009's 24 cap.
+    expect(plan.pages.length).toBe(11)
+    expect(plan.pages.every((page) => page.blocks.filter((block) => block.kind === 'chart').length === 1)).toBe(true)
+    // Every placed label is the same deterministic 9.10 pt.
+    for (const scaled of placed.values()) expect(scaled).toBeCloseTo(9.1047, 3)
+  })
 })
 
+/**
+ * The smallest text size found anywhere in a figure layout.
+ *
+ * Only font holders are inspected (`font`, `textfont`, `tickfont` and their
+ * nested `size`), never `marker.size` or `linewidth.width`, which are not text.
+ */
+function smallestTextSize(layout: unknown): number {
+  let smallest = Number.POSITIVE_INFINITY
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) { for (const entry of node) visit(entry); return }
+    if (node === null || typeof node !== 'object') return
+    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+      if (/^(font|textfont|tickfont|insidetextfont|outsidetextfont|titlefont)$/.test(key) &&
+        typeof value === 'object' && value !== null && typeof (value as { size?: unknown }).size === 'number') {
+        smallest = Math.min(smallest, (value as { size: number }).size)
+      }
+      visit(value)
+    }
+  }
+  visit(layout)
+  return smallest
+}
+
 describe('managed dashboard PDF — admission', () => {
-  it('offers the action for one coherent all-eleven capture', () => {
+  it('offers the action for one coherent all-eleven capture, on the real planner', () => {
+    // No `planFor` double: the default production path must admit.
     const commands = commandHarness(() => Promise.resolve(artifact()))
-    const { result: hook } = renderAction({ commands, planFor: admittingPlan })
-    expect(hook.current.available).toBe(true)
+    const { result: hook } = renderAction({ commands })
     expect(hook.current.blocked).toBeNull()
+    expect(hook.current.available).toBe(true)
     expect(commands.exportManagedDashboardPdf).not.toHaveBeenCalled()
   })
 
@@ -483,7 +502,7 @@ describe('managed dashboard PDF — admission', () => {
     const commands = commandHarness(() => Promise.resolve(artifact()), () => ({
       ok: true, snapshot: snapshotOf({ drop: ['chart-7'] }),
     }))
-    const { result: hook, ports } = renderAction({ commands, planFor: admittingPlan })
+    const { result: hook, ports } = renderAction({ commands })
     expect(hook.current.available).toBe(false)
     expect(hook.current.blocked).toMatchObject({ reason: 'incomplete', chartIds: ['chart-7'] })
     await act(async () => { await hook.current.exportPdf() })
@@ -496,7 +515,7 @@ describe('managed dashboard PDF — admission', () => {
     const commands = commandHarness(() => Promise.resolve(artifact()), () => ({
       ok: true, snapshot: { ...base, positions: [...base.positions, base.positions[0]] },
     }))
-    const { result: hook } = renderAction({ commands, planFor: admittingPlan })
+    const { result: hook } = renderAction({ commands })
     expect(hook.current.available).toBe(false)
     expect(hook.current.blocked?.reason).toBe('duplicate')
   })
@@ -505,7 +524,7 @@ describe('managed dashboard PDF — admission', () => {
     const commands = commandHarness(() => Promise.resolve(artifact()), () => ({
       ok: true, snapshot: snapshotOf({ limited: ['chart-9'] }),
     }))
-    const { result: hook, ports } = renderAction({ commands, planFor: admittingPlan })
+    const { result: hook, ports } = renderAction({ commands })
     expect(hook.current.available).toBe(false)
     expect(hook.current.blocked).toEqual(expect.objectContaining({ reason: 'output_limit', chartIds: ['chart-9'] }))
     await act(async () => { await hook.current.exportPdf() })
@@ -515,7 +534,7 @@ describe('managed dashboard PDF — admission', () => {
 
   it('surfaces 004\'s own projection refusal instead of starting a command', async () => {
     const commands = commandHarness(() => Promise.resolve(artifact()), () => ({ ok: false as const, reason: 'output_limit' as const, chartIds: [], message: 'Over its display limit.' }))
-    const { result: hook } = renderAction({ commands, planFor: admittingPlan })
+    const { result: hook } = renderAction({ commands })
     expect(hook.current.available).toBe(false)
     expect(hook.current.blocked?.reason).toBe('output_limit')
     await act(async () => { await hook.current.exportPdf() })
@@ -524,9 +543,9 @@ describe('managed dashboard PDF — admission', () => {
 
   it('offers no action at all without a binding or an accepted capture', () => {
     const commands = commandHarness(() => Promise.resolve(artifact()))
-    expect(renderAction({ commands, capture: null, planFor: admittingPlan }).result.current.available).toBe(false)
-    expect(renderAction({ commands, binding: null, planFor: admittingPlan }).result.current.available).toBe(false)
-    expect(renderAction({ commands, capture: null, planFor: admittingPlan }).result.current.blocked).toBeNull()
+    expect(renderAction({ commands, capture: null }).result.current.available).toBe(false)
+    expect(renderAction({ commands, binding: null }).result.current.available).toBe(false)
+    expect(renderAction({ commands, capture: null }).result.current.blocked).toBeNull()
   })
 
   it('accepts the checker as a pure callable for headless callers', () => {
@@ -534,23 +553,36 @@ describe('managed dashboard PDF — admission', () => {
     expect(managedDashboardPdfBlock(BINDING, snapshotOf({ drop: ['chart-1'] }))?.reason).toBe('incomplete')
   })
 
-  it('reports 009\'s label-floor refusal with the real planner and never starts a command', async () => {
+  it('never reports a readability block for the default coherent snapshot', async () => {
+    // The default path must succeed: no readability block, one command, one download.
     const commands = commandHarness(() => Promise.resolve(artifact()))
     const { result: hook, ports } = renderAction({ commands })
+    expect(hook.current.blocked).toBeNull()
+    expect(hook.current.available).toBe(true)
+    await act(async () => { await hook.current.exportPdf() })
+    expect(commands.exportManagedDashboardPdf).toHaveBeenCalledTimes(1)
+    expect(hook.current.refusal).toBeNull()
+    expect(ports.downloads).toHaveLength(1)
+  })
+
+  it('still blocks a genuinely impossible geometry as a readability refusal', () => {
+    // A caller that measures an unplaceable figure keeps the typed block.
+    const commands = commandHarness(() => Promise.resolve(artifact()))
+    const { result: hook } = renderAction({
+      commands,
+      planFor: () => ({
+        ok: false as const, reason: 'chart_label_floor' as const, chartCodes: ['G01'], message: 'A chart is too small.',
+      }),
+    })
     expect(hook.current.available).toBe(false)
     expect(hook.current.blocked?.reason).toBe('readability')
-    // 009's own refusal text is forwarded, so the header explains the real cause.
-    expect(hook.current.blocked?.message).toContain('too small to keep its labels readable')
-    await act(async () => { await hook.current.exportPdf() })
-    expect(commands.exportManagedDashboardPdf).not.toHaveBeenCalled()
-    expect(ports.downloads).toHaveLength(0)
   })
 })
 
 describe('managed dashboard PDF — one command per press', () => {
   it('issues exactly one PDF command with the planned page count and the unified viewport', async () => {
     const commands = commandHarness(() => Promise.resolve(artifact()))
-    const { result: hook } = renderAction({ commands, planFor: admittingPlan })
+    const { result: hook } = renderAction({ commands })
     await act(async () => { await hook.current.exportPdf() })
     expect(commands.exportManagedDashboardPdf).toHaveBeenCalledTimes(1)
     const input = commandInput(commands)
@@ -558,13 +590,14 @@ describe('managed dashboard PDF — one command per press', () => {
     expect(input.chartId).toBeUndefined()
     expect(input.filename).toBeUndefined()
     expect(input.signal).toBeInstanceOf(AbortSignal)
-    expect(input.budget?.pageCount).toBe(1)
+    // The real planner's page count is handed to 005 as its budget.
+    expect(input.budget?.pageCount).toBe(11)
   })
 
   it('does not issue a second command while one is pending', async () => {
     let settle!: (value: ManagedExportCommandResult) => void
     const commands = commandHarness(() => new Promise<ManagedExportCommandResult>((resolve) => { settle = resolve }))
-    const { result: hook } = renderAction({ commands, planFor: admittingPlan })
+    const { result: hook } = renderAction({ commands })
     let first!: Promise<void>
     act(() => { first = hook.current.exportPdf() })
     await act(async () => { await hook.current.exportPdf() })
@@ -574,7 +607,7 @@ describe('managed dashboard PDF — one command per press', () => {
 
   it('surfaces 005\'s busy refusal above the press instead of re-implementing it', async () => {
     const commands = commandHarness(() => Promise.resolve(refusal('busy')))
-    const { result: hook, ports } = renderAction({ commands, planFor: admittingPlan })
+    const { result: hook, ports } = renderAction({ commands })
     await act(async () => { await hook.current.exportPdf() })
     expect(commands.exportManagedDashboardPdf).toHaveBeenCalledTimes(1)
     expect(hook.current.refusal).toMatchObject({ ok: false, reason: 'busy' })
@@ -587,7 +620,7 @@ describe('managed dashboard PDF — one command per press', () => {
 describe('managed dashboard PDF — download and URL lifetime', () => {
   it('downloads the released PDF and releases both URLs exactly once', async () => {
     const commands = commandHarness(() => Promise.resolve(artifact()))
-    const { result: hook, ports } = renderAction({ commands, planFor: admittingPlan })
+    const { result: hook, ports } = renderAction({ commands })
     await act(async () => { await hook.current.exportPdf() })
 
     expect(ports.downloads).toEqual([{ url: 'blob:mkobi/object-url', filename: 'mkobi-theiss.pdf' }])
@@ -601,7 +634,7 @@ describe('managed dashboard PDF — download and URL lifetime', () => {
 
   it('surfaces a stale refusal, skips the download and releases nothing', async () => {
     const commands = commandHarness(() => Promise.resolve(refusal('generation_mismatch')))
-    const { result: hook, ports } = renderAction({ commands, planFor: admittingPlan })
+    const { result: hook, ports } = renderAction({ commands })
     await act(async () => { await hook.current.exportPdf() })
     expect(hook.current.refusal).toMatchObject({ ok: false, reason: 'generation_mismatch' })
     expect(hook.current.message).toBeTruthy()
@@ -614,7 +647,7 @@ describe('managed dashboard PDF — download and URL lifetime', () => {
     const commands = commandHarness(() => Promise.resolve(artifact()))
     const ports = portsHarness()
     ports.anchor.click.mockImplementation(() => { throw new Error('download blocked') })
-    const { result: hook } = renderAction({ commands, ports, planFor: admittingPlan })
+    const { result: hook } = renderAction({ commands, ports })
     await act(async () => { await hook.current.exportPdf() })
     expect(commands.releaseArtifactUrl).toHaveBeenCalledTimes(1)
     expect(ports.releaseUrl).toHaveBeenCalledTimes(1)
@@ -625,7 +658,7 @@ describe('managed dashboard PDF — download and URL lifetime', () => {
   it('aborts on unmount, never downloads the stale completion, and releases its URL once', async () => {
     let settle!: (value: ManagedExportCommandResult) => void
     const commands = commandHarness(() => new Promise<ManagedExportCommandResult>((resolve) => { settle = resolve }))
-    const { result: hook, unmount, ports } = renderAction({ commands, planFor: admittingPlan })
+    const { result: hook, unmount, ports } = renderAction({ commands })
     let pending!: Promise<void>
     act(() => { pending = hook.current.exportPdf() })
     const signal = commandInput(commands).signal
@@ -644,7 +677,7 @@ describe('managed dashboard PDF — download and URL lifetime', () => {
   it('makes no analytical request: the action only calls the injected command', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
     const commands = commandHarness(() => Promise.resolve(artifact()))
-    const { result: hook } = renderAction({ commands, planFor: admittingPlan })
+    const { result: hook } = renderAction({ commands })
     await act(async () => { await hook.current.exportPdf() })
     expect(commands.exportManagedDashboardPdf).toHaveBeenCalledTimes(1)
     expect(fetchSpy).not.toHaveBeenCalled()
@@ -686,7 +719,7 @@ describe('managed dashboard PDF — PNG/PDF mutual exclusion through 005', () =>
   it('reports the shared reservation as busy to the PDF action while a PNG runs', () => {
     const commands = commandHarness(() => Promise.resolve(artifact()))
     commands.isBusy.mockReturnValue(true)
-    const { result: hook } = renderAction({ commands, planFor: admittingPlan })
+    const { result: hook } = renderAction({ commands })
     expect(hook.current.busy).toBe(true)
     expect(hook.current.available).toBe(false)
   })

@@ -1058,12 +1058,11 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     await choose('Audience', 'Adults 18+')
     expect(await screen.findByRole('heading', { level: 3, name: 'Channel mix' })).toBeInTheDocument()
     const calls = post.mock.calls.length
-    // At the frozen 1600 × 650 render size 009 refuses to place a real figure
-    // at its 9pt floor, so the truthful state is an explanation, not a button —
-    // and pressing nothing issues no request.
+    // The coherent default is exportable, so the header offers the button; merely
+    // mounting it must not issue any request.
     expect(screen.getByRole('button', { name: 'Dashboard action' })).toBeInTheDocument()
-    expect(screen.queryByTestId('managed-dashboard-pdf-action')).not.toBeInTheDocument()
-    expect(screen.getByTestId('managed-dashboard-pdf-message')).toHaveTextContent(/too small to keep its labels readable/)
+    expect(screen.getByTestId('managed-dashboard-pdf-action')).toBeInTheDocument()
+    expect(screen.queryByTestId('managed-dashboard-pdf-message')).not.toBeInTheDocument()
     expect(post.mock.calls.length).toBe(calls)
   })
 

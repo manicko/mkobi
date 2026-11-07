@@ -24,13 +24,33 @@ type PlotTrace = (
   | (Omit<Partial<PlotData>, 'type' | 'mode'> & { type: 'scatter'; mode?: PlotData['mode'] | 'markers+text' })
 )
 
-const plotFont = { size: 12, color: '#344255' }
+/**
+ * The V2 figure's own text sizes, in logical CSS pixels.
+ *
+ * Every text size the figure draws is derived from this object, so the PDF
+ * action (011) can measure the figure's smallest readable text from one source
+ * instead of carrying a copy of the number: `axisPx` is the axis/tick/legend
+ * and title font, `labelPx` the in-plot data-label and bar-annotation font, and
+ * the bar-label hiding floor is `labelPx - 1`.
+ *
+ * Both sizes are 17 rather than the 11/12 the figure drew before the PDF
+ * integration. That is a deliberate size for the printed page, not a semantic
+ * change: the dashboard PDF places a 1600 × 650 figure into an A3 slot at
+ * ×0.714, so 11 px (8.25 pt) reads at 5.89 pt and 12 px (9 pt) at 6.43 pt —
+ * both below 009's 9 pt readability floor, while the axis/legend font and the
+ * in-plot labels are equally real page text. 17 px is the smallest integer size
+ * that clears the floor after placement (9.10 pt), so the figure grows no more
+ * than it must to stay readable in the PDF.
+ */
+export const MANAGED_V2_FIGURE_TYPE = { axisPx: 17, labelPx: 17 } as const
+
+const plotFont = { size: MANAGED_V2_FIGURE_TYPE.axisPx, color: '#344255' }
 const rightLegend = { orientation: 'v', x: 1.02, xanchor: 'left', y: 1, yanchor: 'top', traceorder: 'normal' } as const
 const topLegend = { orientation: 'h', x: 0, xanchor: 'left', y: 1.02, yanchor: 'bottom', traceorder: 'normal' } as const
 const hiddenValueAxis = { visible: false, showgrid: false, zeroline: false } as const
 
 function figure(chart: PackageChartDefinition, data: PlotTrace[], layout: Partial<Layout>): ManagedChartFigure {
-  const uniformLabels = { uniformtext: { minsize: 10, mode: 'hide' } } as const
+  const uniformLabels = { uniformtext: { minsize: MANAGED_V2_FIGURE_TYPE.labelPx - 1, mode: 'hide' } } as const
   return {
     // The two omitted spellings are valid Plotly attributes, so the public contract is unchanged.
     data: data as Data[],
@@ -157,7 +177,7 @@ function barTrace(series: BarSeries): PlotTrace {
     x: series.horizontal ? values : categories, y: series.horizontal ? categories : values,
     marker: { color: series.style.color, pattern: { shape: series.style.pattern, fgcolor: color, solidity: 0.12 } },
     text, textposition: 'inside', insidetextanchor: series.offsetGroup ? 'start' : 'middle',
-    textangle: series.verticalText ? -90 : 0, textfont: { size: 11, color },
+    textangle: series.verticalText ? -90 : 0, textfont: { size: MANAGED_V2_FIGURE_TYPE.labelPx, color },
     constraintext: 'inside', customdata, hovertemplate: '%{customdata}<extra>%{fullData.name}</extra>',
     legendrank: series.legendRank, offsetgroup: series.offsetGroup,
   }
@@ -176,7 +196,7 @@ function stackTotals(
     return [{
       x, xref: 'x', y: value ?? 1, yref: value === null ? 'paper' : 'y',
       text: value === null ? `Total unavailable: ${valueText(annotation.value)}` : formatAbsoluteLabel(value),
-      hovertext: valueText(annotation.value), showarrow: false, yanchor: 'bottom', yshift: 5, font: { size: 11 },
+      hovertext: valueText(annotation.value), showarrow: false, yanchor: 'bottom', yshift: 5, font: { size: MANAGED_V2_FIGURE_TYPE.labelPx },
     }]
   })
 }
@@ -261,7 +281,7 @@ function durationRail(result: ChartResult, ids: readonly string[]): Annotation[]
     const seconds = numericValue(annotation.value)
     const text = seconds === null ? 'Av unavailable' : formatDurationAverage(seconds)
     return [{ x: 1.025, xref: 'paper', y, yref: 'y', text, xanchor: 'left', showarrow: false,
-      hovertext: seconds === null ? valueText(annotation.value) : `${String(seconds)} s`, font: { size: 11 } }]
+      hovertext: seconds === null ? valueText(annotation.value) : `${String(seconds)} s`, font: { size: MANAGED_V2_FIGURE_TYPE.labelPx } }]
   })
 }
 
@@ -353,7 +373,7 @@ function profileScatterFigure(
   const data: PlotTrace[] = points.length > 0 ? [{
     type: 'scatter', mode: 'markers+text', x: points.map((point) => point.observed_weeks),
     y: points.map((point) => point.aww), text: points.map((point) => escapeHtml(point.group.label)),
-    textposition: 'top center', textfont: { size: 11, color: '#344255' },
+    textposition: 'top center', textfont: { size: MANAGED_V2_FIGURE_TYPE.labelPx, color: '#344255' },
     marker: { size: 10, color: styles.map((style) => style.color), symbol: styles.map((style) => style.symbol),
       line: { color: '#ffffff', width: 1 } },
     customdata: points.map((point) => [escapeHtml(point.group.label), `Weeks ${point.observed_weeks}`,
