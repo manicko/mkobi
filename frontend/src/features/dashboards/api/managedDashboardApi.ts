@@ -28,13 +28,25 @@
  * before they can replace newer state.
  */
 
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, type QueryClient } from '@tanstack/react-query'
 import type { UseQueryResult } from '@tanstack/react-query'
 import axiosInstance from '../../../shared/api/axiosInstance'
 import { extractApiError } from '../../../shared/api/errorHandler'
 import { AuthSessionSupersededError, isAuthenticatedSessionCurrent, useAuthToken } from '../../../shared/auth/tokenStore'
 import { ErrorCode } from '../../../shared/types/enums'
-import type { DashboardPackageBinding, PackageChartDefinition } from '../../../shared/types/api.types'
+import type {
+  DashboardDetail,
+  DashboardPackageBinding,
+  DashboardPackageDataState,
+  PackageChartDefinition,
+} from '../../../shared/types/api.types'
+import {
+  dashboardApi,
+  dashboardDetailCacheWrite,
+  dashboardDetailQueryKey,
+  getDashboardDetailRecovery,
+  ownsDashboardAuthority,
+} from './dashboardApi'
 import {
   DEFAULT_OPTION_PAGE_LIMIT,
   MAX_OPTION_PAGE_LIMIT,
@@ -55,6 +67,10 @@ import {
   type ManagedControlSelections,
   type ManagedV2QueryContext,
 } from '../model/managedDashboardState'
+import {
+  fenceManagedGeneration,
+  isManagedGenerationFenced,
+} from '../ui/managed/managedDashboardViewState'
 
 /** The chart query cache-key prefix; the dashboard id follows immediately. */
 export const MANAGED_QUERY_KEY_PREFIX = 'managedQuery' as const
@@ -955,5 +971,434 @@ export async function enumerateAllOptionValues(
     restarts += 1
     generation = refreshed.generationFingerprint
     expected = refreshed.expectedGeneration
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Data-write fence (B06-C)
+//
+// A committed batch publication or a verified data reset replaces the
+// dashboard's data. The cache does NOT key on the publication or reset
+// identity, so a fresh cache entry can describe data that no longer exists.
+// One fence transition therefore:
+//
+// 1. cancels and awaits every scoped read this dashboard still owes, so it
+//    cannot land against the superseded generation;
+// 2. removes only this dashboard's generation-scoped chart and option results;
+// 3. forces one fresh read of the dashboard metadata (never served from cache),
+//    then one fresh read of every scoped request the host has resolved;
+// 4. latches the superseded generation, so work that escapes the cancellation
+//    barrier is still refused at the managed-read admission point.
+//
+// The generation identity is the existing `managedGenerationSignature`; no
+// second epoch scheme is introduced. `refreshAfterBatch`, `acceptClearResult`
+// and `reconcileCurrentData` are callable outside React, so the UI and the
+// headless tests drive one implementation (Agent-First parity).
+// ---------------------------------------------------------------------------
+
+/** The forced metadata read is bounded by the shared batch timing contract. */
+export const MANAGED_FENCE_DETAIL_TIMEOUT_MS = 10_000
+
+/** The generation scope one fence transition runs under. */
+export interface ManagedFenceScope {
+  dashboardId: string
+  authority: ManagedV2RequestAuthority
+  /**
+   * The generation a newer publication admitted while the write was in flight.
+   * A generation newer than the authority wins; one older than the authority is
+   * restored history and is refused.
+   */
+  admitted?: DashboardQueryGeneration
+}
+
+/**
+ * The exact scoped requests the host had resolved when the write completed.
+ *
+ * Each one is re-read once after the fence, so the accepted generation is
+ * populated by fresh reads instead of a stale cache. The list is supplied by
+ * the host because only the host knows which selection was on screen; a
+ * headless caller supplies the same bodies it would send.
+ */
+export interface ManagedFenceScopedRequests {
+  market?: ManagedV2QueryRequest | null
+  structure?: ManagedV2QueryRequest | null
+  options?: readonly ManagedV2QueryRequest[] | null
+}
+
+/** Why a fence transition read nothing. */
+export type ManagedFenceReason = 'no_eligible_queries'
+
+/** Why a forced read did not settle. */
+export type ManagedFenceFailureReason = 'refresh_failed' | 'timeout'
+
+/** The outcome of one fence transition. */
+export interface ManagedFenceResult {
+  /** True when the metadata read settled and the replacement reads were attempted. */
+  refreshed: boolean
+  /** True only for a verified reset; an accepted reset stays accepted on read failure. */
+  accepted?: boolean
+  /** The accepted generation identity. */
+  generationId: string
+  /** The superseded generation identity. */
+  fencedGenerationId: string | null
+  reason?: ManagedFenceReason | ManagedFenceFailureReason
+  error?: Error
+  /** The forced metadata read's value, when it settled. */
+  detail?: DashboardDetail
+  /** Reads cancelled and awaited before the forced metadata read. */
+  cancelledQueries: number
+  /** Scoped cache entries removed. */
+  removedEntries: number
+  /** Replacement reads that settled successfully under the accepted generation. */
+  replacedQueries: number
+  /** A read-only retry offer after an accepted reset whose read failed. */
+  retry?: { kind: 'read_only'; dashboardId: string }
+}
+
+/** Input accepted by {@link refreshAfterBatch} and {@link reconcileCurrentData}. */
+export interface ManagedFenceInput extends ManagedFenceScope {
+  /**
+   * Whether the host currently owes a scoped read. `false` means nothing is
+   * eligible (for example no audience is chosen yet): stale entries are still
+   * removed and the generation is latched, but no metadata read is issued.
+   * Defaults to `true`, so a headless caller always gets the forced read.
+   */
+  eligible?: boolean
+  /** The scoped requests to re-read once the fence has settled. */
+  scopedRequests?: ManagedFenceScopedRequests
+}
+
+/** Input accepted by {@link acceptClearResult}. */
+export interface ManagedClearFenceInput extends ManagedFenceInput {
+  /** The EMPTY data state the producer returned. */
+  dataState: DashboardPackageDataState
+}
+
+/** Refuse to fence under an authority the caller no longer holds. */
+function requireFenceAuthority(queryClient: QueryClient, authority: ManagedV2RequestAuthority): void {
+  if (!ownsDashboardAuthority(queryClient, authority)) throw new AuthSessionSupersededError()
+}
+
+/** Whether a generation names data newer than the dashboard currently holds. */
+function isNewerGeneration(next: DashboardQueryGeneration, current: DashboardQueryGeneration): boolean {
+  const nextPublished = next.published_revision
+  const currentPublished = current.published_revision
+  if (nextPublished !== currentPublished) {
+    if (currentPublished === null) return true
+    if (nextPublished === null) return false
+    return nextPublished > currentPublished
+  }
+  return next.reset_epoch > current.reset_epoch
+}
+
+/**
+ * The generation the fence accepts, or a refusal for restored history.
+ *
+ * An admitted publication may legitimately be newer than the detail this tab
+ * holds. A generation older than the detail is restored history and must never
+ * claim a current publication.
+ */
+function resolveFenceGeneration(
+  authority: ManagedV2RequestAuthority, admitted: DashboardQueryGeneration | undefined,
+): DashboardQueryGeneration {
+  if (!admitted) return authority.generation
+  if (isNewerGeneration(admitted, authority.generation)) return admitted
+  if (managedGenerationSignature(admitted) === managedGenerationSignature(authority.generation)) {
+    return authority.generation
+  }
+  throw new Error('A restored historical generation can never claim the current publication')
+}
+
+/** Cancel and await every scoped query of one dashboard, then its exact detail key. */
+async function cancelScopedQueries(
+  queryClient: QueryClient, dashboardId: string, detailKey: readonly unknown[],
+): Promise<number> {
+  const detailId = JSON.stringify(detailKey)
+  const keys: (readonly unknown[])[] = []
+  for (const prefix of [MANAGED_QUERY_KEY_PREFIX, MANAGED_OPTION_PAGE_KEY_PREFIX]) {
+    for (const cached of queryClient.getQueryCache().findAll({ queryKey: [prefix, dashboardId] })) {
+      if (JSON.stringify(cached.queryKey) === detailId) continue
+      keys.push(cached.queryKey)
+    }
+  }
+  await Promise.all(keys.map((queryKey) => queryClient.cancelQueries({ queryKey, exact: true })))
+  await queryClient.cancelQueries({ queryKey: detailKey, exact: true })
+  return keys.length + 1
+}
+
+/** Remove this dashboard's generation-scoped chart and option entries only. */
+function removeScopedEntries(queryClient: QueryClient, dashboardId: string): number {
+  let removed = 0
+  for (const prefix of [MANAGED_QUERY_KEY_PREFIX, MANAGED_OPTION_PAGE_KEY_PREFIX]) {
+    for (const entry of queryClient.getQueryCache().findAll({ queryKey: [prefix, dashboardId] })) {
+      queryClient.removeQueries({ queryKey: entry.queryKey, exact: true })
+      removed += 1
+    }
+  }
+  return removed
+}
+
+/**
+ * The forced metadata read.
+ *
+ * It reuses the accepted detail key and the shared detail writer, so the
+ * authority rules already established for recovery still apply: a response that
+ * names another dashboard is refused, and a reserved key keeps its reservation.
+ */
+async function forceDetailRead(
+  queryClient: QueryClient, dashboardId: string, authority: ManagedV2RequestAuthority,
+): Promise<DashboardDetail> {
+  const detail = await queryClient.fetchQuery({
+    queryKey: dashboardDetailQueryKey(dashboardId, authority),
+    staleTime: 0,
+    retry: false,
+    structuralSharing: dashboardDetailCacheWrite(queryClient, dashboardId, authority),
+    queryFn: ({ signal }) => dashboardApi.getDashboard(dashboardId, {
+      authority,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(MANAGED_FENCE_DETAIL_TIMEOUT_MS)]),
+      singleSend: true,
+    }),
+  })
+  if (detail.id !== dashboardId) throw new Error('The refreshed metadata names another dashboard.')
+  return detail
+}
+
+
+/** The expected-generation fields one accepted generation names. */
+function buildExpectedGenerationFrom(generation: DashboardQueryGeneration): ExpectedGeneration {
+  return {
+    published_revision: generation.published_revision,
+    reset_epoch: generation.reset_epoch,
+    definition_revision: generation.definition_revision,
+    fingerprint: generation.fingerprint,
+  }
+}
+
+/** Every scoped request the fence must replace, in a stable order. */
+function scopedReadOrder(input: ManagedFenceInput): ManagedV2QueryRequest[] {
+  const scoped = input.scopedRequests
+  if (!scoped) return []
+  return [scoped.market ?? null, scoped.structure ?? null, ...(scoped.options ?? [])]
+    .filter((request): request is ManagedV2QueryRequest => request !== null)
+}
+
+/**
+ * Re-read one scoped request once and store it under the accepted identity.
+ *
+ * The response must echo the accepted generation; a mismatch is refused. This
+ * read is issued by the fence AFTER the cancellation barrier settled, so it is
+ * the only work allowed to repopulate the accepted keys. Admission of the
+ * response happens at the cache write (see `admitManagedGeneration`).
+ */
+async function replaceScopedRead(
+  queryClient: QueryClient, input: ManagedFenceInput, accepted: DashboardQueryGeneration,
+  request: ManagedV2QueryRequest,
+): Promise<DashboardPackageQueryResponse> {
+  const { dashboardId } = input
+  const authority = { ...input.authority, generation: accepted }
+  const acceptedId = managedGenerationSignature(accepted)
+  const expected: ManagedV2QueryRequest = { ...request, expected_generation: buildExpectedGenerationFrom(accepted) }
+  const optionRead = (expected.chart_ids?.length ?? 0) === 0 && (expected.options?.length ?? 0) > 0
+  const queryKey = optionRead
+    ? managedV2OptionPageQueryKey(dashboardId, authority, expected)
+    : managedV2DashboardQueryKey(dashboardId, authority, expected)
+  return queryClient.fetchQuery({
+    queryKey, staleTime: 0, retry: false,
+    queryFn: ({ signal }) => guardedManagedQuery(JSON.stringify(queryKey), async () => {
+      const response = await requestManagedV2Query(dashboardId, expected, authority, signal)
+      if (managedGenerationSignature(response.generation) !== acceptedId) {
+        throw new ManagedV2ResponseMismatchError()
+      }
+      return response
+    }),
+  })
+}
+
+/**
+ * Wait until every cancelled scoped read has actually released its retryer.
+ *
+ * `cancelQueries` resolves synchronously once it marks a retryer cancelled, but
+ * a response that resolves in the same tick can still call `setData`. This
+ * waits for the observed fetching states to clear before the fence's own reads
+ * begin, so no cancelled work is still writing when replacement data arrives.
+ */
+async function awaitCancelledSettled(
+  queryClient: QueryClient, dashboardId: string, detailKey: readonly unknown[],
+): Promise<void> {
+  const detailId = JSON.stringify(detailKey)
+  const keys = [
+    ...[MANAGED_QUERY_KEY_PREFIX, MANAGED_OPTION_PAGE_KEY_PREFIX].flatMap((prefix) =>
+      queryClient.getQueryCache().findAll({ queryKey: [prefix, dashboardId] }).map((entry) => entry.queryKey)),
+    detailKey,
+  ].filter((queryKey) => JSON.stringify(queryKey) !== detailId)
+  await Promise.all(keys.map((queryKey) =>
+    queryClient.getQueryCache().find({ queryKey })?.state.fetchStatus === 'fetching'
+      ? queryClient.cancelQueries({ queryKey, exact: true })
+      : Promise.resolve()))
+}
+
+/** One fence transition: settle work, remove old results, then force fresh reads. */
+async function runFenceTransition(
+  queryClient: QueryClient, input: ManagedFenceInput, accepted: DashboardQueryGeneration,
+): Promise<ManagedFenceResult> {
+  const { dashboardId, authority } = input
+  const fenced = authority.generation
+  fenceManagedGeneration(managedGenerationSignature(fenced))
+  const base = {
+    generationId: managedGenerationSignature(accepted),
+    fencedGenerationId: managedGenerationSignature(fenced),
+  }
+  const detailKey = dashboardDetailQueryKey(dashboardId, authority)
+  const cancelledQueries = await cancelScopedQueries(queryClient, dashboardId, detailKey)
+  const removedEntries = removeScopedEntries(queryClient, dashboardId)
+  if (input.eligible === false) {
+    return { ...base, refreshed: false, reason: 'no_eligible_queries', cancelledQueries, removedEntries, replacedQueries: 0 }
+  }
+  let replacedQueries = 0
+  try {
+    // Wait out any cancelled work that resolved in the same tick, so no late
+    // write can race the replacement reads below.
+    await awaitCancelledSettled(queryClient, dashboardId, detailKey)
+    const detail = await forceDetailRead(queryClient, dashboardId, authority)
+    requireFenceAuthority(queryClient, authority)
+    for (const request of scopedReadOrder(input)) {
+      await replaceScopedRead(queryClient, input, accepted, request)
+      replacedQueries += 1
+    }
+    return { ...base, refreshed: true, detail, cancelledQueries, removedEntries, replacedQueries }
+  } catch (error) {
+    const failure = error instanceof Error ? error : new Error(String(error))
+    const reason: ManagedFenceFailureReason = failure.name === 'TimeoutError' ? 'timeout' : 'refresh_failed'
+    return { ...base, refreshed: false, reason, error: failure, cancelledQueries, removedEntries, replacedQueries }
+  }
+}
+
+/** In-flight fence transitions, keyed by dashboard, actor and session revision. */
+const fenceTransitions = new WeakMap<QueryClient, Map<string, Promise<ManagedFenceResult>>>()
+
+/**
+ * Run one transition, or join the one already running for the same scope.
+ *
+ * A concurrent call receives the identical result object, so two writes that
+ * overlap produce exactly one cancellation and one forced read.
+ */
+function coalesceFence(
+  queryClient: QueryClient, dashboardId: string, authority: ManagedV2RequestAuthority,
+  run: () => Promise<ManagedFenceResult>,
+): Promise<ManagedFenceResult> {
+  let pending = fenceTransitions.get(queryClient)
+  if (!pending) {
+    pending = new Map()
+    fenceTransitions.set(queryClient, pending)
+  }
+  const key = JSON.stringify([dashboardId, authority.actorId, authority.sessionRevision])
+  const active = pending.get(key)
+  if (active) return active
+  const transition = run()
+  pending.set(key, transition)
+  const clear = () => {
+    if (pending.get(key) === transition) pending.delete(key)
+  }
+  transition.then(clear, clear)
+  return transition
+}
+
+/**
+ * Fence and refresh the dashboard after a committed batch publication.
+ *
+ * Every scoped read for this dashboard is cancelled and awaited, only this
+ * dashboard's generation-scoped results are removed, and the metadata and then
+ * every supplied scoped request are read fresh regardless of cache freshness. A
+ * concurrent call for the same actor, session and dashboard joins the first, so
+ * one write refreshes each affected query exactly once.
+ */
+export function refreshAfterBatch(
+  queryClient: QueryClient, input: ManagedFenceInput,
+): Promise<ManagedFenceResult> {
+  return coalesceFence(queryClient, input.dashboardId, input.authority, async () => {
+    requireFenceAuthority(queryClient, input.authority)
+    return runFenceTransition(queryClient, input, resolveFenceGeneration(input.authority, input.admitted))
+  })
+}
+
+/** The publication and reset fields one verified reset names. */
+function acceptedDataState(
+  generation: DashboardQueryGeneration, dataState: DashboardPackageDataState,
+): DashboardQueryGeneration {
+  return {
+    ...generation,
+    published_revision: dataState.published_revision ?? generation.published_revision,
+    reset_epoch: dataState.reset_epoch ?? generation.reset_epoch,
+  }
+}
+
+/**
+ * Adopt a verified data reset (019) and fence the dashboard after it.
+ *
+ * Only `config.package_data_state` is patched, with the EMPTY state the producer
+ * returned: the binding is untouched, so no definition identity is invented. A
+ * held detail recovery is explicitly superseded and released around the forced
+ * read, every scoped read is cancelled and awaited, old results are removed and
+ * exactly one bounded single-send metadata GET is issued. An accepted reset
+ * stays accepted when that read fails; the caller is then offered a read-only
+ * retry and must never re-send the DELETE.
+ */
+export function acceptClearResult(
+  queryClient: QueryClient, input: ManagedClearFenceInput,
+): Promise<ManagedFenceResult> {
+  return coalesceFence(queryClient, input.dashboardId, input.authority, async () => {
+    requireFenceAuthority(queryClient, input.authority)
+    const accepted = acceptedDataState(
+      resolveFenceGeneration(input.authority, input.admitted), input.dataState,
+    )
+    const detailKey = dashboardDetailQueryKey(input.dashboardId, input.authority)
+    const previous = queryClient.getQueryData<DashboardDetail>(detailKey)
+    const recovery = getDashboardDetailRecovery(queryClient, input.dashboardId, input.authority)
+    if (previous) {
+      const patched: DashboardDetail = {
+        ...previous, config: { ...previous.config, package_data_state: input.dataState },
+      }
+      recovery?.supersede(patched)
+      queryClient.setQueryData(detailKey, patched, { updatedAt: Date.now() })
+    }
+    try {
+      const result = await runFenceTransition(queryClient, input, accepted)
+      return result.refreshed
+        ? { ...result, accepted: true }
+        : { ...result, accepted: true, retry: { kind: 'read_only', dashboardId: input.dashboardId } }
+    } finally {
+      recovery?.release()
+    }
+  })
+}
+
+/**
+ * Reconcile the dashboard after an ambiguous clear (019 `uncertain`).
+ *
+ * The producer may or may not have executed the write, so nothing is patched
+ * and nothing is re-sent: the cache is merely made honest by one forced
+ * metadata read and the supplied scoped re-reads, and the caller decides what
+ * to show from the refreshed detail.
+ */
+export function reconcileCurrentData(
+  queryClient: QueryClient, input: ManagedFenceInput,
+): Promise<ManagedFenceResult> {
+  return coalesceFence(queryClient, input.dashboardId, input.authority, async () => {
+    requireFenceAuthority(queryClient, input.authority)
+    return runFenceTransition(queryClient, input, resolveFenceGeneration(input.authority, input.admitted))
+  })
+}
+
+/**
+ * The managed generation identity a scoped response carries.
+ *
+ * In-flight chart and option work calls this immediately before returning its
+ * value: a response whose generation was fenced by a data write is refused, so
+ * a late completion can never enter the cache even when it escaped the
+ * cancellation barrier.
+ */
+export function admitManagedGeneration(generation: DashboardQueryGeneration): void {
+  if (isManagedGenerationFenced(managedGenerationSignature(generation))) {
+    throw new AuthSessionSupersededError()
   }
 }

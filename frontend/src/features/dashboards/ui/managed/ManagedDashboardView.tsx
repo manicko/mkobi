@@ -27,6 +27,10 @@ import {
   managedV2OptionPageQueryKey,
   MANAGED_V2_QUERY_POLICY,
   ManagedV2ResponseMismatchError,
+  admitManagedGeneration,
+  acceptClearResult,
+  reconcileCurrentData,
+  refreshAfterBatch,
   requestManagedV2Query,
   type ManagedQueryContextInput,
   type ManagedGenerationRefresh,
@@ -85,6 +89,7 @@ import {
   isBlankFingerprint,
   type ManagedDashboardQueryResult,
   type ManagedDashboardViewProps,
+  type ManagedDataWriteFence,
   type ManagedHeaderSeamContext,
 } from './managedDashboardViewState'
 
@@ -628,7 +633,14 @@ function ManagedV1DashboardView({
     failureKind: currentQuery.failure,
   }
 
-  const seamContext: ManagedHeaderSeamContext = { dashboard, query: result, dataStatus }
+  // A V1 binding shares the seam, but a data write only exists for V2 hosts:
+  // the fence refuses rather than touching a V1 or another host's cache.
+  const dataWriteFence: ManagedDataWriteFence = {
+    refreshAfterBatch: () => Promise.reject(new Error('Data-write fence requires the V2 host')),
+    acceptClearResult: () => Promise.reject(new Error('Data-write fence requires the V2 host')),
+    reconcileCurrentData: () => Promise.reject(new Error('Data-write fence requires the V2 host')),
+  }
+  const seamContext: ManagedHeaderSeamContext = { dashboard, query: result, dataStatus, fence: dataWriteFence }
 
   const resolveActions = (): ReactNode => {
     if (typeof headerActions === 'function') {
@@ -857,6 +869,9 @@ function ManagedV2DashboardView({
     try {
       const response = await requestManagedV2Query(dashboardId, request, scopedAuthority, combined)
       if (!current()) throw new AuthSessionSupersededError()
+      // A data write may have fenced this generation while the request was in
+      // flight: refuse the late completion at the cache boundary.
+      admitManagedGeneration(response.generation)
       return response
     } catch (error) {
       if (current() && !combined.aborted) {
@@ -1002,6 +1017,19 @@ function ManagedV2DashboardView({
     optionActionsDisabled: !market,
   }
 
+  /**
+   * The callable data-write fence, bound to this dashboard's authority.
+   *
+   * The seam's caller (023/024) supplies the scoped bodies it needs re-read;
+   * the fence never guesses a selection. Binding the dashboard and authority
+   * here keeps the caller from restating them and from fencing another scope.
+   */
+  const dataWriteFence: ManagedDataWriteFence = {
+    refreshAfterBatch: (call) => refreshAfterBatch(queryClient, { ...call, dashboardId, authority: scopedAuthority }),
+    acceptClearResult: (call) => acceptClearResult(queryClient, { ...call, dashboardId, authority: scopedAuthority }),
+    reconcileCurrentData: (call) => reconcileCurrentData(queryClient, { ...call, dashboardId, authority: scopedAuthority }),
+  }
+
   const failed = currentProblem?.failure ?? detailFailure ?? (marketQuery.error || (marketRequest.audience && structureQuery.error)
     ? classifyManagedQueryError(marketQuery.error ?? structureQuery.error) : null)
   const loading = currentProblem?.recovering || marketQuery.isLoading || (!!marketRequest.audience && structureQuery.isLoading)
@@ -1014,7 +1042,7 @@ function ManagedV2DashboardView({
     failureKind: failed,
   }
   const actions = typeof headerActions === 'function' ? headerActions({
-    dashboard, query: result, dataStatus: dashboard.config.package_data_state?.status ?? null,
+    dashboard, query: result, dataStatus: dashboard.config.package_data_state?.status ?? null, fence: dataWriteFence,
   }) : headerActions
   const displayYear = structure ? resolvedYear : pendingYear?.year
   const displaySelections = yearControl && selections[yearControl.id] == null && displayYear != null

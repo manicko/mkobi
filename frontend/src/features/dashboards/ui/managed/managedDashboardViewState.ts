@@ -20,7 +20,11 @@ import type {
   ExpectedGeneration,
 } from '../../../../shared/types/managedDashboard.types'
 import type { PackageDataStatus } from '../../../../shared/types/enums'
-import type { ManagedDashboardQueryState } from '../../api/managedDashboardApi'
+import type {
+  ManagedFenceInput,
+  ManagedFenceResult,
+  ManagedDashboardQueryState,
+} from '../../api/managedDashboardApi'
 import type { DashboardDetailAuthority } from '../../api/dashboardApi'
 
 /** Shown when a binding is present but its fingerprint is blank/absent. */
@@ -88,7 +92,37 @@ export interface ManagedHeaderSeamContext {
   dashboard: DashboardDetail
   query: ManagedDashboardQueryResult
   dataStatus: PackageDataStatus | null
+  /** The callable data-write fence the seam's upload/reset controls invoke. */
+  fence: ManagedDataWriteFence
 }
+
+/**
+ * The callable data-write fence exposed to the header/action seam (B06-C).
+ *
+ * Every callable is shared by the UI and headless tests (Agent-First parity):
+ * the host's upload/reset actions call exactly what a programmatic caller does.
+ * The fence owns cache correctness, never rendering; the caller decides what to
+ * show from the returned result. The dashboard and authority are bound by the
+ * host, so a caller cannot fence another dashboard's cache by mistake.
+ */
+export interface ManagedDataWriteFence {
+  /** Fence and refresh after a committed batch publication. */
+  refreshAfterBatch(input: ManagedFenceCall): Promise<ManagedFenceResult>
+  /** Adopt a verified reset and fence the dashboard. */
+  acceptClearResult(input: ManagedFenceCall & { dataState: DashboardPackageDataState }): Promise<ManagedFenceResult>
+  /** Reconcile after an ambiguous clear without patching or re-sending anything. */
+  reconcileCurrentData(input: ManagedFenceCall): Promise<ManagedFenceResult>
+}
+
+/**
+ * One fence call as the seam makes it.
+ *
+ * `scopedRequests` are the exact bodies the caller needs re-read; the fence
+ * re-reads each once and never guesses a selection. `eligible: false` means the
+ * caller owes no scoped read yet (for example no audience has been chosen), so
+ * stale entries are removed without a metadata read.
+ */
+export type ManagedFenceCall = Omit<ManagedFenceInput, 'dashboardId' | 'authority'>
 
 /**
  * The header/action seam.
@@ -108,6 +142,33 @@ export interface ManagedDashboardViewProps {
   headerActions?: ManagedHeaderActions
   authority?: DashboardDetailAuthority | null
   metadataError?: Error | null
+}
+
+/**
+ * Process-wide fence of managed generation identities.
+ *
+ * A data write (batch publication or confirmed reset) replaces the dashboard's
+ * data, so every read issued under the superseded generation must be refused at
+ * its cache write even when no React render has happened yet. The callable fence
+ * in `managedDashboardApi` latches the superseded identities here; in-flight
+ * chart and option work consults this registry before admitting a response.
+ *
+ * The registry is keyed by the full generation signature
+ * (`managedGenerationSignature`), never by a second epoch scheme, and is never
+ * cleared: generation identity is monotonic within one process, and remembering
+ * one short string per superseded identity is bounded by the writes a session
+ * performs.
+ */
+const fencedGenerations = new Set<string>()
+
+/** Latch one superseded generation identity. Idempotent. */
+export function fenceManagedGeneration(generationId: string): void {
+  if (generationId) fencedGenerations.add(generationId)
+}
+
+/** Whether reads under this generation identity may no longer be admitted. */
+export function isManagedGenerationFenced(generationId: string): boolean {
+  return fencedGenerations.has(generationId)
 }
 
 /** A blank/whitespace-only fingerprint is treated as no fingerprint at all. */

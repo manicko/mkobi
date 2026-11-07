@@ -29,6 +29,8 @@ export function dashboardDetailQueryKey(dashboardId: string, authority: Dashboar
 interface ReservedDetail {
   accepted: DashboardDetail | undefined
   validated?: DashboardDetail
+  /** Cancels a held recovery's own work when a data write supersedes it. */
+  controller?: AbortController
 }
 
 const detailRecoveries = new WeakMap<QueryClient, Map<string, ReservedDetail>>()
@@ -52,7 +54,20 @@ export function reserveDashboardDetailRecovery(
     validate: (detail: DashboardDetail) => {
       if (active.get(key) !== owner) return false
       owner.validated = detail
+      owner.accepted = detail
       return true
+    },
+    /**
+     * Rebase a held reservation after a data write advanced the generation.
+     *
+     * The held recovery's own work is cancelled and the reservation now accepts
+     * the locally patched metadata as the baseline, so only the forced read's
+     * validated replacement can land.
+     */
+    supersede: (accepted: DashboardDetail) => {
+      owner.controller?.abort()
+      owner.validated = undefined
+      owner.accepted = accepted
     },
     release: () => {
       if (active.get(key) === owner) active.delete(key)
@@ -63,6 +78,33 @@ export function reserveDashboardDetailRecovery(
 export function ownsDashboardAuthority(queryClient: QueryClient, authority: DashboardDetailAuthority): boolean {
   return isAuthenticatedSessionCurrent(authority.sessionRevision) &&
     queryClient.getQueryData<UserProfile | null>(authIdentityQueryKey(authority.sessionRevision))?.id === authority.actorId
+}
+
+/**
+ * The recovery reservation currently held on one dashboard's exact detail key.
+ *
+ * A data write must supersede a held recovery through this handle: the fence
+ * cancels it, rebases the reservation on the accepted data state and releases
+ * it once the forced read settles, so a routine response can never replace the
+ * accepted metadata.
+ */
+export function getDashboardDetailRecovery(
+  queryClient: QueryClient, dashboardId: string, authority: DashboardDetailAuthority,
+) {
+  const recoveries = detailRecoveries.get(queryClient)
+  const key = JSON.stringify(dashboardDetailQueryKey(dashboardId, authority))
+  const owner = recoveries?.get(key)
+  if (!recoveries || !owner) return null
+  return {
+    supersede: (accepted: DashboardDetail) => {
+      owner.controller?.abort()
+      owner.validated = undefined
+      owner.accepted = accepted
+    },
+    release: () => {
+      if (recoveries.get(key) === owner) recoveries.delete(key)
+    },
+  }
 }
 
 /** Admit detail at the cache write, including the interval between query resolution and setData. */
