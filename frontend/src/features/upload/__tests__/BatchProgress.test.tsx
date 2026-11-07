@@ -1,0 +1,601 @@
+/**
+ * 021 · batch progress and recovery rendering contract.
+ *
+ * The progress region is PURE presentation over one controller snapshot. These
+ * cases pin the truthful-state rules of the task:
+ *
+ *   * byte 100 while the server still reports PREPARING is a COMPLETE transfer
+ *     and an INCOMPLETE batch — never a completion;
+ *   * completion is claimed only from the committed `COMPLETED` result, with
+ *     the server's own source/eligible/excluded/aggregate counts;
+ *   * a zero-eligible publication is an explicit, testable rendering;
+ *   * a lost read is recovery and a FAILED batch is a server failure: the two
+ *     are distinct renderings, never one generic "error";
+ *   * an unknown create acknowledgment without any observed write says so and
+ *     never claims a batch exists;
+ *   * a completed batch whose cleanup failed keeps its completion AND shows
+ *     the cleanup warning separately;
+ *   * the region offers exactly the controller actions its own state permits,
+ *     and a repeated warning stays a fresh, actionable warning.
+ *
+ * The last block drives a REAL controller (015-019) through a mocked API, so
+ * the rendered snapshot is the byte-for-byte snapshot the controller publishes.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import {
+  beginAuthenticatedSession,
+  getAuthenticatedSessionAuthority,
+} from '../../../shared/auth/tokenStore'
+import {
+  ErrorCode,
+  FileExtensionEnum,
+  IngestionBatchStatus,
+  IngestionMemberStatus,
+} from '../../../shared/types/enums'
+import type { BatchStatus } from '../../../shared/types/ingestionBatch.types'
+import type {
+  BatchViewResult,
+  BatchViewSuccess,
+} from '../model/managedBatchState'
+import type { BatchWriteIntentResolution } from '../model/managedBatchPersistence'
+import type {
+  ManagedBatchApiPort,
+  ManagedBatchCommandResult,
+  ManagedBatchController,
+  ManagedBatchSnapshot,
+} from '../model/useManagedBatchController'
+import { BatchProgress } from '../ui/BatchProgress'
+
+const DASHBOARD_ID = 'dash-1'
+const BATCH_ID = 'batch-1'
+
+// ---------------------------------------------------------------------------
+// Controller double: the region must render the snapshot it is given verbatim.
+// ---------------------------------------------------------------------------
+
+function createControllerDouble(snapshot: ManagedBatchSnapshot) {
+  const current = snapshot
+  const listeners = new Set<() => void>()
+  const record = (name: string) => vi.fn((...args: unknown[]): Promise<ManagedBatchCommandResult> => {
+    void args
+    void name
+    return Promise.resolve({ ok: true, draft: [] })
+  })
+
+  const spies = {
+    refreshStatus: record('refreshStatus'),
+    cancel: record('cancel'),
+    loadObservedWarning: record('loadObservedWarning'),
+  }
+
+  const controller: ManagedBatchController = {
+    observeKnownBatch: () => Promise.resolve({ ok: true, draft: [] }),
+    setVisible: () => undefined,
+    focus: () => undefined,
+    abortObservation: () => undefined,
+    beginUncertainWrite: () => false,
+    afterUncertainWrite: () => false,
+    uncertainReadsRemaining: () => 0,
+    loadObservedWarning: spies.loadObservedWarning,
+    cancel: spies.cancel,
+    clearData: () => Promise.resolve({ ok: true, draft: [] }),
+    statusKey: () => null,
+    getSnapshot: () => current,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    setFiles: () => ({ ok: true, draft: [] }),
+    removeDraftMember: () => ({ ok: true, draft: [] }),
+    reorderDraftMembers: () => ({ ok: true, draft: [] }),
+    start: () => Promise.resolve({ ok: true, draft: [] }),
+    refreshStatus: spies.refreshStatus,
+    dispose: () => undefined,
+  }
+
+  return { controller, spies }
+}
+
+// ---------------------------------------------------------------------------
+// Snapshot fixtures.
+// ---------------------------------------------------------------------------
+
+function snapshot(overrides: Partial<ManagedBatchSnapshot> = {}): ManagedBatchSnapshot {
+  return {
+    actorId: 'actor-1',
+    dashboardId: DASHBOARD_ID,
+    sessionRevision: 3,
+    phase: 'observing',
+    draft: [],
+    batchId: BATCH_ID,
+    view: null,
+    fault: null,
+    progress: {},
+    observation: {
+      active: true,
+      signal: 'healthy',
+      retries: 0,
+      reads: 1,
+      stop: null,
+      uncertainReadsRemaining: 3,
+    },
+    visible: true,
+    epoch: 1,
+    transfer: [],
+    uncertain: false,
+    overlap: null,
+    disposed: false,
+    revoked: false,
+    ...overrides,
+  }
+}
+
+const COUNTS = { total: 2, uploaded: 2, prepared: 2, completed: 2, failed: 0 }
+
+interface ViewOverrides extends Partial<Omit<BatchViewSuccess, 'status'>> {
+  status: IngestionBatchStatus
+}
+
+function view(overrides: ViewOverrides): BatchViewSuccess {
+  const { status, ...rest } = overrides
+  const terminal = status === IngestionBatchStatus.COMPLETED ||
+    status === IngestionBatchStatus.FAILED ||
+    status === IngestionBatchStatus.CANCELLED ||
+    status === IngestionBatchStatus.EXPIRED
+  const completed = status === IngestionBatchStatus.COMPLETED
+  const local = rest.transfer?.mode === 'local'
+  const transferPercent = local ? rest.transfer!.percent : (completed ? 100 : 0)
+  const serverPercent = rest.server?.percent ?? 0
+  return {
+    ok: true,
+    batchId: BATCH_ID,
+    generation: 1,
+    status,
+    phase: 'preparing',
+    code: 'ok',
+    terminal,
+    load: null,
+    loadEnabled: false,
+    stopEnabled: !terminal,
+    retryable: terminal,
+    completed,
+    // The local channel is modelled exactly as the core does: a reported byte
+    // percentage is always `complete: false`, so byte 100 is not completion.
+    transfer: local
+      ? { mode: 'local', percent: transferPercent, complete: false }
+      : { mode: 'authoritative', percent: transferPercent, complete: completed },
+    server: { percent: serverPercent, uploaded: 2, prepared: 0, total: 2 },
+    progressLabel: `Transfer ${String(transferPercent)}% \u00b7 server ${String(serverPercent)}%`,
+    counts: COUNTS,
+    members: [],
+    result: null,
+    cleanup: { status: 'pending', terminal: false, failure: null, notice: null },
+    delivery: { state: 'unobserved' },
+    failure: { code: null, detail: null },
+    failureSource: null,
+    notices: [],
+    history: [],
+    at: '2026-11-07T00:00:00.000Z',
+    ...rest,
+  }
+}
+
+function memberView(ordinal: number, filename: string): BatchViewSuccess['members'][number] {
+  return {
+    memberId: `m-${String(ordinal)}`,
+    ordinal,
+    filename,
+    extension: FileExtensionEnum.CSV,
+    status: IngestionMemberStatus.UPLOADED,
+    code: 'ok',
+    transferred: true,
+    counts: null,
+    failure: null,
+    file: null,
+  }
+}
+
+function renderProgress(
+  controller: ManagedBatchController,
+  readWriteIntent?: () => BatchWriteIntentResolution,
+) {
+  return render(<BatchProgress controller={controller} readWriteIntent={readWriteIntent} />)
+}
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+// ---------------------------------------------------------------------------
+// Truthful progress
+// ---------------------------------------------------------------------------
+
+describe('truthful transfer and server progress', () => {
+  it('shows a complete local transfer over an incomplete PREPARING server phase at byte 100', () => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'finalizing',
+      transfer: [
+        { ordinal: 0, draftId: 'd0', memberId: 'm-0', filename: 'a.csv', state: 'transferred', percent: 100 },
+        { ordinal: 1, draftId: 'd1', memberId: 'm-1', filename: 'b.csv', state: 'uploading', percent: 100 },
+      ],
+      view: view({
+        status: IngestionBatchStatus.PREPARING,
+        server: { percent: 50, uploaded: 2, prepared: 0, total: 2 },
+        transfer: { mode: 'local', percent: 100, complete: false },
+        members: [memberView(0, 'a.csv'), memberView(1, 'b.csv')],
+      }),
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    // The controller's own label is shown verbatim: both channels, no merge.
+    expect(within(region).getByText('Transfer 100% \u00b7 server 50%')).toBeInTheDocument()
+    expect(within(region).getByRole('progressbar', { name: /transfer progress/i }))
+      .toHaveAttribute('aria-valuenow', '100')
+    expect(within(region).getByRole('progressbar', { name: /server progress/i }))
+      .toHaveAttribute('aria-valuenow', '50')
+    // Byte 100 is reported as a delivery milestone, never as completion.
+    expect(within(region).getByText(/2 of 2 files transferred to the server/i)).toBeInTheDocument()
+    expect(within(region).getByText('Server: preparing')).toBeInTheDocument()
+    expect(within(region).getByText(/waiting for the server to finish preparing/i)).toBeInTheDocument()
+    expect(within(region).queryByText(/batch completed/i)).toBeNull()
+    expect(within(region).queryByText(/100% complete/i)).toBeNull()
+  })
+
+  it('claims completion only from the committed COMPLETED result, with the server counts', () => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'idle',
+      view: view({
+        status: IngestionBatchStatus.COMPLETED,
+        server: { percent: 100, uploaded: 2, prepared: 2, total: 2 },
+        result: {
+          counts: { source_rows: 120, eligible_rows: 100, excluded_rows: 20, aggregate_rows: 40 },
+          published_revision: 7,
+          incoming_dates: ['2025-01-06'],
+        },
+        cleanup: { status: 'completed', terminal: true, failure: null, notice: null },
+      }),
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByText(/batch completed/i)).toBeInTheDocument()
+    expect(within(region).getByText(/publication revision 7/i)).toBeInTheDocument()
+    const counts = within(region).getByRole('list', { name: /publication counts/i })
+    expect(within(counts).getByText(/source rows/i).parentElement).toHaveTextContent('120')
+    expect(within(counts).getByText(/eligible rows/i).parentElement).toHaveTextContent('100')
+    expect(within(region).getByText(/excluded rows/i).parentElement).toHaveTextContent('20')
+    expect(within(region).getByText(/aggregate rows/i).parentElement).toHaveTextContent('40')
+    expect(within(region).queryByText(/no data was published/i)).toBeNull()
+  })
+
+  it('renders a zero-eligible publication explicitly instead of a silent success', () => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'idle',
+      view: view({
+        status: IngestionBatchStatus.COMPLETED,
+        server: { percent: 100, uploaded: 1, prepared: 1, total: 1 },
+        result: {
+          counts: { source_rows: 12, eligible_rows: 0, excluded_rows: 12, aggregate_rows: 0 },
+          published_revision: null,
+          incoming_dates: [],
+        },
+        notices: [{
+          kind: 'zero_eligible',
+          severity: 'warning',
+          message: 'No source rows were eligible, so the dashboard data was left unchanged.',
+        }],
+      }),
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByRole('alert')).toHaveTextContent(/no source rows were eligible/i)
+    expect(within(region).getByText(/no data was published/i)).toBeInTheDocument()
+    expect(within(region).queryByText(/publication revision/i)).toBeNull()
+    expect(within(region).getByRole('list', { name: /publication counts/i })).toHaveTextContent('0')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Recovery
+// ---------------------------------------------------------------------------
+
+describe('distinguishable recovery states', () => {
+  it('renders a lost status read as transport-unknown recovery, not as a server failure', () => {
+    const { controller } = createControllerDouble(snapshot({
+      view: view({ status: IngestionBatchStatus.PREPARING, server: { percent: 50, uploaded: 2, prepared: 0, total: 2 } }),
+      observation: {
+        active: false,
+        signal: 'transport_unknown',
+        retries: 0,
+        reads: 1,
+        stop: 'transient_exhausted',
+        uncertainReadsRemaining: 3,
+      },
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByText(/the last status is unknown/i)).toBeInTheDocument()
+    expect(within(region).queryByText(/the server reported this batch as failed/i)).toBeNull()
+    // The last published server state stays on screen through the gap.
+    expect(within(region).getByRole('progressbar', { name: /server progress/i }))
+      .toHaveAttribute('aria-valuenow', '50')
+    expect(within(region).getByRole('button', { name: /refresh status/i })).toBeEnabled()
+  })
+
+  it('renders a server FAILED batch with its reviewed failure detail and no write', () => {
+    const { controller, spies } = createControllerDouble(snapshot({
+      phase: 'idle',
+      view: view({
+        status: IngestionBatchStatus.FAILED,
+        code: 'failed',
+        failureSource: 'batch',
+        failure: { code: ErrorCode.PROCESSING_FAILED, detail: 'The source could not be parsed.' },
+      }),
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByText(/the server reported this batch as failed/i)).toBeInTheDocument()
+    expect(within(region).getByText(/the source could not be parsed/i)).toBeInTheDocument()
+    // A server failure is NOT the transport-unknown message and vice versa.
+    expect(within(region).queryByText(/the last status is unknown/i)).toBeNull()
+    // Nothing rewrites the failed batch: no Cancel is offered and none is sent.
+    expect(within(region).queryByRole('button', { name: /^cancel$/i })).toBeNull()
+    expect(spies.cancel).not.toHaveBeenCalled()
+  })
+
+  it('renders an unknown create acknowledgment without claiming a batch was created', () => {
+    const { controller, spies } = createControllerDouble(snapshot({
+      phase: 'draft',
+      batchId: null,
+      view: null,
+      uncertain: true,
+      observation: {
+        active: false,
+        signal: 'transport_unknown',
+        retries: 0,
+        reads: 0,
+        stop: null,
+        uncertainReadsRemaining: 3,
+      },
+    }))
+    renderProgress(controller, () => ({
+      kind: 'current',
+      record: {
+        version: 1,
+        actorId: 'actor-1',
+        sessionRevision: 3,
+        dashboardId: DASHBOARD_ID,
+        known: { batchId: null, memberIds: ['d0', 'd1'], load: null },
+        stages: null,
+      },
+      pending: ['create'],
+      uncertain: {
+        create: { batchId: null, memberIds: ['d0', 'd1'] },
+        load: null,
+        clear: null,
+        upload: false,
+        finalize: false,
+        cancel: false,
+      },
+    }))
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByText(/could not confirm whether this batch was created/i)).toBeInTheDocument()
+    expect(within(region).getByText(/no batch was observed/i)).toBeInTheDocument()
+    expect(within(region).queryByText(/the server reported this batch as failed/i)).toBeNull()
+    // The write is never replayed by the surface, and nothing may be cancelled.
+    expect(within(region).queryByRole('button', { name: /^cancel$/i })).toBeNull()
+    expect(within(region).queryByRole('button', { name: /retry/i })).toBeNull()
+    expect(spies.cancel).not.toHaveBeenCalled()
+  })
+
+  it('keeps the completion and shows a completed cleanup failure separately', () => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'idle',
+      view: view({
+        status: IngestionBatchStatus.COMPLETED,
+        server: { percent: 100, uploaded: 2, prepared: 2, total: 2 },
+        result: {
+          counts: { source_rows: 10, eligible_rows: 9, excluded_rows: 1, aggregate_rows: 3 },
+          published_revision: 2,
+          incoming_dates: [],
+        },
+        cleanup: {
+          status: 'failed',
+          terminal: true,
+          failure: { code: ErrorCode.PROCESSING_FAILED, detail: 'Bucket is locked.' },
+          notice: {
+            kind: 'cleanup_failed',
+            severity: 'warning',
+            message: 'Temporary batch files could not be removed yet; cleanup retries automatically.',
+          },
+        },
+      }),
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    // The publication is still complete...
+    expect(within(region).getByText(/batch completed/i)).toBeInTheDocument()
+    expect(within(region).getByText(/publication revision 2/i)).toBeInTheDocument()
+    // ...and the cleanup failure is its own warning, outside the status line.
+    expect(within(region).getByText(/temporary batch files could not be removed/i)).toBeInTheDocument()
+    expect(within(region).getByText(/bucket is locked/i)).toBeInTheDocument()
+    expect(within(region).queryByText(/the server reported this batch as failed/i)).toBeNull()
+  })
+
+  it('renders a repeated warning as a fresh, actionable warning', async () => {
+    const user = userEvent.setup()
+    const warning = view({
+      status: IngestionBatchStatus.AWAITING_CONFIRMATION,
+      phase: 'awaiting_confirmation',
+      loadEnabled: true,
+      load: { generation: 4, warning_revision: 9 },
+      notices: [{
+        kind: 'overlap',
+        severity: 'info',
+        message: 'The incoming dates overlap data that is already published.',
+      }],
+    })
+    const { controller, spies } = createControllerDouble(snapshot({ view: warning }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByText(/the incoming dates overlap/i)).toBeInTheDocument()
+    expect(within(region).getByText(/saved warning revision 9 \(generation 4\)/i)).toBeInTheDocument()
+
+    await user.click(within(region).getByRole('button', { name: /^load$/i }))
+
+    expect(spies.loadObservedWarning).toHaveBeenCalledTimes(1)
+    expect(spies.loadObservedWarning).toHaveBeenCalledWith(3)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Action parity: exactly the controller's own enabling state.
+// ---------------------------------------------------------------------------
+
+describe('offered actions', () => {
+  it('offers refresh for any observable batch and Cancel only while Stop is enabled', async () => {
+    const user = userEvent.setup()
+    const { controller, spies } = createControllerDouble(snapshot({
+      sessionRevision: 11,
+      view: view({ status: IngestionBatchStatus.PREPARING, stopEnabled: true }),
+    }))
+    renderProgress(controller)
+
+    await user.click(screen.getByRole('button', { name: /refresh status/i }))
+    await user.click(screen.getByRole('button', { name: /^cancel$/i }))
+
+    expect(spies.refreshStatus).toHaveBeenCalledWith(11)
+    expect(spies.cancel).toHaveBeenCalledWith(11)
+  })
+
+  it('offers no write for a terminal batch', () => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'idle',
+      view: view({ status: IngestionBatchStatus.CANCELLED, code: 'cancelled' }),
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).queryByRole('button', { name: /refresh status/i })).toBeNull()
+    expect(within(region).queryByRole('button', { name: /^cancel$/i })).toBeNull()
+    expect(within(region).queryByRole('button', { name: /^load$/i })).toBeNull()
+  })
+
+  it('renders a revoked lane as a pause, without a retry', () => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'revoked',
+      revoked: true,
+      observation: {
+        active: false,
+        signal: null,
+        retries: 0,
+        reads: 0,
+        stop: 'revoked',
+        uncertainReadsRemaining: 0,
+      },
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByText(/session changed/i)).toBeInTheDocument()
+    expect(within(region).queryByRole('button')).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Integration: the REAL controller publishes what the region renders.
+// ---------------------------------------------------------------------------
+
+function realStatus(overrides: Partial<BatchStatus> = {}): BatchStatus {
+  return {
+    id: BATCH_ID,
+    dashboard_id: DASHBOARD_ID,
+    generation: 1,
+    status: IngestionBatchStatus.PREPARING,
+    members: [
+      { id: 'm-0', ordinal: 0, filename: 'a.csv', extension: FileExtensionEnum.CSV, status: IngestionMemberStatus.UPLOADED, counts: null, error: null },
+      { id: 'm-1', ordinal: 1, filename: 'b.csv', extension: FileExtensionEnum.CSV, status: IngestionMemberStatus.UPLOADED, counts: null, error: null },
+    ],
+    uploaded_members: 2,
+    prepared_members: 0,
+    progress: 50,
+    warning_revision: null,
+    incoming_dates: [],
+    cleanup_status: 'pending',
+    cleanup_error: null,
+    error: null,
+    result: null,
+    delivery_uncertain: null,
+    ...overrides,
+  }
+}
+
+describe('real controller snapshot', () => {
+  beforeEach(() => {
+    beginAuthenticatedSession(undefined)
+  })
+
+  it('renders byte 100 during a real PREPARING read as an unfinished batch', async () => {
+    const { createManagedBatchController } = await import('../model/useManagedBatchController')
+    const memory = new Map<string, string>()
+    const api: ManagedBatchApiPort = {
+      create: () => Promise.resolve(realStatus({ status: IngestionBatchStatus.ADMITTING })),
+      uploadMember: () => Promise.resolve(realStatus({ status: IngestionBatchStatus.ADMITTING })),
+      finalize: () => Promise.resolve(realStatus()),
+      getStatus: () => Promise.resolve(realStatus()),
+      load: () => Promise.resolve(realStatus()),
+      cancel: () => Promise.resolve(realStatus({ status: IngestionBatchStatus.CANCELLED })),
+      clearData: () => Promise.resolve({
+        dashboard_id: DASHBOARD_ID,
+        data_state: {
+          published_revision: null,
+          reset_epoch: 1,
+          published_contract_fingerprint: null,
+          status: 'empty',
+        },
+      }),
+    }
+    const created = createManagedBatchController({
+      api,
+      storage: {
+        getItem: (key) => memory.get(key) ?? null,
+        setItem: (key, value) => { memory.set(key, value) },
+        removeItem: (key) => { memory.delete(key) },
+      },
+      identity: () => ({
+        actorId: 'actor-1',
+        dashboardId: DASHBOARD_ID,
+        sessionRevision: getAuthenticatedSessionAuthority().revision,
+      }),
+      clock: () => 1_000,
+    })
+    if (created.ok !== true) throw new Error('expected an owned lane')
+
+    created.setFiles([new File(['a'], 'a.csv'), new File(['b'], 'b.csv')])
+    await created.start(getAuthenticatedSessionAuthority().revision)
+    const published: BatchViewResult | null = created.getSnapshot().view
+    // The real published view at byte 100: the server is still preparing.
+    expect(published?.ok).toBe(true)
+    if (published?.ok !== true) throw new Error('expected a published view')
+
+    render(<BatchProgress controller={created} />)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByText(published.progressLabel)).toBeInTheDocument()
+    expect(within(region).getByRole('progressbar', { name: /server progress/i }))
+      .toHaveAttribute('aria-valuenow', '50')
+    expect(within(region).queryByText(/batch completed/i)).toBeNull()
+    created.dispose()
+  })
+})

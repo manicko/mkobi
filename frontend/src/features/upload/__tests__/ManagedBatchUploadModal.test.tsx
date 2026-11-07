@@ -399,12 +399,21 @@ describe('warning only from observed AWAITING_CONFIRMATION', () => {
     const { controller } = createControllerDouble(snapshot({
       phase: 'observing',
       batchId: 'batch-1',
-      view: batchView(IngestionBatchStatus.AWAITING_CONFIRMATION) as BatchViewResult,
+      view: {
+        ...batchView(IngestionBatchStatus.AWAITING_CONFIRMATION),
+        notices: [{
+          kind: 'overlap',
+          severity: 'info',
+          message: 'The incoming dates overlap data that is already published.',
+        }],
+      } as BatchViewResult,
     }))
     renderModal(controller)
 
-    expect(screen.getByRole('alert')).toHaveTextContent(/overlap/i)
-    expect(screen.getByRole('button', { name: /^load$/i })).toBeEnabled()
+    // 021's progress region renders the batch's own notices; 020 only hosts it.
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByText(/the incoming dates overlap/i)).toBeInTheDocument()
+    expect(within(region).getByRole('button', { name: /^load$/i })).toBeEnabled()
   })
 
   it.each([
@@ -596,6 +605,9 @@ describe('observable accessibility surface', () => {
     expect(screen.getByLabelText(/file selection/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /choose files/i })).toBeInTheDocument()
     expect(screen.getByRole('list', { name: /selected files/i })).toBeInTheDocument()
-    expect(screen.getByRole('progressbar', { name: /batch progress/i })).toBeInTheDocument()
+    // The batch's truthful progress region (021) is mounted inside this dialog.
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByRole('progressbar', { name: /transfer progress/i })).toBeInTheDocument()
+    expect(within(region).getByRole('progressbar', { name: /server progress/i })).toBeInTheDocument()
   })
 })

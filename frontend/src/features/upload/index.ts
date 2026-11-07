@@ -105,11 +105,12 @@ export {
 } from './model/managedBatchPersistence'
 
 // ---------------------------------------------------------------------------
-// Managed UI (020). Presentation over the controller above; neither component
-// creates a controller nor imports the batch API layer.
+// Managed UI (020/021). Presentation over the controller above; no component
+// creates a controller or imports the batch API layer.
 // ---------------------------------------------------------------------------
 
 export { BatchFileDropzone, type BatchFileDropzoneProps } from './ui/BatchFileDropzone'
+export { BatchProgress, type BatchProgressProps } from './ui/BatchProgress'
 export {
   ManagedBatchUploadModal,
   type ManagedBatchUploadModalProps,

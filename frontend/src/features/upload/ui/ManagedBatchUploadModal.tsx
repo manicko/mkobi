@@ -11,8 +11,9 @@
  *   their own ordinals and their own remove/reorder controls;
  * - disables every draft change as soon as the controller leaves the draft
  *   phase, so an admitted inventory cannot be reshaped under the transfer;
- * - shows the overlap warning only while the controller's own observed view is
- *   `AWAITING_CONFIRMATION`, and offers Load only while that view says so;
+ * - shows the batch's truthful transfer, worker and publication state through
+ *   the 021 `BatchProgress` region as soon as the controller holds one, and
+ *   offers Load/Cancel/Refresh there exactly while the controller permits them;
  * - hides rather than cancels: dismissing pauses observation with
  *   `setVisible(false)` and sends no server command, and reopening shows the
  *   same snapshot with no implicit write.
@@ -24,7 +25,6 @@
 
 import { useCallback, useEffect, useId, useSyncExternalStore } from 'react'
 import {
-  Alert,
   Box,
   Button,
   Dialog,
@@ -32,7 +32,6 @@ import {
   DialogContent,
   DialogTitle,
   IconButton,
-  LinearProgress,
   List,
   ListItem,
   ListItemText,
@@ -41,15 +40,16 @@ import {
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward'
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward'
 import DeleteIcon from '@mui/icons-material/Delete'
-import { IngestionBatchStatus } from '../../../shared/types/enums'
 import type { BatchDraftMember } from '../model/managedBatchState'
 import { isDraftReadyToStart, MAX_BATCH_MEMBERS } from '../model/managedBatchState'
+import type { BatchWriteIntentResolution } from '../model/managedBatchPersistence'
 import type {
   ManagedBatchController,
   ManagedBatchPhase,
   ManagedBatchSnapshot,
 } from '../model/useManagedBatchController'
 import { BatchFileDropzone } from './BatchFileDropzone'
+import { BatchProgress } from './BatchProgress'
 
 export interface ManagedBatchUploadModalProps {
   /**
@@ -64,6 +64,12 @@ export interface ManagedBatchUploadModalProps {
   controller: ManagedBatchController
   /** Hidden: the host decides what dismissal means. The dialog sends no command. */
   onClose: () => void
+  /**
+   * The persisted write-intent resolution of this lane (014), forwarded to the
+   * progress region so an unacknowledged create can be named without claiming a
+   * batch exists. Omitted by hosts that do not own the storage read.
+   */
+  readWriteIntent?: () => BatchWriteIntentResolution
 }
 
 /**
@@ -78,13 +84,6 @@ function isDraftFrozen(snapshot: ManagedBatchSnapshot): boolean {
     phase === 'uploading' ||
     phase === 'finalizing' ||
     snapshot.uncertain
-}
-
-/** The progress value the dialog may show without inventing a number. */
-function reportedProgress(snapshot: ManagedBatchSnapshot): number | null {
-  const view = snapshot.view
-  if (view === null || view.ok !== true) return null
-  return view.server.percent
 }
 
 function TransferRowActions({
@@ -133,7 +132,7 @@ function TransferRowActions({
   )
 }
 
-export function ManagedBatchUploadModal({ open, controller, onClose }: ManagedBatchUploadModalProps) {
+export function ManagedBatchUploadModal({ open, controller, onClose, readWriteIntent }: ManagedBatchUploadModalProps) {
   const titleId = useId()
   const instructionsId = useId()
 
@@ -159,22 +158,15 @@ export function ManagedBatchUploadModal({ open, controller, onClose }: ManagedBa
 
   const frozen = isDraftFrozen(snapshot)
   const rev = snapshot.sessionRevision
-  const view = snapshot.view
-  const observed = view !== null && view.ok === true ? view : null
-  const awaitingConfirmation = observed?.status === IngestionBatchStatus.AWAITING_CONFIRMATION
   const canStart = !frozen &&
     snapshot.phase === 'draft' &&
     isDraftReadyToStart(snapshot.draft) &&
     snapshot.disposed === false &&
     snapshot.revoked === false
-  const canLoad = awaitingConfirmation && observed?.loadEnabled === true && !frozen
-  const canCancel = snapshot.batchId !== null &&
-    !frozen &&
-    observed?.stopEnabled === true &&
-    !snapshot.disposed &&
-    !snapshot.revoked
+  // The batch's own commands (Load/Cancel/Refresh) belong to the progress
+  // region (021), which offers each exactly while the controller permits it.
+  const showProgress = snapshot.view !== null
 
-  const percent = reportedProgress(snapshot)
   const total = snapshot.draft.length
 
   const selectFiles = useCallback((files: readonly File[]) => {
@@ -191,14 +183,6 @@ export function ManagedBatchUploadModal({ open, controller, onClose }: ManagedBa
 
   const startBatch = useCallback(() => {
     void controller.start(rev)
-  }, [controller, rev])
-
-  const loadWarning = useCallback(() => {
-    void controller.loadObservedWarning(rev)
-  }, [controller, rev])
-
-  const cancelBatch = useCallback(() => {
-    void controller.cancel(rev)
   }, [controller, rev])
 
   return (
@@ -261,26 +245,8 @@ export function ManagedBatchUploadModal({ open, controller, onClose }: ManagedBa
           </List>
         )}
 
-        {percent !== null && (
-          <Box sx={{ mt: 2 }}>
-            <Typography variant="body2" color="textSecondary" gutterBottom>
-              Batch progress
-            </Typography>
-            <LinearProgress
-              variant="determinate"
-              value={percent}
-              aria-label="Batch progress"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={percent}
-            />
-          </Box>
-        )}
-
-        {awaitingConfirmation && (
-          <Alert severity="warning" sx={{ mt: 2 }}>
-            The incoming dates overlap data that is already published. Choose Load to confirm this batch.
-          </Alert>
+        {showProgress && (
+          <BatchProgress controller={controller} readWriteIntent={readWriteIntent} />
         )}
 
         {frozen && (
@@ -293,16 +259,6 @@ export function ManagedBatchUploadModal({ open, controller, onClose }: ManagedBa
         <Button variant="outlined" onClick={onClose}>
           Hide
         </Button>
-        {canLoad && (
-          <Button variant="contained" color="warning" onClick={loadWarning}>
-            Load
-          </Button>
-        )}
-        {canCancel && (
-          <Button variant="contained" color="error" onClick={cancelBatch}>
-            Cancel
-          </Button>
-        )}
         <Button
           variant="contained"
           color="primary"
