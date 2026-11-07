@@ -438,6 +438,92 @@ export function isLoadEnabled(batch: BatchStatus, generation = batch.generation)
 }
 
 // ---------------------------------------------------------------------------
+// Overlap
+// ---------------------------------------------------------------------------
+
+/**
+ * Where the overlap evidence came from.
+ *
+ * `server` is an `AWAITING_CONFIRMATION` stop: the producer found the
+ * categorical overlap itself and publishes the non-reference date evidence
+ * behind it. `local` is only a published `incoming_dates` list on a batch that
+ * was NOT stopped; it is truthful display information but it authorizes
+ * nothing, because the producer is still doing the work.
+ */
+export type BatchOverlapEvidence = 'server' | 'local' | 'none'
+
+/** What the batch's overlap evidence means for the sent inventory. */
+export interface BatchOverlapView {
+  readonly evidence: BatchOverlapEvidence
+  /** The server reported an overlap for this batch. */
+  readonly detected: boolean
+  /** The producer's warning tuple, exactly as it returned it; `null` when none. */
+  readonly warning: { readonly generation: number; readonly warningRevision: number } | null
+  /**
+   * Whether a Load is still owed. True only for a current warning whose
+   * evidence is NOT already fully explained by what this client sent.
+   */
+  readonly loadOwed: boolean
+  /** The dates the server reports, as received. */
+  readonly incomingDates: readonly string[]
+  /** Whether this client's own inventory explains every reported date. */
+  readonly sentInventoryCoversOverlap: boolean
+  /** The tuple a Load may send, or `null` when none is owed. */
+  readonly tuple: { readonly generation: number; readonly warningRevision: number } | null
+  /** The lane's own Load attempt is unresolved: no second Load may be sent. */
+  readonly uncertain: boolean
+}
+
+/** The server-reported evidence one status carries, before any comparison. */
+export interface BatchOverlapInput {
+  /** The status the producer returned, or `null` when none is published. */
+  batch: BatchStatus | null
+  /**
+   * Whether the inventory that was sent alone explains every reported date.
+   *
+   * The caller that owns the member ledger computes this; `null` means the
+   * evidence cannot explain the report, so a published warning stays owed.
+   */
+  sentInventoryCoversOverlap?: boolean | null
+  /** The lane's own Load attempt is unresolved. */
+  uncertain?: boolean
+}
+
+/**
+ * Build the overlap evidence of one reported status.
+ *
+ * This is the comparison point named by 018: the SERVER's report is the input
+ * and the inventory that was sent is the filter, never the other way round.
+ * Nothing is parsed, no taxonomy is assumed, and a report without dates carries
+ * no evidence at all.
+ */
+export function resolveOverlapReport(input: BatchOverlapInput): BatchOverlapView | null {
+  const { batch } = input
+  if (batch === null) return null
+  // A server refusal says nothing about overlap, whatever dates it echoes.
+  if (decodeBatchStatusCode(batch.status).code !== 'ok') return null
+  if (batch.incoming_dates.length === 0) return null
+  const claimed = batch.warning_revision
+  // The producer stops in exactly this state while it waits for a Load; any
+  // other status means the warning was already answered or never existed.
+  const warning = batch.status === IngestionBatchStatus.AWAITING_CONFIRMATION && claimed !== null
+    ? Object.freeze({ generation: batch.generation, warningRevision: claimed })
+    : null
+  const covers = input.sentInventoryCoversOverlap === true
+  const owed = warning !== null && !covers
+  return Object.freeze({
+    evidence: warning !== null ? 'server' as const : 'local' as const,
+    detected: true,
+    warning,
+    loadOwed: owed,
+    incomingDates: Object.freeze([...batch.incoming_dates]),
+    sentInventoryCoversOverlap: covers,
+    tuple: owed ? warning : null,
+    uncertain: input.uncertain === true && owed,
+  })
+}
+
+// ---------------------------------------------------------------------------
 // Progress
 // ---------------------------------------------------------------------------
 
@@ -610,6 +696,11 @@ export interface BatchViewInput extends BatchClock {
   transfer?: { percent: number }
   /** The generation the user was shown; defaults to the batch's own. */
   currentGeneration?: number
+  /**
+   * The server-reported evidence resolved against the sent inventory (018).
+   * When present, Load is enabled only while that evidence says it is owed.
+   */
+  overlap?: BatchOverlapView | null
   fileForMemberId?: (memberId: string) => File | null
 }
 
@@ -723,7 +814,8 @@ export function resolveBatchView(input: BatchViewInput): BatchViewResult {
       ? 'member'
       : null
 
-  const loadReady = isLoadEnabled(batch, input.currentGeneration ?? batch.generation)
+  const loadReady = isLoadEnabled(batch, input.currentGeneration ?? batch.generation) &&
+    (input.overlap === undefined || input.overlap === null || input.overlap.loadOwed)
   const result: BatchResultView | null = batch.result === null
     ? null
     : {

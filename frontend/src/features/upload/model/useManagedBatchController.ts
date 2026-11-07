@@ -44,10 +44,13 @@ import {
   draftMembersFromFiles,
   isBatchTerminal,
   isDraftReadyToStart,
+  isStopEnabled,
   resolveBatchInventory,
+  resolveOverlapReport,
   resolveBatchView,
   type BatchDraftMember,
   type BatchDraftRefusalReason,
+  type BatchOverlapView,
   type BatchViewResult,
 } from './managedBatchState'
 import { MAX_BATCH_MEMBERS, isTransferred } from './managedBatchState'
@@ -121,6 +124,20 @@ export interface ManagedBatchControllerPorts {
   setTimeout?: (callback: () => void, delayMs: number) => number
   /** The injected foreground timer cancel. Defaults to the host `clearTimeout`. */
   clearTimeout?: (handle: number) => void
+  /**
+   * How long Stop may wait for the fresh status read it needs before reading
+   * again, and how long it waits for the transfer it aborted to settle (018).
+   * Defaults follow the shared batch timing contract's 10-second status read.
+   */
+  timeouts?: ManagedBatchCommandTimeouts
+}
+
+/** The finite bounds Stop (018) waits inside; nothing here polls. */
+export interface ManagedBatchCommandTimeouts {
+  /** A fresh status read for a Stop decision must answer this fast. */
+  stopReadMs: number
+  /** How long the aborted transfer gets to settle before its outcome is unknown. */
+  transferSettleMs: number
 }
 
 // ---------------------------------------------------------------------------
@@ -177,6 +194,23 @@ export const ADMISSION_LIMITS = Object.freeze({
   uncertainReads: OBSERVATION_LIMITS.uncertainReads,
   /** Reused from 016: how long those reconciliation reads stay available. */
   uncertainWindowMs: OBSERVATION_LIMITS.uncertainWindowMs,
+})
+
+// ---------------------------------------------------------------------------
+// Command bounds (plan 26 "shared batch timing contract")
+// ---------------------------------------------------------------------------
+
+/**
+ * The finite bounds Stop (018) waits inside.
+ *
+ * Both values are the accepted shared timing contract's 10-second status read:
+ * a Stop decision is one fresh status read, and the transfer it aborted is
+ * given that same single read window to settle. Nothing here repeats a request;
+ * a bound that passes leaves the desired state in place as an unknown outcome.
+ */
+export const COMMAND_TIMEOUTS: ManagedBatchCommandTimeouts = Object.freeze({
+  stopReadMs: 10_000,
+  transferSettleMs: 10_000,
 })
 
 
@@ -236,6 +270,16 @@ export type ManagedBatchRefusalReason =
    * the write is reconciled, never replayed; no new write may start until it is.
    */
   | 'uncertain'
+  /**
+   * Load (018) was asked for a tuple that is not the warning the lane currently
+   * holds, or the lane holds no warning a Load could confirm.
+   */
+  | 'stale_warning'
+  /**
+   * Load (018) was asked for a batch the producer did not stop for a reason this
+   * client's own inventory does not already explain: no confirmation is owed.
+   */
+  | 'no_confirmation_owed'
 
 /** Any refusal plus every classified failure kind. */
 export type ManagedBatchCommandReason = ManagedBatchRefusalReason | ManagedBatchFailureKind
@@ -246,9 +290,50 @@ export interface ManagedBatchDraftSuccess {
   draft: readonly BatchDraftMember[]
 }
 
+/**
+ * What Stop (018) did to the running transfer.
+ *
+ * The arrays are draft ordinals taken from the lane's own ledger, so a caller
+ * renders the exact transfer state instead of a derived percentage.
+ */
+export interface ManagedBatchStopOutcome {
+  readonly kind: 'stopped'
+  /** Members the producer acknowledged before Stop was asked for. */
+  readonly transferred: readonly number[]
+  /** The member whose PUT was in flight; its outcome is now unknown. */
+  readonly abortedMembers: readonly number[]
+  /** Members that were never dispatched. */
+  readonly notSent: readonly number[]
+}
+
+/**
+ * A Stop that stopped the transfer locally but could not settle it.
+ *
+ * `outcome` is `null` when the transfer could not be given a definite answer
+ * before the finite settle bound, so the lane keeps the unknown state until
+ * authoritative evidence arrives.
+ */
+export interface ManagedBatchStoppedCommand {
+  ok: true
+  stop: ManagedBatchStopOutcome
+  /** The authoritative status read for the Stop, when one answered. */
+  status: BatchStatus | null
+}
+
+/** A Load that the producer accepted. */
+export interface ManagedBatchLoadedCommand {
+  ok: true
+  batchId: string
+  status: BatchStatus
+  /** The exact tuple that was sent, as the producer returned it. */
+  tuple: { generation: number; warningRevision: number }
+}
+
 /** The typed outcome of one controller command. */
 export type ManagedBatchCommandResult =
   | { ok: true; batchId: string; status: BatchStatus }
+  | ManagedBatchLoadedCommand
+  | ManagedBatchStoppedCommand
   | ManagedBatchDraftSuccess
   | { ok: false; reason: ManagedBatchCommandReason; failure?: ManagedBatchFailure; result?: BatchDraftRefusalReason }
 
@@ -300,6 +385,12 @@ export interface ManagedBatchSnapshot {
    * next explicit command; it NEVER authorizes a replay.
    */
   readonly uncertain: boolean
+  /**
+   * The server's overlap evidence against the inventory this lane sent (018).
+   * `null` when the batch reported no dates at all. It is display evidence and
+   * the Load fence; it never authorizes a write on its own.
+   */
+  readonly overlap: BatchOverlapView | null
   readonly disposed: boolean
   readonly revoked: boolean
 }
@@ -388,6 +479,40 @@ export interface ManagedBatchObservationCommands {
   abortObservation(): void
 }
 
+/** The warning-confirmation surface (018). */
+export interface ManagedBatchConfirmationCommands {
+  /**
+   * Confirm the warning the user was shown by sending the exact
+   * `(generation, warning_revision)` tuple the producer returned.
+   *
+   * Load is dispatched at most once per decision: a tuple that is not the
+   * current observed one is a `stale_warning` refusal that persists nothing,
+   * a batch whose overlap this client's own inventory explains is
+   * `no_confirmation_owed`, and a Load that was already sent without a proven
+   * outcome is `uncertain` — never resent.
+   */
+  loadObservedWarning(sessionRevision: number, options?: ManagedBatchLoadOptions): Promise<ManagedBatchCommandResult>
+  /**
+   * Stop the transfer and ask the producer to cancel the batch, exactly once.
+   *
+   * During a local transfer Stop sends nothing further, keeps the members the
+   * producer already acknowledged and aborts the PUT in flight. Afterwards it
+   * reads one fresh status and dispatches at most one server-admissible Cancel.
+   * A lost Cancel is `uncertain` and is never resent. Hiding the surface and
+   * disposing the lane are not Stop commands and never cancel.
+   */
+  cancel(sessionRevision: number): Promise<ManagedBatchCommandResult>
+}
+
+/** Options for one Load confirmation (018). */
+export interface ManagedBatchLoadOptions {
+  /** The tuple the user was shown; defaults to the lane's current warning. */
+  tuple?: { generation: number; warningRevision: number }
+}
+
+/** The decision the lane recorded for one warning tuple (018). */
+export type ManagedBatchLoadDecision = 'sent' | 'refused' | 'unexplained'
+
 /** The reconciliation surface for a write whose outcome is unknown (017/019). */
 export interface ManagedBatchReconciliationCommands {
   /**
@@ -405,13 +530,19 @@ function isTransferPhase(phase: ManagedBatchPhase): boolean {
   return phase === 'starting' || phase === 'uploading' || phase === 'finalizing'
 }
 
+/** One calendar day a sent member indexed in the producer's prepared data. */
+export interface IndexedBatchDate {
+  readonly draftId: string
+  readonly date: string
+}
+
 // ---------------------------------------------------------------------------
 // Controller
 // ---------------------------------------------------------------------------
 
 /** The imperative command surface of one lane. */
 export interface ManagedBatchController
-  extends ManagedBatchObservationCommands, ManagedBatchReconciliationCommands {
+  extends ManagedBatchObservationCommands, ManagedBatchReconciliationCommands, ManagedBatchConfirmationCommands {
   /** The controller-owned status cache key of `batchId` (default: the known batch). */
   statusKey(batchId?: string | null): ManagedBatchStatusKey | null
 
@@ -449,6 +580,14 @@ interface LaneState {
   batchId: string | null
   view: BatchViewResult | null
   fault: ManagedBatchFailure | null
+  /** The overlap evidence resolved from the published status (018). */
+  overlap: BatchOverlapView | null
+  /**
+   * The `YYYY-MM-DD` days this lane's own accepted members indexed while it was
+   * preparing them. It is the only date evidence this client owns (018); it is
+   * never derived from a server report and never persisted.
+   */
+  indexedDates: readonly IndexedBatchDate[]
   progress: Readonly<Record<string, number>>
   /** The per-member transfer ledger of the running admission (017). */
   transfer: readonly ManagedBatchMemberTransfer[]
@@ -503,6 +642,17 @@ interface AdmissionState {
   ambiguous: BatchWriteStage | null
   /** Whether the known batch id could not be persisted after an accepted create. */
   intentsFrozen: boolean
+  /**
+   * The warning tuple this lane already decided on and how, by
+   * `"<generation>:<warningRevision>"`. A decision is per tuple, so a repeated
+   * warning (a NEW generation) is a fresh decision and owes a fresh Load.
+   */
+  loadDecisions: ReadonlyMap<string, ManagedBatchLoadDecision>
+}
+
+/** The key of one warning decision. */
+function loadDecisionKey(tuple: { generation: number; warningRevision: number }): string {
+  return `${tuple.generation}:${tuple.warningRevision}`
 }
 
 /** The phase a batch's authoritative status implies once a transfer settles. */
@@ -606,6 +756,7 @@ export function createManagedBatchController(
   const identity = Object.freeze({ ...ports.identity() })
   const api = ports.api ?? ingestionBatchApi
   const clock = ports.clock
+  const commandTimeouts = ports.timeouts ?? COMMAND_TIMEOUTS
   const scheduleTimeout = ports.setTimeout ??
     ((callback: () => void, delayMs: number) => Number(setTimeout(callback, delayMs)))
   const cancelTimeout = ports.clearTimeout ?? ((handle: number) => clearTimeout(handle))
@@ -627,6 +778,8 @@ export function createManagedBatchController(
     batchId: null,
     view: null,
     fault: null,
+    overlap: null,
+    indexedDates: Object.freeze([]),
     progress: Object.freeze({}),
     transfer: Object.freeze([]),
     disposed: false,
@@ -656,6 +809,7 @@ export function createManagedBatchController(
     startedAt: null,
     ambiguous: null,
     intentsFrozen: false,
+    loadDecisions: new Map<string, ManagedBatchLoadDecision>(),
   }
 
   const listeners = new Set<() => void>()
@@ -707,6 +861,7 @@ export function createManagedBatchController(
       epoch: state.epoch,
       transfer: state.transfer,
       uncertain: admission.ambiguous !== null,
+      overlap: state.overlap,
       disposed: state.disposed,
       revoked: state.revoked,
     })
@@ -886,7 +1041,19 @@ export function createManagedBatchController(
     if (current?.ok === true && batch.generation < current.generation) {
       return contractFailure('The response reports an older batch generation.', batch)
     }
-    const view = resolveBatchView({ dashboardId: identity.dashboardId, batch, now: clock })
+    // The server reports the incoming dates its overlap decision is built from.
+    // This lane only knows which days its own inventory indexed, so it compares
+    // the report against THAT: the sent inventory is the filter, the server the
+    // source, and no local date is ever inferred from an upload.
+    const overlap = resolveOverlapReport({
+      batch,
+      sentInventoryCoversOverlap: sentInventoryCovers(batch.incoming_dates),
+      uncertain: loadAmbiguity(),
+    })
+    state.overlap = overlap
+    // The view's Load affordance is fenced by the same evidence, so a report the
+    // sent inventory already explains never enables a confirmation.
+    const view = resolveBatchView({ dashboardId: identity.dashboardId, batch, now: clock, overlap })
     state.batchId = batch.id
     state.fault = null
     state.view = view
@@ -1108,6 +1275,10 @@ export function createManagedBatchController(
     // The window opens at the create dispatch, with one clock read.
     admission.startedAt = { at: clock() }
     state.transfer = seedLedger(state.draft)
+    // Date evidence belongs to THIS attempt: what an earlier draft indexed can
+    // never explain a report about the inventory now being sent.
+    state.indexedDates = Object.freeze([])
+    state.overlap = null
     publish()
 
     // The admission body runs as one owned operation; a busy flag prevents a
@@ -1150,6 +1321,47 @@ export function createManagedBatchController(
   }
 
   /**
+   * The members this lane sent to the producer, in draft order.
+   *
+   * The ledger is the only truthful record of what left the client: an entry is
+   * counted once its PUT was dispatched (`uploading`, `transferred` or
+   * `uncertain`). A `not_sent` member was never sent, and a `failed` one was
+   * refused, so neither explains a server report.
+   */
+  function sentMembers(): readonly ManagedBatchMemberTransfer[] {
+    return state.transfer.filter((entry) =>
+      entry.state === 'uploading' || entry.state === 'transferred' || entry.state === 'uncertain')
+  }
+
+  /**
+   * Whether every date the producer reports is already covered by the inventory
+   * this lane sent.
+   *
+   * The producer compares its own overlap and publishes the dates behind that
+   * decision. When every reported date was indexed by a member whose PUT this
+   * lane dispatched AND that member's index was acknowledged, the sent inventory
+   * explains the report, so the warning is already owed to itself, not a new
+   * one. A date this lane never sent, or a member that was never accepted, means
+   * the producer knows more than this client does.
+   */
+  function sentInventoryCovers(reported: readonly string[]): boolean {
+    if (state.transfer.length === 0) return false
+    const accepted = state.transfer.filter((entry) => entry.state === 'transferred')
+    const indexed = new Set<string>()
+    for (const entry of accepted) {
+      for (const day of state.indexedDates) {
+        if (day.draftId === entry.draftId) indexed.add(day.date)
+      }
+    }
+    return reported.every((day) => indexed.has(day))
+  }
+
+  /** Whether this lane's Load attempt is the unresolved write. */
+  function loadAmbiguity(): boolean {
+    return observation.uncertain !== null
+  }
+
+  /**
    * Mark the dispatched write as UNCERTAIN and arm the reconciliation budget.
    *
    * Called the moment a create/PUT/finalize was sent without a proven outcome.
@@ -1164,8 +1376,45 @@ export function createManagedBatchController(
     if (state.operationId === operationId) publish()
   }
 
+  /**
+   * A Load (018) was dispatched without a proven outcome.
+   *
+   * It arms the same finite reconciliation window 016 owns, so a later read can
+   * account for the attempt; it never authorizes a second Load.
+   */
+  function markLoadUncertain(operationId: number): void {
+    // A lost Load is an unknown write like any other: the snapshot must say so,
+    // every later command refuses `uncertain`, and nothing is ever replayed.
+    admission.ambiguous ??= 'load'
+    if (observation.uncertain === null) observation.uncertain = { readsAt: [] }
+    // The overlap view is the surface that renders the warning: it must say the
+    // confirmation is now unresolved, never offer a second Load.
+    if (state.overlap !== null) {
+      state.overlap = Object.freeze({ ...state.overlap, uncertain: state.overlap.loadOwed })
+    }
+    if (state.operationId === operationId) publish()
+  }
+
+  /**
+   * A Cancel (018) was dispatched without a proven outcome.
+   *
+   * A server Cancel is not tied to a status read, so the persisted `cancel`
+   * sentinel is the one evidence a reconciler gets; the finite budget is opened
+   * as well so a later read may spend it on the outcome.
+   */
+  function markCancelUncertain(operationId: number): void {
+    admission.ambiguous ??= 'cancel'
+    if (observation.uncertain === null) observation.uncertain = { readsAt: [] }
+    if (state.operationId === operationId) publish()
+  }
+
   /** The admission body, kept separate so `start` can own the busy flag. */
   async function runAdmission(operationId: number): Promise<ManagedBatchCommandResult> {
+    // This attempt's ledger and date evidence are read once, here: `state` is
+    // replaced wholesale by every later patch, so a captured reference would
+    // silently ignore all of them.
+    const draft = state.draft
+    const ledger = state.transfer
     // 1. The unknown-create sentinel is written and verified BEFORE dispatch.
     const intentFailure = recordIntent()
     if (intentFailure) return failOperation(operationId, intentFailure)
@@ -1174,14 +1423,14 @@ export function createManagedBatchController(
     // 2. Exactly one create for the frozen draft. The operation's own signal is
     // captured so a later command that replaces `state.abort` cannot hijack it.
     const signal = state.abortSignal ?? undefined
-    const inputs: BatchInput[] = state.draft.map(({ filename, extension }) => ({ filename, extension }))
+    const inputs: BatchInput[] = draft.map(({ filename, extension }) => ({ filename, extension }))
     const created = await dispatch(operationId, () =>
       api.create(identity.dashboardId, inputs, { sessionRevision: identity.sessionRevision, signal }))
     if (!created.ok) return settleWriteFailure(operationId, 'create', created.failure)
     if (state.batchId !== null && state.batchId !== created.value.id) {
       return failOperation(operationId, contractFailure('The create response names another batch.', created.value))
     }
-    const inventory = resolveBatchInventory(state.draft, created.value)
+    const inventory = resolveBatchInventory(draft, created.value)
     if (!inventory.ok) {
       return failOperation(operationId, contractFailure(inventory.message, created.value))
     }
@@ -1196,7 +1445,7 @@ export function createManagedBatchController(
       admission.intentsFrozen = true
       return failOperation(operationId, knownFailure)
     }
-    state.transfer = Object.freeze(state.transfer.map((entry) => Object.freeze({
+    state.transfer = Object.freeze(ledger.map((entry) => Object.freeze({
       ...entry,
       memberId: inventory.members[entry.ordinal]?.memberId ?? null,
     })))
@@ -1234,6 +1483,7 @@ export function createManagedBatchController(
       }
       // Only the server's own acknowledgment of this slot marks it transferred.
       patchTransfer(slot.ordinal, { state: 'transferred', percent: 100 })
+      recordIndexedDates(draft[slot.ordinal]?.id ?? null, uploaded.value)
       const published = publishResponse(operationId, uploaded.value)
       if (published) {
         patchTransfer(slot.ordinal, { state: 'failed' })
@@ -1269,6 +1519,25 @@ export function createManagedBatchController(
       batchId: finalized.value.id,
       status: finalized.value,
     })
+  }
+
+  /**
+   * Remember the days one acknowledged member index brought into the producer's
+   * prepared data, under the draft identity that owns it.
+   *
+   * The running upload response is the producer's own statement about the shape
+   * of what it indexed, so it is the only date evidence this client may later
+   * compare with a server overlap report. A malformed day is dropped, never
+   * guessed; a member with no draft identity records nothing.
+   */
+  function recordIndexedDates(draftId: string | null, batch: BatchStatus): void {
+    if (draftId === null || batch.incoming_dates.length === 0) return
+    const days = batch.incoming_dates.filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day))
+    if (days.length === 0) return
+    state.indexedDates = Object.freeze([
+      ...state.indexedDates,
+      ...days.map((date) => Object.freeze({ draftId, date })),
+    ])
   }
 
   /** The failure a spent admission window reports. */
@@ -1676,6 +1945,425 @@ export function createManagedBatchController(
     return uncertainRemaining()
   }
 
+  // -- Load and Stop (018) --------------------------------------------------
+
+  /** Whether a dispatch must wait for the value or settle as unknown. */
+  const WAITED = Symbol('waited')
+
+  /**
+   * Await one promise for at most `ms`, without ever cancelling it.
+   *
+   * The request keeps its own lifetime; this only bounds how long a Stop
+   * decision waits for an answer. A promise that settles later is still handled
+   * by its own `.finally` bookkeeping.
+   */
+  function within<T>(promise: Promise<T>, ms: number): Promise<T | typeof WAITED> {
+    return new Promise((resolve) => {
+      const handle = scheduleTimeout(() => resolve(WAITED), ms)
+      promise.then(
+        (value) => { cancelTimeout(handle); resolve(value) },
+        () => { cancelTimeout(handle); resolve(WAITED) },
+      )
+    })
+  }
+
+  /**
+   * One server-admissible Cancel, sent at most once per Stop decision.
+   *
+   * A definite refusal is reported as that refusal (nothing was cancelled and
+   * nothing may be resent); a lost answer keeps the persisted sentinel and the
+   * unknown state.
+   */
+  async function sendCancel(
+    operationId: number,
+    batchId: string,
+  ): Promise<{ ok: true; status: BatchStatus } | { ok: false; failure: ManagedBatchFailure }> {
+    // A Cancel is a dispatched write like any other, so its sentinel is recorded
+    // (and verified) before the request leaves. A batch that is only awaiting
+    // confirmation still has a known id and inventory, so the record can name
+    // exactly what was cancelled if the answer is lost.
+    if (draftMemberIds().length > 0) {
+      const failure = recordCancelIntent(batchId)
+      if (failure) {
+        failOperation(operationId, failure)
+        return { ok: false, failure }
+      }
+    }
+    if (!isOperationCurrent(operationId)) {
+      return { ok: false, failure: contractFailure('The lane stopped owning this Stop before it dispatched.', null) }
+    }
+    const signal = state.abortSignal ?? undefined
+    const sent = await dispatch(operationId, () =>
+      api.cancel(identity.dashboardId, batchId, { sessionRevision: identity.sessionRevision, signal }))
+    if (!sent.ok) {
+      if (isDefiniteRefusal(sent.failure)) resolveIntent()
+      else markCancelUncertain(operationId)
+      failOperation(operationId, sent.failure)
+      return { ok: false, failure: sent.failure }
+    }
+    const status = sent.value
+    const published = publishResponse(operationId, status)
+    if (published) {
+      failOperation(operationId, published)
+      return { ok: false, failure: published }
+    }
+    resolveIntent()
+    return { ok: true, status }
+  }
+
+  /**
+   * Persist the Cancel attempt for the known batch BEFORE the dispatch.
+   *
+   * The record keeps whatever Load tuple an earlier stage retained and adds the
+   * `cancel` sentinel, so a lost Cancel is reconcilable and is never replayed.
+   */
+  function recordCancelIntent(batchId: string): ManagedBatchFailure | null {
+    try {
+      const read = intentStore.readBatchWriteIntent(ports.storage, writeIdentity())
+      const retained = read.kind === 'current' ? read.record : null
+      recordBatchWriteIntent(ports.storage, {
+        identity: writeIdentity(),
+        dashboardId: identity.dashboardId,
+        memberIds: retained?.known.memberIds ?? draftMemberIds(),
+        known: { batchId, load: retained?.known.load ?? null },
+        stages: { ...(retained?.stages ?? {}), cancel: 'sent' },
+      })
+      return null
+    } catch (error) {
+      if (error instanceof BatchWriteIntentStorageError) return storageFailure(error)
+      throw error
+    }
+  }
+
+  /**
+   * End the running transfer locally, then send at most one server Cancel.
+   *
+   * Nothing is sent while the transfer is still running: the abort signal stops
+   * the PUT in flight and every later member stays `not_sent`. The members the
+   * producer already acknowledged are kept exactly as they are.
+   */
+  async function stopTransfer(
+    operationId: number,
+    running: Promise<ManagedBatchCommandResult> | null,
+  ): Promise<ManagedBatchCommandResult> {
+    // The caller already aborted the transfer's own controller; nothing here may
+    // touch `state.abort`, which belongs to this Stop.
+    if (running !== null) {
+      const settled = await within(running, commandTimeouts.transferSettleMs)
+      if (settled === WAITED) {
+        // The transfer controller did not settle in the bound: its own state is
+        // unknown, so the lane keeps it open instead of guessing.
+        markCancelUncertain(operationId)
+        return rejection('uncertain')
+      }
+    }
+    if (state.disposed) return refusal('disposed')
+    if (state.revoked || !isAuthorityCurrent()) return refusal('stale_session')
+
+    const transferred = state.transfer
+      .filter((entry) => entry.state === 'transferred')
+      .map((entry) => entry.ordinal)
+    const inFlight = state.transfer
+      .filter((entry) => entry.state === 'uploading')
+      .map((entry) => entry.ordinal)
+    const notSent = state.transfer
+      .filter((entry) => entry.state === 'not_sent')
+      .map((entry) => entry.ordinal)
+    // An aborted PUT reached the producer without an answer, so it is neither
+    // resent nor called transferred: the ledger says exactly that.
+    for (const ordinal of inFlight) {
+      state.transfer = Object.freeze(state.transfer.map((entry) =>
+        entry.ordinal === ordinal ? Object.freeze({ ...entry, state: 'uncertain' as const }) : entry))
+    }
+    state.progress = Object.freeze({})
+    state.phase = idledPhase()
+    publish()
+
+    // A batch id this lane never observed cannot be cancelled: the outcome of
+    // its create is unknown, and Stop leaves that to reconciliation.
+    const batchId = inventoryBatchId()
+    if (batchId === null) {
+      if (sentMembers().length > 0) markCancelUncertain(operationId)
+      return stopped(transferred, inFlight, notSent, null)
+    }
+
+    // Fresh server state first: a Cancel is only sent for a batch the producer
+    // still says it may cancel.
+    const read = await dispatch(operationId, () =>
+      api.getStatus(identity.dashboardId, batchId, {
+        sessionRevision: identity.sessionRevision,
+        signal: state.abortSignal ?? undefined,
+      }))
+    if (!read.ok) {
+      if (!isDefiniteRefusal(read.failure) && !(state.disposed || state.revoked)) {
+        markCancelUncertain(operationId)
+      }
+      failOperation(operationId, read.failure)
+      return stopped(transferred, inFlight, notSent, null)
+    }
+    const current = read.value
+    if (current.dashboard_id !== identity.dashboardId || current.id !== batchId) {
+      failOperation(operationId, contractFailure('The response names another batch.', current))
+      return stopped(transferred, inFlight, notSent, null)
+    }
+    const published = publishResponse(operationId, current)
+    if (published) {
+      failOperation(operationId, published)
+      return stopped(transferred, inFlight, notSent, current)
+    }
+    if (!isStopEnabled(current)) {
+      // Already terminal, publishing, or past its deadline: no Cancel may be
+      // sent, and nothing else is.
+      return stopped(transferred, inFlight, notSent, current)
+    }
+    const cancelled = await sendCancel(operationId, batchId)
+    // A refused or lost Cancel is reported as such; the stopped ledger above
+    // still describes exactly what left this client.
+    if (!cancelled.ok) {
+      finishOperation(operationId, idledPhase())
+      publish()
+      return rejection(cancelled.failure.kind, { failure: cancelled.failure })
+    }
+    finishOperation(operationId, state.phase)
+    publish()
+    return stopped(transferred, inFlight, notSent, cancelled.status)
+  }
+
+  /** The stopped outcome, always with the ledger the caller renders. */
+  function stopped(
+    transferred: readonly number[],
+    abortedMembers: readonly number[],
+    notSent: readonly number[],
+    status: BatchStatus | null,
+  ): ManagedBatchStoppedCommand {
+    return Object.freeze({
+      ok: true as const,
+      stop: Object.freeze({
+        kind: 'stopped' as const,
+        transferred: Object.freeze([...transferred]),
+        abortedMembers: Object.freeze([...abortedMembers]),
+        notSent: Object.freeze([...notSent]),
+      }),
+      status,
+    })
+  }
+
+  /** The batch id the lane binds its transfer to, when it is a real inventory. */
+  function inventoryBatchId(): string | null {
+    if (state.batchId === null) return null
+    if (sentMembers().length === 0) return null
+    return state.batchId
+  }
+
+  function cancel(revision: number): Promise<ManagedBatchCommandResult> {
+    const denied = admit(revision)
+    if (denied) return Promise.resolve(denied)
+    // A write whose outcome is already unknown is reconciled, never overlapped
+    // by another decision.
+    const ambiguous = ambiguityRefusal()
+    if (ambiguous) return Promise.resolve(ambiguous)
+    if (isTransferPhase(state.phase) && state.inFlight !== null) {
+      // The transfer this Stop ends must be captured BEFORE the stop owns the
+      // busy slot, and its abort controller BEFORE `beginOperation` replaces it,
+      // or the wait below would await the stop itself and abort nothing.
+      const running = state.inFlight
+      const transferAbort = state.abort
+      const { operationId } = beginOperation(state.phase)
+      transferAbort?.abort()
+      return stopTransfer(operationId, running)
+    }
+    if (state.inFlight) return Promise.resolve(refusal('busy'))
+    if (state.batchId === null) return Promise.resolve(refusal('zero_owner'))
+
+    const { operationId } = beginOperation('observing')
+    const command = runStop(operationId)
+    state.inFlight = command
+    return command.finally(() => {
+      if (state.inFlight === command) state.inFlight = null
+    })
+  }
+
+  /** A Stop with no local transfer running: fresh state, then one Cancel. */
+  async function runStop(operationId: number): Promise<ManagedBatchCommandResult> {
+    const batchId = state.batchId
+    if (batchId === null) return refusal('zero_owner')
+    const read = await dispatch(operationId, () =>
+      api.getStatus(identity.dashboardId, batchId, {
+        sessionRevision: identity.sessionRevision,
+        signal: state.abortSignal ?? undefined,
+      }))
+    if (!read.ok) return failOperation(operationId, read.failure)
+    const current = read.value
+    if (current.dashboard_id !== identity.dashboardId || current.id !== batchId) {
+      return failOperation(operationId, contractFailure('The response names another batch.', current))
+    }
+    const published = publishResponse(operationId, current)
+    if (published) return failOperation(operationId, published)
+    if (!isStopEnabled(current)) {
+      // Nothing is owed: the producer reports a state it will not cancel.
+      finishOperation(operationId, restPhase(current))
+      publish()
+      return stopped([], [], [], current)
+    }
+    const cancelled = await sendCancel(operationId, batchId)
+    if (!cancelled.ok) return rejection(cancelled.failure.kind, { failure: cancelled.failure })
+    finishOperation(operationId, state.phase)
+    publish()
+    return stopped([], [], [], cancelled.status ?? current)
+  }
+
+  function loadObservedWarning(
+    revision: number,
+    options: ManagedBatchLoadOptions = {},
+  ): Promise<ManagedBatchCommandResult> {
+    const denied = admit(revision)
+    if (denied) return Promise.resolve(denied)
+    const ambiguous = ambiguityRefusal()
+    if (ambiguous) return Promise.resolve(ambiguous)
+    // A Load already sent without a proven outcome is never sent again.
+    if (observation.uncertain !== null) return Promise.resolve(refusal('uncertain'))
+    if (state.inFlight) return Promise.resolve(refusal('busy'))
+    const batchId = state.batchId
+    if (batchId === null) return Promise.resolve(refusal('zero_owner'))
+    const overlap = state.overlap
+    // The warning the producer currently reports, whether or not this client
+    // still owes it. Nothing else may be confirmed.
+    const observed = overlap?.warning ?? null
+    if (observed === null) {
+      // No current warning at all (or the batch already completed): nothing a
+      // Load could confirm.
+      return Promise.resolve(refusal('stale_warning'))
+    }
+    const claimed = options.tuple ?? observed
+    if (claimed.generation !== observed.generation ||
+      claimed.warningRevision !== observed.warningRevision) {
+      return Promise.resolve(refusal('stale_warning'))
+    }
+    if (overlap?.loadOwed !== true) {
+      // The server's own report is already explained by the inventory this
+      // client sent, so the producer owes no confirmation.
+      settleLoad(observed, 'unexplained')
+      return Promise.resolve(refusal('no_confirmation_owed'))
+    }
+    // One decision per warning tuple. A refused Load is settled: asking again
+    // sends nothing, while a repeated warning (a new generation) is a fresh key
+    // and owes a fresh Load.
+    const decided = admission.loadDecisions.get(loadDecisionKey(observed))
+    if (decided !== undefined) {
+      // A refused Load stays refused: the producer answered, and the same
+      // decision is never sent a second time.
+      return Promise.resolve(rejection('conflict'))
+    }
+
+    const { operationId } = beginOperation('observing')
+    const command = runLoad(operationId, batchId, observed)
+    state.inFlight = command
+    return command.finally(() => {
+      if (state.inFlight === command) state.inFlight = null
+    })
+  }
+
+  /** Record the decision this lane made for one warning tuple. */
+  function settleLoad(
+    tuple: { generation: number; warningRevision: number },
+    decision: ManagedBatchLoadDecision,
+  ): void {
+    const decisions = new Map(admission.loadDecisions)
+    decisions.set(loadDecisionKey(tuple), decision)
+    admission.loadDecisions = decisions
+  }
+
+  /** The persisted attempt, then exactly one Load with the observed tuple. */
+  async function runLoad(
+    operationId: number,
+    batchId: string,
+    tuple: { generation: number; warningRevision: number },
+  ): Promise<ManagedBatchCommandResult> {
+    const intentFailure = recordLoadIntent(batchId, tuple)
+    if (intentFailure) return failOperation(operationId, intentFailure)
+    if (!isOperationCurrent(operationId)) return refusal(state.disposed ? 'disposed' : 'stale_session')
+
+    const signal = state.abortSignal ?? undefined
+    const sent = await dispatch(operationId, () =>
+      api.load(
+        identity.dashboardId,
+        batchId,
+        { generation: tuple.generation, warning_revision: tuple.warningRevision },
+        { sessionRevision: identity.sessionRevision, signal },
+      ))
+    if (!sent.ok) {
+      if (isDefiniteRefusal(sent.failure)) {
+        // A definite refusal proves nothing was confirmed, and it settles this
+        // tuple: a repeat sends nothing.
+        settleLoad(tuple, 'refused')
+        resolveIntent()
+      } else {
+        markLoadUncertain(operationId)
+      }
+      return failOperation(operationId, sent.failure)
+    }
+    settleLoad(tuple, 'sent')
+    if (sent.value.dashboard_id !== identity.dashboardId || sent.value.id !== batchId) {
+      markLoadUncertain(operationId)
+      return failOperation(operationId, contractFailure('The response names another batch.', sent.value))
+    }
+    const published = publishResponse(operationId, sent.value)
+    if (published) {
+      markLoadUncertain(operationId)
+      return failOperation(operationId, published)
+    }
+    resolveIntent()
+    finishOperation(operationId, restPhase(sent.value))
+    settleTerminal(sent.value)
+    publish()
+    return Object.freeze({
+      ok: true as const,
+      batchId,
+      status: sent.value,
+      tuple: Object.freeze({ generation: tuple.generation, warningRevision: tuple.warningRevision }),
+    })
+  }
+
+  /** Persist the Load attempt and its exact tuple BEFORE the dispatch. */
+  function recordLoadIntent(
+    batchId: string,
+    tuple: { generation: number; warningRevision: number },
+  ): ManagedBatchFailure | null {
+    try {
+      // Amend the existing record when one is still persisted (a transfer that
+      // stopped early); otherwise write a fresh intent that carries only the
+      // known batch, its inventory and the Load tuple. Both paths are verified
+      // by 014 before this returns.
+      recordBatchWriteIntent(ports.storage, {
+        identity: writeIdentity(),
+        dashboardId: identity.dashboardId,
+        memberIds: loadInventoryIds(),
+        known: {
+          batchId,
+          load: { generation: tuple.generation, warningRevision: tuple.warningRevision },
+        },
+        stages: { load: 'sent' },
+      })
+      return null
+    } catch (error) {
+      if (error instanceof BatchWriteIntentStorageError) return storageFailure(error)
+      throw error
+    }
+  }
+
+  /**
+   * The member identities a Load's intent carries.
+   *
+   * The persisted inventory wins when it exists; otherwise the draft is used.
+   * A lane that no longer holds either cannot describe the batch it is
+   * confirming, and the intent then refuses rather than inventing one.
+   */
+  function loadInventoryIds(): string[] {
+    const read = intentStore.readBatchWriteIntent(ports.storage, writeIdentity())
+    if (read.kind === 'current') return [...read.record.known.memberIds]
+    return draftMemberIds()
+  }
+
   // -- The public object ---------------------------------------------------
 
   const controller: ManagedBatchController = {
@@ -1696,6 +2384,8 @@ export function createManagedBatchController(
     reorderDraftMembers,
     start,
     refreshStatus,
+    loadObservedWarning,
+    cancel,
     observeKnownBatch,
     setVisible,
     focus,
