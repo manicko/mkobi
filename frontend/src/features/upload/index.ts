@@ -103,3 +103,14 @@ export {
   type BatchWriteStage,
   type BatchWriteUncertain,
 } from './model/managedBatchPersistence'
+
+// ---------------------------------------------------------------------------
+// Managed UI (020). Presentation over the controller above; neither component
+// creates a controller nor imports the batch API layer.
+// ---------------------------------------------------------------------------
+
+export { BatchFileDropzone, type BatchFileDropzoneProps } from './ui/BatchFileDropzone'
+export {
+  ManagedBatchUploadModal,
+  type ManagedBatchUploadModalProps,
+} from './ui/ManagedBatchUploadModal'

@@ -1,0 +1,601 @@
+/**
+ * 020 · managed upload dialog interaction contract.
+ *
+ * The dialog is PURE presentation over the callable controller: every value on
+ * screen comes from `controller.getSnapshot()`, every action calls exactly one
+ * controller command, and the dialog never creates a controller and never talks
+ * to the API. These cases pin the 020 acceptance checks that 021/024 consume:
+ *
+ *   * keyboard order — focus enters the dialog, the file input is reachable by
+ *     Tab, Escape dismisses and Enter activates the primary action;
+ *   * two duplicate-name rows stay two independent, distinguishable rows;
+ *   * each advertised action calls its OWN mocked public command once;
+ *   * hiding sends NOTHING (no Cancel, no server write) and reopening shows the
+ *     same snapshot with no implicit command;
+ *   * pending actions are disabled, and the warning appears only while the
+ *     controller itself observed `AWAITING_CONFIRMATION`.
+ */
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { FileExtensionEnum, IngestionBatchStatus } from '../../../shared/types/enums'
+import type { BatchStatus } from '../../../shared/types/ingestionBatch.types'
+import {
+  type BatchDraftMember,
+  type BatchViewResult,
+  type BatchViewSuccess,
+} from '../model/managedBatchState'
+import type {
+  ManagedBatchCommandResult,
+  ManagedBatchController,
+  ManagedBatchSnapshot,
+} from '../model/useManagedBatchController'
+import { ManagedBatchUploadModal } from '../ui/ManagedBatchUploadModal'
+
+// ---------------------------------------------------------------------------
+// Snapshot fixtures. The dialog must render these values verbatim, so the
+// doubles below are hand-written data, not the controller's own builder.
+// ---------------------------------------------------------------------------
+
+const DASHBOARD_ID = 'dash-1'
+
+function csv(name: string): File {
+  return new File(['a,b\n1,2\n'], name, { type: 'text/csv' })
+}
+
+function draftMember(ordinal: number, filename: string): BatchDraftMember {
+  return {
+    id: `draft:${DASHBOARD_ID}:${ordinal}:${filename}`,
+    ordinal,
+    file: csv(filename),
+    filename,
+    extension: FileExtensionEnum.CSV,
+  }
+}
+
+function batchView(status: IngestionBatchStatus): BatchViewSuccess {
+  return {
+    ok: true,
+    batchId: 'batch-1',
+    generation: 1,
+    status,
+    phase: status === IngestionBatchStatus.AWAITING_CONFIRMATION ? 'awaiting_confirmation' : 'preparing',
+    code: 'ok',
+    terminal: false,
+    load: status === IngestionBatchStatus.AWAITING_CONFIRMATION
+      ? { generation: 1, warning_revision: 2 }
+      : null,
+    loadEnabled: status === IngestionBatchStatus.AWAITING_CONFIRMATION,
+    stopEnabled: true,
+    retryable: false,
+    completed: false,
+    transfer: { mode: 'authoritative', percent: 0, complete: false },
+    server: { percent: 0, uploaded: 0, prepared: 0, total: 2 },
+    progressLabel: 'Transfer 0% \u00b7 server 0%',
+    counts: { total: 2, uploaded: 0, prepared: 0, completed: 0, failed: 0 },
+    members: [],
+    result: null,
+    cleanup: { status: 'pending', terminal: false, failure: null, notice: null },
+    delivery: { state: 'unobserved' },
+    failure: { code: null, detail: null },
+    failureSource: null,
+    notices: [],
+    history: [],
+    at: '2026-11-07T00:00:00.000Z',
+  }
+}
+
+function snapshot(overrides: Partial<ManagedBatchSnapshot> = {}): ManagedBatchSnapshot {
+  return {
+    actorId: 'actor-1',
+    dashboardId: DASHBOARD_ID,
+    sessionRevision: 3,
+    phase: 'idle',
+    draft: [],
+    batchId: null,
+    view: null,
+    fault: null,
+    progress: {},
+    observation: {
+      active: false,
+      signal: null,
+      retries: 0,
+      reads: 0,
+      stop: null,
+      uncertainReadsRemaining: 3,
+    },
+    visible: true,
+    epoch: 0,
+    transfer: [],
+    uncertain: false,
+    overlap: null,
+    disposed: false,
+    revoked: false,
+    ...overrides,
+  }
+}
+
+const OK: ManagedBatchCommandResult = {
+  ok: true,
+  batchId: 'batch-1',
+  status: null as unknown as BatchStatus,
+}
+
+/**
+ * A controller double that records every public command call.
+ *
+ * It is typed as the full `ManagedBatchController` the dialog receives, so the
+ * test proves the real props contract 024 will satisfy. Commands outside the
+ * dialog's surface are inert stubs that record their call too, so an unexpected
+ * command would show up instead of throwing.
+ */
+function createControllerDouble(initial: ManagedBatchSnapshot) {
+  let current = initial
+  const calls: string[] = []
+  const listeners = new Set<() => void>()
+  const record = (name: string, result: ManagedBatchCommandResult = OK) => {
+    const fn = vi.fn((...args: unknown[]): ManagedBatchCommandResult => {
+      calls.push(`${name}(${args.map((arg) => String(arg)).join(',')})`)
+      return result
+    })
+    return fn
+  }
+  const asyncCommand = (name: string) => vi.fn((...args: unknown[]): Promise<ManagedBatchCommandResult> => {
+    void args
+    calls.push(name)
+    return Promise.resolve(OK)
+  })
+
+  // The spies are kept beside the controller: assertions read them through this
+  // map instead of detaching a method from the interface below.
+  const spies = {
+    setFiles: record('setFiles'),
+    removeDraftMember: record('removeDraftMember'),
+    reorderDraftMembers: record('reorderDraftMembers'),
+    start: asyncCommand('start'),
+    loadObservedWarning: asyncCommand('loadObservedWarning'),
+    cancel: asyncCommand('cancel'),
+  }
+
+  const controller: ManagedBatchController = {
+    // -- observation / reconciliation / confirmation / clear surface --------
+    observeKnownBatch: asyncCommand('observeKnownBatch'),
+    setVisible: (visible: boolean) => { calls.push(`setVisible(${String(visible)})`) },
+    focus: () => { calls.push('focus') },
+    abortObservation: () => { calls.push('abortObservation') },
+    beginUncertainWrite: () => { calls.push('beginUncertainWrite'); return false },
+    afterUncertainWrite: () => { calls.push('afterUncertainWrite'); return false },
+    uncertainReadsRemaining: () => { calls.push('uncertainReadsRemaining'); return 0 },
+    loadObservedWarning: spies.loadObservedWarning,
+    cancel: spies.cancel,
+    clearData: asyncCommand('clearData'),
+    // -- controller surface the dialog actually uses -------------------------
+    statusKey: () => null,
+    getSnapshot: (): ManagedBatchSnapshot => current,
+    subscribe: (listener: () => void): (() => void) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    setFiles: spies.setFiles,
+    removeDraftMember: spies.removeDraftMember,
+    reorderDraftMembers: spies.reorderDraftMembers,
+    start: spies.start,
+    refreshStatus: asyncCommand('refreshStatus'),
+    dispose: () => { calls.push('dispose') },
+  }
+
+  return {
+    controller,
+    calls,
+    spies,
+    /** Test-only: publish a new snapshot the way the real controller does. */
+    publish(next: ManagedBatchSnapshot): void {
+      current = next
+      for (const listener of [...listeners]) listener()
+    },
+  }
+}
+
+type ControllerDouble = ManagedBatchController
+/** Render the dialog the way 024 mounts it: open, with an injected controller. */
+function renderModal(controller: ControllerDouble, onClose = vi.fn()) {
+  const result = render(
+    <ManagedBatchUploadModal open controller={controller} onClose={onClose} />,
+  )
+  return { ...result, onClose }
+}
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+describe('draft inventory rendering', () => {
+  it('shows two duplicate-name rows as two distinguishable, ordered rows', () => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'draft',
+      draft: [draftMember(0, 'part.csv'), draftMember(1, 'part.csv')],
+    }))
+    renderModal(controller)
+
+    const list = screen.getByRole('list', { name: /selected files/i })
+    const rows = within(list).getAllByRole('listitem')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].textContent).toContain('part.csv')
+    expect(rows[1].textContent).toContain('part.csv')
+    // Ordinals make the duplicate rows tellable apart instead of deduped.
+    expect(rows[0].textContent).toContain('1')
+    expect(rows[1].textContent).toContain('2')
+    // Each row's remove button names its own ordinal and file.
+    expect(within(rows[0]).getByRole('button', { name: /remove file 1: part\.csv/i })).toBeEnabled()
+    expect(within(rows[1]).getByRole('button', { name: /remove file 2: part\.csv/i })).toBeEnabled()
+  })
+
+  it('renders the exact draft order the controller reports', () => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'draft',
+      draft: [draftMember(0, 'first.csv'), draftMember(1, 'second.csv.gz')],
+    }))
+    renderModal(controller)
+
+    const rows = within(screen.getByRole('list', { name: /selected files/i })).getAllByRole('listitem')
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('first.csv'),
+      expect.stringContaining('second.csv.gz'),
+    ])
+  })
+})
+
+describe('controller commands', () => {
+  it('calls only setFiles with the chosen File list when files are selected', async () => {
+    const user = userEvent.setup()
+    const { controller, calls, spies } = createControllerDouble(snapshot())
+    renderModal(controller)
+
+    const file = csv('inventory.csv')
+    await user.upload(screen.getByLabelText(/file selection/i), file)
+
+    // The dialog must pass the exact File list it was given, unchanged.
+    expect(spies.setFiles).toHaveBeenCalledTimes(1)
+    const [files] = spies.setFiles.mock.calls[0] as [readonly File[]]
+    expect(files.map((entry) => entry.name)).toEqual(['inventory.csv'])
+    // The observer announcement is the only other call; no second command ran.
+    expect(calls.filter((call) => call.startsWith('setFiles'))).toEqual(['setFiles([object File])'])
+  })
+
+  it('removes exactly the draft row the user asked for', async () => {
+    const user = userEvent.setup()
+    const draft = [draftMember(0, 'a.csv'), draftMember(1, 'b.csv')]
+    const { controller, spies } = createControllerDouble(snapshot({ phase: 'draft', draft }))
+    renderModal(controller)
+
+    await user.click(screen.getByRole('button', { name: /remove file 2: b\.csv/i }))
+
+    expect(spies.removeDraftMember).toHaveBeenCalledTimes(1)
+    expect(spies.removeDraftMember).toHaveBeenCalledWith(draft[1].id)
+  })
+
+  it('reorders exactly the row and target the user asked for', async () => {
+    const user = userEvent.setup()
+    const draft = [draftMember(0, 'a.csv'), draftMember(1, 'b.csv'), draftMember(2, 'c.csv')]
+    const { controller, spies } = createControllerDouble(snapshot({ phase: 'draft', draft }))
+    renderModal(controller)
+
+    // Row 1 is already first: moving it down to position 2 is a real reorder.
+    await user.click(screen.getByRole('button', { name: /move file 1 down/i }))
+
+    expect(spies.reorderDraftMembers).toHaveBeenCalledTimes(1)
+    expect(spies.reorderDraftMembers).toHaveBeenCalledWith(0, 1)
+    // The first row cannot be moved up and the last cannot be moved down.
+    expect(screen.getByRole('button', { name: /move file 1 up/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /move file 3 down/i })).toBeDisabled()
+  })
+
+  it('starts the batch with the controller snapshot revision', async () => {
+    const user = userEvent.setup()
+    const { controller, spies } = createControllerDouble(snapshot({
+      phase: 'draft',
+      sessionRevision: 7,
+      draft: [draftMember(0, 'a.csv')],
+    }))
+    renderModal(controller)
+
+    await user.click(screen.getByRole('button', { name: /start the batch/i }))
+
+    expect(spies.start).toHaveBeenCalledTimes(1)
+    expect(spies.start).toHaveBeenCalledWith(7)
+  })
+
+  it('loads the observed warning and cancels a stopped batch once each', async () => {
+    const user = userEvent.setup()
+    const initial = snapshot({
+      phase: 'observing',
+      sessionRevision: 4,
+      batchId: 'batch-1',
+      view: batchView(IngestionBatchStatus.AWAITING_CONFIRMATION) as BatchViewResult,
+    })
+    const { controller, spies } = createControllerDouble(initial)
+    renderModal(controller)
+
+    await user.click(screen.getByRole('button', { name: /^load$/i }))
+    expect(spies.loadObservedWarning).toHaveBeenCalledTimes(1)
+    expect(spies.loadObservedWarning).toHaveBeenCalledWith(4)
+
+    await user.click(screen.getByRole('button', { name: /^cancel$/i }))
+    expect(spies.cancel).toHaveBeenCalledTimes(1)
+    expect(spies.cancel).toHaveBeenCalledWith(4)
+  })
+
+  it('does not start twice when the button is pressed again while starting', async () => {
+    const user = userEvent.setup()
+    const handle = createControllerDouble(snapshot({
+      phase: 'draft',
+      draft: [draftMember(0, 'a.csv')],
+    }))
+    renderModal(handle.controller)
+
+    const startButton = screen.getByRole('button', { name: /start the batch/i })
+    await user.click(startButton)
+    // The controller publishes its own `starting` phase; model that here. The
+    // publish happens outside an event handler, so it is wrapped in `act`.
+    act(() => {
+      handle.publish(snapshot({
+        phase: 'starting',
+        draft: [draftMember(0, 'a.csv')],
+        transfer: [{ ordinal: 0, draftId: 'x', memberId: null, filename: 'a.csv', state: 'not_sent', percent: null }],
+      }))
+    })
+
+    expect(screen.getByRole('button', { name: /start the batch/i })).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent(/starting the batch/i)
+    // The lane's own usy refusal is the second guard; the dialog must not
+    // have dispatched a second start of its own.
+    expect(handle.calls.filter((call) => call === 'start')).toHaveLength(1)
+  })
+})
+
+describe('pending and frozen draft', () => {
+  it('disables every draft action after admission', () => {
+    const draft = [draftMember(0, 'a.csv'), draftMember(1, 'b.csv')]
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'uploading',
+      draft,
+      transfer: [
+        { ordinal: 0, draftId: draft[0].id, memberId: 'm-0', filename: 'a.csv', state: 'uploading', percent: 30 },
+        { ordinal: 1, draftId: draft[1].id, memberId: 'm-1', filename: 'b.csv', state: 'not_sent', percent: null },
+      ],
+    }))
+    renderModal(controller)
+
+    expect(screen.getByLabelText(/file selection/i)).toBeDisabled()
+    for (const button of screen.getAllByRole('button', { name: /^remove file/i })) {
+      expect(button).toBeDisabled()
+    }
+    for (const button of screen.getAllByRole('button', { name: /^move file/i })) {
+      expect(button).toBeDisabled()
+    }
+    expect(screen.getByRole('button', { name: /start the batch/i })).toBeDisabled()
+  })
+
+  it('disables only the actions the controller currently refuses', () => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'observing',
+      batchId: 'batch-1',
+      draft: [draftMember(0, 'a.csv')],
+      view: batchView(IngestionBatchStatus.PREPARING) as BatchViewResult,
+    }))
+    renderModal(controller)
+
+    // Load only exists for a current warning; Cancel exists while a batch can be stopped.
+    expect(screen.queryByRole('button', { name: /^load$/i })).toBeNull()
+    expect(screen.getByRole('button', { name: /^cancel$/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /start the batch/i })).toBeDisabled()
+  })
+})
+
+describe('warning only from observed AWAITING_CONFIRMATION', () => {
+  it('shows the overlap warning exactly when the view is AWAITING_CONFIRMATION', () => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'observing',
+      batchId: 'batch-1',
+      view: batchView(IngestionBatchStatus.AWAITING_CONFIRMATION) as BatchViewResult,
+    }))
+    renderModal(controller)
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/overlap/i)
+    expect(screen.getByRole('button', { name: /^load$/i })).toBeEnabled()
+  })
+
+  it.each([
+    IngestionBatchStatus.ADMITTING,
+    IngestionBatchStatus.QUEUED,
+    IngestionBatchStatus.PREPARING,
+    IngestionBatchStatus.PUBLISHING,
+  ])('shows no warning for %s', (status) => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'observing',
+      batchId: 'batch-1',
+      view: batchView(status) as BatchViewResult,
+    }))
+    renderModal(controller)
+
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('button', { name: /^load$/i })).toBeNull()
+  })
+})
+
+describe('dismiss and reopen', () => {
+  it('sends no controller command when dismissed', async () => {
+    const user = userEvent.setup()
+    const { controller, calls, spies } = createControllerDouble(snapshot({
+      phase: 'observing',
+      batchId: 'batch-1',
+      draft: [draftMember(0, 'a.csv')],
+      view: batchView(IngestionBatchStatus.PREPARING) as BatchViewResult,
+    }))
+    const { rerender, onClose } = renderModal(controller)
+
+    await user.click(screen.getByRole('button', { name: /^hide$/i }))
+    // The host owns dismissal: it closes by flipping `open`.
+    rerender(<ManagedBatchUploadModal open={false} controller={controller} onClose={onClose} />)
+
+    expect(onClose).toHaveBeenCalledTimes(1)
+    // Hiding pauses observation but is NOT a Stop: no Cancel, no write.
+    expect(calls).toEqual(['setVisible(true)', 'setVisible(false)'])
+    expect(spies.cancel).not.toHaveBeenCalled()
+    expect(spies.start).not.toHaveBeenCalled()
+    expect(spies.removeDraftMember).not.toHaveBeenCalled()
+  })
+
+  it('sends no command when dismissed with Escape', async () => {
+    const user = userEvent.setup()
+    const { controller, calls, spies } = createControllerDouble(snapshot())
+    const { rerender, onClose } = renderModal(controller)
+
+    await user.keyboard('{Escape}')
+    rerender(<ManagedBatchUploadModal open={false} controller={controller} onClose={onClose} />)
+
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(calls).toEqual(['setVisible(true)', 'setVisible(false)'])
+    expect(spies.cancel).not.toHaveBeenCalled()
+  })
+
+  it('reopening shows the same snapshot and dispatches nothing implicitly', () => {
+    const initial = snapshot({
+      phase: 'uploading',
+      draft: [draftMember(0, 'a.csv'), draftMember(1, 'a.csv')],
+      batchId: 'batch-1',
+      view: batchView(IngestionBatchStatus.PREPARING) as BatchViewResult,
+      progress: {},
+      transfer: [
+        { ordinal: 0, draftId: 'x0', memberId: 'm-0', filename: 'a.csv', state: 'transferred', percent: 100 },
+        { ordinal: 1, draftId: 'x1', memberId: 'm-1', filename: 'a.csv', state: 'uploading', percent: 40 },
+      ],
+    })
+    const { controller, calls, spies } = createControllerDouble(initial)
+    const { rerender, onClose } = renderModal(controller)
+
+    const rowsBefore = within(screen.getByRole('list', { name: /selected files/i }))
+      .getAllByRole('listitem').map((row) => row.textContent)
+    expect(rowsBefore).toHaveLength(2)
+
+    rerender(<ManagedBatchUploadModal open={false} controller={controller} onClose={onClose} />)
+    rerender(<ManagedBatchUploadModal open controller={controller} onClose={onClose} />)
+
+    const rowsAfter = within(screen.getByRole('list', { name: /selected files/i }))
+      .getAllByRole('listitem').map((row) => row.textContent)
+    expect(rowsAfter).toEqual(rowsBefore)
+    // Reopening re-announces visibility and sends no Cancel and no write.
+    expect(calls).toEqual(['setVisible(true)', 'setVisible(false)', 'setVisible(true)'])
+    expect(spies.cancel).not.toHaveBeenCalled()
+    expect(spies.start).not.toHaveBeenCalled()
+    expect(spies.loadObservedWarning).not.toHaveBeenCalled()
+  })
+})
+
+describe('keyboard order', () => {
+  it('focuses inside the dialog, reaches the dropzone control by Tab and dismisses on Escape', async () => {
+    const user = userEvent.setup()
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'draft',
+      draft: [draftMember(0, 'a.csv')],
+    }))
+    const { onClose } = renderModal(controller)
+
+    const dialog = screen.getByRole('dialog')
+    // MUI's trap parks focus on the modal container when the dialog opens; that
+    // node is the dialog's presentation wrapper, so "inside the modal" allows it.
+    const insideModal = () => {
+      const active = document.activeElement as HTMLElement
+      return dialog.contains(active) || (active.closest('[role="presentation"]') !== null &&
+        active.contains(dialog))
+    }
+    expect(insideModal()).toBe(true)
+
+    const dropzone = screen.getByRole('button', { name: /choose files/i })
+    // Walk forward with Tab; the dialog must trap focus, so every stop stays
+    // inside the modal and the file-picking control is reachable by keyboard.
+    let reached = dropzone === document.activeElement
+    for (let step = 0; step < 8 && !reached; step += 1) {
+      await user.tab()
+      expect(insideModal()).toBe(true)
+      reached = dropzone === document.activeElement
+    }
+    expect(reached).toBe(true)
+
+    await user.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('operates the file-picking control with Enter', async () => {
+    const user = userEvent.setup()
+    const { controller } = createControllerDouble(snapshot({ phase: 'draft', draft: [draftMember(0, 'a.csv')] }))
+    renderModal(controller)
+
+    const dropzone = screen.getByRole('button', { name: /choose files/i })
+    const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined)
+    dropzone.focus()
+    await user.keyboard('{Enter}')
+
+    expect(click).toHaveBeenCalledTimes(1)
+  })
+
+  it('activates the primary action on Enter from the start button', async () => {
+    const user = userEvent.setup()
+    const { controller, spies } = createControllerDouble(snapshot({
+      phase: 'draft',
+      draft: [draftMember(0, 'a.csv')],
+    }))
+    renderModal(controller)
+
+    screen.getByRole('button', { name: /start the batch/i }).focus()
+    await user.keyboard('{Enter}')
+
+    expect(spies.start).toHaveBeenCalledTimes(1)
+  })
+
+  it('activates the exact duplicate row the keyboard reached, and no other row', async () => {
+    const user = userEvent.setup()
+    const draft = [draftMember(0, 'a.csv'), draftMember(1, 'a.csv')]
+    const { controller, spies } = createControllerDouble(snapshot({ phase: 'draft', draft }))
+    renderModal(controller)
+
+    // Tab to the first row's remove control exactly as a keyboard user would,
+    // then activate it. jsdom does not emulate native Enter activation, so the
+    // click is issued on the focused control itself.
+    const firstRemove = screen.getByRole('button', { name: /remove file 1: a\.csv/i })
+    let reached = firstRemove === document.activeElement
+    for (let step = 0; step < 12 && !reached; step += 1) {
+      await user.tab()
+      reached = firstRemove === document.activeElement
+    }
+    expect(reached).toBe(true)
+    await user.click(firstRemove)
+
+    expect(spies.removeDraftMember).toHaveBeenCalledTimes(1)
+    expect(spies.removeDraftMember).toHaveBeenCalledWith(draft[0].id)
+    expect(spies.removeDraftMember).not.toHaveBeenCalledWith(draft[1].id)
+  })
+})
+
+describe('observable accessibility surface', () => {
+  it('labels the dropzone, the inventory list and the progress region', () => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'uploading',
+      draft: [draftMember(0, 'a.csv')],
+      view: batchView(IngestionBatchStatus.PREPARING) as BatchViewResult,
+      progress: {},
+      transfer: [
+        { ordinal: 0, draftId: 'x0', memberId: 'm-0', filename: 'a.csv', state: 'uploading', percent: 10 },
+      ],
+    }))
+    renderModal(controller)
+
+    expect(screen.getByRole('dialog', { name: /upload data/i })).toBeInTheDocument()
+    expect(screen.getByLabelText(/file selection/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /choose files/i })).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: /selected files/i })).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: /batch progress/i })).toBeInTheDocument()
+  })
+})
