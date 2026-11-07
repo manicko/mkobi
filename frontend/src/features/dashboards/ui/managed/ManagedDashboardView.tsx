@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Alert, CircularProgress, Stack, Typography, Paper } from '@mui/material'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Alert, Box, CircularProgress, FormControl, InputLabel, MenuItem, Paper, Select, Stack, Typography } from '@mui/material'
 import { useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import type { DashboardDetail } from '../../../../shared/types/api.types'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
@@ -63,6 +63,10 @@ import {
 } from './ManagedDashboardLayout'
 import { ManagedChartCard } from './ManagedChartCard'
 import { resolveV2DashboardPresentation } from './managedDashboardLayoutState'
+import {
+  CHART_PALETTE_IDS, CHART_PALETTES, readManagedChartPalette, saveManagedChartPalette,
+} from '../charts/managedChartPalette'
+import theissV2Presentation from './theissV2Presentation.json'
 import {
   MANAGED_ACCESS_DENIED_MESSAGE,
   MANAGED_AUDIENCE_REQUIRED_MESSAGE,
@@ -679,6 +683,8 @@ function ManagedV2DashboardView({
   dashboardId, dashboard: detail, authority, metadataError, headerActions,
 }: ManagedDashboardViewProps & { authority: DashboardDetailAuthority }) {
   const queryClient = useQueryClient()
+  const paletteLabelId = useId()
+  const [paletteId, setPaletteId] = useState(readManagedChartPalette)
   const [rebound, setRebound] = useState<{ source: string; dashboard: DashboardDetail } | null>(null)
   const [problem, setProblem] = useState<{ generation: string; failure: ManagedQueryFailure; recovering: boolean } | null>(null)
   const detailBinding = detail.config.package_binding!
@@ -701,6 +707,8 @@ function ManagedV2DashboardView({
   })
   const marketRequest = chartRequest('market', selections)
   const structureRequest = chartRequest('structure', selections)
+  const dimensionMode = marketRequest.entity_scope.dimension_mode
+  const figureInput = useMemo(() => ({ paletteId, dimensionMode }), [paletteId, dimensionMode])
   const marketKey = managedV2DashboardQueryKey(dashboardId, scopedAuthority, marketRequest)
   const structureKey = managedV2DashboardQueryKey(dashboardId, scopedAuthority, structureRequest)
   const marketId = JSON.stringify(marketKey)
@@ -1022,6 +1030,27 @@ function ManagedV2DashboardView({
     invalidByControl: {}, measureCatalog,
     observedRange: observedRangeFrom(market), ...optionActions,
   }
+  const paletteLabel = binding.package_key === 'theiss' ? theissV2Presentation.chartPalette : 'Chart palette'
+  const paletteControl = (
+    <FormControl size="small" sx={{ width: { xs: '100%', sm: 235 } }}>
+      <InputLabel id={paletteLabelId}>{paletteLabel}</InputLabel>
+      <Select labelId={paletteLabelId} label={paletteLabel} value={paletteId}
+        onChange={(event) => setPaletteId(saveManagedChartPalette(event.target.value))}>
+        {CHART_PALETTE_IDS.map((id) => (
+          <MenuItem key={id} value={id}>
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+              <span>{`${id} — ${CHART_PALETTES[id].name}`}</span>
+              <Stack direction="row" spacing={0.25} aria-hidden="true">
+                {CHART_PALETTES[id].brand.slice(0, 3).map((color) => (
+                  <Box key={color} sx={{ width: 8, height: 8, bgcolor: color, borderRadius: '50%' }} />
+                ))}
+              </Stack>
+            </Stack>
+          </MenuItem>
+        ))}
+      </Select>
+    </FormControl>
+  )
   const results = new Map([...(market?.charts ?? []).map((chart) => [chart.chart_id, { chart, response: market! }] as const),
     ...(structure?.charts ?? []).map((chart) => [chart.chart_id, { chart, response: structure! }] as const)])
   let state: ReactNode = null
@@ -1037,7 +1066,7 @@ function ManagedV2DashboardView({
   if (!owned) return <Alert severity="error">{MANAGED_ACCESS_DENIED_MESSAGE}</Alert>
   return <Stack sx={{ p: 3 }} spacing={2}>
     <HeaderRegion dashboard={dashboard} actions={actions} showTitle={false} />
-    {!blocked && <ManagedDashboardFilters {...filterProps} topFilterIds={binding.snapshot.layout.top_filter_ids} />}
+    {!blocked && <ManagedDashboardFilters {...filterProps} topFilterIds={binding.snapshot.layout.top_filter_ids} headerExtra={paletteControl} />}
     {!blocked && <Typography component="p" title={presentation.summary} sx={{ fontSize: { xs: 20, xl: 24 }, fontWeight: 700, overflowWrap: 'anywhere' }}>
       {presentation.summary}
     </Typography>}
@@ -1048,7 +1077,7 @@ function ManagedV2DashboardView({
         return row ? <ManagedChartCard chart={definition} result={row.chart}
           measureLabel={row.response.context.measures.selected_label} audience={row.chart.scope.audience}
           effectivePeriod={effectivePeriodFromScope(row.chart.scope)} referenceDate={row.response.context.reference_date}
-          businessTimezone={row.response.context.business_timezone} coverage={row.response.coverage} entityScopeV2 /> : null
+          businessTimezone={row.response.context.business_timezone} coverage={row.response.coverage} v2={figureInput} /> : null
       }} />}
   </Stack>
 }

@@ -10,6 +10,7 @@ import { authIdentityQueryKey } from '../../../shared/auth/identity'
 import { beginAuthenticatedSession, getAuthenticatedSessionAuthority } from '../../../shared/auth/tokenStore'
 import { dashboardDetailCacheWrite, dashboardDetailQueryKey, readDashboardDetail } from '../api/dashboardApi'
 import { MANAGED_QUERY_KEY_PREFIX } from '../api/managedDashboardApi'
+import { CHART_PALETTE_STORAGE_KEY } from '../ui/charts/managedChartPalette'
 import presentationCopy from '../ui/managed/theissV2Presentation.json'
 import presentationFixture from './theissV2Layout.fixture.json'
 
@@ -30,7 +31,9 @@ vi.mock('../../../shared/auth/tokenStore', async (importOriginal) => ({
 }))
 vi.mock('../ui/charts/PlotlyChart', () => ({
   PlotlyChart: ({ data }: { data: Data[] }) => (
-    <div data-testid="plotly-values">{JSON.stringify(data.map((trace) => 'y' in trace ? trace.y : []))}</div>
+    <div data-testid="plotly-values" data-marker-colors={JSON.stringify(data.map((trace) => 'marker' in trace ? trace.marker?.color ?? null : null))}>
+      {JSON.stringify(data.map((trace) => 'y' in trace ? trace.y : []))}
+    </div>
   ),
 }))
 
@@ -922,6 +925,29 @@ describe('ManagedDashboardView audience and recovery integration', () => {
 })
 
 describe('ManagedDashboardView V2 request and authority integration', () => {
+  it('recolors the existing figures and persists the palette without another analytic request', async () => {
+    const dashboard = makeV2Dashboard()
+    dashboard.config.package_binding!.snapshot.filters[0].default = 'Adults 18+'
+    localStorage.setItem(CHART_PALETTE_STORAGE_KEY, 'invalid palette')
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard)
+    const plot = within(await screen.findByTestId('managed-chart-card-annual')).getByTestId('plotly-values')
+    await screen.findByTestId('managed-chart-card-channels')
+    const requestCount = post.mock.calls.length
+    const colorBefore = plot.getAttribute('data-marker-colors')
+    expect(colorBefore).not.toBeNull()
+    expect(screen.getByRole('combobox', { name: 'Chart palette' })).toHaveTextContent('D — Spectrum Clear')
+
+    await choose('Chart palette', 'E — Spectrum Deep')
+
+    expect(localStorage.getItem(CHART_PALETTE_STORAGE_KEY)).toBe('E')
+    expect(plot).toHaveTextContent('[[1379]]')
+    expect(plot.getAttribute('data-marker-colors')).not.toBe(colorBefore)
+    expect(within(screen.getByTestId('managed-chart-card-annual')).getByTestId('plotly-values')).toBe(plot)
+    expect(post).toHaveBeenCalledTimes(requestCount)
+    localStorage.removeItem(CHART_PALETTE_STORAGE_KEY)
+  })
+
   it('renders the marked resource order and labels while keeping the action seam through a failure', async () => {
     const dashboard = makeV2Dashboard()
     const binding = dashboard.config.package_binding!

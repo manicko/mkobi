@@ -44,6 +44,14 @@ import {
   DashboardQueryRowStatus,
   DashboardQueryValueReason,
 } from '../../../../shared/types/enums'
+import {
+  COMPARISON_LINE_COLOR, UNAVAILABLE_REASON_TEXT, escapeHtml, formatAbsoluteLabel,
+  formatDurationAverage, formatPercent, numericValue, toPercent,
+} from './managedChartPlotValues'
+import type { ManagedV2FigureInput } from './managedChartPalette'
+import { comparableWindowNotes, convertManagedV2Figure, profileScatterAxes } from './managedChartV2Figure'
+
+export { COMPARISON_LINE_COLOR, UNAVAILABLE_REASON_TEXT, escapeHtml, formatDurationAverage, formatPercent, toPercent }
 
 /** The fixed render height the managed host gives every chart card body. */
 export const MANAGED_CHART_HEIGHT = 320
@@ -70,9 +78,6 @@ export const GROUP_COLOR_PALETTE: readonly string[] = [
   '#98df8a',
   '#ff9896',
 ]
-
-/** The one color the prior-year comparison line always uses. */
-export const COMPARISON_LINE_COLOR = '#7f7f7f'
 
 /** The color of the directed prior-to-current scatter arrows. */
 export const SCATTER_ARROW_COLOR = '#6b6b6b'
@@ -101,6 +106,10 @@ export type ManagedChartPresentationState =
   | { kind: 'zero_denominator' }
   | { kind: 'missing_iso_week' }
   | { kind: 'no_defined_aww' }
+  | { kind: 'profile_centres_only' }
+  | { kind: 'profile_empty_market' }
+  | { kind: 'profile_year_unresolved' }
+  | { kind: 'profile_range_unavailable' }
   | { kind: 'unavailable'; reason: DashboardQueryValueReason | null }
   | { kind: 'output_limit'; trueRowCount: number }
 
@@ -110,12 +119,6 @@ export interface ManagedChartPresentation {
   figure: ManagedChartFigure
   /** Plain text rendered outside the plot so long labels can wrap naturally. */
   notes: string[]
-}
-
-/** Narrow one typed value to a finite number, or a gap (`null`). */
-function numericValue(value: TypedValue | undefined): number | null {
-  if (!value || value.value === null || !Number.isFinite(value.value)) return null
-  return value.value
 }
 
 /** The unavailable reason of a gap, or `null` when the value is present. */
@@ -149,21 +152,6 @@ export function buildGroupColorMap(ids: readonly string[]): Map<string, string> 
 /** The color for one id within a known id set. */
 export function stableGroupColor(id: string, ids: readonly string[]): string {
   return buildGroupColorMap(ids).get(id) ?? GROUP_COLOR_PALETTE[0]
-}
-
-/** Convert a share fraction to a percent value for display only. */
-export function toPercent(fraction: number): number {
-  return fraction * 100
-}
-
-/** Format a percent value with a bounded fraction digit count and `%` suffix. */
-export function formatPercent(fraction: number): string {
-  return `${toPercent(fraction).toFixed(1)}%`
-}
-
-/** A duration-average annotation formatted with a seconds suffix. */
-export function formatDurationAverage(seconds: number): string {
-  return `Av ${seconds.toFixed(1)} s`
 }
 
 /** The display label of a group, falling back to the pooled label. */
@@ -300,18 +288,6 @@ function managedLegend(): Partial<Layout>['legend'] {
   }
 }
 
-/** Human-readable text for one server unavailable reason. */
-export const UNAVAILABLE_REASON_TEXT: Record<DashboardQueryValueReason, string> = {
-  [DashboardQueryValueReason.NO_DATA]: 'no data observed',
-  [DashboardQueryValueReason.NO_CURRENT_DATA]: 'no current-period data',
-  [DashboardQueryValueReason.NO_PRIOR_DATA]: 'no prior-period data',
-  [DashboardQueryValueReason.ZERO_DENOMINATOR]: 'zero denominator',
-  [DashboardQueryValueReason.NO_QUALIFYING_WEEKS]: 'no qualifying weeks',
-  [DashboardQueryValueReason.NO_DEFINED_AWW]: 'no defined average weekly weight',
-  [DashboardQueryValueReason.MISSING_ISO_WEEK]: 'missing ISO week',
-  [DashboardQueryValueReason.OUTPUT_LIMIT]: 'output limit reached',
-}
-
 /** The state text shown for a chart that carries no renderable marks. */
 export function stateMessage(state: ManagedChartPresentationState): string {
   switch (state.kind) {
@@ -329,6 +305,14 @@ export function stateMessage(state: ManagedChartPresentationState): string {
       return 'Unavailable: the comparison ISO week is missing'
     case 'no_defined_aww':
       return 'Unavailable: no defined average weekly weight'
+    case 'profile_centres_only':
+      return 'No visible points for this selection. The axes show the eligible market centres.'
+    case 'profile_empty_market':
+      return 'No eligible market observations in the structure year'
+    case 'profile_year_unresolved':
+      return 'No structure year is available in this selection'
+    case 'profile_range_unavailable':
+      return 'Unavailable: the scatter values exceed the supported display range'
     case 'unavailable':
       return state.reason
         ? `Unavailable: ${UNAVAILABLE_REASON_TEXT[state.reason]}`
@@ -351,24 +335,49 @@ function valueReason(value: TypedValue | undefined): DashboardQueryValueReason |
  * user must see, driven by the server status and the reasons on the marks the
  * chart would otherwise draw.
  */
-export function classifyManagedChart(result: ChartResult): ManagedChartPresentationState {
+export function classifyManagedChart(result: ChartResult, v2Chart?: PackageChartDefinition): ManagedChartPresentationState {
   if (result.status === DashboardQueryRowStatus.OUTPUT_LIMIT) {
     return { kind: 'output_limit', trueRowCount: result.true_row_count }
   }
   if (result.status === DashboardQueryRowStatus.UNAVAILABLE) {
     return { kind: 'unavailable', reason: result.unavailable_reason }
   }
+  if (v2Chart?.kind === PackageChartKind.SCATTER) {
+    const scatter = result.profile_scatter
+    if (!scatter && result.scope.profile_year === null) return { kind: 'profile_year_unresolved' }
+    if (!scatter || numericValue(scatter.x_center) === null || numericValue(scatter.y_center) === null) {
+      return { kind: 'profile_empty_market' }
+    }
+    if (!profileScatterAxes(scatter)) return { kind: 'profile_range_unavailable' }
+    return { kind: scatter.points.length > 0 ? 'ready' : 'profile_centres_only' }
+  }
   if (result.status === DashboardQueryRowStatus.EMPTY) {
     return { kind: 'empty' }
   }
   // A complete result with at least one renderable numerical mark is ready.
-  const allValues = collectValues(result)
+  const allValues = v2Chart ? v2MarkValues(result, v2Chart) : collectValues(result)
   if (allValues.some((value) => value.value !== null)) {
     return { kind: 'ready' }
   }
   // No numerical mark at all: surface the dominant reason, if any.
   const reason = allValues.map((value) => valueReason(value)).find((value) => value !== null)
   return reason ? reasonState(reason) : { kind: 'empty' }
+}
+
+function v2MarkValues(result: ChartResult, chart: PackageChartDefinition): TypedValue[] {
+  const key = chart.kind === PackageChartKind.SHARE_BAR ? 'share' : 'value'
+  const values = result.rows.flatMap((row) => row.values[key] ?? [])
+  if (chart.period === 'iso_week_previous_year') {
+    for (const comparison of result.comparisons) {
+      if (comparison.values.prior) values.push(comparison.values.prior)
+    }
+  }
+  return values
+}
+
+/** A status without plotted data can still draw both native market axes. */
+export function isManagedChartDrawable(state: ManagedChartPresentationState): boolean {
+  return state.kind === 'ready' || state.kind === 'profile_centres_only'
 }
 
 /** Map one server unavailable reason to the explicit visible state it implies. */
@@ -531,11 +540,6 @@ function segmentLabel(chart: PackageChartDefinition, row: TypedRow | undefined):
   }
   const share = numericValue(row?.values.share)
   return share === null ? '' : formatPercent(share)
-}
-
-/** Bound visible label precision while leaving plotted and hovered values intact. */
-function formatAbsoluteLabel(value: number): string {
-  return String(Number(value.toPrecision(6)))
 }
 
 /** Use category serial positions; numeric year strings otherwise stretch Plotly's axis. */
@@ -1123,23 +1127,6 @@ function summaryBox(summary: ScatterSummary, slot: number): NonNullable<Partial<
 }
 
 /**
- * Escape a resource-supplied label for safe Plotly hover text.
- *
- * Plotly renders a bounded subset of HTML in annotations and hover text, so a
- * label arriving from a package resource or an uploaded file is escaped before
- * it is placed into a template string; no HTML is ever injected from such a
- * value.
- */
-export function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-}
-
-/**
  * Convert one accepted chart result into a typed Plotly presentation.
  *
  * The dispatch is exhaustive over the five declared capabilities. A result that
@@ -1150,7 +1137,16 @@ export function escapeHtml(text: string): string {
 export function convertManagedChartPresentation(
   chart: PackageChartDefinition,
   result: ChartResult,
+  v2?: ManagedV2FigureInput,
 ): ManagedChartPresentation {
+  if (v2) {
+    const state = classifyManagedChart(result, chart)
+    return {
+      state,
+      figure: isManagedChartDrawable(state) ? convertManagedV2Figure(chart, result, v2) : stateFigure(chart, state),
+      notes: state.kind === 'output_limit' ? [] : comparableWindowNotes(result),
+    }
+  }
   const state = classifyManagedChart(result)
   const notes = chart.kind === PackageChartKind.SCATTER && state.kind !== 'output_limit'
     ? scatterUnavailableNotes(result) : []
@@ -1182,6 +1178,7 @@ export function convertManagedChartPresentation(
 export function convertManagedChart(
   chart: PackageChartDefinition,
   result: ChartResult,
+  v2?: ManagedV2FigureInput,
 ): ManagedChartFigure {
-  return convertManagedChartPresentation(chart, result).figure
+  return convertManagedChartPresentation(chart, result, v2).figure
 }

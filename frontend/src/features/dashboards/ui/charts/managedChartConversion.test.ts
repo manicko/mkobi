@@ -15,8 +15,15 @@ import {
   convertManagedChart,
   convertManagedChartPresentation,
   formatPercent,
+  isManagedChartDrawable,
   toPercent,
 } from './managedChartConversion'
+import {
+  CHART_PALETTES, CHART_PALETTE_STORAGE_KEY, entitySeriesStyle,
+  readManagedChartPalette, saveManagedChartPalette, segmentSeriesStyle, yearSeriesStyle,
+  type ManagedV2FigureInput,
+} from './managedChartPalette'
+import semanticSlots from './theissV2PaletteSlots.json'
 
 const BRAND_A: GroupIdentity = { kind: 'brand', value: 'A', id: brandGroupId('A'), label: 'A' }
 const BRAND_B: GroupIdentity = { kind: 'brand', value: 'B', id: brandGroupId('B'), label: 'B' }
@@ -565,5 +572,238 @@ describe('non-complete results', () => {
     )
     expect(figure.data).toHaveLength(0)
     expect(figure.layout.annotations).toHaveLength(1)
+  })
+})
+
+const v2: ManagedV2FigureInput = { paletteId: 'D', dimensionMode: 'brand' }
+const profileScatterChart = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+const known = (value: number) => ({ value, reason: null })
+
+describe('marked palette preference and identity', () => {
+  it.each([
+    ['A', '#4B89BF', '#B5BDC6', '#83B2D5'],
+    ['B', '#275B85', '#B2B8BF', '#91A8BA'],
+    ['C', '#387FC0', '#B8C0C9', '#8BB8DF'],
+    ['D', '#236CB7', '#B4BFC9', '#78AFD9'],
+    ['E', '#1C5E9A', '#B9C0C8', '#89AECC'],
+  ] as const)('retains approved slots in palette %s', (paletteId, first, pool, firstYear) => {
+    expect(CHART_PALETTES[paletteId].brand).toHaveLength(10)
+    expect(CHART_PALETTES[paletteId].channels).toHaveLength(17)
+    expect(entitySeriesStyle({ ...v2, paletteId }, POOLED).color).toBe(pool)
+    expect(segmentSeriesStyle(paletteId, 'channel', semanticSlots.channel[0]).color).toBe(first)
+    expect(yearSeriesStyle(paletteId, 2022).color).toBe(firstYear)
+  })
+
+  it('normalizes preference values through the same storage and selection commands', () => {
+    const values = new Map<string, string>([[CHART_PALETTE_STORAGE_KEY, 'invalid']])
+    const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value) } }
+    expect(readManagedChartPalette(storage)).toBe('D')
+    expect(saveManagedChartPalette('B', storage)).toBe('B')
+    expect(values.get(CHART_PALETTE_STORAGE_KEY)).toBe('B')
+    expect(readManagedChartPalette(storage)).toBe('B')
+    expect(saveManagedChartPalette(null, storage)).toBe('D')
+  })
+
+  it('retains server order and distinguishes a typed pool from the literal real entity across filtering', () => {
+    const rows = [BRAND_A, BRAND_OTHERS, POOLED].map((group) => row({ year: 2024, group: group.id }, { value: known(8) }))
+    const fixture = result({ groups: [BRAND_OTHERS, BRAND_A, POOLED], rows })
+    const original = structuredClone(fixture)
+    const full = convertManagedChart(chart(), fixture, v2)
+    const filtered = convertManagedChart(chart(), { ...fixture, groups: [BRAND_OTHERS], rows: [rows[1]] }, v2)
+    expect(full.data.map((trace) => trace.name)).toEqual(['OTHERS', 'A', 'Others'])
+    expect(entityMarkerFrom(full.data[0])).toEqual(entityMarkerFrom(filtered.data[0]))
+    expect(full.data[0]).not.toMatchObject({ marker: { color: CHART_PALETTES.D.others } })
+    expect(full.data[2]).toMatchObject({ marker: { color: CHART_PALETTES.D.others } })
+    expect(full.layout.legend).toMatchObject({ orientation: 'v', traceorder: 'normal' })
+    expect(full.layout.yaxis).toMatchObject({ visible: false, showgrid: false })
+    expect(fixture).toEqual(original)
+    const advertiser: GroupIdentity = { ...BRAND_OTHERS, kind: 'advertiser', id: 'advertiser:OTHERS' }
+    expect(entitySeriesStyle({ ...v2, dimensionMode: 'advertiser' }, advertiser)).not.toEqual(entitySeriesStyle(v2, BRAND_OTHERS))
+  })
+})
+
+function entityMarkerFrom(trace: ReturnType<typeof convertManagedChart>['data'][number]): unknown {
+  return 'marker' in trace ? trace.marker : undefined
+}
+
+describe('marked sparse chart figures', () => {
+  it('renders only the supplied annual observations for a large sparse group catalogue', () => {
+    const groups = Array.from({ length: 800 }, (_, index): GroupIdentity => ({
+      kind: 'brand', id: `brand:${index}`, value: String(index), label: `Entity ${index}`,
+    }))
+    const rows = groups.map((group, index) => row({ year: 1000 + index, group: group.id }, { value: known(index) }))
+    const figure = convertManagedChart(chart({ show_totals: true }), result({
+      groups, rows, annotations: [{ key: 'total', kind: 'stack_total', dimensions: { year: 1000 }, value: known(0) }],
+    }), v2)
+    expect(figure.data).toHaveLength(800)
+    expect(figure.data.every((trace) => 'y' in trace && Array.isArray(trace.y) && trace.y.length === 1)).toBe(true)
+    expect(figure.data[0]).toMatchObject({ x: ['1000'], y: [0], text: ['0'] })
+    expect(figure.layout.annotations).toMatchObject([{ x: 0, y: 0, text: '0' }])
+  })
+
+  it('uses YTD year colors, chronological traces and stable entity coordinates without fabricating cells', () => {
+    const second = { ...BRAND_B, label: BRAND_A.label }
+    const fixture = result({
+      groups: [second, BRAND_A, POOLED],
+      rows: [row({ year: 2024, group: BRAND_A.id }, { value: known(12.123456789) }),
+        row({ year: 2023, group: second.id }, { value: known(0) }),
+        row({ year: 2024, group: POOLED.id }, { value: known(9) })],
+      comparable_ytd: { cutoff: '2024-02-29', windows: [
+        { year: 2023, start: '2023-01-01', end: '2023-02-28', observed_start: '2023-01-01', observed_end: '2023-02-27' },
+      ] },
+    })
+    const presentation = convertManagedChartPresentation(chart({ kind: 'grouped_bar', period: 'comparable_ytd' }), fixture, v2)
+    expect(presentation.figure.layout).toMatchObject({ barmode: 'group', legend: { orientation: 'h' },
+      xaxis: { categoryarray: [second.id, BRAND_A.id, POOLED.id], ticktext: ['A', 'A', 'Others'] } })
+    expect(presentation.figure.data).toMatchObject([
+      { name: '2023', x: [second.id], y: [0], marker: { color: '#4A69AE' }, insidetextanchor: 'start', textangle: -90 },
+      { name: '2024', x: [BRAND_A.id, POOLED.id], y: [12.123456789, 9], marker: { color: '#D98753' },
+        customdata: ['A<br>Value 12.123456789', 'Others (pooled)<br>Value 9'] },
+    ])
+    expect(presentation.notes).toEqual(['2023 observed 2023-01-01 to 2023-02-27. Requested 2023-01-01 to 2023-02-28.'])
+  })
+
+  it('preserves a weekly gap and zero while ranking the neutral comparison last in the legend', () => {
+    const first = { iso_year: 2024, iso_week: 1, group: BRAND_A.id }
+    const missing = { iso_year: 2024, iso_week: 2, group: BRAND_A.id }
+    const last = { iso_year: 2024, iso_week: 3, group: POOLED.id }
+    const fixture = result({
+      groups: [BRAND_A, POOLED],
+      rows: [row(first, { value: known(12) }), row(missing, { value: known(5) }), row(last, { value: known(0) })],
+      comparisons: [row(first, { prior: known(33) }), row(missing, { prior: { value: null, reason: 'no_prior_data' } }), row(last, { prior: known(0) })],
+      annotations: [{ key: 'last-total', kind: 'stack_total', dimensions: { iso_year: 2024, iso_week: 3 }, value: known(0) }],
+    })
+    const figure = convertManagedChart(chart({ kind: 'bar_line', period: 'iso_week_previous_year', show_totals: true }), fixture, v2)
+    expect(figure.data).toMatchObject([
+      { type: 'bar', name: 'A', legendrank: 2, x: ['2024-W01', '2024-W02'], y: [12, 5], textangle: -90 },
+      { type: 'bar', name: 'Others', legendrank: 1, x: ['2024-W03'], y: [0] },
+      { type: 'scatter', legendrank: 3, x: ['2024-W01', '2024-W02', '2024-W03'], y: [33, null, 0], connectgaps: false,
+        line: { color: COMPARISON_LINE_COLOR }, customdata: ['33', 'no prior-period data', '0'] },
+    ])
+    expect(figure.layout.legend).toMatchObject({ orientation: 'v', traceorder: 'normal' })
+    expect(figure.layout.annotations).toMatchObject([{ x: 2, y: 0 }])
+  })
+
+  it('keeps duration widths and shares separate and uses supplied Av values in the right rail', () => {
+    const fixture = result({
+      groups: [BRAND_B, BRAND_A, POOLED],
+      rows: [row({ group: BRAND_A.id, segment: '30' }, { value: known(93), share: known(0.4) }),
+        row({ group: BRAND_B.id, segment: '0' }, { value: known(0), share: known(1) })],
+      annotations: [
+        { key: BRAND_A.id, kind: 'duration_average', dimensions: { group: BRAND_A.id }, value: known(0) },
+        { key: POOLED.id, kind: 'duration_average', dimensions: { group: POOLED.id }, value: { value: null, reason: 'zero_denominator' } },
+      ],
+    })
+    const figure = convertManagedChart(chart({ period: 'profile_year', orientation: 'h', segment_field: 'duration_seconds', show_duration_average: true }), fixture, v2)
+    expect(figure.data).toMatchObject([
+      { name: '0 s', x: [0], y: [BRAND_B.id], text: ['100.0%'] },
+      { name: '30 s', x: [93], y: [BRAND_A.id], text: ['40.0%'], customdata: ['A · 30 s<br>Value 93<br>Share 0.4'] },
+    ])
+    expect(figure.layout.yaxis).toMatchObject({ autorange: 'reversed', categoryarray: [BRAND_B.id, BRAND_A.id, POOLED.id] })
+    expect(figure.layout.legend).toMatchObject({ orientation: 'h', yanchor: 'bottom' })
+    expect(figure.layout.annotations).toMatchObject([
+      { xref: 'paper', yref: 'y', y: 1, text: 'Av 0.0 s', hovertext: '0 s' },
+      { xref: 'paper', yref: 'y', y: 2, text: 'Av unavailable', hovertext: 'zero denominator' },
+    ])
+  })
+
+  it('refuses an unavailable share despite its known absolute value and preserves a drawable Unknown zero', () => {
+    const definition = chart({ kind: 'share_bar', period: 'profile_year', orientation: 'h', segment_field: 'prime_status' })
+    const key = { group: BRAND_A.id, segment: 'Unknown' }
+    const unavailable = convertManagedChartPresentation(definition, result({ groups: [BRAND_A],
+      rows: [row(key, { value: known(9), share: { value: null, reason: 'zero_denominator' } })],
+    }), v2)
+    expect(unavailable.state.kind).toBe('zero_denominator')
+    expect(unavailable.figure.data).toEqual([])
+    const zero = convertManagedChartPresentation(definition, result({ groups: [BRAND_A],
+      rows: [row(key, { value: known(0), share: known(0) })],
+    }), v2)
+    expect(zero.state.kind).toBe('ready')
+    expect(zero.figure.data[0]).toMatchObject({ name: 'Unknown', x: [0], text: ['0.0%'] })
+  })
+
+  it('uses the supplied channel stack order and independently reverses its right legend', () => {
+    const first = 'A full canonical channel name without truncation'
+    const second = 'Smaller channel'
+    const fixture = result({ groups: [BRAND_B, BRAND_A, POOLED], segment_order: [first, second], rows: [
+      row({ group: BRAND_B.id, segment: second }, { value: known(1), share: known(0.25) }),
+      row({ group: BRAND_B.id, segment: first }, { value: known(3), share: known(0.75) }),
+      row({ group: POOLED.id, segment: first }, { value: known(7), share: known(1) }),
+    ] })
+    const figure = convertManagedChart(chart({ kind: 'share_bar', period: 'profile_year', segment_field: 'channel' }), fixture, v2)
+    expect(figure.data[0].name?.replaceAll('<br>', '')).toBe(first)
+    expect(figure.data).toMatchObject([
+      { legendrank: 2, x: [BRAND_B.id, POOLED.id], y: [75, 100],
+        customdata: [`B · ${first}<br>Value 3<br>Share 0.75`, `Others (pooled) · ${first}<br>Value 7<br>Share 1`] },
+      { legendrank: 1, name: second, x: [BRAND_B.id], y: [25] },
+    ])
+    expect(figure.layout).toMatchObject({ legend: { orientation: 'v', traceorder: 'normal' },
+      xaxis: { categoryarray: [BRAND_B.id, BRAND_A.id, POOLED.id] } })
+  })
+})
+
+describe('marked native scatter axes', () => {
+  const scatter = {
+    year: 2024, x_center: known(7.5), y_center: known(1300 / 15),
+    points: [
+      { group: BRAND_B, observed_weeks: 10, total_rating: 800, aww: 80 },
+      { group: BRAND_A, observed_weeks: 5, total_rating: 500, aww: 100 },
+    ],
+  }
+
+  function expectIntersection(figure: ReturnType<typeof convertManagedChart>, x: number, y: number) {
+    const { xaxis, yaxis, shapes } = figure.layout
+    for (const axis of [xaxis, yaxis]) expect(axis).toMatchObject({
+      type: 'linear', domain: [0, 1], anchor: 'free', fixedrange: true, autorange: false,
+      showline: true, showgrid: false, zeroline: false,
+    })
+    const [xLow, xHigh] = xaxis!.range!.map((value: unknown) => Number(value))
+    const [yLow, yHigh] = yaxis!.range!.map((value: unknown) => Number(value))
+    expect(xLow + yaxis!.position! * (xHigh - xLow)).toBeCloseTo(x)
+    expect(yLow + xaxis!.position! * (yHigh - yLow)).toBeCloseTo(y)
+    expect(shapes).toBeUndefined()
+  }
+
+  it('uses supplied weighted centres and retains exact observed point order, marks and hover', () => {
+    const figure = convertManagedChart(profileScatterChart, result({ profile_scatter: scatter }), v2)
+    expect(figure.data).toMatchObject([{
+      type: 'scatter', mode: 'markers+text', x: [10, 5], y: [80, 100], text: ['B', 'A'],
+      customdata: ['B<br>Weeks 10<br>Total rating 800<br>AWW 80', 'A<br>Weeks 5<br>Total rating 500<br>AWW 100'],
+    }])
+    expect(figure.layout.showlegend).toBe(false)
+    expectIntersection(figure, 7.5, 1300 / 15)
+  })
+
+  it('fits centres outside visible data and keeps a degenerate zero display finite', () => {
+    const single = { group: BRAND_A, observed_weeks: 5, total_rating: -40, aww: -8 }
+    const outside = convertManagedChart(profileScatterChart, result({ profile_scatter: {
+      ...scatter, points: [single], x_center: known(13), y_center: known(0),
+    } }), v2)
+    expect(outside.data[0]).toMatchObject({ x: [5], y: [-8] })
+    expectIntersection(outside, 13, 0)
+
+    const degenerate = convertManagedChart(profileScatterChart, result({ profile_scatter: {
+      ...scatter, points: [{ ...single, aww: 0, total_rating: 0 }], x_center: known(5), y_center: known(0),
+    } }), v2)
+    expectIntersection(degenerate, 5, 0)
+  })
+
+  it('distinguishes centres-only, empty market, unresolved year and unsupported range', () => {
+    const resolved = { ...result().scope, profile_year: 2024 }
+    const presentation = (fixture: ChartResult) => convertManagedChartPresentation(profileScatterChart, fixture, v2)
+    const centresOnly = presentation(result({ status: 'empty', scope: resolved, profile_scatter: { ...scatter, points: [] } }))
+    expect(centresOnly.state.kind).toBe('profile_centres_only')
+    expect(isManagedChartDrawable(centresOnly.state)).toBe(true)
+    expect(centresOnly.figure.data).toEqual([])
+    expectIntersection(centresOnly.figure, 7.5, 1300 / 15)
+    expect(presentation(result({ status: 'empty' })).state.kind).toBe('profile_year_unresolved')
+    const noData = { value: null, reason: 'no_data' } as const
+    expect(presentation(result({ status: 'empty', scope: resolved, profile_scatter: {
+      ...scatter, points: [], x_center: noData, y_center: noData,
+    } })).state.kind).toBe('profile_empty_market')
+    const unsupported = presentation(result({ profile_scatter: { ...scatter, y_center: known(Number.MAX_VALUE) } }))
+    expect(unsupported.state.kind).toBe('profile_range_unavailable')
+    expect(isManagedChartDrawable(unsupported.state)).toBe(false)
+    expect(unsupported.figure.data).toEqual([])
   })
 })

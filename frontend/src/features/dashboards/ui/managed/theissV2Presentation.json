@@ -4,5 +4,6 @@
     "advertiser": { "singular": "Рекламодатель", "plural": "Рекламодатели", "all": "Все рекламодатели" }
   },
   "allCategories": "Все категории",
-  "chooseAudience": "Выберите аудиторию"
+  "chooseAudience": "Выберите аудиторию",
+  "chartPalette": "Палитра графиков"
 }

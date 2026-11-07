@@ -116,7 +116,7 @@ function renderCard(props: Partial<Parameters<typeof ManagedChartCard>[0]> = {})
       referenceDate={props.referenceDate ?? '2026-03-20'}
       businessTimezone={props.businessTimezone ?? 'Europe/Podgorica'}
       coverage={props.coverage ?? coverage}
-      entityScopeV2={props.entityScopeV2}
+      v2={props.v2}
     />,
   )
 }
@@ -125,7 +125,7 @@ describe('ManagedChartCard', () => {
   it('shows a single marked title and makes exact requested and observed windows available in the disclosure', async () => {
     const title = 'Comparable year-to-date chart with a long heading'
     renderCard({
-      entityScopeV2: true,
+      v2: { paletteId: 'D', dimensionMode: 'brand' },
       chart: chart({ title, kind: 'grouped_bar', period: 'comparable_ytd' }),
       result: result({
         comparable_ytd: {

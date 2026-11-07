@@ -33,6 +33,7 @@ import {
   UNAVAILABLE_REASON_TEXT,
   type ManagedChartPresentationState,
 } from '../charts/managedChartConversion'
+import type { ManagedV2FigureInput } from '../charts/managedChartPalette'
 import { ManagedChartRenderer } from '../charts/ManagedChartRenderer'
 
 export interface ManagedChartCardProps {
@@ -53,7 +54,7 @@ export interface ManagedChartCardProps {
   /** The generation coverage metadata, when the caller has it. */
   coverage?: CoverageMetadata | null
   /** Compact presentation for a trusted V2 result. */
-  entityScopeV2?: boolean
+  v2?: ManagedV2FigureInput
 }
 
 /** A compact `label: value` fragment; omitted entirely when the value is absent. */
@@ -90,7 +91,12 @@ function stateChip(state: ManagedChartPresentationState): { label: string; color
     case 'output_limit':
       return { label: 'Output limit', color: 'warning' }
     case 'empty':
+    case 'profile_empty_market':
       return { label: 'No data', color: 'info' }
+    case 'profile_centres_only':
+      return { label: 'No visible points', color: 'info' }
+    case 'profile_year_unresolved':
+      return { label: 'No structure year', color: 'info' }
     default:
       return { label: 'Unavailable', color: 'warning' }
   }
@@ -109,9 +115,10 @@ export function ManagedChartCard({
   referenceDate,
   businessTimezone,
   coverage,
-  entityScopeV2 = false,
+  v2,
 }: ManagedChartCardProps) {
-  const state = classifyManagedChart(result)
+  const entityScopeV2 = v2 !== undefined
+  const state = classifyManagedChart(result, v2 ? chart : undefined)
   const chip = stateChip(state)
   const isoScope = isoScopeText(result.scope)
   const coverageLine = coverageText(coverage)
@@ -199,7 +206,7 @@ export function ManagedChartCard({
         </Typography>
       )}
 
-      <ManagedChartRenderer chart={chart} result={result} showTitle={false} />
+      <ManagedChartRenderer chart={chart} result={result} showTitle={false} v2={v2} />
     </Paper>
   )
 }

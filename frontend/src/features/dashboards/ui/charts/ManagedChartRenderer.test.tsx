@@ -30,6 +30,8 @@ vi.mock('./PlotlyChart', () => ({
 
 import { ManagedChartRenderer } from './ManagedChartRenderer'
 
+const v2 = { paletteId: 'D', dimensionMode: 'brand' } as const
+
 // ---------------------------------------------------------------------------
 // Independent literal presentation fixtures.
 //
@@ -115,6 +117,33 @@ function renderFigure(chartDef: PackageChartDefinition, chartResult: ChartResult
   if (!figure) throw new Error('the Plotly stub was not rendered')
   return { figure, view }
 }
+
+describe('marked renderer admission', () => {
+  it('renders a centres-only native plot without inventing a scatter point', () => {
+    const chartDef = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const chartResult = result({
+      status: 'empty', scope: scope({ profile_year: 2024 }),
+      profile_scatter: { year: 2024, points: [], x_center: { value: 7.5, reason: null }, y_center: { value: 0, reason: null } },
+    })
+    const onState = vi.fn()
+    render(<ManagedChartRenderer chart={chartDef} result={chartResult} v2={v2} onState={onState} />)
+    expect(screen.getByTestId('plotly-stub')).toBeInTheDocument()
+    expect(screen.getByText(/No visible points for this selection/)).toBeVisible()
+    expect(plotProps.last).toMatchObject({ data: [], layout: { xaxis: { anchor: 'free', position: 0.5 }, yaxis: { anchor: 'free' } } })
+    expect(onState).toHaveBeenCalledWith({ kind: 'profile_centres_only' })
+  })
+
+  it('keeps a nondrawable share out of Plotly when only its absolute value exists', () => {
+    const chartDef = chart({ kind: 'share_bar', denominator: 'eligible_year' })
+    const chartResult = result({ groups: [BRAND_A], rows: [
+      row({ year: 2024, group: BRAND_A.id }, { value: { value: 7, reason: null }, share: { value: null, reason: 'zero_denominator' } }),
+    ] })
+    render(<ManagedChartRenderer chart={chartDef} result={chartResult} v2={v2} />)
+    expect(screen.getByTestId('managed-chart-c')).toHaveAttribute('data-chart-state', 'zero_denominator')
+    expect(screen.getByText('Unavailable: the denominator is zero')).toBeVisible()
+    expect(screen.queryByTestId('plotly-stub')).not.toBeInTheDocument()
+  })
+})
 
 describe('ManagedChartRenderer — G01 supplied segment and total labels', () => {
   it('retains the standalone title when card mode is toggled without mutating the converted layout', () => {
