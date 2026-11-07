@@ -17,16 +17,23 @@ import {
 type Axis = NonNullable<Layout['xaxis']>
 type Annotation = NonNullable<Partial<Layout>['annotations']>[number]
 type RowKey = TypedRow['key']
+// @types/plotly.js omits the bar `offsetgroup` attribute and the reversed `markers+text` mode
+// spelling, both of which Plotly renders. Trace types stay literal so the union is discriminated.
+type PlotTrace = (
+  | (Omit<Partial<PlotData>, 'type' | 'mode'> & { type: 'bar'; offsetgroup?: string })
+  | (Omit<Partial<PlotData>, 'type' | 'mode'> & { type: 'scatter'; mode?: PlotData['mode'] | 'markers+text' })
+)
 
 const plotFont = { size: 12, color: '#344255' }
 const rightLegend = { orientation: 'v', x: 1.02, xanchor: 'left', y: 1, yanchor: 'top', traceorder: 'normal' } as const
 const topLegend = { orientation: 'h', x: 0, xanchor: 'left', y: 1.02, yanchor: 'bottom', traceorder: 'normal' } as const
 const hiddenValueAxis = { visible: false, showgrid: false, zeroline: false } as const
 
-function figure(chart: PackageChartDefinition, data: Data[], layout: Partial<Layout>): ManagedChartFigure {
+function figure(chart: PackageChartDefinition, data: PlotTrace[], layout: Partial<Layout>): ManagedChartFigure {
   const uniformLabels = { uniformtext: { minsize: 10, mode: 'hide' } } as const
   return {
-    data,
+    // The two omitted spellings are valid Plotly attributes, so the public contract is unchanged.
+    data: data as Data[],
     layout: {
       title: { text: escapeHtml(chart.title) }, font: { ...plotFont }, paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
       ...uniformLabels, ...layout,
@@ -88,7 +95,7 @@ function entityHoverLabel(group: GroupIdentity | undefined, id: string): string 
   return group?.kind === 'others' ? 'Others (pooled)' : group?.label ?? id
 }
 
-function rightLegendHeight(traces: readonly Partial<PlotData>[], minimum: number): number {
+function rightLegendHeight(traces: readonly PlotTrace[], minimum: number): number {
   const lines = traces.reduce((total, trace) => total + (trace.name?.split('<br>').length ?? 1), 0)
   return Math.max(minimum, 80 + lines * 19)
 }
@@ -122,7 +129,7 @@ interface BarSeries {
   offsetGroup?: string
 }
 
-function barTrace(series: BarSeries): Partial<PlotData> {
+function barTrace(series: BarSeries): PlotTrace {
   const categories: string[] = []
   const values: Array<number | null> = []
   const text: string[] = []
@@ -343,7 +350,7 @@ function profileScatterFigure(
 ): ManagedChartFigure {
   const points = scatter.points
   const styles = points.map((point) => entitySeriesStyle(input, point.group))
-  const data: Data[] = points.length > 0 ? [{
+  const data: PlotTrace[] = points.length > 0 ? [{
     type: 'scatter', mode: 'markers+text', x: points.map((point) => point.observed_weeks),
     y: points.map((point) => point.aww), text: points.map((point) => escapeHtml(point.group.label)),
     textposition: 'top center', textfont: { size: 11, color: '#344255' },

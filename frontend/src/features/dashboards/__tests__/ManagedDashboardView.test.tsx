@@ -16,7 +16,9 @@ import presentationFixture from './theissV2Layout.fixture.json'
 
 // Exercise the real host, query client, state, MUI controls and chart conversion;
 // intercept only the HTTP boundary and Plotly canvas.
-const { post, get } = vi.hoisted(() => ({
+// The mocked Plotly boundary receives an untyped trace list, so `markerColors`
+// narrows the marker shape instead of returning an `any` from the mock.
+const { post, get, markerColors } = vi.hoisted(() => ({
   post: vi.fn<(
     url: string,
     body: DashboardPackageQueryRequest,
@@ -24,6 +26,10 @@ const { post, get } = vi.hoisted(() => ({
   ) => Promise<{ data: DashboardPackageQueryResponse }>>(),
   get: vi.fn<(url: string, config: { signal?: AbortSignal; skipErrorToast?: boolean; skipAuthRefresh?: boolean;
     authSessionRevision?: number }) => Promise<{ data: DashboardDetail }>>(),
+  markerColors: (data: readonly unknown[]): string => JSON.stringify(data.map((trace) => {
+    const marker = (trace as { marker?: { color?: unknown } }).marker
+    return marker?.color ?? null
+  })),
 }))
 vi.mock('../../../shared/api/axiosInstance', () => ({ default: { post, get } }))
 vi.mock('../../../shared/auth/tokenStore', async (importOriginal) => ({
@@ -31,7 +37,7 @@ vi.mock('../../../shared/auth/tokenStore', async (importOriginal) => ({
 }))
 vi.mock('../ui/charts/PlotlyChart', () => ({
   PlotlyChart: ({ data }: { data: Data[] }) => (
-    <div data-testid="plotly-values" data-marker-colors={JSON.stringify(data.map((trace) => 'marker' in trace ? trace.marker?.color ?? null : null))}>
+    <div data-testid="plotly-values" data-marker-colors={markerColors(data)}>
       {JSON.stringify(data.map((trace) => 'y' in trace ? trace.y : []))}
     </div>
   ),
