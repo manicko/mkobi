@@ -1,0 +1,81 @@
+/**
+ * Public surface of the upload feature.
+ *
+ * The managed-ingestion controller (015) and the state/persistence cores it
+ * builds on are the Agent-First parity anchor for the batch workflow: the
+ * dashboard host (024), the managed dialog (020/021) and any programmatic
+ * caller import the same commands from here.
+ */
+
+export {
+  activeManagedBatchLaneCount,
+  createManagedBatchController,
+  managedBatchStatusKey,
+  type ManagedBatchApiPort,
+  type ManagedBatchCommandReason,
+  type ManagedBatchCommandResult,
+  type ManagedBatchController,
+  type ManagedBatchControllerIdentity,
+  type ManagedBatchControllerPorts,
+  type ManagedBatchCreateRefused,
+  type ManagedBatchCreated,
+  type ManagedBatchCreateResult,
+  type ManagedBatchDraftSuccess,
+  type ManagedBatchFailure,
+  type ManagedBatchFailureKind,
+  type ManagedBatchFaultKind,
+  type ManagedBatchPhase,
+  type ManagedBatchRefusalReason,
+  type ManagedBatchRequestOptions,
+  type ManagedBatchSnapshot,
+  type ManagedBatchStatusKey,
+  type ManagedBatchUploadProgress,
+} from './model/useManagedBatchController'
+
+export {
+  MAX_BATCH_FILENAME_LENGTH,
+  MAX_BATCH_MEMBERS,
+  batchInputs,
+  decodeBatchStatusCode,
+  decodeMemberStatusCode,
+  draftFileMember,
+  draftMemberId,
+  draftMembersFromFiles,
+  isBatchTerminal,
+  isDraftReadyToStart,
+  isFileExtension,
+  isLoadEnabled,
+  isStopEnabled,
+  isTransferred,
+  resolveBatchInventory,
+  resolveBatchView,
+  type BatchClock,
+  type BatchDraftMember,
+  type BatchDraftRefusalReason,
+  type BatchDraftResult,
+  type BatchInventoryResult,
+  type BatchPhase,
+  type BatchStatusCode,
+  type BatchViewResult,
+  type BatchViewSuccess,
+} from './model/managedBatchState'
+
+export {
+  BATCH_WRITE_INTENT_VERSION,
+  BATCH_WRITE_STAGES,
+  BatchWriteIntentStorageError,
+  BatchWriteIntentValidationError,
+  batchWriteIntentStorageKey,
+  clearBatchWriteIntent,
+  pendingWriteStages,
+  readBatchWriteIntent,
+  recordBatchWriteIntent,
+  recordBatchWriteStage,
+  resolveBatchWriteIntent,
+  type BatchWriteIntentIdentity,
+  type BatchWriteIntentRead,
+  type BatchWriteIntentRecord,
+  type BatchWriteIntentResolution,
+  type BatchWriteStage,
+  type BatchWriteUncertain,
+} from './model/managedBatchPersistence'
