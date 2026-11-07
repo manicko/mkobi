@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Data, Layout } from 'react-plotly.js'
 import type { PackageChartDefinition } from '../../../shared/types/api.types'
@@ -25,7 +25,32 @@ vi.mock('../ui/charts/PlotlyChart', () => ({
   },
 }))
 
+// The card's only export boundary is the callable command (005) and the hook's
+// URL/document ports; both are replaced so this suite proves the action surface,
+// never Plotly's renderer or the browser download plumbing.
+const commandMocks = vi.hoisted(() => ({
+  exportManagedChartPng: vi.fn((input: unknown) => { void input; return Promise.resolve({ ok: false as const, reason: 'busy' as const, chartIds: [] as string[], message: 'busy' }) }),
+  releaseArtifactUrl: vi.fn(),
+}))
+
+vi.mock('../model/managedDashboardExport', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../model/managedDashboardExport')>()
+  return {
+    ...actual,
+    createManagedExportCommands: () => ({
+      exportManagedChartPng: commandMocks.exportManagedChartPng,
+      exportManagedDashboardPdf: vi.fn(),
+      isBusy: () => false,
+      releaseArtifactUrl: commandMocks.releaseArtifactUrl,
+    }),
+  }
+})
+
 import { ManagedChartCard } from '../ui/managed/ManagedChartCard'
+import type { ManagedExportCaptureInput } from '../model/managedDashboardExport'
+
+/** The accepted capture source the host hands a V2 card. */
+const CAPTURE = { dashboardId: 'dash-1' } as ManagedExportCaptureInput
 
 const BRAND_A: GroupIdentity = { kind: 'brand', value: 'A', id: brandGroupId('A'), label: 'A' }
 const POOLED: GroupIdentity = { kind: 'others', value: null, id: POOLED_OTHERS_GROUP_ID, label: 'OTHERS' }
@@ -117,6 +142,7 @@ function renderCard(props: Partial<Parameters<typeof ManagedChartCard>[0]> = {})
       businessTimezone={props.businessTimezone ?? 'Europe/Podgorica'}
       coverage={props.coverage ?? coverage}
       v2={props.v2}
+      exportCapture={props.exportCapture}
     />,
   )
 }
@@ -337,3 +363,64 @@ describe('ManagedChartCard', () => {
     expect(plotProps.last?.data).toHaveLength(2)
   })
 })
+
+describe('ManagedChartCard — V2 PNG action presence', () => {
+  const V2 = { paletteId: 'D', dimensionMode: 'brand' } as const
+  const renderV2Card = (props: Partial<Parameters<typeof ManagedChartCard>[0]> = {}) =>
+    renderCard({ ...props, v2: V2, exportCapture: props.exportCapture ?? CAPTURE })
+
+  it('offers the PNG action for a drawable chart, including a known zero', () => {
+    renderV2Card()
+    expect(screen.getByRole('button', { name: 'Export chart as PNG' })).toBeInTheDocument()
+
+    cleanup()
+    renderV2Card({ result: result({ groups: [BRAND_A], rows: [row({ year: 2024, group: BRAND_A.id }, { value: { value: 0, reason: null } })] }) })
+    expect(screen.getByTestId('managed-chart-card-c').getAttribute('data-chart-state')).toBe('ready')
+    expect(screen.getByRole('button', { name: 'Export chart as PNG' })).toBeInTheDocument()
+    expect(commandMocks.exportManagedChartPng).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['empty', () => result({ status: 'empty', groups: [], rows: [], true_row_count: 0, returned_row_count: 0 })],
+    ['output_limit', () => result({ status: 'output_limit', groups: [], rows: [], true_row_count: 9000, returned_row_count: 0, unavailable_reason: 'output_limit' })],
+    ['zero_denominator', () => result({ groups: [BRAND_A], rows: [row({ year: 2024, group: BRAND_A.id }, { value: { value: null, reason: 'zero_denominator' } })] })],
+  ] as const)('omits the PNG action for a %s result', (state, make) => {
+    renderV2Card({ result: make() })
+    expect(screen.getByTestId('managed-chart-card-c').getAttribute('data-chart-state')).toBe(state)
+    expect(screen.queryByRole('button', { name: 'Export chart as PNG' })).not.toBeInTheDocument()
+    expect(commandMocks.exportManagedChartPng).not.toHaveBeenCalled()
+  })
+
+  it('omits the action when the host has no capture source yet', () => {
+    renderCard({ v2: V2 })
+    expect(screen.getByTestId('plotly-stub')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Export chart as PNG' })).not.toBeInTheDocument()
+  })
+
+  it('issues exactly one command call per click through the shared callable', async () => {
+    renderV2Card()
+    await userEvent.click(screen.getByRole('button', { name: 'Export chart as PNG' }))
+    expect(commandMocks.exportManagedChartPng).toHaveBeenCalledTimes(1)
+    expect(commandMocks.exportManagedChartPng.mock.calls[0][0]).toMatchObject({
+      chartId: 'c',
+      filename: { code: 'X', label: 'Chart' },
+    })
+    // 005's own refusal is surfaced, not converted into a second attempt.
+    expect(await screen.findByText('busy')).toBeInTheDocument()
+    expect(commandMocks.exportManagedChartPng).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows no export action on a V1/unmanaged card', () => {
+    render(
+      <ManagedChartCard
+        chart={chart()}
+        result={result({ groups: [BRAND_A], rows: [row({ year: 2024, group: BRAND_A.id }, { value: { value: 100, reason: null } })] })}
+      />,
+    )
+    expect(screen.getByTestId('managed-chart-card-c')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Export chart as PNG' })).not.toBeInTheDocument()
+  })
+})
+
+
+

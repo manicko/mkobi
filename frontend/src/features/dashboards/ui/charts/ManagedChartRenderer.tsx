@@ -11,8 +11,10 @@
 
 import { useEffect, useMemo } from 'react'
 import { Box } from '@mui/material'
+import type { Config, ModeBarDefaultButtons } from 'plotly.js'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
 import type { ChartResult } from '../../../../shared/types/managedDashboard.types'
+import { PLOTLY_CHART_DEFAULT_CONFIG } from '../../../../shared/components/plotlyChartConfig'
 import {
   MANAGED_CHART_HEIGHT,
   convertManagedChartPresentation,
@@ -23,6 +25,21 @@ import {
 import type { ManagedV2FigureInput } from './managedChartPalette'
 import { PlotlyChart } from './PlotlyChart'
 
+/**
+ * Plotly's built-in "download plot as png" modebar button.
+ *
+ * A marked V2 chart exports through the shared, metadata-bearing callable
+ * command instead, so the built-in button is removed **only** on a V2 plot the
+ * card offered for export. V1 and unmanaged plots never receive this override,
+ * so their modebar is exactly Plotly's default.
+ */
+const MANAGED_V2_PNG_MODE_BAR_BUTTON: ModeBarDefaultButtons = 'toImage'
+
+const V2_EXPORT_CONFIG: Readonly<Partial<Config>> = Object.freeze({
+  ...PLOTLY_CHART_DEFAULT_CONFIG,
+  modeBarButtonsToRemove: [MANAGED_V2_PNG_MODE_BAR_BUTTON],
+})
+
 export interface ManagedChartRendererProps {
   /** The declared chart definition supplying the capability metadata. */
   chart: PackageChartDefinition
@@ -31,8 +48,27 @@ export interface ManagedChartRendererProps {
   /** Cards own a wrapping heading; standalone renderers retain the plot title. */
   showTitle?: boolean
   v2?: ManagedV2FigureInput
+  /**
+   * Whether the host replaced Plotly's PNG button with its own export action.
+   * Only a marked V2 plot can set it; a V1/unmanaged renderer ignores it.
+   */
+  replacePngModeBarButton?: boolean
   /** Optional observer receiving the explicit visible state of this chart. */
   onState?: (state: ManagedChartPresentationState) => void
+}
+
+/**
+ * The Plotly config this renderer hands the shared wrapper.
+ *
+ * The converted figure's own config is extended, never mutated: the wrapper's
+ * defaults stay intact and only a marked, exportable V2 plot drops Plotly's
+ * built-in PNG button.
+ */
+function plotlyConfig(
+  figureConfig: Readonly<Partial<Config>>,
+  replacePngModeBarButton: boolean,
+): Partial<Config> {
+  return replacePngModeBarButton ? { ...V2_EXPORT_CONFIG, ...figureConfig } : figureConfig
 }
 
 /**
@@ -43,13 +79,22 @@ export interface ManagedChartRendererProps {
  * {@link convertManagedChartPresentation} and surfaced through a text label as
  * well as handed to an optional {@link ManagedChartRendererProps.onState}
  * observer, so a caller can fold the state into the card's own chrome.
+ *
+ * The built-in PNG button is removed only when the host passes
+ * {@link ManagedChartRendererProps.replacePngModeBarButton} — that is, for a
+ * drawable marked V2 plot whose card owns the export action. V1 and unmanaged
+ * plots keep Plotly's own modebar untouched.
  */
-export function ManagedChartRenderer({ chart, result, onState, showTitle = true, v2 }: ManagedChartRendererProps) {
+export function ManagedChartRenderer({
+  chart, result, onState, showTitle = true, v2, replacePngModeBarButton = false,
+}: ManagedChartRendererProps) {
   const presentation = useMemo(
     () => convertManagedChartPresentation(chart, result, v2),
     [chart, result, v2],
   )
   const message = stateMessage(presentation.state)
+  const drawable = isManagedChartDrawable(presentation.state)
+  const config = plotlyConfig(presentation.figure.config, v2 !== undefined && replacePngModeBarButton && drawable)
 
   // Report the state to the observer whenever it changes.
   useEffect(() => {
@@ -71,11 +116,11 @@ export function ManagedChartRenderer({ chart, result, onState, showTitle = true,
           {message}
         </Box>
       )}
-      {(!v2 || isManagedChartDrawable(presentation.state)) && <Box data-testid={`managed-chart-plot-${chart.id}`} sx={{ width: '100%', height: presentation.figure.layout.height ?? MANAGED_CHART_HEIGHT }}>
+      {(!v2 || drawable) && <Box data-testid={`managed-chart-plot-${chart.id}`} sx={{ width: '100%', height: presentation.figure.layout.height ?? MANAGED_CHART_HEIGHT }}>
         <PlotlyChart
           data={presentation.figure.data}
           layout={showTitle ? presentation.figure.layout : { ...presentation.figure.layout, title: { text: '' } }}
-          config={presentation.figure.config}
+          config={config}
         />
       </Box>}
       {presentation.notes.length > 0 && (

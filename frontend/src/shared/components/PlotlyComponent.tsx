@@ -5,6 +5,7 @@
 import { type ComponentType, type CSSProperties } from 'react'
 import type { Config, Data, Layout } from 'react-plotly.js'
 import PlotlyDefault from 'react-plotly.js'
+import { PLOTLY_CHART_DEFAULT_CONFIG } from './plotlyChartConfig'
 
 interface PlotlyChartProps {
   data: Data | Data[]
@@ -44,8 +45,7 @@ export function PlotlyChart({
         ...layout,
       }}
       config={{
-        responsive: true,
-        displayModeBar: 'hover',
+        ...PLOTLY_CHART_DEFAULT_CONFIG,
         ...config,
       }}
       style={{ width: '100%', height: '100%', ...style }}

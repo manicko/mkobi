@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import type { Data, Layout } from 'react-plotly.js'
+import type { Config } from 'plotly.js'
 import type { PlotData } from 'plotly.js'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
 import type {
@@ -13,17 +14,17 @@ import {
   brandGroupId,
   POOLED_OTHERS_GROUP_ID,
 } from '../../../../shared/types/managedDashboard.types'
-import { COMPARISON_LINE_COLOR } from './managedChartConversion'
+import { COMPARISON_LINE_COLOR, convertManagedChartPresentation } from './managedChartConversion'
 
 // The renderer's only boundary is the Plotly wrapper; capture exactly what it
 // receives so the conversion (typed traces/layout) stays under test.
 const plotProps = vi.hoisted(() => ({
-  last: null as { data: Data[]; layout: Partial<Layout> } | null,
+  last: null as { data: Data[]; layout: Partial<Layout>; config?: Partial<Config> } | null,
 }))
 
 vi.mock('./PlotlyChart', () => ({
-  PlotlyChart: ({ data, layout }: { data: Data[]; layout: Partial<Layout> }) => {
-    plotProps.last = { data, layout }
+  PlotlyChart: ({ data, layout, config }: { data: Data[]; layout: Partial<Layout>; config?: Partial<Config> }) => {
+    plotProps.last = { data, layout, config }
     return <div data-testid="plotly-stub" />
   },
 }))
@@ -527,6 +528,53 @@ describe('ManagedChartRenderer — capability dispatch', () => {
     )
     expect(screen.getByTestId('managed-chart-annual-brand-volume')).toBeInTheDocument()
     expect(screen.getByTestId('plotly-stub')).toBeInTheDocument()
+  })
+})
+
+describe('ManagedChartRenderer — modebar ownership', () => {
+  const fixture = () => result({
+    groups: [BRAND_A],
+    rows: [row({ year: 2024, group: BRAND_A.id }, { value: { value: 100, reason: null } })],
+  })
+
+  // The V1 figure's config is Plotly's default modebar: no removal, no override.
+  // A frozen literal, so a V2-only modebar change can never silently agree with
+  // itself here.
+  const V1_CONFIG = Object.freeze({ responsive: true, displayModeBar: 'hover' })
+
+  it('leaves the V1 Plotly config and converted figure untouched', () => {
+    const definition = chart({ id: 'v1', code: 'G01' })
+    const chartResult = fixture()
+    const expected = convertManagedChartPresentation(definition, chartResult)
+    expect(expected.figure.config).toEqual(V1_CONFIG)
+    expect(expected.figure.config).not.toHaveProperty('modeBarButtonsToRemove')
+
+    render(<ManagedChartRenderer chart={definition} result={chartResult} />)
+    expect(plotProps.last?.data).toEqual(expected.figure.data)
+    expect(plotProps.last?.layout).toEqual(expected.figure.layout)
+    // The renderer never mutates the definition or the result it was handed.
+    expect(chartResult).toEqual(fixture())
+  })
+
+  it('removes only Plotly’s built-in PNG button when the card replaces it on a drawable V2 plot', () => {
+    const definition = chart({ id: 'v2-replace', code: 'G01' })
+    render(<ManagedChartRenderer chart={definition} result={fixture()} v2={v2} replacePngModeBarButton />)
+    expect(plotProps.last?.config).toMatchObject({ displayModeBar: 'hover', modeBarButtonsToRemove: ['toImage'] })
+    // The canonical `toImage` button is the only one removed; nothing else changes.
+    expect(plotProps.last?.config?.modeBarButtonsToRemove).toEqual(['toImage'])
+    expect(convertManagedChartPresentation(definition, fixture(), v2).figure.config).toEqual(V1_CONFIG)
+  })
+
+  it('keeps the default modebar for a V2 plot whose card offers no action', () => {
+    render(<ManagedChartRenderer chart={chart({ id: 'v2-no-action' })} result={fixture()} v2={v2} />)
+    expect(plotProps.last?.config).toEqual(V1_CONFIG)
+    expect(plotProps.last?.config).not.toHaveProperty('modeBarButtonsToRemove')
+  })
+
+  it('ignores the replace flag for a V1 plot, so unmanaged modebars stay untouched', () => {
+    render(<ManagedChartRenderer chart={chart({ id: 'v1-flag' })} result={fixture()} replacePngModeBarButton />)
+    expect(plotProps.last?.config).toEqual(V1_CONFIG)
+    expect(plotProps.last?.config).not.toHaveProperty('modeBarButtonsToRemove')
   })
 })
 

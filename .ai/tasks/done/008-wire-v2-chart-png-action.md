@@ -3,7 +3,7 @@ id: "008"
 title: "Wire v2 chart png action"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: normal
 depends_on: ["006","007"]
 blocked_by: ["006","007"]

@@ -63,6 +63,7 @@ import {
 } from './ManagedDashboardLayout'
 import { ManagedChartCard } from './ManagedChartCard'
 import { resolveV2DashboardPresentation } from './managedDashboardLayoutState'
+import type { ManagedExportCaptureInput } from '../../model/managedDashboardExport'
 import {
   CHART_PALETTE_IDS, CHART_PALETTES, readManagedChartPalette, saveManagedChartPalette,
 } from '../charts/managedChartPalette'
@@ -1016,6 +1017,34 @@ function ManagedV2DashboardView({
   const displayYear = structure ? resolvedYear : pendingYear?.year
   const displaySelections = yearControl && selections[yearControl.id] == null && displayYear != null
     ? { ...selections, [yearControl.id]: displayYear } : selections
+  /**
+   * The accepted capture source for the chart PNG action.
+   *
+   * Only a coherent, current, authorized pair of accepted responses yields one:
+   * both scoped requests that produced `market`/`structure` are the committed
+   * selection, and the generation is the one the responses returned. A missing
+   * side (no audience yet, a transient failure, a stale generation) leaves it
+   * `null`, so no card offers an export it could not honestly capture.
+   */
+  const exportCapture: ManagedExportCaptureInput | null = blocked || failed || currentProblem || metadataError ||
+    !market || !structure || !marketRequest.audience || !ownsDashboardAuthority(queryClient, authority)
+    ? null
+    : {
+        actorId: authority.actorId,
+        sessionRevision: authority.sessionRevision,
+        dashboardId,
+        binding,
+        generation: market.generation,
+        market: marketRequest,
+        structure: structureRequest,
+        marketResponse: market,
+        structureResponse: structure,
+        paletteId,
+        options: {
+          market: market.options,
+          structure: structure.options,
+        },
+      }
   const measureCatalog = market?.context.measures.catalog ?? binding.snapshot.metrics.measures
   const presentation = resolveV2DashboardPresentation({
     packageKey: binding.package_key,
@@ -1077,7 +1106,8 @@ function ManagedV2DashboardView({
         return row ? <ManagedChartCard chart={definition} result={row.chart}
           measureLabel={row.response.context.measures.selected_label} audience={row.chart.scope.audience}
           effectivePeriod={effectivePeriodFromScope(row.chart.scope)} referenceDate={row.response.context.reference_date}
-          businessTimezone={row.response.context.business_timezone} coverage={row.response.coverage} v2={figureInput} /> : null
+          businessTimezone={row.response.context.business_timezone} coverage={row.response.coverage} v2={figureInput}
+          exportCapture={exportCapture} /> : null
       }} />}
   </Stack>
 }

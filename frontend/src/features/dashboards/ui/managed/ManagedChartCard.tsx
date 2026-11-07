@@ -14,12 +14,19 @@
  * zero denominator, missing ISO week, no defined AWW) stays visibly distinct
  * through {@link classifyManagedChart}.
  *
+ * A marked V2 card with a drawable figure and an accepted capture source also
+ * offers the PNG action, which is a thin button over
+ * {@link useManagedChartPngAction} (005's shared callable). Plotly's own PNG
+ * modebar button is removed only on exactly those plots, so V1 and unmanaged
+ * cards keep the default modebar.
+ *
  * The card is deliberately presentation-only: it dispatches on the declared
  * chart capability through the renderer and never on a chart code or local id,
  * so it holds no brand/audience/year knowledge.
  */
 
-import { Paper, Stack, Typography, Chip } from '@mui/material'
+import { Paper, Stack, Typography, Chip, IconButton, Tooltip } from '@mui/material'
+import { FileDownload as DownloadIcon } from '@mui/icons-material'
 import type {
   PackageChartDefinition,
 } from '../../../../shared/types/api.types'
@@ -34,7 +41,9 @@ import {
   type ManagedChartPresentationState,
 } from '../charts/managedChartConversion'
 import type { ManagedV2FigureInput } from '../charts/managedChartPalette'
+import type { ManagedExportCaptureInput } from '../../model/managedDashboardExport'
 import { ManagedChartRenderer } from '../charts/ManagedChartRenderer'
+import { useManagedChartPngAction } from './useManagedChartPngAction'
 
 export interface ManagedChartCardProps {
   /** The declared chart definition supplying the capability metadata and title. */
@@ -55,6 +64,13 @@ export interface ManagedChartCardProps {
   coverage?: CoverageMetadata | null
   /** Compact presentation for a trusted V2 result. */
   v2?: ManagedV2FigureInput
+  /**
+   * The accepted capture source for this card's V2 PNG export.
+   *
+   * Absent means the host has no coherent current snapshot (V1, unmanaged, no
+   * authority yet), so the card offers no export action at all.
+   */
+  exportCapture?: ManagedExportCaptureInput | null
 }
 
 /** A compact `label: value` fragment; omitted entirely when the value is absent. */
@@ -116,6 +132,7 @@ export function ManagedChartCard({
   businessTimezone,
   coverage,
   v2,
+  exportCapture,
 }: ManagedChartCardProps) {
   const entityScopeV2 = v2 !== undefined
   const state = classifyManagedChart(result, v2 ? chart : undefined)
@@ -131,6 +148,10 @@ export function ManagedChartCard({
   const dateRange = (scope.date_start || scope.date_end) && `${scope.date_start ?? '—'} to ${scope.date_end ?? '—'}`
   const comparable = result.comparable_ytd
   const hasScopeDetails = !!(isoScope || dateRange || scope.profile_year || coverageLine || reference || comparable)
+  const png = useManagedChartPngAction({
+    chart, result, v2, capture: exportCapture ?? null,
+  })
+  const replacePngModeBarButton = png.available || png.pending
 
   return (
     <Paper
@@ -143,8 +164,29 @@ export function ManagedChartCard({
         <Typography variant="subtitle1" component="h3" sx={entityScopeV2 ? { fontSize: 16, fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' } : undefined}>
           {chart.title}
         </Typography>
-        {(!entityScopeV2 || state.kind !== 'ready') && <Chip size="small" label={chip.label} color={chip.color} variant="outlined" />}
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0 }}>
+          {(!entityScopeV2 || state.kind !== 'ready') && <Chip size="small" label={chip.label} color={chip.color} variant="outlined" />}
+          {png.available && (
+            <Tooltip title="Export chart as PNG">
+              <IconButton
+                size="small"
+                aria-label="Export chart as PNG"
+                disabled={png.pending}
+                onClick={() => { void png.exportPng() }}
+                data-testid={`managed-chart-png-${chart.id}`}
+              >
+                <DownloadIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
+        </Stack>
       </Stack>
+
+      {png.message && (
+        <Typography variant="caption" color="warning" role="status" data-testid={`managed-chart-png-message-${chart.id}`} sx={{ mb: 1 }}>
+          {png.message}
+        </Typography>
+      )}
 
       {!entityScopeV2 && <Stack direction="row" spacing={2} sx={{ flexWrap: 'wrap', mb: 1 }}>
         {measureLabel && <ScopeFragment label="Measure" value={measureLabel} />}
@@ -206,7 +248,8 @@ export function ManagedChartCard({
         </Typography>
       )}
 
-      <ManagedChartRenderer chart={chart} result={result} showTitle={false} v2={v2} />
+      <ManagedChartRenderer chart={chart} result={result} showTitle={false} v2={v2}
+        replacePngModeBarButton={replacePngModeBarButton} />
     </Paper>
   )
 }
