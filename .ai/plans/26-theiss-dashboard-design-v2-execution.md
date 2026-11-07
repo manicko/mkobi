@@ -61,6 +61,75 @@ Earlier records also describe Auditor, Researcher, Planner, Implementor and Vali
 
 Update this roadmap at each acceptance or blocker change. Record the commit and observed evidence, refresh dependencies and ownership, and recalculate the percentage before starting the next milestone. Refresh the delivery forecast when the remaining work has measured evidence.
 
+## Numbered implementation queue
+
+DeepSeek V4.1 Flash implements one numbered task per session and reports changed paths and verification. Codex owns architecture, audit, independent acceptance, browser and deployment gates, and roadmap status. Tasks marked Pending have no outstanding queue prerequisite. Blocked tasks wait for every ID listed. A task becomes Complete only after Codex accepts the evidence. Tasks that share source files run in sequence even if their prerequisites permit parallel work. Reuse existing layers, callable operations and public APIs. Check AGENTS.md and run tests from the repository root unless a command names another directory. If a requirement conflicts with the supplied contract or a test exposes work outside the task, return the precise finding to Codex.
+
+| Task | Implementation | Status | Prerequisites |
+| --- | --- | --- | --- |
+| [001](../tasks/001-finish-v2-figure-patch.md) | finish v2 figure patch | Pending | Accepted DV2-3C |
+| [002](../tasks/002-generate-live-v2-fixture.md) | generate live v2 fixture | Pending | Accepted DV2-3C |
+| [003](../tasks/003-verify-scoped-http-fixture.md) | verify scoped http fixture | Blocked | `002` |
+| [004](../tasks/004-capture-export-snapshot.md) | capture export snapshot | Blocked | `G-PRESENTATION` |
+| [005](../tasks/005-orchestrate-export-commands.md) | orchestrate export commands | Blocked | `004` |
+| [006](../tasks/006-encode-png-snapshot-metadata.md) | encode png snapshot metadata | Blocked | `G-PRESENTATION` |
+| [007](../tasks/007-render-offscreen-chart-png.md) | render offscreen chart png | Blocked | `005` |
+| [008](../tasks/008-wire-v2-chart-png-action.md) | wire v2 chart png action | Blocked | `006`, `007` |
+| [009](../tasks/009-plan-dashboard-pdf-pages.md) | plan dashboard pdf pages | Blocked | `004` |
+| [010](../tasks/010-encode-dashboard-pdf.md) | encode dashboard pdf | Blocked | `005`, `007`, `009` |
+| [011](../tasks/011-wire-dashboard-pdf-action.md) | wire dashboard pdf action | Blocked | `008`, `010` |
+| [012](../tasks/012-add-managed-batch-http-client.md) | add managed batch http client | Blocked | `G-BATCH` |
+| [013](../tasks/013-model-batch-draft-and-status.md) | model batch draft and status | Blocked | `012` |
+| [014](../tasks/014-persist-batch-write-intent.md) | persist batch write intent | Blocked | `012` |
+| [015](../tasks/015-create-single-owner-batch-lane.md) | create single owner batch lane | Blocked | `012`, `013`, `014` |
+| [016](../tasks/016-observe-known-batch-safely.md) | observe known batch safely | Blocked | `015` |
+| [017](../tasks/017-send-one-batch-inventory.md) | send one batch inventory | Blocked | `016` |
+| [018](../tasks/018-handle-overlap-and-cancel.md) | handle overlap and cancel | Blocked | `017` |
+| [019](../tasks/019-implement-confirmed-clear-command.md) | implement confirmed clear command | Blocked | `018` |
+| [020](../tasks/020-render-managed-upload-dialog.md) | render managed upload dialog | Blocked | `018` |
+| [021](../tasks/021-render-batch-progress-and-recovery.md) | render batch progress and recovery | Blocked | `020` |
+| [022](../tasks/022-fence-dashboard-after-data-write.md) | fence dashboard after data write | Blocked | `019` |
+| [023](../tasks/023-scope-saved-v2-controls.md) | scope saved v2 controls | Blocked | `022` |
+| [024](../tasks/024-compose-upload-and-reset-actions.md) | compose upload and reset actions | Blocked | `021`, `022`, `023` |
+| [025](../tasks/025-package-accepted-v2-resource.md) | package accepted v2 resource | Blocked | `G-CANDIDATE` |
+| [026](../tasks/026-verify-installed-package-artifacts.md) | verify installed package artifacts | Blocked | `G-B07` |
+| [027](../tasks/027-measure-bounded-source-capacity.md) | measure bounded source capacity | Blocked | `G-INSTALLED` |
+| [028](../tasks/028-apply-approved-import-bounds.md) | apply approved import bounds | Blocked | `027`, `G-SIZING` |
+| [029](../tasks/029-add-independent-chart-value-oracle.md) | add independent chart value oracle | Blocked | `G-B07` |
+
+### Codex gate register
+
+| Gate | Status | Prerequisites and acceptance evidence |
+| --- | --- | --- |
+| `G-PRESENTATION` | Blocked | 001 and 003. Run the DV2-3-VERIFY matrix on the actual marked API and Plotly at 1920×1080, 1366×768 and a narrow viewport. Verify real axes, hover, palettes, accessibility and current authority. |
+| `G-B05` | Pending | Accepted B04 and B05 repairs plus isolated V1 evidence. Use 003 for the shared V1 parity check. Verify existing browser interactions and managed/unmanaged routing on the same candidate. |
+| `G-EXPORT` | Blocked | 008 and 011. Verify PNG/PDF in Vite dev and production, exact metadata and fonts with independent decoders, actual page and chart geometry, memory and elapsed time, and no download after authority changes. Review the existing audit findings and any added dependency findings before release. |
+| `G-BATCH` | Blocked | `G-PRESENTATION`, `G-B05`, accepted B03 producer and A0. Check current public signatures, configured limits, status transitions and permission/refusal evidence before dispatching 012. |
+| `G-BATCH-ACCEPT` | Blocked | 024. Verify two-member transfer and authoritative completion, warning Load/Cancel, failures and unknown writes, logout, permissions, reset and stale-read suppression using real API and isolated browser. |
+| `G-CANDIDATE` | Blocked | `G-EXPORT` and `G-BATCH-ACCEPT`. Rehearse same-build integration, preview/apply, old-binding and queued-snapshot compatibility, retention, rollback, and stale-generation refusal in an isolated environment before 025. |
+| `G-DV2-5` | Blocked | 025 and accepted candidate evidence. Verify the packaged resource matches the verified overlay and the recorded activation/rollback procedure. Keep target activation under the applicable release authorization. |
+| `G-B07` | Blocked | `G-DV2-5`, accepted B05/B06. Freeze exact artifact IDs, Compose project, owned DB/Redis/staging, authorized target, actual source inventory and finite runtime stop limits. |
+| `G-INSTALLED` | Blocked | 026. Run the installed-wheel and matching API/worker checks outside the checkout before measuring real inputs. |
+| `G-SIZING` | Blocked | 027. Execute bounded measurement against the supplied 35 files without publication. Codex approves exact finite environment settings from measured high-water values and headroom before 028. |
+| `G-REAL-DATA` | Blocked | 028, 029 and `G-INSTALLED`. In the authorized environment, check one representative import and then one 35-member logical batch through the real UI. Record input/result reconciliation, query values and all chart/controls evidence. |
+| `G-DOCS` | Blocked | `G-REAL-DATA`. D01 records only accepted behavior in the owning API, upload, query and deployment pages and refreshes the capability inventory and verification playbook. |
+| `G-FINAL` | Blocked | `G-DOCS`. V01 independently traces the final candidate and evidence to both accepted specs. A failed check returns a scoped coding task to the queue. |
+
+Historical YAML contracts can be read with `git show 3429f433:.ai/tasks/<filename>` for provenance. The numbered specifications and gates above control new dispatch.
+
+### Shared export contract
+
+- Use a discriminated result with an artifact containing bytes, MIME type and suggested filename, or a typed refusal without bytes. Emit a UTF-8 JSON snapshot containing version, mode, exact category and entity IDs, dates, audience, rating, server-resolved year, palette, full display labels and generation provenance. Chart PNG includes chart ID. Keep authority and cache keys internal.
+- Initial engineering bounds are one active job, 15 seconds per Plotly image, 30 seconds for PDF encoding and 120 seconds overall. Cap logical width at 1920 px and height at 2400 px, render at scale 2, cap actual decoded pixels at 16,777,216 per image and 48,000,000 per job, and cap metadata at 256 KiB. Limit encoded PNG to 12 MiB each and 48 MiB total, final PDF to 64 MiB and pages to 24. Before allocating, estimate working buffers as decoded RGBA, retained image bytes, one encoded data URL, output and metadata, capped at 384 MiB. Verify actual output limits as well. These are admission bounds, and browser memory and wall time must be measured at `G-EXPORT`. Excess returns a typed refusal. Codex owns any revision based on actual evidence.
+- Use A3 landscape with 24pt margins, 12pt gaps and a 9pt floor for chart text after image placement. Split pairs in order when necessary. Refuse if an intact chart still cannot fit. Hold the render slot until work settles and cleans up, including after cancellation.
+- Use the exact browser `pdfmake@0.3.13` pin with bundled Roboto, no external URLs, and a small local type boundary. Verify production-only lazy chunks and actual glyphs before accepting export. [Pinned manifest](https://raw.githubusercontent.com/bpampuch/pdfmake/0.3.13/package.json) and [browser documentation](https://pdfmake.github.io/docs/0.3/getting-started/client-side/).
+
+### Shared batch timing contract
+
+- Use 10-second status and metadata reads, 15-second create/finalize/Load/Cancel/clear writes and 30-second member PUTs clipped to the 110-second local admission deadline. Consume AbortSignal and disable automatic retry, auth refresh and transport replay.
+- Poll every two seconds after a settled healthy foreground read, at most 300 reads or 15 minutes. Back off transient reads at 2, 5 and 10 seconds then pause. Accept finite Retry-After up to 30 seconds. Coalesce foreground reopen/focus to one read. Uncertain dispatched writes get at most three reads in 45 seconds, with no inferred replay.
+- Use one current actor/dashboard/session controller. Validate exact inventory, generation and authority before publishing. Keep all commands callable outside React, use the same operations for UI and API clients, and preserve V1/unmanaged routes and behavior.
+
 ## Current baseline
 
 | Area | Verified baseline | Design v2 delta |

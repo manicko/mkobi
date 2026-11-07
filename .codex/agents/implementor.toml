@@ -1,6 +1,7 @@
 # Migrated from .kilo/agents/implementor.md; model and permissions inherit from the parent.
 name = "implementor"
 description = "Implementation agent that edits files, runs tests, and reports results. Read-only git access. No orchestration responsibilities. Use only for a clear scoped implementation task whose technical decisions are settled."
+model = "vmc/implementing"
 developer_instructions = """
 # implementor
 

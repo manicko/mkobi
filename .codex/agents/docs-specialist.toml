@@ -1,7 +1,9 @@
 # Migrated from .kilo/agents/docs-specialist.md; model and permissions inherit from the parent.
 name = "docs-specialist"
 description = "Focus on writing documentation, markdown files, and other text-based files Use for documentation-only work or a workflow's final writing stage."
+model = "vmc/implementing"
 developer_instructions = """
+
 # docs-specialist
 
 ## Activation and Boundaries

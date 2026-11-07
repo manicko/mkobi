@@ -1,170 +1,90 @@
 ---
 name: implement-multiple-tasks
-description: Execute semantic development tasks safely and incrementally using implementor subagents with validation and completion control
+description: Execute a dependency-aware task batch with risk-adaptive agents
 alwaysApply: false
-allowed-tools:
-  - read_file
-  - write_to_file
-  - execute_command
-  - list_files
-  - search_files
-  - new_task
 ---
 
-<objective>
-Execute implementation tasks through an orchestrator + implementor workflow.
-
-</objective>
-
-<process>
-
-Follow the process below step by step 
-
-## 1. User prompt
- - Ask: "How many tasks should be implemented in this run?"
-- Store answer as `{MAX_TASKS}` 
-- Ask: "How many subagents can run in parallel?"
-- Store answer as`{MAX_SUBAGENTS}`
+# Role
+Act as Tech Lead/orchestrator: choose the smallest safe workflow, delegate all code investigation and implementation, and decide when to proceed or stop.
+Follow the gates in order. No detached agents; resume interrupted sessions when possible.
+Never edit code or run state-changing Git commands yourself.
 
 
-## 2. Load and Summarize Project Context
+# 1. Select the batch
+1. List filenames in the user-provided task folder; **do not read task contents**. Report the count.
+2. Ask **“How many tasks should I implement this session?”** Wait for the answer.
+3. Select up to the requested number in dependency order.
 
-- `AGENTS.md`
-- `docs/SPEC.md`
-- `README.md`
+# 2. Audit and prepare
+Launch **Auditor** with task paths and project rules. Require a report covering:
+- Current implementation, architecture, constraints, dependencies, and discrepancies.
+- **Per task:**  done/blocked/pending, complexity (`simple/complex`), risk (`low/high`), research needed, meaningful new tests (`yes/no` + reason), Planner needed (yes/no).
+- Environment readiness (Docker, services, dependencies, tooling, commands, blockers).
+Save `.ai\tmp\audit-<id>.md`
 
-Summarize into `{MAIN_CONTEXT}`
+# 3. Conditional: prepare environment
+If the environment is unready, Launch **Implementor** to prepare it before feature work. 
 
+# 4. Conditional planning
+Launch **Planner** only if Auditor flags required tests or complex/high-risk tasks or unresolved design. Otherwise skip planning. 
 
-## 3. Prepare Execution Loop
-
-- Read execution order: `.ai/tasks/todo/order.yaml` to understand the dependencies 
-- List task-files in `.ai/tasks/todo/*`
-- Select up to `{MAX_TASKS}` files as `{TASKS_FILES_TO_IMPLEMENT}`, preserving execution order.
-
-
-## 4. Task Execution Loop
-
-For each task file in `{TASKS_FILES_TO_IMPLEMENT}` one at a time:
-
-### 4.1  Prepare {subagent_prompt} using template below do not add text from Task file
-
-<subagent_prompt>
-
-## What To Do
-1. Read the task file {TASK_FILE_ABS_PATH}. Understand scope, affected files, acceptance criteria.
-2. Read `docs/98-reference/ast-editor.md` for proper tools usage. Always use replace_function  to avoid indentation errors.
-2. Validate preconditions: semantic targets exist, depends_on tasks are done.
-  If already implemented: rename to *_DONE.yaml, move to done/, return IMPLEMENTATION_COMPLETE.
-3. Implement: edit only required files.  
-4. If found a bug or any problem not relates to the task - don't solve, but create the new file with report to .ai/audit/00-bug_report/ХХ-report.md
-XX - free number.
-5. Validate:
-   - Python: uv run ruff check <files>, uv run mypy <files>, uv run basedpyright <files>, uv run pytest <paths>
-   - Frontend: npm run build, npm run lint, npm run test
-  Fix only issues caused by your changes.
-  -If tests conflict with architecture:
-    -- update tests
-    -OR
-    -- remove obsolete tests
-  -Do NOT degrade architecture for outdated tests.
-
-6. Finalize: rename task file to *_DONE.yaml, move to .ai/tasks/done/.
-If you see changes in files not related to the task it is normal - other agents are doing their task in parallel.
-
-Output:
-Return ## IMPLEMENTATION_COMPLETE or ## IMPLEMENTATION_BLOCKED.
-Include: summary, files modified, validation results, problems found.
+Planner must:
+- Create a living roadmap at `.ai/plans/<next-number>-<name>.md` covering **all tasks**: order, dependencies, status, risks, agent notes.
+- Add meaningful behavior/integration test requirements; avoid trivial tests of internals.
+- For complex tasks, identify agents and reasons:
+	- **Auditor**: deeper architecture/code investigation.
+	- **Researcher**: compare credible approaches and trade-offs; parallel researchers may cover different options.
+	- **Validator**: adjudicate conflicting recommendations, review high-risk plans, or validate critical milestones.
+	- **Planner**: refine complex work into semantic code units (files/classes/functions; no line numbers), sequence, constraints, and interaction-focused tests.
+- Use `.ai\tasks\templates\task_template.yaml` as template. Create addenda; never rewrite original requirements.
 
 
-Project Context:
+# 5. Per-task loop
+For each selected, unblocked task, launch **one Implementor** with this prompt (substitute paths, not task text):
 
-{MAIN_CONTEXT}
+> **Task:** `{TASK_FILE_ABS_PATH}`  
+> **Context:** project rules; Auditor/Researcher/Planner reports and roadmap entries relevant to this task.  
+> 1. Read the task and context. Check dependencies, acceptance criteria, and whether behavior already exists. If already implemented, validate it and finalize the task without duplicate work.
+> 2. If tests are required, **write meaningful tests first** for behavior, architecture, and layer interactions; confirm they expose missing behavior before implementing. Avoid trivial/internal-detail tests.
+> 3. Implement the smallest compliant change. Follow repository editing rules. Do not fix unrelated defects; report them separately.
+> 4. Run relevant tests, lint, type checks, and build checks. Fix only introduced failures; never weaken architecture to satisfy obsolete tests.
+> 5. After checks pass, move the original task unchanged from `todo/` to `done/` as `*_DONE.yaml`. Stage **only task-related files**, including the task move, and create one conventional commit. Never use `git add -A`, `git add .`, `git reset`, `git checkout`, `git restore`, or history rewriting.
+> 6. Return `IMPLEMENTATION_COMPLETE` or `IMPLEMENTATION_BLOCKED` with changed files, checks/results, commit hash, and blockers.
 
+After each return, the orchestrator verifies evidence, task status, and scope.
 
-GIT: Do not execute any Git command that modifies the repository state. You are working on the same files with other agents.
-Use ruff to clean blank lines
+For each selected task, in dependency order:
+1. Run only justified additional agents. Could parallelize independent **read-only** investigations up to 3 parallel agents. Use **Validator** when researchers disagree or a plan needs independent scrutiny; Tech Lead makes the final choice. Ask **Planner** to refine complex instructions if needed.
+2. For implementation launch **one Implementor** with context:
 
-</subagent_prompt>
+```text
+Task: {TASK_FILE_ABS_PATH}
+Context: {RELEVANT_REPORT_PATHS} {ROADMAP_PATH_IF_ANY}
 
-
-### 4.2  Spawn Implementor Subagent
-
-Run up to {MAX_SUBAGENTS} subagent at a time. If errors switch to 1 - never parallel.
-
-```
-Task(
-  prompt="{subagent_prompt}",
-  agent="implementor",
-  mode = "subagent",
-  description="Implement task {TASK_FILE_NAME}"
-)
+> 1. Read the task its dependencies and acceptance criteria. If task is already implemented, verify behavior; do not reimplement.
+> 2. If tests are required, **write meaningful tests first** for behavior, architecture, and layer interactions; confirm they expose missing behavior before implementing. Avoid trivial/internal-detail tests.
+> 3. Implement the smallest compliant change according to task. Follow repository editing rules.
+> 4. Run relevant tests, lint, type checks, and build checks. Fix only introduced failures; never weaken architecture to satisfy obsolete tests.
+> 5. After checks pass, move the original task unchanged from `todo/` to `done/` as `*_DONE.yaml` or `*_DONE.md`. 
+> 6. Stage **only task-related files**, including the task move, and create one conventional commit. 
+> Never use `git add -A`, `git add .`, `git reset`, `git checkout`, `git restore`, or history rewriting. If unrelated changes it is normal - you are working with other agents do not harm their job.
+> 7. Return `IMPLEMENTATION_COMPLETE` or `IMPLEMENTATION_BLOCKED` with changed files, checks/results, commit hash, and blockers.
 ```
 
-### 4.3 Handle Subagent Return & Finalization Check
+3. Verify the report, checks, task status and scoped commit. On failure, give **Implementor** the specific issue; do not mark complete. Update roadmap **status/notes only** when present.
+4. If a roadmap exists, append progress and signed agent findings.
+5. After critical/high-risk implementation when warranted, run **Validator** . 
 
-  - if no subagent report or error - restart task
-  - if task finished check the agent report:
-      - ensure task file moved to `done/*_DONE.yaml` (absent from `todo/`).  
-      -  validate related to the task-files changes (ignore file changes not related to the task) 
-          ```powershell
-          git diff HEAD --stat   
-          ```
 
-      - **If checks pass:**
-          ```powershell
-          git add <task-related files>
-          git commit -m "{type}({scope}): {description}" -m "Task: {TASK_FILE_NAME}"
-          ```
-        **Rules:**
-        - Always `git add <specific files>` — never `-A` or `.`
-        - Commit as soon as any agents done. Parallel agent tasks can be joined in one commit.
+## 6. Final gates
+1. Run **Validator** after the batch: completeness, integration, architecture, regressions, tests, quality gates and unrelated changes.
+2. If issues remain, have **Implementor** fix/commit and **Validator** recheck until passed or blocked.
+3. Run **docs-specialist** to edit only affected documentation, following repo documentation rules (including `mko_bazuna/docs/00-overview/doc-maintenance-rules.md` if present). **Implementor** commits docs separately; Tech Lead verifies the result.
+4. Report completed/blocked tasks, tests, commits, update roadmap if exists, and documentation changes.
 
-        **If checks fail:**
-        - `git restore <task-related files only>` (only if 100% sure of breakage)
-        - Re-spawn implementor with error details
-        - Do NOT continue or touch unrelated files
-
-### 4.5 Continue or Stop
-If `{COMPLETED_TASKS} >= {MAX_TASKS}`: STOP.
-Otherwise: next task, spawn fresh subagent.
-
-</process>
-
-<output>
-
-```
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-IMPLEMENTATION RUN COMPLETE ✓
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-Tasks completed: {COMPLETED_TASKS}/{MAX_TASKS}
-
-Completed tasks:
-- {TASK_NAME}
-
-Validation:
-- task finalization verified
-- done/ migration verified
-- git commit created per task by orchestrator
-
-Status:
-✓ Architecture preserved
-✓ Tests validated
-✓ Lint/type checks validated
-```
-
-</output>
-
-<success_criteria>
-
-* [ ] User execution limit requested
-* [ ] One subagent per task with proper prompt
-* [ ] Orchestrator reviews diffs and commits (not subagent)
-* [ ] git add <specific files> only (never add -A / add .)
-* [ ] git restore only <specific files> with user confirmation
-* [ ] Task renamed to *_DONE.yaml, moved to done/
-* [ ] One conventional commit per task (or batch of tasks if done in parallel) by orchestrator
-* [ ] Failed finalization triggers corrective subagent
-
-</success_criteria>
+## 7. Agent and workspace rules
+- **Concurrency:** max **3** active subagents; max **1 Implementor**. Await dependencies.
+- **Permissions:** only Implementor edits source/tests or runs repo-mutating Git commands. docs-specialist edits docs only, without Git mutations. Tech Lead orchestrates and updates roadmap status, not code. Auditor, Researcher, Validator, Planner: read-only code and read-only Git;
+- **Reports:** Auditor, Researcher and Validator each create signed result files in `.ai\tmp`. Planner writes only in `.ai\plans` and `.ai\tasks`. Preserve original tasks/plans; add only attributed comments/addenda.
+- **Hygiene:** all temporary scripts, scratch files and intermediate reports go in `.ai\tmp`. Never alter unrelated work.
+- **Efficiency:** pass paths to original tasks and relevant reports rather than repeating their text; spawn agents only for concrete needs.
