@@ -50,12 +50,25 @@ import {
 import type { ChartPaletteId } from '../ui/charts/managedChartPalette'
 import type { ManagedExportCaptureTarget } from './managedDashboardExportSnapshot'
 import {
+  MANAGED_EXPORT_FALLBACK_STEM,
+  MANAGED_EXPORT_FILENAME_PREFIX,
+  managedExportFilenameStem,
+} from './managedExportFilename'
+import {
   type ManagedExportCaptureInput,
   type ManagedExportCaptureResult,
   type ManagedExportRefusal,
   type ManagedExportRefusalReason,
   type ManagedExportSnapshotV1,
 } from './managedDashboardExportSnapshot'
+
+export {
+  MANAGED_EXPORT_FALLBACK_STEM,
+  MANAGED_EXPORT_FILENAME_PREFIX,
+  MANAGED_EXPORT_MAX_STEM_LENGTH,
+  managedExportFilename,
+  managedExportFilenameStem,
+} from './managedExportFilename'
 
 export { captureManagedExportSnapshot } from './managedDashboardExportSnapshot'
 export type {
@@ -94,15 +107,6 @@ export const MANAGED_EXPORT_JOBS = Object.freeze({
   pdf: 30_000,
   total: 120_000,
 })
-
-/** The suggested filename stem every artifact starts with. */
-export const MANAGED_EXPORT_FILENAME_PREFIX = 'mkobi-' as const
-
-/** The stem used when a declaration carries no usable ASCII code. */
-export const MANAGED_EXPORT_FALLBACK_STEM = 'dashboard' as const
-
-/** The maximum filename stem length the shared contract allows. */
-export const MANAGED_EXPORT_MAX_STEM_LENGTH = 120 as const
 
 /** The palette source; read exactly once per command invocation. */
 export interface ManagedExportPaletteSource {
@@ -319,30 +323,6 @@ function jobRefusal(reason: ManagedExportRefusalCode): ManagedExportJobRefusal {
     chartIds: Object.freeze([]),
     message: JOB_REFUSAL_MESSAGES[reason],
   })
-}
-
-// ---------------------------------------------------------------------------
-// Filename
-// ---------------------------------------------------------------------------
-
-/**
- * Sanitize one declaration into a lowercase ASCII filename stem.
- *
- * Only `[a-z0-9-]` survives; every other run collapses to a single hyphen. The
- * stem always starts with `mkobi-` and never exceeds the contract's 120 ASCII
- * characters. A declaration whose text sanitizes to nothing becomes the generic
- * `dashboard` stem, so a Cyrillic-only label can never produce an empty name.
- */
-export function managedExportFilenameStem(code: string, label: string | null): string {
-  const source = `${code} ${label ?? ''}`
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-  const body = source.length > 0 ? source : MANAGED_EXPORT_FALLBACK_STEM
-  const full = `${MANAGED_EXPORT_FILENAME_PREFIX}${body}`
-  return full.length <= MANAGED_EXPORT_MAX_STEM_LENGTH
-    ? full
-    : full.slice(0, MANAGED_EXPORT_MAX_STEM_LENGTH).replace(/-+$/g, '')
 }
 
 // ---------------------------------------------------------------------------

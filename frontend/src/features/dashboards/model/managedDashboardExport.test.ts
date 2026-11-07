@@ -487,7 +487,8 @@ describe('managedExportFilenameStem', () => {
     expect(managedExportFilenameStem('G 05 / Av', null)).toBe('mkobi-g-05-av')
   })
 
-  it('falls back to the report stem for a label with no ASCII letters, bounded to 120 characters', () => {
+  it('falls back to the label, then the dashboard stem, bounded to 120 characters', () => {
+    expect(managedExportFilenameStem('', 'Main Report')).toBe('mkobi-main-report')
     expect(managedExportFilenameStem('', 'Русский')).toBe('mkobi-dashboard')
     expect(managedExportFilenameStem('G'.repeat(300), null)).toHaveLength(120)
   })
