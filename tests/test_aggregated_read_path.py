@@ -22,6 +22,7 @@ before". Before the fix the read issued 17 statements; after the fix it issues
 the ceiling named in that test's docstring.
 """
 
+import re
 from uuid import UUID, uuid4
 
 from fastapi import status
@@ -242,20 +243,55 @@ def _normalize(statement: str) -> str:
     return " ".join(statement.split())
 
 
-# The guard's compatibility projection: exactly one ``Dashboard.config``
-# column, selected by primary key. It replaces the entity load whose nine
-# ``selectin`` defaults were the cascade.
-COMPATIBILITY_PROJECTION = (
-    "SELECT dashboards.config FROM dashboards WHERE dashboards.id = $1::UUID"
-)
+def _select_list(statement: str) -> list[str]:
+    """The projected expressions of a ``SELECT a, b FROM ...`` statement."""
+    head = statement.split(" FROM ", 1)[0]
+    return [column.strip() for column in head.removeprefix("SELECT ").split(",")]
 
-# The single-graph read's intended aggregate select, ORDER BY preserved.
-AGGREGATE_SELECT = (
-    "SELECT aggregated_data.id, aggregated_data.dashboard_id, "
-    "aggregated_data.graph_id, aggregated_data.dims, aggregated_data.metrics "
-    "FROM aggregated_data WHERE aggregated_data.graph_id = $1::UUID "
-    "AND aggregated_data.dashboard_id = $2::UUID ORDER BY aggregated_data.id"
-)
+
+def _assert_compatibility_projection(statement: str) -> None:
+    """The guard reads only ``dashboards.config``, by primary key.
+
+    Asserted structurally -- table, projected column set, and an id predicate --
+    so a dialect or bind-cast rendering change does not turn this into a red
+    gate, while any relationship column or extra table still fails.
+    """
+    assert statement.startswith("SELECT "), statement
+    assert " FROM dashboards" in statement, statement
+    assert _select_list(statement) == ["dashboards.config"], statement
+    assert "dashboards.id =" in statement, statement
+    # No join, no other table: the projection cannot have loaded a relationship.
+    for other in (" JOIN ", "dashboard_access", "graphs", "users", "processing_logs"):
+        assert other not in statement, statement
+
+
+def _assert_aggregate_select(statement: str) -> None:
+    """The intended single-graph aggregate read, bounded and ordered.
+
+    Asserts the projected column set, both predicates by column, and the stable
+    order -- not the literal bind placeholders.
+    """
+    assert statement.startswith("SELECT "), statement
+    assert " FROM aggregated_data " in statement, statement
+    assert _select_list(statement) == [
+        "aggregated_data.id",
+        "aggregated_data.dashboard_id",
+        "aggregated_data.graph_id",
+        "aggregated_data.dims",
+        "aggregated_data.metrics",
+    ], statement
+    assert "aggregated_data.graph_id =" in statement, statement
+    assert "aggregated_data.dashboard_id =" in statement, statement
+    assert "ORDER BY aggregated_data.id" in statement, statement
+    assert _tables_read(statement) == {"aggregated_data"}, statement
+
+
+def _tables_read(statement: str) -> set[str]:
+    """Every table name a statement reads from, ignoring aliases."""
+    return {
+        name.lower()
+        for name in re.findall(r"\bFROM\s+([A-Za-z_][A-Za-z0-9_]*)", statement)
+    }
 
 
 class TestAggregateReadStatementCount:
@@ -306,9 +342,11 @@ class TestAggregateReadStatementCount:
         assert len(result) == 5
 
         statements = [_normalize(s) for s in counter.statements]
-        assert statements == [COMPATIBILITY_PROJECTION, AGGREGATE_SELECT], (
+        assert len(statements) == 2, (
             f"aggregate read issued unintended statements: {statements}"
         )
+        _assert_compatibility_projection(statements[0])
+        _assert_aggregate_select(statements[1])
 
         # The nine dashboard relationships (accesses, users, layout, graphs,
         # aggregated_data, filters, processing_config, processing_logs,
@@ -367,9 +405,11 @@ class TestAggregateReadStatementCount:
 
         assert len(result) == 3
         statements = [_normalize(s) for s in counter.statements]
-        assert statements == [COMPATIBILITY_PROJECTION, AGGREGATE_SELECT], (
+        assert len(statements) == 2, (
             f"aggregate read issued unintended statements: {statements}"
         )
+        _assert_compatibility_projection(statements[0])
+        _assert_aggregate_select(statements[1])
         for table in (
             "dashboard_access",
             "dashboard_filters",
