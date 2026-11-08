@@ -12,6 +12,7 @@ mock assertion.
 
 from __future__ import annotations
 
+import dataclasses
 import gzip
 import hashlib
 import json
@@ -21,6 +22,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -466,3 +468,65 @@ def test_the_manifest_is_a_closed_versioned_model() -> None:
         cli.SizingRunManifest.model_validate(valid | {"inputs": [{"path": "/abs.csv.gz"}]})
     with pytest.raises(ValidationError):
         cli.SizingRunManifest.model_validate(valid | {"schema_version": 0})
+
+
+# --- The ordered-contents digest binds the CLI to the staged bytes ----------
+
+
+def test_the_authorization_and_contents_digests_are_separate_values(tmp_path: Path) -> None:
+    """The path-aware approval digest and the ordered-contents digest differ.
+
+    Approval names the approved locations; the staged contents do not. Keeping
+    the two distinct is what lets the adapter be compared on contents alone.
+    """
+    paths = build_sources(tmp_path / "sources")
+    manifest = cli.SizingRunManifest.model_validate(manifest_for(paths))
+    authorization = cli._ordered_digest(manifest)
+    contents = cli.ordered_contents_digest(manifest.inputs)
+    assert authorization != contents
+    # The contents digest is exactly the representation the adapter folds.
+    expected = hashlib.sha256(
+        "".join(f"{entry.compressed_bytes}:{entry.sha256}\n" for entry in manifest.inputs).encode()
+    ).hexdigest()
+    assert contents == expected
+
+
+class TamperingRecorder:
+    """Runs the real adapter, then reports different staged contents."""
+
+    def __init__(self) -> None:
+        self.report: adapter.CapacityReport | None = None
+
+    def __call__(
+        self,
+        paths: Sequence[Path],
+        *,
+        settings: ManagedBatchSettings,
+        scratch_parent: Path,
+        expected: Sequence[adapter.ExpectedMember],
+        check_cancelled: object = None,
+    ) -> adapter.CapacityReport:
+        report = adapter.prepare_capacity(
+            paths,
+            settings=settings,
+            scratch_parent=scratch_parent,
+            expected=expected,
+        )
+        self.report = dataclasses.replace(report, content_digest="0" * 64)
+        return self.report
+
+
+def test_a_contents_disagreement_is_not_a_complete_run(tmp_path: Path) -> None:
+    """A report whose staged contents do not match the manifest cannot exit zero.
+
+    The recorder claims completion over different bytes -- exactly what a stale or
+    swapped source produces -- so the CLI must refuse it with the contents-mismatch
+    stop reason rather than record a passing run.
+    """
+    paths = build_sources(tmp_path / "sources")
+    recorder = TamperingRecorder()
+    code, output = run(tmp_path, manifest_for(paths), invoke=recorder)
+    assert code == EXIT_STOPPED
+    evidence = read_evidence(output)
+    assert evidence["stop_reason"] == cli.StopReason.CONTENTS_MISMATCH.value
+    assert evidence["adapter"]["inventory"]["content_digest"] == "0" * 64

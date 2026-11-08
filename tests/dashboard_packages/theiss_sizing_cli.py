@@ -60,6 +60,7 @@ from tests.dashboard_packages.theiss_prepare_capacity import (
     CapacityReport,
     CapacityState,
     CapacityStop,
+    ExpectedMember,
     prepare_capacity,
 )
 
@@ -84,6 +85,8 @@ class StopReason(StrEnum):
     PRODUCTION_REFUSAL = "production_refusal"
     CANCELLED = "cancelled"
     RUNNER_STOP = "runner_stop"
+    # The staged bytes did not reproduce the approved ordered-contents digest.
+    CONTENTS_MISMATCH = "contents_mismatch"
 
 
 class Refusal(StrEnum):
@@ -283,10 +286,37 @@ def _candidate(manifest: SizingRunManifest) -> dict[str, str]:
 
 
 def _ordered_digest(manifest: SizingRunManifest) -> str:
+    """The **authorization** digest: ordered size, SHA-256 and path.
+
+    It names the approved locations as well as the contents, so it is the value an
+    approval signs. It is deliberately not the same value as the ordered-contents
+    digest below, which covers only the bytes the worker stages.
+    """
     digest = hashlib.sha256()
     for entry in manifest.inputs:
         digest.update(f"{entry.compressed_bytes}:{entry.sha256}:{entry.path}\n".encode())
     return digest.hexdigest()
+
+
+def ordered_contents_digest(entries: Sequence[ManifestInput]) -> str:
+    """The ordered-contents digest: ``size:sha256`` per position, no path.
+
+    The adapter computes the same value over the staged bytes (``_inventory_digest``
+    via ``content_digest``), so the two sides can be compared position by position
+    without conflating the approved locations with the prepared contents.
+    """
+    digest = hashlib.sha256()
+    for entry in entries:
+        digest.update(f"{entry.compressed_bytes}:{entry.sha256}\n".encode())
+    return digest.hexdigest()
+
+
+def expected_members(manifest: SizingRunManifest) -> tuple[ExpectedMember, ...]:
+    """The manifest's per-position expectations, in manifest order."""
+    return tuple(
+        ExpectedMember(compressed_bytes=entry.compressed_bytes, sha256=entry.sha256)
+        for entry in manifest.inputs
+    )
 
 
 def _started_evidence(manifest: SizingRunManifest) -> dict[str, object]:
@@ -396,6 +426,7 @@ def main(
             paths,
             settings=manifest.settings,
             scratch_parent=arguments.scratch_root,
+            expected=expected_members(manifest),
             check_cancelled=check_cancelled,
         )
     except CapacityCancelled as stopped:
@@ -411,11 +442,19 @@ def main(
         (output / STARTED_EVIDENCE_FILENAME).unlink(missing_ok=True)
         return EXIT_STOPPED
 
-    complete = report.state is CapacityState.COMPLETE
+    # The manifest binds the result: a complete run whose staged contents do not
+    # reproduce the approved ordered-contents digest is not a complete run. This
+    # is a separate value from the path-aware authorization digest.
+    contents_match = report.content_digest == ordered_contents_digest(manifest.inputs)
+    if not contents_match:
+        logger.warning("sizing run refused: staged contents disagree with the manifest")
+    complete = report.state is CapacityState.COMPLETE and contents_match
     if complete:
         stop_reason: StopReason | None = None
     elif report.stop is CapacityStop.CANCELLED:
         stop_reason = StopReason.CANCELLED
+    elif not contents_match:
+        stop_reason = StopReason.CONTENTS_MISMATCH
     else:
         stop_reason = StopReason.PRODUCTION_REFUSAL
     _atomic_write(_run_evidence(manifest, report, stop_reason, time.perf_counter() - started), output)

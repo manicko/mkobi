@@ -59,7 +59,6 @@ from mkobi.utils.exceptions import AppException
 from tests.dashboard_packages.theiss_measure_sources import (
     CleanupState,
     allocate_scratch,
-    member_digest,
     read_rss_bytes,
 )
 
@@ -67,6 +66,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_DASHBOARD = "theiss"
 GENERATION = 1
+# The staging copy's block size: the same bound the CLI hashes with, so the copy
+# charges caps and observes cancellation at a steady, small granularity.
+HASH_CHUNK_BYTES = 1 << 20
 
 
 class CapacityState(StrEnum):
@@ -312,20 +314,74 @@ def disposable_context(
     return admission, claim
 
 
+@dataclass(frozen=True)
+class ExpectedMember:
+    """The approved compressed size and digest of one inventory position.
+
+    A run passes the manifest's ordered expectations alongside the paths, so the
+    adapter can hold the staging copy to the approved bytes instead of trusting
+    whatever the file happens to contain at copy time.
+    """
+
+    compressed_bytes: int
+    sha256: str
+
+
 def _stage(
     paths: Sequence[Path],
     staging: BatchStaging,
     admission: BatchAdmission,
+    settings: ManagedBatchSettings,
+    expected: Sequence[ExpectedMember] | None,
     check_cancelled: Callable[[], None] | None,
 ) -> tuple[tuple[int, str], ...]:
-    """Copy each bounded source into the single staging root; hash while copying."""
+    """Copy each source in bounded chunks, charging every cap before each write.
+
+    The copy is the only place the worker's bytes exist, so it is where the
+    approved expectation and the production compressed caps are enforced:
+    before every chunk the cumulative total is checked against
+    ``max_member_compressed_bytes`` and ``max_total_compressed_bytes``, the
+    retained total is never allowed to exceed the approved per-member size, and
+    the cancellation hook runs. Hashing happens on the bytes actually written,
+    so a source that changes under us cannot pass on a stale digest.
+    """
     staged: list[tuple[int, str]] = []
-    for path, declaration in zip(paths, admission.members, strict=True):
+    cumulative = 0
+    for position, (path, declaration) in enumerate(zip(paths, admission.members, strict=True)):
         if check_cancelled is not None:
             check_cancelled()
+        approved = None if expected is None else expected[position]
+        limit = settings.max_member_compressed_bytes
+        if approved is not None:
+            limit = min(limit, approved.compressed_bytes)
         target = staging.create_parent(declaration.original_reference)
-        shutil.copyfile(path, target)
-        staged.append((target.stat().st_size, member_digest(target)))
+        digest = hashlib.sha256()
+        written = 0
+        try:
+            with path.open("rb") as source, target.open("wb") as sink:
+                while True:
+                    if check_cancelled is not None:
+                        check_cancelled()
+                    block = source.read(HASH_CHUNK_BYTES)
+                    if not block:
+                        break
+                    projected = written + len(block)
+                    if projected > limit:
+                        raise CapacityError(
+                            "a source exceeds the approved per-member compressed bound"
+                        )
+                    if cumulative + projected > settings.max_total_compressed_bytes:
+                        raise CapacityError(
+                            "the inventory exceeds the total compressed bound"
+                        )
+                    sink.write(block)
+                    digest.update(block)
+                    written = projected
+            cumulative += written
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+        staged.append((written, digest.hexdigest()))
     return tuple(staged)
 
 
@@ -335,6 +391,31 @@ def _inventory_digest(staged: Sequence[tuple[int, str]]) -> str:
     for size, sha256 in staged:
         digest.update(f"{size}:{sha256}\n".encode("ascii"))
     return digest.hexdigest()
+
+
+def _reconcile(
+    staged: Sequence[tuple[int, str]],
+    expected: Sequence[ExpectedMember] | None,
+) -> CapacityStop | None:
+    """Refuse staged bytes that do not match the approved ordered contents.
+
+    The comparison uses exactly the representation ``_inventory_digest`` folds --
+    ``size:sha256`` per position -- so the adapter and the caller agree on the
+    same ordered-contents digest as well as naming the first disagreeing member.
+    """
+    if expected is None:
+        return None
+    if len(staged) != len(expected):
+        return CapacityStop.SOURCE_CHANGED
+    for (size, sha256), approved in zip(staged, expected, strict=True):
+        if size != approved.compressed_bytes or sha256 != approved.sha256:
+            return CapacityStop.SOURCE_CHANGED
+    return None
+
+
+def _expected_digest(expected: Sequence[ExpectedMember]) -> str:
+    """The ordered-contents digest of the approved expectation."""
+    return _inventory_digest([(member.compressed_bytes, member.sha256) for member in expected])
 
 
 def _tree_bytes(root: Path) -> int:
@@ -426,6 +507,7 @@ def prepare_capacity(
     *,
     settings: ManagedBatchSettings,
     scratch_parent: Path,
+    expected: Sequence[ExpectedMember] | None = None,
     check_cancelled: Callable[[], None] | None = None,
     on_prepared: Callable[[PreparedEvidence], None] | None = None,
     dashboard: str = DEFAULT_DASHBOARD,
@@ -433,11 +515,16 @@ def prepare_capacity(
     """Stage the whole inventory once, then measure one production preparation.
 
     ``settings`` is the caller's explicit ``ManagedBatchSettings`` and is the only
-    source of every production charge. ``check_cancelled`` is consulted during
-    staging and, unchanged, at the production callback. The private scratch child
-    is removed before this function returns, on every path.
+    source of every production charge. ``expected`` carries the approved ordered
+    ``(compressed_bytes, sha256)`` per member; when supplied, the bounded staging
+    copy is held to it and the staged bytes are reconciled against it before
+    ``prepare_batch`` is called. ``check_cancelled`` is consulted during staging
+    and, unchanged, at the production callback. The private scratch child is
+    removed before this function returns, on every path.
     """
     inventory = _validate_inputs(tuple(paths))
+    if expected is not None and len(expected) != len(inventory):
+        raise CapacityError("the approved expectation names a different member count")
     definition = load_dashboard_package(dashboard)
     definition_order = tuple(chart.id for chart in definition.charts)
 
@@ -454,20 +541,30 @@ def prepare_capacity(
     high_water = 0
     try:
         try:
-            staged = _stage(inventory, staging, admission, check_cancelled)
-            prepared = prepare_batch(
-                admission,
-                claim,
-                staging,
-                settings,
-                check_cancelled=check_cancelled,
-            )
+            staged = _stage(inventory, staging, admission, settings, expected, check_cancelled)
+            # The manifest binds the run: a same-size replacement, a grown source
+            # or a short read is refused here, before the production call.
+            disagreement = _reconcile(staged, expected)
+            if disagreement is not None:
+                stop = disagreement
+                logger.info("preparation capacity run stopped: stop=%s", stop.value)
+            else:
+                prepared = prepare_batch(
+                    admission,
+                    claim,
+                    staging,
+                    settings,
+                    check_cancelled=check_cancelled,
+                )
         except CapacityCancelled as cancelled:
             logger.info("preparation capacity run cancelled: %s", cancelled)
             stop, error_code = CapacityStop.CANCELLED, None
         except AppException as refusal:
             stop, error_code = _classify(refusal, settings, staged), str(refusal.code)
             logger.info("preparation capacity run stopped: stop=%s", stop.value)
+        except CapacityError as bound:
+            logger.info("preparation capacity run stopped on a staging bound: %s", bound)
+            stop, error_code = CapacityStop.SOURCE_CHANGED, None
         # The high-water mark is read while every original and intermediate part
         # is still on disk, so it is the true peak the worker would need.
         high_water = _tree_bytes(scratch)

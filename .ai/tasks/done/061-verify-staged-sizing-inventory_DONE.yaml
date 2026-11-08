@@ -1,0 +1,22 @@
+id: '061'
+title: Bind the sizing manifest to the bytes the worker prepares
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: critical
+depends_on: ['044']
+source_reference: .ai/plans/32-theiss-runtime-gate-followups.md
+source_section: Findings and next implementation batch
+files:
+  - path: tests/dashboard_packages/theiss_prepare_capacity.py
+  - path: tests/dashboard_packages/theiss_sizing_cli.py
+  - path: tests/dashboard_packages/test_theiss_prepare_capacity.py
+  - path: tests/dashboard_packages/test_theiss_sizing_cli.py
+changes:
+  - Pass the validated ordered manifest content expectations into the capacity adapter. Copy and hash in bounded chunks into the owned staging files. Before writing each chunk enforce the manifest member expectation and production per-member and total compressed caps. Check cancellation while copying.
+  - Match each staged size and digest against the approved entry before prepare_batch. Preserve the path-aware authorization digest and compare a separately named ordered contents digest computed from the same size and SHA-256 representation on both sides. Return a sanitized typed refusal for disagreement or a short, growing or unreadable source.
+acceptance_criteria:
+  - A same-size replacement after source preflight and an input that grows during copy both stop before prepare_batch. Partial staged files are removed and original files are preserved.
+  - Valid synthetic inputs reach the existing production preparation path and evidence reconciles actual staged bytes with the manifest.
+tests_to_run:
+  - Run test_theiss_prepare_capacity.py and test_theiss_sizing_cli.py in the Linux project test environment.

@@ -365,3 +365,115 @@ def test_the_report_has_an_allow_listed_shape(tmp_path: Path) -> None:
     assert set(payload["counts"]) == set(adapter.COUNTS_KEYS)
     assert all(set(graph) == set(adapter.GRAPH_KEYS) for graph in payload["graphs"])
     assert all(set(member) == set(adapter.MEMBER_KEYS) for member in payload["members"])
+
+# --- The manifest binds the staged bytes -----------------------------------
+
+
+def _expected(paths: tuple[Path, ...]) -> tuple[adapter.ExpectedMember, ...]:
+    return tuple(
+        adapter.ExpectedMember(compressed_bytes=path.stat().st_size,
+                               sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+        for path in paths
+    )
+
+
+def _surviving_scratch_files(scratch_parent: Path) -> list[Path]:
+    if not scratch_parent.exists():
+        return []
+    return [path for path in scratch_parent.rglob("*") if path.is_file()]
+
+
+def _forbid_prepare(calls: list[object]) -> object:
+    def forbidden(*args: object, **kwargs: object) -> None:
+        calls.append(args)
+        pytest.fail("prepare_batch ran on unapproved bytes")
+
+    return forbidden
+
+
+def test_a_same_size_replacement_stops_before_prepare_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Approved bytes replaced by equal-length bytes after preflight are refused.
+
+    The replacement keeps the size the manifest approved, so only the digest can
+    catch it. The run must stop before the production call, leave no partial
+    staged file and leave the (replaced) original untouched.
+    """
+    paths = write_inventory(tmp_path / "inventory", (shared_key_payload("100"),))
+    approved = _expected(paths)
+    replaced = b"X" * len(paths[0].read_bytes())
+    assert len(replaced) == len(paths[0].read_bytes())
+    calls: list[object] = []
+    monkeypatch.setattr(adapter, "prepare_batch", _forbid_prepare(calls))
+    # The source changes after the caller's preflight, before the copy reads it.
+    paths[0].write_bytes(replaced)
+    scratch_parent = tmp_path / "scratch"
+    report = adapter.prepare_capacity(
+        paths,
+        settings=settings(),
+        scratch_parent=scratch_parent,
+        expected=approved,
+    )
+    assert calls == []
+    assert report.state is adapter.CapacityState.STOPPED
+    assert report.stop is adapter.CapacityStop.SOURCE_CHANGED
+    assert _surviving_scratch_files(scratch_parent) == []
+    assert paths[0].read_bytes() == replaced
+
+
+def test_a_source_that_grows_during_copy_stops_before_prepare_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A source growing past the approved size mid-copy is refused before production.
+
+    The growth is real: ``check_cancelled`` runs before every chunk of the copy,
+    so appending to the source from that hook grows the file while the copy that
+    holds it open is still reading. The copy must see more bytes than the
+    manifest approved and refuse before ``prepare_batch``.
+    """
+    payload = shared_key_payload("100")
+    paths = write_inventory(tmp_path / "inventory", (payload,))
+    approved = _expected(paths)
+    target = paths[0]
+    calls: list[object] = []
+    monkeypatch.setattr(adapter, "prepare_batch", _forbid_prepare(calls))
+    # Two blocks, so the hook fires at least once mid-copy.
+    monkeypatch.setattr(adapter, "HASH_CHUNK_BYTES", max(len(payload) // 3, 1))
+    grown = {"done": False}
+
+    def grow_mid_copy() -> None:
+        if not grown["done"]:
+            grown["done"] = True
+            with target.open("ab") as more:
+                more.write(b"Y" * 4096)
+
+    scratch_parent = tmp_path / "scratch"
+    report = adapter.prepare_capacity(
+        paths,
+        settings=settings(),
+        scratch_parent=scratch_parent,
+        expected=approved,
+        check_cancelled=grow_mid_copy,
+    )
+    assert grown["done"] is True
+    assert calls == []
+    assert report.state is adapter.CapacityState.STOPPED
+    assert report.stop is adapter.CapacityStop.SOURCE_CHANGED
+    assert _surviving_scratch_files(scratch_parent) == []
+    # The original is never rewritten by the adapter.
+    assert target.stat().st_size == len(payload) + 4096
+
+
+def test_matching_expected_bytes_reach_prepare_batch(tmp_path: Path) -> None:
+    """The approved expectation still lets a valid inventory reach production."""
+    paths = write_inventory(tmp_path / "inventory", (shared_key_payload("100"),))
+    expected = _expected(paths)
+    report = adapter.prepare_capacity(
+        paths,
+        settings=settings(),
+        scratch_parent=tmp_path / "scratch",
+        expected=expected,
+    )
+    assert report.state is adapter.CapacityState.COMPLETE
+    assert report.content_digest == adapter._expected_digest(expected)
