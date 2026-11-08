@@ -20,3 +20,13 @@ acceptance_criteria:
   - "Both methods return Dashboard | None under strict mypy and existing package permission and legacy upload protection tests pass."
 tests_to_run:
   - "Run the container typecheck and the focused package provisioning and managed ingestion API tests."
+
+# Tech Lead addendum, 2026-11-08. The validated implementation deviates from the
+# `changes` text above for a verified reason: the typecheck gate runs with
+# `follow_imports = "skip"`, so SQLAlchemy results are `Any` and
+# `(await db.execute(...)).scalar_one_or_none()` both fails to type and breaks the
+# AsyncMock(spec=AsyncSession) test doubles used by tests/test_graph_service.py and
+# tests/test_data_worker.py. The accepted shape is an explicitly annotated local:
+#   dashboard: Dashboard | None = await db.scalar(...)
+# Regression scope for this task additionally includes tests/test_graph_service.py
+# and tests/test_data_worker.py. See validation-048-058.md (Recheck, FIX 1).

@@ -60,7 +60,14 @@ Two Validator warnings were also closed: the inert `@vitest-environment` directi
 
 ## Open problems
 
-### P-01 · `typecheck` is red at HEAD with 12 pre-existing mypy errors — S1
+### P-01 · `typecheck` is red at HEAD with 12 pre-existing mypy errors — S1 — **RESOLVED**
+
+**Resolved** by 048–052 (`3543441b`, `ea5797a5`, `a22ce80a`, `3667e88b`, `691eee36`):
+`.\Makefile.ps1 typecheck` now reports **0 errors in 144 source files**. Task 049 required
+a re-validation because the first fix (`db.execute(...).scalar_one_or_none()`) broke 13
+tests that use `AsyncMock(spec=AsyncSession)`; the accepted shape is an explicitly
+annotated `await db.scalar(...)` local (`09e40374`), which keeps the type contract without
+changing runtime behaviour.
 
 `.\Makefile.ps1 typecheck` fails on the whole tree, so the gate cannot certify any
 change, including this batch. The same 12 errors exist at the batch baseline
@@ -75,7 +82,12 @@ Impact: a red gate trains reviewers to ignore it; new type errors will not be no
 Recommended action: one dedicated, behaviour-preserving typing task (or a small series)
 per module, with no feature work bundled. Do not lower mypy strictness to make it green.
 
-### P-02 · Three pre-existing Python test failures — S2
+### P-02 · Three pre-existing Python test failures — S2 — **RESOLVED**
+
+**Resolved** by 053 (`61b12c8a`, the wiring test now wraps a real lazy `AsyncEngine`) and
+054 (`e5ac79ff`, `readable` projects `Dashboard.config` by id instead of loading the entity
+and its `selectin` relationships). Both aggregate-read tests pass alone and together with
+`test_db_pool.py` in both file orders; the guarded read drops from 14 statements to 2.
 
 Full suite result: **3 failed, 2675 passed, 1 deselected** (978 s). All three reproduce
 from the baseline tree, and the batch does not touch the involved modules.
@@ -92,7 +104,14 @@ fix `test_db_pool.py` first (production contract vs. fake engine), then make the
 aggregated-read tests order-independent (isolate the engine/pool fixture or assert on
 the statement log of the single request).
 
-### P-03 · Frontend full-suite flakes — S3
+### P-03 · Frontend full-suite flakes — S3 — **PARTIALLY RESOLVED**
+
+**Named case resolved** by 055 (`7209db3b`, `b7021bd4`): the pagination case now
+synchronises on request shape, passes 5/5 isolated runs and 101 tests pass with
+`ManagedDashboardFilters.test.tsx`. The remaining full-suite timeouts under host
+contention and the sibling flakes are tracked by task 068
+(`068-stabilize-dashboard-candidate-integration.yaml`); P-03 must not be closed on 055
+alone.
 
 `ManagedDashboardView.test.tsx` (candidate pagination beyond 200) and, in one run,
 `ManagedDashboardFilters.test.tsx` fail under full-suite load and pass in isolation.
@@ -115,7 +134,12 @@ installed contract is not yet proven with a real candidate. Recommended action: 
 045 under `G-B07`, using an operator-supplied lock-verified wheelhouse; record the
 artifact identity and keep `G-INSTALLED` blocked until it passes.
 
-### P-05 · The `httpx.RequestError` adapter clause is not mutation-proven — S3
+### P-05 · The `httpx.RequestError` adapter clause is not mutation-proven — S3 — **RESOLVED**
+
+**Resolved** by 056 (`e0f48886`): the new test drives `_HttpxTransport.fetch` directly
+through a real `httpx.Client` with a `MockTransport` raising `httpx.ConnectError` and
+`httpx.ReadTimeout`. Removing the concrete adapter clause makes the test fail; the
+probe-level fallback is no longer the only guard.
 
 Task 041 normalizes failures at two levels: `_HttpxTransport.fetch`
 (`except (httpx.RequestError, OSError)`) and re-normalization inside `_request`.
@@ -127,7 +151,14 @@ Recommended action: either add a test that exercises `_HttpxTransport.fetch` dir
 with a real HTTPX error class, or remove the redundant clause and keep a single,
 tested normalization point.
 
-### P-06 · The live probe does not cover the `.zip` upload member name (D2-0) — S2
+### P-06 · The live probe does not cover the `.zip` upload member name (D2-0) — S2 — **RESOLVED**
+
+**Resolved as verification** by 057 (`6671ba40`). The product contract is confirmed and
+pinned: `.csv` and `.csv.gz` remain the only admitted kinds; a `.zip` name or an
+unsupported kind is refused with `422`, `application/problem+json`,
+`code=VALIDATION_ERROR` and an `errors` array, with no durable
+`IngestionBatch`/`IngestionBatchMember` row. The live probe now submits the refusal case
+before the valid fixture and stops on unexpected acceptance.
 
 The probe uploads a `.csv` member name. The known D2-0 defect concerns `.zip`
 upload-name admission and is not exercised by any probe test. Task 041 fixed
@@ -149,6 +180,9 @@ Impact: latent, not current. Recommended action: keep the one-test invariant vis
 `docs/06-backend/testing.md` (done) and add a cheap meta-test asserting that every test
 touching a real build/install carries the marker.
 
+**Status 2026-11-08:** accepted with no action by plan 31 — the opt-in selection contract
+and the existing gate evidence are sufficient; the invariant stays documented.
+
 ### P-08 · Host `libmagic` is absent, so Python proof runs are container-only — S3
 
 A host `uv run pytest` cannot collect any module whose import graph reaches
@@ -162,6 +196,9 @@ whole sizing workstream is therefore container-only on this machine.
 Recommended action: document the constraint where it already is, and keep the
 `.\Makefile.ps1 test-select` path as the only supported invocation for those modules.
 
+**Status 2026-11-08:** accepted as the supported proof boundary and documented by 058;
+the installed-release harness is explicitly a Linux-shell/container path.
+
 ### P-09 · The installed-release harness hard-codes `/bin/bash` — S3
 
 `theiss_installed_release_check.py` builds and probes through POSIX shell scripts, so
@@ -171,7 +208,12 @@ Impact: the harness is container-only on this machine, which compounds P-04.
 Recommended action: keep it container-only (acceptable), or parameterize the shell so
 the deterministic subset runs natively.
 
-### P-10 · Stale task path reference in `docs/06-backend/testing.md` — S4
+**Status 2026-11-08:** accepted as the supported boundary and documented by 058.
+
+### P-10 · Stale task path reference in `docs/06-backend/testing.md` — S4 — **RESOLVED**
+
+**Resolved** by 058 (`d8bdc78c`): the reference now names the live
+`.ai/tasks/todo/028-apply-approved-import-bounds.yaml` and links the sizing gate plan.
 
 The document points at `.ai/tasks/todo/028-apply-approved-import-bounds.md`; the live
 file is `.yaml` and the `.md` was removed in the conversion. The docs pass
@@ -180,7 +222,10 @@ deliberately did not edit `.ai/` ownership.
 Impact: a dead link for the next reader. Recommended action: update the reference to
 the `.yaml` path in a docs-only commit.
 
-### P-11 · Pre-existing broken relative links in `docs/07-frontend/architecture.md` — S4
+### P-11 · Pre-existing broken relative links in `docs/07-frontend/architecture.md` — S4 — **RESOLVED**
+
+**Resolved** by 058 (`d8bdc78c`): the three `../../` prefixes are corrected to `../` and
+all local links in the edited documents resolve.
 
 `../../01-auth/...`, `../../03-processing/...` and `../../00-overview/...` do not
 resolve from `docs/07-frontend/`. Confirmed at HEAD and unrelated to the batch.
@@ -215,6 +260,10 @@ Tasks 042–044 address defects that make the current capacity evidence unsound:
    offline way to execute the real 35-member inventory (044, 047).
 
 ## Definition of done for this report
+
+Status at 2026-11-08: `typecheck` is green; P-02, P-05, P-06, P-10 and P-11 are closed;
+P-03 is partially closed with the sibling flakes owned by task 068; P-04 and P-12 remain
+bound to the Codex gates (`G-B07`, `G-INSTALLED`, `G-SIZING`).
 
 This report can be closed when:
 
