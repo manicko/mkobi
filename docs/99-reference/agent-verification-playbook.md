@@ -58,7 +58,7 @@ budgets.
 
 **Preconditions.**
 
-- Test stack up: `.\Makefile.ps1 test-up` (test-db on host port 5434, test-redis
+- Test stack up: `.\Makefile.ps1 test-up` (test-db on host port 15434, test-redis
   on 6381). The canonical gate is containerised: `.\Makefile.ps1 test` /
   `test-select`.
 - **libmagic limitation.** The image installs `libmagic1`; the Windows host does
@@ -80,7 +80,8 @@ budgets.
 - **Never share `MKOBI_TEST_RUN_ID` between concurrent runs**: they would share
   one database and the first to finish would drop it out from under the second.
 - The test stack must be up for a host run (`tests/conftest.py` points at
-  `localhost:5434`).
+  `localhost:15434` by default; export `TEST_DB_HOST_PORT` to move it, or set an
+  explicit `DATABASE__PORT`, which always wins).
 
 **Rate-limit budgets (dual-bound, fail-closed).** The limiter applies to agents
 exactly as to humans; a scripted client that hammers auth surfaces locks itself
