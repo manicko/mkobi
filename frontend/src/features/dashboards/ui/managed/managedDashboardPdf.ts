@@ -91,7 +91,7 @@ export const MANAGED_PDF_GLYPH_FILTER = /\p{Cc}|\p{Cn}/u
 // Public shapes
 // ---------------------------------------------------------------------------
 
-/** One leaf of pdfmake content: text or an image, with the properties used here. */
+/** One leaf of pdfmake content: text or an image. */
 export interface ManagedPdfContentLeaf {
   text?: string
   image?: string
@@ -103,7 +103,18 @@ export interface ManagedPdfContentLeaf {
   preserveLeadingSpaces?: boolean
   lineHeight?: number
   margin?: readonly number[]
-  pageBreak?: 'before'
+  [property: string]: unknown
+}
+
+/**
+ * One planned page. pdfmake 0.3.13 accepts a page as a `stack` of leaves and
+ * rejects a bare `{ content }` node (`Unrecognized document structure`), so the
+ * vertical order of a page is modelled as `stack` and this type has no other
+ * container shape.
+ */
+export interface ManagedPdfPageNode {
+  stack: ManagedPdfContentLeaf[]
+  /** The page explicitly starts a new PDF page; absent on the first page. */
   [property: string]: unknown
 }
 
@@ -115,7 +126,7 @@ export interface ManagedPdfDocDefinition {
   info: Record<string, string>
   defaultStyle: { font: 'Roboto'; fontSize: number; lineHeight: number }
   images: Record<string, string>
-  content: ManagedPdfContentLeaf[]
+  content: ManagedPdfPageNode[]
 }
 
 /** The one error a caller must handle; a setup problem, not a data refusal. */
@@ -457,7 +468,7 @@ function contextLines(snapshot: ManagedExportSnapshotV1): string[] {
 }
 
 /** The content leaves of one planned page, in the plan's block order. */
-function pageLeaves(
+function plannedPageLeaves(
   page: ManagedPdfPage,
   firstPage: boolean,
   snapshot: ManagedExportSnapshotV1,
@@ -537,16 +548,14 @@ export function managedPdfDocumentDefinition(input: ManagedPdfDefinitionInput): 
   const registered: Record<string, string> = {}
   for (const [chartId, dataUrl] of images) registered[chartId] = dataUrl
 
-  const content: ManagedPdfContentLeaf[] = []
+  const content: ManagedPdfPageNode[] = []
   input.plan.pages.forEach((page, index) => {
-    const leaves = pageLeaves(page, index === 0, input.snapshot, images)
-    // pdfmake wraps a multi-element array in an implicit column; a non-breaking
-    // single element keeps the planned vertical order on every page.
-    const pageNode: ManagedPdfContentLeaf = {
-      content: leaves.length === 1 ? leaves[0] : leaves,
-    }
-    if (index > 0) pageNode.pageBreak = 'before'
-    content.push(pageNode)
+    const leaves = plannedPageLeaves(page, index === 0, input.snapshot, images)
+    // pdfmake 0.3.13 rejects a bare nested `{ content }` node as a page
+    // (`Unrecognized document structure`) and accepts a `stack` of leaves, so
+    // the planned vertical order of a page is its stack. Every page after the
+    // first carries pdfmake's own `pageBreak`, so the boundary is explicit.
+    content.push(index === 0 ? { stack: leaves } : { stack: leaves, pageBreak: 'before' })
   })
 
   return {

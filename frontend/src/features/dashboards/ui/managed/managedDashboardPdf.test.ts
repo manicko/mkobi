@@ -250,11 +250,20 @@ function pagePlan(frozen: ManagedExportSnapshotV1): ManagedPdfPagePlan {
 function imageList(
   frozen: ManagedExportSnapshotV1,
   plan: ManagedPdfPagePlan = pagePlan(frozen),
+  dataUrl: string = PNG_DATA_URL,
 ): ManagedExportPdfRequest['images'] {
   return plan.pages
     .flatMap((page) => page.blocks.flatMap((block) => (block.kind === 'chart' ? [block.position.chartId] : [])))
-    .map((chartId) => ({ chartId, dataUrl: PNG_DATA_URL }))
+    .map((chartId) => ({ chartId, dataUrl }))
 }
+
+/**
+ * A real 16x16 RGB PNG: pdfmake's `getBuffer` path compresses PNG pixels with a
+ * Web Worker, which the jsdom test environment does not provide, so the real
+ * encoder is exercised through `getBuffer` on an image it can split itself.
+ */
+const REAL_PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAABjklEQVR42g3LkQJAIQxA0XAYDodhOByG4XAYhuH99PeOn9Ya0ugNbVhjNGbDG9FYjd3IRjVO4zZeozVBhC6oYMIQpuBCCEvYQgolHOEKT/7QkU7vaMc6ozM73onO6uxOdqpzOrfz+h8UUbqiiilDmYoroSxlK6mUcpSrPP2DIUY31DBjGNNwI4xlbCONMo5xjWd/GMigD3RggzGYAx/EYA32IAc1OIM7eOMPE5n0iU5sMiZz4pOYrMme5KQmZ3Inb/7BEac76pgznOm4E85ytpNOOce5zvM/BBL0QAMLRjADDyJYwQ4yqOAEN3jxh4Us+kIXthiLufBFLNZiL3JRi7O4i7f+sJFN3+jGNmMzN76JzdrsTW5qczZ38/YfEkl6ooklI5mJJ5GsZCeZVHKSm7z8QyFFL7SwYhSz8CKKVewiiypOcYtXfzjIoR/0YIdxmAc/xGEd9iEPdTiHe3jnDxe59Ite7DIu8+KXuKzLvuSlLudyL+/+4SGP/tCHPcZjPvwRj/XYj3zU4zzu4z0+C0f4ARbfv+oAAAAASUVORK5CYII='
 
 /** The definition a passing build produces; a builder refusal throws instead. */
 function documentOf(result: ReturnType<typeof managedPdfDocumentDefinition>): ManagedPdfDocDefinition {
@@ -276,6 +285,26 @@ function nodes(content: unknown): Node[] {
   return (Array.isArray(content) ? content : [content]).filter(
     (entry): entry is Node => entry !== null && typeof entry === 'object',
   )
+}
+
+/** The leaves of one planned page node; a page is a valid `{ stack }` node. */
+function pageNodes(node: Node): Node[] {
+  return nodes(node.stack)
+}
+
+/** Every page node of the document, each asserted to be the valid stack shape. */
+function pages(doc: ManagedPdfDocDefinition): Node[] {
+  const content = nodes(doc.content)
+  for (const page of content) {
+    expect(Array.isArray(page.stack)).toBe(true)
+    expect(page.content).toBeUndefined()
+  }
+  return content
+}
+
+/** A page's leaves; a page is the valid `{ stack }` node, never a nested content. */
+function contentLeaves(page: Node): Node[] {
+  return pageNodes(page)
 }
 
 function textOf(node: Node): string {
@@ -397,15 +426,19 @@ describe('managed dashboard PDF — document definition', () => {
     const frozen = snapshot()
     const plan = pagePlan(frozen)
     const doc = build(frozen, plan)
-    const content = nodes(doc.content)
+    const content = pages(doc)
 
     // One page-break separator between consecutive pages, never before the first.
     const breaks = content.filter((node) => node.pageBreak === 'before').length
     expect(breaks).toBe(plan.pageCount - 1)
     expect(content[0].pageBreak).toBeUndefined()
+    // Every later page declares its own break explicitly, in plan order.
+    expect(content.map((page) => page.pageBreak)).toEqual(
+      content.map((_page, index) => (index === 0 ? undefined : 'before')),
+    )
 
     // The context lines open the first page's content, after the document title.
-    const firstPageLeaves = nodes(content[0].content)
+    const firstPageLeaves = contentLeaves(content[0])
     expect(firstPageLeaves.slice(0, 3).map(textOf)).toEqual([
       'Рынок и динамика — панель показателей',
       'Аудитория: Аудитория · Палитра: Палитра D · Год структуры: 2026',
@@ -423,7 +456,7 @@ describe('managed dashboard PDF — document definition', () => {
         if (block.kind === 'chart') expected.push(...block.captionLines)
         if (block.kind === 'status') expected.push(...block.captionLines, block.statusText)
       }
-      const textLeaves = nodes(content[page.number - 1].content)
+      const textLeaves = contentLeaves(content[page.number - 1])
         .filter((leaf) => typeof leaf.text === 'string' && typeof leaf.image !== 'string')
       const actual = textLeaves.slice(page.number === 1 ? opener : 0)
       expect(actual.map(textOf)).toEqual(expected)
@@ -450,7 +483,7 @@ describe('managed dashboard PDF — document definition', () => {
     const allImages: { image: string; preceding: string[] }[] = []
     for (const page of content) {
       const preceding: string[] = []
-      for (const leaf of nodes(page.content)) {
+      for (const leaf of contentLeaves(page)) {
         if (typeof leaf.image === 'string') allImages.push({ image: leaf.image, preceding: [...preceding] })
         else if (typeof leaf.text === 'string') preceding.push(leaf.text)
       }
@@ -479,8 +512,8 @@ describe('managed dashboard PDF — document definition', () => {
 
     // Every planned chart block is placed at exactly its fitted size, ratio intact.
     const planned = plan.pages.flatMap((page) => page.blocks.flatMap((block) => (block.kind === 'chart' ? [block] : [])))
-    const rects = nodes(doc.content).flatMap((page) =>
-      nodes(page.content)
+    const rects = pages(doc).flatMap((page) =>
+      contentLeaves(page)
         .filter((leaf) => typeof leaf.image === 'string')
         .map((leaf) => {
           const fit = leaf.fit as readonly number[]
@@ -508,8 +541,8 @@ describe('managed dashboard PDF — document definition', () => {
     const doc = build(withPlaceholder, plan)
 
     // The card is a filled text panel; its caption and status text are both present.
-    const panels = nodes(doc.content)
-      .flatMap((page) => nodes(page.content))
+    const panels = pages(doc)
+      .flatMap((page) => contentLeaves(page))
       .filter((leaf) => typeof leaf.text === 'string' && leaf.fillColor === MANAGED_PDF_PANEL_FILL)
     expect(panels).toHaveLength(1)
     expect(textOf(panels[0])).toBe('Хронометражи\nNo data available for this chart')
@@ -758,6 +791,79 @@ describe('managed dashboard PDF — lazy encoder port', () => {
     const doc = fake.definitions()[0] as unknown as ManagedPdfDocDefinition
     expect(doc.pageSize).toBe('A3')
     expect(doc.info[MANAGED_DASHBOARD_PDF_SNAPSHOT_KEY]).toBe(frozen.serialized)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Real pdfmake artifact
+//
+// The injected-port cases above replace the only seam (`loadPdfMake`), so they
+// cannot see pdfmake's own document preprocessor — which is exactly where the
+// nested `{ content }` page node failed (`Unrecognized document structure`).
+// The cases below load the pinned pdfmake 0.3.13 build and its bundled fonts
+// for real and assert the encoded PDF bytes and its planned page breaks.
+// ---------------------------------------------------------------------------
+
+interface RealPdfMakeBuild {
+  createPdf: (definition: object) => { getBlob: () => Promise<Blob> }
+  addVirtualFileSystem: (vfs: Record<string, string>) => void
+}
+
+/** The rendered PDF page objects, which is what "a break happened" means in bytes. */
+function pdfPageCount(bytes: string): number {
+  return bytes.match(/\/Type\s*\/Page\b(?!s)/g)?.length ?? 0
+}
+
+// pdfmake 0.3.13 compresses PNG bytes through a Web Worker, and the shared jsdom
+// environment has none; the pinned build is a browser bundle, so this suite runs
+// in the Node environment where the real encoder can produce real PDF bytes.
+// @vitest-environment node
+describe('managed dashboard PDF — real pdfmake encoder', () => {
+  it('encodes a multi-page document through the pinned pdfmake build', async () => {
+    const build = requireFromFrontend('pdfmake/build/pdfmake') as RealPdfMakeBuild
+    const vfsModule = requireFromFrontend('pdfmake/build/vfs_fonts') as
+      | Record<string, string>
+      | { default: Record<string, string> }
+    const fonts = (vfsModule as { default?: Record<string, string> }).default ?? (vfsModule as Record<string, string>)
+    const plan = pagePlan(snapshot())
+    // The contract is at least two EXPLICITLY planned pages.
+    expect(plan.pageCount).toBeGreaterThanOrEqual(2)
+
+    const loader = () => Promise.resolve({ pdfMake: build, fonts })
+    const encoder = createManagedDashboardPdfEncoder({ loadPdfMake: loader })
+    const frozen = snapshot()
+    const outcome = await encoder.encode({
+      snapshot: frozen,
+      images: imageList(frozen, plan, REAL_PNG_DATA_URL),
+      viewport: { ...MANAGED_PDF_VIEWPORT },
+      plan,
+    })
+
+    // The public callable encoder resolves a real PDF blob; the nested-content
+    // page node made pdfmake 0.3.13 reject every non-empty document.
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok) throw new Error(`expected an encoded PDF, got ${JSON.stringify(outcome)}`)
+
+    const bytes = Buffer.from(await outcome.blob.arrayBuffer())
+    const text = bytes.toString('latin1')
+    expect(bytes.subarray(0, 5).toString('latin1')).toBe('%PDF-')
+    // The REAL encoder emitted exactly one PDF page per planned page — that is
+    // only possible if every planned `{stack}` page node was accepted and every
+    // planned `pageBreak` was honoured. A nested `{content}` node made pdfmake
+    // 0.3.13 throw, so a single-page or failed document would fail here.
+    expect(pdfPageCount(text)).toBe(plan.pageCount)
+    expect(plan.pageCount).toBeGreaterThanOrEqual(2)
+
+    // The document definition the encoder handed pdfmake is the valid node shape:
+    // a `stack` per planned page, with an explicit `pageBreak` after the first.
+    const definition = managedPdfDocumentDefinition({ plan, snapshot: frozen, images: imageList(frozen, plan) })
+    if (isManagedPdfFailure(definition)) throw new Error(definition.reason)
+    for (const [index, node] of definition.content.entries()) {
+      expect(Array.isArray(node.stack)).toBe(true)
+      expect(node.content).toBeUndefined()
+      expect(node.pageBreak).toBe(index === 0 ? undefined : 'before')
+    }
+    expect(definition.info[MANAGED_DASHBOARD_PDF_SNAPSHOT_KEY]).toBe(frozen.serialized)
   })
 })
 
