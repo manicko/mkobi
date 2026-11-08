@@ -97,7 +97,7 @@ Client → FastAPI (port 8000)
             ├── /api/*    → REST API handlers
             ├── /static/ → React SPA build output (frontend/dist/)
             ├── /{login|register|dashboards|dashboard|admin|profile}[/*] → React SPA index.html
-            └── unknown paths → RFC 7807 404 NotFoundException
+            └── unknown paths → RFC 9457 404 NotFoundException
 ```
 
 **Steps:**
@@ -114,7 +114,7 @@ Client → FastAPI (port 8000)
     The backend mounts `frontend/dist/` as static files and serves only the SPA-owned
 top-level segments — `login`, `register`, `dashboards`, `dashboard`, `admin`,
 `profile` (see `src/mkobi/app.py::SPA_TOP_LEVEL_SEGMENTS`) — to the React
-`index.html` for client-side routing. Unknown paths return RFC 7807 `404
+`index.html` for client-side routing. Unknown paths return RFC 9457 `404
 NotFoundException` rather than a fallback HTML page, so a bare `HTTPException` is
 never raised on the catch-all path.
 
@@ -649,6 +649,17 @@ this section records the deployment consequence and the gate that keeps it true.
   ```
 
   A successful run is the installed-wheel evidence `G-INSTALLED` requires.
+- **API and worker role parity.** The isolated-wheel stages prove the artefact
+  carries its resources; they cannot prove the deployed API and worker images run
+  the same candidate. That is a separate invocation of the same harness:
+  `collect_role_evidence` runs one sanitised, `--network none`, no-checkout-mount
+  probe inside each candidate image and reports the artefact identity, package and
+  processor identity, declared and observed queue, Alembic head and a disposable
+  staging-root handshake — never a credential or a source path.
+  `compare_role_reports` then rejects a source-shadowed role and a disagreeing
+  artefact, processor, queue, migration head or staging handshake. The live
+  image run is operator-owned; the harness ships the ready commands and the
+  parity logic unit-tested on synthetic reports.
 - **Do not "fix" it by changing the image.** The artefact contract belongs in
   `pyproject.toml` (namespace discovery) and in the wheel membership tests, not in
   an image build step.

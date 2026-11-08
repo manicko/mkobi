@@ -499,7 +499,7 @@ The FastAPI application includes a `SecurityHeadersMiddleware` in `core/security
 
 ## Error Response Format
 
-All API error responses follow the RFC 7807 Problem Details format with a machine-readable `code`
+All API error responses follow the RFC 9457 Problem Details format with a machine-readable `code`
 field. This enables programmatic error handling on the frontend and simplifies
 monitoring/alerting on the backend.
 
@@ -543,7 +543,7 @@ indistinguishable from a wrong password because both share the detail `"Invalid 
 
 - [Authentication API](../01-auth/auth-api.md) — Auth endpoint security, rate limiting details
 - [Access Control](access-control.md) — Dashboard-level permission enforcement model
-- [Error Format](error-format.md) — RFC 7807 error response format and ErrorCode reference
+- [Error Format](error-format.md) — RFC 9457 error response format and ErrorCode reference
 - [Frontend Security](../07-frontend/frontend-security.md) — JWT handling, CORS, file upload security
 - [Configuration](../06-backend/configuration.md) — Secrets management, environment variables
 - [Processing API](../03-processing/processing-api.md) — Upload security constraints and rate limiting

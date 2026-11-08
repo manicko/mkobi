@@ -525,7 +525,7 @@ for what does and does not reach that GIN index.
 A submitted value is additionally checked for **admissibility** before any branch is
 taken: a `range`-declared key is refused by name whatever the value's shape, and a
 `list` is refused by name on any key not declared `multiselect`. Both refusals are
-`422` RFC 7807 responses carrying `{filter, declared_type, reason}` in `details`. The
+`422` RFC 9457 responses carrying `{filter, declared_type, reason}` in `details`. The
 full rule, and the **bound** that a two-string value on an undeclared filter is
 indistinguishable from a two-value multiselect, are documented once in
 [Processing API → Filter values and admissibility](../03-processing/processing-api.md#filter-values-and-admissibility).

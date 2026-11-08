@@ -200,7 +200,7 @@ CREATE TABLE processing_logs (
 | `message`     | `VARCHAR(1000)` | Nullable                                 | Status or fixed failure-class message |
 | `started_at`  | `TIMESTAMPTZ`   | Nullable                                 | Processing start timestamp     |
 | `finished_at` | `TIMESTAMPTZ`   | Nullable                                 | Processing end timestamp       |
-| `error_code`  | `VARCHAR(50)`   | Nullable                                 | Machine-readable `ErrorCode` for RFC 7807 reporting |
+| `error_code`  | `VARCHAR(50)`   | Nullable                                 | Machine-readable `ErrorCode` for RFC 9457 reporting |
 | `detail`      | `VARCHAR(1000)` | Nullable                                 | Structured, client-facing failure detail (e.g. names of skipped charts); never raw exception text |
 
 **ENUM type:** `processing_status` = `('started', 'queued', 'uploaded', 'processing', 'completed', 'failed')`

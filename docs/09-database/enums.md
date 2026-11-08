@@ -49,7 +49,7 @@ All fixed values in the system are defined as `StrEnum` classes in `src/mkobi/mo
 | 17 | `ComponentSize`          | `sm`, `md`, `lg`                                | —                     | `Layout vocabulary only (not enforced)` |
 | 18 | `LeaseAcquisitionResult` | `acquired`, `not_acquired`, `unreachable`       | —                     | Redis reconciler lease acquisition |
 | 19 | `ReconcilerLeaseState`   | `unknown`, `holder`, `not_holder`, `unprotected` | —                    | Redis reconciler lease reporting  |
-| 20 | `ErrorCode`              | `UPPER_SNAKE_CASE` API error codes              | —                     | RFC 7807 error responses          |
+| 20 | `ErrorCode`              | `UPPER_SNAKE_CASE` API error codes              | —                     | RFC 9457 error responses          |
 | 21 | `DashboardQueryGroupKind` | `brand`, `others` | — | Managed chart display groups |
 | 22 | `DashboardQueryRowStatus` | `complete`, `empty`, `output_limit`, `unavailable` | — | Managed chart result availability |
 | 23 | `DashboardQueryCoverage` | `observed_only` | — | Managed query coverage reporting |

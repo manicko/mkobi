@@ -27,7 +27,7 @@ to run each capability end-to-end against a live stack without a browser.
 Every recipe gives: preconditions, a disposable-identity bootstrap, the exact
 HTTP calls (method, raw path with the shared `/api/v1` prefix, JSON body where
 applicable), the expected success status and response model, the expected
-RFC 7807 error `code` for the key negative cases, and the twin pytest module(s)
+RFC 9457 error `code` for the key negative cases, and the twin pytest module(s)
 that prove the same pathway. An agent following a recipe should never have to
 read the route or test tree to get a call right.
 
@@ -39,7 +39,7 @@ identical rate limits — no privileged access, no API keys, no bypasses.
 - **Capability map is the inventory.** Endpoint, gate, response model, and twin
   test come from [api-capability-inventory.md](api-capability-inventory.md);
   recipes cite it and do not restate the full table.
-- **Error contract is RFC 7807.** Every failure is `application/problem+json`
+- **Error contract is RFC 9457.** Every failure is `application/problem+json`
   with a stable `code` from the `ErrorCode` `StrEnum`. See
   [error-handling-guide.md](error-handling-guide.md).
 - **Verification is browserless.** Recipes use `httpx` (any HTTP client works)
@@ -95,7 +95,7 @@ is not locked out by one user):
 | Upload | `POST /api/v1/upload/{dashboard_id}` | 100 (per uploader) | 3600s |
 | Client errors | `POST /api/v1/client-errors` | 100 (per peer) | 3600s |
 
-**Backoff expectation.** A `429` carries the RFC 7807 `code`
+**Backoff expectation.** A `429` carries the RFC 9457 `code`
 `RATE_LIMIT_EXCEEDED` and, when known, a `Retry-After` header. Scripted clients
 must back off for at least `Retry-After`; identifiers are digested (SHA-256
 prefix), so rotating accounts does not escape the per-peer bound.
@@ -106,7 +106,7 @@ at session end. Agents must clean their own scratch; recipes never write outside
 `.ai/tmp` for scratch artifacts.
 
 **Error chain.** Parse failures via [error-handling-guide.md](error-handling-guide.md)
-(the same RFC 7807 chain the frontend uses).
+(the same RFC 9457 chain the frontend uses).
 
 **Twin tests.** [docs/06-backend/testing.md](../06-backend/testing.md) is the
 SSOT for the per-run database; `tests/conftest.py`; `Makefile.ps1` targets.
@@ -137,7 +137,7 @@ stack's bootstrap admin** — mint your own identities per run.
 as `Authorization: Bearer <access_token>`. A successful `refresh` rotates the
 cookie. `change-password` revokes every outstanding session for the user.
 
-**Negative cases (RFC 7807 `code`).**
+**Negative cases (RFC 9457 `code`).**
 
 - `POST /auth/login` with a wrong password → 401 `AUTHENTICATION_FAILED`.
 - `POST /auth/refresh` with no cookie → 401 `AUTHENTICATION_FAILED`.
@@ -570,9 +570,11 @@ npm --prefix frontend run test -- src/features/dashboards/model/managedDashboard
 - The PNG carries exactly one `iTXt` chunk, keyword `mkobi.export.snapshot.v1`,
   holding the snapshot from `captureManagedExportSnapshot`. The PDF carries the
   same string under `info.MKOBIExportSnapshotV1`.
-- The PDF is planned (≤2 charts per page, 9 pt label floor, ≤24 pages) and encoded
-  in the browser. There is no server-side export call to make: a recipe that
-  "exports via the API" does not exist and would be wrong.
+- The PDF is planned (≤2 charts per page, measured title/context/status/caption
+  lines, 9 pt label floor, ≤24 pages) and encoded in the browser; the screen, PNG
+  and PDF figures share one builder but render through two typography profiles.
+  There is no server-side export call to make: a recipe that "exports via the
+  API" does not exist and would be wrong.
 
 **Managed batch — what to assert.**
 
@@ -645,8 +647,9 @@ remained in the test cluster) and the scratch container was removed.
   response model, and twin test per operation (this playbook's backbone), plus the
   client-side capabilities and the Python verification harnesses.
 - [Testing](../06-backend/testing.md) — per-run databases, the browserless
-  verification tiers, and the two known deliberate red signals.
-- [Error handling guide](error-handling-guide.md) — RFC 7807 contracts and codes.
+  verification tiers, the known deliberate red signal and the explicit installed
+  release gate.
+- [Error handling guide](error-handling-guide.md) — RFC 9457 contracts and codes.
 - [Swagger UI guide](swagger.md) — the interactive OpenAPI surface per tier.
 - [Testing](../06-backend/testing.md) — per-run databases and the browserless
   verification tiers.

@@ -23,7 +23,7 @@ The health check API provides endpoints for monitoring application availability 
 
 **Base path:** `/`
 
-**Auth level:** Public for `/health`. `/health/detailed` **requires an administrator** (`D-15-G` / `SECB-4`): an unauthenticated caller receives `401` and an authenticated non-admin receives `403`, both via the RFC 7807 error path.
+**Auth level:** Public for `/health`. `/health/detailed` **requires an administrator** (`D-15-G` / `SECB-4`): an unauthenticated caller receives `401` and an authenticated non-admin receives `403`, both via the RFC 9457 error path.
 
 ---
 

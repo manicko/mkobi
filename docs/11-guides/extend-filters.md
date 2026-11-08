@@ -56,7 +56,7 @@ There is **no** range filter control, and no range filter evaluation. Concretely
 | ------- | --------- |
 | Filters panel | No control. A stored `range` filter renders a **non-blocking warning inside the panel** and **sends no value**. The dashboard is **not** blanked, and this is **not** an empty state |
 | `POST /api/v1/dashboards/`, `PUT /api/v1/dashboards/{id}` | `422` naming the offending **field** and the supported set (`select`, `multiselect`, `date`). Enforced by `EvaluableFilterType` in `src/mkobi/models/dashboard.py` |
-| `GET /api/v1/data/aggregated` | `422` naming the **filter** and its **reason**, with `{filter, declared_type, reason}` in RFC 7807 `details`. Enforced by `DataService.validate_filter_values`, whatever the value's shape — a scalar on a range-declared filter is meaningless too |
+| `GET /api/v1/data/aggregated` | `422` naming the **filter** and its **reason**, with `{filter, declared_type, reason}` in RFC 9457 `details`. Enforced by `DataService.validate_filter_values`, whatever the value's shape — a scalar on a range-declared filter is meaningless too |
 | `FilterType.RANGE` enum member | **Still exists, and is inert.** The label's removal and the migration of stored rows are deferred to phase 14 (`C14-17`) |
 | `filter_type` PostgreSQL label | **Still exists.** The column still accepts `'range'` — the retirement is in the evaluation, not in the schema |
 

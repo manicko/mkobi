@@ -565,6 +565,16 @@ report carries: `artifact_id`, the wheel `sha256`, the wheel `version`, and the
 `distribution` (`mkobi==1.0.8`). The report names the wheelhouse by the fixed
 `<release-wheelhouse>` marker, so no operator path enters the evidence.
 
+**API and worker role parity.** The wheel stages answer what the artefact
+carries, not whether the deployed API and worker images run the same candidate.
+The same harness exposes that as a **separate** invocation —
+`collect_role_evidence` probes one role per image (no checkout mount,
+`--network none`) and `compare_role_reports` refuses a source-shadowed role or a
+disagreeing artefact, processor, queue, migration head or staging handshake. It
+is not run by the wheel check above; the live image run is operator-owned, and
+the harness ships the ready commands and the parity logic covered by the default
+suite.
+
 **Why it was masked.** The development and test images install the project
 **editable** (the `uv`/`pyproject.toml` source layout puts `src/` on the import
 path), so `import mkobi` succeeds from the working tree and the container never
@@ -573,6 +583,33 @@ wheel from a copy and installs it into a fresh virtual environment outside the
 checkout, observes the real artifact. That harness is still the required
 **installed release gate** — see
 [Deployment → Package artefact](../10-deployment/deployment.md#package-artefact-installed-release-gate).
+
+### DV2 live probe (two isolated origins)
+
+`tests/dashboard_packages/theiss_v2_live_checks.py` is a headless probe over the
+public batch and query routes. Its default-suite tests drive it through an injected
+client (no socket); the module also has an operator entry point,
+`python -m tests.dashboard_packages.theiss_v2_live_checks`, which builds the real
+bounded HTTPX transport via `probe_from_environment`. The run is bound to
+dashboards the caller owns. Budget isolation needs a **second, separately
+configured** API, so the probe takes two origins from the environment — the
+`MKOBI_DV2_` names are the single declaration site (module docstring):
+
+| Variable | Role |
+|---|---|
+| `MKOBI_DV2_BASE_URL`, `MKOBI_DV2_USERNAME`, `MKOBI_DV2_PASSWORD` | Primary isolated API and its credentials |
+| `MKOBI_DV2_DASHBOARD_ID`, `MKOBI_DV2_V1_DASHBOARD_ID` | The dashboard this run provisions/publishes, and a retained V1 dashboard, on the primary origin |
+| `MKOBI_DV2_LOW_BUDGET_BASE_URL`, `MKOBI_DV2_LOW_BUDGET_USERNAME`, `MKOBI_DV2_LOW_BUDGET_PASSWORD` | A **different** isolated API with a small server-wide per-request budget, and its own credentials |
+| `MKOBI_DV2_LOW_BUDGET_DASHBOARD_ID` | A dashboard that already publishes the fixture on the second origin |
+
+An aliased low-budget origin (the same origin as the primary) is refused before
+any request, and the second phase is read-only. A dropped connection or an
+expired deadline ends the run as a typed **verdict**, not a raised error: the
+adapter re-raises every network failure as `ProbeTransportFailure`, so only the
+failure class and the operation reach the evidence. The fixture CSV is checked
+against the manifest SHA-256 before authentication, and option pages are validated
+against the packaged fixture. The real two-origin run is operator-owned; the
+default suite covers the request construction and the refusal paths.
 
 ## Cross-References
 

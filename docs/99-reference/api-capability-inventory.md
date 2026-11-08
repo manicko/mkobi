@@ -316,8 +316,9 @@ already-listed managed routes.
 | Export one chart as PNG | `createManagedExportCommands(...).exportManagedChartPng` (`features/dashboards/model/managedDashboardExport.ts`); wired by `useManagedChartPngAction` (`ui/managed/useManagedChartPngAction.ts`) | CL | none — reads cached query results | `managedDashboardExport.test.ts`, `ui/managed/ManagedChartPngAction.test.tsx`, `__tests__/ManagedChartCard.test.tsx` |
 | Export the dashboard as PDF | `createManagedExportCommands(...).exportManagedDashboardPdf` (`model/managedDashboardExport.ts`); wired by `useManagedDashboardPdfAction` (`ui/managed/useManagedDashboardPdfAction.tsx`) | CL | none — client-side encoding | `ui/managed/useManagedDashboardPdfAction.test.tsx`, `ui/managed/managedDashboardPdf.test.ts`, `model/managedDashboardPdfPlan.test.ts` |
 | Render a chart image offscreen | `createManagedChartExportRenderer` (`ui/charts/managedChartExportRenderer.ts`) | CL | none | `ui/charts/managedChartExportRenderer.test.ts` |
+| Select figure typography (screen/PNG vs PDF) | `MANAGED_SCREEN_FIGURE_TYPE` / `MANAGED_PDF_FIGURE_TYPE` (`ui/charts/managedChartFigureType.ts`); the figure builder takes a `ManagedFigureTypography` parameter | CL | none | `ui/managed/managedDashboardPdfTypography.test.ts` |
 | Write PNG snapshot metadata (iTXt `mkobi.export.snapshot.v1`) | `insertManagedPngSnapshotMetadata` (`model/managedPngMetadata.ts`) | CL | none | `model/managedPngMetadata.test.ts` |
-| Plan PDF pages (A3 landscape, 9pt label floor, ≤24 pages) | `planManagedPdfPages` (`model/managedDashboardPdfPlan.ts`) | CL | none | `model/managedDashboardPdfPlan.test.ts` |
+| Plan PDF pages (A3 landscape, measured title/context/caption lines, 9pt label floor, ≤24 pages) | `planManagedPdfPages` (`model/managedDashboardPdfPlan.ts`) | CL | none | `model/managedDashboardPdfPlan.test.ts` |
 | Encode dashboard PDF in the browser (`pdfmake@0.3.13`) | `createManagedDashboardPdfEncoder` (`ui/managed/managedDashboardPdf.ts`); PDF `info.MKOBIExportSnapshotV1` = the same snapshot string | CL | none | `ui/managed/managedDashboardPdf.test.ts` |
 | Drive the managed ingestion batch | `createManagedBatchController` (`features/upload/model/useManagedBatchController.ts`), exported from `features/upload/index.ts` | CL | the seven [ingestion-batch operations](#ingestion-batches-managed-seven-operations) and `DELETE …/data` | `features/upload/model/__tests__/useManagedBatchController.test.ts` + `managedBatch{Admission,Clear,Observation,OverlapAndStop,State,Persistence}.test.ts` |
 | Type the ingestion-batch routes | `ingestionBatchApi` (`features/upload/api/ingestionBatchApi.ts`) — one callable per route, no retry, no replay | CL | the seven ingestion-batch operations | `features/upload/api/__tests__/ingestionBatchApi.test.ts` |
@@ -357,7 +358,7 @@ behaviour headlessly. They are not API operations; each runs in-container via
 |---|---|---|
 | `theiss_v2_live_fixture.py` | Emits a deterministic DV2 live fixture (CSV + `expected.json` + the four trusted overrides) with no DB, service or network. | `test_theiss_v2_live_fixture.py` |
 | `theiss_v2_live_checks.py` | Headless scoped HTTP probe over the public batch and query routes; drives requests through an injected client so request construction is proved without a socket. | `test_theiss_v2_live_checks.py` |
-| `theiss_installed_release_check.py` | Builds the wheel from a synthetic copy, installs it into a fresh venv, and asserts the six Theiss JSON resources load **outside** the checkout. Reports the known empty-wheel defect (see [Testing → Known deliberate red](../06-backend/testing.md#known-deliberate-red-signals)); it never fixes it. | `test_theiss_installed_release_check.py` |
+| `theiss_installed_release_check.py` | The installed release gate. Builds the wheel from a copy, installs it into a fresh venv **offline** from an operator wheelhouse, and asserts the runtime entry points, the Theiss processor and the six JSON resources load **outside** the checkout; it also compares the API and worker role evidence. The real build/install is explicit and refuses to start without the wheelhouse (see [Testing → Installed release acceptance is explicit](../06-backend/testing.md#installed-release-acceptance-is-explicit)). | `test_theiss_installed_release_check.py` |
 | `theiss_measure_sources.py` | Read-only capacity probe over a bounded source inventory; reuses `ManagedBatchSettings` limits and adds no production constant. The real 35-file inventory does not exist, so the tests drive a **synthetic** corpus; real capacity evidence stays Codex-owned (`G-SIZING`). | `test_theiss_measure_sources.py` |
 | `theiss_v2_value_oracle.py` | Independent arithmetic oracle for Theiss V2 chart values: it imports no production reduction path (its import allow-list is asserted) and re-derives every expected number in plain grouped arithmetic over Polars. | `test_theiss_v2_value_oracle.py` |
 
@@ -395,7 +396,7 @@ The installed-release harness is green: the wheel it builds and installs carries
 every package, the handlers and all six Theiss resources, and the empty-artefact
 case stays as a negative unit test. No module in `tests/dashboard_packages/` is a
 deliberate red any more (see
-[Testing → Known deliberate red](../06-backend/testing.md#known-deliberate-red-signals)).
+[Testing → Known deliberate red signals](../06-backend/testing.md#known-deliberate-red-signals)).
 
 > The operation tables above are **not** affected by that defect and were not
 > changed by the Theiss V2 resource work: no route was added, renamed or removed
@@ -454,6 +455,8 @@ by `(path, method)`. Two consecutive runs produce byte-identical output.
   recipes for calling each capability end-to-end without a browser.
 - [Testing](../06-backend/testing.md) — the browserless verification tiers,
   per-run test databases, the closed packaging defect and the 028 blocker.
+- [Deployment → Package artefact](../10-deployment/deployment.md#package-artefact-installed-release-gate)
+  — the installed release gate the harness runs before a publish.
 - [Frontend Architecture → Managed V2 surface](../07-frontend/architecture.md#managed-v2-surface)
   — the export commands, the managed batch controller and the cache fence that
   back the client-side table above.

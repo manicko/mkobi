@@ -79,6 +79,7 @@ frontend/
 │   │   │       │   ├── ChartRenderer.tsx # Legacy renderer with data conversion logic
 │   │   │       │   ├── ManagedChartRenderer.tsx     # Managed V2 renderer
 │   │   │       │   ├── managedChartV2Figure.ts       # V2 figure construction
+│   │   │       │   ├── managedChartFigureType.ts     # Screen (12/11 px) and PDF (17/17 px) figure typography
 │   │   │       │   ├── managedChartExportRenderer.ts # Offscreen Plotly PNG adapter
 │   │   │       │   ├── LineChart.tsx     # Line chart (Plotly.js)
 │   │   │       │   ├── PlotlyChart.tsx   # Generic Plotly wrapper
@@ -247,6 +248,7 @@ features/dashboards/ui/charts/
 ├── ChartRenderer.tsx                 # Legacy renderer with data conversion logic
 ├── ManagedChartRenderer.tsx          # Managed V2 renderer
 ├── managedChartV2Figure.ts           # V2 figure construction (palette, ranks, traces)
+├── managedChartFigureType.ts         # Screen and PDF figure typography profiles
 ├── managedChartConversion.ts         # V2 presentation conversion + drawability
 ├── managedChartExportRenderer.ts     # Offscreen Plotly PNG adapter (export)
 ├── LineChart.tsx                     # Line chart component

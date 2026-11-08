@@ -158,9 +158,10 @@ resolver. It issues no request and never mutates its input.
 | Snapshot (one projection) | `model/managedDashboardExportSnapshot.ts` | Serialized UTF-8 JSON key `mkobi.export.snapshot.v1`; excludes actor, session revision and cache keys |
 | Commands + scheduling | `model/managedDashboardExport.ts` | `createManagedExportCommands(...)` → `exportManagedChartPng`, `exportManagedDashboardPdf`; one in-flight reservation (`busy` / `deferred`), no partial bytes |
 | Offscreen render | `ui/charts/managedChartExportRenderer.ts` | Plotly `toImage` on the library's own `-5000px` host; 2× scale; shared by both formats |
+| Figure typography | `ui/charts/managedChartFigureType.ts` | Two profiles from one source: screen/PNG `12` px axis and `11` px label, PDF `17`/`17` px (the smallest size that clears the 9 pt floor at the A3 placement ratio) |
 | PNG metadata | `model/managedPngMetadata.ts` | Single uncompressed `iTXt` chunk keyed `mkobi.export.snapshot.v1`, inserted before `IEND` |
-| PDF page plan | `model/managedDashboardPdfPlan.ts` | Pure planner: A3 landscape, declared order, ≤2 charts per page, 9 pt post-fit label floor, ≤24 pages |
-| PDF encoder | `ui/managed/managedDashboardPdf.ts` | Browser-only `pdfmake@0.3.13`; bundled Roboto (format-4 cmap, as shipped); `info.MKOBIExportSnapshotV1` carries the same snapshot string |
+| PDF page plan | `model/managedDashboardPdfPlan.ts` | Pure planner: A3 landscape, declared order, ≤2 charts per page, title/context/caption lines measured and wrapped once, 9 pt post-fit label floor (a refusal, never a clamp), ≤24 pages |
+| PDF encoder | `ui/managed/managedDashboardPdf.ts` | Browser-only `pdfmake@0.3.13`, each page a `stack` of planned leaves; renders the plan's measured title/context/status/caption lines rather than re-deriving them; bundled Roboto (format-4 cmap, as shipped); `info.MKOBIExportSnapshotV1` carries the same snapshot string |
 | UI wiring | `ui/managed/useManagedChartPngAction.ts`, `ui/managed/useManagedDashboardPdfAction.tsx`, `ui/managed/ManagedChartCard.tsx`, `ui/managed/ManagedDashboardView.tsx` | Card-level PNG action, header PDF action; V1/unmanaged cards are untouched |
 
 **The PDF is encoded in the browser, not on the server.** There is no export

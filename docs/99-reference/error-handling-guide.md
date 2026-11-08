@@ -19,7 +19,7 @@ related:
 
 ## Purpose
 
-This guide provides practical examples for implementing error handling in both backend (FastAPI) and frontend (React) code. All API errors follow RFC 7807 Problem Details format, served with the `application/problem+json` media type, with ErrorCode extensions.
+This guide provides practical examples for implementing error handling in both backend (FastAPI) and frontend (React) code. All API errors follow RFC 9457 Problem Details format, served with the `application/problem+json` media type, with ErrorCode extensions.
 
 ## Main Concepts
 
@@ -480,7 +480,7 @@ def __init__(
 
 **Problem:** Validation errors from FastAPI don't show field-level details.
 
-**Solution:** The `extractApiError` function handles both legacy (422 without `code` field) and RFC 7807 formats automatically.
+**Solution:** The `extractApiError` function handles both legacy (422 without `code` field) and RFC 9457 formats automatically.
 
 #### 2. Using English Messages Directly
 
@@ -512,10 +512,10 @@ if (extracted.code === ErrorCode.VALIDATION_ERROR) ...
 
 ## Related Documentation
 
-- [Error Format Specification](../08-security/error-format.md) — RFC 7807 format details
+- [Error Format Specification](../08-security/error-format.md) — RFC 9457 format details
 - [API Routes](../02-dashboards/dashboards-api.md) — Dashboard API endpoints
 - [API capability inventory](api-capability-inventory.md) — per-operation error codes and twin tests
-- [Agent verification playbook](agent-verification-playbook.md) — RFC 7807 negative-case recipes
+- [Agent verification playbook](agent-verification-playbook.md) — RFC 9457 negative-case recipes
 - [Authentication API](../01-auth/auth-api.md) — Auth error codes
 - [Backend Architecture](../06-backend/architecture.md) — Layer separation and error flow
 - [AGENTS.md Error Handling Section](../../AGENTS.md#error-handling)
