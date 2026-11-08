@@ -43,6 +43,37 @@ The run is bound to one dashboard the caller owns:
 The fixture is the 002 artifact and is never regenerated: the caller passes the
 ``LiveFixture`` manifest and CSV bytes that
 :mod:`tests.dashboard_packages.theiss_v2_live_fixture` already produced.
+
+Two-target setup (task 034)
+===========================
+
+Budget isolation is only provable across two separately configured APIs, so the
+probe requires two isolated origins. Set all of these in the environment:
+
+``MKOBI_DV2_BASE_URL``
+    The primary isolated API, where this run owns one fresh dashboard.
+``MKOBI_DV2_USERNAME`` / ``MKOBI_DV2_PASSWORD``
+    The primary credentials, used only for ``MKOBI_DV2_BASE_URL``.
+``MKOBI_DV2_DASHBOARD_ID``
+    The primary dashboard this run provisions, publishes and reads.
+``MKOBI_DV2_V1_DASHBOARD_ID``
+    A retained V1 dashboard on the primary API.
+
+``MKOBI_DV2_LOW_BUDGET_BASE_URL``
+    A *different* isolated API, configured with a small server-wide per-request
+    row budget. It must not be the primary origin: an alias (the same origin, with
+    or without a trailing slash) is refused before any request.
+``MKOBI_DV2_LOW_BUDGET_USERNAME`` / ``MKOBI_DV2_LOW_BUDGET_PASSWORD``
+    The second origin's own credentials. They are used only for the second
+    origin; neither token crosses over.
+``MKOBI_DV2_LOW_BUDGET_DASHBOARD_ID``
+    A dashboard that already publishes the fixture data on the second origin.
+
+The first origin is written to (preview, apply, one batch); the second phase is
+**read-only** — one login and package queries — so the budget check never changes
+the API it measures. Both origins must publish the fixture's generation, and the
+scoped and combined queries share one filter context so only the output limit
+differs between them.
 """
 
 from __future__ import annotations
@@ -76,13 +107,26 @@ ENV_USERNAME = "MKOBI_DV2_USERNAME"
 ENV_PASSWORD = "MKOBI_DV2_PASSWORD"
 ENV_DASHBOARD_ID = "MKOBI_DV2_DASHBOARD_ID"
 ENV_LOW_BUDGET_ID = "MKOBI_DV2_LOW_BUDGET_DASHBOARD_ID"
+ENV_LOW_BUDGET_BASE_URL = "MKOBI_DV2_LOW_BUDGET_BASE_URL"
+ENV_LOW_BUDGET_USERNAME = "MKOBI_DV2_LOW_BUDGET_USERNAME"
+ENV_LOW_BUDGET_PASSWORD = "MKOBI_DV2_LOW_BUDGET_PASSWORD"
 ENV_V1_ID = "MKOBI_DV2_V1_DASHBOARD_ID"
+
+# The second-origin contract (task 034). The independent-budget check must talk
+# to a separately configured API, so its origin and credentials are their own
+# variables; the dashboard identity stays ``MKOBI_DV2_LOW_BUDGET_DASHBOARD_ID``.
+SECONDARY_ORIGIN_ENV: tuple[str, ...] = (
+    ENV_LOW_BUDGET_BASE_URL,
+    ENV_LOW_BUDGET_USERNAME,
+    ENV_LOW_BUDGET_PASSWORD,
+)
 REQUIRED_ENV: tuple[str, ...] = (
     ENV_BASE_URL,
     ENV_USERNAME,
     ENV_PASSWORD,
     ENV_DASHBOARD_ID,
     ENV_LOW_BUDGET_ID,
+    *SECONDARY_ORIGIN_ENV,
     ENV_V1_ID,
 )
 
@@ -169,37 +213,65 @@ class ProbeHttpClient(Protocol):
 
 @dataclass(frozen=True)
 class ProbeTarget:
-    """The isolated API target and the credentials it accepts."""
+    """The primary isolated API target and the separate low-budget API origin.
+
+    The independent-budget check (task 034) must prove that per-request row
+    budgets are *scoped*, which is only meaningful across two separately
+    configured APIs. ``low_budget_*`` therefore names its own origin and its own
+    credentials; it is never the primary origin, which
+    :meth:`from_environment` refuses as an alias.
+    """
 
     base_url: str
     username: str
     password: str
     dashboard_id: UUID
+    low_budget_base_url: str
+    low_budget_username: str
+    low_budget_password: str
     low_budget_dashboard_id: UUID
     v1_dashboard_id: UUID
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str]) -> ProbeTarget:
-        """Read the complete target from environment values, refusing any gap."""
+        """Read the complete two-origin target from environment values, refusing any gap."""
         missing = [name for name in REQUIRED_ENV if not environment.get(name, "").strip()]
         if missing:
             raise ProbeConfigurationError(
                 "Missing probe environment variables: " + ", ".join(missing)
             )
-        base_url = environment[ENV_BASE_URL].rstrip("/")
-        host = (urlsplit(base_url).hostname or "").lower()
-        if host not in ISOLATED_HOSTS:
+        base_url = _isolated_origin(environment, ENV_BASE_URL)
+        low_budget_base_url = _isolated_origin(environment, ENV_LOW_BUDGET_BASE_URL)
+        # The whole point of the second origin is that it is a *different* API:
+        # the same base URL with another dashboard UUID is the defect this checks.
+        if low_budget_base_url == base_url:
             raise ProbeConfigurationError(
-                f"{ENV_BASE_URL} must be an isolated loopback or container host, got {host!r}"
+                f"{ENV_LOW_BUDGET_BASE_URL} must be a distinct origin from {ENV_BASE_URL} "
+                f"(got {low_budget_base_url!r}); the independent-budget check needs a "
+                "separately configured API, not a second dashboard on the same one"
             )
         return cls(
             base_url=base_url,
             username=environment[ENV_USERNAME],
             password=environment[ENV_PASSWORD],
             dashboard_id=_uuid_env(environment, ENV_DASHBOARD_ID),
+            low_budget_base_url=low_budget_base_url,
+            low_budget_username=environment[ENV_LOW_BUDGET_USERNAME],
+            low_budget_password=environment[ENV_LOW_BUDGET_PASSWORD],
             low_budget_dashboard_id=_uuid_env(environment, ENV_LOW_BUDGET_ID),
             v1_dashboard_id=_uuid_env(environment, ENV_V1_ID),
         )
+
+
+def _isolated_origin(environment: Mapping[str, str], name: str) -> str:
+    """Read one isolated base URL, refusing any non-isolated host."""
+    base_url = environment[name].strip().rstrip("/")
+    host = (urlsplit(base_url).hostname or "").lower()
+    if host not in ISOLATED_HOSTS:
+        raise ProbeConfigurationError(
+            f"{name} must be an isolated loopback or container host, got {host!r}"
+        )
+    return base_url
 
 
 def _uuid_env(environment: Mapping[str, str], name: str) -> UUID:
@@ -464,6 +536,9 @@ class _Run:
     timeout_seconds: float
     deadline: float = 0.0
     token: str = ""
+    """The primary origin's bearer token; never sent to the second origin."""
+    secondary_token: str = ""
+    """The second (low-budget) origin's own bearer token; never sent to the primary."""
     steps: list[StepEvidence] = field(default_factory=list)
     published_revision: int | None = None
 
@@ -577,15 +652,23 @@ def _remaining(run: _Run) -> float:
 def _request(
     run: _Run, method: str, path: str, *, json_body: Any = None,
     files: Any = None, authed: bool = True, expect: int | tuple[int, ...] = (200,),
+    base_url: str | None = None, token: str | None = None,
 ) -> tuple[int, Any]:
-    """One bounded request; a deadline shortfall or non-expected status ends the run."""
+    """One bounded request; a deadline shortfall or non-expected status ends the run.
+
+    ``base_url`` and ``token`` bind a request to one origin explicitly. Omitted,
+    they are the primary target and its bearer token, so every existing call site
+    stays on the primary origin; the independent-budget phase passes the second
+    origin and *its* token, so a token never crosses origins.
+    """
     remaining = _remaining(run)
     if remaining <= 0:
         raise _ProbeDeadline()
+    origin = run.target.base_url if base_url is None else base_url
     headers: dict[str, str] = {}
     if authed:
-        headers["Authorization"] = f"Bearer {run.token}"
-    url = urljoin(run.target.base_url + "/", f"{API_PREFIX}{path}")
+        headers["Authorization"] = f"Bearer {run.token if token is None else token}"
+    url = urljoin(origin + "/", f"{API_PREFIX}{path}")
     status, payload = run.client.fetch(
         method, url, headers=headers, json_body=json_body, files=files,
         timeout=min(remaining, MAX_REQUEST_TIMEOUT),
@@ -610,6 +693,25 @@ def _login(run: _Run) -> None:
     if not run.token:
         raise _ProbeRefusal("unexpected_status", "login returned no access token")
     run.steps.append(StepEvidence("login", "ok", "bearer token acquired"))
+
+
+def _login_secondary(run: _Run) -> None:
+    """Authenticate the second origin with *its* credentials, once, read-only.
+
+    The secondary phase issues no write: it only runs this login and package
+    queries, so the separate API is never mutated by the budget check.
+    """
+    _, payload = _request(
+        run, "POST", "/auth/login", authed=False,
+        json_body={
+            "email": run.target.low_budget_username,
+            "password": run.target.low_budget_password,
+        },
+        base_url=run.target.low_budget_base_url,
+    )
+    run.secondary_token = str(payload.get("access_token", ""))
+    if not run.secondary_token:
+        raise _ProbeRefusal("unexpected_status", "the second origin returned no access token")
 
 
 def _provision_marked_dashboard(run: _Run) -> None:
@@ -744,10 +846,11 @@ def _await_batch(run: _Run, dashboard: UUID, batch_id: str) -> BatchStatus:
 
 
 def _query(run: _Run, dashboard: UUID, body: dict[str, Any],
-           *, expect: int | tuple[int, ...] = (200,)) -> Any:
+           *, expect: int | tuple[int, ...] = (200,),
+           base_url: str | None = None, token: str | None = None) -> Any:
     _, payload = _request(
         run, "POST", f"/dashboards/{dashboard}/package-query",
-        json_body=body, expect=expect,
+        json_body=body, expect=expect, base_url=base_url, token=token,
     )
     return payload
 
@@ -779,6 +882,23 @@ def _scope(run: _Run, category: str) -> dict[str, Any]:
     return {"dimension_mode": "brand", "category_ids": [category], "entity_ids": []}
 
 
+def _filter_context(run: _Run, category: str) -> dict[str, Any]:
+    """The one filter context every independent-budget request shares.
+
+    Category, audience, measure, profile year and generation are identical for
+    each scoped request and for the combined request; only ``chart_ids`` may
+    differ. A budget comparison whose context changed would be meaningless, so
+    the context is built once here and reused verbatim.
+    """
+    return {
+        "measure": run.manifest.measure,
+        "audience": run.manifest.audience,
+        "profile_year": run.manifest.geometry_year,
+        "entity_scope": _scope(run, category),
+        "expected_generation": run.manifest.generation.request_payload(),
+    }
+
+
 def _scoped_body(run: _Run, chart_ids: tuple[str, ...], category: str) -> dict[str, Any]:
     body: dict[str, Any] = {
         "chart_ids": list(chart_ids),
@@ -790,6 +910,11 @@ def _scoped_body(run: _Run, chart_ids: tuple[str, ...], category: str) -> dict[s
     if chart_ids is STRUCTURE_CHART_IDS or set(chart_ids) == set(STRUCTURE_CHART_IDS):
         body["profile_year"] = run.manifest.geometry_year
     return body
+
+
+def _budget_body(run: _Run, chart_ids: tuple[str, ...], category: str) -> dict[str, Any]:
+    """One independent-budget request: the shared filter context plus its chart set."""
+    return {"chart_ids": list(chart_ids), **_filter_context(run, category)}
 
 
 def _probe_options(run: _Run) -> None:
@@ -931,20 +1056,38 @@ def _probe_v1(run: _Run) -> None:
 
 
 def _probe_independent_budgets(run: _Run) -> BudgetEvidence:
-    """Two scoped requests succeed on the low-budget target; the combined one is limited."""
+    """Two scoped reads on the second API succeed; its combined read is limited.
+
+    Every request here goes to the separately configured low-budget origin with
+    that origin's own token, and every request shares one filter context
+    (:func:`_filter_context`): the scoped market and structure reads and the
+    combined read differ only by ``chart_ids`` and the output limit they provoke.
+    """
+    origin = run.target.low_budget_base_url
     dashboard = run.target.low_budget_dashboard_id
-    for chart_ids, category in (
-        (MARKET_CHART_IDS, run.manifest.category),
-        (STRUCTURE_CHART_IDS, run.manifest.geometry_category),
+    _login_secondary(run)
+    # Both scopes use the manifest's one market category, so the scoped and
+    # combined bodies differ only by ``chart_ids`` (task 034).
+    category = run.manifest.category
+    scoped_bodies: list[dict[str, Any]] = []
+    for chart_ids, name in (
+        (MARKET_CHART_IDS, "budget_scope_market"),
+        (STRUCTURE_CHART_IDS, "budget_scope_structure"),
     ):
-        payload = _query(run, dashboard, _scoped_body(run, chart_ids, category))
+        body = _budget_body(run, chart_ids, category)
+        scoped_bodies.append(body)
+        payload = _query(
+            run, dashboard, body, base_url=origin, token=run.secondary_token,
+        )
         if payload.get("output_limit_reached"):
             raise _ProbeRefusal(
                 "invalid_response",
                 "a single scoped request hit the low-budget target's total-row budget",
             )
-    combined_body = _scoped_body(run, MARKETS_PLUS_STRUCTURE, run.manifest.category)
-    combined = _query(run, dashboard, combined_body)
+        _require_scoped_chart_set(run, payload, chart_ids, name)
+    combined_body = _budget_body(run, MARKETS_PLUS_STRUCTURE, category)
+    _require_constant_context(run, scoped_bodies, combined_body)
+    combined = _query(run, dashboard, combined_body, base_url=origin, token=run.secondary_token)
     if not combined.get("output_limit_reached"):
         raise _ProbeRefusal(
             "invalid_response", "the combined request did not hit the low-budget total row budget"
@@ -954,6 +1097,61 @@ def _probe_independent_budgets(run: _Run) -> BudgetEvidence:
         "two scoped requests complete; the combined request is output-limited",
     ))
     return BudgetEvidence(scoped_scopes_complete=True, combined_output_limit=True)
+
+
+def _require_constant_context(
+    run: _Run, scoped_bodies: Sequence[dict[str, Any]], combined_body: dict[str, Any],
+) -> None:
+    """The combined request must differ from every scoped one by ``chart_ids`` only.
+
+    Any other difference (category, audience, measure, profile year, generation,
+    scope) would mean the combined request was limited for a different reason
+    than the two scoped requests completed, which proves nothing about budgets.
+    """
+    for scoped in scoped_bodies:
+        context = {key: value for key, value in scoped.items() if key != "chart_ids"}
+        combined_context = {key: value for key, value in combined_body.items() if key != "chart_ids"}
+        if context != combined_context:
+            raise _ProbeRefusal(
+                "invalid_response",
+                "the combined request changed its filter context; only chart_ids may differ",
+            )
+
+
+def _require_scoped_chart_set(
+    run: _Run, payload: Any, chart_ids: tuple[str, ...], name: str,
+) -> None:
+    """A scoped answer must carry exactly the requested charts and usable rows.
+
+    An empty ``charts`` list, a missing chart or an extra one is an
+    empty-looking success: it would let the budget check "pass" without reading
+    the data it was meant to read.
+    """
+    if not isinstance(payload, dict):
+        raise _ProbeRefusal("invalid_response", f"{name}: response is not a JSON object")
+    charts = payload.get("charts")
+    if not isinstance(charts, list) or not charts:
+        raise _ProbeRefusal("invalid_response", f"{name}: the scoped response carries no charts")
+    returned = [chart.get("chart_id") for chart in charts]
+    if sorted(returned) != sorted(chart_ids):
+        raise _ProbeRefusal(
+            "invalid_response",
+            f"{name}: answered {len(returned)} charts, expected exactly the "
+            f"{len(chart_ids)} requested",
+        )
+    for chart in charts:
+        if chart.get("status") not in {"complete", "empty"}:
+            raise _ProbeRefusal(
+                "invalid_response",
+                f"{name}: chart {chart.get('chart_id')} returned {chart.get('status')!r}",
+            )
+        rows = chart.get("returned_row_count", 0)
+        if not isinstance(rows, int) or rows <= 0:
+            raise _ProbeRefusal(
+                "invalid_response",
+                f"{name}: chart {chart.get('chart_id')} returned no usable rows",
+            )
+    run.steps.append(StepEvidence(name, "ok", f"{len(returned)} scoped charts with usable rows"))
 
 
 MARKETS_PLUS_STRUCTURE: tuple[str, ...] = (*MARKET_CHART_IDS, *STRUCTURE_CHART_IDS)
@@ -1072,11 +1270,13 @@ def scoped_run_command(
 ) -> list[str]:
     """The exact command an operator runs against one owned isolated target.
 
-    Only identifiers and paths reach the command line: the credentials stay in
-    the process environment (``MKOBI_DV2_USERNAME`` / ``MKOBI_DV2_PASSWORD``),
-    so a shared shell history or process listing never carries a secret. The
-    dashboard UUID is the run's owned target; the manifest and CSV are the
-    fixture this run verifies.
+    Only identifiers and paths reach the command line: both origins' credentials
+    stay in the process environment (``MKOBI_DV2_USERNAME`` / ``MKOBI_DV2_PASSWORD``
+    for the primary API and ``MKOBI_DV2_LOW_BUDGET_USERNAME`` /
+    ``MKOBI_DV2_LOW_BUDGET_PASSWORD`` for the second one), so a shared shell
+    history or process listing never carries a secret. The dashboard UUID is the
+    run's owned target; the manifest and CSV are the fixture this run verifies.
+    The second-origin variables are documented in this module's docstring.
     """
     return [
         python, "-m", __name__,

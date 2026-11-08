@@ -39,6 +39,9 @@ BATCH_ID = UUID("44444444-4444-4444-8444-444444444444")
 MEMBER_ID = UUID("55555555-5555-4555-8555-555555555555")
 TOKEN = "eyJprobe.token.value"
 BASE_URL = "http://127.0.0.1:8002"
+# The independent-budget API is a *second* isolated origin, not the same one.
+LOW_BUDGET_BASE_URL = "http://127.0.0.1:8003"
+LOW_BUDGET_TOKEN = "eyJlowbudget.token.value"
 
 CHART_IDS = (
     "annual-brand-volume",
@@ -83,7 +86,9 @@ class FakeHttpClient:
     """Record every request and answer from an exact-match route table.
 
     ``routes`` maps ``"<METHOD> <path>"`` to either a JSON payload, a
-    ``(status, payload)`` pair, or a callable receiving the request.
+    ``(status, payload)`` pair, or a callable receiving the request. A key of the
+    form ``"<METHOD> <origin><path>"`` (e.g. ``"POST http://127.0.0.1:8003/api..."``)
+    is matched first, so a test can give each API origin its own answers.
     """
 
     def __init__(self, routes: dict[str, Any]) -> None:
@@ -101,6 +106,7 @@ class FakeHttpClient:
         timeout: float,
     ) -> tuple[int, Any]:
         parts = urlsplit(url)
+        origin = f"{parts.scheme}://{parts.netloc}"
         recorded = RecordedRequest(
             method=method,
             url=url,
@@ -111,9 +117,11 @@ class FakeHttpClient:
             files=files,
         )
         self.requests.append(recorded)
-        key = f"{method} {parts.path}"
+        key = f"{method} {origin}{parts.path}"
         if key not in self.routes:
-            raise AssertionError(f"unexpected request {key}")
+            key = f"{method} {parts.path}"
+        if key not in self.routes:
+            raise AssertionError(f"unexpected request {method} {origin}{parts.path}")
         handler = self.routes[key]
         if callable(handler):
             handler = handler(recorded)
@@ -123,6 +131,10 @@ class FakeHttpClient:
 
     def requests_to(self, method: str, path: str) -> list[RecordedRequest]:
         return [request for request in self.requests if request.method == method and request.path == path]
+
+    def requests_to_origin(self, origin: str) -> list[RecordedRequest]:
+        """Every request this origin received, in issue order."""
+        return [request for request in self.requests if request.url.startswith(origin + "/")]
 
 
 class FakeClock:
@@ -151,6 +163,11 @@ def _env(**overrides: str) -> dict[str, str]:
         "MKOBI_DV2_DASHBOARD_ID": str(DASHBOARD_ID),
         "MKOBI_DV2_LOW_BUDGET_DASHBOARD_ID": str(LOW_BUDGET_ID),
         "MKOBI_DV2_V1_DASHBOARD_ID": str(V1_ID),
+        # The low-budget API is a separately configured, isolated origin with its
+        # own credentials (034): never the primary base URL and never its token.
+        "MKOBI_DV2_LOW_BUDGET_BASE_URL": LOW_BUDGET_BASE_URL,
+        "MKOBI_DV2_LOW_BUDGET_USERNAME": "lowbudget@example.com",
+        "MKOBI_DV2_LOW_BUDGET_PASSWORD": "LowBudgetPass123!",
     }
     values.update(overrides)
     return values
@@ -376,6 +393,17 @@ def _apply_result(
     }
 
 
+def _low_budget_login(recorded: RecordedRequest) -> tuple[int, Any]:
+    """The second origin authenticates its own credentials with its own token."""
+    assert recorded.json == {
+        "email": "lowbudget@example.com", "password": "LowBudgetPass123!",
+    }
+    return 200, {"access_token": LOW_BUDGET_TOKEN, "token_type": "bearer", "user": {}}
+
+
+LOW_BUDGET_ORIGIN = LOW_BUDGET_BASE_URL
+
+
 def _healthy_routes() -> dict[str, Any]:
     batch = _BatchState()
     routes: dict[str, Any] = {
@@ -396,8 +424,10 @@ def _healthy_routes() -> dict[str, Any]:
             status="queued", warning_revision=None)),
         f"GET {BATCH_PATH}": lambda _: batch.status(),
         f"POST {DASHBOARD_QUERY_PATH}": _query_route,
-        f"POST {LOW_BUDGET_QUERY_PATH}": _low_budget_route,
         f"POST {V1_QUERY_PATH}": _query_route,
+        # The independent-budget API lives on its own origin with its own login.
+        f"POST {LOW_BUDGET_ORIGIN}/api/v1/auth/login": _low_budget_login,
+        f"POST {LOW_BUDGET_ORIGIN}{LOW_BUDGET_QUERY_PATH}": _low_budget_route,
     }
     return routes
 
@@ -464,17 +494,27 @@ def test_manifest_without_a_published_generation_is_refused(tmp_path: Path) -> N
 
 
 def test_every_request_carries_the_bearer_header(tmp_path: Path) -> None:
-    """Public routes are authenticated; only the login request may be anonymous."""
+    """Each origin authenticates once and every other request carries its token."""
     report, client = _run(tmp_path)
     assert report.verdict == "completed"
-    login = client.requests_to("POST", "/api/v1/auth/login")
+    primary = client.requests_to_origin(BASE_URL)
+    login = [r for r in primary if r.path == "/api/v1/auth/login"]
     assert len(login) == 1
     assert "Authorization" not in login[0].headers
     assert login[0].json == {"email": "probe@example.com", "password": "ProbePass123!"}
-    for request in client.requests:
+    for request in primary:
         if request is login[0]:
             continue
         assert request.headers.get("Authorization") == f"Bearer {TOKEN}", request.path
+    # The second origin has its own single anonymous login and its own token.
+    secondary = client.requests_to_origin(LOW_BUDGET_BASE_URL)
+    secondary_login = [r for r in secondary if r.path == "/api/v1/auth/login"]
+    assert len(secondary_login) == 1
+    assert "Authorization" not in secondary_login[0].headers
+    for request in secondary:
+        if request is secondary_login[0]:
+            continue
+        assert request.headers.get("Authorization") == f"Bearer {LOW_BUDGET_TOKEN}", request.path
 
 
 def _scoped_chart_requests(client: FakeHttpClient) -> list[RecordedRequest]:
@@ -702,7 +742,7 @@ def test_combined_budget_is_limited_while_both_scopes_complete(tmp_path: Path) -
         return 200, _query_response(recorded)
 
     routes = _healthy_routes()
-    routes[f"POST {LOW_BUDGET_QUERY_PATH}"] = low_budget
+    routes[f"POST {LOW_BUDGET_ORIGIN}{LOW_BUDGET_QUERY_PATH}"] = low_budget
     report, client = _run(tmp_path, routes)
     assert report.verdict == "completed"
     assert report.budget == checks.BudgetEvidence(
@@ -714,7 +754,7 @@ def test_combined_budget_is_limited_while_both_scopes_complete(tmp_path: Path) -
 def test_a_scoped_request_hitting_the_low_budget_is_refused(tmp_path: Path) -> None:
     """If a single scoped request is output-limited, the budget check fails loudly."""
     routes = _healthy_routes()
-    routes[f"POST {LOW_BUDGET_QUERY_PATH}"] = lambda request: (
+    routes[f"POST {LOW_BUDGET_ORIGIN}{LOW_BUDGET_QUERY_PATH}"] = lambda request: (
         200, _query_response(request, chart_status="output_limit"))
     report, _ = _run(tmp_path, routes)
     assert report.verdict == "invalid_response"
@@ -973,5 +1013,196 @@ def test_probe_never_logs_a_credential(
             timeout_seconds=5.0,
         )
     assert "ProbePass123!" not in caplog.text
+    assert "LowBudgetPass123!" not in caplog.text
     assert TOKEN not in caplog.text
+    assert LOW_BUDGET_TOKEN not in caplog.text
     assert caplog.records, "the probe must log its terminal verdict"
+
+
+# --- Independent budgets against a separately configured API (034) -----------
+
+
+def test_a_second_origin_is_required_and_read_from_the_environment() -> None:
+    """The low-budget API is its own origin with its own credentials."""
+    target = checks.ProbeTarget.from_environment(_env())
+    assert target.low_budget_base_url == LOW_BUDGET_BASE_URL
+    assert target.low_budget_username == "lowbudget@example.com"
+    assert target.low_budget_password == "LowBudgetPass123!"
+    assert target.low_budget_base_url != target.base_url
+
+
+@pytest.mark.parametrize(
+    "variable",
+    [
+        "MKOBI_DV2_LOW_BUDGET_BASE_URL",
+        "MKOBI_DV2_LOW_BUDGET_USERNAME",
+        "MKOBI_DV2_LOW_BUDGET_PASSWORD",
+        "MKOBI_DV2_LOW_BUDGET_DASHBOARD_ID",
+    ],
+)
+def test_a_missing_secondary_identity_is_refused_before_any_request(variable: str) -> None:
+    """Without the second identity the probe cannot prove budget isolation."""
+
+    def missing(recorded: RecordedRequest) -> tuple[int, Any]:
+        raise AssertionError("no request may be issued without the secondary identity")
+
+    with pytest.raises(checks.ProbeConfigurationError) as caught:
+        checks.ProbeTarget.from_environment(_env(**{variable: ""}))
+    assert variable in str(caught.value)
+    client = FakeHttpClient({"POST /api/v1/auth/login": missing})
+    with pytest.raises(checks.ProbeConfigurationError):
+        checks.ProbeTarget.from_environment(_env(**{variable: "  "}))
+    assert client.requests == []
+
+
+@pytest.mark.parametrize(
+    "alias",
+    [BASE_URL, BASE_URL + "/", "http://127.0.0.1:8002"],
+)
+def test_an_aliased_low_budget_origin_is_refused_before_any_write(alias: str) -> None:
+    """Reusing the primary origin is exactly the defect the check exists to catch."""
+    with pytest.raises(checks.ProbeConfigurationError) as caught:
+        checks.ProbeTarget.from_environment(
+            _env(MKOBI_DV2_LOW_BUDGET_BASE_URL=alias))
+    assert "MKOBI_DV2_LOW_BUDGET_BASE_URL" in str(caught.value)
+    assert "distinct" in str(caught.value).lower()
+
+
+def test_a_non_isolated_low_budget_origin_is_refused() -> None:
+    """The second origin must be as isolated as the primary one."""
+    with pytest.raises(checks.ProbeConfigurationError) as caught:
+        checks.ProbeTarget.from_environment(
+            _env(MKOBI_DV2_LOW_BUDGET_BASE_URL="https://lowbudget.example.com"))
+    assert "isolated" in str(caught.value)
+
+
+def test_the_token_and_generation_stay_bound_to_their_origins(tmp_path: Path) -> None:
+    """Each origin receives only its own bearer token; both bodies name one generation."""
+    report, client = _run(tmp_path)
+    assert report.verdict == "completed"
+
+    primary = client.requests_to_origin(BASE_URL)
+    secondary = client.requests_to_origin(LOW_BUDGET_BASE_URL)
+    assert primary and secondary
+    assert not [r for r in primary if r.headers.get("Authorization") == f"Bearer {LOW_BUDGET_TOKEN}"]
+    assert not [r for r in secondary if r.headers.get("Authorization") == f"Bearer {TOKEN}"]
+    # The second origin is authenticated by its own login, never by the primary token.
+    secondary_logins = [r for r in secondary if r.path == "/api/v1/auth/login"]
+    assert len(secondary_logins) == 1
+    assert secondary_logins[0].json["email"] == "lowbudget@example.com"
+    for request in secondary:
+        if request.path == "/api/v1/auth/login":
+            continue
+        assert request.headers.get("Authorization") == f"Bearer {LOW_BUDGET_TOKEN}"
+
+    # Both origins answer with the same fixture generation, and every query body
+    # expects exactly that generation — no origin is probed against another one's data.
+    queries = [
+        r for r in secondary
+        if r.path == LOW_BUDGET_QUERY_PATH
+    ]
+    assert queries
+    for request in queries:
+        expected = request.json["expected_generation"]
+        assert expected == _expected_generation().request_payload()
+        assert request.json["expected_generation"]["fingerprint"] == _generation_payload()["fingerprint"]
+
+
+def test_the_secondary_phase_is_read_only(tmp_path: Path) -> None:
+    """Only logins and package queries may reach the second origin."""
+    _, client = _run(tmp_path)
+    for request in client.requests_to_origin(LOW_BUDGET_BASE_URL):
+        assert (request.method, request.path) in {
+            ("POST", "/api/v1/auth/login"),
+            ("POST", LOW_BUDGET_QUERY_PATH),
+        }, f"the secondary origin must stay read-only, saw {request.method} {request.path}"
+        if request.path == LOW_BUDGET_QUERY_PATH:
+            # A query carries no member upload and no batch write.
+            assert request.files is None
+            assert set(request.json) <= {
+                "chart_ids", "measure", "audience", "entity_scope",
+                "expected_generation", "profile_year",
+            }
+
+
+def test_an_empty_successful_looking_scoped_response_is_refused(tmp_path: Path) -> None:
+    """A scoped answer with no charts must not count as a completed budget scope."""
+    routes = _healthy_routes()
+    routes[f"POST {LOW_BUDGET_ORIGIN}{LOW_BUDGET_QUERY_PATH}"] = lambda request: (
+        200,
+        {
+            **_query_response(request),
+            "charts": [],
+        },
+    )
+    report, _ = _run(tmp_path, routes)
+    assert report.verdict in {"invalid_response", "empty_scope"}
+    assert report.budget is None
+
+
+def test_a_scoped_response_must_carry_exactly_the_requested_chart_ids(tmp_path: Path) -> None:
+    """A scoped answer missing or adding a chart is not the scope that was asked for.
+
+    The detail must name the mismatched scope, so the refusal is proven to come
+    from the chart-set check rather than from an unrelated terminal path.
+    """
+    for label, mutate in (
+        ("missing", lambda payload: payload["charts"][:-1]),
+        ("extra", lambda payload: [*payload["charts"], _chart("annual-brand-volume")]),
+    ):
+        routes = _healthy_routes()
+
+        def wrong_charts(
+            recorded: RecordedRequest, *, change: Any = mutate,
+        ) -> tuple[int, Any]:
+            payload = _query_response(recorded)
+            if list(recorded.json.get("chart_ids") or ()) == list(MARKET_CHART_IDS):
+                payload["charts"] = change(payload)
+            return 200, payload
+
+        routes[f"POST {LOW_BUDGET_ORIGIN}{LOW_BUDGET_QUERY_PATH}"] = wrong_charts
+        report, _ = _run(tmp_path / label, routes)
+        assert report.verdict == "invalid_response", label
+        assert "budget_scope_market" in report.detail, label
+        assert "expected exactly" in report.detail, label
+
+
+def test_scoped_and_combined_requests_differ_only_by_the_output_limit(tmp_path: Path) -> None:
+    """Both scoped bodies and the combined body share one filter context."""
+    _, client = _run(tmp_path)
+    bodies = [r.json for r in client.requests_to("POST", LOW_BUDGET_QUERY_PATH)]
+    assert len(bodies) == 3
+    scoped_market, scoped_structure, combined = bodies
+    # The same category, audience and measure travel in all three requests.
+    for body in bodies:
+        assert body["entity_scope"] == scoped_market["entity_scope"]
+        assert body["audience"] == scoped_market["audience"]
+        assert body["measure"] == scoped_market["measure"]
+    # The axis a budget check must not change: the chart set.
+    assert list(scoped_market["chart_ids"]) == list(MARKET_CHART_IDS)
+    assert list(scoped_structure["chart_ids"]) == list(STRUCTURE_CHART_IDS)
+    assert list(combined["chart_ids"]) == [*MARKET_CHART_IDS, *STRUCTURE_CHART_IDS]
+
+
+def test_a_combined_request_with_a_changed_filter_context_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A combined request whose context differs from the scoped ones proves nothing.
+
+    The probe builds every budget body from one filter context; this test forces
+    the combined body to carry a different category, exactly the drift the old
+    implementation had, and requires the probe to refuse it before the answer is
+    trusted.
+    """
+    original = checks._budget_body
+
+    def drifting(run: checks._Run, chart_ids: tuple[str, ...], category: str) -> dict[str, Any]:
+        body = original(run, chart_ids, category)
+        if set(chart_ids) >= set(CHART_IDS):
+            body["entity_scope"] = {**body["entity_scope"], "category_ids": ["drifted"]}
+        return body
+
+    monkeypatch.setattr(checks, "_budget_body", drifting)
+    report, _ = _run(tmp_path)
+    assert report.verdict == "invalid_response"
+    assert report.budget is None
