@@ -477,3 +477,84 @@ def test_matching_expected_bytes_reach_prepare_batch(tmp_path: Path) -> None:
     )
     assert report.state is adapter.CapacityState.COMPLETE
     assert report.content_digest == adapter._expected_digest(expected)
+
+
+# --- Cleanup is part of completion ------------------------------------------
+
+
+def test_an_injected_setup_failure_removes_the_private_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure after allocation still removes the scratch child.
+
+    The disposable context is created inside the cleanup lifetime, so an exception
+    from it must leave the caller's scratch parent with no private child behind.
+    """
+    paths = write_inventory(tmp_path / "inventory", (shared_key_payload("100"),))
+    scratch_parent = tmp_path / "scratch"
+
+    def explode(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("setup exploded")
+
+    monkeypatch.setattr(adapter, "disposable_context", explode)
+    with pytest.raises(RuntimeError, match="setup exploded"):
+        adapter.prepare_capacity(paths, settings=settings(), scratch_parent=scratch_parent)
+
+    survivors = [path for path in scratch_parent.iterdir()] if scratch_parent.exists() else []
+    assert survivors == [], f"the private scratch child leaked: {survivors}"
+
+
+def test_a_cleanup_failure_after_successful_preparation_is_a_stopped_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A surviving private child outranks a successful preparation.
+
+    ``prepare_batch`` is allowed to run to completion, then the removal is made to
+    fail. The report must be stopped with the cleanup reason, keep the sanitized
+    partial metrics, and never claim a complete charge.
+    """
+    paths = write_inventory(tmp_path / "inventory", (shared_key_payload("100"),))
+    scratch_parent = tmp_path / "scratch"
+    real_prepare = adapter.prepare_batch
+    prepared: list[object] = []
+
+    def prepare(*args: object, **kwargs: object) -> object:
+        batch = real_prepare(*args, **kwargs)
+        prepared.append(batch)
+        return batch
+
+    monkeypatch.setattr(adapter, "prepare_batch", prepare)
+    monkeypatch.setattr(adapter, "_remove_scratch", lambda scratch: adapter.CleanupState.FAILED)
+
+    report = adapter.prepare_capacity(
+        paths, settings=settings(), scratch_parent=scratch_parent
+    )
+
+    assert prepared, "preparation must actually have succeeded before the cleanup failed"
+    assert report.state is adapter.CapacityState.STOPPED
+    assert report.stop is adapter.CapacityStop.CLEANUP_FAILED
+    assert report.cleanup is adapter.CleanupState.FAILED
+    # The sanitized partial metrics survive: the run measured something.
+    assert report.compressed_total > 0
+    assert report.scratch_high_water_bytes > 0
+
+
+def test_a_cleanup_failure_never_rewrites_caller_owned_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failing removal touches only the private child, never the caller's files."""
+    paths = write_inventory(tmp_path / "inventory", (shared_key_payload("100"),))
+    scratch_parent = tmp_path / "scratch"
+    scratch_parent.mkdir()
+    caller_file = scratch_parent / "caller-owned.txt"
+    caller_file.write_text("keep me", encoding="utf-8")
+    original = {path: path.read_bytes() for path in paths}
+
+    monkeypatch.setattr(adapter, "_remove_scratch", lambda scratch: adapter.CleanupState.FAILED)
+    report = adapter.prepare_capacity(
+        paths, settings=settings(), scratch_parent=scratch_parent
+    )
+
+    assert report.state is adapter.CapacityState.STOPPED
+    assert caller_file.read_text(encoding="utf-8") == "keep me"
+    assert {path: path.read_bytes() for path in paths} == original

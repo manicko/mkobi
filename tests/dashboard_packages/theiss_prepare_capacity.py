@@ -89,6 +89,9 @@ class CapacityStop(StrEnum):
     SOURCE_CHANGED = "source_changed"
     CANCELLED = "cancelled"
     REFUSED = "refused"
+    # The private scratch child could not be removed, so the run is not complete
+    # even when its preparation succeeded.
+    CLEANUP_FAILED = "cleanup_failed"
 
 
 class CapacityError(RuntimeError):
@@ -519,8 +522,14 @@ def prepare_capacity(
     ``(compressed_bytes, sha256)`` per member; when supplied, the bounded staging
     copy is held to it and the staged bytes are reconciled against it before
     ``prepare_batch`` is called. ``check_cancelled`` is consulted during staging
-    and, unchanged, at the production callback. The private scratch child is
-    removed before this function returns, on every path.
+    and, unchanged, at the production callback.
+
+    The private scratch child is allocated first and every later step -- the
+    disposable context, the staging root and the preparation itself -- runs
+    inside its cleanup lifetime, so a setup failure cannot leak the child. A run
+    whose cleanup fails is reported as stopped, never complete, even when the
+    production preparation succeeded: an unremoved scratch child is the defect
+    the caller must see.
     """
     inventory = _validate_inputs(tuple(paths))
     if expected is not None and len(expected) != len(inventory):
@@ -531,15 +540,17 @@ def prepare_capacity(
     started_wall = time.perf_counter()
     started_cpu = time.process_time()
     rss_before = read_rss_bytes()
-    scratch = allocate_scratch(scratch_parent)
-    admission, claim = disposable_context(len(inventory), dashboard=dashboard)
-    staging = BatchStaging(scratch, admission.id)
     staged: tuple[tuple[int, str], ...] = ()
     prepared: PreparedBatch | None = None
     stop: CapacityStop | None = None
     error_code: str | None = None
     high_water = 0
+    scratch = allocate_scratch(scratch_parent)
     try:
+        # Everything after the allocation is inside the cleanup lifetime: a
+        # failure here still runs the removal in the ``finally`` below.
+        admission, claim = disposable_context(len(inventory), dashboard=dashboard)
+        staging = BatchStaging(scratch, admission.id)
         try:
             staged = _stage(inventory, staging, admission, settings, expected, check_cancelled)
             # The manifest binds the run: a same-size replacement, a grown source
@@ -572,6 +583,12 @@ def prepare_capacity(
             on_prepared(_evidence(prepared, staging, admission))
     finally:
         cleanup = _remove_scratch(scratch)
+
+    # A failed cleanup outranks a successful preparation: the run is stopped so
+    # no caller can record it as complete while its private child survives.
+    if cleanup is CleanupState.FAILED and stop is None:
+        logger.warning("the preparation run stopped because its scratch child survived")
+        stop = CapacityStop.CLEANUP_FAILED
 
     if stop is not None:
         return CapacityReport(

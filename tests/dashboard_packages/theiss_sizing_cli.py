@@ -62,6 +62,7 @@ from tests.dashboard_packages.theiss_prepare_capacity import (
     CapacityReport,
     CapacityState,
     CapacityStop,
+    CleanupState,
     ExpectedMember,
     prepare_capacity,
 )
@@ -89,6 +90,8 @@ class StopReason(StrEnum):
     RUNNER_STOP = "runner_stop"
     # The staged bytes did not reproduce the approved ordered-contents digest.
     CONTENTS_MISMATCH = "contents_mismatch"
+    # The private scratch child survived, so the run is not a pass.
+    CLEANUP_FAILED = "cleanup_failed"
 
 
 class Refusal(StrEnum):
@@ -506,9 +509,18 @@ def main(
     contents_match = report.content_digest == ordered_contents_digest(manifest.inputs)
     if not contents_match:
         logger.warning("sizing run refused: staged contents disagree with the manifest")
-    complete = report.state is CapacityState.COMPLETE and contents_match
+    # Complete preparation, reconciled inventory and a successful cleanup are all
+    # required: a surviving scratch child is not a pass, even after preparation.
+    cleanup_ok = report.cleanup is CleanupState.COMPLETE
+    if not cleanup_ok:
+        logger.warning("sizing run stopped: the preparation scratch child survived")
+    complete = (
+        report.state is CapacityState.COMPLETE and contents_match and cleanup_ok
+    )
     if complete:
         stop_reason: StopReason | None = None
+    elif not cleanup_ok:
+        stop_reason = StopReason.CLEANUP_FAILED
     elif report.stop is CapacityStop.CANCELLED:
         stop_reason = StopReason.CANCELLED
     elif not contents_match:

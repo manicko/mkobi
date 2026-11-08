@@ -1,0 +1,22 @@
+id: '063'
+title: Require successful scratch cleanup for sizing completion
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['062']
+priority: high
+depends_on: ['062']
+source_reference: .ai/plans/32-theiss-runtime-gate-followups.md
+source_section: Findings and next implementation batch
+files:
+  - path: tests/dashboard_packages/theiss_prepare_capacity.py
+  - path: tests/dashboard_packages/theiss_sizing_cli.py
+  - path: tests/dashboard_packages/test_theiss_prepare_capacity.py
+  - path: tests/dashboard_packages/test_theiss_sizing_cli.py
+changes:
+  - Put all post-allocation setup inside the owned scratch cleanup lifetime. Return a typed stopped report if cleanup fails, including after successful production preparation.
+  - Require complete preparation, reconciled inventory and successful cleanup before the CLI emits complete or exit 0. Preserve sanitized partial metrics and the original stop reason where available.
+acceptance_criteria:
+  - Injected setup failure removes the private child. Injected cleanup failure produces stopped evidence and a nonzero exit even after preparation succeeds. Caller-owned paths remain intact.
+tests_to_run:
+  - Run test_theiss_prepare_capacity.py and test_theiss_sizing_cli.py in the Linux project test environment.

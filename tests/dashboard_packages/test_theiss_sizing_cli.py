@@ -736,10 +736,11 @@ def test_two_runs_of_one_candidate_get_distinct_directories(tmp_path: Path) -> N
     first_code = cli.main(_run_arguments(tmp_path, manifest_for(paths), parent))
     first = reserved_run(parent)
     second_code = cli.main(_run_arguments(tmp_path, manifest_for(paths), parent))
-    second = reserved_run(parent, expected=2)
+    # Identify the second by exclusion, not by name order: the random suffix
+    # ordering has nothing to do with which run created it.
+    second = next(run for run in runs_under(parent) if run != first)
 
     assert (first_code, second_code) == (EXIT_COMPLETE, EXIT_COMPLETE)
-    assert first != second
     assert len(runs_under(parent)) == 2
     for run_directory in (first, second):
         assert read_evidence(run_directory)["state"] == "complete"
@@ -769,3 +770,43 @@ def test_a_symlink_alias_of_the_report_parent_cannot_escape_ownership(tmp_path: 
     assert recorder.calls == []
     # The alias resolves into the source tree, so nothing may be created there.
     assert not (sources / "evidence").exists()
+
+
+def test_a_cleanup_failure_after_preparation_is_not_a_complete_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The CLI refuses exit 0 when the scratch child survives a successful preparation.
+
+    The adapter really prepares the batch and then reports a failed cleanup, which
+    is exactly the hazard this task names, so the run must write stopped evidence
+    with the cleanup reason and return the stopped exit code.
+    """
+    paths = build_sources(tmp_path / "sources")
+    monkeypatch.setattr(adapter, "_remove_scratch", lambda scratch: adapter.CleanupState.FAILED)
+
+    parent = tmp_path / "evidence"
+    code = cli.main(_run_arguments(tmp_path, manifest_for(paths), parent))
+    evidence = read_evidence(reserved_run(parent))
+
+    assert code == EXIT_STOPPED
+    assert evidence["state"] == "stopped"
+    assert evidence["exit_code"] == EXIT_STOPPED
+    assert evidence["stop_reason"] == cli.StopReason.CLEANUP_FAILED.value
+
+
+def test_a_cleanup_failure_leaves_the_callers_evidence_parent_intact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused run owns one directory and never rewrites a caller-owned file."""
+    paths = build_sources(tmp_path / "sources")
+    parent = tmp_path / "evidence"
+    parent.mkdir()
+    kept = parent / "earlier-accepted.json"
+    kept.write_text('{"verdict": "accepted"}', encoding="utf-8")
+    monkeypatch.setattr(adapter, "_remove_scratch", lambda scratch: adapter.CleanupState.FAILED)
+
+    code = cli.main(_run_arguments(tmp_path, manifest_for(paths), parent))
+
+    assert code == EXIT_STOPPED
+    assert kept.read_text(encoding="utf-8") == '{"verdict": "accepted"}'
+    assert sorted(path.name for path in parent.iterdir() if path.is_file()) == [kept.name]
