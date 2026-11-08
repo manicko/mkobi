@@ -193,6 +193,8 @@ ROLE_PARITY_FIELDS: Final[tuple[str, ...]] = (
 # A Docker image reference: name components, an optional tag and digest. It is
 # validated before it becomes an argv token, and it can never be a host path.
 _IMAGE_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]*$")
+# A Docker named volume: no path separator, no whitespace, no leading dash.
+_OWNED_VOLUME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
 
 
 class RoleParityFailure(StrEnum):
@@ -205,7 +207,17 @@ class RoleParityFailure(StrEnum):
     QUEUE_MISMATCH = "queue_mismatch"
     MIGRATION_MISMATCH = "migration_mismatch"
     STAGING_MISMATCH = "staging_mismatch"
+    # A role reported no evidence that it took part in the cross-role exchange.
+    STAGING_HANDOFF_MISSING = "staging_handoff_missing"
     MANIFEST_MISMATCH = "manifest_mismatch"
+
+
+# The exact verdict each role reports only after taking part in the shared
+# challenge exchange. An identical local-success message cannot produce either.
+STAGING_HANDOFF_VERDICTS: Final[dict[str, str]] = {
+    API_ROLE: "cross-role handshake verified and removed",
+    WORKER_ROLE: "challenge read and answered under the staging lock",
+}
 
 # Cap on captured error text kept in the report.
 ERROR_TAIL_CHARS = 2_000
@@ -318,6 +330,18 @@ class RoleCandidate:
     checkout: str = ""
     # The shared staging root the deployment configures (``UPLOAD__TEMP_DIR``).
     staging_root: str = PINNED_STAGING_ROOT
+    # The **owned** staging source (a named volume or an absolute host directory)
+    # mounted at ``staging_root`` in every role container. Empty means no mount,
+    # and the parity run then refuses: two roles can only prove a shared handoff
+    # when they are handed the same storage.
+    staging_source: str = ""
+    # One run identifier and one bounded challenge in a private ``BatchStaging``
+    # namespace. The API writes the challenge, the worker answers it under the
+    # staging lock, and the API verifies and removes it, so a report can only be
+    # produced by a real cross-role exchange on shared storage. Both are passed
+    # into the containers, never into the evidence.
+    staging_run_id: str = ""
+    staging_challenge: str = ""
     # Deployment coordinates the probe needs to read the observed migration
     # head. They are passed into the container and never reported.
     database_environment: Mapping[str, str] = field(default_factory=dict)
@@ -706,19 +730,72 @@ def source_facts(origin, checkout):
     return baked, shadowed, problem
 
 
-def staging_handshake(staging_type, temp_dir):
-    # create_parent creates the file's parent and returns the file path, so the
-    # handshake writes one byte to an owned, disposable file and removes it.
-    staging = staging_type(temp_dir, uuid.uuid4())
-    handle = staging.create_parent("handshake/probe.partial")
-    handle.write_bytes(b"")
-    staging.remove("handshake/probe.partial")
-    if handle.exists():
-        return False, "handshake file survived removal"
-    with staging.namespace_lock() as acquired:
-        ok = bool(acquired)
-    return ok, "disposable root prepared, written, locked and released"
+def staged_handshake(staging_type, temp_dir, role, run_id=None, challenge=None):
+    # One run identifier and one bounded challenge, in the private BatchStaging
+    # namespace both role containers share. The API writes the challenge; the
+    # worker must read exactly that challenge back and write a response derived
+    # from it; the API verifies the response and removes both files. Every file
+    # operation is guarded by the existing staging lock, taken per operation so
+    # the exclusive lock is never held while waiting for the other role.
+    run_id = (run_id or os.environ.get("MKOBI_STAGING_RUN_ID", "")).strip()
+    challenge = (challenge or os.environ.get("MKOBI_STAGING_CHALLENGE", "")).strip()
+    if not run_id or not challenge:
+        return {"ok": False, "detail": "no owned staging handshake was supplied"}
+    namespace = "handshake"
+    challenge_reference = namespace + "/challenge"
+    response_reference = namespace + "/response"
+    unit = 0.05
+    bound = float(os.environ.get("MKOBI_STAGING_WAIT_S", "60"))
+    expected = hashlib.sha256((run_id + ":" + challenge).encode()).hexdigest()
+    staging = staging_type(temp_dir, uuid.UUID(run_id))
+    challenge_path = staging.resolve(challenge_reference)
+    response_path = staging.resolve(response_reference)
 
+    def locked():
+        return staging.namespace_lock()
+
+    if role == "api":
+        with locked() as acquired:
+            if not acquired:
+                return {"ok": False, "detail": "the staging namespace is busy"}
+            staging.remove(challenge_reference)
+            staging.remove(response_reference)
+            challenge_path = staging.create_parent(challenge_reference)
+            challenge_path.write_text(challenge, encoding="utf-8")
+        answered = ""
+        deadline = time.monotonic() + bound
+        while time.monotonic() < deadline:
+            with locked() as acquired:
+                if acquired and response_path.exists():
+                    answered = response_path.read_text(encoding="utf-8")
+                    break
+            time.sleep(unit)
+        with locked() as acquired:
+            if not acquired:
+                return {"ok": False, "detail": "the staging namespace is busy"}
+            if not challenge_path.exists():
+                return {"ok": False, "detail": "the challenge vanished before verification"}
+            if answered != expected:
+                return {"ok": False, "detail": "the worker answered the wrong challenge"}
+            staging.remove(response_reference)
+            staging.remove(challenge_reference)
+        return {"ok": True, "detail": "cross-role handshake verified and removed"}
+
+    # The worker may start before the API's write lands, so it waits for the
+    # challenge within the same bounded window instead of failing instantly.
+    deadline = time.monotonic() + bound
+    while not challenge_path.exists() and time.monotonic() < deadline:
+        time.sleep(unit)
+    with locked() as acquired:
+        if not acquired:
+            return {"ok": False, "detail": "the staging namespace is busy"}
+        if not challenge_path.exists():
+            return {"ok": False, "detail": "this run's challenge was never written"}
+        if challenge_path.read_text(encoding="utf-8") != challenge:
+            return {"ok": False, "detail": "the worker read a different run's challenge"}
+        response_path = staging.create_parent(response_reference)
+        response_path.write_text(expected, encoding="utf-8")
+    return {"ok": True, "detail": "challenge read and answered under the staging lock"}
 
 def migration_head():
     # The observed head is the database's own alembic_version row, read with the
@@ -798,11 +875,9 @@ def main():
         # name is the helper's declaration. Reporting both proves they agree.
         config_producer = get_rq_queue().name
         try:
-            staging_ok, staging_detail = staging_handshake(
-                BatchStaging, config.upload.temp_dir
-            )
+            staging = staged_handshake(BatchStaging, config.upload.temp_dir, role)
         except Exception as refusal:
-            staging_ok, staging_detail = False, type(refusal).__name__
+            staging = {"ok": False, "detail": type(refusal).__name__}
         emit(
             problem="",
             imported_origin=origin,
@@ -828,7 +903,7 @@ def main():
             migration=migration_head(),
             resource_sha256=digests,
             manifest_sha256=manifest_sha256,
-            staging={"ok": staging_ok, "detail": staging_detail},
+            staging=staging,
         )
     except Exception as failure:
         emit(problem=type(failure).__name__, imported_origin=origin)
@@ -867,6 +942,17 @@ def role_run_command(
         raise ReleaseCheckError("the role probe needs a positive timeout")
     checkout = candidate.checkout if candidate is not None else ""
     staging_root = candidate.staging_root if candidate is not None else PINNED_STAGING_ROOT
+    staging_source = candidate.staging_source if candidate is not None else ""
+    mount: list[str] = []
+    if staging_source:
+        # Only the owned staging source is mounted, at the configured staging
+        # root. No checkout and nothing else is ever added to a role container.
+        if not os.path.isabs(staging_source) and not _OWNED_VOLUME.match(staging_source):
+            raise ReleaseCheckError(
+                f"the staging source must be an absolute directory or a named volume: {staging_source!r}"
+            )
+        mount = ["--mount", f"type={'bind' if os.path.isabs(staging_source) else 'volume'},"
+                 f"source={staging_source},target={staging_root}"]
     environment = role_environment(candidate or RoleCandidate(role=role, image=image), staging_root)
     return [
         surface.docker,
@@ -874,6 +960,7 @@ def role_run_command(
         "--rm",
         "--network",
         surface.network,
+        *mount,
         *environment,
         "--entrypoint",
         ROLE_INTERPRETER,
@@ -895,6 +982,8 @@ ROLE_ENVIRONMENT_KEYS: Final[tuple[str, ...]] = (
     UPLOAD_TEMP_DIR_ENV,
     RELEASE_ARTIFACT_ID_ENV,
     "MKOBI_RELEASE_ARTIFACT_SHA256",
+    "MKOBI_STAGING_RUN_ID",
+    "MKOBI_STAGING_CHALLENGE",
     "DATABASE__HOST",
     "DATABASE__PORT",
     "DATABASE__DBNAME",
@@ -918,6 +1007,10 @@ def role_environment(candidate: RoleCandidate, staging_root: str) -> list[str]:
         pairs.append((RELEASE_ARTIFACT_ID_ENV, candidate.artifact_id))
     if candidate.artifact_sha256:
         pairs.append(("MKOBI_RELEASE_ARTIFACT_SHA256", candidate.artifact_sha256))
+    if candidate.staging_run_id:
+        pairs.append(("MKOBI_STAGING_RUN_ID", candidate.staging_run_id))
+    if candidate.staging_challenge:
+        pairs.append(("MKOBI_STAGING_CHALLENGE", candidate.staging_challenge))
     for key, value in candidate.database_environment.items():
         if value:
             pairs.append((key, value))
@@ -1128,18 +1221,6 @@ def _check_migration(report: Mapping[str, object], manifest: Mapping[str, object
         return RoleParityFailure.MIGRATION_MISMATCH
     return None
 
-
-def staging_handshake(detail: str) -> str:
-    """The shared-staging fact both roles must report, normalised for comparison.
-
-    Both roles own the same staging root, so their handshake details are
-    expected to be equal. A token that names this run (the per-run directory a
-    probe reports) is therefore folded to one marker; without that, two healthy
-    roles would always disagree on their own run identity.
-    """
-    return re.sub(r"\b[0-9a-f]{8}\b", "<run>", detail) if detail else ""
-
-
 def _check_artefact(report: Mapping[str, object], manifest: Mapping[str, object]) -> RoleParityFailure | None:
     """Processor, staging handshake and resource digests of one role.
 
@@ -1151,8 +1232,13 @@ def _check_artefact(report: Mapping[str, object], manifest: Mapping[str, object]
     if str(report.get("processor", "")) != str(manifest["processor"]):
         return RoleParityFailure.PROCESSOR_MISMATCH
     staging = _mapping(report.get("staging"))
-    if not _boolean(staging.get("ok")) or not staging_handshake(str(staging.get("detail", ""))):
+    if not _boolean(staging.get("ok")):
         return RoleParityFailure.STAGING_MISMATCH
+    # A plain "ok" is not proof of a handoff: each role must report the verdict
+    # only the shared challenge exchange produces.
+    role = str(report.get("role", ""))
+    if str(staging.get("detail", "")) != STAGING_HANDOFF_VERDICTS.get(role):
+        return RoleParityFailure.STAGING_HANDOFF_MISSING
     digests = _role_digests(report)
     declared = _mapping(manifest.get("wheel_sha256s"))
     if any(str(digests.get(name, "")) != str(declared.get(name, "")) for name in declared):
@@ -1274,13 +1360,13 @@ def compare_role_reports(
                 }[key]
                 if failure not in reasons:
                     reasons.append(failure)
-        # The two roles own one staging root, so their handshake must agree.
-        left_staging, right_staging = _mapping(left["staging"]), _mapping(right["staging"])
-        if staging_handshake(str(left_staging.get("detail", ""))) != staging_handshake(
-            str(right_staging.get("detail", ""))
-        ):
-            if RoleParityFailure.STAGING_MISMATCH not in reasons:
-                reasons.append(RoleParityFailure.STAGING_MISMATCH)
+        # Each role must have taken part in the shared challenge exchange; the two
+        # verdicts are role-specific by design and are not compared to each other.
+        for role, report in ((API_ROLE, left), (WORKER_ROLE, right)):
+            staging = _mapping(report["staging"])
+            if str(staging.get("detail", "")) != STAGING_HANDOFF_VERDICTS[role]:
+                if RoleParityFailure.STAGING_HANDOFF_MISSING not in reasons:
+                    reasons.append(RoleParityFailure.STAGING_HANDOFF_MISSING)
     evidence: dict[str, object] = {"identity": identity}
     for role, report in ((API_ROLE, api), (WORKER_ROLE, worker)):
         if report is not None:
@@ -2197,7 +2283,6 @@ __all__ = [
     "sanitize_text",
     "serialize_report",
     "stage_evidence",
-    "staging_handshake",
     "SubprocessResult",
     "synthetic_csv_bytes",
     "synthetic_member_bytes",

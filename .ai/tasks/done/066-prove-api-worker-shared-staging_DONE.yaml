@@ -1,0 +1,23 @@
+id: '066'
+title: Prove API and worker share the same candidate staging volume
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['065']
+priority: critical
+depends_on: ['039', '065']
+source_reference: .ai/plans/32-theiss-runtime-gate-followups.md
+source_section: Findings and next implementation batch
+files:
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+    targets: [{type: function, name: role_run_command}, {type: function, name: compare_role_reports}]
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+changes:
+  - Require an explicitly owned staging volume or directory for the candidate role run and mount it at the configured staging root in both disposable role containers. Mount only that staging source. Use one new run identifier and a bounded random challenge in a private BatchStaging namespace.
+  - Have the API role write the challenge, the worker read it under the existing staging lock and write a response, then have the API verify and remove the artifacts. Report stage identity and sanitized verdicts. Preserve exact ownership checks and clean up only the current probe namespace on failure.
+  - Require evidence of the actual cross-role handoff in the comparator. Keep commands bounded and refuse identical local-success messages without shared challenge evidence.
+acceptance_criteria:
+  - A disposable same-volume run proves the handoff. Using two volumes or a wrong challenge fails. A stale challenge from a prior run cannot pass and leaves unrelated data intact.
+  - Commands mount no checkout, preserve bounded cleanup and expose no challenge content or host staging path in shared evidence.
+tests_to_run:
+  - Run focused installed release verifier tests and a disposable synthetic two-container staging check.

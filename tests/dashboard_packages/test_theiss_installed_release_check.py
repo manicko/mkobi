@@ -1182,7 +1182,9 @@ def _role_evidence(
     queue: str = "default",
     migration_head: str = "000000000002",
     staging_ok: bool = True,
-    staging_detail: str = "disposable root prepared",
+    # A real probe reports the role-specific verdict only the shared challenge
+    # exchange produces, so the fixture defaults to it per role.
+    staging_detail: str | None = None,
     imported_origin: str = "image",
     checkout: str = "",
     sys_path_entries: list[str] | None = None,
@@ -1218,7 +1220,11 @@ def _role_evidence(
         "resource_sha256": _declared_digests(sha256s),
         "manifest_sha256": _sha256((PACKAGE_ROOT / "manifest.json").read_bytes()),
         "role": role,
-        "staging": {"ok": staging_ok, "detail": staging_detail},
+        "staging": {
+            "ok": staging_ok,
+            "detail": staging_detail if staging_detail is not None
+            else check.STAGING_HANDOFF_VERDICTS[role],
+        },
         "sys_path_entries": sys_path_entries if sys_path_entries is not None else [],
     }
 
@@ -1326,7 +1332,9 @@ def test_role_probe_reports_the_containment_control() -> None:
         ({"queue": "other"}, check.RoleParityFailure.QUEUE_MISMATCH),
         ({"migration_head": "000000000001"}, check.RoleParityFailure.MIGRATION_MISMATCH),
         ({"staging_ok": False}, check.RoleParityFailure.STAGING_MISMATCH),
-        ({"staging_detail": "LockError"}, check.RoleParityFailure.STAGING_MISMATCH),
+        # A worker that reports a local success but no handoff verdict is refused.
+        ({"staging_detail": "disposable root prepared"}, check.RoleParityFailure.STAGING_HANDOFF_MISSING),
+        ({"staging_detail": "LockError"}, check.RoleParityFailure.STAGING_HANDOFF_MISSING),
         ({"sha256s": {"manifest.json": "0" * 64}}, check.RoleParityFailure.MANIFEST_MISMATCH),
     ],
 )
@@ -1347,7 +1355,7 @@ def test_role_parity_accepts_the_matching_pair_and_keeps_publishable_evidence() 
     """Identical roles are accepted and the verdict carries no path or secret."""
     api = _role_evidence(role="api")
     verdict = _parity(api, _role_evidence(role="worker", staging_detail="LockError"))
-    assert verdict["ok"] is False, "a disagreeing handshake detail is a staging mismatch"
+    assert verdict["ok"] is False, "a local success without a handoff verdict is refused"
     accepted = _parity(api, _role_evidence(role="worker"))
     assert accepted["ok"] is True
     assert accepted["reasons"] == []
@@ -1641,3 +1649,192 @@ def test_explicit_offline_release_acceptance_reports_the_artifact_identity(tmp_p
     assert report["verdict"] == "ok", report
 
 
+# --- Shared candidate staging: the cross-role handshake --------------------
+
+
+def _staged_candidate(role: str, **overrides: str) -> check.RoleCandidate:
+    """One role candidate that names an owned staging source and a challenge."""
+    values: dict[str, str] = {
+        "role": role,
+        "image": f"mkobi-{role}:release",
+        "staging_source": "mkobi-staging-probe-abc123",
+        "staging_run_id": "1e2d3c4b-1111-2222-3333-444455556666",
+        "staging_challenge": "f" * 32,
+    }
+    values.update(overrides)
+    return check.RoleCandidate(**values)
+
+
+def test_a_role_command_mounts_only_the_owned_staging_source() -> None:
+    """The one mount each container gets is the staging source at the staging root."""
+    candidate = _staged_candidate("api")
+    command = check.role_run_command("api", candidate=candidate)
+    mounts = [command[index + 1] for index, token in enumerate(command) if token == "--mount"]
+    assert mounts == [
+        f"type=volume,source=mkobi-staging-probe-abc123,target={check.PINNED_STAGING_ROOT}"
+    ]
+    # Nothing else is mounted: no checkout, no tests, no source tree.
+    assert all(str(REPOSITORY_ROOT / part) not in token for token in command for part in CHECKOUT_PARTS)
+    # The run identity and challenge travel in the environment, never as evidence.
+    env = [command[index + 1] for index, token in enumerate(command) if token == "--env"]
+    assert f"MKOBI_STAGING_RUN_ID={candidate.staging_run_id}" in env
+    assert f"MKOBI_STAGING_CHALLENGE={candidate.staging_challenge}" in env
+
+
+def test_a_bind_staging_source_is_mounted_as_a_bind() -> None:
+    """An owned host directory is an absolute bind mount, not a named volume."""
+    source = "/var/lib/mkobi/staging-probe"
+    command = check.role_run_command(
+        "worker", candidate=_staged_candidate("worker", staging_source=source)
+    )
+    mounts = [command[index + 1] for index, token in enumerate(command) if token == "--mount"]
+    assert mounts == [f"type=bind,source={source},target={check.PINNED_STAGING_ROOT}"]
+
+
+def test_a_relative_staging_source_is_refused() -> None:
+    """A relative path is neither an owned volume name nor an absolute bind."""
+    with pytest.raises(check.ReleaseCheckError, match="staging source"):
+        check.role_run_command(
+            "api", candidate=_staged_candidate("api", staging_source="../staging")
+        )
+
+
+def test_identical_local_success_without_handoff_evidence_is_refused() -> None:
+    """Two equal local-success messages are not a shared handoff.
+
+    This is the exact defect the task names: both roles report the same local
+    success string, which any two independent local writes produce. Neither
+    reports a handoff verdict, so the pair must be refused.
+    """
+    api = _role_evidence(role="api", staging_detail="disposable root prepared")
+    worker = _role_evidence(role="worker", staging_detail="disposable root prepared")
+    verdict = _parity(api, worker)
+    assert verdict["ok"] is False
+    assert check.RoleParityFailure.STAGING_HANDOFF_MISSING.value in verdict["reasons"]
+
+
+def test_a_role_reporting_the_other_roles_verdict_is_refused() -> None:
+    """A role that reports the other role's verdict did not perform its own half."""
+    api = _role_evidence(role="api", staging_detail=check.STAGING_HANDOFF_VERDICTS["worker"])
+    worker = _role_evidence(role="worker", staging_detail=check.STAGING_HANDOFF_VERDICTS["api"])
+    verdict = _parity(api, worker)
+    assert verdict["ok"] is False
+    assert check.RoleParityFailure.STAGING_HANDOFF_MISSING.value in verdict["reasons"]
+
+
+def test_a_stale_challenge_cannot_produce_a_passing_verdict() -> None:
+    """A worker that read a prior run's challenge reports a failure, so no pass."""
+    stale = _role_evidence(
+        role="worker",
+        staging_ok=False,
+        staging_detail="the worker read a different run's challenge",
+    )
+    verdict = _parity(_role_evidence(role="api"), stale)
+    assert verdict["ok"] is False
+    assert check.RoleParityFailure.STAGING_MISMATCH.value in verdict["reasons"]
+
+
+def _handshake_function(monkeypatch: pytest.MonkeyPatch):
+    """The role script's handshake, compiled in isolation from the probe script.
+
+    Only that one function is lifted out of ``ROLE_SCRIPT``: the rest of the
+    probe needs a container image, while the handshake is pure staging I/O. The
+    API wait is bounded to a fraction of a second so a two-volume failure does
+    not stall the test.
+    """
+    source = check.ROLE_SCRIPT
+    start = source.index("def staged_handshake")
+    end = source.index("\ndef migration_head", start)
+    namespace: dict[str, object] = {}
+    exec("import hashlib, os, time, uuid\n" + source[start:end], namespace)
+    monkeypatch.setenv("MKOBI_STAGING_WAIT_S", "0.2")
+    function = namespace["staged_handshake"]
+    assert callable(function)
+    return function
+
+
+def test_two_volumes_never_complete_the_handoff(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each role with its own volume sees only its own writes, so both fail."""
+    from mkobi.utils.batch_staging import BatchStaging
+
+    handshake = _handshake_function(monkeypatch)
+    candidate = _staged_candidate("api")
+    for name in ("volume-api", "volume-worker"):
+        (tmp_path / name).mkdir()
+
+    api = handshake(
+        BatchStaging, str(tmp_path / "volume-api"), "api",
+        candidate.staging_run_id, candidate.staging_challenge,
+    )
+    worker = handshake(
+        BatchStaging, str(tmp_path / "volume-worker"), "worker",
+        candidate.staging_run_id, candidate.staging_challenge,
+    )
+
+    assert api["ok"] is False, "an API alone on its volume must not pass"
+    assert worker["ok"] is False, "a worker on another volume has no challenge to answer"
+
+
+def test_one_volume_completes_and_cleans_the_handoff(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same owned volume lets the worker answer and the API verify and remove."""
+    import threading
+
+    from mkobi.utils.batch_staging import BatchStaging
+
+    handshake = _handshake_function(monkeypatch)
+    candidate = _staged_candidate("api")
+    shared = tmp_path / "volume-shared"
+    shared.mkdir()
+    outcome: dict[str, object] = {}
+
+    def run_api() -> None:
+        outcome["api"] = handshake(
+            BatchStaging, str(shared), "api",
+            candidate.staging_run_id, candidate.staging_challenge,
+        )
+
+    api_thread = threading.Thread(target=run_api)
+    api_thread.start()
+    worker = handshake(
+        BatchStaging, str(shared), "worker",
+        candidate.staging_run_id, candidate.staging_challenge,
+    )
+    api_thread.join(timeout=30)
+
+    assert worker["ok"] is True, worker
+    assert outcome["api"] == {"ok": True, "detail": "cross-role handshake verified and removed"}
+    # The API removed its own namespace: no challenge file survives.
+    assert [path for path in shared.rglob("challenge") if path.is_file()] == []
+
+
+def test_a_wrong_challenge_fails_against_a_real_sharing_pair(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker given the wrong challenge answers it and the API rejects the answer."""
+    import threading
+
+    from mkobi.utils.batch_staging import BatchStaging
+
+    handshake = _handshake_function(monkeypatch)
+    candidate = _staged_candidate("api")
+    shared = tmp_path / "volume-shared"
+    shared.mkdir()
+    outcome: dict[str, object] = {}
+
+    def run_api() -> None:
+        outcome["api"] = handshake(
+            BatchStaging, str(shared), "api",
+            candidate.staging_run_id, candidate.staging_challenge,
+        )
+
+    api_thread = threading.Thread(target=run_api)
+    api_thread.start()
+    worker = handshake(
+        BatchStaging, str(shared), "worker",
+        candidate.staging_run_id, "0" * 32,
+    )
+    api_thread.join(timeout=30)
+
+    assert worker["ok"] is False
+    assert worker["detail"] == "the worker read a different run's challenge"
+    assert outcome["api"] == {"ok": False, "detail": "the worker answered the wrong challenge"}
