@@ -1,0 +1,22 @@
+id: "050"
+title: "Narrow actor and graph IDs during package apply"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: []
+source_reference: .ai/problems/03_f11_remediation_residual_problems.md
+source_section: "P-01"
+description: "Resolve three optional UUID errors at the package persistence boundary."
+files:
+  - path: src/mkobi/services/dashboard_package_service.py
+    targets:
+      - {type: method, name: "DashboardPackageService.apply"}
+      - {type: method, name: "DashboardPackageService._reconcile"}
+changes:
+  - "Bind and narrow the authenticated actor before creating a dashboard and granting owner access. A missing actor uses the existing permission refusal."
+  - "Narrow graph change runtime IDs from the existing trusted change contract before graph repository reads and writes. Keep the same runtime IDs, graph removal semantics, and transaction ownership."
+acceptance_criteria:
+  - "Strict mypy reports no errors for this service. Existing create, access, no-op, retained graph identity and compatible activation tests pass."
+tests_to_run:
+  - "Run the container typecheck and tests/dashboard_packages/test_package_provisioning_api.py."

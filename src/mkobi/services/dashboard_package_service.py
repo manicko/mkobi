@@ -82,6 +82,13 @@ def _filter_projection(definition: DashboardPackageDefinition, dashboard_id: UUI
     return projected
 
 
+def _graph_runtime_id(change: DashboardPackageChange) -> UUID:
+    """Every non-create graph change carries the persisted runtime identity."""
+    runtime_id = change.runtime_id
+    assert runtime_id is not None
+    return runtime_id
+
+
 def _processing_projection(definition: DashboardPackageDefinition) -> dict[str, Any]:
     """A valid host projection is inspectable but legacy ingestion remains fenced."""
     processing = definition.processing
@@ -262,12 +269,17 @@ class DashboardPackageService(IDashboardPackageService):
             state = state.model_copy(update={"reset_epoch": state.reset_epoch + 1,
                                             "status": PackageDataStatus.REUPLOAD_REQUIRED})
         if dashboard is None:
-            dashboard = await self.dashboard_repo.create(db, id=dashboard_id,
+            created = await self.dashboard_repo.create(db, id=dashboard_id,
                 name=request.name or definition.manifest.title, config={"graph_types": [GraphType.BAR]},
                 created_by=self.guard.actor_user_id)
-            if dashboard is None:
+            if created is None:
                 raise AppException(code=ErrorCode.INTERNAL_ERROR, detail="Dashboard creation failed")
-            await self.access_repo.grant_access(db, self.guard.actor_user_id, dashboard_id, DashboardPermission.ADMIN)
+            dashboard = created
+            # _target already ran authorize(), which refuses a missing actor with
+            # PERMISSION_DENIED, so the owner identity is present here.
+            actor_user_id = self.guard.actor_user_id
+            assert actor_user_id is not None
+            await self.access_repo.grant_access(db, actor_user_id, dashboard_id, DashboardPermission.ADMIN)
         await self._reconcile(definition, dashboard_id, ids, preview.changes, db)
         binding = DashboardPackageBinding(package_key=package_key,
             schema_version=definition.manifest.schema_version, version=definition.manifest.version,
@@ -292,7 +304,8 @@ class DashboardPackageService(IDashboardPackageService):
         # Vacate all renamed/removed graph names before assigning any final title.
         for change in changes:
             if change.entity == PackageEntityKind.GRAPH and change.action != PackageDiffAction.CREATE:
-                graph = await self.graph_repo.get(change.runtime_id, db)
+                graph_runtime_id = _graph_runtime_id(change)
+                graph = await self.graph_repo.get(graph_runtime_id, db)
                 if graph is not None and (change.action == PackageDiffAction.REMOVE or graph.name != graph_fields[change.local_key]["name"]):
                     await self.graph_repo.update(graph.id, db, name=f"__package_sync_{uuid4().hex}")
         for change in changes:
@@ -300,10 +313,11 @@ class DashboardPackageService(IDashboardPackageService):
                 if change.action == PackageDiffAction.REMOVE:
                     await self.graph_repo.delete(ids.graphs.pop(change.local_key), db)
                 else:
-                    graph = await self.graph_repo.get(change.runtime_id, db)
+                    graph_runtime_id = _graph_runtime_id(change)
+                    graph = await self.graph_repo.get(graph_runtime_id, db)
                     fields = graph_fields[change.local_key]
                     if graph is None:
-                        await self.graph_repo.create(db, id=change.runtime_id, dashboard_id=dashboard_id, **fields)
+                        await self.graph_repo.create(db, id=graph_runtime_id, dashboard_id=dashboard_id, **fields)
                     else:
                         await self.graph_repo.update(graph.id, db, **fields)
             elif change.entity == PackageEntityKind.FILTER:
