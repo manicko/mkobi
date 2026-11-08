@@ -4,7 +4,7 @@ This synchronous module owns no database session, queue, publication or lease.
 Only grouped scalar/chunk outputs leave Polars' lazy execution boundary.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from datetime import date
 from typing import Any, BinaryIO, cast
 from uuid import uuid4
@@ -354,8 +354,13 @@ def iter_prepared_graph_chunks(
     prepared: PreparedBatch,
     staging: BatchStaging,
     chunk_rows: int,
-) -> Iterator[PreparedGraphChunk]:
-    """Yield bounded JSON-safe records from already globally unique merged keys."""
+) -> Generator[PreparedGraphChunk, None, None]:
+    """Yield bounded JSON-safe records from already globally unique merged keys.
+
+    A real generator, so it is typed as one: the worker closes it in a
+    ``finally`` block to release the streamed parquet batch, which requires the
+    ``close()`` method a ``Generator`` exposes and a bare ``Iterator`` does not.
+    """
     if chunk_rows <= 0 or staging.root != staging.base / str(prepared.batch_id):
         raise AppException(
             code=ErrorCode.VALIDATION_ERROR,

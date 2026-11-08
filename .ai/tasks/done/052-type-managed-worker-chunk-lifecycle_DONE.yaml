@@ -1,0 +1,25 @@
+id: "052"
+title: "Type managed worker preparation and generator cleanup"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: []
+source_reference: .ai/problems/03_f11_remediation_residual_problems.md
+source_section: "P-01"
+description: "Resolve the two managed-worker typing errors while retaining cancellation cleanup."
+files:
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets:
+      - {type: function, name: "run_ingestion_batch"}
+      - {type: function, name: "store_prepared"}
+  - path: src/mkobi/data/processing/package_batch.py
+    targets:
+      - {type: function, name: "iter_prepared_graph_chunks"}
+changes:
+  - "Return prepare_batch directly from the owned preparation closure. Give the existing chunk generator its precise Generator return type, including close(), and keep the worker's existing finally cleanup."
+  - "Preserve publication, lease, thread drainage and error paths."
+acceptance_criteria:
+  - "Both managed-worker diagnostics are gone. Preparation, publication and interruption or cancellation recovery tests pass."
+tests_to_run:
+  - "Run the container typecheck and test_batch_preparation.py, test_batch_publication.py and test_batch_recovery.py."

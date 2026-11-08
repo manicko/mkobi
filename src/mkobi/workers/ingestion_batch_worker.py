@@ -6,7 +6,7 @@ import threading
 import time
 from collections.abc import Coroutine, Iterator
 from concurrent.futures import TimeoutError as FutureTimeout
-from typing import Any, cast
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -411,16 +411,13 @@ async def run_ingestion_batch(
             with staging.namespace_lock() as acquired:
                 if acquired:
                     bridge(progress(None))
-                    return cast(
-                        PreparedBatch,
-                        prepare_batch(
-                            admission,
-                            claim,
-                            staging,
-                            config.managed_batch,
-                            on_member_prepared=lambda member: bridge(progress(member)),
-                            check_cancelled=check_cancelled,
-                        ),
+                    return prepare_batch(
+                        admission,
+                        claim,
+                        staging,
+                        config.managed_batch,
+                        on_member_prepared=lambda member: bridge(progress(member)),
+                        check_cancelled=check_cancelled,
                     )
             cancelled.wait(0.05)
 
