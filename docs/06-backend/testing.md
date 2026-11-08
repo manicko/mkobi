@@ -568,6 +568,25 @@ MKOBI_RELEASE_WHEELHOUSE=/wheelhouse MKOBI_RELEASE_ARTIFACT_ID=mkobi-1.0.8-abc12
   uv run pytest tests/dashboard_packages/test_theiss_installed_release_check.py -m release -q
 ```
 
+**Machine-readable capture (task 045).** Add `--json` to write one versioned
+document to **stdout** while every operator line stays on **stderr**, so a caller
+can redirect stdout straight into evidence without filtering logs:
+
+```bash
+MKOBI_RELEASE_WHEELHOUSE=/wheelhouse MKOBI_RELEASE_ARTIFACT_ID=mkobi-1.0.8-abc1234 \
+  /usr/local/bin/python -m tests.dashboard_packages.theiss_installed_release_check --json \
+  > /evidence/installed-release.json
+```
+
+The document carries `schema_version`
+(`mkobi.installed-release-evidence/v1`), `verdict`, `passing`, an `identity` block
+(artifact id, actual wheel SHA-256, distribution and the trusted resource hashes
+from the completed installed stage) and the full sanitised `report`. Exit codes
+are unchanged. A run that is refused (`exit 2`) or fails a stage (`exit 1`) emits
+the document with `"passing": false` and `"identity": null` — it can never emit a
+passing identity, so 045 must treat only `"passing": true` as a pass and must
+distinguish a `"refused"` verdict from a stage failure.
+
 Either way the answer for the **G-INSTALLED** gate is the artifact identity the
 report carries: `artifact_id`, the wheel `sha256`, the wheel `version`, and the
 `distribution` (`mkobi==1.0.8`). The report names the wheelhouse by the fixed

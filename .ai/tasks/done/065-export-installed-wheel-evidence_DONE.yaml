@@ -1,0 +1,22 @@
+id: '065'
+title: Emit machine-readable installed-wheel evidence
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['035']
+source_reference: .ai/plans/32-theiss-runtime-gate-followups.md
+source_section: Findings and next implementation batch
+files:
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+    targets: [{type: function, name: run_release_check}]
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+  - path: docs/06-backend/testing.md
+changes:
+  - Add an explicit versioned JSON output mode to the release command, using the existing sanitized release report and artifact identity. Keep operator logs separate from JSON stdout. Include the actual wheel SHA-256, artifact ID, distribution and trusted resource hashes from the completed installed stage.
+  - Preserve offline wheelhouse checks and existing exit behavior. Document the direct 045 capture and distinguish a passing installed report from stage failures or preflight refusals.
+acceptance_criteria:
+  - A fixture-driven command invocation emits one parseable report with real report fields and no raw environment, source paths or credentials. A refused or failed run never emits a passing identity.
+  - The default suite stays offline and the opt-in release test remains explicit.
+tests_to_run:
+  - Run test_theiss_installed_release_check.py with the default offline selection in the Linux project test environment.

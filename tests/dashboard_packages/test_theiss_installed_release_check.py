@@ -17,6 +17,7 @@ stay isolated and obvious:
   command line, and it demands an operator-supplied offline wheelhouse.
 """
 import hashlib
+import io
 import json
 import os
 import sys
@@ -34,6 +35,8 @@ from mkobi.models.enums import MimeTypeEnum
 from tests.dashboard_packages import theiss_installed_release_check as check
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+# A credential-shaped marker that must never reach the identity document.
+REPORT_SECRET_MARKER = "super-secret-release-credential"
 PACKAGE_ROOT = REPOSITORY_ROOT / "src" / "mkobi" / "dashboard_packages" / "theiss"
 SIX_RESOURCE_FILES = frozenset(check.PINNED_RESOURCES)
 SYNTHETIC_MIME_TYPES = {"synthetic.csv": "text/csv", "synthetic.csv.gz": "application/gzip"}
@@ -238,6 +241,125 @@ def test_release_report_carries_every_stage_and_the_artifact_identity(
     assert identity.sha256 == wheel["sha256"]
     assert identity.version == check.PINNED_DISTRIBUTION_VERSION
     assert identity.distribution == "mkobi==1.0.8"
+
+
+# --- The machine-readable identity document --------------------------------
+
+
+def _passing_report(tmp_path: Path, monkeypatch: MonkeyPatch) -> dict[str, object]:
+    """Build the synthetic all-stages-ok report through the real code path."""
+    run_root = tmp_path / "run"
+    facts, results, _installed = _synthetic_probe(run_root / "release" / "installed")
+    monkeypatch.setattr(check, "_probe", lambda *_: (facts, results))
+    monkeypatch.setattr(
+        check,
+        "_detect_mime_types",
+        lambda _: list(zip(check.SYNTHETIC_MEMBERS, check.PINNED_MIME_TYPES, strict=True)),
+    )
+    wheel_path = _write_wheel(
+        tmp_path / "staged" / "wheels",
+        [
+            ("mkobi-1.0.8.dist-info/METADATA", b"Name: mkobi\nVersion: 1.0.8\n"),
+            ("mkobi/app.py", b""),
+            ("mkobi/dashboard_packages/theiss/manifest.json", b"{}"),
+        ],
+    )
+    monkeypatch.setattr(check, "_build_wheel", lambda *_: check.SubprocessResult(0, "", "", False))
+    monkeypatch.setattr(check, "_inspect_sole_wheel", lambda _: check.inspect_wheel(wheel_path))
+    monkeypatch.setattr(check, "_install_wheel", lambda *_: check.SubprocessResult(0, "", "", False))
+    return check.check_installed_release(
+        repository_root=REPOSITORY_ROOT,
+        artifact_id="task-065-identity",
+        timeout_s=5.0,
+        work_directory=run_root / "release",
+        wheelhouse=_write_matching_wheelhouse(run_root / "wheelhouse"),
+        lock_file=_write_lock(run_root / "uv.lock", _locked_member("alpha_dependency")),
+        release=False,
+    )
+
+
+def test_a_passing_run_emits_one_parseable_identity_document(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """The identity document is the stdout contract a consumer parses.
+
+    One JSON object, a stable schema version, and the actual wheel SHA-256,
+    artifact id, distribution and trusted resource hashes from the completed
+    installed stage -- no host path and no credential.
+    """
+    report = _passing_report(tmp_path, monkeypatch)
+    # A credential-shaped environment value must never reach the document.
+    monkeypatch.setenv("DATABASE__PASSWORD", REPORT_SECRET_MARKER)
+    document = check.release_identity_document(report)
+    text = json.dumps(document, sort_keys=True)
+
+    assert document["schema_version"] == check.RELEASE_EVIDENCE_SCHEMA_VERSION
+    assert document["sanitized"] is True
+    assert document["verdict"] == "ok"
+    assert document["passing"] is True
+    identity = document["identity"]
+    assert isinstance(identity, dict)
+    assert identity["artifact_id"] == "task-065-identity"
+    wheel = _stage(report, check.ReleaseStage.BUILD_WHEEL)
+    assert identity["wheel_sha256"] == wheel["sha256"]
+    assert len(str(identity["wheel_sha256"])) == 64
+    assert identity["distribution"] == "mkobi==1.0.8"
+    probe = _stage(report, check.ReleaseStage.IMPORT_PROBE)
+    assert identity["resource_sha256"] == probe["resource_sha256"]
+    assert identity["resource_sha256"]
+    # No host path and no credential survive into the document.
+    assert str(tmp_path) not in text
+    assert REPORT_SECRET_MARKER not in text
+
+
+def test_a_failed_run_never_emits_a_passing_identity(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    """A report whose build stage failed has no identity and is not passing."""
+    report = check.check_installed_release(
+        repository_root=REPOSITORY_ROOT,
+        artifact_id="task-065-failed",
+        timeout_s=RELEASE_TIMEOUT_S,
+        work_directory=tmp_path / "release",
+        wheelhouse=_write_pinned_wheels(tmp_path / "wheelhouse"),
+        lock_file=_write_lock(tmp_path / "uv.lock", _locked_member("alpha_dependency")),
+    )
+    assert report["verdict"] != "ok"
+    document = check.release_identity_document(report)
+    assert document["passing"] is False
+    assert document["identity"] is None
+
+
+def test_a_preflight_refusal_emits_no_identity_on_stdout(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    """A refused run writes one document with no identity and returns 2."""
+    monkeypatch.delenv(check.RELEASE_WHEELHOUSE_ENV, raising=False)
+    monkeypatch.setenv("MKOBI_RELEASE_ARTIFACT_ID", "task-065-refused")
+    stream = io.StringIO()
+    code = check.run_release_check(REPOSITORY_ROOT, json_output=True, stream=stream)
+    assert code == 2
+    document = json.loads(stream.getvalue())
+    assert document["verdict"] == "refused"
+    assert document["passing"] is False
+    assert document["identity"] is None
+
+
+def test_json_mode_keeps_operator_logs_off_stdout(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    """The JSON document is the only thing on the output stream.
+
+    ``run_release_check`` is driven with the synthetic report so the assertion is
+    about the stream contract, not about a real wheel build.
+    """
+    report = _passing_report(tmp_path, monkeypatch)
+    monkeypatch.setattr(check, "check_installed_release", lambda **_: report)
+    monkeypatch.setattr(check, "wheelhouse_from_environment", lambda: tmp_path)
+    monkeypatch.setenv("MKOBI_RELEASE_ARTIFACT_ID", "task-065-identity")
+    stream = io.StringIO()
+    code = check.run_release_check(REPOSITORY_ROOT, json_output=True, stream=stream)
+    assert code == 0
+    text = stream.getvalue()
+    document = json.loads(text)
+    assert document["passing"] is True
+    # Exactly one JSON document: parsing consumed the whole stream.
+    assert text.strip().startswith("{") and text.strip().endswith("}")
+    assert "installed release check artifact" not in text
 
 
 def test_release_report_marks_unreachable_stages_skipped(tmp_path: Path) -> None:

@@ -76,7 +76,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Final
+from typing import Final, TextIO
 
 from mkobi.models.enums import ErrorCode
 from mkobi.utils.exceptions import AppException
@@ -115,6 +115,9 @@ RELEASE_ARTIFACT_ID_ENV = "MKOBI_RELEASE_ARTIFACT_ID"
 LOCK_FILE_NAME = "uv.lock"
 # The report names the approved wheelhouse by marker, never by local path.
 RELEASE_WHEELHOUSE_MARKER = "<release-wheelhouse>"
+# The machine-readable identity document's schema. Bump only for a breaking
+# change to the document's shape, never to add an optional field.
+RELEASE_EVIDENCE_SCHEMA_VERSION = "mkobi.installed-release-evidence/v1"
 # Bounded preflight: at most this many gaps are named in one error.
 MISSING_WHEELS_LIMIT = 10
 
@@ -1993,15 +1996,77 @@ def _probe_detail(verdict: str, facts: Mapping[str, object]) -> str:
     return f"MIME verdict: {verdict}"
 
 
-def run_release_check(repository_root: Path) -> int:
+def release_identity_document(report: Mapping[str, object]) -> dict[str, object]:
+    """The versioned, machine-readable identity document for a finished report.
+
+    It carries the existing sanitized report unchanged under ``report`` and adds
+    a top-level ``identity`` block so a consumer captures the pass/fail facts and
+    the artefact facts from one parseable document. ``identity`` is populated only
+    when the build stage actually succeeded: a refused or failed run therefore has
+    ``identity: null`` and no passing artefact identity can be emitted from it.
+    """
+    verdict = report.get("verdict")
+    passing = verdict == "ok"
+    identity: dict[str, object] | None = None
+    if passing:
+        try:
+            artefact = release_artifact_identity(report)
+        except ReleaseCheckError:
+            artefact = None
+        if artefact is not None:
+            stages = report.get("stages")
+            probe = (
+                stages.get(ReleaseStage.IMPORT_PROBE.value)
+                if isinstance(stages, Mapping)
+                else None
+            )
+            hashes = (
+                probe.get("resource_sha256") if isinstance(probe, Mapping) else None
+            )
+            identity = {
+                "artifact_id": artefact.artifact_id,
+                "wheel_sha256": artefact.sha256,
+                "version": artefact.version,
+                "distribution": artefact.distribution,
+                # The trusted resource hashes recorded by the completed import
+                # probe over the installed distribution.
+                "resource_sha256": dict(hashes) if isinstance(hashes, Mapping) else {},
+            }
+    return {
+        "schema_version": RELEASE_EVIDENCE_SCHEMA_VERSION,
+        "sanitized": True,
+        "verdict": verdict,
+        # A passing identity requires the completed installed stage's trusted
+        # resource hashes as well as the artefact facts; anything less is not a
+        # passing identity and must never be captured as one.
+        "passing": passing and identity is not None and bool(identity["resource_sha256"]),
+        "identity": identity,
+        "report": dict(report),
+    }
+
+
+def run_release_check(
+    repository_root: Path,
+    json_output: bool = False,
+    stream: TextIO | None = None,
+) -> int:
     """Run the explicit offline release check and print its identity.
 
     This is the command-line contract used by the release gate: it takes the
     candidate, the approved wheelhouse and the pinned artifact id from the
     environment, runs the check, and returns a process code. ``2`` means the
     configuration was refused, ``1`` means the artefact failed a stage.
+
+    With ``json_output`` one versioned JSON document is written to ``stream``
+    (stdout by default) and every operator line stays on the logger, so a caller
+    can parse the document without filtering log noise. The exit codes are
+    unchanged, and a refused or failed run never emits a passing identity.
     """
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    if json_output:
+        _configure_logging(json_output=True)
+    else:
+        logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    destination = stream if stream is not None else sys.stdout
     try:
         wheelhouse = wheelhouse_from_environment()
         artifact_id = os.environ.get(RELEASE_ARTIFACT_ID_ENV, "").strip()
@@ -2013,6 +2078,15 @@ def run_release_check(repository_root: Path) -> int:
         )
     except ReleaseCheckError as error:
         logger.error("the release check cannot start: %s", error)
+        if json_output:
+            _emit_json(destination, {
+                "schema_version": RELEASE_EVIDENCE_SCHEMA_VERSION,
+                "sanitized": True,
+                "verdict": "refused",
+                "passing": False,
+                "identity": None,
+                "report": None,
+            })
         return 2
     identity = release_artifact_identity(report)
     logger.info(
@@ -2022,11 +2096,34 @@ def run_release_check(repository_root: Path) -> int:
         identity.version or "<none>",
         report["verdict"],
     )
+    if json_output:
+        _emit_json(destination, release_identity_document(report))
     return 0 if report["verdict"] == "ok" else 1
 
 
+def _emit_json(stream: TextIO, document: Mapping[str, object]) -> None:
+    """Write exactly one JSON document and nothing else to ``stream``."""
+    json.dump(document, stream, indent=2, sort_keys=True)
+    stream.write("\n")
+    stream.flush()
+
+
+def _configure_logging(json_output: bool) -> None:
+    """Install one console handler, on stderr, so stdout stays JSON-only in JSON mode."""
+    log = logging.getLogger()
+    if log.handlers:
+        return
+    handler = logging.StreamHandler(sys.stderr if json_output else sys.stdout)
+    handler.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+
+
 if __name__ == "__main__":  # pragma: no cover - process entry point
-    raise SystemExit(run_release_check(Path(__file__).resolve().parents[2]))
+    raise SystemExit(run_release_check(
+        Path(__file__).resolve().parents[2],
+        json_output="--json" in sys.argv[1:],
+    ))
 
 
 __all__ = [
