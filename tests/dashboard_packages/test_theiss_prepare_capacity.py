@@ -1,0 +1,367 @@
+"""Behaviour tests for the worker-equivalent preparation capacity adapter.
+
+Each test builds a small deterministic synthetic inventory of gzip members under
+``tmp_path`` and runs :func:`theiss_prepare_capacity.prepare_capacity`, which calls
+the production ``prepare_batch`` exactly once per complete inventory. The tests
+prove the properties the sizing gate needs, on the real filesystem:
+
+* per-member part rows, merged graph rows and the **cumulative** production
+  charge are distinguishable;
+* the cumulative Parquet charge reconciles with the files actually written,
+  measured *before* the private scratch tree is removed;
+* production refusals (aggregate rows, intermediate bytes) become ``stopped``
+  evidence rather than propagating;
+* source hashes are unchanged and the private scratch child is removed after a
+  successful and after an interrupted run;
+* nothing is written outside the owned scratch tree and no database, queue or
+  publication is touched.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from mkobi.config import ManagedBatchSettings
+from mkobi.models.enums import ErrorCode
+from tests.dashboard_packages import theiss_prepare_capacity as adapter
+from tests.dashboard_packages.test_theiss_preprocessing import source_row
+
+BASE_KEYS: tuple[str, ...] = (
+    "date",
+    "audience",
+    "category",
+    "advertiser",
+    "brand",
+    "source_channel",
+)
+
+
+def member_payload(*rows: dict[str, str | None]) -> bytes:
+    """A gzip Theiss member in the production delimiter and encoding."""
+    header = ";".join(rows[0].keys()) + "\n"
+    body = "".join(
+        ";".join("" if value is None else str(value) for value in row.values()) + "\n"
+        for row in rows
+    )
+    return gzip.compress((header + body).encode("utf-8"), 6, mtime=0)
+
+
+def shared_key_payload(rtg: str) -> bytes:
+    """One row whose canonical key is identical to every other such row."""
+    return member_payload(source_row(RtgPerSum=rtg))
+
+
+def write_inventory(directory: Path, payloads: tuple[bytes, ...]) -> tuple[Path, ...]:
+    directory.mkdir(parents=True, exist_ok=True)
+    paths: list[Path] = []
+    for index, payload in enumerate(payloads):
+        path = directory / f"member_{index:02d}.csv.gz"
+        path.write_bytes(payload)
+        paths.append(path)
+    return tuple(paths)
+
+
+def settings(**overrides: int) -> ManagedBatchSettings:
+    values: dict[str, int] = {
+        "max_member_expanded_bytes": 16 * 1024 * 1024,
+        "max_total_expanded_bytes": 64 * 1024 * 1024,
+        "max_aggregate_rows": 200_000,
+        "chunk_rows": 8,
+    }
+    values.update(overrides)
+    return ManagedBatchSettings(**values)
+
+
+def digests(paths: tuple[Path, ...]) -> dict[str, str]:
+    return {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
+
+
+@dataclass(frozen=True)
+class StagingProbe:
+    """What the adapter left on disk at the moment ``prepare_batch`` returned.
+
+    Files are measured *inside* the callback, while the tree still exists; only
+    the measurements and the existence flag survive, never a stale handle.
+    """
+
+    parquet_bytes: int
+    parquet_files: int
+    original_bytes: int
+    originals: int
+    root_existed: bool
+
+
+# --- The adapter's evidence ------------------------------------------------
+
+
+def test_two_members_sharing_one_key_distinguish_part_merged_and_cumulative(
+    tmp_path: Path,
+) -> None:
+    """Exact-key members: member parts, merged graphs and the cumulative charge.
+
+    The two members carry the *same* canonical row, so every chart's merged graph
+    holds a single group row while the per-member parts hold one each. The
+    cumulative production charge must cover both members' parts **and** the final
+    merge, so it is strictly greater than the sum of the member parts.
+    """
+    paths = write_inventory(
+        tmp_path / "inventory",
+        (shared_key_payload("100"), shared_key_payload("150")),
+    )
+    report = adapter.prepare_capacity(
+        paths,
+        settings=settings(),
+        scratch_parent=tmp_path / "scratch",
+    )
+
+    assert report.state is adapter.CapacityState.COMPLETE
+    assert report.stop is None
+    assert report.error_code is None
+    assert report.counts.member_count == 2
+
+    # Two members, each producing one part per chart; eleven charts.
+    assert [member.aggregate_rows for member in report.members] == [11, 11]
+    # Every merged graph reduced the shared key to exactly one row.
+    assert all(graph.rows == 1 for graph in report.graphs)
+    assert len(report.graphs) == 11
+    assert report.counts.aggregate_rows == 11
+
+    member_part_bytes = sum(member.intermediate_bytes for member in report.members)
+    assert member_part_bytes > 0
+    # The cumulative charge includes the merge, so it strictly exceeds the parts.
+    assert report.counts.intermediate_bytes > member_part_bytes
+    # 11 charts x 2 member parts, plus 11 merged graphs of one row each.
+    assert report.counts.intermediate_rows == 11 * 2 + 11 * 1
+    assert report.counts.source_rows == report.counts.eligible_rows == 2
+
+    # The reported numbers are sanitized: no host path and no row content.
+    payload = adapter.serialize_report(report.as_report())
+    for forbidden in (str(tmp_path), "Clean brand", "2024-01-03", "Adults", "member_00.csv"):
+        assert forbidden not in payload
+    # Members are identified by their position in the inventory, never by name.
+    assert [member["name"] for member in report.as_report()["members"]] == [
+        "member_00",
+        "member_01",
+    ]
+
+
+def test_compressed_sizes_are_captured_while_staging(tmp_path: Path) -> None:
+    paths = write_inventory(
+        tmp_path / "inventory",
+        (shared_key_payload("100"), shared_key_payload("150")),
+    )
+    expected = [path.stat().st_size for path in paths]
+    report = adapter.prepare_capacity(
+        paths,
+        settings=settings(),
+        scratch_parent=tmp_path / "scratch",
+    )
+    assert [member.compressed_bytes for member in report.members] == expected
+    assert report.counts.compressed_bytes == sum(expected)
+    # The staged copy is byte-identical to the input, and the size reported is the
+    # compressed size actually on disk, not the expanded source length.
+    assert report.counts.compressed_bytes < report.counts.expanded_bytes
+
+
+def test_parquet_charge_reconciles_to_the_written_parts_before_cleanup(
+    tmp_path: Path,
+) -> None:
+    """The cumulative charge equals the real Parquet bytes, observed before removal."""
+    paths = write_inventory(
+        tmp_path / "inventory",
+        (shared_key_payload("100"), shared_key_payload("150")),
+    )
+    seen: list[StagingProbe] = []
+
+    root_holder: list[Path] = []
+
+    def observe(result: adapter.PreparedEvidence) -> None:
+        parquet = tuple(result.staging_root.rglob("*.parquet"))
+        originals = tuple(result.staging_root.rglob("originals/*"))
+        seen.append(
+            StagingProbe(
+                parquet_bytes=sum(path.stat().st_size for path in parquet),
+                parquet_files=len(parquet),
+                original_bytes=sum(path.stat().st_size for path in originals),
+                originals=len(originals),
+                root_existed=result.staging_root.exists(),
+            )
+        )
+        root_holder.append(result.staging_root)
+
+    report = adapter.prepare_capacity(
+        paths,
+        settings=settings(),
+        scratch_parent=tmp_path / "scratch",
+        on_prepared=observe,
+    )
+    assert report.state is adapter.CapacityState.COMPLETE
+    assert len(seen) == 1
+    probe = seen[0]
+    assert probe.root_existed, "the observation must happen before cleanup"
+    assert probe.parquet_files > 0
+    assert probe.parquet_bytes == report.counts.intermediate_bytes
+    # Both staged originals were present when preparation finished, so the
+    # scratch high-water covers originals *and* intermediates at their peak.
+    assert probe.originals == 2
+    assert (
+        report.scratch_high_water_bytes
+        == probe.original_bytes + report.counts.intermediate_bytes
+    )
+    # Cleanup happened only after the observation.
+    assert not root_holder[0].exists()
+
+
+@pytest.mark.parametrize(
+    ("overrides", "detected"),
+    [
+        ({"max_aggregate_rows": 22}, adapter.CapacityStop.AGGREGATE_ROWS),
+        ({"max_intermediate_bytes": 10}, adapter.CapacityStop.INTERMEDIATE_BYTES),
+        ({"max_member_expanded_bytes": 8}, adapter.CapacityStop.EXPANDED_BYTES),
+    ],
+)
+def test_production_refusals_become_stopped_evidence(
+    tmp_path: Path, overrides: dict[str, int], detected: adapter.CapacityStop
+) -> None:
+    """A production FILE_TOO_LARGE refusal is returned, never raised."""
+    paths = write_inventory(
+        tmp_path / "inventory",
+        (shared_key_payload("100"), shared_key_payload("150")),
+    )
+    report = adapter.prepare_capacity(
+        paths,
+        settings=settings(**overrides),
+        scratch_parent=tmp_path / "scratch",
+    )
+    assert report.state is adapter.CapacityState.STOPPED
+    assert report.stop is detected
+    assert report.error_code == ErrorCode.FILE_TOO_LARGE.value
+    # A stopped run reports no production charge it did not complete.
+    assert report.members == ()
+    assert report.counts.intermediate_bytes == 0
+    assert report.counts.intermediate_rows == 0
+
+
+def test_sources_and_scratch_are_untouched_after_success(tmp_path: Path) -> None:
+    paths = write_inventory(
+        tmp_path / "inventory",
+        (shared_key_payload("100"), shared_key_payload("150")),
+    )
+    before = digests(paths)
+    scratch_parent = tmp_path / "scratch"
+    sentinel = scratch_parent / "caller-note.txt"
+    scratch_parent.mkdir()
+    sentinel.write_text("belongs to the caller", encoding="utf-8")
+
+    report = adapter.prepare_capacity(
+        paths,
+        settings=settings(),
+        scratch_parent=scratch_parent,
+    )
+    assert report.state is adapter.CapacityState.COMPLETE
+    assert digests(paths) == before
+    assert [path for path in scratch_parent.glob("mkobi-measure-*")] == []
+    assert sentinel.read_text(encoding="utf-8") == "belongs to the caller"
+
+
+def test_cooperative_cancellation_stops_and_cleans_up(tmp_path: Path) -> None:
+    paths = write_inventory(
+        tmp_path / "inventory",
+        tuple(shared_key_payload(str(100 + index)) for index in range(4)),
+    )
+    before = digests(paths)
+    scratch_parent = tmp_path / "scratch"
+
+    calls = {"count": 0}
+
+    def cancel() -> None:
+        calls["count"] += 1
+        if calls["count"] >= 3:
+            raise adapter.CapacityCancelled("the caller asked the run to stop")
+
+    report = adapter.prepare_capacity(
+        paths,
+        settings=settings(),
+        scratch_parent=scratch_parent,
+        check_cancelled=cancel,
+    )
+    assert report.state is adapter.CapacityState.STOPPED
+    assert report.stop is adapter.CapacityStop.CANCELLED
+    assert digests(paths) == before
+    assert [path for path in scratch_parent.glob("mkobi-measure-*")] == []
+
+
+def test_nothing_is_written_outside_the_owned_scratch(tmp_path: Path) -> None:
+    input_root = tmp_path / "inventory"
+    paths = write_inventory(input_root, (shared_key_payload("100"),))
+    quiet = tmp_path / "elsewhere"
+    quiet.mkdir()
+    report = adapter.prepare_capacity(
+        paths,
+        settings=settings(),
+        scratch_parent=tmp_path / "scratch",
+    )
+    assert report.state is adapter.CapacityState.COMPLETE
+    assert list(quiet.iterdir()) == []
+    assert sorted(path.name for path in input_root.iterdir()) == ["member_00.csv.gz"]
+
+
+# --- Misuse is refused before any work -------------------------------------
+
+
+def test_a_duplicate_input_is_refused_before_staging(tmp_path: Path) -> None:
+    paths = write_inventory(tmp_path / "inventory", (shared_key_payload("100"),))
+    scratch_parent = tmp_path / "scratch"
+    with pytest.raises(adapter.CapacityError, match="duplicate"):
+        adapter.prepare_capacity(
+            (paths[0], paths[0]),
+            settings=settings(),
+            scratch_parent=scratch_parent,
+        )
+    assert not scratch_parent.exists()
+
+
+def test_a_missing_scratch_parent_or_input_is_refused(tmp_path: Path) -> None:
+    write_inventory(tmp_path / "inventory", (shared_key_payload("100"),))
+    with pytest.raises(adapter.CapacityError, match="absolute"):
+        adapter.prepare_capacity(
+            (Path("member_00.csv.gz"),),
+            settings=settings(),
+            scratch_parent=tmp_path / "scratch",
+        )
+    with pytest.raises(adapter.CapacityError, match="at least one"):
+        adapter.prepare_capacity(
+            (),
+            settings=settings(),
+            scratch_parent=tmp_path / "scratch",
+        )
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    missing = tmp_path / "inventory" / "absent.csv.gz"
+    with pytest.raises(adapter.CapacityError, match="not a file"):
+        adapter.prepare_capacity(
+            (missing,),
+            settings=settings(),
+            scratch_parent=scratch,
+        )
+    assert [path for path in scratch.glob("mkobi-measure-*")] == []
+
+
+def test_the_report_has_an_allow_listed_shape(tmp_path: Path) -> None:
+    paths = write_inventory(tmp_path / "inventory", (shared_key_payload("100"),))
+    report = adapter.prepare_capacity(
+        paths,
+        settings=settings(),
+        scratch_parent=tmp_path / "scratch",
+    )
+    payload = report.as_report()
+    assert set(payload) == set(adapter.REPORT_KEYS)
+    assert payload["sanitized"] is True
+    assert set(payload["counts"]) == set(adapter.COUNTS_KEYS)
+    assert all(set(graph) == set(adapter.GRAPH_KEYS) for graph in payload["graphs"])
+    assert all(set(member) == set(adapter.MEMBER_KEYS) for member in payload["members"])
