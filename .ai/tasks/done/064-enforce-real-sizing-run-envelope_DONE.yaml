@@ -1,0 +1,22 @@
+id: '064'
+title: Enforce the approved isolation envelope for a sizing run
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['063']
+priority: high
+depends_on: ['063']
+source_reference: .ai/plans/32-theiss-runtime-gate-followups.md
+source_section: Findings and next implementation batch
+files:
+  - path: tests/dashboard_packages/theiss_sizing_cli.py
+  - path: tests/dashboard_packages/test_theiss_sizing_cli.py
+  - path: docs/06-backend/testing.md
+changes:
+  - Enforce the manifest's finite wall deadline cooperatively in preflight, staging and the production callback. The documented outer hard timeout must derive from the same approved bound. Preserve the distinction between cooperative and hard termination evidence.
+  - Replace the illustrative real-run resource defaults with a command and preflight for the explicit CPU quota, memory and swap cap, wall deadline and scratch quota. Require a dedicated quota-bounded scratch mount with verified capacity for a real run. A finite tmpfs is suitable for the synthetic proof. Use a pinned worker image, no network, read-only inputs and a separate writable evidence location.
+acceptance_criteria:
+  - Synthetic tests prove the deadline is used by the public entry point. Demonstrate a bounded synthetic container with explicit CPU and disk bounds and a typed resource stop. The operator instructions fail closed when a required outer bound is absent.
+  - No real inventory, deployment, runtime defaults or production limits change in this task.
+tests_to_run:
+  - Run test_theiss_sizing_cli.py and the documented synthetic Linux runner.

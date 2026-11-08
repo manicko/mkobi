@@ -678,25 +678,64 @@ cp tests/dashboard_packages/theiss_sizing_cli.py \
 docker run --rm \
   --network none \
   --read-only \
+  --cpus "$CPU_QUOTA" \
+  --memory "$MEMORY_CAP" --memory-swap "$MEMORY_CAP" \
+  --pids-limit 256 \
   -v "$WORK/inputs:/inputs:ro" \
   -v "$WORK/probe:/probe:ro" \
-  -v "$WORK/scratch:/scratch" \
-  -v "$WORK/report:/report" \
+  -v "$WORK/evidence:/report" \
+  --tmpfs /scratch:size="$SCRATCH_QUOTA",exec \
+  --tmpfs /tmp:size=1g,exec \
   -v /approved/manifest.json:/manifest.json:ro \
-  --memory 8g --memory-swap 8g \
-  --pids-limit 256 \
-  --tmpfs /tmp:size=16g \
   --ulimit nofile=4096 \
   -e PYTHONPATH=/probe \
   -w /tmp \
   "$PINNED_WORKER_IMAGE" \
-  bash -lc 'PATH=/app/.venv/bin:$PATH; timeout --signal=KILL 3600 \
+  bash -lc 'PATH=/app/.venv/bin:$PATH; timeout --signal=KILL '"$HARD_TIMEOUT"' \
     python -m tests.dashboard_packages.theiss_sizing_cli \
       --manifest /manifest.json \
       --source-root /inputs \
       --scratch-root /scratch \
-      --output-dir /report'
+      --output-dir /report \
+      --envelope-bound'
 ```
+
+Every variable above is **required**; the recipe fails closed without it:
+
+| Variable | Meaning | Derivation |
+|---|---|---|
+| `CPU_QUOTA` | `--cpus` quota | the approved processor count for the run |
+| `MEMORY_CAP` | `--memory` and `--memory-swap` (swap is capped to the same value) | the approved RSS ceiling |
+| `SCRATCH_QUOTA` | the `size=` of the dedicated `/scratch` tmpfs | the approved scratch bound, never a default |
+| `HARD_TIMEOUT` | `timeout --signal=KILL` | **derived from the manifest**, see below |
+| `PINNED_WORKER_IMAGE` | the candidate worker image, by digest | the approved candidate |
+
+`--envelope-bound` makes the CLI itself fail closed: it refuses before any
+preparation when the manifest's wall deadline or compressed ceiling is not a
+positive, explicit bound (`refusal: envelope_incomplete`, exit `2`).
+
+**The wall deadline is enforced twice, on purpose.** The manifest's
+`max_elapsed_seconds` is a *cooperative* ceiling: the CLI passes a hook to the
+adapter that raises `CapacityCancelled` once it has elapsed, and that same hook
+runs in preflight, in the staging loop and at the production callback. The outer
+`timeout --signal=KILL` is the *hard* ceiling, derived from the same number with
+a fixed grace period, never typed by hand:
+
+```bash
+HARD_TIMEOUT="$(python -c "import json,math; \
+  print(math.ceil(json.load(open('/approved/manifest.json'))['max_elapsed_seconds'] + 60))")s"
+```
+
+Function `outer_hard_timeout()` in the CLI computes the identical value, so the
+recipe and the tool cannot disagree. The two stops stay distinct in the evidence:
+a cooperative stop is exit `1` with `stop_reason: cancelled`; a hard kill is the
+runner's own `124`/`137` with only `sizing-started.json` left behind.
+
+**The scratch mount is the disk bound, and it is mandatory.** The run stages
+into `/scratch`, which is a **finite tmpfs** sized to the approved quota. When it
+fills, the run stops with `stop_reason: resource_exhausted` (exit `1`) — a typed
+resource stop, not an unexplained failure. A real run uses the same pattern with
+its own quota-bounded mount; there is no writable host directory left unbounded.
 
 Three details of the invocation are load-bearing:
 
@@ -716,9 +755,13 @@ Three details of the invocation are load-bearing:
   the image's source tree by accident.
 - **Only the probe modules are staged.** Never mount the checkout.
 
-Hard memory (`--memory`), wall (`timeout`), scratch (`--tmpfs` size and the
-mounted `/scratch` quota) and PID limits are set **outside Python**: the tool
-records elapsed time but does not enforce a ceiling itself.
+The inputs are mounted **read-only**, the evidence directory is the only writable
+location besides the two tmpfs mounts, and the container has **no network**.
+
+Hard memory (`--memory`/`--memory-swap`), CPU (`--cpus`), wall (the derived
+`timeout`), scratch (the finite `/scratch` tmpfs) and PID limits are set
+**outside Python**; the tool *also* enforces the wall and scratch bounds
+cooperatively from the same manifest values, as described above.
 
 #### Prove the interpreter before the run
 
@@ -799,30 +842,35 @@ with the image the repository already builds:
   its own `/app/src` tree. A real run substitutes the pinned candidate worker
   image at the same place in the command.
 - Isolation: `--network none --read-only`, inputs and probe mounted `:ro`,
-  scratch and report as owned writable mounts, `--memory 8g`, `--pids-limit 256`,
-  `--ulimit nofile=4096`, working directory `/tmp`.
-- Request command, exactly as above (with `timeout --signal=KILL 3600`).
+  evidence as the only writable bind mount, **explicit** `--cpus 2`,
+  `--memory 2g --memory-swap 2g`, `--pids-limit 256`, `--ulimit nofile=4096`,
+  a finite `--tmpfs /scratch:size=1g,exec`, `--tmpfs /tmp:size=256m,exec`,
+  `--envelope-bound`, working directory `/tmp`.
+- Request command, exactly as above (with `HARD_TIMEOUT` derived from the
+  manifest's `max_elapsed_seconds: 600`).
 
-Result: **docker exit code `0`**. The report directory held exactly one file,
-`sizing-evidence.json` (3161 bytes) with `state: complete`, `approved: false`,
-the candidate identity, the ordered inventory digest, the adapter's counters
-(2 members, 650 eligible rows, cumulative intermediate rows/bytes including the
-final merge) and a `report_sha256` that recomputes from the document. A scan of
-the document found no host path, no container path, no input file name and no
-project name.
+Result: **docker exit code `0`**. The run directory held exactly one file,
+`sizing-evidence.json` with `state: complete`, `approved: false`,
+`cleanup: complete`, the candidate identity, the ordered inventory digest, the
+adapter's counters (2 members, 56 eligible rows) and a recomputable
+`report_sha256`.
 
-The same command with `timeout --signal=KILL 12` (a wall limit below the run's
-own ~28 s duration) was killed during preparation and returned docker exit
-code **`137`**; the report directory then held only `sizing-started.json`
-(`state: started`, `approved: false`, no `exit_code`) and the kill left one
-`mkobi-measure-*` child in the scratch mount, which the "clean up only the owned
-run" step removes. The harness-side proof of the same contract is
+**Bounded resource stop, on the same host.** The identical command with a
+64 KiB `/scratch` tmpfs (`--tmpfs /scratch:size=64k,exec`) and `--cpus 1
+--memory 512m --memory-swap 512m` filled the scratch mount during preparation and
+returned **docker exit code `1`** with `state: stopped`, `approved: false` and
+`stop_reason: resource_exhausted` — a typed resource stop, not an unexplained
+in-process failure. The disk bound is therefore demonstrably enforced.
+
+The earlier hard-kill demonstration (`timeout --signal=KILL` below the run's
+duration) remains valid: it returned docker exit code **`137`** and left only
+`sizing-started.json`. The harness-side proof of the same contract is
 `test_a_hard_kill_before_completion_leaves_only_the_started_document`, which
 sends a real `SIGKILL` to a child process.
 
-The synthetic evidence was produced under the git-ignored `.ai/tmp/` tree by
-the evidence scripts `build_synthetic_demo.py` and `run-documented-command.ps1`
-in the same directory; neither is part of the project.
+The synthetic inventory was produced under the git-ignored `.ai/tmp/` tree by a
+throw-away fixture script that reuses the repository's own synthetic source row;
+neither it nor its work directory is part of the project.
 
 **Why it was masked.** The development and test images install the project
 **editable** (the `uv`/`pyproject.toml` source layout puts `src/` on the import

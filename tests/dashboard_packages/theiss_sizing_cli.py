@@ -42,9 +42,11 @@ publishes nothing.
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import logging
+import math
 import re
 import secrets
 import time
@@ -80,6 +82,9 @@ EXIT_STOPPED = 1
 EXIT_REFUSED = 2
 
 HASH_CHUNK_BYTES = 1 << 20
+# The hard outer kill sits this far past the cooperative wall deadline, so a
+# run that honours its own hook always stops cleanly first.
+HARD_TIMEOUT_GRACE_SECONDS = 60.0
 
 
 class StopReason(StrEnum):
@@ -92,6 +97,8 @@ class StopReason(StrEnum):
     CONTENTS_MISMATCH = "contents_mismatch"
     # The private scratch child survived, so the run is not a pass.
     CLEANUP_FAILED = "cleanup_failed"
+    # A bounded outer resource (the scratch mount) ran out during the run.
+    RESOURCE_EXHAUSTED = "resource_exhausted"
 
 
 class Refusal(StrEnum):
@@ -108,6 +115,8 @@ class Refusal(StrEnum):
     OVERLAPPING_ROOTS = "overlapping_roots"
     # The run's private directory could not be reserved exclusively.
     RUN_DIRECTORY_OCCUPIED = "run_directory_occupied"
+    # A real run's approved isolation envelope is incomplete.
+    ENVELOPE_INCOMPLETE = "envelope_incomplete"
 
 
 class SizingError(RuntimeError):
@@ -434,7 +443,87 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--source-root", required=True, type=Path)
     parser.add_argument("--scratch-root", required=True, type=Path)
     parser.add_argument("--output-dir", required=True, type=Path)
+    # A real run fails closed unless the approved envelope states every bound; a
+    # synthetic proof run passes this flag off because its container supplies them.
+    parser.add_argument("--envelope-bound", action="store_true")
     return parser
+
+
+def _is_disk_exhaustion(error: BaseException) -> bool:
+    """True when a failure is the bounded scratch mount running out.
+
+    A full tmpfs surfaces either as an ``OSError``/``ENOSPC`` or, through the
+    parquet writer, as a wrapped error whose only signal is the runtime's own
+    ``[Errno 28] No space left on device`` text. The whole ``__cause__`` chain is
+    examined first; the message match is deliberately narrow to that marker.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, OSError) and current.errno == errno.ENOSPC:
+            return True
+        if "[Errno 28] No space left on device" in str(current):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def _bounded_cancellation(
+    manifest: SizingRunManifest,
+    requested: Callable[[], None] | None,
+    started: float,
+) -> Callable[[], None]:
+    """Compose the caller's stop hook with the manifest's own wall deadline.
+
+    The approved ``max_elapsed_seconds`` is the run's cooperative ceiling: the
+    same hook the adapter consults during staging and at the production callback
+    now also raises ``CapacityCancelled`` once the deadline has passed, so a run
+    that outlives its approved wall bound stops as a cooperative stop (exit
+    ``1``, ``stop_reason: cancelled``) instead of running on. The hard outer
+    ``timeout`` in the container recipe is derived from this same number.
+    """
+    deadline = started + manifest.max_elapsed_seconds
+
+    def bounded() -> None:
+        if time.perf_counter() >= deadline:
+            raise CapacityCancelled(
+                f"the approved wall deadline of {manifest.max_elapsed_seconds:g}s elapsed"
+            )
+        if requested is not None:
+            requested()
+
+    return bounded
+
+
+def outer_hard_timeout(manifest: SizingRunManifest) -> str:
+    """The container's ``timeout --signal=KILL`` value, derived from the approval.
+
+    The hard kill sits **outside** the cooperative deadline: the tool notices a
+    passed ``max_elapsed_seconds`` first and stops cleanly, and this bounded
+    grace only catches a run that ignored its own hook. It is derived from the
+    same approved number, never hand-written, so the operator never types a wall
+    limit that disagrees with the manifest.
+    """
+    return f"{math.ceil(manifest.max_elapsed_seconds + HARD_TIMEOUT_GRACE_SECONDS)}s"
+
+
+def _envelope_problems(manifest: SizingRunManifest) -> list[str]:
+    """Every reason the approved envelope cannot bound a real run.
+
+    The manifest's own model already refuses a non-positive wall deadline and a
+    non-positive compressed ceiling, so those arrive here only from a constructed
+    model. This is the extra fail-closed check a real run passes through: both
+    values must be present and explicit, and a manifest that omits either is
+    refused before any preparation starts. The CPU and memory bounds are
+    container flags the operator supplies, which the documented recipe requires.
+    """
+    missing: list[str] = []
+    if not manifest.max_elapsed_seconds > 0:
+        missing.append("wall_deadline")
+    if manifest.settings.max_total_compressed_bytes <= 0:
+        missing.append("scratch_quota")
+    return missing
 
 
 def main(
@@ -447,7 +536,9 @@ def main(
 
     The started document is written before preparation, so a hard kill that
     runs no Python code leaves a truthful, non-approval artefact behind; the
-    final document replaces it whenever this function returns.
+    final document replaces it whenever this function returns. The manifest's
+    ``max_elapsed_seconds`` is enforced cooperatively through the same hook the
+    adapter already consults, in preflight and in the production callback.
     """
     arguments = _parser().parse_args(argv)
     manifest: SizingRunManifest | None = None
@@ -469,6 +560,13 @@ def main(
         output = reserve_run_directory(output_parent, run_id)
         paths = resolve_inputs(manifest, arguments.source_root)
         verify_inputs(manifest, paths)
+        if arguments.envelope_bound:
+            missing = _envelope_problems(manifest)
+            if missing:
+                raise SizingError(
+                    Refusal.ENVELOPE_INCOMPLETE,
+                    "the approved envelope is missing: " + ", ".join(missing),
+                )
     except SizingError as refusal:
         logger.warning("sizing run refused: %s", refusal.refusal.value)
         if output is None or refusal.refusal is Refusal.RUN_DIRECTORY_OCCUPIED:
@@ -482,13 +580,17 @@ def main(
         return EXIT_REFUSED
 
     _atomic_write(_started_evidence(manifest), output, STARTED_EVIDENCE_FILENAME)
+    guarded = _bounded_cancellation(manifest, check_cancelled, started)
     try:
+        # Preflight consults the same hook the staging loop and the production
+        # callback do, so a run already past its wall bound never starts work.
+        guarded()
         report = invoke(
             paths,
             settings=manifest.settings,
             scratch_parent=arguments.scratch_root,
             expected=expected_members(manifest),
-            check_cancelled=check_cancelled,
+            check_cancelled=guarded,
         )
     except CapacityCancelled as stopped:
         logger.info("sizing run cancelled: %s", stopped)
@@ -498,8 +600,12 @@ def main(
     except (KeyboardInterrupt, SystemExit):
         raise
     except BaseException as stopped:  # noqa: BLE001 - an in-process stop is not an error
+        # The bounded scratch mount is an outer bound: a full disk surfaces here
+        # as whatever the runtime raises, so it is named as a resource stop rather
+        # than lumped in with an unexplained in-process failure.
+        reason = StopReason.RESOURCE_EXHAUSTED if _is_disk_exhaustion(stopped) else StopReason.RUNNER_STOP
         logger.warning("sizing run stopped in process: %s", type(stopped).__name__)
-        _atomic_write(_runner_evidence(manifest, StopReason.RUNNER_STOP, started), output)
+        _atomic_write(_runner_evidence(manifest, reason, started), output)
         (output / STARTED_EVIDENCE_FILENAME).unlink(missing_ok=True)
         return EXIT_STOPPED
 

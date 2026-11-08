@@ -810,3 +810,176 @@ def test_a_cleanup_failure_leaves_the_callers_evidence_parent_intact(
     assert code == EXIT_STOPPED
     assert kept.read_text(encoding="utf-8") == '{"verdict": "accepted"}'
     assert sorted(path.name for path in parent.iterdir() if path.is_file()) == [kept.name]
+
+
+# --- The approved isolation envelope (064) ----------------------------------
+
+
+def test_the_public_entry_point_honours_the_manifest_wall_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run past ``max_elapsed_seconds`` stops before preparation starts.
+
+    The approved bound is enforced through the same hook the adapter consults,
+    so it applies in preflight too: ``invoke`` must never be entered and the run
+    must return the cooperative-stop exit with cancellation evidence.
+    """
+    paths = build_sources(tmp_path / "sources")
+    manifest = manifest_for(paths, max_elapsed_seconds=0.05)
+    recorder = Recorder()
+    parent = tmp_path / "evidence"
+
+    # The entry stamps its start with the first observation of the clock; every
+    # later observation is past the approved bound.
+    original = cli.time.perf_counter
+    observations = {"n": 0}
+
+    def skewing_clock() -> float:
+        observations["n"] += 1
+        return original() + (0.0 if observations["n"] <= 1 else 1.0)
+
+    monkeypatch.setattr(cli.time, "perf_counter", skewing_clock)
+    code = cli.main(_run_arguments(tmp_path, manifest, parent), invoke=recorder)
+
+    assert recorder.calls == [], "an expired deadline must stop before preparation"
+    assert code == EXIT_STOPPED
+    evidence = read_evidence(reserved_run(parent))
+    assert evidence["state"] == "stopped"
+    assert evidence["stop_reason"] == cli.StopReason.CANCELLED.value
+    assert evidence["approved"] is False
+
+
+def test_the_outer_hard_timeout_derives_from_the_approved_bound(tmp_path: Path) -> None:
+    """The documented hard kill is computed from the manifest, never hand-written."""
+    paths = build_sources(tmp_path / "sources")
+    long_run = cli.SizingRunManifest.model_validate(manifest_for(paths, max_elapsed_seconds=120.0))
+    assert cli.outer_hard_timeout(long_run) == "180s"
+    short_run = cli.SizingRunManifest.model_validate(manifest_for(paths, max_elapsed_seconds=0.2))
+    assert cli.outer_hard_timeout(short_run) == "61s"
+
+
+def test_the_envelope_preflight_refuses_without_a_wall_bound(tmp_path: Path) -> None:
+    """A real run that states no usable wall bound is refused before any work."""
+    paths = build_sources(tmp_path / "sources")
+    manifest = manifest_for(paths)
+    # A non-positive wall bound is refused at parse; an absent one at the model.
+    manifest["max_elapsed_seconds"] = 0.0
+    recorder = Recorder()
+    parent = tmp_path / "evidence"
+    code = cli.main(_run_arguments(tmp_path, manifest, parent) + ["--envelope-bound"], invoke=recorder)
+
+    assert recorder.calls == []
+    assert code == EXIT_REFUSED
+    assert runs_under(parent) == ()
+
+
+def test_the_envelope_preflight_refuses_without_a_scratch_quota(tmp_path: Path) -> None:
+    """A manifest whose settings state no positive compressed bound cannot parse.
+
+    The closed settings model refuses a zero ceiling at parse time, which is the
+    fail-closed outcome: the run is refused before it reserves a directory, so no
+    evidence and no scratch child are produced.
+    """
+    paths = build_sources(tmp_path / "sources")
+    manifest = manifest_for(paths)
+    manifest["settings"]["max_total_compressed_bytes"] = 0
+    recorder = Recorder()
+    parent = tmp_path / "evidence"
+    code = cli.main(_run_arguments(tmp_path, manifest, parent) + ["--envelope-bound"], invoke=recorder)
+
+    assert recorder.calls == []
+    assert code == EXIT_REFUSED
+    assert runs_under(parent) == ()
+
+
+def test_the_envelope_problems_name_each_missing_bound(tmp_path: Path) -> None:
+    """The fail-closed check names the wall deadline and the scratch quota."""
+    paths = build_sources(tmp_path / "sources")
+    valid = cli.SizingRunManifest.model_validate(manifest_for(paths))
+    assert cli._envelope_problems(valid) == []
+    # A constructed model that violates the field bounds still names the bound.
+    unbounded = valid.model_copy(update={"max_elapsed_seconds": 0.0})
+    assert cli._envelope_problems(unbounded) == ["wall_deadline"]
+
+
+def test_a_complete_envelope_lets_a_real_run_proceed(tmp_path: Path) -> None:
+    """A manifest with every bound present passes the envelope preflight."""
+    paths = build_sources(tmp_path / "sources")
+    manifest = manifest_for(paths)
+    assert cli._envelope_problems(cli.SizingRunManifest.model_validate(manifest)) == []
+    parent = tmp_path / "evidence"
+    code = cli.main(_run_arguments(tmp_path, manifest, parent) + ["--envelope-bound"])
+    assert code == EXIT_COMPLETE
+    assert read_evidence(reserved_run(parent))["state"] == "complete"
+
+
+def test_the_deadline_also_reaches_the_production_callback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same bounded hook is what the adapter receives as ``check_cancelled``.
+
+    The clock advances past the bound only *after* preparation has been entered,
+    so the stop must come from the callback the adapter consults, not from the
+    preflight that already passed.
+    """
+    paths = build_sources(tmp_path / "sources")
+    manifest = manifest_for(paths, max_elapsed_seconds=0.05)
+    parent = tmp_path / "evidence"
+    entered: list[object] = []
+    original = cli.time.perf_counter
+    observations = {"n": 0}
+    baseline: list[float] = []
+
+    def skewing_clock() -> float:
+        observations["n"] += 1
+        now = original()
+        if not baseline:
+            baseline.append(now)
+        # Past the bound from the third observation on: start, preflight, then in-run.
+        return now + (0.0 if observations["n"] <= 2 else 1.0)
+
+    class EnteringAdapter:
+        def __call__(self, paths: object, **kwargs: object) -> object:
+            entered.append(kwargs.get("check_cancelled"))
+            hook = kwargs.get("check_cancelled")
+            assert callable(hook)
+            hook()
+            raise AssertionError("the adapter must have been stopped by the hook")
+
+    monkeypatch.setattr(cli.time, "perf_counter", skewing_clock)
+    code = cli.main(_run_arguments(tmp_path, manifest, parent), invoke=EnteringAdapter())
+
+    assert entered, "the adapter must be entered before the callback stop"
+    assert code == EXIT_STOPPED
+    assert read_evidence(reserved_run(parent))["stop_reason"] == cli.StopReason.CANCELLED.value
+
+
+def test_a_disk_exhaustion_is_a_typed_resource_stop(tmp_path: Path) -> None:
+    """A full scratch mount is reported as ``resource_exhausted``, not a generic stop."""
+    paths = build_sources(tmp_path / "sources")
+    manifest = manifest_for(paths)
+    parent = tmp_path / "evidence"
+
+    class FullDisk:
+        def __call__(self, paths: object, **kwargs: object) -> object:
+            raise OSError(28, "[Errno 28] No space left on device")
+
+    code = cli.main(_run_arguments(tmp_path, manifest, parent), invoke=FullDisk())
+
+    assert code == EXIT_STOPPED
+    evidence = read_evidence(reserved_run(parent))
+    assert evidence["state"] == "stopped"
+    assert evidence["stop_reason"] == cli.StopReason.RESOURCE_EXHAUSTED.value
+
+
+def test_a_wrapped_parquet_disk_error_is_also_a_resource_stop() -> None:
+    """The parquet writer's wrapped ENOSPC message is recognised without a cause chain."""
+    class ComputeError(Exception):
+        pass
+
+    wrapped = ComputeError(
+        "parquet: File out of specification: underlying IO error: "
+        "[Errno 28] No space left on device"
+    )
+    assert cli._is_disk_exhaustion(wrapped) is True
+    assert cli._is_disk_exhaustion(ValueError("something else")) is False
