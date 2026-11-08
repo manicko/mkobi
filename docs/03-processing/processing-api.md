@@ -57,7 +57,7 @@ Content-Type: multipart/form-data
 - **Admitted MIME types**: exactly the three `MimeTypeEnum` members — `text/csv`, `application/gzip`, `application/x-gzip`. There is **no configuration key** for this set any more: `UPLOAD__ALLOWED_MIME_TYPES` was removed from `config.py` (field and property) and from `settings/app.yaml`, so `MimeTypeEnum` is the **single declaration site** of what is admitted. See [Configuration](../06-backend/configuration.md).
 - **MIME type detection:** Server-side content sniffing using `python-magic` (reads the first 2 KB of file bytes; the client `Content-Type` header is not trusted). **libmagic is a hard startup dependency**: `main.check_dependencies` refuses to start the backend when `python-magic` is not importable, and the admitted set is the **image's**, not the host's — every shipped image (dev, test, prod) installs `libmagic1`, and a host without it cannot start the backend at all. There is **no generic heuristic fallback** of the kind this project used to carry, but there **is** one narrow structural re-check: when libmagic reports `text/plain`, the bytes are re-checked with Polars (`pl.read_csv`, first 10 rows); input that parses to **two or more comma-separated columns** is admitted as `text/csv` (stored extension `.csv`). A single-column `text/plain` file — plain prose, or semicolon-delimited text — is still refused. The structural probe is an admission aid only; the **full well-formedness check remains the loader's reader boundary** (`CSVLoader`), which is the single rejection point for malformed input.
 - **Small comma CSVs and the final newline.** libmagic sniffs only the first 2 KB and needs a minimum number of evidence lines, so a small comma CSV whose last record lacks a trailing newline — or a file with a header and only one or two data records — is reported `text/plain` even though Polars reads it without error. Admission for comma-structured input therefore does **not** depend on the libmagic verdict: the structural re-check admits it. A small unterminated aggregate CSV is no longer refused at the door.
-- **Rejection is RFC 7807**: a detected type outside the admitted set raises `AppException(ErrorCode.INVALID_FILE_TYPE)`, which answers **`415 Unsupported Media Type`** with `code = INVALID_FILE_TYPE`.
+- **Rejection is RFC 9457** ([Error Format](../08-security/error-format.md)): a detected type outside the admitted set raises `AppException(ErrorCode.INVALID_FILE_TYPE)`, which answers **`415 Unsupported Media Type`** with `code = INVALID_FILE_TYPE`.
 - **Behaviour change — stricter admission.** The deleted heuristic used to admit text as `text/csv`; libmagic does not, and the structural fallback admits only comma-structured input. **Semicolon-delimited** plain text is the notable casualty: it stays `text/plain` — Polars' default comma delimiter reads it as a single column, so the structural fallback declines it — and it is **refused**. A CSV must actually be comma-delimited to be admitted as `text/csv`.
 - **Character Support:** UTF-8 encoding with full Cyrillic and Latin character support. All string data is stored and rendered in Unicode without restrictions.
 - **Date Format:** Input dates are parsed according to `processing_config.settings.date_format`. Standard user-facing display format is `dd/mm/yyyy`.
@@ -558,7 +558,7 @@ dashboard's stored `config["filters"]`. Per submitted key:
 | `multiselect` | a `list` | Permitted — matched as a membership union |
 | `select`, `date`, `multiselect` | a scalar | Permitted — matched as `->>` equality |
 
-A refusal is an RFC 7807 **`422`** with `code = VALIDATION_ERROR`, a `detail` naming
+A refusal is an [RFC 9457](../08-security/error-format.md) **`422`** with `code = VALIDATION_ERROR`, a `detail` naming
 the filter and its reason, and `details` carrying `{filter, declared_type, reason}`.
 
 **Semantics of a list value.** A `list[str]` means *membership*: the returned rows
@@ -653,7 +653,7 @@ reads, plus three kept only for stored payloads.
 | Declared, read by nothing in `src/` | `loader`, `date_column`, `timezone` — kept because the development seeder writes them and stored payloads may carry them |
 
 **An unknown key is a `422`.** A `settings` object containing a key the model does not
-declare is rejected at the request boundary with `code = VALIDATION_ERROR`. The RFC 7807
+declare is rejected at the request boundary with `code = VALIDATION_ERROR`. The RFC 9457
 `detail` is the generic `"Request validation failed"`; the unknown key is named in
 `errors[].loc`, not in `detail`. This is a **request-body contract, not a new response**:
 the route already declared its `422` before the boundary tightened, so no status code

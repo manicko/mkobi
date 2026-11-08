@@ -1,0 +1,22 @@
+id: '037'
+title: Align Theiss API error references with RFC 9457
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: normal
+depends_on: []
+source_reference: .ai/plans/_code-context/theiss-post-implementation-audit-2026-11-08.md
+source_section: F8
+description: Correct the error standard name and link in the affected managed dashboard documentation.
+files:
+  - path: docs/08-security/error-format.md
+  - path: docs/02-dashboards/dashboards-api.md
+  - path: docs/03-processing/processing-api.md
+  - path: docs/99-reference/api-capability-inventory.md
+changes:
+  - Point managed package query, ingestion and capability references to the existing central RFC 9457 contract. Preserve documented HTTP statuses, problem media type and extension fields that match the current implementation.
+  - Report any runtime discrepancy to Codex. Keep this task limited to documentation.
+acceptance_criteria:
+  - The edited managed sections consistently identify RFC 9457 and link to the canonical reference. Local links resolve and examples match the existing contract.
+tests_to_run:
+  - Run the existing API problem-format tests and check the edited documentation links.

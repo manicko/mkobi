@@ -449,7 +449,8 @@ by `(path, method)`. Two consecutive runs produce byte-identical output.
 ## Related Docs
 
 - [Swagger UI guide](swagger.md) — the interactive OpenAPI surface per tier.
-- [Error handling guide](error-handling-guide.md) — RFC 7807 error contracts.
+- [Error handling guide](error-handling-guide.md) — RFC 9457 error contracts, with the
+  canonical shape in [Error Format](../08-security/error-format.md).
 - [Agent verification playbook](agent-verification-playbook.md) — the executable
   recipes for calling each capability end-to-end without a browser.
 - [Testing](../06-backend/testing.md) — the browserless verification tiers,

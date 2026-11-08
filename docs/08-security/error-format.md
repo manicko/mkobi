@@ -3,7 +3,7 @@ id: error-format
 domain: security
 tags:
   - error-handling
-  - rfc-7807
+  - rfc-9457
   - api-errors
   - exception-handling
 related:
@@ -18,14 +18,18 @@ related:
 
 ## Overview
 
-All API error responses follow the RFC 7807 Problem Details format, served with the
-`application/problem+json` media type, with extensions. This provides a consistent,
-machine-readable structure that enables programmatic error handling on the frontend
-while delivering human-readable messages for debugging.
+All API error responses follow the RFC 9457 Problem Details for HTTP APIs format,
+served with the `application/problem+json` media type, with extensions. This provides
+a consistent, machine-readable structure that enables programmatic error handling on
+the frontend while delivering human-readable messages for debugging.
 
-## RFC 7807 Compliance
+RFC 9457 obsoletes RFC 7807; this project's contract is RFC 9457. The page keeps its
+stable `error-format` id because it is the canonical reference the rest of the
+documentation links to.
 
-The system implements [RFC 7807 Problem Details for HTTP APIs](https://datatracker.ietf.org/doc/html/rfc7807)
+## RFC 9457 Compliance
+
+The system implements [RFC 9457 Problem Details for HTTP APIs](https://datatracker.ietf.org/doc/html/rfc9457)
 with the following standard fields plus extensions. All error responses are served with
 the `application/problem+json` media type. The generated OpenAPI document declares the
 same media type for every 4xx/5xx response (including auto-generated 422s) via
@@ -36,7 +40,7 @@ response body schema remains a `$ref` to the shared `ErrorResponse` model.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `type` | string | URI-style error type for documentation reference |
+| `type` | string | URI reference identifying the problem type; the project emits `https://api.mkobi.com/errors/<code>` |
 | `title` | string | Short human-readable summary |
 | `status` | integer | HTTP status code |
 | `detail` | string | Developer-facing message (English) |
@@ -269,7 +273,7 @@ it is an API change and needs its own entry in the table above.
 The frontend error handler processes errors in this order:
 
 1. **Legacy FastAPI validation format**: 422 status with `errors` array but no `code` field → mapped to `VALIDATION_ERROR`
-2. **RFC 7807 format**: Response contains `code` field → used directly
+2. **RFC 9457 format**: Response contains `code` field → used directly
 3. **Field-level extraction**: For `VALIDATION_ERROR`, extracts field names and messages from `errors` array
 4. **AxiosError fallback**: Uses `error.message` for Axios errors without structured response
 5. **Generic fallback**: Returns `INTERNAL_ERROR` with generic message

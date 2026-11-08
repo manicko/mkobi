@@ -700,7 +700,7 @@ Clients display server periods, reasons, partial flags, and context clock withou
 reconstructing ISO boundaries. `coverage:observed_only` and a full-week scope do
 not establish complete source ingestion.
 
-**Error responses** use [RFC 7807](../08-security/error-format.md):
+**Error responses** use [RFC 9457](../08-security/error-format.md):
 
 | Status | Condition | Error code |
 | --- | --- | --- |
@@ -861,7 +861,7 @@ that reaches the application is already under ~8 KB; 20 keys sit comfortably
 inside that ceiling. The bound is enforced in the application layer, not at the
 proxy.
 
-A payload that violates any bound is rejected with the same RFC 7807
+A payload that violates any bound is rejected with the same RFC 9457
 `VALIDATION_ERROR` (HTTP `422`) as malformed JSON, raised through
 `AppException`. The length bound is measured **element-wise** for a list value
 rather than through the scalar `len(str(value))` branch: it *attributes* the
@@ -888,7 +888,7 @@ An **empty list** imposes **no** constraint and returns everything. A **scalar**
 filter's behaviour is unchanged. A value is bounded per element; the whole payload
 remains bounded.
 
-The complete admissibility table, the RFC 7807 refusal shape, and the **bound** — a
+The complete admissibility table, the RFC 9457 refusal shape, and the **bound** — a
 two-string value on a dashboard that declares no filters is permitted and matched as a
 membership test, because it is indistinguishable on the wire from a legitimate
 two-value multiselect and is unreachable from anything the application produces — are
@@ -946,4 +946,4 @@ The `check_dashboard_access` function verifies the user's permission against the
 - [Frontend Pages](../07-frontend/pages.md) — UI pages consuming the dashboards API
 - [Database Enums](../09-database/enums.md) — `GraphType`, `FilterType`, and managed-query StrEnums (`DashboardQueryGroupKind`, `DashboardQueryRowStatus`, `DashboardQueryCoverage`, `DashboardQueryValueReason`)
 - [Configuration](../06-backend/configuration.md) — managed-query work deadline and shared teardown-grace settings
-- [Error Format](../08-security/error-format.md) — RFC 7807 error codes, including `DASHBOARD_PACKAGE_GENERATION_CONFLICT` and `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`
+- [Error Format](../08-security/error-format.md) — RFC 9457 error codes, including `DASHBOARD_PACKAGE_GENERATION_CONFLICT` and `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`
