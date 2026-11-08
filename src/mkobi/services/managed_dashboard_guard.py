@@ -202,13 +202,22 @@ class ManagedDashboardGuard:
             self.reject_reserved_name(obj.name)
 
     async def readable(self, dashboard_id: UUID, db: AsyncSession) -> None:
-        """Never serve stale aggregates or options under an incompatible definition."""
-        dashboard = await db.scalar(select(Dashboard).where(
-            Dashboard.id == dashboard_id
-        ).execution_options(populate_existing=True))
-        if dashboard is None:
+        """Never serve stale aggregates or options under an incompatible definition.
+
+        The compatibility rule reads only ``Dashboard.config``, so this projects
+        that single column by primary key instead of loading the entity. Loading
+        the entity fires every ``selectin`` default on ``Dashboard`` (accesses,
+        users, layout, graphs, aggregates, filters, processing config/logs and
+        filter values), turning a scalar guard into the read-path cascade it must
+        not cause. A missing dashboard and a stored ``NULL`` config both
+        short-circuit, exactly as the entity load did.
+        """
+        row = (await db.execute(
+            select(Dashboard.config).where(Dashboard.id == dashboard_id)
+        )).one_or_none()
+        if row is None:
             return
-        assert_readable_configuration(dashboard.config)
+        assert_readable_configuration(row.config)
 
     async def legacy_upload(self, dashboard_id: UUID, db: AsyncSession) -> Dashboard | None:
         """Used at admission and independently under the worker rebuild lock."""

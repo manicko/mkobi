@@ -1,0 +1,31 @@
+id: "054"
+title: "Read dashboard compatibility without ORM relationship queries"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+priority: high
+depends_on:
+  - "049"
+  - "053"
+blocked_by:
+  - "049"
+  - "053"
+source_reference: .ai/problems/03_f11_remediation_residual_problems.md
+source_section: "P-02"
+description: "Fix the production eager-load cascade exposed by the aggregate SQL tests."
+files:
+  - path: src/mkobi/services/managed_dashboard_guard.py
+    targets:
+      - {type: method, name: "ManagedDashboardGuard.readable"}
+  - path: tests/test_aggregated_read_path.py
+    targets:
+      - {type: class, name: "_StatementCounter"}
+      - {type: class, name: "TestAggregateReadStatementCount"}
+changes:
+  - "Project Dashboard.config directly by dashboard ID and pass the scalar to assert_readable_configuration. Preserve missing-dashboard behavior and the existing incompatible-data refusal. Keep ORM relationship defaults unchanged."
+  - "Capture the statement log on the actual request's test connection. Assert the specific compatibility projection and aggregate query, preserve the no-relationship assertions and include the compatibility projection in the expected query budget."
+  - "Preserve existing incompatible-dashboard coverage. Add a focused refusal assertion only if no existing test covers the scalar guard path."
+acceptance_criteria:
+  - "Both aggregate-read tests pass alone and with test_db_pool.py in both file orders. Each relevant service read issues only its dashboard config projection and the intended aggregate select. The existing incompatible-data refusal remains observable."
+tests_to_run:
+  - "Run tests/test_aggregated_read_path.py and tests/test_db_pool.py in both orders, plus existing managed incompatibility tests."

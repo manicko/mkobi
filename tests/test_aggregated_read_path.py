@@ -204,21 +204,26 @@ SERVED_LAYOUT_A: dict[str, object] = {
 
 
 class _StatementCounter:
-    """Engine-level ``before_cursor_execute`` listener counting statements."""
+    """Connection-level ``before_cursor_execute`` listener recording statements.
 
-    def __init__(self, sync_engine) -> None:
-        self._engine = sync_engine
+    Bound to the session's own connection, so it sees only the statements a
+    service read issues on that connection and nothing from unrelated sessions
+    or from a whole HTTP request's access-control queries.
+    """
+
+    def __init__(self, sync_connection) -> None:
+        self._connection = sync_connection
         self.statements: list[str] = []
 
     def __enter__(self):
         from sqlalchemy import event
 
-        @event.listens_for(self._engine, "before_cursor_execute")
+        @event.listens_for(self._connection, "before_cursor_execute")
         def _record(conn, cursor, statement, parameters, context, executemany):
             self.statements.append(statement)
 
         self._remove = lambda: event.remove(
-            self._engine, "before_cursor_execute", _record
+            self._connection, "before_cursor_execute", _record
         )
         return self
 
@@ -232,28 +237,49 @@ class _StatementCounter:
         return sum(1 for s in self.statements if lowered in s.lower())
 
 
+def _normalize(statement: str) -> str:
+    """Collapse whitespace so a SQL shape can be compared as one line."""
+    return " ".join(statement.split())
+
+
+# The guard's compatibility projection: exactly one ``Dashboard.config``
+# column, selected by primary key. It replaces the entity load whose nine
+# ``selectin`` defaults were the cascade.
+COMPATIBILITY_PROJECTION = (
+    "SELECT dashboards.config FROM dashboards WHERE dashboards.id = $1::UUID"
+)
+
+# The single-graph read's intended aggregate select, ORDER BY preserved.
+AGGREGATE_SELECT = (
+    "SELECT aggregated_data.id, aggregated_data.dashboard_id, "
+    "aggregated_data.graph_id, aggregated_data.dims, aggregated_data.metrics "
+    "FROM aggregated_data WHERE aggregated_data.graph_id = $1::UUID "
+    "AND aggregated_data.dashboard_id = $2::UUID ORDER BY aggregated_data.id"
+)
+
+
 class TestAggregateReadStatementCount:
     """The read path must not fire the dashboard's nine selectin queries.
 
-    The count is taken around the service read directly, not the whole HTTP
-    request: the endpoint's dashboard access-control check queries
-    ``dashboard_access`` on its own, and counting that would conflate the
-    permission path with the ORM cascade this phase removes.
+    The count is taken on the session's own connection around the service read
+    directly, not the whole HTTP request: the endpoint's dashboard access-control
+    check queries ``dashboard_access`` on its own, and counting that would
+    conflate the permission path with the ORM cascade this phase removes.
     """
 
     async def test_read_does_not_cascade_into_dashboard_relationships(
         self, async_db_session, test_user: dict
     ) -> None:
-        """The service aggregate read issues no more than the pinned ceiling.
+        """The service aggregate read issues exactly the guard projection and the read.
 
-        Measured after the fix: the single-graph aggregate read issues **1**
-        statement -- one ``aggregated_data`` select projecting only the five
-        columns the response consumes, with ``ORDER BY aggregated_data.id``
-        preserved. Before the fix the same read issued **12** statements, 10 of
-        them from the ``Dashboard`` and ``Graph`` ``selectin`` cascades. The
-        ceiling below is the measured post-fix number; the assertion is a
-        ceiling, so a future regression that re-introduces any eager
-        relationship fails it.
+        Measured after the fix: **2** statements -- the guard's single-column
+        ``dashboards.config`` projection plus one ``aggregated_data`` select
+        projecting only the five columns the response consumes, with
+        ``ORDER BY aggregated_data.id`` preserved. Before the fix the same read
+        issued **14**: the entity load plus its ``selectin`` cascades (accesses
+        twice, filter values, processing logs, graphs, filters, processing
+        config, users, registration requests). Both statements are asserted by
+        shape and the total is pinned, so any re-introduced relationship fails.
         """
         from mkobi.db.repositories.aggregated_data_repo import (
             AggregatedDataRepository,
@@ -271,13 +297,18 @@ class TestAggregateReadStatementCount:
             graph_repo=GraphRepository(),
         )
 
-        sync_engine = async_db_session.bind.sync_engine
-        with _StatementCounter(sync_engine) as counter:
+        sync_connection = await async_db_session.connection()
+        with _StatementCounter(sync_connection.sync_connection) as counter:
             result = await service.get_aggregated_data(
                 dashboard_id=dashboard_id, graph_id=graph_id, db=async_db_session
             )
 
         assert len(result) == 5
+
+        statements = [_normalize(s) for s in counter.statements]
+        assert statements == [COMPATIBILITY_PROJECTION, AGGREGATE_SELECT], (
+            f"aggregate read issued unintended statements: {statements}"
+        )
 
         # The nine dashboard relationships (accesses, users, layout, graphs,
         # aggregated_data, filters, processing_config, processing_logs,
@@ -290,18 +321,22 @@ class TestAggregateReadStatementCount:
             "processing_config",
             "processing_logs",
             "dashboard_filter_values",
-            "dashboards",
+            "users",
+            "registration_requests",
         ):
             assert counter.count_matching(f"FROM {table}") == 0, (
                 f"aggregate read still selects {table} via a Dashboard selectin"
             )
+        # No entity load: the only ``FROM dashboards`` statement is the
+        # single-column compatibility projection.
+        assert counter.count_matching("FROM dashboards ") == 1
+        assert counter.count_matching("SELECT dashboards.config") == 1
 
-        # Pinned ceiling: the post-fix statement count, fixed as a number. The
-        # prior count was 12; a ceiling of 1 admits exactly the single
-        # aggregated-data select and nothing else.
-        assert len(counter.statements) <= 1, (
+        # Pinned budget: the projection and the intended read, nothing else.
+        # The pre-fix count was 14; a ceiling of 2 admits exactly this pair.
+        assert len(counter.statements) <= 2, (
             f"aggregate read issued {len(counter.statements)} statements, "
-            f"ceiling is 1"
+            f"target is 2"
         )
 
     async def test_read_all_graphs_does_not_cascade(
@@ -324,22 +359,28 @@ class TestAggregateReadStatementCount:
             graph_repo=GraphRepository(),
         )
 
-        sync_engine = async_db_session.bind.sync_engine
-        with _StatementCounter(sync_engine) as counter:
+        sync_connection = await async_db_session.connection()
+        with _StatementCounter(sync_connection.sync_connection) as counter:
             result = await service.get_aggregated_data(
                 dashboard_id=dashboard_id, graph_id=graph_id, db=async_db_session
             )
 
         assert len(result) == 3
+        statements = [_normalize(s) for s in counter.statements]
+        assert statements == [COMPATIBILITY_PROJECTION, AGGREGATE_SELECT], (
+            f"aggregate read issued unintended statements: {statements}"
+        )
         for table in (
             "dashboard_access",
             "dashboard_filters",
             "processing_config",
             "processing_logs",
             "dashboard_filter_values",
-            "dashboards",
+            "users",
+            "registration_requests",
         ):
             assert counter.count_matching(f"FROM {table}") == 0
+        assert len(counter.statements) <= 2
 
 
 class TestAggregateResponseShape:
