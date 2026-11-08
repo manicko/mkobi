@@ -5,11 +5,13 @@ Verifies pool exhaustion handling, connection leak prevention, and recovery.
 
 import asyncio
 import time
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
@@ -323,27 +325,31 @@ class TestDbPoolExhaustion:
             await engine.dispose()
 
 
-class _RecordingEngine:
-    """Fake async engine that records nothing and disposes cleanly."""
-
-    async def dispose(self) -> None:
-        return None
-
-
 class _RecordingEngineFactory:
     """Callable standing in for create_async_engine, recording every call.
 
-    Mirrors the recording factory used by the starter tests: the URL and the
-    full kwargs of each call are captured so a test can assert the wiring
-    without opening a connection.
+    The URL and the full kwargs of each call are captured so a test can assert
+    the wiring, while the real factory still builds the engine. ``create_async_engine``
+    opens no connection, so recording and building the genuine lazy engine keeps the
+    test zero-connection while exercising real ``sync_engine`` event registration.
+    The engines it produced are tracked so the test can dispose them.
     """
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, object]]] = []
+        self._real_factory = create_async_engine
+        self.engines: list[AsyncEngine] = []
 
-    def __call__(self, url: object, **kwargs: object) -> _RecordingEngine:
+    def __call__(self, url: object, **kwargs: Any) -> AsyncEngine:
         self.calls.append((str(url), dict(kwargs)))
-        return _RecordingEngine()
+        engine = self._real_factory(url, **kwargs)
+        self.engines.append(engine)
+        return engine
+
+    async def dispose_all(self) -> None:
+        """Release every engine this factory built."""
+        for engine in self.engines:
+            await engine.dispose()
 
 
 def _reset_engine_state(monkeypatch) -> None:
@@ -371,7 +377,10 @@ class TestApplicationPoolWiring:
         """The settings reach create_async_engine as the matching kwargs.
 
         Uses a recording factory so an unrecognised kwarg or a missing mapping
-        is caught, and re-hard-coding a value is caught as a changed arg.
+        is caught, and re-hard-coding a value is caught as a changed arg. The
+        factory delegates to the real ``create_async_engine``, so the engine
+        under test is a genuine lazy ``AsyncEngine`` and the production
+        ``sync_engine`` event registration runs for real; no connection opens.
         """
         from mkobi.config import clear_config_cache
         from mkobi.db import session as session_module
@@ -388,7 +397,7 @@ class TestApplicationPoolWiring:
         monkeypatch.setattr(session_module, "create_async_engine", factory)
 
         try:
-            await session_module.get_async_engine()
+            engine = await session_module.get_async_engine()
             assert len(factory.calls) == 1
             _, kwargs = factory.calls[0]
             assert kwargs["pool_size"] == 7
@@ -399,7 +408,11 @@ class TestApplicationPoolWiring:
             assert kwargs["connect_args"] == {
                 "server_settings": {"application_name": "wiring-probe"}
             }
+            # The returned engine is the real one, with real event registration.
+            assert isinstance(engine, AsyncEngine)
+            assert engine.pool.checkedout() == 0
         finally:
+            await factory.dispose_all()
             clear_config_cache()
 
     async def test_real_engine_reports_public_pool_settings(
@@ -531,6 +544,7 @@ class TestStarterEngineIsDeliberatelyDifferent:
             with pytest.raises(RuntimeError, match="stop"):
                 await starter.startup()
         finally:
+            await factory.dispose_all()
             clear_config_cache()
 
         assert len(factory.calls) == 1

@@ -1,0 +1,22 @@
+id: "053"
+title: "Exercise engine wiring with a real lazy AsyncEngine"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: []
+source_reference: .ai/problems/03_f11_remediation_residual_problems.md
+source_section: "P-02"
+description: "Repair the deterministic application pool test failure at sync_engine registration."
+files:
+  - path: tests/test_db_pool.py
+    targets:
+      - {type: class, name: "_RecordingEngineFactory"}
+      - {type: class, name: "TestApplicationPoolWiring"}
+changes:
+  - "Wrap the real SQLAlchemy create_async_engine factory for the application wiring test. Record URL and kwargs and return an unconnected AsyncEngine that supports sync_engine and event registration. Keep any different starter-only fake scoped to its own test."
+  - "Dispose the engine under test and preserve the fixture's engine globals and settings cache restoration. Preserve the existing exact pool and server_settings assertions."
+acceptance_criteria:
+  - "Application wiring passes with real event registration and without opening a database connection in that test. Production session.py requires no change."
+tests_to_run:
+  - "Run tests/test_db_pool.py and record the combined result with tests/test_aggregated_read_path.py for task 054."
