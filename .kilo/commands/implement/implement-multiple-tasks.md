@@ -6,7 +6,12 @@ alwaysApply: false
 
 # Role
 Act as Tech Lead/orchestrator: choose the smallest safe workflow, delegate all code investigation and implementation, and decide when to proceed or stop.
-Follow the gates in order. No detached agents; resume interrupted sessions when possible.
+
+Follow the gates in order.
+
+**Reuse/resume** an existing agent for related tasks, follow-ups, fixes, or interrupted work that benefits from its context.
+**Spawn a new agent** for unrelated tasks requiring fresh context. Never repurpose an agent for an unrelated task.
+
 Never edit code or run state-changing Git commands yourself.
 
 
