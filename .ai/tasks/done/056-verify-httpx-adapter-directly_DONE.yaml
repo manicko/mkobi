@@ -1,0 +1,22 @@
+id: "056"
+title: "Prove the concrete HTTPX transport normalizes failures"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: normal
+depends_on:
+  - "041"
+source_reference: .ai/problems/03_f11_remediation_residual_problems.md
+source_section: "P-05"
+description: "Cover the concrete adapter independently of the probe-level fallback."
+files:
+  - path: tests/dashboard_packages/test_theiss_v2_live_checks.py
+    targets:
+      - {type: function, name: "test_transport_failure_yields_a_synthetic_verdict"}
+changes:
+  - "Drive _HttpxTransport.fetch directly using a real HTTPX client with a mock transport that raises ConnectError and ReadTimeout. Assert the typed ProbeTransportFailure names only the class and operation, then close the client."
+  - "Preserve the existing public-probe verdict tests and the real adapter's no-redirect and no-proxy behavior."
+acceptance_criteria:
+  - "Both real exception types exercise the adapter catch clause. Removing that clause in a disposable test copy causes the focused test to fail."
+tests_to_run:
+  - "Run tests/dashboard_packages/test_theiss_v2_live_checks.py in the Linux test environment."

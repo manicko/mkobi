@@ -1494,6 +1494,62 @@ def test_installed_httpx_failures_become_a_sanitized_verdict(
     _assert_no_secret(report, caplog)
 
 
+@pytest.mark.parametrize(
+    ("failure", "operation"),
+    [
+        ("httpx.ConnectError", "preview"),
+        ("httpx.ReadTimeout", "create_batch"),
+    ],
+)
+def test_the_concrete_adapter_names_the_failure_class_and_operation(
+    failure: str, operation: str,
+) -> None:
+    """``_HttpxTransport.fetch`` itself normalizes a real HTTPX failure.
+
+    Driven directly, not through ``probe_from_environment``: ``_request`` wraps
+    any exception, so only a direct call proves the adapter's own catch clause.
+    Removing ``except (httpx.RequestError, OSError)`` here would let the HTTPX
+    class escape instead of the typed failure, and this test would fail.
+    """
+    import httpx
+
+    error_class: type[Exception] = getattr(httpx, failure.rsplit(".", 1)[-1])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        # The message carries a credential and the full URL: neither may reach
+        # the typed failure's evidence.
+        raise error_class(f"failed to reach {request.url} as {_SECRET}", request=request)
+
+    transport = checks._HttpxTransport()
+    transport._client = httpx.Client(
+        follow_redirects=False,
+        trust_env=False,
+        timeout=checks.MAX_REQUEST_TIMEOUT,
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        with pytest.raises(checks.ProbeTransportFailure) as raised:
+            transport.fetch(
+                "POST",
+                f"{BASE_URL}/api/v1/dashboards/packages/theiss/preview",
+                headers={"Authorization": f"Bearer {TOKEN}"},
+                json_body=None,
+                files=None,
+                timeout=checks.MAX_REQUEST_TIMEOUT,
+                operation=operation,
+            )
+    finally:
+        transport.close()
+
+    detail = raised.value.detail
+    # The evidence names exactly the failure class and the operation.
+    assert detail == f"transport error: {failure.rsplit('.', 1)[-1]} during {operation}"
+    assert detail.count("\n") == 0
+    assert len(detail) <= checks.MAX_TRANSPORT_DETAIL
+    for secret in (_SECRET, BASE_URL, "/api/v1", TOKEN):
+        assert secret not in detail, secret
+
+
 def test_an_httpx_failure_after_a_write_keeps_the_completed_steps(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
