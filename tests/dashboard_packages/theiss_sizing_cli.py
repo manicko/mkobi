@@ -12,13 +12,26 @@ hands the verified paths to the adapter, which calls the production
 Contract
 --------
 * Exit ``0`` — the complete inventory was prepared.
-* Exit ``1`` — the run stopped: a production refusal, a cooperative stop or an
-  outer runner stop. Safe partial evidence is written, never approval.
+* Exit ``1`` — the run stopped: a production refusal, a cooperative stop
+  (``CapacityCancelled`` from ``check_cancelled``) or an exception raised in
+  process. Safe partial evidence is written, never approval.
 * Exit ``2`` — the preflight refused the manifest (mismatch, escape, duplicate,
   nonfinite bound, or roots inside the input tree). Preparation and publication
   are never reached.
 
-The evidence is sanitized, written atomically (temp file + ``os.replace``) and
+Evidence lifetime
+-----------------
+The tool writes a **started** evidence document atomically **before** it
+prepares anything, and replaces it atomically with the final document when the
+run completes, stops or is refused. A hard kill (``SIGKILL``, a default
+``SIGTERM`` with no handler installed, or the kernel OOM killer) cannot run
+Python code at all, so it cannot replace the document: the report directory
+then holds only the started document, which says ``state: "started"``,
+``approved: false`` and carries no ``exit_code`` field. A hard kill is reported by the
+**runner's own** exit status (``124`` after ``timeout``, ``137`` after an OOM
+kill), never by this tool — the tool's exit ``1`` is the *cooperative* stop.
+
+The evidence is sanitized, written atomically (temp file + ``Path.replace``) and
 carries the ordered inventory digest plus the candidate identity. Hard wall,
 memory and disk limits belong to the container runner described in
 ``docs/06-backend/testing.md``; this module records the elapsed bound but does not
@@ -32,7 +45,6 @@ import argparse
 import hashlib
 import json
 import logging
-import os
 import time
 from collections.abc import Callable, Mapping, Sequence
 from enum import StrEnum
@@ -42,6 +54,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from mkobi.config import ManagedBatchSettings
 
+from tests.dashboard_packages.theiss_measure_sources import contains as _contains
 from tests.dashboard_packages.theiss_prepare_capacity import (
     CapacityCancelled,
     CapacityReport,
@@ -54,6 +67,7 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 EVIDENCE_FILENAME = "sizing-evidence.json"
+STARTED_EVIDENCE_FILENAME = "sizing-started.json"
 DIGEST_PATTERN = r"^[0-9a-f]{64}$"
 IMAGE_DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
 
@@ -167,12 +181,6 @@ def load_manifest(path: Path) -> SizingRunManifest:
     return manifest
 
 
-def _contains(outer: Path, inner: Path) -> bool:
-    """True when ``inner`` is ``outer`` or lies beneath it; path components only."""
-    outer_text, inner_text = str(outer), str(inner)
-    return os.path.commonpath([outer_text, inner_text]) == outer_text
-
-
 def resolve_inputs(manifest: SizingRunManifest, source_root: Path) -> tuple[Path, ...]:
     """Resolve every input inside the approved root; refuse escapes and aliases."""
     root = source_root.resolve()
@@ -232,7 +240,11 @@ def verify_inputs(
 # --- Evidence ----------------------------------------------------------------
 
 
-def _atomic_write(payload: Mapping[str, object], output: Path) -> str:
+def _atomic_write(
+    payload: Mapping[str, object],
+    output: Path,
+    filename: str = EVIDENCE_FILENAME,
+) -> str:
     """Write one sanitized document atomically and return its file SHA-256.
 
     ``report_sha256`` is the digest of the document *without* that field, so a
@@ -245,8 +257,8 @@ def _atomic_write(payload: Mapping[str, object], output: Path) -> str:
     document = dict(payload)
     document["report_sha256"] = digest
     final_text = json.dumps(document, indent=2, sort_keys=True)
-    target = output / EVIDENCE_FILENAME
-    staged = output / f".{EVIDENCE_FILENAME}.partial"
+    target = output / filename
+    staged = output / f".{filename}.partial"
     try:
         staged.write_text(final_text, encoding="utf-8")
         staged.replace(target)
@@ -275,6 +287,28 @@ def _ordered_digest(manifest: SizingRunManifest) -> str:
     for entry in manifest.inputs:
         digest.update(f"{entry.compressed_bytes}:{entry.sha256}:{entry.path}\n".encode())
     return digest.hexdigest()
+
+
+def _started_evidence(manifest: SizingRunManifest) -> dict[str, object]:
+    """The pre-run document: proof a run began, never approval and never a result.
+
+    It is written atomically **before** preparation starts and replaced atomically
+    on completion, so a hard kill can only ever leave this document behind. It
+    deliberately carries no ``exit_code`` field: the process that would have
+    written one is gone, and the runner's own status is the truth.
+    """
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "state": "started",
+        "sanitized": True,
+        "approved": False,
+        "refusal": None,
+        "error": None,
+        "stop_reason": None,
+        "candidate": _candidate(manifest),
+        "inventory_sha256": _ordered_digest(manifest),
+        "adapter": None,
+    }
 
 
 def _refused_evidence(manifest: SizingRunManifest | None, error: SizingError) -> dict[str, object]:
@@ -333,7 +367,12 @@ def main(
     invoke: Callable[..., CapacityReport] = prepare_capacity,
     check_cancelled: Callable[[], None] | None = None,
 ) -> int:
-    """Run one bounded sizing attempt and return its process exit code."""
+    """Run one bounded sizing attempt and return its process exit code.
+
+    The started document is written before preparation, so a hard kill that
+    runs no Python code leaves a truthful, non-approval artefact behind; the
+    final document replaces it whenever this function returns.
+    """
     arguments = _parser().parse_args(argv)
     output: Path = arguments.output_dir
     manifest: SizingRunManifest | None = None
@@ -351,6 +390,7 @@ def main(
             _atomic_write(_refused_evidence(manifest, refusal), output)
         return EXIT_REFUSED
 
+    _atomic_write(_started_evidence(manifest), output, STARTED_EVIDENCE_FILENAME)
     try:
         report = invoke(
             paths,
@@ -361,12 +401,14 @@ def main(
     except CapacityCancelled as stopped:
         logger.info("sizing run cancelled: %s", stopped)
         _atomic_write(_runner_evidence(manifest, StopReason.CANCELLED, started), output)
+        (output / STARTED_EVIDENCE_FILENAME).unlink(missing_ok=True)
         return EXIT_STOPPED
     except (KeyboardInterrupt, SystemExit):
         raise
-    except BaseException as stopped:  # noqa: BLE001 - an outer runner stop is not an error
-        logger.warning("sizing run stopped by the runner: %s", type(stopped).__name__)
+    except BaseException as stopped:  # noqa: BLE001 - an in-process stop is not an error
+        logger.warning("sizing run stopped in process: %s", type(stopped).__name__)
         _atomic_write(_runner_evidence(manifest, StopReason.RUNNER_STOP, started), output)
+        (output / STARTED_EVIDENCE_FILENAME).unlink(missing_ok=True)
         return EXIT_STOPPED
 
     complete = report.state is CapacityState.COMPLETE
@@ -377,6 +419,9 @@ def main(
     else:
         stop_reason = StopReason.PRODUCTION_REFUSAL
     _atomic_write(_run_evidence(manifest, report, stop_reason, time.perf_counter() - started), output)
+    # The final document supersedes the started one: a complete run's report
+    # directory holds exactly one evidence file again.
+    (output / STARTED_EVIDENCE_FILENAME).unlink(missing_ok=True)
     logger.info("sizing run finished: state=%s", report.state.value)
     return EXIT_COMPLETE if complete else EXIT_STOPPED
 
@@ -412,6 +457,7 @@ __all__ = [
     "EXIT_REFUSED",
     "EXIT_STOPPED",
     "SCHEMA_VERSION",
+    "STARTED_EVIDENCE_FILENAME",
     "ManifestInput",
     "Refusal",
     "SizingError",

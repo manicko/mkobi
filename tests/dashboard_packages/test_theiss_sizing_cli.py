@@ -15,6 +15,12 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import os
+import signal
+import subprocess
+import sys
+import textwrap
+import time
 from pathlib import Path
 
 import pytest
@@ -111,6 +117,13 @@ def run(
 
 def read_evidence(output: Path) -> dict[str, object]:
     payload = json.loads((output / EVIDENCE_FILENAME).read_text(encoding="utf-8"))
+    assert isinstance(payload, dict)
+    return payload
+
+
+def read_started(output: Path) -> dict[str, object]:
+    """Read the pre-run document a hard kill leaves behind."""
+    payload = json.loads((output / cli.STARTED_EVIDENCE_FILENAME).read_text(encoding="utf-8"))
     assert isinstance(payload, dict)
     return payload
 
@@ -289,11 +302,12 @@ def test_a_production_refusal_exits_one_with_partial_evidence(tmp_path: Path) ->
 
 
 def test_a_hard_runner_stop_exits_one_with_safe_partial_evidence(tmp_path: Path) -> None:
-    """An external timeout truncates the run; partial evidence is not approval."""
+    """An in-process stop after the started document truncates the run; not approval."""
     paths = build_sources(tmp_path / "sources")
+    observed: dict[str, object] = {}
 
     class RunnerStop(BaseException):
-        """Stands in for the outer ``timeout`` killing the run."""
+        """Stands in for a stop raised inside the run's own call stack."""
 
     class StoppingRecorder:
         def __init__(self) -> None:
@@ -301,17 +315,93 @@ def test_a_hard_runner_stop_exits_one_with_safe_partial_evidence(tmp_path: Path)
 
         def __call__(self, paths: object, **kwargs: object) -> object:
             self.started = True
-            raise RunnerStop("outer wall-clock limit reached")
+            # The started document must already exist before preparation begins.
+            observed["started"] = read_started(tmp_path / "evidence")
+            raise RunnerStop("in-process stop")
 
     recorder = StoppingRecorder()
     code, output = run(tmp_path, manifest_for(paths), invoke=recorder)
     assert recorder.started is True
+    # The pre-run document is truthful: a run began, it is not a result, and it
+    # can never be mistaken for approval.
+    started = observed["started"]
+    assert started["state"] == "started"
+    assert started["approved"] is False
+    assert "exit_code" not in started
+    assert started["candidate"]["artifact_id"] == "mkobi-1.0.8-test"
     assert code == EXIT_STOPPED
+    # The in-process stop is the cooperative exit-1 path; the final document
+    # replaces the started one, so the directory holds exactly one file.
+    assert sorted(path.name for path in output.iterdir()) == [EVIDENCE_FILENAME]
     evidence = read_evidence(output)
     assert evidence["state"] == "stopped"
     assert evidence["exit_code"] == EXIT_STOPPED
     assert evidence["approved"] is False
     assert evidence["stop_reason"] == cli.StopReason.RUNNER_STOP.value
+
+
+def test_a_hard_kill_before_completion_leaves_only_the_started_document(tmp_path: Path) -> None:
+    """A ``SIGKILL`` runs no Python code; only the pre-run document can survive it.
+
+    The run is killed for real, from outside, in a child process. The tool cannot
+    write anything after the started document, so the proof is: exit status
+    ``-SIGKILL`` from the runner, a report directory holding exactly the started
+    document, and no approval anywhere.
+    """
+    paths = build_sources(tmp_path / "sources")
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest_for(paths)), encoding="utf-8")
+    output = tmp_path / "evidence"
+    scratch = tmp_path / "scratch"
+    ready = tmp_path / "preparing.marker"
+    project_root = Path(__file__).resolve().parents[2]
+    probe_path = str(project_root)
+    script = textwrap.dedent(
+        """
+        import os, signal, sys, time
+        from pathlib import Path
+        from tests.dashboard_packages import theiss_sizing_cli as cli
+
+        marker = Path(sys.argv[1])
+        argv = sys.argv[2:]
+
+        def hang(paths, **kwargs):
+            marker.write_text("preparing", encoding="utf-8")
+            time.sleep(60)
+            raise AssertionError("the run should have been killed")
+
+        cli.main(argv, invoke=hang)
+        """
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-c", script, str(ready), "--manifest", str(manifest_path),
+         "--source-root", str(tmp_path / "sources"), "--scratch-root", str(scratch),
+         "--output-dir", str(output)],
+        cwd=project_root,
+        env={**os.environ, "PYTHONPATH": probe_path},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        deadline = time.monotonic() + 60
+        while not ready.exists():
+            assert process.poll() is None, process.communicate()
+            assert time.monotonic() < deadline, "the child never reached preparation"
+            time.sleep(0.05)
+        process.send_signal(signal.SIGKILL)
+        process.wait(timeout=60)
+    finally:
+        if process.poll() is None:
+            process.kill()
+
+    # The runner's own status reports the kill; the tool never wrote exit 1.
+    assert process.returncode == -signal.SIGKILL
+    assert sorted(path.name for path in output.iterdir()) == [cli.STARTED_EVIDENCE_FILENAME]
+    started = read_started(output)
+    assert started["state"] == "started"
+    assert started["approved"] is False
+    assert "exit_code" not in started
+    assert started["report_sha256"] == cli.evidence_digest(started)
 
 
 def test_a_stop_during_staging_still_cleans_the_scratch(tmp_path: Path) -> None:

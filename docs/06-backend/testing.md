@@ -592,8 +592,20 @@ symlink escapes, and compares size and digest **before** preparation. The scratc
 and report roots must be outside the input tree and must not overlap it.
 
 The exit code is the contract: **`0`** complete, **`1`** stopped (a production
-refusal, a cooperative stop or an outer runner stop — safe partial evidence, never
-approval), **`2`** refused preflight (no preparation and no publication).
+refusal, a cooperative stop, or an exception raised inside the run's own call
+stack — safe partial evidence, never approval), **`2`** refused preflight (no
+preparation and no publication). A **hard kill from outside** is not exit `1`: it
+is reported by the runner's own status, see "Capture an outer stop" below.
+
+**What evidence exists at every moment.** The tool writes a **started** document
+(`sizing-started.json`, `state: "started"`, `approved: false`, no `exit_code`
+field) atomically **before** preparation begins, and replaces it atomically with
+the final document (`sizing-evidence.json`) when the run completes, stops or is
+refused. A hard kill — `SIGKILL`, a default `SIGTERM` with no handler installed,
+or the kernel OOM killer — runs no Python code at all, so it can never replace
+the document: the report directory then holds **only** the started document. That
+document proves a run began; it is not a result and can never be read as
+approval.
 
 ```bash
 # From an isolated Linux container. The pinned candidate worker runtime owns the
@@ -601,27 +613,34 @@ approval), **`2`** refused preflight (no preparation and no publication).
 # owned directories outside the checkout, and only the probe modules are copied
 # in — never the whole checkout.
 WORK=/tmp/b07-sizing                       # operator-owned, owned by this run only
-mkdir -p "$WORK"/{inputs,scratch,report,probe}
+mkdir -p "$WORK"/{inputs,scratch,report,probe/tests/dashboard_packages}
 cp /authorized/inventory/*.csv.gz "$WORK/inputs/"   # the authorized ordered inventory
+# The modules import each other as `tests.dashboard_packages.*`, so they keep that
+# nested layout under the staged probe root. The repository ships no
+# `tests/__init__.py` (pytest runs with `--import-mode=importlib`), so create the
+# empty package marker that `python -m` needs.
+: > "$WORK/probe/tests/__init__.py"
 cp tests/dashboard_packages/theiss_sizing_cli.py \
    tests/dashboard_packages/theiss_prepare_capacity.py \
    tests/dashboard_packages/theiss_measure_sources.py \
-   tests/dashboard_packages/__init__.py "$WORK/probe/"
+   "$WORK/probe/tests/dashboard_packages/"
 
 docker run --rm \
   --network none \
   --read-only \
   -v "$WORK/inputs:/inputs:ro" \
+  -v "$WORK/probe:/probe:ro" \
   -v "$WORK/scratch:/scratch" \
   -v "$WORK/report:/report" \
+  -v /approved/manifest.json:/manifest.json:ro \
   --memory 8g --memory-swap 8g \
   --pids-limit 256 \
   --tmpfs /tmp:size=16g \
   --ulimit nofile=4096 \
   -e PYTHONPATH=/probe \
-  -v /approved/manifest.json:/manifest.json:ro \
+  -w /tmp \
   "$PINNED_WORKER_IMAGE" \
-  bash -lc 'timeout --signal=KILL 3600 \
+  bash -lc 'PATH=/app/.venv/bin:$PATH; timeout --signal=KILL 3600 \
     python -m tests.dashboard_packages.theiss_sizing_cli \
       --manifest /manifest.json \
       --source-root /inputs \
@@ -629,27 +648,84 @@ docker run --rm \
       --output-dir /report'
 ```
 
+Three details of the invocation are load-bearing:
+
+- **The nested probe layout and `PYTHONPATH=/probe`.** The CLI imports its
+  adapter as `tests.dashboard_packages.theiss_prepare_capacity`, which imports
+  `tests.dashboard_packages.theiss_measure_sources`; copying the three files flat
+  into `/probe` makes the module unresolvable (`ModuleNotFoundError: No module
+  named 'tests'`). `/probe` must also be **mounted read-only**, or the
+  `PYTHONPATH` entry points at a path that does not exist in the container.
+- **The pinned image's own interpreter.** The candidate images install the
+  project editable, so their virtual environment's `python` (here
+  `/app/.venv/bin/python`) is the one that resolves `mkobi`, `polars` and the rest
+  of the runtime; `/usr/local/bin/python` inside the same image does not. The
+  `PATH` line therefore means the same thing whether the image's default
+  `PATH` already starts with its venv or not. Run the command with its working
+  directory outside the image checkout (`-w /tmp`) so nothing is imported from
+  the image's source tree by accident.
+- **Only the probe modules are staged.** Never mount the checkout.
+
 Hard memory (`--memory`), wall (`timeout`), scratch (`--tmpfs` size and the
 mounted `/scratch` quota) and PID limits are set **outside Python**: the tool
-records elapsed time but does not enforce a ceiling itself. The run must assert
-that `mkobi` imports from the **pinned image**, not from a checkout:
+records elapsed time but does not enforce a ceiling itself.
+
+#### Prove the interpreter before the run
+
+The run must assert that `mkobi` resolves from the **pinned image's own
+environment**, not from a mounted checkout. The images install the project
+editable, so `mkobi.__file__` is `None` (it is a namespace package); the
+checkable fact is the module search path plus importing the runtime the tool
+needs:
 
 ```bash
-docker run --rm --network none --read-only -e PYTHONPATH=/probe \
-  "$PINNED_WORKER_IMAGE" python -c \
-  'import mkobi, pathlib; p = pathlib.Path(mkobi.__file__); \
-   assert not str(p).startswith("/repo"), p; print(p)'
+docker run --rm --network none --read-only --tmpfs /tmp:size=1g \
+  -e PYTHONPATH=/probe \
+  "$PINNED_WORKER_IMAGE" bash -lc 'PATH=/app/.venv/bin:$PATH; cd /tmp && \
+    python -c "import polars; print(polars.__version__)" && \
+    python -c "import mkobi; print(list(mkobi.__path__))"'
 ```
 
-Capture an outer timeout or OOM from the runner, not from the tool: `docker run`
-returns `124` after `timeout --signal=KILL`, and the kernel reports an OOM kill as
-exit `137`. Neither is approval. When that happens, read whatever `/report`
-already holds (the tool writes evidence atomically, so a truncated file never
-appears), record the runner's exit status next to it, and clean up **only** the
-owned run:
+It must print the pinned Polars version and a path **inside the image**. Our
+verified output (see "Demonstrated synthetic run" below) was:
+
+```
+polars 1.41.2
+mkobi_ns ['/app/src/mkobi']
+```
+
+with the process's working directory outside `/app`, i.e. the namespace path is
+the one the editable install registered, not a checkout on `PYTHONPATH`.
+
+## Capture an outer timeout or OOM
+
+The tool's exit `1` is the **cooperative** stop: `CapacityCancelled` from the
+adapter's `check_cancelled` hook, or an exception raised inside the run. A hard
+kill is different, and the difference is honest:
+
+| Stop | Who reports it | Exit status | Report directory holds |
+|---|---|---|---|
+| Complete inventory | the tool | `0` | `sizing-evidence.json` (`state: complete`) |
+| Production refusal / cooperative stop | the tool | `1` | `sizing-evidence.json` (`state: stopped`) |
+| Refused preflight | the tool | `2` | `sizing-evidence.json` (`state: refused`) |
+| `timeout --signal=KILL` (or a `SIGKILL` from any source) | the runner (`timeout`) | `124` | only `sizing-started.json` |
+| Kernel OOM kill (`SIGKILL`) | the kernel / `docker run` | `137` | only `sizing-started.json` |
+
+A hard kill cannot be turned into exit `1` by the tool — `SIGKILL` is
+uncatchable and a default `SIGTERM` terminates Python without running a handler.
+With the documented `timeout --signal=KILL`, the exit status is therefore `124`
+from `timeout` (or `137` when `docker run` itself is killed, e.g. by the OOM
+killer). Neither is approval. When that happens:
+
+1. read the report directory as-is — a truncated or missing final document never
+   appears, because both documents are written atomically (temp file +
+   `Path.replace`) and the final one simply was never written;
+2. record the runner's exit status next to the started document;
+3. clean up **only** the owned run, including any `mkobi-measure-*` child the
+   killed process left in `/scratch`:
 
 ```bash
-rm -rf "$WORK"        # this run's scratch and inputs copies only
+rm -rf "$WORK"        # this run's scratch, probe copy, inputs copy and report only
 ```
 
 Requesting a cooperative stop is `CapacityCancelled` from the adapter's
@@ -658,6 +734,45 @@ Requesting a cooperative stop is `CapacityCancelled` from the adapter's
 (`artifact_id`, `worker_image_digest`, `wheel_sha256`), the ordered inventory
 digest, the adapter's counters and a recomputable `report_sha256`. Raw inputs,
 rows, entity names and host paths never enter it.
+
+### Demonstrated synthetic run
+
+The recipe above was executed end to end on a **synthetic** inventory (two
+gzip members; 650 rows; scaled-down `ManagedBatchSettings`), **not** real data,
+with the image the repository already builds:
+
+- Image: the project's own application image, `mkobi/app:local`, digest
+  `sha256:cf5fe375acba6caf9607df82171026e0978a35d0ab7bf47ba788ee51c1287c5d`. It
+  is the mandated one: it already carries the full runtime (`mkobi`, `polars`,
+  `pydantic`) in its own virtual environment. The project **test** image is not
+  suitable — it has no runtime dependencies installed and resolves `mkobi` from
+  its own `/app/src` tree. A real run substitutes the pinned candidate worker
+  image at the same place in the command.
+- Isolation: `--network none --read-only`, inputs and probe mounted `:ro`,
+  scratch and report as owned writable mounts, `--memory 8g`, `--pids-limit 256`,
+  `--ulimit nofile=4096`, working directory `/tmp`.
+- Request command, exactly as above (with `timeout --signal=KILL 3600`).
+
+Result: **docker exit code `0`**. The report directory held exactly one file,
+`sizing-evidence.json` (3161 bytes) with `state: complete`, `approved: false`,
+the candidate identity, the ordered inventory digest, the adapter's counters
+(2 members, 650 eligible rows, cumulative intermediate rows/bytes including the
+final merge) and a `report_sha256` that recomputes from the document. A scan of
+the document found no host path, no container path, no input file name and no
+project name.
+
+The same command with `timeout --signal=KILL 12` (a wall limit below the run's
+own ~28 s duration) was killed during preparation and returned docker exit
+code **`137`**; the report directory then held only `sizing-started.json`
+(`state: started`, `approved: false`, no `exit_code`) and the kill left one
+`mkobi-measure-*` child in the scratch mount, which the "clean up only the owned
+run" step removes. The harness-side proof of the same contract is
+`test_a_hard_kill_before_completion_leaves_only_the_started_document`, which
+sends a real `SIGKILL` to a child process.
+
+The synthetic evidence was produced under the git-ignored `.ai/tmp/` tree by
+the evidence scripts `build_synthetic_demo.py` and `run-documented-command.ps1`
+in the same directory; neither is part of the project.
 
 **Why it was masked.** The development and test images install the project
 **editable** (the `uv`/`pyproject.toml` source layout puts `src/` on the import
