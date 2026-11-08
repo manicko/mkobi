@@ -69,6 +69,8 @@ import { ManagedChartCard } from './ManagedChartCard'
 import { ManagedDashboardPdfAction } from './ManagedDashboardPdfAction'
 import { useManagedDashboardPdfAction } from './useManagedDashboardPdfAction'
 import { resolveV2DashboardPresentation } from './managedDashboardLayoutState'
+import { ManagedDashboardActions } from './ManagedDashboardActions'
+import { useManagedBatchLane } from './useManagedBatchLane'
 import type { ManagedExportCaptureInput } from '../../model/managedDashboardExport'
 import {
   CHART_PALETTE_IDS, CHART_PALETTES, readManagedChartPalette, saveManagedChartPalette,
@@ -640,7 +642,9 @@ function ManagedV1DashboardView({
     acceptClearResult: () => Promise.reject(new Error('Data-write fence requires the V2 host')),
     reconcileCurrentData: () => Promise.reject(new Error('Data-write fence requires the V2 host')),
   }
-  const seamContext: ManagedHeaderSeamContext = { dashboard, query: result, dataStatus, fence: dataWriteFence }
+  const seamContext: ManagedHeaderSeamContext = {
+    dashboard, query: result, dataStatus, fence: dataWriteFence, dataActions: null,
+  }
 
   const resolveActions = (): ReactNode => {
     if (typeof headerActions === 'function') {
@@ -1033,6 +1037,12 @@ function ManagedV2DashboardView({
     reconcileCurrentData: (call) => reconcileCurrentData(queryClient, { ...call, dashboardId, authority: scopedAuthority }),
   }
 
+  // One batch lane per mounted actor and dashboard (024). The lane lives beside
+  // the dialog, so hiding the dialog pauses observation instead of disposing it.
+  const { controller: batchController, readWriteIntent } = useManagedBatchLane({
+    scope: { actorId: authority.actorId, sessionRevision: authority.sessionRevision, dashboardId },
+  })
+
   const failed = currentProblem?.failure ?? detailFailure ?? (marketQuery.error || (marketRequest.audience && structureQuery.error)
     ? classifyManagedQueryError(marketQuery.error ?? structureQuery.error) : null)
   const loading = currentProblem?.recovering || marketQuery.isLoading || (!!marketRequest.audience && structureQuery.isLoading)
@@ -1044,8 +1054,25 @@ function ManagedV2DashboardView({
         : market && structure ? ManagedDashboardQueryLifecycle.READY : ManagedDashboardQueryLifecycle.EMPTY,
     failureKind: failed,
   }
+  const dataStatus = dashboard.config.package_data_state?.status ?? null
+  // The 024 controls are mounted by the shell, beside whatever node the host
+  // already contributes (the 008/011 export actions stay untouched).
+  const dataActions = batchController === null ? null : (
+    <ManagedDashboardActions
+      permission={dashboard.permission}
+      dashboardId={dashboardId}
+      dashboardName={dashboard.name}
+      actorId={authority.actorId}
+      sessionRevision={authority.sessionRevision}
+      controller={batchController}
+      fence={dataWriteFence}
+      dataStatus={dataStatus}
+      storage={sessionStorage}
+      readWriteIntent={readWriteIntent}
+    />
+  )
   const actions = typeof headerActions === 'function' ? headerActions({
-    dashboard, query: result, dataStatus: dashboard.config.package_data_state?.status ?? null, fence: dataWriteFence,
+    dashboard, query: result, dataStatus, fence: dataWriteFence, dataActions,
   }) : headerActions
   const displayYear = structure ? resolvedYear : pendingYear?.year
   const displaySelections = yearControl && selections[yearControl.id] == null && displayYear != null
@@ -1130,6 +1157,7 @@ function ManagedV2DashboardView({
   return <Stack sx={{ p: 3 }} spacing={2}>
     <HeaderRegion dashboard={dashboard} actions={<>
       {actions}
+      {dataActions}
       <ManagedDashboardPdfAction action={pdf} />
     </>} showTitle={false} />
     {!blocked && <ManagedDashboardFilters {...filterProps} topFilterIds={binding.snapshot.layout.top_filter_ids} headerExtra={paletteControl} />}

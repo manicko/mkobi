@@ -19,13 +19,15 @@ import type {
   DashboardQueryGeneration,
   ExpectedGeneration,
 } from '../../../../shared/types/managedDashboard.types'
-import type { PackageDataStatus } from '../../../../shared/types/enums'
+import type { PackageDataStatus, DashboardPermission } from '../../../../shared/types/enums'
 import type {
   ManagedFenceInput,
   ManagedFenceResult,
   ManagedDashboardQueryState,
 } from '../../api/managedDashboardApi'
 import type { DashboardDetailAuthority } from '../../api/dashboardApi'
+import type { ManagedBatchController } from '../../../upload/model/useManagedBatchController'
+import type { BatchWriteIntentResolution } from '../../../upload/model/managedBatchPersistence'
 
 /** Shown when a binding is present but its fingerprint is blank/absent. */
 export const UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE =
@@ -94,6 +96,14 @@ export interface ManagedHeaderSeamContext {
   dataStatus: PackageDataStatus | null
   /** The callable data-write fence the seam's upload/reset controls invoke. */
   fence: ManagedDataWriteFence
+  /**
+   * The managed data actions (024) the shell mounts beside any host-supplied
+   * header node.
+   *
+   * `null` while the host could not own a batch lane; the mutation controls are
+   * then absent rather than silently doing nothing.
+   */
+  dataActions: ReactNode
 }
 
 /**
@@ -135,6 +145,21 @@ export type ManagedFenceCall = Omit<ManagedFenceInput, 'dashboardId' | 'authorit
 export type ManagedHeaderActions =
   | ReactNode
   | ((context: ManagedHeaderSeamContext) => ReactNode)
+
+/**
+ * Extra props the host supplies to the seam when it mounts the managed data
+ * actions (024).
+ *
+ * The seam context carries what the shell owns (dashboard, query lifecycle,
+ * data status, fence). The permission and the one batch lane belong to the host,
+ * because the lane's identity is the authenticated actor and the host decides
+ * when to create and release it.
+ */
+export interface ManagedHeaderSeamHostProps {
+  permission: DashboardPermission
+  controller: ManagedBatchController | null
+  readWriteIntent?: () => BatchWriteIntentResolution
+}
 
 export interface ManagedDashboardViewProps {
   dashboardId: string
