@@ -2550,6 +2550,40 @@ class TestManagedBatchSettings:
         assert settings.managed_batch.max_members == 64
         assert settings.managed_batch.max_total_expanded_bytes == 100 * 1024**2
 
+    def test_resolved_defaults_are_positive_and_cross_field_coherent(self):
+        """The shipped refusal limits are the table production actually runs.
+
+        ``test_rejects_incoherent_limits`` proves that *invalid* overrides are
+        refused, but nothing asserts that the resolved defaults still satisfy the
+        same relations. If a default drifted into incoherence the validator would
+        reject it at construction, so this test pins the resolved table that
+        ``Settings().managed_batch`` yields today.
+        """
+        from mkobi.config import Settings
+
+        batch = Settings().managed_batch
+        numeric = {
+            name: value
+            for name, value in batch.model_dump().items()
+            if isinstance(value, int) and not isinstance(value, bool)
+        }
+
+        assert set(numeric) == set(type(batch).model_fields)
+        assert all(value > 0 for value in numeric.values())
+
+        assert batch.max_member_compressed_bytes <= batch.max_total_compressed_bytes
+        assert batch.max_member_expanded_bytes <= batch.max_total_expanded_bytes
+        assert batch.chunk_rows < batch.max_aggregate_rows
+        assert batch.db_lock_timeout_seconds <= batch.db_statement_timeout_seconds
+        assert batch.heartbeat_seconds < batch.execution_lease_seconds
+        assert batch.execution_lease_seconds < batch.lifetime_seconds
+        assert (
+            max(batch.db_statement_timeout_seconds, batch.heartbeat_seconds)
+            + batch.lease_safety_margin_seconds
+            < batch.execution_lease_seconds
+        )
+        assert batch.admission_timeout_seconds <= batch.lifetime_seconds
+
 @pytest.mark.parametrize("field", ["db_statement_timeout_seconds", "db_lock_timeout_seconds", "lease_safety_margin_seconds", "reconciliation_page_size", "recovery_candidates_per_tick", "cleanup_candidates_per_tick", "cleanup_entries_per_pass", "cleanup_pass_seconds"])
 @pytest.mark.parametrize("value", [0, -1, float("inf"), float("nan")])
 def test_managed_batch_lifecycle_bounds_are_positive_and_finite(field, value):
