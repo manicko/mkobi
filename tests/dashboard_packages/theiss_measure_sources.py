@@ -41,6 +41,8 @@ import gzip
 import hashlib
 import json
 import logging
+import math
+import os
 import shutil
 import sys
 import tempfile
@@ -72,6 +74,9 @@ SCAN_CHUNK_BYTES = 1 << 20
 SYNTHETIC_INVENTORY = "synthetic"
 REPORT_FILENAME = "capacity-report.json"
 WORKSPACE_MEMBERS = "members"
+# Every private scratch child carries this prefix; ``_remove_workspace`` refuses
+# to delete a directory that does not.
+SCRATCH_PREFIX = "mkobi-measure-"
 
 PRODUCTION_LIMIT_FIELDS: tuple[str, ...] = (
     "max_members",
@@ -201,6 +206,11 @@ class MeasurementTolerances:
     rss_baseline_bytes: int
 
     def __post_init__(self) -> None:
+        # A nonfinite bound silently disables its own stop check: ``nan`` fails
+        # every comparison and ``inf`` never fires, so both are rejected here.
+        for name in ("max_seconds", "max_disk_bytes", "max_rss_bytes", "rss_baseline_bytes"):
+            if not math.isfinite(float(getattr(self, name))):
+                raise ValueError(f"{name} must be finite")
         if self.max_seconds <= 0:
             raise ValueError("max_seconds must be positive")
         if self.max_disk_bytes <= 0:
@@ -635,21 +645,29 @@ def measure_sources(
     """Measure a bounded source inventory without publishing anything.
 
     The run is read-only and side-effect-free outside ``output_dir``: every member
-    is copied into a private workspace that is always removed again, and the only
-    file that can survive is ``capacity-report.json`` — written once, after the
-    whole inventory succeeded. ``workspace`` names where that temporary directory
-    may be created; it is removed at the end of the run either way, so the
-    caller's directory must be one it is willing to lose.
+    is copied into a private scratch **child** that is always removed again, and
+    the only file that can survive is ``capacity-report.json`` — written once,
+    after the whole inventory succeeded. ``workspace`` is a scratch *parent*: the
+    run allocates a fresh private child inside it and removes only that child, so
+    the caller's own directory and every file it already holds survive the run.
+
+    Every refusal — a nonfinite bound, a duplicate member, a scratch or output
+    location in the input tree, or overlapping scratch and report roots — is
+    raised before the scratch child or the report directory is created.
     """
+    if not math.isfinite(float(deadline_s)):
+        raise MeasurementError("deadline_s must be finite")
     if deadline_s <= 0:
         raise ValueError("deadline_s must be positive")
     clock = elapsed or time.monotonic
     corpus = _resolve_corpus(inventory)
     if not corpus.members:
         raise MeasurementError("an inventory must name at least one member")
+    _ensure_unique_members(corpus)
     output = _ensure_owned_output(output_dir, scope, corpus)
-    root = _prepare_workspace(workspace)
+    _ensure_disjoint_roots(workspace, output, scope, corpus)
 
+    root = allocate_scratch(workspace)
     started_wall = time.perf_counter()
     started_cpu = time.process_time()
     run = _Run(
@@ -661,6 +679,8 @@ def measure_sources(
         wall_started=started_wall,
         workspace=root,
         member_root=root / WORKSPACE_MEMBERS,
+        # Definition loading is inside the protected lifetime: it can raise, and
+        # the scratch child allocated just above must still be removed.
         definition=definition or load_dashboard_package("theiss"),
     )
     try:
@@ -726,27 +746,111 @@ def _resolve_corpus(inventory: Iterable[InventoryMember] | Corpus | Callable[[],
 def _ensure_owned_output(output_dir: Path, scope: str | None, corpus: Corpus) -> Path:
     """Refuse an unowned directory, and one inside the measured sources."""
     resolved = output_dir.resolve()
-    if scope is not None:
-        scope_root = Path(scope).resolve()
-        if scope_root == resolved or scope_root in resolved.parents:
-            raise MeasurementError("the output directory must not live beneath the source tree")
-    for member in corpus.members:
-        parent = member.path.parent.resolve()
-        if resolved == parent or resolved in parent.parents:
-            raise MeasurementError("the output directory must not contain a source member")
+    _ensure_outside_sources(resolved, "the output directory", scope, corpus)
     if resolved.exists() and any(resolved.iterdir()):
         raise MeasurementError("output directory is not empty, so this run does not own it")
     return resolved
 
 
-def _prepare_workspace(workspace: Path | None) -> Path:
+def _contains(outer: Path, inner: Path) -> bool:
+    """True when ``inner`` is ``outer`` itself or lies beneath it.
+
+    Both paths must already be resolved. The comparison is on path *components*
+    (``os.path.commonpath``) rather than on ``Path.parents`` membership or a
+    string prefix, so ``/a/members`` is not mistaken for a parent of
+    ``/a/members-2``.
+    """
+    outer_text = str(outer)
+    inner_text = str(inner)
+    return os.path.commonpath([outer_text, inner_text]) == outer_text
+
+
+def _ensure_outside_sources(
+    resolved: Path, label: str, scope: str | None, corpus: Corpus
+) -> None:
+    """Refuse a *resolved* location in the source tree or containing a source member.
+
+    The declared ``scope`` is the source-tree root; without one, only the member
+    directories themselves are protected. Both ``in``/``under`` directions are
+    compared by path components, so a location that merely shares a prefix with
+    the tree is not mistaken for one inside it.
+    """
+    if scope is not None:
+        scope_root = Path(scope).resolve()
+        if _contains(scope_root, resolved):
+            raise MeasurementError(f"{label} must not live beneath the source tree")
+    for member in corpus.members:
+        if _contains(resolved, member.path.parent.resolve()):
+            raise MeasurementError(f"{label} must not contain a source member")
+
+
+def _ensure_disjoint_roots(
+    scratch_parent: Path | None, output: Path, scope: str | None, corpus: Corpus
+) -> None:
+    """Refuse scratch/report locations that are in, contain or overlap the sources.
+
+    All comparisons are on resolved paths, so a symlink alias of the source tree,
+    of a member parent, or of the other root is caught as well.
+    """
+    if scratch_parent is None:
+        return
+    scratch = scratch_parent.resolve()
+    _ensure_outside_sources(scratch, "the scratch location", scope, corpus)
+    # The report dir may legitimately live beside the members; the scratch may
+    # not: copy a member into a scratch child of its own directory and a later
+    # rmtree would recurse across the source tree, so this direction is refused.
+    for member in corpus.members:
+        if _contains(member.path.parent.resolve(), scratch):
+            raise MeasurementError("the scratch location must not live beneath the source tree")
+    if _contains(scratch, output) or _contains(output, scratch):
+        raise MeasurementError(
+            "the scratch location and the report root must be separate, non-overlapping paths"
+        )
+
+
+def _ensure_unique_members(corpus: Corpus) -> None:
+    """Refuse two inventory members that are the same file after resolution."""
+    seen: set[Path] = set()
+    for member in corpus.members:
+        resolved = member.path.resolve()
+        if resolved in seen:
+            raise MeasurementError(
+                "duplicate inventory member: two members resolve to the same file"
+            )
+        seen.add(resolved)
+
+
+def allocate_scratch(workspace: Path | None) -> Path:
+    """Allocate a fresh private scratch directory and return **only** that child.
+
+    ``workspace`` is treated as a scratch parent, never as the scratch itself: a
+    caller may point it at a directory that already holds its own files. When it
+    is ``None`` the child is allocated in the system temporary directory instead.
+    Pair every call with :func:`_remove_workspace`, which removes the child and
+    refuses to recurse into anything else.
+    """
     if workspace is None:
-        return Path(tempfile.mkdtemp(prefix="mkobi-measure-"))
+        return Path(tempfile.mkdtemp(prefix=SCRATCH_PREFIX))
     workspace.mkdir(parents=True, exist_ok=True)
-    return workspace
+    return Path(tempfile.mkdtemp(prefix=SCRATCH_PREFIX, dir=workspace))
+
+
+def _prepare_workspace(workspace: Path | None) -> Path:
+    """Backward-compatible name for :func:`allocate_scratch`."""
+    return allocate_scratch(workspace)
 
 
 def _remove_workspace(root: Path) -> CleanupState:
+    """Remove a scratch directory this module allocated; nothing else.
+
+    Only a directory named with :data:`SCRATCH_PREFIX` is removed, so a caller's
+    own scratch parent can never be deleted by a mistaken call.
+    """
+    if not root.name.startswith(SCRATCH_PREFIX):
+        raise MeasurementError(
+            "refusing to remove a caller-owned directory: only an allocated scratch "
+            "child may be removed"
+        )
     shutil.rmtree(root, ignore_errors=True)
     return CleanupState.COMPLETE if not root.exists() else CleanupState.FAILED
 
@@ -1099,8 +1203,10 @@ __all__ = [
     "REPORT_FILENAME",
     "REPORT_KEYS",
     "SCAN_CHUNK_BYTES",
+    "SCRATCH_PREFIX",
     "SYNTHETIC_INVENTORY",
     "StopReason",
+    "allocate_scratch",
     "base_cardinality",
     "build_loader",
     "chart_keys",

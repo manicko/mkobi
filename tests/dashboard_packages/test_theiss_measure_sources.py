@@ -16,7 +16,9 @@ published, counts and per-grain cardinality, cleanup, and source preservation.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import polars as pl
@@ -103,7 +105,13 @@ def owned_output(directory: Path) -> Path:
 
 
 def workspace_for(directory: Path) -> Path:
-    return directory / "scratch"
+    """A caller-owned scratch parent *outside* the member directory.
+
+    ``plan23_shape`` writes members directly into ``directory``; a scratch parent
+    inside a member's own directory is now refused (a recursive removal there
+    could cross the source tree), so the caller's scratch parent is a sibling.
+    """
+    return directory.parent / f"{directory.name}-scratch"
 
 
 # --- Synthetic corpus --------------------------------------------------------
@@ -347,17 +355,19 @@ def test_deadline_stops_measurement_and_reports_partial_state(tmp_path: Path) ->
 
 def test_disk_budget_stops_before_the_copy_exceeds_it(tmp_path: Path) -> None:
     corpus = plan23_shape(tmp_path)
+    workspace = workspace_for(tmp_path)
+    sentinel = populate_caller_workspace(workspace)
     report = probe.measure_sources(
         corpus,
         settings=settings(),
         tolerances=tolerances(max_disk_bytes=1),
         output_dir=owned_output(tmp_path),
-        workspace=workspace_for(tmp_path),
+        workspace=workspace,
     )
     assert report.state is probe.MeasurementState.BLOCKED
     assert report.stopped_reason is probe.StopReason.DISK_BUDGET
     assert report.outputs == ()
-    assert not workspace_for(tmp_path).exists()
+    assert_only_caller_workspace_survived(workspace, sentinel)
 
 
 def test_rss_budget_stops_where_it_is_sampled(tmp_path: Path) -> None:
@@ -516,9 +526,10 @@ def test_rss_high_water_is_read_from_the_process_only() -> None:
 
 
 def test_temp_workspace_is_removed_and_sources_are_preserved(tmp_path: Path) -> None:
+    """Only the private scratch child is removed; the caller's directory survives."""
     corpus = plan23_shape(tmp_path)
     workspace = workspace_for(tmp_path)
-    workspace.mkdir()
+    sentinel = populate_caller_workspace(workspace)
     before = {member.path: probe.member_digest(member.path) for member in corpus.members}
     report = probe.measure_sources(
         corpus,
@@ -528,7 +539,7 @@ def test_temp_workspace_is_removed_and_sources_are_preserved(tmp_path: Path) -> 
         workspace=workspace,
     )
     assert report.cleanup is probe.CleanupState.COMPLETE
-    assert not workspace.exists()
+    assert_only_caller_workspace_survived(workspace, sentinel)
     after = {member.path: probe.member_digest(member.path) for member in corpus.members}
     assert after == before
 
@@ -536,7 +547,7 @@ def test_temp_workspace_is_removed_and_sources_are_preserved(tmp_path: Path) -> 
 def test_stopped_runs_leave_no_workspace_behind(tmp_path: Path) -> None:
     corpus = plan23_shape(tmp_path)
     workspace = workspace_for(tmp_path)
-    workspace.mkdir()
+    sentinel = populate_caller_workspace(workspace)
     report = probe.measure_sources(
         corpus,
         settings=settings(),
@@ -547,8 +558,313 @@ def test_stopped_runs_leave_no_workspace_behind(tmp_path: Path) -> None:
         deadline_s=0.5,
     )
     assert report.state is probe.MeasurementState.PARTIAL
-    assert not workspace.exists()
+    assert_only_caller_workspace_survived(workspace, sentinel)
     assert not owned_output(tmp_path).exists()
+
+
+# --- Caller scratch ownership ------------------------------------------------
+
+
+CALLER_SENTINEL = "caller-owned.txt"
+CALLER_SENTINEL_BYTES = b"preexisting caller payload\n"
+
+
+def populate_caller_workspace(workspace: Path) -> Path:
+    """Build a caller-owned scratch parent that already holds a caller file.
+
+    The caller's directory must pre-exist *with content*: an assertion against a
+    fresh empty directory would stay green even if the probe still deleted the
+    caller's own files.
+    """
+    workspace.mkdir(parents=True, exist_ok=True)
+    previous = workspace / "previous-run"
+    previous.mkdir()
+    (previous / "artefact.bin").write_bytes(b"older run artefact")
+    sentinel = workspace / CALLER_SENTINEL
+    sentinel.write_bytes(CALLER_SENTINEL_BYTES)
+    return sentinel
+
+
+def private_children(workspace: Path) -> list[Path]:
+    return sorted(path for path in workspace.glob("mkobi-measure-*"))
+
+
+def assert_only_caller_workspace_survived(workspace: Path, sentinel: Path) -> None:
+    """The caller's directory and every caller file survive; no scratch child does."""
+    assert workspace.is_dir()
+    assert sentinel.read_bytes() == CALLER_SENTINEL_BYTES
+    assert (workspace / "previous-run" / "artefact.bin").read_bytes() == b"older run artefact"
+    assert private_children(workspace) == []
+    assert sorted(path.name for path in workspace.iterdir()) == [CALLER_SENTINEL, "previous-run"]
+
+
+def test_caller_workspace_survives_success_refusal_and_a_setup_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pre-populated caller scratch parent survives every outcome of a run.
+
+    Success, a production refusal and a setup exception after the scratch child
+    was allocated must all leave the caller's files intact and no private child
+    behind. The proof is the filesystem itself, never a call spy.
+    """
+    corpus = plan23_shape(tmp_path)
+    workspace = workspace_for(tmp_path)
+    sentinel = populate_caller_workspace(workspace)
+    hashes = {member.path: probe.member_digest(member.path) for member in corpus.members}
+
+    succeeded = probe.measure_sources(
+        corpus,
+        settings=settings(),
+        tolerances=tolerances(),
+        output_dir=owned_output(tmp_path) / "success",
+        workspace=workspace,
+    )
+    assert succeeded.state is probe.MeasurementState.COMPLETE
+    assert_only_caller_workspace_survived(workspace, sentinel)
+
+    truncated = tmp_path / "data_table_truncated.csv.gz"
+    good = gz(DIRECTORY_HEADER.encode() + line() * 4_000)
+    truncated.write_bytes(good[: int(len(good) * 0.8)])
+    refused = probe.measure_sources(
+        probe.Corpus(members=(probe.gzip_member(truncated),)),
+        settings=settings(),
+        tolerances=tolerances(),
+        output_dir=owned_output(tmp_path) / "refused",
+        workspace=workspace,
+    )
+    assert refused.state is probe.MeasurementState.BLOCKED
+    assert_only_caller_workspace_survived(workspace, sentinel)
+
+    def explode(run: object, members: object) -> None:
+        raise RuntimeError("synthetic setup failure")
+
+    monkeypatch.setattr(probe, "_run_inventory", explode)
+    with pytest.raises(RuntimeError, match="synthetic setup failure"):
+        probe.measure_sources(
+            corpus,
+            settings=settings(),
+            tolerances=tolerances(),
+            output_dir=owned_output(tmp_path) / "failed",
+            workspace=workspace,
+        )
+    monkeypatch.undo()
+    assert_only_caller_workspace_survived(workspace, sentinel)
+
+    after = {member.path: probe.member_digest(member.path) for member in corpus.members}
+    assert after == hashes
+    assert probe.member_digest(truncated) == hashlib.sha256(
+        truncated.read_bytes()
+    ).hexdigest()
+
+
+def test_caller_files_survive_when_the_workspace_helper_is_used_directly(
+    tmp_path: Path,
+) -> None:
+    """The allocator is reusable by another adapter: child only, never the parent."""
+    parent = tmp_path / "staging-parent"
+    sentinel = populate_caller_workspace(parent)
+
+    child = probe.allocate_scratch(parent)
+
+    assert child.parent.resolve() == parent.resolve()
+    assert child.name.startswith("mkobi-measure-")
+    assert child.is_dir()
+    assert sentinel.read_bytes() == CALLER_SENTINEL_BYTES
+    assert probe._remove_workspace(child) is probe.CleanupState.COMPLETE
+    assert not child.exists()
+    assert_only_caller_workspace_survived(parent, sentinel)
+
+    # Defence in depth: the remover refuses to recurse into a caller-owned parent.
+    with pytest.raises(probe.MeasurementError, match="caller-owned"):
+        probe._remove_workspace(parent)
+    assert_only_caller_workspace_survived(parent, sentinel)
+
+
+# --- Refusals that must fire before anything is created ----------------------
+
+
+def assert_nothing_created(scratch_parent: Path, output: Path) -> None:
+    """A refused run allocated no scratch child and created no report."""
+    assert [path for path in scratch_parent.glob("mkobi-measure-*")] == []
+    assert not output.exists()
+
+
+def test_scratch_inside_the_source_tree_is_refused_before_work(tmp_path: Path) -> None:
+    corpus = plan23_shape(tmp_path)
+    output = tmp_path.parent / f"{tmp_path.name}-report"
+    cases = (tmp_path / "scratch", tmp_path / "nested" / "scratch")
+    for scratch in cases:
+        with pytest.raises(probe.MeasurementError, match="scratch"):
+            probe.measure_sources(
+                corpus,
+                settings=settings(),
+                tolerances=tolerances(),
+                output_dir=output,
+                workspace=scratch,
+                scope=str(tmp_path),
+            )
+        assert_nothing_created(scratch_parent=tmp_path, output=output)
+
+    # Without a scope the members' own parents are the whole source tree. An
+    # isolated directory holding only two members makes "inside the tree" and
+    # "above the members" unambiguous: neither is a mere sibling of a member.
+    source_tree = tmp_path / "isolated"
+    members_only = source_tree / "members"
+    members_only.mkdir(parents=True)
+    for member in corpus.members[:2]:
+        shutil.copyfile(member.path, members_only / member.path.name)
+    relocated = tuple(
+        probe.gzip_member(members_only / member.path.name) for member in corpus.members[:2]
+    )
+    for candidate in (members_only / "scratch", source_tree):
+        with pytest.raises(probe.MeasurementError, match="scratch"):
+            probe.measure_sources(
+                probe.Corpus(members=relocated),
+                settings=settings(),
+                tolerances=tolerances(),
+                output_dir=output,
+                workspace=candidate,
+            )
+        assert_nothing_created(scratch_parent=source_tree, output=output)
+    # The member directory itself is a source tree, so it is refused as scratch.
+    with pytest.raises(probe.MeasurementError, match="scratch"):
+        probe.measure_sources(
+            probe.Corpus(members=relocated),
+            settings=settings(),
+            tolerances=tolerances(),
+            output_dir=output,
+            workspace=members_only,
+        )
+    assert_nothing_created(scratch_parent=members_only, output=output)
+
+
+def test_scratch_reaching_the_source_tree_through_a_symlink_alias_is_refused(
+    tmp_path: Path,
+) -> None:
+    corpus = plan23_shape(tmp_path)
+    output = tmp_path.parent / f"{tmp_path.name}-report"
+    alias = tmp_path / "alias"
+    alias.symlink_to(tmp_path, target_is_directory=True)
+
+    with pytest.raises(probe.MeasurementError, match="scratch"):
+        probe.measure_sources(
+            corpus,
+            settings=settings(),
+            tolerances=tolerances(),
+            output_dir=output,
+            workspace=alias / "scratch",
+            scope=str(tmp_path),
+        )
+    assert_nothing_created(scratch_parent=tmp_path, output=output)
+    assert not (tmp_path / "scratch").exists()
+
+
+def test_overlapping_scratch_and_report_roots_are_refused(tmp_path: Path) -> None:
+    corpus = plan23_shape(tmp_path)
+    scratch_parent = workspace_for(tmp_path)
+    cases = (
+        (scratch_parent, scratch_parent),
+        (scratch_parent, scratch_parent / "report"),
+        (scratch_parent / "report", scratch_parent),
+    )
+    for workspace, output in cases:
+        with pytest.raises(probe.MeasurementError, match="scratch"):
+            probe.measure_sources(
+                corpus,
+                settings=settings(),
+                tolerances=tolerances(),
+                output_dir=output,
+                workspace=workspace,
+            )
+        assert [path for path in scratch_parent.glob("mkobi-measure-*")] == []
+        assert not output.exists() or output == scratch_parent
+
+    real_report = tmp_path.parent / f"{tmp_path.name}-reports"
+    real_report.mkdir()
+    alias = tmp_path.parent / f"{tmp_path.name}-report-alias"
+    alias.symlink_to(real_report, target_is_directory=True)
+    with pytest.raises(probe.MeasurementError, match="scratch"):
+        probe.measure_sources(
+            corpus,
+            settings=settings(),
+            tolerances=tolerances(),
+            output_dir=alias,
+            workspace=real_report / "scratch",
+        )
+    # ``real_report`` exists because the test made it; the refusal must leave it
+    # untouched and must not create the overlapping scratch child through the alias.
+    assert [path for path in real_report.iterdir()] == []
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"max_seconds": float("nan")},
+        {"max_seconds": float("inf")},
+        {"max_disk_bytes": float("inf")},
+        {"max_rss_bytes": float("nan")},
+        {"rss_baseline_bytes": float("nan")},
+    ],
+)
+def test_nonfinite_stop_manifest_is_rejected(override: dict[str, float]) -> None:
+    values: dict[str, float] = {
+        "max_seconds": 1.0,
+        "max_disk_bytes": 1,
+        "max_rss_bytes": 1,
+        "rss_baseline_bytes": 0,
+    }
+    values.update(override)
+    with pytest.raises(ValueError, match="finite"):
+        probe.MeasurementTolerances(**values)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("deadline", [float("nan"), float("inf")])
+def test_nonfinite_deadline_is_refused_before_work(tmp_path: Path, deadline: float) -> None:
+    corpus = plan23_shape(tmp_path)
+    scratch = workspace_for(tmp_path)
+    with pytest.raises(probe.MeasurementError, match="finite"):
+        probe.measure_sources(
+            corpus,
+            settings=settings(),
+            tolerances=tolerances(),
+            output_dir=owned_output(tmp_path),
+            workspace=scratch,
+            deadline_s=deadline,
+        )
+    assert_nothing_created(scratch_parent=scratch, output=owned_output(tmp_path))
+
+
+def test_a_duplicate_member_is_refused_before_work(tmp_path: Path) -> None:
+    corpus = plan23_shape(tmp_path)
+    first = corpus.members[0]
+    scratch = workspace_for(tmp_path)
+    for duplicate in (first, probe.gzip_member(first.path)):
+        with pytest.raises(probe.MeasurementError, match="duplicate"):
+            probe.measure_sources(
+                probe.Corpus(members=(first, corpus.members[1], duplicate)),
+                settings=settings(),
+                tolerances=tolerances(),
+                output_dir=owned_output(tmp_path),
+                workspace=scratch,
+            )
+        assert_nothing_created(scratch_parent=scratch, output=owned_output(tmp_path))
+
+
+def test_a_symlink_alias_of_a_member_is_a_duplicate(tmp_path: Path) -> None:
+    corpus = plan23_shape(tmp_path)
+    first = corpus.members[0]
+    alias = tmp_path / "member_alias.csv.gz"
+    alias.symlink_to(first.path)
+    scratch = workspace_for(tmp_path)
+    with pytest.raises(probe.MeasurementError, match="duplicate"):
+        probe.measure_sources(
+            probe.Corpus(members=(first, probe.gzip_member(alias))),
+            settings=settings(),
+            tolerances=tolerances(),
+            output_dir=owned_output(tmp_path),
+            workspace=scratch,
+        )
+    assert_nothing_created(scratch_parent=scratch, output=owned_output(tmp_path))
 
 
 # --- Ownership and input contract -------------------------------------------
