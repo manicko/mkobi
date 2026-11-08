@@ -220,13 +220,23 @@ def _chart(chart_id: str, *, rows: int = 1, status: str = "complete") -> dict[st
     return payload
 
 
-def _option_page(recorded: RecordedRequest) -> list[dict[str, Any]]:
-    """The option page a fake target would return for the first requested control."""
+def _option_page(recorded: RecordedRequest, *, literal: bool = True) -> list[dict[str, Any]]:
+    """The option page a fake target would return for the first requested control.
+
+    ``literal`` is the contract: the server autoescapes ``%``, ``_`` and ``\\``,
+    so a search is a case-insensitive substring match and every page is the
+    complete relation sliced by absolute offset. ``literal=False`` models the
+    defect where a search is treated as a LIKE pattern with no escape.
+    """
     control = recorded.json["options"][0]
     search = control.get("search")
+    limit = int(control.get("limit", 100))
     if search is not None:
-        labels = fixture.literal_search(_paging_labels(), search)
-        limit = int(control.get("limit", 100))
+        candidates = _paging_labels()
+        labels = (
+            fixture.literal_search(candidates, search)
+            if literal else [label for label in candidates if "literally" not in label]
+        )
         return [{
             "control_id": control["control_id"], "total_count": len(labels),
             "offset": 0, "limit": limit,
@@ -236,15 +246,13 @@ def _option_page(recorded: RecordedRequest) -> list[dict[str, Any]]:
         labels = sorted({row.category for row in fixture.all_rows()})
         return [{
             "control_id": control["control_id"], "total_count": len(labels),
-            "offset": 0, "limit": int(control.get("limit", 100)),
+            "offset": 0, "limit": limit,
             "values": [{"value": label, "label": label} for label in labels],
         }]
-    labels = _paging_labels()
     offset = int(control.get("offset", 0))
-    limit = int(control.get("limit", 100))
-    page = labels[offset:offset + limit]
+    page = _paging_labels()[offset:offset + limit]
     return [{
-        "control_id": control["control_id"], "total_count": len(labels),
+        "control_id": control["control_id"], "total_count": len(_paging_labels()),
         "offset": offset, "limit": limit,
         "values": [{"value": label, "label": label} for label in page],
     }]
@@ -255,7 +263,9 @@ def _paging_labels() -> list[str]:
     return sorted([*labels, *fixture.ESCAPED_LABELS, "OTHERS"])
 
 
-def _query_response(recorded: RecordedRequest, *, chart_status: str = "complete") -> dict[str, Any]:
+def _query_response(
+    recorded: RecordedRequest, *, chart_status: str = "complete", literal: bool = True,
+) -> dict[str, Any]:
     body = recorded.json
     expected = body.get("expected_generation") or {}
     if expected.get("published_revision") not in (None, 1):
@@ -271,7 +281,7 @@ def _query_response(recorded: RecordedRequest, *, chart_status: str = "complete"
         "generation": _generation_payload(),
         "context": {},
         "charts": [_chart(chart_id, status=chart_status) for chart_id in chart_ids],
-        "options": _option_page(recorded) if body.get("options") else [],
+        "options": _option_page(recorded, literal=literal) if body.get("options") else [],
         "coverage": {},
         "total_returned_rows": len(chart_ids),
         "output_limit_reached": chart_status == "output_limit",
@@ -1206,3 +1216,207 @@ def test_a_combined_request_with_a_changed_filter_context_is_refused(
     report, _ = _run(tmp_path)
     assert report.verdict == "invalid_response"
     assert report.budget is None
+
+
+# --- Option pages and literal search (040) -----------------------------------
+#
+# The deterministic fixture fixes the expected ordered candidate IDs and the
+# literal search cases, so every mutation below is a page a real target could
+# return while the old probe still called the discovery "ok": a repeated page,
+# reordered candidates, a lost candidate, a wrong-context page or a search that
+# matched a LIKE pattern instead of the literal text.
+
+
+def _paging_page(offset: int, limit: int) -> list[dict[str, Any]]:
+    """The authoritative paging page: sorted candidates sliced by absolute offset."""
+    labels = _paging_labels()
+    return [{"value": label, "label": label} for label in labels[offset:offset + limit]]
+
+
+def _mutated_options(*, mutate: Any, offset: int | None = None) -> Any:
+    """A query route whose one paged option page is altered the way a defect would.
+
+    ``offset`` selects a page (``0`` by default); a chart query, a search or the
+    stale-generation conflict passes through untouched.
+    """
+
+    def route(recorded: RecordedRequest) -> tuple[int, Any]:
+        status, payload = _query_route(recorded)
+        if not recorded.json.get("options"):
+            return status, payload
+        control = recorded.json["options"][0]
+        if (
+            control["control_id"] != checks.OPTIONS_CONTROL_ID
+            or "search" in control
+            or int(control.get("offset", 0)) != (offset or 0)
+        ):
+            return status, payload
+        payload["options"] = mutate(payload["options"][0])
+        return status, payload
+
+    return route
+
+
+def _duplicate_first_page_repeated(options: dict[str, Any]) -> list[dict[str, Any]]:
+    """Page two repeats page one, the classic repeated-page defect."""
+    return [{
+        **options,
+        "offset": checks.fixture.MAX_OPTION_PAGE_LIMIT,
+        "values": _paging_page(0, checks.fixture.MAX_OPTION_PAGE_LIMIT),
+    }]
+
+
+def _reordered_first_page(options: dict[str, Any]) -> list[dict[str, Any]]:
+    """The right candidates in the wrong order: a reordered page."""
+    values = list(options["values"])
+    values[0], values[-1] = values[-1], values[0]
+    return [{**options, "values": values}]
+
+
+def _lost_candidate_first_page(options: dict[str, Any]) -> list[dict[str, Any]]:
+    """A page that silently loses one candidate while keeping its count."""
+    return [{**options, "values": list(options["values"])[:-1]}]
+
+
+def _wrong_context_first_page(options: dict[str, Any]) -> list[dict[str, Any]]:
+    """Another context's candidates answered for the entity control."""
+    return [{
+        **options,
+        "values": [{"value": fixture.WIDE_CATEGORY, "label": fixture.WIDE_CATEGORY}]
+        * len(options["values"]),
+    }]
+
+
+@pytest.mark.parametrize(
+    ("label", "offset", "mutate"),
+    [
+        ("duplicate", checks.fixture.MAX_OPTION_PAGE_LIMIT, _duplicate_first_page_repeated),
+        ("reordered", 0, _reordered_first_page),
+        ("missing", 0, _lost_candidate_first_page),
+        ("wrong_context", 0, _wrong_context_first_page),
+    ],
+)
+def test_a_defective_option_page_is_refused(
+    tmp_path: Path, label: str, offset: int, mutate: Any,
+) -> None:
+    """A duplicated, reordered, lost or wrong-context page never counts as discovery."""
+    routes = _healthy_routes()
+    routes[f"POST {DASHBOARD_QUERY_PATH}"] = _mutated_options(offset=offset, mutate=mutate)
+    report, client = _run(tmp_path, routes)
+    assert report.verdict == "invalid_response", label
+    assert "options_" in report.detail, label
+    # The run stopped at the defective page; no chart was read.
+    assert not [
+        r for r in client.requests_to("POST", DASHBOARD_QUERY_PATH) if r.json.get("chart_ids")
+    ], label
+
+
+def test_page_offsets_and_counts_are_validated_independently(tmp_path: Path) -> None:
+    """Each page must echo the offset it was asked for and the complete-relation count."""
+    for field_name, value in (
+        ("offset", 1),
+        ("offset", checks.fixture.MAX_OPTION_PAGE_LIMIT * 2),
+        ("total_count", checks.fixture.PAGING_LABEL_COUNT - 1),
+        ("total_count", checks.fixture.PAGING_LABEL_COUNT + 40),
+        ("limit", checks.fixture.MAX_OPTION_PAGE_LIMIT - 1),
+    ):
+        routes = _healthy_routes()
+        routes[f"POST {DASHBOARD_QUERY_PATH}"] = _mutated_options(
+            offset=0, mutate=lambda options, field=field_name, changed=value: [
+                {**options, field: changed}
+            ],
+        )
+        report, _ = _run(tmp_path / f"{field_name}{value}", routes)
+        assert report.verdict == "invalid_response", (field_name, value)
+        assert "options_" in report.detail, (field_name, value)
+        assert field_name in report.detail, (field_name, value)
+
+
+def test_duplicated_ids_within_one_page_are_refused(tmp_path: Path) -> None:
+    """A page that repeats a candidate can never be the expected ordered page."""
+    routes = _healthy_routes()
+    routes[f"POST {DASHBOARD_QUERY_PATH}"] = _mutated_options(
+        offset=0,
+        mutate=lambda options: [
+            {**options, "values": [options["values"][0], *options["values"]]}
+        ],
+    )
+    report, _ = _run(tmp_path, routes)
+    assert report.verdict == "invalid_response"
+    assert "unique" in report.detail
+
+
+def test_the_correct_two_page_fixture_is_admitted(tmp_path: Path) -> None:
+    """The deterministic fixture's two pages and literal searches complete discovery."""
+    report, client = _run(tmp_path)
+    assert report.verdict == "completed", report.detail
+    paged = [
+        r for r in client.requests_to("POST", DASHBOARD_QUERY_PATH)
+        if r.json.get("options")
+        and r.json["options"][0]["control_id"] == checks.OPTIONS_CONTROL_ID
+        and "search" not in r.json["options"][0]
+    ]
+    # Two distinct pages of the complete relation, in order.
+    assert [(r.json["options"][0]["offset"], r.json["options"][0]["limit"]) for r in paged] == [
+        (0, checks.fixture.MAX_OPTION_PAGE_LIMIT),
+        (checks.fixture.MAX_OPTION_PAGE_LIMIT, checks.fixture.MAX_OPTION_PAGE_LIMIT),
+    ]
+    assert paged[1].json["options"][0]["offset"] > paged[0].json["options"][0]["offset"]
+    steps = {step.name for step in report.steps}
+    assert {"options_first_page", "options_second_page"} <= steps
+    assert "options_categories" in steps
+
+
+def test_the_two_page_fixture_is_the_manifest_expectation(tmp_path: Path) -> None:
+    """The probe reads the manifest's ordered candidate IDs; it never re-derives them."""
+    live = fixture.generate_live_fixture(tmp_path / "owned")
+    manifest = checks.load_manifest_bytes(_bound_manifest(live))
+    expected = tuple(live.manifest["expected"]["paging"]["labels"])
+    assert manifest.expected_option_values == expected
+    assert len(expected) == fixture.PAGING_LABEL_COUNT == manifest.paging_total_count
+    # Two pages of the server's maximum page size are required, and no page is short.
+    assert manifest.paging_total_count > manifest.paging_page_limit
+
+
+def test_a_search_that_matches_a_like_pattern_is_refused(tmp_path: Path) -> None:
+    """``%`` and ``_`` are literal text: a pattern match is not the expected page.
+
+    The literal fixture search cases include the SQL wildcards; a target that
+    treated them as patterns would answer the ``%`` case with almost every
+    candidate instead of the two escaped labels.
+    """
+    def pattern_matched(recorded: RecordedRequest) -> tuple[int, Any]:
+        return _query_route(recorded) if not recorded.json.get("options") else (
+            200, _query_response(recorded, literal=False))
+
+    routes = _healthy_routes()
+    routes[f"POST {DASHBOARD_QUERY_PATH}"] = pattern_matched
+    report, _ = _run(tmp_path, routes)
+    assert report.verdict == "invalid_response"
+    assert "%" in report.detail
+
+
+def test_every_literal_search_page_is_checked_against_the_fixture(tmp_path: Path) -> None:
+    """Each search case must answer exactly the fixture's ordered literal matches."""
+    seen: list[tuple[str, tuple[str, ...]]] = []
+    routes = _healthy_routes()
+
+    def observe(recorded: RecordedRequest) -> tuple[int, Any]:
+        if recorded.json.get("options"):
+            control = recorded.json["options"][0]
+            if "search" in control:
+                values = _option_page(recorded)[0]["values"]
+                seen.append((control["search"], tuple(item["value"] for item in values)))
+        return _query_route(recorded)
+
+    routes[f"POST {DASHBOARD_QUERY_PATH}"] = observe
+    report, _ = _run(tmp_path, routes)
+    assert report.verdict == "completed"
+    assert [query for query, _ in seen] == list(fixture.SEARCH_QUERIES)
+    for query, values in seen:
+        candidates = _paging_labels()
+        assert values == tuple(fixture.literal_search(candidates, query)), query
+    # The wildcard-like cases really exercise literal matching.
+    wildcard = dict(seen)
+    assert wildcard["%"] == tuple(fixture.ESCAPED_LABELS)
+    assert wildcard["literally no match"] == ()

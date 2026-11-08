@@ -97,6 +97,7 @@ from mkobi.models.dashboard_package import (
     DashboardPackageApplyResult,
     DashboardPackagePreview,
 )
+from mkobi.models.dashboard_query import OptionPage
 from mkobi.models.ingestion_batch import BatchPublicationResult, BatchStatus
 from tests.dashboard_packages import theiss_v2_live_fixture as fixture
 
@@ -329,6 +330,7 @@ class ProbeManifest:
     paging_category: str
     paging_total_count: int
     paging_page_limit: int
+    expected_option_values: tuple[str, ...]
     search_cases: Mapping[str, tuple[str, ...]]
     expected_centres: Mapping[str, float]
     csv_sha256: str
@@ -377,6 +379,9 @@ def load_manifest_bytes(raw: bytes) -> ProbeManifest:
         paging_category=paging.get("category", fixture.PAGING_CATEGORY),
         paging_total_count=int(paging.get("total_count", 0)),
         paging_page_limit=int(paging.get("page_limit", fixture.MAX_OPTION_PAGE_LIMIT)),
+        # The manifest's ``labels`` are the fixture's ordered candidate IDs; the
+        # probe never re-derives them, so a changed fixture is visible here.
+        expected_option_values=tuple(str(value) for value in paging.get("labels", ())),
         search_cases={
             query: tuple(search.get(query, ())) for query in fixture.SEARCH_QUERIES
         },
@@ -918,62 +923,172 @@ def _budget_body(run: _Run, chart_ids: tuple[str, ...], category: str) -> dict[s
 
 
 def _probe_options(run: _Run) -> None:
-    """Options-only discovery including literal search, a second page and category pages."""
+    """Options-only discovery including literal search, a second page and category pages.
+
+    Every paged answer is checked against the deterministic fixture: the pages
+    must cover its complete ordered candidate relation exactly once (a repeated,
+    reordered, lost or foreign page is refused), and each literal search case
+    must answer its expected ordered candidates. A green discovery therefore
+    proves pagination neither repeats nor loses candidates.
+    """
     base: dict[str, Any] = {"chart_ids": []}
-    first = _query(run, run.target.dashboard_id, {
-        **base,
-        "options": [{"control_id": OPTIONS_CONTROL_ID, "offset": 0,
-                     "limit": run.manifest.paging_page_limit}],
-        "expected_generation": run.manifest.generation.request_payload(),
-    })
-    _require_options(run, first, "options_first_page")
-    second = _query(run, run.target.dashboard_id, {
-        **base,
-        "options": [{"control_id": OPTIONS_CONTROL_ID, "offset": run.manifest.paging_page_limit,
-                     "limit": run.manifest.paging_page_limit}],
-        "expected_generation": run.manifest.generation.request_payload(),
-    })
-    _require_options(run, second, "options_second_page")
+    expected = run.manifest.expected_option_values
+    page_limit = run.manifest.paging_page_limit
+    paged: list[str] = []
+    for offset, name in (
+        (0, "options_first_page"),
+        (page_limit, "options_second_page"),
+    ):
+        payload = _query(run, run.target.dashboard_id, {
+            **base,
+            "options": [{"control_id": OPTIONS_CONTROL_ID, "offset": offset,
+                         "limit": page_limit}],
+            "expected_generation": run.manifest.generation.request_payload(),
+        })
+        value_count = _require_options(
+            payload, name, control_id=OPTIONS_CONTROL_ID,
+            offset=offset, limit=page_limit,
+            expected_total=run.manifest.paging_total_count,
+        )
+        values = [item.value for item in _option_page(payload, name).values]
+        paged.extend(values)
+        run.steps.append(StepEvidence(name, "ok", f"{value_count} candidates"))
+    _require_complete_pages(run, paged, expected)
     for query in fixture.SEARCH_QUERIES:
-        page = _query(run, run.target.dashboard_id, {
+        payload = _query(run, run.target.dashboard_id, {
             **base,
             "options": [{"control_id": OPTIONS_CONTROL_ID, "search": query, "limit": 20}],
             "expected_generation": run.manifest.generation.request_payload(),
         })
-        expected: tuple[str, ...] = run.manifest.search_cases.get(query, ())
-        _require_literal_search(run, page, query, expected)
+        search_expected: tuple[str, ...] = run.manifest.search_cases.get(query, ())
+        _require_options(
+            payload, f"search:{query}", control_id=OPTIONS_CONTROL_ID,
+            offset=0, limit=20, expected_total=len(search_expected),
+        )
+        _require_literal_search(payload, query, search_expected)
     categories = _query(run, run.target.dashboard_id, {
         **base,
         "options": [{"control_id": CATEGORY_CONTROL_ID, "limit": 50}],
         "expected_generation": run.manifest.generation.request_payload(),
     })
-    _require_options(run, categories, "options_categories")
+    category_count = _require_options(
+        categories, "options_categories", control_id=CATEGORY_CONTROL_ID,
+        offset=0, limit=50,
+    )
+    run.steps.append(StepEvidence(
+        "options_categories", "ok", f"{category_count} categories",
+    ))
     run.steps.append(StepEvidence("options", "ok", "options-only discovery completed"))
 
 
-def _page(payload: Any) -> dict[str, Any]:
-    pages: list[dict[str, Any]] = payload.get("options") or [{}]
-    return pages[0]
+def _option_page(payload: Any, name: str) -> OptionPage:
+    """Validate one options-only answer against the production ``OptionPage`` model."""
+    if not isinstance(payload, dict):
+        raise _ProbeRefusal("invalid_response", f"{name}: response is not a JSON object")
+    pages = payload.get("options")
+    if not isinstance(pages, list) or len(pages) != 1:
+        raise _ProbeRefusal(
+            "invalid_response",
+            f"{name}: answered {0 if not isinstance(pages, list) else len(pages)} "
+            "option pages, expected exactly one",
+        )
+    try:
+        return OptionPage.model_validate(pages[0])
+    except ValidationError as exc:
+        raise _ProbeRefusal(
+            "invalid_response",
+            f"{name}: option page does not match OptionPage ({exc.error_count()} problems)",
+        ) from exc
 
 
-def _require_options(run: _Run, payload: Any, name: str) -> None:
-    page = _page(payload)
-    if page.get("control_id") != (CATEGORY_CONTROL_ID if "categories" in name else OPTIONS_CONTROL_ID):
-        raise _ProbeRefusal("invalid_response", f"{name}: unexpected control id")
-    run.steps.append(StepEvidence(name, "ok", f"{page.get('total_count')} candidates"))
+def _require_options(
+    payload: Any, name: str, *, control_id: str,
+    offset: int, limit: int, expected_total: int | None = None,
+) -> int:
+    """One option page must echo its control, offset and limit and carry unique IDs.
+
+    The count is checked independently of the page: a complete-relation count
+    that moved would make the expected pages meaningless, and a duplicate ID
+    inside one page would silently shift every later page.
+    """
+    page = _option_page(payload, name)
+    if page.control_id != control_id:
+        raise _ProbeRefusal(
+            "invalid_response",
+            f"{name}: answered control {page.control_id!r}, expected {control_id!r}",
+        )
+    if page.offset != offset:
+        raise _ProbeRefusal(
+            "invalid_response",
+            f"{name}: answered offset {page.offset}, requested {offset}",
+        )
+    if page.limit != limit:
+        raise _ProbeRefusal(
+            "invalid_response",
+            f"{name}: answered limit {page.limit}, requested {limit}",
+        )
+    if expected_total is not None and page.total_count != expected_total:
+        raise _ProbeRefusal(
+            "invalid_response",
+            f"{name}: total_count {page.total_count} does not match the fixture's "
+            f"{expected_total}",
+        )
+    values = [item.value for item in page.values]
+    if len(values) != len(set(values)):
+        raise _ProbeRefusal(
+            "invalid_response", f"{name}: the page repeats a candidate; IDs must be unique"
+        )
+    if len(values) > limit:
+        raise _ProbeRefusal(
+            "invalid_response",
+            f"{name}: the page carries {len(values)} candidates beyond its limit {limit}",
+        )
+    return page.total_count
+
+
+def _require_complete_pages(
+    run: _Run, observed: Sequence[str], expected: tuple[str, ...],
+) -> None:
+    """The observed pages must be the fixture's complete relation, in order, once.
+
+    This is the check a repeated page, a reordered page or a page that dropped a
+    candidate fails: concatenating the absolute-offset pages must reproduce the
+    fixture's ordered candidate IDs exactly. ``observed`` is indexed by value
+    identity, so it also proves the two pages do not overlap.
+    """
+    if list(observed) == list(expected):
+        return
+    if not observed:
+        reason = "answered no candidates"
+    elif len(observed) != len(set(observed)):
+        reason = "repeats a candidate across pages"
+    elif set(observed) != set(expected):
+        reason = (
+            f"is missing {len(set(expected) - set(observed))} and carries "
+            f"{len(set(observed) - set(expected))} foreign candidates"
+        )
+    else:
+        reason = "returned the expected candidates in a different order"
+    raise _ProbeRefusal(
+        "invalid_response",
+        f"options_first_page/options_second_page: the pages {reason}; expected the "
+        f"fixture's {len(expected)} ordered candidates from "
+        f"{run.manifest.paging_category!r}",
+    )
 
 
 def _require_literal_search(
-    run: _Run, payload: Any, query: str, expected: tuple[str, ...],
+    payload: Any, query: str, expected: tuple[str, ...],
 ) -> None:
-    page = _page(payload)
-    values = [item["value"] for item in page.get("values", [])]
-    if values != sorted(expected):
+    """One literal search must answer exactly its expected ordered candidates."""
+    page = _option_page(payload, f"search:{query}")
+    values = [item.value for item in page.values]
+    if values != list(expected):
         raise _ProbeRefusal(
             "invalid_response",
-            f"literal search {query!r} returned {len(values)} values, expected {len(expected)}",
+            f"literal search {query!r} returned {len(values)} values, expected "
+            f"{len(expected)} literal matches",
         )
-    run.steps.append(StepEvidence(f"search:{query}", "ok", f"{len(values)} literal matches"))
 
 
 def _probe_market(run: _Run) -> list[dict[str, Any]]:
