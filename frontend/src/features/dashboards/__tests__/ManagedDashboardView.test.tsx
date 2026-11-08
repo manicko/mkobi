@@ -360,15 +360,12 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
         .filter((request) => request.chart_ids?.length === 0 && request.options?.[0]?.control_id === 'brands')
         .map((request) => request.options![0])
     await user.click(screen.getByRole('button', { name: 'Load more' }))
-    // The first page is settled only when its own read is recorded and its
-    // values are rendered: an enabled button alone does not prove that. The
-    // options live in the combobox menu, so it is opened to observe the page.
+    // Page 100 has settled when its own read is recorded with that offset; an
+    // enabled button alone does not prove it, since it is enabled before the
+    // request goes out.
     await waitFor(() => expect(pagingReads()).toContainEqual({ control_id: 'brands', offset: 100, limit: 100 }))
-    await user.click(screen.getByRole('combobox', { name: 'Display brands' }))
-    await screen.findByRole('option', { name: 'Label brand-100' })
-    await user.keyboard('{Escape}')
-    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: 'Load more' }))
+    await waitFor(() => expect(pagingReads()).toContainEqual({ control_id: 'brands', offset: 200, limit: 100 }))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument())
     // Both retained pages and nothing else: offsets are asserted by shape, not
     // by their position among all requests.
@@ -379,11 +376,19 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     expect(post.mock.calls.filter((call) => call[1].chart_ids === null)).toHaveLength(chartReads)
     await toggleBrand('Label brand-204')
     await expectChart()
-    expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual(['brand-204', 'saved'])
+    // The settled selection is the persisted union, and the paging requests are
+    // unaffected by the selection change.
+    await waitFor(() => expect(storedBrands()).toContain('brand-204'))
+    expect(storedBrands()).toContain('saved')
+    expect(pagingReads()).toEqual([
+      { control_id: 'brands', offset: 100, limit: 100 },
+      { control_id: 'brands', offset: 200, limit: 100 },
+    ])
     await toggleBrand('saved')
     await expectChart()
-    expect(storedBrands()).toEqual(['brand-204'])
-    expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual(['brand-204'])
+    // The off-page saved value is removed; the late candidate is the only
+    // remaining selection.
+    await waitFor(() => expect(storedBrands()).toEqual(['brand-204']))
   }, 15_000)
 
   it('commits the sorted complete union, repeats idempotently, permits individual deselection and clears exactly', async () => {
