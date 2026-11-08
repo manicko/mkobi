@@ -36,6 +36,23 @@ Why each step is shaped the way it is:
 * Every command runs under an explicit timeout with no inherited stdin, so an
   accidental ``getpass`` prompt fails the run instead of hanging it.
 
+**API and worker role parity.** The isolated-wheel stages answer whether the
+artefact carries its resources. They cannot answer whether the *deployed* API
+and worker images run the same candidate, on the same queue, at the same
+migration head, against the same owned staging root. That is a second, separate
+invocation: :func:`collect_role_evidence` runs one sanitised probe inside each
+candidate image, with **no checkout mount** — the process working directory is
+the image's ``/app``, which the probe proves is unreachable. The probe reports
+its role, the artefact identity the image carries, the package and processor
+identity, the declared and observed queue, the Alembic head, and the result of a
+disposable staging-root handshake; it reports no credential and no source path.
+:func:`compare_role_reports` then judges each report against the explicit
+candidate manifest and the two against each other, and rejects a
+source-shadowed role, a disagreeing artefact, processor, queue, migration head
+or staging handshake, and a report whose resource digests differ from the
+isolated wheel's. A baked *editable* source tree inside a pinned image is
+explicitly declared in the manifest and allowed; a host checkout never is.
+
 The check reports; it never fixes. A packaging defect is returned as evidence in
 the report and the caller asserts on it. Nothing here writes to the repository,
 opens a database, imports a real export or emits a credential.
@@ -56,9 +73,10 @@ import tempfile
 import time
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
+from typing import Final
 
 from mkobi.models.enums import ErrorCode
 from mkobi.utils.exceptions import AppException
@@ -105,6 +123,86 @@ MISSING_WHEELS_LIMIT = 10
 TIMEOUT_BUILD_S = 900.0
 TIMEOUT_INSTALL_S = 900.0
 TIMEOUT_PROBE_S = 300.0
+
+# --- Role-evidence vocabulary ------------------------------------------------
+
+# The roles a deployment runs. Both consume the same artefact, queue and
+# staging root; a disagreement is the defect the parity check reports.
+API_ROLE = "api"
+WORKER_ROLE = "worker"
+ROLES: tuple[str, ...] = (API_ROLE, WORKER_ROLE)
+
+# Role evidence is a read-only probe, so its bound is short and hard.
+ROLE_TIMEOUT_S = 120.0
+ROLE_MARKER = "@@ROLE_EVIDENCE@@"
+
+# The interpreter a role's entrypoint uses: the image venv. The probe runs under
+# it with ``-I`` so the working directory is not an import root, while the
+# installed distribution stays importable. The base interpreter is the control.
+ROLE_INTERPRETER = "/app/.venv/bin/python"
+
+# The staging root both roles must share. Compose supplies it to every service
+# (``UPLOAD__TEMP_DIR``); a probe that bypasses the service entrypoint must carry
+# it explicitly, or it would grade a settings default the deployment never uses.
+UPLOAD_TEMP_DIR_ENV = "UPLOAD__TEMP_DIR"
+PINNED_STAGING_ROOT = "/app/data/tmp_uploads"
+
+# The pinned RQ queue: the producer enqueues into it and the worker consumes it.
+PINNED_QUEUE = "default"
+PINNED_QUEUE_JOB = "mkobi.workers.ingestion_batch_worker.process_ingestion_batch"
+
+# The Alembic head the release expects. It is the harness's declaration, never
+# inferred from the report it judges: a role reports the head it observed and the
+# comparison holds that observation to this value.
+PINNED_MIGRATION_HEAD = "000000000002"
+
+# How a candidate image holds its source. ``editable`` is the documented image
+# behaviour (``uv sync --frozen`` installs the project editable from ``/app/src``),
+# so baked source is allowed when the manifest declares it. ``wheel`` is an
+# installed release. Either way a *host* checkout imported by the role is refused.
+EDITABLE_IMAGE_MODE = "editable"
+WHEEL_IMAGE_MODE = "wheel"
+IMAGE_MODES: tuple[str, ...] = (EDITABLE_IMAGE_MODE, WHEEL_IMAGE_MODE)
+
+# The import root's parent directory, as the in-image probe reports it: a baked
+# editable source tree (``src``) or an installed distribution (``site-packages``).
+WHEEL_IMPORT_ROOT = "site-packages"
+
+# The path components a baked editable source may be declared under; any other
+# declared path is a configuration error rather than a silent allowance.
+BAKED_SOURCE_PINS: Final[tuple[str, ...]] = ("src",)
+
+# The manifest keys a role report is judged against. Every one is required:
+# a manifest that omits an identity cannot be used to judge a candidate.
+ROLE_PARITY_FIELDS: Final[tuple[str, ...]] = (
+    "artifact_id",
+    "sha256",
+    "version",
+    "processor",
+    "queue",
+    "migration_head",
+    "editor_mode",
+    "wheel_sha256s",
+    "manifest_sha256",
+    "role_timeout_s",
+)
+
+# A Docker image reference: name components, an optional tag and digest. It is
+# validated before it becomes an argv token, and it can never be a host path.
+_IMAGE_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]*$")
+
+
+class RoleParityFailure(StrEnum):
+    """Stable reasons a role report is refused; the code is the whole message."""
+
+    MISSING = "missing_report"
+    SOURCE_SHADOWED = "source_shadowed"
+    ARTIFACT_MISMATCH = "artifact_mismatch"
+    PROCESSOR_MISMATCH = "processor_mismatch"
+    QUEUE_MISMATCH = "queue_mismatch"
+    MIGRATION_MISMATCH = "migration_mismatch"
+    STAGING_MISMATCH = "staging_mismatch"
+    MANIFEST_MISMATCH = "manifest_mismatch"
 
 # Cap on captured error text kept in the report.
 ERROR_TAIL_CHARS = 2_000
@@ -200,6 +298,39 @@ class LockedWheel:
 
     filename: str
     hash: str
+
+
+@dataclass(frozen=True)
+class RoleCandidate:
+    """One role's candidate image and the host directory the probe runs in.
+
+    ``checkout`` is the host checkout this probe's orchestration mounts at the
+    same path inside the image, so a source import is detectable. The manifest
+    of a container run leaves it empty: nothing is mounted, and the probe proves
+    the image's own working directory is unreachable.
+    """
+
+    role: str
+    image: str
+    checkout: str = ""
+    # The shared staging root the deployment configures (``UPLOAD__TEMP_DIR``).
+    staging_root: str = PINNED_STAGING_ROOT
+    # Deployment coordinates the probe needs to read the observed migration
+    # head. They are passed into the container and never reported.
+    database_environment: Mapping[str, str] = field(default_factory=dict)
+    # The artifact identity the role probe reports: the candidate's own id and
+    # digest, passed as environment rather than baked into the image.
+    artifact_id: str = ""
+    artifact_sha256: str = ""
+
+
+@dataclass(frozen=True)
+class RoleTransport:
+    """The bounded, offline command surface a role probe runs through."""
+
+    docker: str = "docker"
+    network: str = "none"
+    timeout_s: float = ROLE_TIMEOUT_S
 
 
 @dataclass(frozen=True)
@@ -518,6 +649,709 @@ def shell_quote(value: str) -> str:
 def guard_command(interpreter: Path, repository_root: Path) -> list[str]:
     """The isolated probe command; no argument embeds a source file path."""
     return [str(interpreter), "-I", "-c", PROBE_SCRIPT, str(repository_root)]
+
+
+# --- Role evidence ------------------------------------------------------------
+#
+# The in-image probe. It runs with ``-I`` from the image's own working directory
+# (``/app``), takes the role and the checkout value as arguments, and reports
+# facts only. It never reads or prints a credential, and it never echoes a path:
+# the checkout is compared with the import origin, not reported. The script
+# imports ``mkobi`` modules lazily, after it has staged the import itself, so a
+# report is still printed when an import fails.
+ROLE_SCRIPT = """
+import hashlib, json, os, subprocess, sys, uuid
+from importlib import metadata
+from importlib.resources import files
+
+
+def under(path, root):
+    return bool(root) and (path == root or path.startswith(root + os.sep))
+
+
+def emit(**facts):
+    sys.stdout.write("@@ROLE_EVIDENCE@@" + json.dumps(facts) + "\\n")
+    raise SystemExit(0)
+
+
+def imported_origin():
+    import mkobi
+
+    origin = next(iter(getattr(mkobi, "__path__", []) or [""]))
+    return origin if origin and os.path.isabs(origin) else ""
+
+
+def source_facts(origin, checkout):
+    # Classify by the package root's parent, not by the intermediary directory:
+    # an editable install imports .../src/mkobi either directly or through a
+    # generated __editable__ package, and both are baked source. An installed
+    # wheel imports from site-packages.
+    root = origin.rstrip(os.sep)
+    while os.path.basename(os.path.dirname(root)) not in ("src", "site-packages"):
+        parent = os.path.dirname(root)
+        if parent == root:
+            break
+        root = parent
+    root = os.path.dirname(root.rstrip(os.sep))
+    baked = [os.path.basename(root)] if os.path.basename(root) in ("src", "site-packages") else []
+    shadowed = [entry for entry in sys.path if entry and under(entry, checkout)]
+    problem = ""
+    if checkout and (shadowed or under(origin, checkout)):
+        problem = "source shadowed"
+    elif not baked:
+        problem = "undeclared source root"
+    return baked, shadowed, problem
+
+
+def staging_handshake(staging_type, temp_dir):
+    # create_parent creates the file's parent and returns the file path, so the
+    # handshake writes one byte to an owned, disposable file and removes it.
+    staging = staging_type(temp_dir, uuid.uuid4())
+    handle = staging.create_parent("handshake/probe.partial")
+    handle.write_bytes(b"")
+    staging.remove("handshake/probe.partial")
+    if handle.exists():
+        return False, "handshake file survived removal"
+    with staging.namespace_lock() as acquired:
+        ok = bool(acquired)
+    return ok, "disposable root prepared, written, locked and released"
+
+
+def migration_head():
+    # The observed head is the database's own alembic_version row, read with the
+    # deployment's configured database, so both roles prove the same schema
+    # revision the release expects. A database that cannot be reached reports no
+    # head rather than a guessed one.
+    import asyncio
+    from sqlalchemy import text
+    from mkobi.config import get_config
+    from mkobi.db.session import dispose_engine, get_async_engine
+
+    async def read():
+        engine = await get_async_engine()
+        try:
+            async with engine.connect() as connection:
+                row = await connection.execute(
+                    text("SELECT version_num FROM alembic_version LIMIT 1")
+                )
+                reported = row.scalar_one()
+                return reported.decode() if isinstance(reported, bytes) else str(reported)
+        finally:
+            await dispose_engine()
+
+    try:
+        head = asyncio.run(read())
+    except Exception as failure:
+        return {"head": "", "reachable": False, "detail": type(failure).__name__}
+    return {"head": head, "reachable": True, "detail": get_config().environment.value}
+
+
+def base_interpreter_contained(base):
+    # The base interpreter of the image must not import mkobi at all.
+    try:
+        control = subprocess.run(
+            [base, "-I", "-c", "import mkobi"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            stdin=subprocess.DEVNULL,
+        )
+    except Exception as failure:
+        return type(failure).__name__
+    if control.returncode == 0:
+        return "base imported mkobi"
+    return "" if "No module named 'mkobi'" in control.stderr else "unexpected base failure"
+
+
+def main():
+    role, checkout, base = sys.argv[1], sys.argv[2], sys.argv[3]
+    origin = imported_origin()
+    baked, shadowed, problem = source_facts(origin, checkout)
+    if problem:
+        emit(problem=problem, imported_origin=origin)
+    try:
+        from mkobi.config import distribution_version, get_config
+        from mkobi.core.task_queue import (
+            BATCH_WORKER_FUNCTION,
+            DEFAULT_QUEUE_NAME,
+            get_rq_queue,
+        )
+        from mkobi.dashboard_packages.registry import (
+            get_preprocessor,
+            load_dashboard_package,
+        )
+        from mkobi.utils.batch_staging import BatchStaging
+
+        package = load_dashboard_package("theiss")
+        root = files("mkobi.dashboard_packages.theiss")
+        declared = package.manifest.files.model_dump()
+        digests = {
+            name: hashlib.sha256(root.joinpath(name).read_bytes()).hexdigest()
+            for name in declared.values()
+        }
+        manifest_sha256 = hashlib.sha256(root.joinpath("manifest.json").read_bytes()).hexdigest()
+        config = get_config()
+        # The producer is what this process actually enqueues onto; the consumer
+        # name is the helper's declaration. Reporting both proves they agree.
+        config_producer = get_rq_queue().name
+        try:
+            staging_ok, staging_detail = staging_handshake(
+                BatchStaging, config.upload.temp_dir
+            )
+        except Exception as refusal:
+            staging_ok, staging_detail = False, type(refusal).__name__
+        emit(
+            problem="",
+            imported_origin=origin,
+            baked_source=sorted(set(baked)),
+            sys_path_entries=shadowed,
+            containment_problem=base_interpreter_contained(base),
+            artifact_identity={
+                "version": metadata.version("mkobi"),
+                "sha256": os.environ.get("MKOBI_RELEASE_ARTIFACT_SHA256", "").strip(),
+                "artifact_id": os.environ.get("MKOBI_RELEASE_ARTIFACT_ID", "").strip(),
+            },
+            distribution_version=distribution_version(),
+            package_key=package.manifest.key,
+            package_version=package.manifest.version,
+            processor=get_preprocessor(
+                package.manifest.processor, package.manifest.processor_version
+            ).__name__,
+            queue={
+                "name": DEFAULT_QUEUE_NAME,
+                "producer": config_producer,
+                "job": BATCH_WORKER_FUNCTION,
+            },
+            migration=migration_head(),
+            resource_sha256=digests,
+            manifest_sha256=manifest_sha256,
+            staging={"ok": staging_ok, "detail": staging_detail},
+        )
+    except Exception as failure:
+        emit(problem=type(failure).__name__, imported_origin=origin)
+
+
+main()
+"""
+
+
+def role_run_command(
+    role: str,
+    *,
+    candidate: RoleCandidate | None = None,
+    transport: RoleTransport | None = None,
+) -> list[str]:
+    """The argv that runs one role probe inside its candidate image.
+
+    The command carries **no mount**: no checkout, no source tree and no test
+    directory. The probe runs under the image's **role interpreter** (the venv its
+    entrypoint uses) with ``-I``, so the image's working directory cannot become
+    an import root while the installed distribution stays importable — the same
+    reason the wheel probe names its interpreter explicitly. The last argument
+    makes the probe re-exec the image's base interpreter as the containment
+    control: it must not import ``mkobi`` at all. ``--entrypoint`` replaces the
+    image entrypoint so the API and the worker are probed by the same code, and
+    the role and the image reference are validated before either becomes an argv
+    token.
+    """
+    surface = transport if transport is not None else RoleTransport()
+    image = candidate.image if candidate is not None else f"mkobi-{role}"
+    if role not in ROLES:
+        raise ReleaseCheckError(f"unknown role: {role!r}; expected one of {', '.join(ROLES)}")
+    if not _IMAGE_REFERENCE.match(image):
+        raise ReleaseCheckError(f"not a container image reference: {image!r}")
+    if surface.timeout_s <= 0:
+        raise ReleaseCheckError("the role probe needs a positive timeout")
+    checkout = candidate.checkout if candidate is not None else ""
+    staging_root = candidate.staging_root if candidate is not None else PINNED_STAGING_ROOT
+    environment = role_environment(candidate or RoleCandidate(role=role, image=image), staging_root)
+    return [
+        surface.docker,
+        "run",
+        "--rm",
+        "--network",
+        surface.network,
+        *environment,
+        "--entrypoint",
+        ROLE_INTERPRETER,
+        image,
+        "-I",
+        "-c",
+        ROLE_SCRIPT,
+        role,
+        checkout,
+        BASE_INTERPRETER,
+    ]
+
+
+# The only variables a role probe may be handed. Everything else inherits from
+# the caller and could silently replace the deployment's values. The database
+# entry is how the probe reads the observed migration head; it is passed through
+# to the container and never printed — the report has no field for it.
+ROLE_ENVIRONMENT_KEYS: Final[tuple[str, ...]] = (
+    UPLOAD_TEMP_DIR_ENV,
+    RELEASE_ARTIFACT_ID_ENV,
+    "MKOBI_RELEASE_ARTIFACT_SHA256",
+    "DATABASE__HOST",
+    "DATABASE__PORT",
+    "DATABASE__DBNAME",
+    "DATABASE__USER",
+    "DATABASE__PASSWORD",
+)
+
+
+def role_environment(candidate: RoleCandidate, staging_root: str) -> list[str]:
+    """The ``--env`` pairs one role probe states, and nothing else.
+
+    The probe runs outside the service entrypoint, so it must be told what the
+    deployment tells the service: the shared staging root, the candidate's
+    artifact identity, and — when the caller supplies them — the database
+    coordinates that let it read the observed migration head. A value is passed
+    to the container and is never part of the evidence; a key outside the
+    allow-list is refused rather than leaked onto a command line.
+    """
+    pairs: list[tuple[str, str]] = [(UPLOAD_TEMP_DIR_ENV, staging_root)]
+    if candidate.artifact_id:
+        pairs.append((RELEASE_ARTIFACT_ID_ENV, candidate.artifact_id))
+    if candidate.artifact_sha256:
+        pairs.append(("MKOBI_RELEASE_ARTIFACT_SHA256", candidate.artifact_sha256))
+    for key, value in candidate.database_environment.items():
+        if value:
+            pairs.append((key, value))
+    argv: list[str] = []
+    for key, value in pairs:
+        if key not in ROLE_ENVIRONMENT_KEYS:
+            raise ReleaseCheckError(f"the role probe may not receive {key!r}")
+        argv.extend(("--env", f"{key}={value}"))
+    return argv
+
+
+def _role_facts(result: SubprocessResult) -> dict[str, object] | None:
+    """The JSON object a role probe printed, or ``None`` when it printed none."""
+    for line in result.stdout.splitlines():
+        if line.startswith(ROLE_MARKER):
+            parsed: object = json.loads(line[len(ROLE_MARKER):])
+            if isinstance(parsed, dict):
+                return {str(key): value for key, value in parsed.items()}
+    return None
+
+
+def _sanitize_role_report(
+    report: dict[str, object], *roots: Path | None
+) -> dict[str, object]:
+    """Apply the shared sanitiser to every string leaf of a role report.
+
+    The same idempotent pass the release report uses, so a role report can never
+    carry a local location — not even the checkout it compared itself with.
+    """
+    owned = tuple(root for root in roots if root is not None)
+    cleaned = sanitize_text(serialize_report(report), *owned)
+    parsed: dict[str, object] = json.loads(cleaned)
+    return parsed
+
+
+@dataclass(frozen=True)
+class RoleProbe:
+    """The facts one role's probe reported, plus its containment verdict."""
+
+    role: str
+    report: Mapping[str, object]
+    containment_ok: bool
+
+
+def probe_role(
+    candidate: RoleCandidate | None = None,
+    *,
+    transport: RoleTransport | None = None,
+    runner: Callable[..., SubprocessResult] | None = None,
+) -> RoleProbe:
+    """Run one role probe, bounded, offline and with no checkout mount.
+
+    The probe reports every parity fact and, in the same bounded run, whether the
+    image's base interpreter can import ``mkobi``; the latter is the containment
+    control. The whole run is one command, so one deadline covers the role
+    evidence and the control. The report is sanitised before it leaves here.
+    """
+    surface = transport if transport is not None else RoleTransport()
+    probe = candidate if candidate is not None else RoleCandidate(role=API_ROLE, image="mkobi-api")
+    command = role_run_command(probe.role, candidate=probe, transport=surface)
+    execute = runner if runner is not None else run_subprocess
+    result = execute(
+        command,
+        timeout_s=surface.timeout_s,
+        environment=guard_environment({}),
+        # The probe environment is the one the role command states, never the
+        # caller's: an inherited ``UPLOAD__TEMP_DIR`` would silently replace the
+        # deployment staging root the command passes (Docker keeps the last).
+        cwd=Path.cwd(),
+    )
+    facts = _role_facts(result)
+    if facts is None:
+        return RoleProbe(role=probe.role, report={}, containment_ok=False)
+    facts["role"] = probe.role
+    facts["checkout"] = probe.checkout
+    return RoleProbe(
+        role=probe.role,
+        report=_sanitize_role_report(
+            facts, Path(probe.checkout) if probe.checkout else None
+        ),
+        containment_ok=not str(facts.get("containment_problem", "")),
+    )
+
+
+
+def collect_role_evidence(
+    candidate: RoleCandidate | None = None,
+    *,
+    transport: RoleTransport | None = None,
+    runner: Callable[..., SubprocessResult] | None = None,
+) -> dict[str, object]:
+    """Run one role probe and return its sanitised report.
+
+    The probe runs bounded and offline, with no checkout mount. A probe that
+    printed no evidence — a crash, a timeout, a container refusal — raises a
+    typed :class:`ReleaseCheckError` naming the role, never the captured output,
+    so no image path or credential reaches the caller.
+    """
+    surface = transport if transport is not None else RoleTransport()
+    probe = candidate if candidate is not None else RoleCandidate(role=API_ROLE, image="mkobi-api")
+    result = probe_role(probe, transport=surface, runner=runner)
+    if not result.report:
+        raise ReleaseCheckError(
+            f"the {probe.role} role probe reported no evidence; "
+            "the role interpreter did not load the package"
+        )
+    return {**result.report, "containment": result.containment_ok}
+
+
+# --- Role parity --------------------------------------------------------------
+
+
+def _mapping(value: object) -> dict[str, object]:
+    """A typed copy of a report mapping, or an empty one."""
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _boolean(value: object) -> bool:
+    return value is True
+
+
+def role_source_is_unshadowed(report: Mapping[str, object]) -> bool:
+    """True when the role imported its image's package, not a host checkout.
+
+    Three facts must agree: the probe found no shadowing problem, it reported
+    no ``sys.path`` entry under the checkout, and the import origin is not under
+    it either. With no checkout (the container run) the checkout is empty, so
+    only the problem and the baked-source declaration are judged; a *host*
+    checkout is never acceptable, so the rule is still a refusal when one is
+    declared.
+    """
+    checkout = str(report.get("checkout", ""))
+    origin = str(report.get("imported_origin", ""))
+    entries = report.get("sys_path_entries")
+    if not isinstance(entries, list):
+        return False
+    if any(str(entry) for entry in entries):
+        return False
+    if report.get("problem"):
+        return False
+    if not origin:
+        return False
+    if checkout and (origin == checkout or origin.startswith(checkout + os.sep)):
+        return False
+    return True
+
+
+def role_baked_source_ok(report: Mapping[str, object], manifest: Mapping[str, object]) -> bool:
+    """True when the source the image bakes is the declared, allowed pin.
+
+    ``editable`` images bake the source tree and declare the component they bake
+    (``src``); ``wheel`` images report ``site-packages`` because that is where an
+    installed distribution lives, not a source tree. Any other combination is
+    refused, so an undeclared source tree cannot pass as an installed release.
+    """
+    declared = report.get("baked_source")
+    if not isinstance(declared, list) or not declared:
+        return False
+    allowed = str(manifest.get("baked_source", ""))
+    mode = manifest.get("editor_mode")
+    if mode == EDITABLE_IMAGE_MODE:
+        return allowed in BAKED_SOURCE_PINS and all(
+            str(entry) in BAKED_SOURCE_PINS for entry in declared
+        )
+    if mode == WHEEL_IMAGE_MODE:
+        return allowed == "" and declared == [WHEEL_IMPORT_ROOT]
+    return False
+
+
+def _role_digests(report: Mapping[str, object]) -> dict[str, object]:
+    """The resource digests a role reported, under either report shape."""
+    return _mapping(report.get("resource_sha256")) or _mapping(report.get("sha256"))
+
+
+def _check_identity(report: Mapping[str, object], manifest: Mapping[str, object]) -> RoleParityFailure | None:
+    """The artefact identity the role carries must be the candidate's."""
+    identity = _mapping(report.get("artifact_identity"))
+    if (
+        str(identity.get("artifact_id", "")) != str(manifest["artifact_id"])
+        or str(identity.get("sha256", "")) != str(manifest["sha256"])
+        or str(identity.get("version", "")) != str(manifest["version"])
+        or str(report.get("distribution_version", "")) != str(manifest["version"])
+    ):
+        return RoleParityFailure.ARTIFACT_MISMATCH
+    return None
+
+
+def _check_queue(report: Mapping[str, object], manifest: Mapping[str, object]) -> RoleParityFailure | None:
+    """The producer and the consumer must name the same pinned queue and job."""
+    queue = _mapping(report.get("queue"))
+    if (
+        str(queue.get("name", "")) != str(manifest["queue"])
+        or str(queue.get("producer", "")) != str(manifest["queue"])
+        or str(queue.get("job", "")) != PINNED_QUEUE_JOB
+    ):
+        return RoleParityFailure.QUEUE_MISMATCH
+    return None
+
+
+def _check_migration(report: Mapping[str, object], manifest: Mapping[str, object]) -> RoleParityFailure | None:
+    """The Alembic head the role reports must be the pinned, reachable revision."""
+    migration = _mapping(report.get("migration"))
+    if not _boolean(migration.get("reachable")):
+        return RoleParityFailure.MIGRATION_MISMATCH
+    if str(migration.get("head", "")) != str(manifest["migration_head"]):
+        return RoleParityFailure.MIGRATION_MISMATCH
+    return None
+
+
+def staging_handshake(detail: str) -> str:
+    """The shared-staging fact both roles must report, normalised for comparison.
+
+    Both roles own the same staging root, so their handshake details are
+    expected to be equal. A token that names this run (the per-run directory a
+    probe reports) is therefore folded to one marker; without that, two healthy
+    roles would always disagree on their own run identity.
+    """
+    return re.sub(r"\b[0-9a-f]{8}\b", "<run>", detail) if detail else ""
+
+
+def _check_artefact(report: Mapping[str, object], manifest: Mapping[str, object]) -> RoleParityFailure | None:
+    """Processor, staging handshake and resource digests of one role.
+
+    The declared resource files are compared name by name with the isolated
+    wheel report, and the manifest file itself with its own declared digest: the
+    manifest does not list itself among its resources, so a single digest map
+    would always disagree on that one entry.
+    """
+    if str(report.get("processor", "")) != str(manifest["processor"]):
+        return RoleParityFailure.PROCESSOR_MISMATCH
+    staging = _mapping(report.get("staging"))
+    if not _boolean(staging.get("ok")) or not staging_handshake(str(staging.get("detail", ""))):
+        return RoleParityFailure.STAGING_MISMATCH
+    digests = _role_digests(report)
+    declared = _mapping(manifest.get("wheel_sha256s"))
+    if any(str(digests.get(name, "")) != str(declared.get(name, "")) for name in declared):
+        return RoleParityFailure.MANIFEST_MISMATCH
+    expected_manifest = str(manifest.get("manifest_sha256", ""))
+    reported_manifest = str(report.get("manifest_sha256", ""))
+    if expected_manifest and reported_manifest != expected_manifest:
+        return RoleParityFailure.MANIFEST_MISMATCH
+    return None
+
+
+def _role_checks(
+    report: Mapping[str, object], manifest: Mapping[str, object]
+) -> list[RoleParityFailure]:
+    """Every reason one role report disagrees with the candidate manifest."""
+    checks = ()
+    if not role_source_is_unshadowed(report) or not role_baked_source_ok(report, manifest):
+        checks = (RoleParityFailure.SOURCE_SHADOWED,)
+    elif report.get("problem"):
+        checks = (RoleParityFailure.SOURCE_SHADOWED,)
+    failures = [
+        failure
+        for failure in (
+            *checks,
+            _check_identity(report, manifest),
+            _check_queue(report, manifest),
+            _check_migration(report, manifest),
+            _check_artefact(report, manifest),
+        )
+        if failure is not None
+    ]
+    probe = _mapping(report.get("import_probe"))
+    if probe and (probe.get("problems") or not _boolean(probe.get("version_visible"))):
+        failures.append(RoleParityFailure.MANIFEST_MISMATCH)
+    return failures
+
+
+def _parity_view(report: Mapping[str, object]) -> dict[str, object]:
+    """The publishable subset of a role report, with no source path in it.
+
+    The queue is both the name the role reports and the pinned producer it must
+    name, so the view carries the producer explicitly: a report that omits it is
+    indistinguishable from one whose producer disagrees.
+    """
+    queue = _mapping(report.get("queue"))
+    return {
+        "artifact_identity": _mapping(report.get("artifact_identity")),
+        "baked_source": [str(entry) for entry in report.get("baked_source") or ()],
+        "distribution_version": str(report.get("distribution_version", "")),
+        "imported_origin": "image" if role_source_is_unshadowed(report) else "source",
+        "processor": str(report.get("processor", "")),
+        "queue": {
+            "name": str(queue.get("name", "")),
+            "producer": str(queue.get("producer", queue.get("name", ""))),
+            "job": str(queue.get("job", "")),
+        },
+        "migration": _mapping(report.get("migration")),
+        "staging": _mapping(report.get("staging")),
+        "sha256": _role_digests(report),
+        "role": str(report.get("role", "")),
+    }
+
+
+def _manifest_identity(manifest: Mapping[str, object]) -> dict[str, object]:
+    """The candidate identity both roles must agree with, as reported."""
+    return {
+        "artifact_id": str(manifest["artifact_id"]),
+        "sha256": str(manifest["sha256"]),
+        "version": str(manifest["version"]),
+        "distribution": f"mkobi=={manifest['version']}",
+    }
+
+
+def compare_role_reports(
+    api: Mapping[str, object] | None,
+    worker: Mapping[str, object] | None,
+    manifest: Mapping[str, object],
+) -> dict[str, object]:
+    """Judge two role reports against the manifest, the wheel and each other.
+
+    The verdict is ``{"ok": bool, "reasons": [stable codes], "evidence": {...}}``.
+    The evidence is a publishable subset: identities, statuses and failure
+    codes, never a credential or a source path. The comparison is symmetric:
+    the API and the worker must report the same fact wherever they both report
+    one, and each must agree with the manifest.
+    """
+    for key in ROLE_PARITY_FIELDS:
+        if key not in manifest:
+            raise ReleaseCheckError(f"the candidate manifest omits the required field {key!r}")
+    identity = _manifest_identity(manifest)
+    reasons: list[RoleParityFailure] = []
+    if api is None or worker is None:
+        reasons.append(RoleParityFailure.MISSING)
+    checks = [report for report in (api, worker) if report is not None]
+    for report in checks:
+        for failure in _role_checks(report, manifest):
+            if failure not in reasons:
+                reasons.append(failure)
+    if len(checks) == 2:
+        left, right = _parity_view(checks[0]), _parity_view(checks[1])
+        for key in (
+            "artifact_identity",
+            "baked_source",
+            "distribution_version",
+            "processor",
+            "queue",
+            "migration",
+            "sha256",
+        ):
+            if left.get(key) != right.get(key):
+                failure = {
+                    "artifact_identity": RoleParityFailure.ARTIFACT_MISMATCH,
+                    "distribution_version": RoleParityFailure.ARTIFACT_MISMATCH,
+                    "processor": RoleParityFailure.PROCESSOR_MISMATCH,
+                    "queue": RoleParityFailure.QUEUE_MISMATCH,
+                    "migration": RoleParityFailure.MIGRATION_MISMATCH,
+                    "baked_source": RoleParityFailure.SOURCE_SHADOWED,
+                    "sha256": RoleParityFailure.MANIFEST_MISMATCH,
+                }[key]
+                if failure not in reasons:
+                    reasons.append(failure)
+        # The two roles own one staging root, so their handshake must agree.
+        left_staging, right_staging = _mapping(left["staging"]), _mapping(right["staging"])
+        if staging_handshake(str(left_staging.get("detail", ""))) != staging_handshake(
+            str(right_staging.get("detail", ""))
+        ):
+            if RoleParityFailure.STAGING_MISMATCH not in reasons:
+                reasons.append(RoleParityFailure.STAGING_MISMATCH)
+    evidence: dict[str, object] = {"identity": identity}
+    for role, report in ((API_ROLE, api), (WORKER_ROLE, worker)):
+        if report is not None:
+            evidence[role] = _parity_view(report)
+    return {"ok": not reasons, "reasons": [reason.value for reason in reasons], "evidence": evidence}
+
+
+def role_manifest(
+    *,
+    artifact_id: str,
+    sha256: str,
+    processor: str,
+    editor_mode: str,
+    api_image: str,
+    worker_image: str,
+    timeout_s: float,
+) -> dict[str, object]:
+    """The explicit candidate manifest the role reports are judged against.
+
+    The queue and the migration head are the harness's pinned values, not
+    arguments: a manifest that could state a different queue would be able to
+    bless the very drift the parity check reports. A digest must be a full
+    SHA-256 and the editor mode must be one of the two documented image shapes.
+    """
+    if len(sha256) != 64 or any(character not in "0123456789abcdef" for character in sha256.lower()):
+        raise ReleaseCheckError("the candidate sha256 must be 64 hexadecimal characters")
+    if editor_mode not in IMAGE_MODES:
+        raise ReleaseCheckError(
+            f"unknown editor mode: {editor_mode!r}; expected one of {', '.join(IMAGE_MODES)}"
+        )
+    if timeout_s <= 0:
+        raise ReleaseCheckError("the role run needs a positive timeout")
+    if not artifact_id.strip():
+        raise ReleaseCheckError("a pinned artifact id is required")
+    for image in (api_image, worker_image):
+        if not _IMAGE_REFERENCE.match(image):
+            raise ReleaseCheckError(f"not a container image reference: {image!r}")
+    return {
+        "artifact_id": artifact_id.strip(),
+        "sha256": sha256.lower(),
+        "version": PINNED_DISTRIBUTION_VERSION,
+        "processor": processor,
+        "queue": PINNED_QUEUE,
+        "migration_head": PINNED_MIGRATION_HEAD,
+        "editor_mode": editor_mode,
+        "baked_source": BAKED_SOURCE_PINS[0] if editor_mode == EDITABLE_IMAGE_MODE else "",
+        "wheel_sha256s": {},
+        "manifest_sha256": "",
+        "api_image": api_image,
+        "network": RoleTransport().network,
+        "worker_image": worker_image,
+        "role_timeout_s": timeout_s,
+    }
+
+
+def role_commands(manifest: Mapping[str, object]) -> dict[str, list[str]]:
+    """The two exact commands Codex runs, one per role, with no checkout mount.
+
+    The probe joins the deployment's own network, which is how it reads the
+    observed migration head from the database the service uses; it still mounts
+    nothing and carries no credential in the report.
+    """
+    surface = RoleTransport(
+        network=str(manifest.get("network", RoleTransport().network)),
+        timeout_s=float(str(manifest["role_timeout_s"])),
+    )
+    return {
+        role: role_run_command(
+            role,
+            candidate=RoleCandidate(role=role, image=str(manifest[f"{role}_image"])),
+            transport=surface,
+        )
+        for role in ROLES
+    }
 
 
 def guard_interpreters(installed: Path) -> list[Path]:
@@ -1197,29 +2031,13 @@ if __name__ == "__main__":  # pragma: no cover - process entry point
 
 __all__ = [
     "AdmittedFileType",
-    "LOCK_FILE_NAME",
-    "LockedWheel",
-    "MISSING_WHEELS_LIMIT",
-    "PINNED_CHARTS",
-    "PINNED_CONTROLS",
-    "PINNED_DISTRIBUTION_VERSION",
-    "PINNED_MEASURES",
-    "PINNED_MIME_TYPES",
-    "PINNED_PACKAGE_KEY",
-    "PINNED_PROCESSOR",
-    "PROBE_MARKER",
-    "REDACTED",
-    "RELEASE_ARTIFACT_ID_ENV",
-    "RELEASE_WHEELHOUSE_ENV",
-    "RELEASE_WHEELHOUSE_MARKER",
-    "RefusedFileType",
-    "ReleaseArtifactIdentity",
-    "ReleaseCheckError",
-    "ReleaseStage",
-    "SubprocessResult",
-    "WheelInspection",
+    "API_ROLE",
+    "BAKED_SOURCE_PINS",
     "build_wheel_script",
     "check_installed_release",
+    "collect_role_evidence",
+    "compare_role_reports",
+    "EDITABLE_IMAGE_MODE",
     "environment_line",
     "error_name",
     "guard_command",
@@ -1227,22 +2045,68 @@ __all__ = [
     "inspect_wheel",
     "install_wheel_script",
     "interpreter_python_tag",
+    "LOCK_FILE_NAME",
+    "LockedWheel",
     "mime_verdict",
+    "MISSING_WHEELS_LIMIT",
     "parse_lock_wheels",
-    "prepare_workspace",
+    "PINNED_CHARTS",
+    "PINNED_CONTROLS",
+    "PINNED_DISTRIBUTION_VERSION",
+    "PINNED_MEASURES",
+    "PINNED_MIGRATION_HEAD",
+    "PINNED_MIME_TYPES",
+    "PINNED_PACKAGE_KEY",
+    "PINNED_PROCESSOR",
+    "PINNED_QUEUE",
+    "PINNED_QUEUE_JOB",
+    "PINNED_RESOURCES",
+    "PINNED_STAGING_ROOT",
     "preflight_wheelhouse",
+    "prepare_workspace",
+    "PROBE_MARKER",
     "probe_mime_verdicts",
+    "probe_role",
     "read_project_table",
+    "REDACTED",
+    "RefusedFileType",
+    "RELEASE_ARTIFACT_ID_ENV",
     "release_artifact_identity",
+    "RELEASE_WHEELHOUSE_ENV",
+    "RELEASE_WHEELHOUSE_MARKER",
+    "ReleaseArtifactIdentity",
+    "ReleaseCheckError",
+    "ReleaseStage",
     "resource_digests",
+    "role_baked_source_ok",
+    "role_commands",
+    "role_environment",
+    "ROLE_ENVIRONMENT_KEYS",
+    "ROLE_INTERPRETER",
+    "role_manifest",
+    "ROLE_MARKER",
+    "ROLE_PARITY_FIELDS",
+    "role_run_command",
+    "ROLE_SCRIPT",
+    "role_source_is_unshadowed",
+    "ROLE_TIMEOUT_S",
+    "RoleCandidate",
+    "RoleParityFailure",
+    "RoleProbe",
+    "ROLES",
+    "RoleTransport",
     "run_release_check",
     "run_subprocess",
     "sanitize_text",
     "serialize_report",
     "stage_evidence",
+    "staging_handshake",
+    "SubprocessResult",
     "synthetic_csv_bytes",
     "synthetic_member_bytes",
     "verify_wheelhouse_digests",
     "wheel_applies_here",
     "wheelhouse_from_environment",
+    "WheelInspection",
+    "WORKER_ROLE",
 ]

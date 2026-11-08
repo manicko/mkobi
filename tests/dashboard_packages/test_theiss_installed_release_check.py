@@ -16,7 +16,6 @@ stay isolated and obvious:
   when an operator names it (``pytest -m release``) or through the module's
   command line, and it demands an operator-supplied offline wheelhouse.
 """
-
 import hashlib
 import json
 import os
@@ -1020,6 +1019,471 @@ def test_release_command_reads_the_artifact_identity_from_the_report(tmp_path: P
     build = _stage(report, check.ReleaseStage.BUILD_WHEEL)
     assert identity.sha256 == build["sha256"] == ""
     assert identity.version == build["version"] == ""
+
+
+# --- API and worker role-evidence parity --------------------------------------
+
+# A synthetic role report: the facts one candidate image reports about itself.
+# ``/release/installed/.../site-packages`` is where an image installs, outside
+# the checkout, so a healthy report's import origin is never under it.
+ROLE_IMAGE_SITE_PACKAGES = "/release/installed/lib/python3.12/site-packages"
+# The Docker flags that would put a host directory inside the image.
+MOUNT_FLAGS = frozenset({"--mount", "--volume", "-v"})
+# The checkout parts a role command must never name, whatever the run's root is.
+CHECKOUT_PARTS = ("src", "tests", "alembic")
+# A host checkout a shadowed role could import from; the probe reports it.
+HOST_CHECKOUT = "/host/checkout"
+
+
+# The files the manifest declares as its resources; ``manifest.json`` is not one.
+_DECLARED_RESOURCES = ("charts.json", "filters.json", "layout.json", "metrics.json", "processing.json")
+
+
+def _declared_digests(sha256s: dict[str, str] | None = None) -> dict[str, str]:
+    """The resource digests the manifest declares (the manifest is not one of them)."""
+    if sha256s is not None:
+        return dict(sha256s)
+    return {
+        name: digest
+        for name, digest in check.resource_digests(PACKAGE_ROOT).items()
+        if name in _DECLARED_RESOURCES
+    }
+
+
+def _role_evidence(
+    *,
+    role: str = "api",
+    artifact_id: str = "art-candidate",
+    artifact_sha256: str = "d" * 64,
+    version: str = check.PINNED_DISTRIBUTION_VERSION,
+    processor: str = check.PINNED_PROCESSOR,
+    queue: str = "default",
+    migration_head: str = "000000000002",
+    staging_ok: bool = True,
+    staging_detail: str = "disposable root prepared",
+    imported_origin: str = "image",
+    checkout: str = "",
+    sys_path_entries: list[str] | None = None,
+    containment_problem: str = "",
+    baked_source: list[str] | None = None,
+    sha256s: dict[str, str] | None = None,
+    queue_producer: str | None = None,
+) -> dict[str, object]:
+    """One sanitised role report, shaped exactly like ``collect_role_evidence``."""
+    origin = {
+        "image": f"{ROLE_IMAGE_SITE_PACKAGES}/mkobi",
+        "host": HOST_CHECKOUT + "/src/mkobi",
+        "absent": "",
+    }[imported_origin]
+    return {
+        "artifact_identity": {
+            "artifact_id": artifact_id,
+            "sha256": artifact_sha256,
+            "version": version,
+        },
+        "baked_source": baked_source if baked_source is not None else ["src"],
+        "checkout": checkout,
+        "containment_problem": containment_problem,
+        "distribution_version": version,
+        "imported_origin": origin,
+        "processor": processor,
+        "queue": {
+            "name": queue,
+            "producer": queue_producer if queue_producer is not None else queue,
+            "job": check.PINNED_QUEUE_JOB,
+        },
+        "migration": {"head": migration_head, "reachable": True},
+        "resource_sha256": _declared_digests(sha256s),
+        "manifest_sha256": _sha256((PACKAGE_ROOT / "manifest.json").read_bytes()),
+        "role": role,
+        "staging": {"ok": staging_ok, "detail": staging_detail},
+        "sys_path_entries": sys_path_entries if sys_path_entries is not None else [],
+    }
+
+
+def _candidate_manifest(
+    *,
+    editor_mode: str = check.EDITABLE_IMAGE_MODE,
+    baked_source: str = "src",
+    sha256s: dict[str, str] | None = None,
+) -> dict[str, object]:
+    """The explicit candidate manifest every role report is compared against.
+
+    The default is the documented image shape: ``uv sync --frozen`` installs the
+    project editable from ``src/``, and the manifest declares that baked source.
+    """
+    return {
+        "artifact_id": "art-candidate",
+        "sha256": "d" * 64,
+        "version": check.PINNED_DISTRIBUTION_VERSION,
+        "processor": check.PINNED_PROCESSOR,
+        "queue": check.PINNED_QUEUE,
+        "migration_head": check.PINNED_MIGRATION_HEAD,
+        "editor_mode": editor_mode,
+        "baked_source": baked_source,
+        "wheel_sha256s": _declared_digests(sha256s),
+        "manifest_sha256": _sha256((PACKAGE_ROOT / "manifest.json").read_bytes()),
+        "api_image": "mkobi-api:release",
+        "worker_image": "mkobi-worker:release",
+        "role_timeout_s": 120.0,
+    }
+
+
+def _parity(
+    api: dict[str, object], worker: dict[str, object], manifest: dict[str, object] | None = None
+) -> dict[str, object]:
+    return check.compare_role_reports(api, worker, manifest or _candidate_manifest())
+
+
+def test_role_command_has_no_checkout_mount_and_a_bounded_timeout() -> None:
+    """Every role command runs in its own image with no checkout on any mount."""
+    command = check.role_run_command("api", transport=check.RoleTransport())
+    assert command[:3] == ["docker", "run", "--rm"]
+    assert "--network" in command and command[command.index("--network") + 1] == "none"
+    assert command[command.index("--entrypoint") + 1] == check.ROLE_INTERPRETER
+    assert not MOUNT_FLAGS.intersection(command)
+    assert command[command.index(check.ROLE_SCRIPT) :] == [
+        check.ROLE_SCRIPT,
+        "api",
+        "",
+        check.BASE_INTERPRETER,
+    ]
+    assert all(str(REPOSITORY_ROOT / part) not in token for token in command for part in CHECKOUT_PARTS)
+    assert check.RoleTransport().timeout_s == check.ROLE_TIMEOUT_S > 0
+    with pytest.raises(check.ReleaseCheckError, match="role"):
+        check.role_run_command("database")
+    with pytest.raises(check.ReleaseCheckError, match="image"):
+        check.role_run_command("api", candidate=check.RoleCandidate(role="api", image="/host/mkobi"))
+    with pytest.raises(check.ReleaseCheckError, match="timeout"):
+        check.role_run_command("api", transport=check.RoleTransport(timeout_s=0.0))
+
+
+def test_role_probe_that_printed_nothing_is_a_typed_refusal() -> None:
+    """A crashed or timed-out container is a refusal, not empty evidence."""
+    crashed = check.SubprocessResult(125, "", "docker: denied", timed_out=False)
+    with pytest.raises(check.ReleaseCheckError, match="api role probe reported no evidence"):
+        check.collect_role_evidence(runner=lambda *_, **__: crashed)
+    expired = check.SubprocessResult(0, "", "", timed_out=True)
+    with pytest.raises(check.ReleaseCheckError, match="api role probe reported no evidence"):
+        check.collect_role_evidence(runner=lambda *_, **__: expired)
+
+
+def test_role_probe_reports_the_containment_control() -> None:
+    """A base interpreter that can import mkobi means the role is not isolated."""
+    report = json.dumps(_role_evidence(role="worker", containment_problem=""))
+    printed = check.SubprocessResult(0, f"{check.ROLE_MARKER}{report}", "", timed_out=False)
+    probe = check.probe_role(check.RoleCandidate(role="worker", image="mkobi-worker:release"), runner=lambda *_, **__: printed)
+    assert probe.containment_ok is True
+    assert probe.report["role"] == "worker"
+    leaked = json.dumps(_role_evidence(role="worker", containment_problem="base imported mkobi"))
+    probe = check.probe_role(
+        check.RoleCandidate(role="worker", image="mkobi-worker:release"),
+        runner=lambda *_, **__: check.SubprocessResult(0, f"{check.ROLE_MARKER}{leaked}", "", False),
+    )
+    assert probe.containment_ok is False
+    collected = check.collect_role_evidence(
+        check.RoleCandidate(role="worker", image="mkobi-worker:release"),
+        runner=lambda *_, **__: check.SubprocessResult(0, f"{check.ROLE_MARKER}{leaked}", "", False),
+    )
+    assert collected["containment"] is False
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"imported_origin": "host", "checkout": HOST_CHECKOUT}, check.RoleParityFailure.SOURCE_SHADOWED),
+        ({"imported_origin": "absent"}, check.RoleParityFailure.SOURCE_SHADOWED),
+        (
+            {"checkout": HOST_CHECKOUT, "sys_path_entries": ["", HOST_CHECKOUT + "/src"]},
+            check.RoleParityFailure.SOURCE_SHADOWED,
+        ),
+        ({"artifact_sha256": "e" * 64}, check.RoleParityFailure.ARTIFACT_MISMATCH),
+        ({"artifact_id": "art-other"}, check.RoleParityFailure.ARTIFACT_MISMATCH),
+        ({"version": "9.9.9"}, check.RoleParityFailure.ARTIFACT_MISMATCH),
+        ({"processor": "theiss_v1"}, check.RoleParityFailure.PROCESSOR_MISMATCH),
+        ({"queue": "other"}, check.RoleParityFailure.QUEUE_MISMATCH),
+        ({"migration_head": "000000000001"}, check.RoleParityFailure.MIGRATION_MISMATCH),
+        ({"staging_ok": False}, check.RoleParityFailure.STAGING_MISMATCH),
+        ({"staging_detail": "LockError"}, check.RoleParityFailure.STAGING_MISMATCH),
+        ({"sha256s": {"manifest.json": "0" * 64}}, check.RoleParityFailure.MANIFEST_MISMATCH),
+    ],
+)
+def test_role_parity_refuses_one_disagreeing_worker_fact(
+    change: dict[str, object], reason: check.RoleParityFailure
+) -> None:
+    """A worker that disagrees with the API on one fact is refused with that reason."""
+    api = _role_evidence(role="api")
+    worker = _role_evidence(role="worker", **change)
+    verdict = _parity(api, worker)
+    assert verdict["ok"] is False
+    assert reason.value in verdict["reasons"]
+    # The same pair without the injected disagreement is accepted.
+    assert _parity(api, _role_evidence(role="worker"))["ok"] is True
+
+
+def test_role_parity_accepts_the_matching_pair_and_keeps_publishable_evidence() -> None:
+    """Identical roles are accepted and the verdict carries no path or secret."""
+    api = _role_evidence(role="api")
+    verdict = _parity(api, _role_evidence(role="worker", staging_detail="LockError"))
+    assert verdict["ok"] is False, "a disagreeing handshake detail is a staging mismatch"
+    accepted = _parity(api, _role_evidence(role="worker"))
+    assert accepted["ok"] is True
+    assert accepted["reasons"] == []
+    evidence = accepted["evidence"]
+    assert isinstance(evidence, dict)
+    assert evidence["identity"] == {
+        "artifact_id": "art-candidate",
+        "sha256": "d" * 64,
+        "version": check.PINNED_DISTRIBUTION_VERSION,
+        "distribution": f"mkobi=={check.PINNED_DISTRIBUTION_VERSION}",
+    }
+    assert evidence["api"]["imported_origin"] == "image"
+    assert evidence["worker"]["queue"]["name"] == "default"
+    serialized = json.dumps(accepted, sort_keys=True)
+    assert str(REPOSITORY_ROOT) not in serialized
+    assert str(Path.home()) not in serialized
+    assert "/release/installed" not in serialized
+    assert "password" not in serialized.lower() and "redis://" not in serialized
+
+
+def test_role_parity_allows_declared_editable_baked_source_but_not_an_undeclared_one() -> None:
+    """Baked ``src`` is the documented image shape and only passes when declared."""
+    api = _role_evidence(baked_source=["src"])
+    worker = _role_evidence(role="worker", baked_source=["src"])
+    assert _parity(api, worker, _candidate_manifest(editor_mode="editable", baked_source="src"))[
+        "ok"
+    ] is True
+    undeclared = _parity(api, worker, _candidate_manifest(editor_mode="wheel"))
+    assert undeclared["ok"] is False
+    assert check.RoleParityFailure.SOURCE_SHADOWED.value in undeclared["reasons"]
+    wheel_with_baked = _parity(api, worker, _candidate_manifest(editor_mode="wheel"))
+    assert wheel_with_baked["ok"] is False
+    assert check.RoleParityFailure.SOURCE_SHADOWED.value in wheel_with_baked["reasons"]
+    other_bake = _parity(
+        _role_evidence(baked_source=["vendor"]),
+        _role_evidence(role="worker", baked_source=["vendor"]),
+        _candidate_manifest(editor_mode="editable", baked_source="vendor"),
+    )
+    assert other_bake["ok"] is False
+
+
+def test_role_parity_matches_the_declared_digests_to_the_isolated_wheel() -> None:
+    """A role whose resources differ from the wheel's report is refused."""
+    wheel = check.resource_digests(PACKAGE_ROOT)
+    altered = dict(wheel, **{"charts.json": "1" * 64})
+    verdict = _parity(
+        _role_evidence(sha256s=altered),
+        _role_evidence(role="worker", sha256s=altered),
+        _candidate_manifest(sha256s={"charts.json": wheel["charts.json"]}),
+    )
+    assert verdict["ok"] is False
+    assert check.RoleParityFailure.MANIFEST_MISMATCH.value in verdict["reasons"]
+
+
+def test_role_parity_compares_the_producer_not_only_the_observed_queue() -> None:
+    """A role whose producer disagrees is refused even when its queue name matches.
+
+    The queue name is what a role observes; the producer is the pinned enqueue
+    target. The parity view must carry the producer explicitly, otherwise a
+    role mapping is compared only on its name and the disagreement is invisible.
+    """
+    accepted = _parity(_role_evidence(), _role_evidence(role="worker"))
+    assert accepted["ok"] is True
+    assert accepted["evidence"]["api"]["queue"]["producer"] == "default"
+
+    divergent = _parity(
+        _role_evidence(), _role_evidence(role="worker", queue_producer="other")
+    )
+    assert divergent["ok"] is False
+    assert check.RoleParityFailure.QUEUE_MISMATCH.value in divergent["reasons"]
+    # A queue mapping without a producer field is read as its own name.
+    view = check._parity_view({"queue": {"name": "default", "job": check.PINNED_QUEUE_JOB}})
+    assert view["queue"] == {
+        "name": "default",
+        "producer": "default",
+        "job": check.PINNED_QUEUE_JOB,
+    }
+
+
+def test_role_parity_requires_every_identity_of_the_candidate_manifest() -> None:
+    """A manifest that omits a pinned identity cannot be used as the comparison."""
+    report = _role_evidence()
+    for key in check.ROLE_PARITY_FIELDS:
+        manifest = _candidate_manifest()
+        manifest.pop(key)
+        with pytest.raises(check.ReleaseCheckError, match=key):
+            check.compare_role_reports(report, _role_evidence(role="worker"), manifest)
+
+
+def test_role_parity_refuses_a_missing_report() -> None:
+    verdict = check.compare_role_reports(_role_evidence(role="api"), None, _candidate_manifest())
+    assert verdict["ok"] is False
+    assert verdict["reasons"] == [check.RoleParityFailure.MISSING.value]
+
+
+def test_role_report_never_reports_credentials() -> None:
+    """The in-image probe reads configuration but reports identities only."""
+    script = check.ROLE_SCRIPT
+    assert "password" not in script.lower()
+    assert "redis://" not in script
+    assert "get_config()" in script
+    assert "BatchStaging" in script
+    assert check.ROLE_MARKER in script
+
+
+def test_role_probe_bypasses_the_test_run_staging_override() -> None:
+    """The handshake must grade the deployment's environment, not pytest's.
+
+    ``tests/conftest.py`` redirects ``UPLOAD__TEMP_DIR`` for the test process,
+    and the container run inherits its environment; if the probe honoured that
+    value it would grade a scratch directory and hide a broken deployment root.
+    """
+    redirected = check.guard_environment({"UPLOAD__TEMP_DIR": str(Path("/tmp") / "test-run")})
+    assert redirected["UPLOAD__TEMP_DIR"] == "/tmp/test-run"
+    script = check.ROLE_SCRIPT
+    assert "UPLOAD__TEMP_DIR" not in script, "the probe must not read the inherited override"
+    assert "config.upload.temp_dir" in script
+    assert (
+        check.PINNED_STAGING_ROOT == "/app/data/tmp_uploads"
+    ), "the shared staging root is the one every Compose service is given"
+
+
+
+# --- Explicit role run hand-off (container, no checkout mount) ----------------
+
+
+def test_role_manifest_is_the_explicit_candidate_contract(tmp_path: Path) -> None:
+    """A role manifest names both images, the identities and the bounded timeout."""
+    manifest = check.role_manifest(
+        artifact_id="mkobi-1.0.8-abc1234",
+        sha256="a" * 64,
+        processor=check.PINNED_PROCESSOR,
+        editor_mode=check.EDITABLE_IMAGE_MODE,
+        api_image="mkobi-api:release",
+        worker_image="mkobi-worker:release",
+        timeout_s=120.0,
+    )
+    assert manifest["queue"] == check.PINNED_QUEUE
+    assert manifest["migration_head"] == check.PINNED_MIGRATION_HEAD
+    assert manifest["editor_mode"] == check.EDITABLE_IMAGE_MODE
+    assert manifest["baked_source"] == check.BAKED_SOURCE_PINS[0]
+    for key in check.ROLE_PARITY_FIELDS:
+        assert key in manifest
+    with pytest.raises(check.ReleaseCheckError, match="sha256"):
+        check.role_manifest(
+            artifact_id="x",
+            sha256="short",
+            processor=check.PINNED_PROCESSOR,
+            editor_mode=check.WHEEL_IMAGE_MODE,
+            api_image="mkobi-api:release",
+            worker_image="mkobi-worker:release",
+            timeout_s=120.0,
+        )
+    with pytest.raises(check.ReleaseCheckError, match="editor"):
+        check.role_manifest(
+            artifact_id="x",
+            sha256="a" * 64,
+            processor=check.PINNED_PROCESSOR,
+            editor_mode="rsync",
+            api_image="mkobi-api:release",
+            worker_image="mkobi-worker:release",
+            timeout_s=120.0,
+        )
+    with pytest.raises(check.ReleaseCheckError, match="timeout"):
+        check.role_manifest(
+            artifact_id="x",
+            sha256="a" * 64,
+            processor=check.PINNED_PROCESSOR,
+            editor_mode=check.WHEEL_IMAGE_MODE,
+            api_image="mkobi-api:release",
+            worker_image="mkobi-worker:release",
+            timeout_s=0.0,
+        )
+
+
+def test_role_environment_passes_deployment_coordinates_but_no_report_value() -> None:
+    """The probe is told where the database is; the evidence never repeats it.
+
+    The observed migration head can only be read with the deployment's database
+    coordinates, so the command may carry them. Every other variable is refused,
+    and no report field echohes a supplied value.
+    """
+    coordinates = {
+        "DATABASE__HOST": "db",
+        "DATABASE__PORT": "5432",
+        "DATABASE__DBNAME": "bidb",
+        "DATABASE__USER": "mkobi_app",
+        "DATABASE__PASSWORD": "deployment-secret",
+    }
+    candidate = check.RoleCandidate(
+        role="api",
+        image="mkobi-api:release",
+        database_environment=coordinates,
+        artifact_id="art",
+        artifact_sha256="a" * 64,
+    )
+    argv = check.role_environment(candidate, "/app/data/tmp_uploads")
+    joined = " ".join(argv)
+    for key, value in coordinates.items():
+        assert f"{key}={value}" in joined
+    with pytest.raises(check.ReleaseCheckError, match="may not receive"):
+        check.role_environment(
+            check.RoleCandidate(role="api", image="x", database_environment={"AWS_SECRET_ACCESS_KEY": "s"}),
+            "/app/data/tmp_uploads",
+        )
+    report = _role_evidence()
+    assert "deployment-secret" not in json.dumps(report)
+    assert "DATABASE__" not in json.dumps(_parity(report, _role_evidence(role="worker")))
+
+
+def test_pinned_migration_head_is_the_tracked_head_revision() -> None:
+    """The expectation is the repository's real head, not a stale literal.
+
+    The pinned value is the contract the role reports are judged against; if a
+    new revision lands and the pin is not updated, every healthy deployment
+    would fail parity for the right reason — so this test fails first.
+    """
+    revisions = {}
+    for path in sorted((REPOSITORY_ROOT / "alembic" / "versions").glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        revision = next(
+            line.split('"')[1] for line in text.splitlines() if line.startswith("revision:")
+        )
+        parent = next(
+            line for line in text.splitlines() if line.startswith("down_revision:")
+        )
+        revisions[revision] = parent.split('"')[1] if '"' in parent else None
+    parents = {parent for parent in revisions.values() if parent}
+    heads = sorted(revision for revision in revisions if revision not in parents)
+    assert heads == [check.PINNED_MIGRATION_HEAD], revisions
+
+
+def test_role_commands_are_ready_for_the_codex_owned_run() -> None:
+    """The two exact commands the operator runs, with no mount between them."""
+    manifest = check.role_manifest(
+        artifact_id="mkobi-1.0.8-abc1234",
+        sha256="a" * 64,
+        processor=check.PINNED_PROCESSOR,
+        editor_mode=check.EDITABLE_IMAGE_MODE,
+        api_image="mkobi-api:release",
+        worker_image="mkobi-worker:release",
+        timeout_s=120.0,
+    )
+    commands = check.role_commands(manifest)
+    assert set(commands) == {check.API_ROLE, check.WORKER_ROLE}
+    api = commands[check.API_ROLE]
+    worker = commands[check.WORKER_ROLE]
+    assert "mkobi-api:release" in api and "mkobi-worker:release" in worker
+    for command in (api, worker):
+        assert not MOUNT_FLAGS.intersection(command)
+        assert command[command.index("--network") + 1] == "none"
+        assert command[command.index("--entrypoint") + 1] == check.ROLE_INTERPRETER
+        assert command[-1] == check.BASE_INTERPRETER
+        assert all(
+            str(REPOSITORY_ROOT / part) not in token
+            for token in command
+            for part in CHECKOUT_PARTS
+        )
 
 
 @pytest.mark.release
