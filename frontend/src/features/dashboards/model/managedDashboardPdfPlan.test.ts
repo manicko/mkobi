@@ -361,14 +361,14 @@ describe('managed PDF page planner — long context continuation', () => {
     expect(block.captionLines.length).toBeGreaterThan(1)
   })
 
-  it('wraps a long headline context across more than one line without dropping its text', () => {
+  it('wraps a long context across more than one line without dropping its text', () => {
     const frozen = snapshot()
     const longHeadline = [
       'Audience Adults 18+. Categories all selected. Measure Rtg. Structure year 2026.',
       'Comparable windows are limited to the observed cutoff for each eligible year.',
       'Palette D is frozen for this export and the generation is published revision 1.',
     ].join(' ')
-    const plan = pagePlan(planManagedPdfPages(input({ snapshot: frozen, headline: longHeadline })))
+    const plan = pagePlan(planManagedPdfPages(input({ snapshot: frozen, context: longHeadline })))
     const contexts = plan.pages[0].blocks.filter((block) => block.kind === 'context')
     expect(contexts.length).toBeGreaterThan(0)
     const context = contexts[0]

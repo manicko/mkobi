@@ -16,6 +16,7 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
+import { inflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import type {
   DashboardPackageBinding,
@@ -29,6 +30,7 @@ import type { ManagedExportPdfRequest } from '../../model/managedDashboardExport
 import {
   MANAGED_PDF_PAGE,
   MANAGED_PDF_TYPE,
+  managedPdfLineWidthPt,
   planManagedPdfPages,
   type ManagedPdfChartGeometry,
   type ManagedPdfPagePlan,
@@ -437,31 +439,28 @@ describe('managed dashboard PDF — document definition', () => {
       content.map((_page, index) => (index === 0 ? undefined : 'before')),
     )
 
-    // The context lines open the first page's content, after the document title.
+    // The plan's own planned blocks open the first page; the encoder adds nothing.
     const firstPageLeaves = contentLeaves(content[0])
-    expect(firstPageLeaves.slice(0, 3).map(textOf)).toEqual([
-      'Рынок и динамика — панель показателей',
-      'Аудитория: Аудитория · Палитра: Палитра D · Год структуры: 2026',
-      'Период: 2026-01-01 — 2026-01-31 · Категории: Категории · Показатель: Рейтинг',
-    ])
+    const plannedOpening = plan.pages[0].blocks.flatMap((block) =>
+      block.kind === 'title' || block.kind === 'context' ? [...block.lines] : [],
+    )
+    expect(firstPageLeaves.slice(0, plannedOpening.length).map(textOf)).toEqual(plannedOpening)
 
     // Headings and captions keep the planner's order on every page.
     let headings = 0
-    const opener = 3 // the document title and the two context lines open page one
     for (const page of plan.pages) {
       const expected: string[] = []
       for (const block of page.blocks) {
         // A heading is one text leaf; a caption is one leaf per planned caption line.
         if (block.kind === 'heading') expected.push(block.heading)
         if (block.kind === 'chart') expected.push(...block.captionLines)
-        if (block.kind === 'status') expected.push(...block.captionLines, block.statusText)
+        if (block.kind === 'title' || block.kind === 'context') expected.push(...block.lines)
       }
       const textLeaves = contentLeaves(content[page.number - 1])
         .filter((leaf) => typeof leaf.text === 'string' && typeof leaf.image !== 'string')
-      const actual = textLeaves.slice(page.number === 1 ? opener : 0)
-      expect(actual.map(textOf)).toEqual(expected)
+      expect(textLeaves.map(textOf)).toEqual(expected)
       // Every heading leaf is set in the bold title style.
-      for (const leaf of actual) {
+      for (const leaf of textLeaves) {
         if (page.blocks.some((block) => block.kind === 'heading' && block.heading === textOf(leaf))) {
           expect(leaf).toMatchObject({ bold: true, fontSize: MANAGED_PDF_TYPE.titlePt })
           headings += 1
@@ -496,9 +495,7 @@ describe('managed dashboard PDF — document definition', () => {
       // The image is the one rendered for this chart...
       expect(placed.image).toBe(block.position.chartId)
       // ...and its own full caption is the text leaves immediately above it.
-      const tail = placed.preceding.slice(-block.captionLines.length)
-      expect(tail).toEqual([...block.captionLines])
-      expect(tail.join(' ')).toBe(block.caption)
+      expect(placed.preceding.slice(-block.captionLines.length)).toEqual([...block.captionLines])
     })
     // Every image leaf references an image the definition actually registers.
     const images = doc.images
@@ -540,12 +537,15 @@ describe('managed dashboard PDF — document definition', () => {
     const plan = pagePlan(withPlaceholder)
     const doc = build(withPlaceholder, plan)
 
-    // The card is a filled text panel; its caption and status text are both present.
+    // The card is a filled text panel; its caption and status text are both present
+    // as separate leaves, so neither depends on pdfmake drawing a line break.
     const panels = pages(doc)
       .flatMap((page) => contentLeaves(page))
       .filter((leaf) => typeof leaf.text === 'string' && leaf.fillColor === MANAGED_PDF_PANEL_FILL)
-    expect(panels).toHaveLength(1)
-    expect(textOf(panels[0])).toBe('Хронометражи\nNo data available for this chart')
+    expect(panels.map(textOf)).toEqual(['Хронометражи', 'No data available for this chart'])
+    // A card keeps its width: every caption and status line is a planned,
+    // unwrapped leaf rather than one string the layout engine could re-flow.
+    for (const panel of panels) expect(panel).toMatchObject({ noWrap: true, fillColor: MANAGED_PDF_PANEL_FILL })
 
     // The placeholder's image is not registered.
     const images = doc.images
@@ -571,9 +571,30 @@ describe('managed dashboard PDF — document definition', () => {
       if (value !== null && typeof value === 'object') Object.values(value).forEach(walk)
     }
     walk(JSON.parse(JSON.stringify(doc.content)))
-    expect(strings).toContain('Рынок и динамика — панель показателей')
+    expect(strings).toContain('01 · Динамика объёмов размещения')
     expect(strings).toContain('Хронометражи')
     expect(strings).toContain('Ёмкость рынка')
+  })
+
+  it('keeps the planned title and context extractable when the plan carries them', () => {
+    const frozen = snapshot()
+    const title = DOCUMENT_TITLE
+    const context = longContext(frozen)
+    const strings: string[] = []
+    const walk = (value: unknown): void => {
+      if (typeof value === 'string') {
+        strings.push(value)
+        return
+      }
+      if (Array.isArray(value)) {
+        value.forEach(walk)
+        return
+      }
+      if (value !== null && typeof value === 'object') Object.values(value).forEach(walk)
+    }
+    walk(JSON.parse(JSON.stringify(build(frozen, titledPlan(frozen, title, context)).content)))
+    expect(strings).toContain(title)
+    expect(strings.some((line) => line.includes('Аудитория:'))).toBe(true)
   })
 
   it('refuses a plan that leaves a drawable position without a rendered image', () => {
@@ -795,6 +816,238 @@ describe('managed dashboard PDF — lazy encoder port', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Measured content: title, context and captions are planned, not appended
+//
+// The planner already measures the title, the full context and every wrapped
+// caption into the page height. The encoder must therefore render exactly those
+// planned blocks and lines — never prepend its own title/context outside the
+// plan (which the plan's height budget never counted) and never re-wrap a
+// caption with pdfmake's own layout (which can overflow the reserved space).
+// ---------------------------------------------------------------------------
+
+/** The real design's title; the plan must carry it, the encoder must not invent it. */
+const DOCUMENT_TITLE = 'Рынок и динамика — панель показателей'
+
+/** A long, realistic context: every label the frozen snapshot carries, in one string. */
+function longContext(frozen: ManagedExportSnapshotV1): string {
+  const { labels, date_from, date_to, structure_year } = frozen.metadata
+  return [
+    `Аудитория: ${labels.audience}`, `Палитра: ${labels.palette}`,
+    `Год структуры: ${structure_year ?? '—'}`,
+    `Период: ${date_from ?? '—'} — ${date_to ?? '—'}`,
+    `Категории: ${labels.categories}`, `Показатель: ${labels.measure}`,
+    `Тип рейтинга: ${labels.rating_type}`, `Профильный год: ${labels.profile_year}`,
+    `Режим измерений: ${labels.dimension_mode}`,
+  ].join(' · ')
+}
+
+/** A snapshot whose captions are long enough to wrap over several planned lines. */
+function longCaptionedSnapshot(): ManagedExportSnapshotV1 {
+  const frozen = snapshot()
+  const positions = frozen.positions.map((position, index) => ({
+    ...position,
+    label:
+      `${position.label} · позиция ${index + 1} · сравнительный разрез по наблюдаемой неделе, ` +
+      'сети каналов, целевой аудитории и хронометражу с продолжением подписи на несколько строк ' +
+      'и уточнением периода, сезона и палитры оформления в подписи экспорта',
+  }))
+  return { ...frozen, positions }
+}
+
+/** An unavailable (non-drawable) chart, as the design's "no data" position. */
+function withUnavailableChart(frozen: ManagedExportSnapshotV1): ManagedExportSnapshotV1 {
+  const positions = frozen.positions.map((position, index) =>
+    index === 6 ? { ...position, kind: 'placeholder' as const, state: EMPTY_STATE } : position,
+  )
+  return { ...frozen, positions }
+}
+
+/** The 032 acceptance scenario: eleven positions, one unavailable chart, long text. */
+function acceptanceScenario(): ManagedExportSnapshotV1 {
+  return withUnavailableChart(longCaptionedSnapshot())
+}
+
+/** An accepted plan for the fixture with the given title and measured context. */
+function titledPlan(
+  frozen: ManagedExportSnapshotV1,
+  title: string,
+  context: string,
+): ManagedPdfPagePlan {
+  const result = planManagedPdfPages({
+    snapshot: frozen,
+    binding,
+    charts: geometriesFor(frozen.positions),
+    title,
+    context,
+  })
+  if (!result.ok) throw new Error(`unexpected planner refusal: ${result.reason}`)
+  return result
+}
+
+describe('managed dashboard PDF — measured title, context and captions', () => {
+  it('plans the document title and the full context as measured blocks', () => {
+    const frozen = snapshot()
+    const title = DOCUMENT_TITLE
+    const context = longContext(frozen)
+    const plan = titledPlan(frozen, title, context)
+
+    // The plan's first page opens with the title block, then the context block.
+    const opening = plan.pages[0].blocks.slice(0, 2)
+    expect(opening.map((block) => block.kind)).toEqual(['title', 'context'])
+    const first = opening[0]
+    const second = opening[1]
+    if (first.kind !== 'title' || second.kind !== 'context') throw new Error('unexpected opening blocks')
+    expect(first.text).toBe(title)
+    // The full context is preserved, wrapped over its planned lines.
+    expect(second.lines.join(' ')).toBe(context)
+    expect(second.lines.length).toBeGreaterThan(1)
+    // And the space it consumes is part of the page budget, not an extra.
+    expect(second.heightPt + first.heightPt).toBeGreaterThan(0)
+  })
+
+  it('renders exactly the planned leaves: no title or context is prepended by the encoder', () => {
+    const frozen = snapshot()
+    const title = DOCUMENT_TITLE
+    const context = longContext(frozen)
+    // Plan WITHOUT a title/context: the encoder must then render none of its own.
+    const plain = pagePlan(frozen)
+    const doc = build(frozen, plain)
+    const firstPage = contentLeaves(pages(doc)[0])
+    expect(firstPage.map(textOf)).not.toContain(DOCUMENT_TITLE)
+    expect(firstPage.some((leaf) => textOf(leaf).startsWith('Аудитория:'))).toBe(false)
+
+    // And with a plan that carries them, they are rendered in the planned order.
+    const withContext = titledPlan(frozen, title, context)
+    const rendered = contentLeaves(pages(build(frozen, withContext))[0])
+    expect(textOf(rendered[0])).toBe(title)
+    // Every planned context line is rendered as its own leaf, in order.
+    const contextBlock = withContext.pages[0].blocks.find((block) => block.kind === 'context')
+    if (!contextBlock || contextBlock.kind !== 'context') throw new Error('expected a context block')
+    expect(rendered.slice(1, 1 + contextBlock.lines.length).map(textOf)).toEqual([...contextBlock.lines])
+  })
+
+  it('renders each caption as the measured plan lines, never a re-wrapped single leaf', () => {
+    const frozen = longCaptionedSnapshot()
+    const plan = pagePlan(frozen)
+    const doc = build(frozen, plan)
+
+    const planned = plan.pages.flatMap((page) =>
+      page.blocks.flatMap((block) => (block.kind === 'chart' ? [block] : [])),
+    )
+    expect(planned.every((block) => block.captionLines.join(' ') === block.caption)).toBe(true)
+    let index = 0
+    for (const page of pages(doc)) {
+      const leaves = contentLeaves(page)
+      for (const [position, leaf] of leaves.entries()) {
+        if (typeof leaf.image !== 'string') continue
+        const block = planned[index++]
+        const lines = leaves
+          .slice(position - block.captionLines.length, position)
+          .filter((entry) => typeof entry.text === 'string' && typeof entry.image !== 'string')
+        expect(lines.map(textOf)).toEqual([...block.captionLines])
+        // Every rendered caption line keeps the planned typography.
+        for (const line of lines) {
+          expect(line).toMatchObject({ fontSize: MANAGED_PDF_TYPE.chartLabelPt, noWrap: true })
+        }
+      }
+    }
+    expect(index).toBe(planned.length)
+  })
+
+  it('keeps the full dashboard content inside the A3 page bounds with no extra pages', () => {
+    const frozen = acceptanceScenario()
+    const title = DOCUMENT_TITLE
+    const context = longContext(frozen)
+    const plan = titledPlan(frozen, title, context)
+    const doc = build(frozen, plan)
+    const content = pages(doc)
+
+    // One encoded page per planned page: the planned content is accounted for.
+    expect(content).toHaveLength(plan.pageCount)
+    const contentHeightPt = MANAGED_PDF_PAGE.heightPt - 2 * MANAGED_PDF_PAGE.marginPt
+    const contentWidthPt = MANAGED_PDF_PAGE.widthPt - 2 * MANAGED_PDF_PAGE.marginPt
+    // The scenario really exercises long text, so the bounds below are not vacuous.
+    expect(plan.pages[0].blocks.some((block) => block.kind === 'context' && block.lines.length > 1)).toBe(true)
+    expect(
+      plan.pages.some((page) => page.blocks.some((block) => block.kind === 'chart' && block.captionLines.length > 1)),
+    ).toBe(true)
+
+    // Every rendered leaf's own measured footprint fits one page's content box.
+    let renderedTextPt = 0
+    for (const leaf of content.flatMap(contentLeaves)) {
+      const text = textOf(leaf)
+      if (text.length === 0) continue
+      // The leaf's own size (or the document default when it declares none).
+      const sizePt = typeof leaf.fontSize === 'number' ? leaf.fontSize : doc.defaultStyle.fontSize
+      expect(managedPdfLineWidthPt(text, sizePt), text).toBeLessThanOrEqual(contentWidthPt)
+      renderedTextPt += sizePt * MANAGED_PDF_TYPE.lineHeight
+    }
+    expect(renderedTextPt).toBeGreaterThan(0)
+    // Every image fits the content width and height.
+    for (const leaf of content.flatMap(contentLeaves)) {
+      if (typeof leaf.image !== 'string') continue
+      const [width, height] = leaf.fit as readonly number[]
+      expect(width).toBeLessThanOrEqual(contentWidthPt + 1e-6)
+      expect(height).toBeLessThanOrEqual(contentHeightPt + 1e-6)
+    }
+    // All eleven positions are present, the unavailable one as a card.
+    expect(plan.positions).toHaveLength(11)
+    expect(plan.pages.flatMap((page) => page.blocks).some((block) => block.kind === 'status')).toBe(true)
+  })
+
+  it('keeps the snapshot metadata in the encoded document info', () => {
+    const frozen = acceptanceScenario()
+    const plan = pagePlan(frozen)
+    const doc = build(frozen, plan)
+    expect(doc.info[MANAGED_DASHBOARD_PDF_SNAPSHOT_KEY]).toBe(frozen.serialized)
+  })
+
+  it('never plans a line wider than the page, even for a single overlong word', () => {
+    const frozen = snapshot()
+    const plan = titledPlan(frozen, DOCUMENT_TITLE, 'Контекст'.repeat(300))
+    const contentWidthPt = MANAGED_PDF_PAGE.widthPt - 2 * MANAGED_PDF_PAGE.marginPt
+    for (const page of plan.pages) {
+      for (const block of page.blocks) {
+        const lines = block.kind === 'title' || block.kind === 'context'
+          ? block.lines
+          : block.kind === 'chart'
+            ? block.captionLines
+            : []
+        const sizePt = block.kind === 'title'
+          ? MANAGED_PDF_TYPE.titlePt
+          : block.kind === 'chart'
+            ? MANAGED_PDF_TYPE.chartLabelPt
+            : MANAGED_PDF_TYPE.contextPt
+        for (const line of lines) {
+          // Measured with the planner's own metric: no clipped line can pass.
+          expect(managedPdfLineWidthPt(line, sizePt)).toBeLessThanOrEqual(contentWidthPt)
+        }
+      }
+    }
+    // The overlong word really was split, not dropped.
+    const context = plan.pages[0].blocks.find((block) => block.kind === 'context')
+    if (!context || context.kind !== 'context') throw new Error('expected a context block')
+    expect(context.lines.join('')).toBe('Контекст'.repeat(300))
+  })
+
+  it('refuses with a typed failure when the bounded layout cannot fit', () => {
+    const frozen = snapshot()
+    // One unbroken 60 000-character context: the planner keeps a word whole, so
+    // the context needs far more lines than one A3 page can hold and must refuse
+    // with a typed code instead of overflowing the page.
+    const impossible = 'Контекст'.repeat(7500)
+    const result = planManagedPdfPages({
+      snapshot: frozen, binding, charts: geometriesFor(frozen.positions),
+      title: DOCUMENT_TITLE, context: impossible,
+    })
+    expect(result.ok, JSON.stringify(result).slice(0, 300)).toBe(false)
+    if (result.ok) return
+    expect(result.reason).toBe('content_overflow')
+    expect(result.message.length).toBeGreaterThan(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Real pdfmake artifact
 //
 // The injected-port cases above replace the only seam (`loadPdfMake`), so they
@@ -819,6 +1072,141 @@ function pdfPageCount(bytes: string): number {
 // in the Node environment where the real encoder can produce real PDF bytes.
 // @vitest-environment node
 describe('managed dashboard PDF — real pdfmake encoder', () => {
+  /**
+   * Every string the document draws, decoded from pdfmake's compressed content
+   * streams. Asserting on raw bytes would miss the text: pdfmake 0.3.13 deflates
+   * each content stream and writes the text as UTF-16BE hex strings.
+   */
+  /**
+   * Every string the document draws, in page order.
+   *
+   * A pdfmake document embeds one subset font per weight, each with its own
+   * ToUnicode CMap, and writes text as hex glyph ids inside `<hex> ... TJ`
+   * arrays. The PDF is walked object by object, so each content stream is
+   * resolved through the CMaps of the very fonts its page resources name — a
+   * single global map would decode one weight with another weight's glyph ids.
+   */
+  function pdfDrawnText(bytes: Buffer): string {
+    const raw = bytes.toString('latin1')
+    const objects = new Map<number, string>()
+    for (const match of raw.matchAll(/(\d+) 0 obj([\s\S]*?)endobj/g)) {
+      objects.set(Number(match[1]), match[2])
+    }
+    const inflated = (body: string): string => {
+      const stream = body.match(/stream\r?\n([\s\S]*?)endstream/)
+      if (!stream) return ''
+      try {
+        return inflateSync(Buffer.from(stream[1], 'latin1')).toString('latin1')
+      } catch {
+        return ''
+      }
+    }
+    const readMap = (body: string): Map<number, string> => {
+      const cmap = new Map<number, string>()
+      const text = inflated(body)
+      for (const block of text.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
+        for (const pair of block[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
+          cmap.set(parseInt(pair[1], 16), String.fromCodePoint(parseInt(pair[2], 16)))
+        }
+      }
+      for (const block of text.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
+        for (const line of block[1].split(/[\r\n]+/)) {
+          const list = line.match(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*\[([^\]]*)\]/)
+          if (list) {
+            const low = parseInt(list[1], 16)
+            ;[...list[3].matchAll(/<([0-9A-Fa-f]+)>/g)].forEach((target, index) => {
+              cmap.set(low + index, String.fromCodePoint(parseInt(target[1], 16)))
+            })
+            continue
+          }
+          const range = line.match(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/)
+          if (!range) continue
+          const low = parseInt(range[1], 16)
+          const high = parseInt(range[2], 16)
+          const base = parseInt(range[3], 16)
+          for (let glyph = low; glyph <= high; glyph += 1) {
+            cmap.set(glyph, String.fromCodePoint(base + (glyph - low)))
+          }
+        }
+      }
+      return cmap
+    }
+    /** Resolve one page's content through the CMaps of its own font resources. */
+    const pageText = (resources: string, content: string): string[] => {
+      const maps = [...resources.matchAll(/\/(F\d+)\s+(\d+) 0 R/g)].map((font) => {
+        const definition = objects.get(Number(font[2])) ?? ''
+        const reference = definition.match(/\/ToUnicode\s+(\d+) 0 R/)
+        return { name: font[1], cmap: readMap(objects.get(Number(reference?.[1] ?? '-1')) ?? '') }
+      })
+      const pieces: string[] = []
+      for (const array of content.matchAll(/\[((?:[^[\]]|\[[^\]]*\])*)\]\s*TJ/g)) {
+        // The active font is the last `/Fx Tf` before this array.
+        const before = content.slice(0, array.index)
+        const active = [...before.matchAll(/\/(F\d+)\s+[\d.]+\s+Tf/g)].pop()?.[1]
+        const cmap = maps.find((entry) => entry.name === active)?.cmap ?? new Map<number, string>()
+        let line = ''
+        for (const hex of array[1].matchAll(/<([0-9A-Fa-f]+)>/g)) {
+          for (let index = 0; index + 4 <= hex[1].length; index += 4) {
+            line += cmap.get(parseInt(hex[1].slice(index, index + 4), 16)) ?? ''
+          }
+        }
+        pieces.push(line)
+      }
+      return pieces
+    }
+    const drawn: string[] = []
+    for (const match of raw.matchAll(/(\d+) 0 obj([\s\S]*?)endobj/g)) {
+      const body = match[2]
+      if (!/\/Type\s*\/Page\b/.test(body)) continue
+      const contentRef = body.match(/\/Contents\s+(\d+) 0 R/)?.[1]
+      const resourcesRef = body.match(/\/Resources\s+(\d+) 0 R/)?.[1]
+      if (!contentRef || !resourcesRef) continue
+      drawn.push(...pageText(objects.get(Number(resourcesRef)) ?? '', inflated(objects.get(Number(contentRef)) ?? '')))
+    }
+    return drawn.join('\n')
+  }
+
+  it('encodes the acceptance scenario as a real PDF with exactly the planned page count', async () => {
+    const frozen = acceptanceScenario()
+    const title = DOCUMENT_TITLE
+    const context = longContext(frozen)
+    const plan = titledPlan(frozen, title, context)
+    expect(plan.pageCount).toBeGreaterThanOrEqual(2)
+
+    const realBuild = requireFromFrontend('pdfmake/build/pdfmake') as RealPdfMakeBuild
+    const vfsModule = requireFromFrontend('pdfmake/build/vfs_fonts') as
+      | Record<string, string>
+      | { default: Record<string, string> }
+    const fonts = (vfsModule as { default?: Record<string, string> }).default ?? (vfsModule as Record<string, string>)
+    const encoder = createManagedDashboardPdfEncoder({
+      loadPdfMake: () => Promise.resolve({ pdfMake: realBuild, fonts }),
+    })
+    const outcome = await encoder.encode({
+      snapshot: frozen,
+      images: imageList(frozen, plan, REAL_PNG_DATA_URL),
+      viewport: { ...MANAGED_PDF_VIEWPORT },
+      plan,
+    })
+    expect(outcome.ok, JSON.stringify(outcome)).toBe(true)
+    if (!outcome.ok) throw new Error(`expected a PDF, got ${JSON.stringify(outcome)}`)
+    const bytes = Buffer.from(await outcome.blob.arrayBuffer())
+    // pdfmake's own page count equals the plan: nothing overflowed into extra pages.
+    expect(pdfPageCount(bytes.toString('latin1'))).toBe(plan.pageCount)
+    // The planned title and the context are really drawn, not merely planned.
+    const drawn = pdfDrawnText(bytes)
+    expect(drawn).toContain(title)
+    expect(drawn).toContain(context.split(' · ')[0])
+    // The unavailable chart is drawn as its own labelled card: its caption and
+    // state message are written, each wrapped to the planned lines.
+    const unavailable = plan.pages
+      .flatMap((page) => page.blocks)
+      .find((block) => block.kind === 'status' && block.position.chartId === frozen.positions[6].chartId)
+    if (!unavailable || unavailable.kind !== 'status') throw new Error('expected the unavailable chart card')
+    for (const line of [...unavailable.captionLines, ...unavailable.statusLines]) {
+      expect(drawn, line).toContain(line)
+    }
+  })
+
   it('encodes a multi-page document through the pinned pdfmake build', async () => {
     const build = requireFromFrontend('pdfmake/build/pdfmake') as RealPdfMakeBuild
     const vfsModule = requireFromFrontend('pdfmake/build/vfs_fonts') as

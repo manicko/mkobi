@@ -115,7 +115,12 @@ const CAPTION_AVERAGE_EM_PT = 0.55
 export const MANAGED_PDF_PLAN_SOURCE_WIDTH_PX = 1600
 
 /** Every contract breach the planner can report. */
-export type ManagedPdfRefusalCode = 'missing_geometry' | 'invalid_geometry' | 'chart_label_floor' | 'page_limit'
+export type ManagedPdfRefusalCode =
+  | 'missing_geometry'
+  | 'invalid_geometry'
+  | 'chart_label_floor'
+  | 'content_overflow'
+  | 'page_limit'
 
 /** An actionable refusal; there is no page plan and therefore no PDF bytes. */
 export interface ManagedPdfPlanRefusal {
@@ -153,8 +158,21 @@ export interface ManagedPdfPlanInput {
   binding: DashboardPackageBinding
   /** One measured logical size per drawable chart, keyed by chart id. */
   charts: Readonly<Record<string, ManagedPdfChartGeometry>>
-  /** A caller-supplied context line shown above the first page's charts. */
-  headline?: string | null
+  /**
+   * The document title, rendered once as the first page's first block.
+   *
+   * Building it from the frozen snapshot here — rather than letting the encoder
+   * prepend it — is what keeps the page budget honest: whatever the title wraps
+   * to on a narrow page width is reserved by the plan before any figure is fitted.
+   */
+  title?: string | null
+  /**
+   * The full active context of the export, rendered once below the title.
+   *
+   * The caller assembles it from the frozen snapshot (audience, palette, period,
+   * categories, measure and the rest); the planner wraps and reserves it whole.
+   */
+  context?: string | null
   /** The page cap; defaults to {@link MANAGED_PDF_LIMITS.maxPages}. */
   maxPages?: number
 }
@@ -177,6 +195,14 @@ export interface ManagedPdfHeadingBlock {
   kind: 'heading'
   sectionId: string
   heading: string
+}
+
+/** The document title block; measured once, rendered once. */
+export interface ManagedPdfTitleBlock {
+  kind: 'title'
+  text: string
+  lines: readonly string[]
+  heightPt: number
 }
 
 /** A page-level context block (headline, filters or selected metric). */
@@ -204,10 +230,13 @@ export interface ManagedPdfStatusBlock {
   caption: string
   statusText: string
   captionLines: readonly string[]
+  /** The state message wrapped to the content width, exactly as measured. */
+  statusLines: readonly string[]
   heightPt: number
 }
 
 export type ManagedPdfBlock =
+  | ManagedPdfTitleBlock
   | ManagedPdfHeadingBlock
   | ManagedPdfContextBlock
   | ManagedPdfChartBlock
@@ -251,6 +280,8 @@ const REFUSAL_MESSAGES: Record<ManagedPdfRefusalCode, string> = {
   invalid_geometry: 'A chart image has an unusable measured size, so the dashboard PDF was cancelled.',
   chart_label_floor:
     'A chart would be placed too small to keep its labels readable. Refine the selection before exporting.',
+  content_overflow:
+    'The title and context need more room than one page allows, so the dashboard PDF was cancelled.',
   page_limit: 'The dashboard needs more pages than the export limit allows, so the PDF was cancelled.',
 }
 
@@ -277,11 +308,48 @@ function textWidthPt(text: string, sizePt: number): number {
 }
 
 /**
- * Wrap text to ``widthPt`` at ``sizePt`` into complete words.
+ * The width one planned line occupies at its planned type size.
+ *
+ * The planner's own measurement, exported for a headless caller that must
+ * verify a plan fits the page without a browser: asserting with a second
+ * estimate would let a clipped line pass.
+ */
+export function managedPdfLineWidthPt(text: string, sizePt: number): number {
+  return textWidthPt(text, sizePt)
+}
+
+/**
+ * Break one word that is wider than the whole line into maximal runs that fit.
  *
  * A word wider than the slot is kept whole on its own line (nothing is dropped);
  * only whitespace is a break opportunity, so a caption stays exactly the
- * declared label.
+ * declared label. This helper is the one exception: an overlong token would
+ * otherwise be planned as a line wider than the page and the rendered document
+ * would clip it, so such a token is split at code-point boundaries, which never
+ * splits a surrogate pair.
+ */
+function splitOverlongWord(word: string, widthPt: number, sizePt: number): string[] {
+  const characters = Array.from(word)
+  const runs: string[] = []
+  let current = ''
+  for (const character of characters) {
+    if (current.length > 0 && textWidthPt(current + character, sizePt) > widthPt) {
+      runs.push(current)
+      current = character
+    } else {
+      current += character
+    }
+  }
+  if (current.length > 0) runs.push(current)
+  return runs
+}
+
+/**
+ * Wrap text to ``widthPt`` at ``sizePt`` into complete words.
+ *
+ * No planned line is ever wider than ``widthPt``: a word that does not fit is
+ * split by {@link splitOverlongWord}. Only whitespace is a break opportunity
+ * between words, so a caption stays exactly the declared label.
  */
 function wrapText(text: string, widthPt: number, sizePt: number): string[] {
   const words = text.split(/\s+/).filter((word) => word.length > 0)
@@ -298,7 +366,10 @@ function wrapText(text: string, widthPt: number, sizePt: number): string[] {
     }
   }
   if (current.length > 0) lines.push(current)
-  return lines
+  // No planned line may ever be wider than the page: an overlong word is split.
+  return lines.flatMap((line) =>
+    textWidthPt(line, sizePt) > widthPt ? splitOverlongWord(line, widthPt, sizePt) : [line],
+  )
 }
 
 function textHeightPt(text: string, sizePt: number): number {
@@ -572,6 +643,7 @@ function statusBlock(position: ManagedExportPosition): ManagedPdfStatusBlock {
     caption: position.label,
     statusText,
     captionLines: Object.freeze(wrapText(position.label, contentWidthPt(), MANAGED_PDF_TYPE.chartLabelPt)),
+    statusLines: Object.freeze(wrapText(statusText, contentWidthPt(), MANAGED_PDF_TYPE.chartLabelPt)),
     heightPt: caption + text,
   }
 }
@@ -583,6 +655,16 @@ function contextBlock(headline: string | null | undefined): ManagedPdfContextBlo
     sectionId: null,
     lines: Object.freeze(wrapText(headline, contentWidthPt(), MANAGED_PDF_TYPE.contextPt)),
     heightPt: textHeightPt(headline, MANAGED_PDF_TYPE.contextPt),
+  }
+}
+
+function titleBlock(title: string | null | undefined): ManagedPdfTitleBlock | null {
+  if (!title) return null
+  return {
+    kind: 'title',
+    text: title,
+    lines: Object.freeze(wrapText(title, contentWidthPt(), MANAGED_PDF_TYPE.titlePt)),
+    heightPt: textBlockHeightPt(title, MANAGED_PDF_TYPE.titlePt),
   }
 }
 
@@ -601,6 +683,38 @@ function placeUnit(page: DraftPage, cost: UnitCost): void {
 // ---------------------------------------------------------------------------
 // Public entry point
 // ---------------------------------------------------------------------------
+
+/**
+ * The document title of a managed dashboard export.
+ *
+ * It is a constant of the product's layout, not of the planner: the planner
+ * measures whatever title it is given, and this module names the one title the
+ * dashboard ships so the corpus and the caller cannot drift apart.
+ */
+export const MANAGED_PDF_DOCUMENT_TITLE = 'Рынок и динамика — панель показателей'
+
+/**
+ * The full active context of an export, built from the frozen snapshot.
+ *
+ * One string, complete: audience, palette, structure year, period, categories,
+ * measure, rating type, profile year and dimension mode. Every value comes from
+ * the snapshot's frozen labels, so the context a reader sees is exactly the
+ * projection embedded in `info`, never a re-derived selection.
+ */
+export function managedPdfSnapshotContext(snapshot: ManagedExportSnapshotV1): string {
+  const { labels, date_from, date_to, structure_year, dimension_mode } = snapshot.metadata
+  return [
+    `Аудитория: ${labels.audience}`,
+    `Палитра: ${labels.palette}`,
+    `Год структуры: ${structure_year ?? '—'}`,
+    `Период: ${date_from ?? '—'} — ${date_to ?? '—'}`,
+    `Категории: ${labels.categories}`,
+    `Показатель: ${labels.measure}`,
+    `Тип рейтинга: ${labels.rating_type}`,
+    `Профильный год: ${labels.profile_year}`,
+    `Режим измерений: ${dimension_mode}`,
+  ].join(' · ')
+}
 
 /**
  * Plan the declared rows onto an ordered A3 landscape page plan.
@@ -628,10 +742,17 @@ export function planManagedPdfPages(input: ManagedPdfPlanInput): ManagedPdfPlanR
   let page = emptyPage()
   pages.push(page)
 
-  const headline = contextBlock(input.headline)
-  if (headline) {
-    page.blocks.push(headline)
-    page.usedHeightPt = headline.heightPt
+  // The title and the full context are planned content: they occupy the first
+  // page's height budget before any row is fitted, so a long context shrinks the
+  // figures (and can refuse) instead of growing an unplanned page.
+  const opening = [titleBlock(input.title), contextBlock(input.context)].filter(
+    (block): block is ManagedPdfTitleBlock | ManagedPdfContextBlock => block !== null,
+  )
+  for (const [index, block] of opening.entries()) {
+    const gap = index > 0 ? MANAGED_PDF_CHART_GAP_PT : 0
+    if (page.usedHeightPt + gap + block.heightPt > fullHeight) return refuse('content_overflow')
+    page.usedHeightPt += gap + block.heightPt
+    page.blocks.push(block)
   }
 
   for (const row of rows) {

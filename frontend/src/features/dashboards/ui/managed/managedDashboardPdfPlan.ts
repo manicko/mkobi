@@ -14,6 +14,8 @@
 import type { DashboardPackageBinding } from '../../../../shared/types/api.types'
 import type { ManagedExportSnapshotV1 } from '../../model/managedDashboardExport'
 import {
+  MANAGED_PDF_DOCUMENT_TITLE,
+  managedPdfSnapshotContext,
   planManagedPdfPages,
   type ManagedPdfChartGeometry,
   type ManagedPdfPlanResult,
@@ -86,5 +88,11 @@ export function planManagedDashboardPdf(
   binding: DashboardPackageBinding,
   snapshot: ManagedExportSnapshotV1,
 ): ManagedPdfPlanResult {
-  return planManagedPdfPages({ snapshot, binding, charts: managedDashboardPdfGeometry(snapshot) })
+  return planManagedPdfPages({
+    snapshot,
+    binding,
+    charts: managedDashboardPdfGeometry(snapshot),
+    title: MANAGED_PDF_DOCUMENT_TITLE,
+    context: managedPdfSnapshotContext(snapshot),
+  })
 }

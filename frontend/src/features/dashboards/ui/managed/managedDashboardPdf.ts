@@ -55,15 +55,17 @@ import {
 } from '../../model/managedDashboardExportSnapshot'
 import {
   MANAGED_PDF_CHART_GAP_PT,
+  MANAGED_PDF_DOCUMENT_TITLE,
   MANAGED_PDF_LIMITS,
   MANAGED_PDF_PAGE,
   MANAGED_PDF_TYPE,
+  managedPdfSnapshotContext,
   planManagedPdfPages,
   type ManagedPdfChartBlock,
   type ManagedPdfChartGeometry,
   type ManagedPdfPage,
-  type ManagedPdfPagePlan,
   type ManagedPdfStatusBlock,
+  type ManagedPdfPagePlan,
 } from '../../model/managedDashboardPdfPlan'
 
 export { MANAGED_PDF_PAGE, MANAGED_PDF_TYPE }
@@ -441,47 +443,52 @@ function imageLeaf(block: ManagedPdfChartBlock): ManagedPdfContentLeaf {
 }
 
 /**
- * A status card: the caption above the state's own message, both plain text.
+ * A status card: the state's own message in a filled panel, preceded by its
+ * caption, both as separate plain leaves.
  *
  * A non-drawable position is never an empty image: it keeps its declared slot as
- * a filled panel whose text is extractable exactly like a caption.
+ * a filled panel whose text is extractable exactly like a caption. The caption
+ * and the status are two leaves rather than one `\n`-joined string, because a
+ * control character is not drawable by the bundled font and would refuse the
+ * whole document.
  */
-function statusCard(block: ManagedPdfStatusBlock): ManagedPdfContentLeaf {
-  return {
-    text: `${block.caption}\n${block.statusText}`,
-    noWrap: false,
+function statusCard(block: ManagedPdfStatusBlock): ManagedPdfContentLeaf[] {
+  const card = {
     preserveLeadingSpaces: true,
     fontSize: MANAGED_PDF_TYPE.chartLabelPt,
     lineHeight: MANAGED_PDF_TYPE.lineHeight,
     fillColor: MANAGED_PDF_PANEL_FILL,
     margin: [MANAGED_PDF_CHART_GAP_PT, MANAGED_PDF_CHART_GAP_PT],
   }
-}
-
-/** The context block that opens the first page: the exported selection, in words. */
-function contextLines(snapshot: ManagedExportSnapshotV1): string[] {
-  const { metadata } = snapshot
   return [
-    `Аудитория: ${metadata.labels.audience} · Палитра: ${metadata.labels.palette} · Год структуры: ${metadata.structure_year ?? '—'}`,
-    `Период: ${metadata.date_from ?? '—'} — ${metadata.date_to ?? '—'} · Категории: ${metadata.labels.categories} · Показатель: ${metadata.labels.measure}`,
+    ...block.captionLines.map((line) => ({ text: line, noWrap: true, ...card })),
+    ...block.statusLines.map((line) => ({ text: line, noWrap: true, ...card })),
   ]
 }
 
-/** The content leaves of one planned page, in the plan's block order. */
+/** The document-info title; the rendered page title is planned content, not this. */
+const DOCUMENT_INFO_TITLE = 'Рынок и динамика — панель показателей'
+
+/**
+ * The content leaves of one planned page, in the plan's block order.
+ *
+ * The title, the full context and every caption were measured by the planner
+ * into the page's height budget, so this function renders *exactly* the planned
+ * content: each title/context/caption line becomes its own `noWrap` leaf at the
+ * planned typography, and the encoder never appends a title or context it did
+ * not plan (that would overflow the page the plan fitted) and never lets
+ * pdfmake re-wrap a caption (that would overflow the caption's reserved space).
+ */
 function plannedPageLeaves(
   page: ManagedPdfPage,
-  firstPage: boolean,
-  snapshot: ManagedExportSnapshotV1,
   images: ReadonlyMap<string, string>,
 ): ManagedPdfContentLeaf[] {
   const leaves: ManagedPdfContentLeaf[] = []
-  if (firstPage) {
-    leaves.push(
-      textLeaf('Рынок и динамика — панель показателей', { fontSize: MANAGED_PDF_TYPE.titlePt, bold: true }),
-      ...contextLines(snapshot).map((line) => textLeaf(line, CONTEXT_STYLE)),
-    )
-  }
   for (const block of page.blocks) {
+    if (block.kind === 'title') {
+      leaves.push(...block.lines.map((line) => textLeaf(line, TITLE_STYLE)))
+      continue
+    }
     if (block.kind === 'heading') {
       leaves.push(headingLeaf(block.heading))
       continue
@@ -491,12 +498,12 @@ function plannedPageLeaves(
       continue
     }
     if (block.kind === 'status') {
-      leaves.push(statusCard(block))
+      leaves.push(...statusCard(block))
       continue
     }
     const dataUrl = images.get(block.position.chartId)
     if (dataUrl === undefined) throw new ManagedPdfError(`No rendered image for chart ${block.position.chartId}.`)
-    leaves.push(textLeaf(block.caption, CAPTION_STYLE), imageLeaf(block))
+    leaves.push(...block.captionLines.map((line) => textLeaf(line, CAPTION_STYLE)), imageLeaf(block))
   }
   return leaves
 }
@@ -550,7 +557,7 @@ export function managedPdfDocumentDefinition(input: ManagedPdfDefinitionInput): 
 
   const content: ManagedPdfPageNode[] = []
   input.plan.pages.forEach((page, index) => {
-    const leaves = plannedPageLeaves(page, index === 0, input.snapshot, images)
+    const leaves = plannedPageLeaves(page, images)
     // pdfmake 0.3.13 rejects a bare nested `{ content }` node as a page
     // (`Unrecognized document structure`) and accepts a `stack` of leaves, so
     // the planned vertical order of a page is its stack. Every page after the
@@ -564,7 +571,7 @@ export function managedPdfDocumentDefinition(input: ManagedPdfDefinitionInput): 
     pageMargins: MANAGED_PDF_PAGE.marginPt,
     info: Object.freeze({
       [MANAGED_DASHBOARD_PDF_SNAPSHOT_KEY]: input.snapshot.serialized,
-      Title: 'Рынок и динамика — панель показателей',
+      Title: DOCUMENT_INFO_TITLE,
     }),
     defaultStyle: Object.freeze({
       font: 'Roboto',
@@ -701,7 +708,13 @@ export interface ManagedPdfEncoderOptions {
 function planFromSnapshot(request: ManagedPdfEncodeRequest): ManagedPdfPagePlan | null {
   const { binding, charts } = request
   if (!binding || !charts) return null
-  const result = planManagedPdfPages({ snapshot: request.snapshot, binding, charts })
+  const result = planManagedPdfPages({
+    snapshot: request.snapshot,
+    binding,
+    charts,
+    title: MANAGED_PDF_DOCUMENT_TITLE,
+    context: managedPdfSnapshotContext(request.snapshot),
+  })
   return result.ok ? result : null
 }
 /** A lazy load that succeeded: the pdfmake surface and the bundled font coverage. */
