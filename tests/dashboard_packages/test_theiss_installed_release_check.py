@@ -5,12 +5,13 @@ stay isolated and obvious:
 
 * The **release acceptance** tests build the wheel from this checkout, install
   it into a fresh virtual environment that never sees the source tree, and ask
-  the installed distribution to load its own resources. One defect makes the
-  artefact assertions red today: ``pyproject.toml`` declares
-  ``namespaces = false`` while ``src/mkobi`` has no ``__init__.py``, so
-  setuptools discovers zero packages and ships an empty wheel. The defect is
-  reported from here, never patched from here (a packaging change needs its own
-  task), and each assertion is ordered so the first failure names the cause.
+  the installed distribution to load its own resources. They assert the positive
+  contract: the artefact must carry the packages, the handlers and every declared
+  Theiss resource. The empty-artefact case is kept as a negative unit case, so a
+  regression to a metadata-only wheel fails rather than silently passing.
+* The **wheel membership** tests build a clean offline wheel from a synthetic
+  copy of the candidate and inspect its member list, so the packaging defect is
+  caught by what the artefact contains, not by what the source tree can import.
 * The **library behaviour** tests cover the rest of the task: missing resource,
   processor mismatch, MIME refusal and sanitised evidence. They exercise the
   loader, the registry and the pinned report contract against the source
@@ -19,6 +20,7 @@ stay isolated and obvious:
 
 import hashlib
 import json
+import subprocess
 import sys
 import time
 import zipfile
@@ -131,8 +133,8 @@ def _write_wheel(
 # --- Release acceptance ------------------------------------------------------
 
 
-def test_release_acceptance_reports_the_empty_packaging_defect(tmp_path: Path) -> None:
-    """The installed wheel is a real release check, and today it must fail loudly.
+def test_installed_release_acceptance_ships_and_loads_the_package(tmp_path: Path) -> None:
+    """The installed wheel is a real release: it ships the package and loads it.
 
     Each stage is reported with its evidence and asserted in diagnosis order:
     a build problem fails first, then an install problem, then the source guard,
@@ -169,25 +171,27 @@ def test_release_acceptance_reports_the_empty_packaging_defect(tmp_path: Path) -
     assert guard["sys_path_entries"] == []
     assert guard["base_interpreter_imports_mkobi"] is False
 
-    # THE DEFECT. An empty wheel is reported as empty, never disguised as a
-    # successful import that quietly read the source tree.
+    # The positive contract. An empty wheel is reported as empty, never
+    # disguised as a successful import that quietly read the source tree.
     python_members = _int(wheel, "python_members")
     json_members = _int(wheel, "json_members")
-    assert python_members > 0 and json_members > 0, (
+    assert python_members > 0 and json_members >= len(SIX_RESOURCE_FILES), (
         "the built wheel carries no package "
         f"({_int(wheel, 'wheel_bytes')} bytes, {python_members} .py, "
         f"{json_members} .json): pyproject.toml sets "
         "`[tool.setuptools.packages.find] namespaces = false` while src/mkobi "
-        "has no __init__.py, so setuptools discovers no package. Fixing it is a "
-        "separate packaging task, not part of task 026."
+        "has no __init__.py, so setuptools discovers no package. The finder "
+        "must enable namespace discovery."
     )
 
     probe = _stage(report, check.ReleaseStage.IMPORT_PROBE)
     assert probe["status"] == "ok", probe
     # The installed import resolved from this run's own venv, not the checkout.
+    # The report is sanitised, so the owned root is the fixed marker.
     assert guard["imported_from"] == guard["installed_site_packages"]
-    assert _text(guard, "imported_from").startswith(
-        str(tmp_path / "release" / "installed" / "lib")
+    assert _text(guard, "imported_from").startswith(check.REDACTED)
+    assert "/release/installed/lib/python3.12/site-packages/mkobi" in _text(
+        guard, "imported_from"
     )
     assert (
         probe["package_key"],
@@ -203,8 +207,21 @@ def test_release_acceptance_reports_the_empty_packaging_defect(tmp_path: Path) -
     assert probe["processor"] == check.PINNED_PROCESSOR
     assert probe["mime_verdict"] == "ok"
     assert _texts(probe, "mime_types") == list(check.PINNED_MIME_TYPES)
-    # The installed resources are the same candidate the source layout has.
-    assert probe["resource_sha256"] == check.resource_digests(PACKAGE_ROOT)
+    # The installed resources round-trip through this catalogue: every pinned
+    # file is in the wheel, and every file the installed manifest names has the
+    # same bytes as the source candidate. The manifest does not list itself, so
+    # it is compared through that catalogue, not through the probe's digest map.
+    installed = probe["resource_sha256"]
+    assert isinstance(installed, dict)
+    source = check.resource_digests(PACKAGE_ROOT)
+    assert set(installed) == set(source) - {"manifest.json"}
+    assert installed == {name: source[name] for name in installed}
+    resources = {
+        name.rsplit("/", 1)[1]
+        for name in zipfile.ZipFile(wheel_files[0]).namelist()
+        if "/theiss/" in name and name.endswith(".json")
+    }
+    assert resources == SIX_RESOURCE_FILES
 
 
 def test_installed_resources_match_the_source_candidate() -> None:
@@ -607,3 +624,138 @@ def test_subprocess_runner_enforces_its_timeout(tmp_path: Path) -> None:
     assert timed_out.timed_out is True
     assert timed_out.returncode == 124
     assert timed_out.ok is False
+
+
+# --- Wheel membership is a release contract ----------------------------------
+
+# The implicit namespace layout ships these top-level modules. The contract names
+# them because a finder that drops the implicit root still builds a wheel and
+# still installs it, it just installs nothing that runs.
+WHEEL_TOP_LEVEL_MODULES: tuple[str, ...] = (
+    "app.py",
+    "config.py",
+    "main.py",
+    "rq_worker_wrapper.py",
+    "startup.py",
+)
+WHEEL_SUBPACKAGES: tuple[str, ...] = (
+    "api",
+    "dashboard_packages",
+    "data",
+    "db",
+    "services",
+    "workers",
+)
+
+
+def _wheel_builder() -> str:
+    """The interpreter that owns pip: the base interpreter, not the app venv."""
+    base = getattr(sys, "_base_executable", "") or str(
+        Path(sys.base_prefix) / ("python.exe" if sys.platform == "win32" else "bin/python")
+    )
+    return base if Path(base).is_file() else sys.executable
+
+
+def _wheel_members(wheel_path: Path) -> frozenset[str]:
+    """The member names a wheel really carries, read from its archive."""
+    with zipfile.ZipFile(wheel_path) as archive:
+        return frozenset(archive.namelist())
+
+
+def _build_wheel_for_members(tmp_path: Path) -> Path:
+    """Build the wheel from a synthetic copy of the candidate.
+
+    ``pip wheel`` with build isolation is the documented artefact builder
+    (``uv build`` where uv exists). It runs on the base interpreter because the
+    application venv the suite runs in does not carry pip.
+    """
+    workspace = check.prepare_workspace(tmp_path / "candidate", REPOSITORY_ROOT)
+    wheels = tmp_path / "wheels"
+    completed = subprocess.run(
+        [_wheel_builder(), "-m", "pip", "wheel", "--no-deps", "-q", "-w", str(wheels), str(workspace)],
+        cwd=workspace,
+        capture_output=True,
+        check=False,
+        timeout=CONTENT_TIMEOUT_S,
+    )
+    assert completed.returncode == 0, completed.stderr.decode("utf-8", "replace")
+    built = sorted(wheels.glob("*.whl"))
+    assert len(built) == 1, [path.name for path in built]
+    return built[0]
+
+
+def _missing_runtime_members(members: frozenset[str]) -> list[str]:
+    """The declared entry points a wheel does not carry, in contract order."""
+    required = (
+        *(f"mkobi/{name}" for name in WHEEL_TOP_LEVEL_MODULES),
+        "mkobi/dashboard_packages/theiss/preprocessing.py",
+        "mkobi/dashboard_packages/theiss/manifest.json",
+        "mkobi/workers/ingestion_batch_worker.py",
+    )
+    return [name for name in required if name not in members]
+
+
+def test_packages_find_configures_namespace_discovery() -> None:
+    """The finder must not require regular packages for the implicit root."""
+    document = check.tomllib_loads(
+        (REPOSITORY_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    setuptools = document["tool"]["setuptools"]
+    assert isinstance(setuptools, dict)
+    find = setuptools["packages"]["find"]
+    assert isinstance(find, dict)
+    assert find["where"] == ["src"]
+    assert find["include"] == ["mkobi", "mkobi.*"]
+    assert find["namespaces"] is True
+    assert setuptools["package-data"]["mkobi.dashboard_packages.theiss"] == ["*.json"]
+
+
+def test_built_wheel_ships_every_package_and_declared_resource(tmp_path: Path) -> None:
+    """A clean wheel carries the packages, the handlers and all six resources."""
+    members = _wheel_members(_build_wheel_for_members(tmp_path))
+    missing = _missing_runtime_members(members)
+    assert missing == [], f"wheel is missing {missing}"
+    for package in WHEEL_SUBPACKAGES:
+        assert any(name.startswith(f"mkobi/{package}/") for name in members), package
+    resources = {
+        name.rsplit("/", 1)[1]
+        for name in members
+        if "/theiss/" in name and name.endswith(".json")
+    }
+    assert resources == SIX_RESOURCE_FILES
+
+
+def test_empty_wheel_fails_the_same_membership_contract(tmp_path: Path) -> None:
+    """An empty artefact is rejected by the same assertions, not skipped."""
+    members = _wheel_members(_write_wheel(tmp_path, []))
+    assert not set(WHEEL_TOP_LEVEL_MODULES).issubset(members)
+    assert not any(name.endswith(".py") for name in members)
+    assert not any("/theiss/" in name for name in members)
+
+
+def test_a_wheel_without_the_runtime_entry_point_is_rejected(tmp_path: Path) -> None:
+    """A wheel that drops the ingestion worker carries resources but cannot run.
+
+    This is the failure mode that matters for a release: the resource files can
+    be present while the code that consumes them is missing, so membership is
+    asserted on the entry points too, not only on the data files.
+    """
+    resources = [
+        (f"mkobi/dashboard_packages/theiss/{name}", (PACKAGE_ROOT / name).read_bytes())
+        for name in check.PINNED_RESOURCES
+    ]
+    every_member = [
+        (f"mkobi/{name}", b"") for name in WHEEL_TOP_LEVEL_MODULES
+    ] + list(resources)
+    with_worker = _write_wheel(tmp_path / "complete", every_member + [
+        ("mkobi/dashboard_packages/theiss/preprocessing.py", b""),
+        ("mkobi/workers/ingestion_batch_worker.py", b""),
+    ])
+    without_worker = _write_wheel(tmp_path / "incomplete", every_member)
+    assert _missing_runtime_members(_wheel_members(with_worker)) == []
+    assert _missing_runtime_members(_wheel_members(without_worker)) == [
+        "mkobi/dashboard_packages/theiss/preprocessing.py",
+        "mkobi/workers/ingestion_batch_worker.py",
+    ]
+
+

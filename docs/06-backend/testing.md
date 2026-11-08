@@ -444,35 +444,34 @@ by selecting the uuid-suffixed addresses it created, never a global row count.
 
 ## Known deliberate red signals
 
-Two non-green signals are expected on this repository. They are documented so a
-future maintainer does not read them as random failures, flakes, or a broken
-branch. Neither is fixed by "making the test pass".
+One non-green signal is expected on this repository. It is documented so a
+future maintainer does not read it as a random failure, a flake, or a broken
+branch. It is not fixed by "making the test pass".
 
 | Signal | Where it appears | Status | Tracking |
 |---|---|---|---|
-| Packaging defect red | `tests/dashboard_packages/test_theiss_installed_release_check.py::test_release_acceptance_reports_the_empty_packaging_defect` fails | **Open defect** — the published wheel is empty | [Open defect — the built wheel ships no package](#open-defect--the-built-wheel-ships-no-package) |
 | Task 028 blocker | no code or test change; `.ai/tasks/todo/028-apply-approved-import-bounds.md` stays `status: blocked` | **Blocked on an external input** — the Codex-owned `G-SIZING` sizing manifest does not exist | `.ai/plans/27-theiss-dv2-task-batch-roadmap.md` §2 and §3.2 |
 
 Consequences for a targeted run:
 
-- `.\Makefile.ps1 test-select tests/dashboard_packages -q` ends `1 failed, N passed`
-  while the defect is open. The one failure is the packaging report.
-- The full suite (`.\Makefile.ps1 test`) is therefore **not** green: the same module
-  fails there too. Do not suppress or `xfail` it — seeing red is the point of the
-  test until the packaging is fixed.
+- `.\Makefile.ps1 test-select tests/dashboard_packages -q` has no expected
+  failure. The installed-release module is green: the wheel it builds and
+  installs carries every package, the handlers and all six Theiss resources
+  (below).
 - The 028 blocker produces no failing test. Its only evidence commit is a
   coherence check of the existing limits (`tests/test_config.py`); the sizing
   manifest it needs is a human/Codex decision, not an implementable change.
 
-### Open defect — the built wheel ships no package
+### Closed defect — the built wheel ships the package
 
-**Symptom.** `pip wheel` of this repository produces a wheel of about 3.9 KB that
-contains the `dist-info` directory and nothing else: zero `.py` files and zero
-`.json` resources. Installed into a clean environment that wheel cannot import
-`mkobi`, and `mkobi.dashboard_packages.theiss` (and its six JSON files) is absent,
-so a packaged deployment cannot load the trusted Theiss resource.
+**Symptom (fixed).** `pip wheel` of this repository used to produce a wheel of
+about 3.9 KB containing the `dist-info` directory and nothing else: zero `.py`
+files and zero `.json` resources. Installed into a clean environment that wheel
+could not import `mkobi`, and `mkobi.dashboard_packages.theiss` (and its six JSON
+files) was absent, so a packaged deployment could not load the trusted Theiss
+resource.
 
-**Cause.** `pyproject.toml` declares
+**Cause.** `pyproject.toml` declared
 
 ```toml
 [tool.setuptools.packages.find]
@@ -483,37 +482,38 @@ namespaces = false
 
 while `src/mkobi/` has **no** `__init__.py` (`src/mkobi/settings/` and
 `src/mkobi/workers/` likewise have none). With `namespaces = false`, setuptools
-discovers only regular packages — that is, directories with an `__init__.py` — and
-finds no top-level `mkobi` package, so nothing under `src/mkobi/` is shipped. The
-subpackages that *do* carry an `__init__.py` are never reached because their parent
-is not discovered.
+discovered only regular packages — directories with an `__init__.py` — and found
+no top-level `mkobi` package, so nothing under `src/mkobi/` was shipped.
 
-**Why it is masked.** The development and test images install the project
+**Fix.** `[tool.setuptools.packages.find]` now sets `namespaces = true`, so the
+implicit namespace root and its subpackages are discovered. The layout itself is
+unchanged and `[tool.setuptools.package-data] "mkobi.dashboard_packages.theiss" =
+["*.json"]` is untouched.
+
+**Observed result.** `uv build --offline --wheel` produces
+`mkobi-1.0.8-py3-none-any.whl` with **154 members**: **143** `.py` files,
+**6** `.json` resources, `mkobi/app.py`, `mkobi/main.py`,
+`mkobi/workers/ingestion_batch_worker.py` and
+`mkobi/dashboard_packages/theiss/preprocessing.py`. The same result is asserted
+from a synthetic copy of the candidate through `pip wheel`.
+
+**Where the contract lives.** `tests/dashboard_packages/test_theiss_installed_release_check.py`
+asserts it twice. `test_built_wheel_ships_every_package_and_declared_resource`
+builds a clean wheel and checks its member list;
+`test_installed_release_acceptance_ships_and_loads_the_package` builds the wheel,
+installs it into a fresh virtual environment outside the checkout, and asks the
+installed distribution to load its own resources. The empty-artefact case is kept
+as `test_empty_wheel_fails_the_same_membership_contract`, so a regression to a
+metadata-only wheel fails instead of silently passing.
+
+**Why it was masked.** The development and test images install the project
 **editable** (the `uv`/`pyproject.toml` source layout puts `src/` on the import
 path), so `import mkobi` succeeds from the working tree and the container never
-exercises the built wheel. Only the installed-release harness
-(`tests/dashboard_packages/theiss_installed_release_check.py`), which builds the
+exercises the built wheel. Only the installed-release harness, which builds the
 wheel from a copy and installs it into a fresh virtual environment outside the
-checkout, observes the real artifact.
-
-**Where the defect is reported.** The failing test named above. It fails loudly
-with the member counts and the `namespaces = false` / missing `__init__.py`
-explanation, and it refuses to pass against the source tree. It is a defect
-report, not a broken assertion.
-
-**Fix (separate packaging task; not part of the Theiss V2 batch).** Choose **one**:
-
-1. Remove `namespaces = false` from `pyproject.toml`, so setuptools discovers
-   `src/mkobi` (and its subpackages) as a namespace package; or
-2. Add `src/mkobi/__init__.py` (and `src/mkobi/settings/__init__.py`,
-   `src/mkobi/workers/__init__.py` if those are intended as regular packages) and
-   keep `namespaces = false`.
-
-Then rebuild the wheel, confirm the six Theiss JSON resources are present
-(`package-data` already declares
-`"mkobi.dashboard_packages.theiss" = ["*.json"]`), and re-run the harness. Only
-then is the installed-wheel evidence for `G-INSTALLED` real. Do **not** patch
-`pyproject.toml` from inside a task that is forbidden to change packaging.
+checkout, observes the real artifact. That harness is still the required
+**installed release gate** — see
+[Deployment → Package artefact](../10-deployment/deployment.md#package-artefact-installed-release-gate).
 
 ## Cross-References
 

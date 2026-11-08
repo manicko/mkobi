@@ -391,12 +391,11 @@ Current counts (for cross-reference; corrected per the migration plan validation
 | `tests/api/` | 1 |
 | `tests/core/` | 1 |
 
-One module in `tests/dashboard_packages/` is a deliberate red:
-`test_theiss_installed_release_check.py::test_release_acceptance_reports_the_empty_packaging_defect`
-reports an open packaging defect (see
+The installed-release harness is green: the wheel it builds and installs carries
+every package, the handlers and all six Theiss resources, and the empty-artefact
+case stays as a negative unit test. No module in `tests/dashboard_packages/` is a
+deliberate red any more (see
 [Testing → Known deliberate red](../06-backend/testing.md#known-deliberate-red-signals)).
-A targeted run over `tests/dashboard_packages` therefore ends `1 failed, N passed`
-while the defect is open; that one failure is the report, not a flake.
 
 > The operation tables above are **not** affected by that defect and were not
 > changed by the Theiss V2 resource work: no route was added, renamed or removed
@@ -454,8 +453,7 @@ by `(path, method)`. Two consecutive runs produce byte-identical output.
 - [Agent verification playbook](agent-verification-playbook.md) — the executable
   recipes for calling each capability end-to-end without a browser.
 - [Testing](../06-backend/testing.md) — the browserless verification tiers,
-  per-run test databases, and the known deliberate reds (packaging defect, 028
-  blocker).
+  per-run test databases, the closed packaging defect and the 028 blocker.
 - [Frontend Architecture → Managed V2 surface](../07-frontend/architecture.md#managed-v2-surface)
   — the export commands, the managed batch controller and the cache fence that
   back the client-side table above.

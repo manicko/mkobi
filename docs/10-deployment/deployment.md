@@ -607,7 +607,7 @@ close the gap — a pre-accept byte check expressed against the resolved upload
 directory — is phase 06's `FAB-5`; this section owns the **budget** figure and
 its derivation, per the ceiling-versus-budget separation (`C11-7`).
 
-### Package artefact (open defect: the built wheel ships no package)
+### Package artefact (installed release gate)
 
 The Theiss dashboard definition is a packaged resource under
 `src/mkobi/dashboard_packages/theiss/` (`manifest.json` version `2.0.0` with the
@@ -616,27 +616,38 @@ The Theiss dashboard definition is a packaged resource under
 no checkout on the import path, so a distribution built with `pip wheel` or
 `uv build` must actually contain those files.
 
-**It does not, today.** Building the wheel from this repository produces an
-artefact of roughly 3.9 KB carrying only `dist-info`, with **zero** `.py` files and
-**zero** `.json` resources. A deployment that installed that wheel could not
-import `mkobi` or load the Theiss resource. The defect, its exact cause, and the
-fix are documented once in
-[Testing → Open defect — the built wheel ships no package](../06-backend/testing.md#open-defect--the-built-wheel-ships-no-package);
-this section only records the deployment consequence.
+**It does.** `uv build --offline --wheel` produces `mkobi-1.0.8-py3-none-any.whl`
+with **154 members**: **143** `.py` files (including `mkobi/app.py`,
+`mkobi/main.py` and `mkobi/workers/ingestion_batch_worker.py`), the Theiss
+processor `mkobi/dashboard_packages/theiss/preprocessing.py`, and all **six**
+Theiss JSON resources. Until the packaging finder was corrected the wheel was a
+3.9 KB metadata-only artefact; the cause, the fix and the observed result are
+recorded once in
+[Testing → Closed defect — the built wheel ships the package](../06-backend/testing.md#closed-defect-the-built-wheel-ships-the-package);
+this section records the deployment consequence and the gate that keeps it true.
 
-- **Why images still work.** The dev, test, and production images install the
-  project **editable** from `src/`, not from a built wheel, so the application and
-  the packaged resource resolve from the mounted source tree. The container
-  runtime is therefore unaffected today.
-- **What is affected.** Any path that consumes a built artefact — an installed
-  wheel, a `pip install` of a release, or the installed-release acceptance check
-  `tests/dashboard_packages/theiss_installed_release_check.py` — sees the empty
-  wheel. That check fails deliberately until the packaging is fixed.
-- **Do not "fix" it by changing the image.** The correction belongs in
-  `pyproject.toml` (drop `namespaces = false`, or add the missing
-  `src/mkobi/__init__.py`), in a dedicated packaging task. After the fix, rebuild
-  the wheel, confirm the six JSON files are present, and re-run the check — that
-  run is the installed-wheel evidence `G-INSTALLED` requires.
+- **Runtime path unchanged.** The dev, test, and production images install the
+  project **editable** from `src/` (`uv sync --frozen`), not from a built wheel,
+  so the application and the packaged resource resolve from the source tree. That
+  editable build remains the documented image behaviour and is not replaced by a
+  wheel install.
+- **Installed release gate.** Any path that consumes a built artefact — an
+  installed wheel, a `pip install` of a release, or the installed-release
+  acceptance check `tests/dashboard_packages/theiss_installed_release_check.py` —
+  depends on the wheel carrying the package. The harness builds the wheel from a
+  copy of the candidate, installs it into a fresh virtual environment outside the
+  checkout, and proves the loader, the processor and every declared resource
+  resolve from the installed distribution. Missing runtime prerequisites surface
+  as a failed stage, never as a silent pass. Run it before publishing a release:
+
+  ```powershell
+  .\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_installed_release_check.py -q
+  ```
+
+  A successful run is the installed-wheel evidence `G-INSTALLED` requires.
+- **Do not "fix" it by changing the image.** The artefact contract belongs in
+  `pyproject.toml` (namespace discovery) and in the wheel membership tests, not in
+  an image build step.
 
 ### Capacity Register
 

@@ -60,7 +60,10 @@ include-package-data = true
 where = ["src"]
 include = ["mkobi", "mkobi.*"]
 exclude = ["tests/.pytest_cache*"]
-namespaces = false
+# ``namespaces = true`` is required: ``src/mkobi`` is an implicit namespace
+# package (no ``__init__.py``), so regular-package discovery finds nothing and
+# the wheel ships only metadata.
+namespaces = true
 
 [tool.setuptools.package-data]
 "mkobi.dashboard_packages.theiss" = ["*.json"]
