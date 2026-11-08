@@ -1,0 +1,23 @@
+id: '042'
+title: Isolate scratch ownership for Theiss capacity probes
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['027']
+source_reference: .ai/plans/29-theiss-b07-sizing-gate.md
+source_section: What needs to change
+description: Close the recursive cleanup ownership bug before any real data is measured.
+files:
+  - path: tests/dashboard_packages/theiss_measure_sources.py
+    targets: [{type: function, name: _prepare_workspace}, {type: function, name: _remove_workspace}, {type: function, name: measure_sources}]
+  - path: tests/dashboard_packages/test_theiss_measure_sources.py
+changes:
+  - Treat the explicit workspace as a scratch parent and allocate a fresh private child with tempfile.mkdtemp. Pass only the fresh child to cleanup. Reject scratch and output locations in the input tree and reject overlapping scratch and report roots, including resolved aliases.
+  - Include definition loading and setup in the protected lifetime of the owned child. Preserve sanitized results and the existing behavior where an incomplete legacy run creates no report file.
+  - Reject nonfinite time bounds and duplicate resolved inventory members before starting work. Make the workspace helper callable for the worker-equivalent adapter.
+acceptance_criteria:
+  - Preexisting caller files and input hashes survive success, refusal and a setup exception. Only the private child is removed. Scratch locations resolving inside the source tree are refused.
+  - Nonfinite bounds and duplicate sources fail before creating scratch or report files. Existing synthetic probe checks pass with ownership expectations adjusted.
+tests_to_run:
+  - In the Linux project test environment run uv run pytest tests/dashboard_packages/test_theiss_measure_sources.py -q --no-cov.

@@ -1,0 +1,24 @@
+id: '044'
+title: Expose the worker sizing run through a bounded CLI
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['043']
+priority: high
+depends_on: ['043']
+source_reference: .ai/plans/29-theiss-b07-sizing-gate.md
+source_section: Acceptance evidence
+description: Make the callable worker sizing adapter reproducible in an isolated Linux candidate.
+files:
+  - path: tests/dashboard_packages/theiss_sizing_cli.py
+  - path: tests/dashboard_packages/test_theiss_sizing_cli.py
+  - path: docs/06-backend/testing.md
+changes:
+  - Accept a closed versioned Pydantic manifest with candidate artifact ID, worker image digest, wheel hash, expected ordered relative input paths, compressed sizes and SHA-256 values, and explicit finite probe bounds and measurement settings. Resolve each input within the approved read-only source root. Compare size and digest during bounded staging. Require report and scratch roots outside that tree.
+  - Call the adapter from 043 and write sanitized evidence atomically in an owned output directory. Record the ordered inventory digest and candidate identity. Use exit 0 for complete, 1 for stopped and 2 for refused preflight. Persist safe partial evidence when available, without treating it as approval.
+  - Document an exact Linux invocation with the pinned candidate worker runtime, no network, read-only input, dedicated quota-bounded scratch, hard memory and wall limits, and an owned report directory. Stage only the needed probe modules outside the checkout and assert mkobi imports from the pinned image. Document how the caller captures an outer timeout or OOM and cleans up only the owned run.
+acceptance_criteria:
+  - Synthetic CLI tests cover successful output, manifest mismatch, escape or symlink, duplicate member, hard runner stop and deterministic status. A manifest mismatch reaches neither preparation nor publication.
+  - Demonstrate a synthetic isolated run using the documented command. The tool reports failure if required isolation or bounds cannot be established for the real run.
+tests_to_run:
+  - In the Linux project test environment run uv run pytest tests/dashboard_packages/test_theiss_sizing_cli.py tests/dashboard_packages/test_theiss_prepare_capacity.py -q --no-cov.

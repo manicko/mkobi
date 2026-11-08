@@ -1,0 +1,27 @@
+id: '043'
+title: Measure the exact worker preparation path without publication
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['042']
+priority: high
+depends_on: ['042']
+source_reference: .ai/plans/29-theiss-b07-sizing-gate.md
+source_section: Acceptance evidence
+description: Add a test-tool adapter around the production batch preparation call.
+files:
+  - path: tests/dashboard_packages/theiss_prepare_capacity.py
+  - path: tests/dashboard_packages/test_theiss_prepare_capacity.py
+reference_targets:
+  - src/mkobi/data/processing/package_batch.py::prepare_batch
+  - src/mkobi/models/ingestion_batch.py::PreparedBatch
+  - src/mkobi/utils/batch_staging.py::BatchStaging
+changes:
+  - Call prepare_batch once per complete inventory. Construct a disposable binding, admission and claim from the installed Theiss definition using the existing models. Stage bounded copies into one private BatchStaging root using the ownership helper from 042. Use the caller's explicit ManagedBatchSettings for all production charges.
+  - Derive source, eligible, final graph rows and per-member expanded bytes from PreparedBatch. Use its cumulative intermediate_rows and intermediate_bytes, which include the final merge. Capture compressed sizes and an ordered content digest while staging, and report scratch including originals and intermediates, process RSS, CPU and wall time.
+  - Use cooperative cancellation at the production callback and bounded staging copy. Return sanitized complete or stopped results. Leave hard timeout, memory and scratch quota enforcement to 044. Keep all writes inside the owned scratch tree and keep preparation independent of database, queue and publication.
+acceptance_criteria:
+  - With two synthetic gzip members sharing an exact key, evidence distinguishes member part rows, merged graph rows and the cumulative production charge. Parquet charges reconcile to actual part sizes before cleanup.
+  - Production aggregate-row and intermediate-byte refusals surface as stopped evidence. Tests cover source integrity and cleanup after successful and interrupted runs. No production code or worker behavior needs to change.
+tests_to_run:
+  - In the Linux project test environment run uv run pytest tests/dashboard_packages/test_theiss_prepare_capacity.py tests/dashboard_packages/test_batch_preparation.py -q --no-cov.

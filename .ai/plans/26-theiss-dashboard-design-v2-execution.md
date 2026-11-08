@@ -35,7 +35,7 @@ Each row counts equally once accepted. The percentage measures milestone accepta
 | DV2-4 · PNG and full PDF | Blocked | 004–011 delivered. Fix the PDF writer, measured page geometry and typography in `031`, `032`, `038`. Accept real PNG/PDF artifacts after presentation acceptance. |
 | B06 · Batch and reset UI | Blocked | 012–024 delivered. Accept real upload/reset, overlap, authority and cache fencing after B05 and DV2-3-VERIFY. |
 | DV2-5 · Integration and activation | Blocked | 025 packaged the V2 resource. Accept the same-build candidate, compatibility and rollback after DV2-4 and B06. |
-| B07 · Deployment and real-data acceptance | Blocked | DV2-5, `030`, `035`, `039`, then approved sizing and `028`. Run representative and full 35-member UI import and independent data checks. |
+| B07 · Deployment and real-data acceptance | Blocked | DV2-5, installed evidence `045`–`046`, worker sizing `042`–`044` and `047`, then Codex approval and `028`. Run representative and full 35-member UI import and independent data checks. [Sizing plan](29-theiss-b07-sizing-gate.md) |
 | D01/V01 · Documentation and final acceptance | Blocked | Batch documentation landed. Complete release evidence, B07 and D01 before V01. |
 
 **ETA.** The next checkpoints are a nonempty wheel, a real PDF and a corrected live fixture probe. A calendar delivery date requires measured artifact and 35-file verification, an owned environment and an authorized deployment window. No calendar ETA is supported yet.
@@ -65,23 +65,31 @@ Update this roadmap at each acceptance or blocker change. Record the commit and 
 
 DeepSeek V4.1 Flash implements one numbered task per session and reports changed paths and verification. Codex owns architecture, audit, independent acceptance, browser and deployment gates, and roadmap status. Tasks marked Pending have no outstanding queue prerequisite. Blocked tasks wait for every ID listed. A task becomes Complete only after Codex accepts the evidence. Tasks that share source files run in sequence even if their prerequisites permit parallel work. Reuse existing layers, callable operations and public APIs. Check AGENTS.md and run tests from the repository root unless a command names another directory. If a requirement conflicts with the supplied contract or a test exposes work outside the task, return the precise finding to Codex.
 
+Tasks 045–047 are bounded verification assignments. The implementor can execute them after Codex authorizes the candidate, environment, inputs and resource envelope. Codex independently accepts the reports, approves values and updates the gates. [B07 sizing handoff](29-theiss-b07-sizing-gate.md).
+
 The [closed implementation ledger](27-theiss-dv2-task-batch-roadmap.md#2-ordering-table-exact-execution-order) records 001–027 and 029 as delivered. The Markdown files in [the archive](../tasks/done/) retain their original dispatch frontmatter. Use this queue and the audit for current status. The archived 003, 010 and 026 have follow-up repairs before their corresponding gates can pass.
 
 | Task | Implementation | Status | Prerequisites |
 | --- | --- | --- | --- |
 | [028](../tasks/todo/028-apply-approved-import-bounds.yaml) | Apply measured B07 bounds | Blocked | `027`, `G-SIZING` |
-| [030](../tasks/todo/030-fix-wheel-package-discovery.yaml) | Restore wheel modules and resources | Pending | `026` delivered |
+| [030](../tasks/done/030-fix-wheel-package-discovery_DONE.yaml) | Restore wheel modules and resources | Delivered | `026` delivered |
 | [031](../tasks/todo/031-fix-pdfmake-page-node.yaml) | Repair PDF encoding and test the real writer | Pending | `010` delivered |
 | [032](../tasks/todo/032-align-pdf-layout-with-plan.yaml) | Align measured and rendered PDF layout | Blocked | `031` |
 | [033](../tasks/todo/033-fix-probe-target-and-publication.yaml) | Bind the live probe to the owned target and publication | Pending | `003` delivered |
 | [034](../tasks/todo/034-bind-probe-to-low-budget-api.yaml) | Verify independent request budgets | Blocked | `033` |
-| [035](../tasks/todo/035-make-installed-release-check-offline.yaml) | Run installed acceptance offline | Blocked | `030` |
+| [035](../tasks/done/035-make-installed-release-check-offline_DONE.yaml) | Provide the offline installed verifier | Delivered | `030` |
 | [036](../tasks/todo/036-extract-batch-observation-policy.yaml) | Extract pure batch observation policy | Pending | `024` delivered |
 | [037](../tasks/todo/037-align-managed-api-error-docs.yaml) | Align managed API error documentation | Pending | None |
 | [038](../tasks/todo/038-separate-screen-and-pdf-typography.yaml) | Restore screen typography and preserve the PDF font floor | Blocked | `032` |
-| [039](../tasks/todo/039-add-api-worker-artifact-parity-check.yaml) | Verify installed API and worker identity | Blocked | `035` |
+| [039](../tasks/done/039-add-api-worker-artifact-parity-check_DONE.yaml) | Provide the API and worker role verifier | Delivered | `035` |
 | [040](../tasks/todo/040-validate-probe-option-pages.yaml) | Verify live options pagination and search | Blocked | `034` |
 | [041](../tasks/todo/041-normalize-live-probe-transport-failures.yaml) | Bound and sanitize HTTPX probe failures | Blocked | `040` |
+| [042](../tasks/todo/042-isolate-sizing-workspace.yaml) | Fix scratch workspace ownership | Pending | `027` delivered |
+| [043](../tasks/todo/043-measure-worker-batch-preparation.yaml) | Measure exact worker preparation and merge | Blocked | `042` |
+| [044](../tasks/todo/044-add-bounded-sizing-command.yaml) | Add the isolated sizing command and run recipe | Blocked | `043` |
+| [045](../tasks/todo/045-verify-candidate-offline-wheel.yaml) | Run the offline installed-wheel gate check | Blocked | `030`, `035`, `G-B07` |
+| [046](../tasks/todo/046-verify-b07-api-worker-parity.yaml) | Compare the pinned API and worker with the wheel | Blocked | `039`, `045` |
+| [047](../tasks/todo/047-measure-theiss-sizing-inventory.yaml) | Run and reconcile the authorized 35-file measurement | Blocked | `044`, `G-INSTALLED` |
 
 ### Codex gate register
 
@@ -95,8 +103,8 @@ The [closed implementation ledger](27-theiss-dv2-task-batch-roadmap.md#2-orderin
 | `G-CANDIDATE` | Blocked | `G-EXPORT` and `G-BATCH-ACCEPT`. Rehearse same-build integration, preview/apply, old-binding and queued-snapshot compatibility, retention, rollback and stale-generation refusal on the packaged candidate. |
 | `G-DV2-5` | Blocked | 025 and `G-CANDIDATE`. Verify packaged identity, retained-data compatibility and the recorded activation and rollback procedure. Keep target activation under the applicable release authorization. |
 | `G-B07` | Blocked | `G-DV2-5`, accepted B05/B06. Freeze exact artifact IDs, Compose project, owned DB/Redis/staging, authorized target, actual source inventory and finite runtime stop limits. |
-| `G-INSTALLED` | Blocked | `G-B07`, 030, 035 and 039. The audited wheel is empty. Verify installed wheel contents and matching API/worker artifacts outside the checkout before measuring real inputs. |
-| `G-SIZING` | Blocked | `G-INSTALLED`, 027 and the authorized 35-file inventory. Execute bounded measurement without publication. Codex approves exact finite settings and the owned B07 Compose override from measured high-water values and headroom before 028. |
+| `G-INSTALLED` | Blocked | `G-B07`, 045 and 046. Wheel discovery and the verification tools have been delivered. Collect passing isolated-wheel and matching API/worker results from the pinned candidate before measuring real inputs. |
+| `G-SIZING` | Blocked | `G-INSTALLED`, 042–044 and 047. The candidate 35-file inventory has been located. Require a complete bounded run through production preparation and merge. Codex approves exact finite settings, measured headroom and the owned Compose override before 028. [Sizing plan](29-theiss-b07-sizing-gate.md) |
 | `G-REAL-DATA` | Blocked | 028, 029 and `G-INSTALLED`. In the authorized environment, check one representative import and then one 35-member logical batch through the real UI. Record input/result reconciliation, query values and all chart/controls evidence. |
 | `G-DOCS` | Blocked | `G-REAL-DATA`. D01 records only accepted behavior in the owning API, upload, query and deployment pages and refreshes the capability inventory and verification playbook. |
 | `G-FINAL` | Blocked | `G-DOCS`. V01 independently traces the final candidate and evidence to both accepted specs. A failed check returns a scoped coding task to the queue. |
