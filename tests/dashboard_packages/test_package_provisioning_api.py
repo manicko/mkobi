@@ -198,8 +198,17 @@ async def test_http_package_preview_apply_and_noop_serialize_complete_contract(p
         activated = applied.json()
         assert activated["changed"] is True
         assert len(activated["binding"]["snapshot"]["charts"]) == 11
-        assert all("heading" not in row for row in activated["binding"]["snapshot"]["layout"]["sections"])
-        assert (activated["binding"]["fingerprint"], activated["binding"]["data_contract_fingerprint"]) == V1_THEISS_FINGERPRINTS
+        # The packaged resource is the accepted design and carries both headings.
+        assert [row["heading"] for row in activated["binding"]["snapshot"]["layout"]["sections"] if "heading" in row] == [
+            "01 · Рынок и динамика",
+            "02 · Структура размещения",
+        ]
+        assert (
+            activated["binding"]["fingerprint"],
+            activated["binding"]["data_contract_fingerprint"],
+        ) == definition_fingerprints(load_theiss_design_v2())
+        assert activated["binding"]["fingerprint"] != V1_THEISS_FINGERPRINTS[0]
+        assert activated["binding"]["data_contract_fingerprint"] == V1_THEISS_FINGERPRINTS[1]
         assert len(activated["binding"]["runtime_ids"]["graphs"]) == 11
         assert activated["data_state"]["status"] == "empty"
         request = {"dashboard_id": activated["dashboard_id"]}
@@ -238,6 +247,21 @@ async def test_http_marked_presentation_apply_emits_headings_and_preserves_retai
     maker, actor, service = package_env
     original = await activate(package_env)
     definition = load_theiss_design_v2()
+    # The packaged resource is already this definition, so model the V1 instance
+    # it upgrades: same runtime identities, the recorded V1 fingerprints and the
+    # V1 presentation, with a stale definition revision.
+    stale = original.binding.model_copy(
+        update={
+            "version": "1.0.0",
+            "fingerprint": V1_THEISS_FINGERPRINTS[0],
+            "data_contract_fingerprint": V1_THEISS_FINGERPRINTS[1],
+            "definition_revision": original.binding.definition_revision,
+        }
+    )
+    async with maker() as db:
+        dashboard = await db.get(Dashboard, original.dashboard_id)
+        dashboard.config = {**dashboard.config, "package_binding": stale.model_dump(mode="json")}
+        await db.commit()
     monkeypatch.setattr("mkobi.services.dashboard_package_service.load_dashboard_package", lambda _package_key: definition)
     async with maker() as db:
         current_user = UserRead.model_validate(await db.get(User, actor))
@@ -257,11 +281,13 @@ async def test_http_marked_presentation_apply_emits_headings_and_preserves_retai
     assert reply.status_code == 200, reply.text
     applied = reply.json()
     binding = applied["binding"]
+    assert applied["changed"] is True
     assert (binding["fingerprint"], binding["data_contract_fingerprint"]) == definition_fingerprints(definition)
     assert binding["fingerprint"] != V1_THEISS_FINGERPRINTS[0]
     assert binding["data_contract_fingerprint"] == V1_THEISS_FINGERPRINTS[1]
-    assert binding["definition_revision"] == original.binding.definition_revision + 1
-    assert binding["runtime_ids"]["graphs"] == original.binding.model_dump(mode="json")["runtime_ids"]["graphs"]
+    assert binding["definition_revision"] == stale.definition_revision + 1
+    assert binding["runtime_ids"]["graphs"] == stale.model_dump(mode="json")["runtime_ids"]["graphs"]
+    # A compatible upgrade invalidates no data.
     assert applied["data_state"] == original.data_state.model_dump(mode="json")
     rows = binding["snapshot"]["layout"]["sections"]
     assert [row["heading"] for row in rows if "heading" in row] == [

@@ -1,91 +1,144 @@
 [
   {
-    "id": "annual-brand-volume", "code": "G01", "title": "Annual brand volume",
-    "kind": "stacked_bar", "orientation": "v", "period": "calendar_year",
+    "id": "annual-brand-volume",
+    "code": "G01",
+    "title": "Динамика объемов",
+    "kind": "stacked_bar",
+    "orientation": "v",
+    "period": "calendar_year",
     "dimensions": ["date", "audience", "category", "advertiser", "brand", "source_channel"],
     "measure_ids": ["RtgPerSum", "StandRtgPerSum", "SalesRtgPerSum", "StandSalesRtgPerSum"],
-    "denominator": "none", "segment_labels": "absolute", "show_totals": true
+    "denominator": "none",
+    "segment_labels": "absolute",
+    "show_totals": true
   },
   {
-    "id": "annual-brand-share", "code": "G02", "title": "Annual brand share",
-    "kind": "share_bar", "orientation": "v", "period": "calendar_year",
+    "id": "annual-brand-share",
+    "code": "G02",
+    "title": "Динамика доли",
+    "kind": "share_bar",
+    "orientation": "v",
+    "period": "calendar_year",
     "dimensions": ["date", "audience", "category", "advertiser", "brand", "source_channel"],
     "measure_ids": ["RtgPerSum", "StandRtgPerSum", "SalesRtgPerSum", "StandSalesRtgPerSum"],
-    "denominator": "eligible_year", "segment_labels": "percent"
+    "denominator": "eligible_year",
+    "segment_labels": "percent"
   },
   {
-    "id": "brand-year-comparison", "code": "G03", "title": "Brand comparison by year",
-    "kind": "grouped_bar", "orientation": "v", "period": "calendar_year",
+    "id": "brand-year-comparison",
+    "code": "G03",
+    "title": "YTD объемы",
+    "kind": "grouped_bar",
+    "orientation": "v",
+    "period": "comparable_ytd",
     "dimensions": ["date", "audience", "category", "advertiser", "brand", "source_channel"],
     "measure_ids": ["RtgPerSum", "StandRtgPerSum", "SalesRtgPerSum", "StandSalesRtgPerSum"],
-    "denominator": "none", "segment_labels": "absolute"
+    "denominator": "none",
+    "segment_labels": "absolute"
   },
   {
-    "id": "weekly-brand-comparison", "code": "G04", "title": "Weekly brand comparison",
-    "kind": "bar_line", "orientation": "v", "period": "iso_week_previous_year",
+    "id": "weekly-brand-comparison",
+    "code": "G04",
+    "title": "Недельная динамика",
+    "kind": "bar_line",
+    "orientation": "v",
+    "period": "iso_week_previous_year",
     "dimensions": ["date", "audience", "category", "advertiser", "brand", "source_channel"],
     "measure_ids": ["RtgPerSum", "StandRtgPerSum", "SalesRtgPerSum", "StandSalesRtgPerSum"],
-    "denominator": "none", "segment_labels": "absolute", "show_totals": true,
+    "denominator": "none",
+    "segment_labels": "absolute",
+    "show_totals": true,
     "previous_year_total_line": true
   },
   {
-    "id": "duration-mix", "code": "G05", "title": "Duration mix",
-    "kind": "stacked_bar", "orientation": "h", "period": "profile_year",
+    "id": "duration-mix",
+    "code": "G05",
+    "title": "Хронометражи",
+    "kind": "stacked_bar",
+    "orientation": "h",
+    "period": "profile_year",
     "dimensions": ["date", "audience", "category", "advertiser", "brand", "source_channel", "duration_seconds"],
     "measure_ids": ["RtgPerSum", "StandRtgPerSum", "SalesRtgPerSum", "StandSalesRtgPerSum"],
-    "segment_field": "duration_seconds", "denominator": "display_group",
-    "segment_labels": "percent", "show_duration_average": true
+    "segment_field": "duration_seconds",
+    "denominator": "display_group",
+    "segment_labels": "percent",
+    "show_duration_average": true
   },
   {
-    "id": "ad-type-mix", "code": "G06", "title": "Ad type mix",
-    "kind": "share_bar", "orientation": "h", "period": "profile_year",
+    "id": "ad-type-mix",
+    "code": "G06",
+    "title": "Тип ролика",
+    "kind": "share_bar",
+    "orientation": "h",
+    "period": "profile_year",
     "dimensions": ["date", "audience", "category", "advertiser", "brand", "source_channel", "ad_type"],
     "measure_ids": ["RtgPerSum", "StandRtgPerSum", "SalesRtgPerSum", "StandSalesRtgPerSum"],
-    "segment_field": "ad_type", "denominator": "display_group", "segment_labels": "percent"
+    "segment_field": "ad_type",
+    "denominator": "display_group",
+    "segment_labels": "percent"
   },
   {
-    "id": "distribution-mix", "code": "G07", "title": "Distribution mix",
-    "kind": "share_bar", "orientation": "h", "period": "profile_year",
+    "id": "distribution-mix",
+    "code": "G07",
+    "title": "Распространение",
+    "kind": "share_bar",
+    "orientation": "h",
+    "period": "profile_year",
     "dimensions": ["date", "audience", "category", "advertiser", "brand", "source_channel", "distribution"],
     "measure_ids": ["RtgPerSum", "StandRtgPerSum", "SalesRtgPerSum", "StandSalesRtgPerSum"],
-    "segment_field": "distribution", "denominator": "display_group", "segment_labels": "percent"
+    "segment_field": "distribution",
+    "denominator": "display_group",
+    "segment_labels": "percent"
   },
   {
-    "id": "prime-mix", "code": "G08", "title": "Prime time mix",
-    "kind": "share_bar", "orientation": "h", "period": "profile_year",
+    "id": "prime-mix",
+    "code": "G08",
+    "title": "Прайм-тайм",
+    "kind": "share_bar",
+    "orientation": "h",
+    "period": "profile_year",
     "dimensions": ["date", "audience", "category", "advertiser", "brand", "source_channel", "prime_status"],
     "measure_ids": ["RtgPerSum", "StandRtgPerSum", "SalesRtgPerSum", "StandSalesRtgPerSum"],
-    "segment_field": "prime_status", "denominator": "display_group", "segment_labels": "percent"
+    "segment_field": "prime_status",
+    "denominator": "display_group",
+    "segment_labels": "percent"
   },
   {
-    "id": "position-mix", "code": "G09", "title": "Position mix",
-    "kind": "share_bar", "orientation": "h", "period": "profile_year",
+    "id": "position-mix",
+    "code": "G09",
+    "title": "Позиция в рекламном блоке",
+    "kind": "share_bar",
+    "orientation": "h",
+    "period": "profile_year",
     "dimensions": ["date", "audience", "category", "advertiser", "brand", "source_channel", "position"],
     "measure_ids": ["RtgPerSum", "StandRtgPerSum", "SalesRtgPerSum", "StandSalesRtgPerSum"],
-    "segment_field": "position", "denominator": "display_group", "segment_labels": "percent"
+    "segment_field": "position",
+    "denominator": "display_group",
+    "segment_labels": "percent"
   },
   {
-    "id": "channel-mix", "code": "G10", "title": "Channel mix",
-    "kind": "share_bar", "orientation": "v", "period": "profile_year",
+    "id": "channel-mix",
+    "code": "G10",
+    "title": "Распределение по телеканалам",
+    "kind": "share_bar",
+    "orientation": "v",
+    "period": "profile_year",
     "dimensions": ["date", "audience", "category", "advertiser", "brand", "source_channel", "channel"],
     "measure_ids": ["RtgPerSum", "StandRtgPerSum", "SalesRtgPerSum", "StandSalesRtgPerSum"],
-    "segment_field": "channel", "denominator": "display_group", "segment_labels": "percent"
+    "segment_field": "channel",
+    "denominator": "display_group",
+    "segment_labels": "percent"
   },
   {
-    "id": "weekly-weight-scatter", "code": "G11", "title": "Weekly weight: current YTD versus prior year",
-    "kind": "scatter", "orientation": "v", "period": "current_iso_ytd",
+    "id": "weekly-weight-scatter",
+    "code": "G11",
+    "title": "Недельные веса YTD vs YA",
+    "kind": "scatter",
+    "orientation": "v",
+    "period": "profile_year",
     "dimensions": ["date", "audience", "category", "advertiser", "brand", "source_channel"],
     "measure_ids": ["RtgPerSum", "StandRtgPerSum", "SalesRtgPerSum", "StandSalesRtgPerSum"],
-    "denominator": "qualifying_weeks", "segment_labels": "absolute", "prior_to_current_arrows": true,
-    "scatter": {
-      "threshold_filter": "active-week-threshold", "threshold_comparison": "strictly_greater",
-      "numerator": "all_period_ratings", "pool_before_threshold": true,
-      "zero_qualifying_weeks": "undefined", "summaries": ["mean_aww", "mean_active_weeks"],
-      "summary_population": "display_groups", "others_counted_once": true,
-      "exclude_undefined_aww": true, "include_zero_week_counts": true, "focal_highlight": false,
-      "business_timezone": "Europe/Podgorica", "include_current_partial_week": true,
-      "current_rows_through_reference_date": true, "previous_year_through_matching_iso_week": true,
-      "missing_period": "unavailable"
-    }
+    "denominator": "observed_weeks",
+    "segment_labels": "absolute"
   }
 ]

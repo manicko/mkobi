@@ -498,7 +498,7 @@ def _counts(rows: list[_Row]) -> dict[str, int]:
 
 
 def _overridden_definition(overrides_dir: Path) -> DashboardPackageDefinition:
-    """Overlay exactly the four owned files over the trusted V1 definition."""
+    """Overlay exactly the four owned files over the packaged trusted definition."""
     document = load_dashboard_package("theiss").model_dump(mode="json")
     for role in OVERRIDE_ROLES:
         document[role] = json.loads((overrides_dir / f"{role}.json").read_text(ENCODING))
@@ -506,12 +506,12 @@ def _overridden_definition(overrides_dir: Path) -> DashboardPackageDefinition:
 
 
 def _fingerprints(overrides_dir: Path) -> dict[str, Any]:
-    v1 = definition_fingerprints(load_dashboard_package("theiss"))
+    packaged = definition_fingerprints(load_dashboard_package("theiss"))
     overridden = definition_fingerprints(_overridden_definition(overrides_dir))
     return {
-        "v1": list(v1),
+        "packaged": list(packaged),
         "overridden": list(overridden),
-        "data_preserved": v1[1] == overridden[1],
+        "data_preserved": packaged[1] == overridden[1],
     }
 
 

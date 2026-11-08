@@ -27,6 +27,7 @@ def _control_options(*control_ids: str, **windows) -> list[QueryOptionControl]:
 
 
 async def _options(service, result, **kwargs):
+    kwargs.setdefault("entity_scope", fx.entity_scope())
     request = DashboardPackageQueryRequest(chart_ids=[], **kwargs)
     return await service.query(result.dashboard_id, request)
 
@@ -41,11 +42,12 @@ async def test_options_only_request_works_without_audience(managed_query_env):
     """An options-only request may omit audience and still discover options."""
     _, _, service, result = managed_query_env
     response = await _options(service, result, options=_control_options(
-        "category", "audience", "advertiser", "brand", "profile-year", "period"))
+        "category", "audience", "dimension_mode", "entity_ids", "profile-year", "period"))
     assert {v.value for v in _page(response, "category").values} == {"Cat"}
     assert {v.value for v in _page(response, "audience").values} == {"A1"}
-    assert {v.value for v in _page(response, "advertiser").values} == {"Adv"}
-    assert {v.value for v in _page(response, "brand").values} == {"A", "B"}
+    assert {v.value for v in _page(response, "dimension_mode").values} == {"brand", "advertiser"}
+    # The brand-mode entity list is the observed brand relation, not the advertiser field.
+    assert {v.value for v in _page(response, "entity_ids").values} == {"A", "B"}
     assert {v.value for v in _page(response, "profile-year").values} == {"2025", "2026"}
     # The period control yields observed bounds, not a per-date list.
     assert {v.value for v in _page(response, "period").values} == {"2025-01-06", "2026-01-12"}
@@ -65,11 +67,15 @@ async def test_chart_query_without_audience_is_rejected(managed_query_env):
 # --- own-selection exclusion and validity -----------------------------------
 
 async def test_each_option_excludes_own_selection_but_keeps_validity(managed_query_env):
-    """Category discovery excludes the current category; the value stays valid."""
+    """Category and entity discovery exclude the current selection; values stay valid."""
     _, _, service, result = managed_query_env
-    response = await _options(service, result, audience=fx.AUDIENCE, category=fx.CATEGORY,
-                              advertisers=[fx.ADVERTISER],
-                              options=_control_options("category", "advertiser"))
+    scope = {
+        "dimension_mode": "brand",
+        "category_ids": [fx.CATEGORY],
+        "entity_ids": ["A"],
+    }
+    response = await _options(service, result, audience=fx.AUDIENCE, entity_scope=scope,
+                              options=_control_options("category", "entity_ids"))
     category = _page(response, "category")
     # Excluding the only category leaves no alternative candidate.
     assert category.values == []
@@ -77,55 +83,56 @@ async def test_each_option_excludes_own_selection_but_keeps_validity(managed_que
     assert category.validity.valid == [fx.CATEGORY]
     assert category.validity.invalid == []
 
-    advertiser = _page(response, "advertiser")
-    assert advertiser.values == []
-    assert advertiser.validity.valid == [fx.ADVERTISER]
+    entities = _page(response, "entity_ids")
+    assert [value.value for value in entities.values] == ["B"]
+    assert entities.validity.valid == ["A"]
 
 
 async def test_global_options_ignore_profile_year_narrowing(managed_query_env):
-    """A profile-year selection does not narrow the global brand/year controls."""
+    """A profile-year selection does not narrow the global entity/year controls."""
     _, _, service, result = managed_query_env
     response = await _options(service, result, audience=fx.AUDIENCE, profile_year=2026,
-                              options=_control_options("brand", "profile-year"))
-    # Brand candidates ignore the profile year entirely.
-    assert {v.value for v in _page(response, "brand").values} == {"A", "B"}
+                              options=_control_options("entity_ids", "profile-year"))
+    # Entity candidates ignore the profile year entirely.
+    assert {v.value for v in _page(response, "entity_ids").values} == {"A", "B"}
     # Profile years derive from dims.date across the general row context.
     assert {v.value for v in _page(response, "profile-year").values} == {"2025", "2026"}
 
 
-async def test_context_applies_category_and_advertiser(managed_query_env):
-    """Category/advertiser context restricts the eligible option relation."""
+async def test_context_applies_category_and_audience(managed_query_env):
+    """Category/audience context restricts the eligible option relation."""
+    _, _, service, result = managed_query_env
+    scope = {"dimension_mode": "brand", "category_ids": [fx.CATEGORY], "entity_ids": []}
+    response = await _options(service, result, audience=fx.AUDIENCE, entity_scope=scope,
+                              options=_control_options("entity_ids"))
+    assert {v.value for v in _page(response, "entity_ids").values} == {"A", "B"}
+    # A non-matching audience removes every candidate.
+    empty = await _options(service, result, audience="NoSuchAudience",
+                           entity_scope=scope, options=_control_options("entity_ids"))
+    assert _page(empty, "entity_ids").values == []
+
+
+async def test_entity_selection_and_measure_do_not_remove_options(managed_query_env):
+    """Entity selection and the selected measure never remove an eligible entity."""
     _, _, service, result = managed_query_env
     response = await _options(service, result, audience=fx.AUDIENCE,
-                              category=fx.CATEGORY, advertisers=[fx.ADVERTISER],
-                              options=_control_options("brand"))
-    assert {v.value for v in _page(response, "brand").values} == {"A", "B"}
-    # A non-matching advertiser removes every candidate.
-    empty = await _options(service, result, audience=fx.AUDIENCE, advertisers=["NoSuchAdvertiser"],
-                           options=_control_options("brand"))
-    assert _page(empty, "brand").values == []
-
-
-async def test_brand_folding_and_zero_measure_do_not_remove_options(managed_query_env):
-    """Display-group folding and selected measure do not remove eligible brands."""
-    _, _, service, result = managed_query_env
-    response = await _options(service, result, audience=fx.AUDIENCE, display_brands=["A"],
+                              entity_scope=fx.entity_scope(entities=["A"]),
                               measure="StandRtgPerSum",
-                              options=_control_options("brand"))
-    # A's own selection is excluded from candidates but B stays discoverable:
-    # the display-group selection and the measure never remove an eligible brand.
-    brand = _page(response, "brand")
-    assert {v.value for v in brand.values} == {"B"}
-    assert brand.validity.valid == ["A"]
+                              options=_control_options("entity_ids"))
+    # A's own selection is excluded from candidates but B stays discoverable.
+    entities = _page(response, "entity_ids")
+    assert {v.value for v in entities.values} == {"B"}
+    assert entities.validity.valid == ["A"]
 
 
-async def test_static_measure_control_has_no_data_values(managed_query_env):
-    """The measure control enumerates no distinct data values (frozen resource)."""
+async def test_static_controls_have_no_data_values(managed_query_env):
+    """The measure and mode controls enumerate no distinct data values (frozen resource)."""
     _, _, service, result = managed_query_env
     response = await _options(service, result, audience=fx.AUDIENCE,
-                              options=_control_options("rating", "active-week-threshold"))
+                              options=_control_options("rating", "dimension_mode"))
     assert _page(response, "rating").values == []
-    assert _page(response, "active-week-threshold").values == []
+    # The mode control is a static enum and the legacy threshold control is gone.
+    assert {v.value for v in _page(response, "dimension_mode").values} == {"brand", "advertiser"}
 
 
 # --- paging and validity against the complete relation ----------------------
@@ -134,16 +141,17 @@ async def test_page_bounds_total_and_offpage_value_validity(managed_query_env):
     """A value outside page 1 stays valid; the total count is complete."""
     _, _, service, result = managed_query_env
     response = await _options(service, result, audience=fx.AUDIENCE,
-                              options=[QueryOptionControl(control_id="brand", offset=0, limit=1)])
-    page = _page(response, "brand")
+                              options=[QueryOptionControl(control_id="entity_ids", offset=0, limit=1)])
+    page = _page(response, "entity_ids")
     assert page.total_count == 2
     assert len(page.values) == 1
-    # Select a brand that sorts onto the second page; it must still be valid.
-    second = await _options(service, result, audience=fx.AUDIENCE, display_brands=["B"],
-                            options=[QueryOptionControl(control_id="brand", offset=1, limit=1)])
-    brand = _page(second, "brand")
-    assert brand.validity.valid == ["B"]
-    assert brand.offset == 1
+    # Select an entity that sorts onto the second page; it must still be valid.
+    second = await _options(service, result, audience=fx.AUDIENCE,
+                            entity_scope=fx.entity_scope(entities=["B"]),
+                            options=[QueryOptionControl(control_id="entity_ids", offset=1, limit=1)])
+    entities = _page(second, "entity_ids")
+    assert entities.validity.valid == ["B"]
+    assert entities.offset == 1
 
 
 async def test_unknown_option_control_is_rejected(managed_query_env):
@@ -167,8 +175,8 @@ async def test_small_per_graph_budget_refuses_overflow_with_true_count(managed_q
         service.guard, session_factory=service._session_factory,
         max_rows_per_graph=1, max_rows_total=1,
     )
-    response = await bounded.query(result.dashboard_id, DashboardPackageQueryRequest(
-        audience=fx.AUDIENCE, display_brands=["A", "B"],
+    response = await bounded.query(result.dashboard_id, fx.scoped_request(
+        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]),
     ))
     for chart in response.charts:
         if chart.status == DashboardQueryRowStatus.OUTPUT_LIMIT:
@@ -188,8 +196,8 @@ async def test_complete_later_chart_still_fits_after_an_overflow(managed_query_e
         service.guard, session_factory=service._session_factory,
         max_rows_per_graph=1, max_rows_total=64,
     )
-    response = await bounded.query(result.dashboard_id, DashboardPackageQueryRequest(
-        audience=fx.AUDIENCE, display_brands=["A", "B"],
+    response = await bounded.query(result.dashboard_id, fx.scoped_request(
+        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]),
         chart_ids=[fx.chart_id_for(result.binding.snapshot, "G10"),
                    fx.chart_id_for(result.binding.snapshot, "G03")],
     ))
@@ -209,17 +217,21 @@ async def test_audience_alternatives_keep_other_row_context_and_selected_validit
     rows = (
         replace(fx.CURRENT_ROWS[0], audience="A2"),
         replace(fx.CURRENT_ROWS[0], audience="WrongCategory", category="Other"),
-        replace(fx.CURRENT_ROWS[0], audience="WrongAdvertiser", advertiser="Other"),
+        replace(fx.CURRENT_ROWS[0], brand="Other", advertiser="Other", audience="WrongAdvertiser"),
         replace(fx.CURRENT_ROWS[0], audience="WrongDate", day=date(2025, 1, 1)),
     )
     await fx.seed_bases(maker, result, rows)
-    response = await _options(service, result, audience=fx.AUDIENCE, category=fx.CATEGORY,
-                              advertisers=[fx.ADVERTISER], profile_year=2030,
+    # The category predicate stays in context; the audience predicate is cleared.
+    scope = {"dimension_mode": "brand", "category_ids": [fx.CATEGORY], "entity_ids": []}
+    response = await _options(service, result, audience=fx.AUDIENCE, entity_scope=scope,
+                              profile_year=2030,
                               date_interval=QueryDateInterval(start=date(2026, 1, 1), end=date(2026, 1, 31)),
                               options=_control_options("audience"))
     page = _page(response, "audience")
-    assert [v.value for v in page.values] == ["A2"]
-    assert page.total_count == 1
+    # A2 and WrongAdvertiser share the selected category/date; WrongCategory and
+    # WrongDate are removed by their own predicates.
+    assert [v.value for v in page.values] == ["A2", "WrongAdvertiser"]
+    assert page.total_count == 2
     assert page.validity.valid == ["A1"]
     assert page.validity.invalid == []
 
@@ -236,9 +248,9 @@ async def test_sql_option_page_counts_all_candidates_and_bounds_membership_trans
         await db.commit()
     with fx.capture_query_reads(maker) as reads:
         response = await _options(service, result, audience=fx.AUDIENCE,
-                                  display_brands=["B610", "Missing"],
-                                  options=[QueryOptionControl(control_id="brand", offset=500, limit=7)])
-    page = _page(response, "brand")
+                                  entity_scope=fx.entity_scope(entities=["B610", "Missing"]),
+                                  options=[QueryOptionControl(control_id="entity_ids", offset=500, limit=7)])
+    page = _page(response, "entity_ids")
     assert page.total_count == 621
     assert [v.value for v in page.values] == ["B498", "B499", "B500", "B501", "B502", "B503", "B504"]
     assert page.validity.valid == ["B610"] and page.validity.invalid == ["Missing"]
@@ -257,7 +269,7 @@ async def test_later_option_page_rejects_same_fingerprint_generation_changes(man
 
     maker, _, service, result = managed_query_env
     first = await _options(service, result, audience=fx.AUDIENCE,
-                           options=[QueryOptionControl(control_id="brand", offset=0, limit=1)])
+                           options=[QueryOptionControl(control_id="entity_ids", offset=0, limit=1)])
     generation = first.generation
     expected = ExpectedGeneration(published_revision=generation.published_revision, reset_epoch=generation.reset_epoch,
                                   definition_revision=generation.definition_revision, fingerprint=generation.fingerprint)
@@ -274,7 +286,7 @@ async def test_later_option_page_rejects_same_fingerprint_generation_changes(man
     with fx.capture_query_reads(maker) as reads:
         with pytest.raises(AppException) as error:
             await _options(service, result, audience=fx.AUDIENCE, expected_generation=expected,
-                           options=[QueryOptionControl(control_id="brand", offset=1, limit=1)])
+                           options=[QueryOptionControl(control_id="entity_ids", offset=1, limit=1)])
     assert error.value.code == ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT
     assert error.value.details["actual"]["fingerprint"] == expected.fingerprint
     assert reads == []

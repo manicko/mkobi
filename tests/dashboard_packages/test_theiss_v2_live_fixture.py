@@ -378,7 +378,7 @@ def test_four_overrides_change_presentation_but_preserve_the_v1_data_fingerprint
     definition_hash, data_hash = definition_fingerprints(definition)
     assert definition_hash != V1_THEISS_FINGERPRINTS[0]
     assert data_hash == V1_THEISS_FINGERPRINTS[1]
-    assert live.manifest["fingerprints"]["v1"] == list(V1_THEISS_FINGERPRINTS)
+    assert live.manifest["fingerprints"]["packaged"] == [definition_hash, data_hash]
     assert live.manifest["fingerprints"]["overridden"] == [definition_hash, data_hash]
     assert live.manifest["fingerprints"]["data_preserved"] is True
     # Processing and metrics are inherited, never overridden.

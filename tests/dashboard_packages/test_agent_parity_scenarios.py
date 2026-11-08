@@ -261,7 +261,7 @@ async def test_agent_parity_full_chain(agent_client, managed_case):
     # --- 5. Full chart package-query over the published data ---------------
     query = await agent_client.post(
         base + "/package-query",
-        json={"audience": fx.AUDIENCE, "display_brands": ["A", "B"]},
+        json={"audience": fx.AUDIENCE, "entity_scope": fx.entity_scope(entities=["A", "B"])},
     )
     assert query.status_code == 200, query.text
     body = query.json()

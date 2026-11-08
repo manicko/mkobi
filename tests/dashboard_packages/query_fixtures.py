@@ -14,7 +14,7 @@ fixture that binds a managed query service to the test engine's snapshot factory
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -163,6 +163,23 @@ async def insert_bases(db: Any, dashboard_id: UUID, graphs: dict[str, UUID],
 def chart_id_for(definition: Any, code: str) -> str:
     """Resolve a chart id by its declared ``Gnn`` code, never by UUID/title."""
     return str(next(chart.id for chart in definition.charts if chart.code == code))
+
+
+def entity_scope(*, mode: str = "brand", entities: Iterable[str] = ()) -> dict[str, Any]:
+    """A minimal V2 entity scope for requests against the packaged resource.
+
+    The packaged Theiss resource declares ``entity_scope_v2``, so every request
+    carries an explicit scope and never the legacy entity fields.
+    """
+    return {"dimension_mode": mode, "entity_ids": list(entities)}
+
+
+def scoped_request(**kwargs: Any) -> Any:
+    """Build a query request with the packaged resource's required V2 scope."""
+    from mkobi.models.dashboard_query import DashboardPackageQueryRequest
+
+    kwargs.setdefault("entity_scope", entity_scope())
+    return DashboardPackageQueryRequest(**kwargs)
 
 
 def charts_by_code(definition: Any) -> dict[str, Any]:

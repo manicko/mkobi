@@ -69,10 +69,13 @@ async def api_env(async_session_maker):
 async def test_post_package_query_returns_one_generation(api_env):
     """A successful request returns one generation with charts and coverage."""
     client, _, _, _, result = api_env
-    body = {"audience": fx.AUDIENCE, "display_brands": ["A", "B"]}
+    body = {"audience": fx.AUDIENCE, "entity_scope": fx.entity_scope(entities=["A", "B"])}
     response = await client.post(f"/dashboards/{result.dashboard_id}/package-query", json=body)
     assert response.status_code == 200
     payload = response.json()
+    assert payload["entity_scope"] == {
+        "dimension_mode": "brand", "category_ids": [], "entity_ids": ["A", "B"],
+    }
     assert payload["generation"]["package_key"] == "theiss"
     assert len(payload["charts"]) == 11
     assert payload["coverage"]["coverage"] == "observed_only"
@@ -125,7 +128,7 @@ async def test_incompatible_data_is_distinct_409(api_env):
         await db.commit()
     response = await client.post(
         f"/dashboards/{result.dashboard_id}/package-query",
-        json={"audience": fx.AUDIENCE, "chart_ids": []},
+        json={"audience": fx.AUDIENCE, "chart_ids": [], "entity_scope": fx.entity_scope()},
     )
     assert response.status_code == 409
     assert response.json()["code"] == ErrorCode.DASHBOARD_PACKAGE_DATA_INCOMPATIBLE
@@ -136,7 +139,7 @@ async def test_unknown_dashboard_is_404(api_env):
     client, _, _, _, _ = api_env
     response = await client.post(
         f"/dashboards/{uuid4()}/package-query",
-        json={"audience": fx.AUDIENCE, "chart_ids": []},
+        json={"audience": fx.AUDIENCE, "chart_ids": [], "entity_scope": fx.entity_scope()},
     )
     assert response.status_code == 404
     assert response.json()["code"] == ErrorCode.DASHBOARD_NOT_FOUND
@@ -145,12 +148,12 @@ async def test_unknown_dashboard_is_404(api_env):
 async def test_options_only_request_without_audience(api_env):
     """An options-only request (empty chart_ids) needs no audience and returns pages."""
     client, _, _, _, result = api_env
-    body = {"chart_ids": [], "options": [{"control_id": "brand", "offset": 0, "limit": 2}]}
+    body = {"chart_ids": [], "entity_scope": fx.entity_scope(), "options": [{"control_id": "entity_ids", "offset": 0, "limit": 2}]}
     response = await client.post(f"/dashboards/{result.dashboard_id}/package-query", json=body)
     assert response.status_code == 200
     payload = response.json()
     assert payload["charts"] == []
-    assert payload["options"][0]["control_id"] == "brand"
+    assert payload["options"][0]["control_id"] == "entity_ids"
     assert payload["options"][0]["total_count"] == 2
 
 
@@ -182,8 +185,9 @@ async def test_statement_timeout_is_rfc7807_503(api_env):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as probe:
         response = await probe.post(
             f"/dashboards/{result.dashboard_id}/package-query",
-            json={"audience": fx.AUDIENCE, "display_brands": ["A", "B"]},
+            json={"audience": fx.AUDIENCE, "entity_scope": fx.entity_scope(entities=["A", "B"])},
         )
+    assert response.status_code == 503
     assert response.status_code == 503
     assert response.headers["content-type"].startswith("application/problem+json")
     payload = response.json()
@@ -201,6 +205,14 @@ class _SleepingRepository:
     ``57014``; the service must translate that server-side cancellation into
     ``SERVICE_UNAVAILABLE`` rather than the generic 500.
     """
+
+    async def market_entity_rank(self, graph_id, dashboard_id, scope, budget, db):
+        await db.execute(text("SELECT pg_sleep(30)"))
+        return await self.latest_profile_year(graph_id, dashboard_id, scope, db), []
+
+    async def latest_profile_year(self, graph_id, dashboard_id, scope, db):
+        await db.execute(text("SELECT pg_sleep(30)"))
+        return None
 
     async def annual_totals(self, graph_id, dashboard_id, scope, budget, db):
         await db.execute(text("SELECT pg_sleep(30)"))

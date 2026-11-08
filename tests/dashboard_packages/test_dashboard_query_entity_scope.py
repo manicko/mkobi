@@ -27,7 +27,7 @@ from mkobi.models.dashboard_package import (
     definition_fingerprints,
 )
 from mkobi.models.dashboard_query import DashboardPackageQueryRequest, MAX_REQUEST_BYTES
-from mkobi.models.enums import DashboardPackageCapability, ErrorCode, UserRole
+from mkobi.models.enums import ErrorCode, UserRole
 from mkobi.models.user import UserRead
 from mkobi.services.dashboard_package_service import DashboardPackageService
 from mkobi.services.dashboard_query_service import DashboardQueryService
@@ -41,6 +41,10 @@ _V1_HASHES = (
     "dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57",
     "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0",
 )
+_PACKAGED_HASHES = (
+    "70493eade6f713797b0cdcac10e455558f307da87660c4edd0fd6c6bedf6e570",
+    "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0",
+)
 _V1_REQUEST_HASHES = (
     "150d5058748333b22d1cfba473eff1dceb9c2e69cfcdcc95869390b7aac7dafd",
     "991d53bae94a54c604e3f9f96f4343e8884f0f88b4d2dad1b30b150b1ce3b72b",
@@ -48,37 +52,58 @@ _V1_REQUEST_HASHES = (
 
 
 def _v2_resource_payload(*, observed_scatter: bool = True) -> dict[str, Any]:
-    """Make a trusted test-only revision with unchanged chart and data grains."""
+    """Make a trusted test-only revision with unchanged chart and data grains.
+
+    The packaged resource is already the accepted marked design, so the default
+    payload is the packaged definition itself. The downgrade path rebuilds the
+    V1 legacy scatter to prove unfinished chart families are still refused.
+    """
     data = load_dashboard_package("theiss").model_dump(mode="json")
-    data["manifest"]["required_capabilities"].append(DashboardPackageCapability.ENTITY_SCOPE_V2.value)
-    next(chart for chart in data["charts"] if chart["code"] == "G03")["period"] = "comparable_ytd"
-    if observed_scatter:
+    if not observed_scatter:
         scatter = next(chart for chart in data["charts"] if chart["code"] == "G11")
-        threshold = scatter["scatter"]["threshold_filter"]
-        scatter.update(period="profile_year", denominator="observed_weeks", scatter=None, prior_to_current_arrows=False)
-        data["filters"] = [control for control in data["filters"] if control["id"] != threshold]
-        year = next(control for control in data["filters"] if control["field"] == "year")
-        year["chart_ids"].append(scatter["id"])
-        for section in data["layout"]["sections"]:
-            section["filter_ids"] = [control_id for control_id in section["filter_ids"] if control_id != threshold]
-    for control in data["filters"]:
-        if control["id"] == "category":
-            control.update(kind="multiselect", multiple=True)
-        elif control["id"] == "advertiser":
-            control.update(
-                id="dimension_mode", label="Entity mode", kind="select", binding="parameter",
-                field=None, parameter="dimension_mode", multiple=False, default="brand",
-                default_policy=None, empty_means_all=False, options_from_data=False,
-            )
-        elif control["id"] == "brand":
-            control.update(
-                id="entity_ids", label="Entities", binding="parameter", field=None,
-                parameter="entity_ids", empty_means_all=True,
-            )
-    replacements = {"advertiser": "dimension_mode", "brand": "entity_ids"}
-    data["layout"]["top_filter_ids"] = [
-        replacements.get(control_id, control_id) for control_id in data["layout"]["top_filter_ids"]
-    ]
+        scatter.update(
+            period="current_iso_ytd",
+            denominator="qualifying_weeks",
+            scatter={
+                "threshold_filter": "active-week-threshold",
+                "threshold_comparison": "strictly_greater",
+                "numerator": "all_period_ratings",
+                "pool_before_threshold": True,
+                "zero_qualifying_weeks": "undefined",
+                "summaries": ["mean_aww", "mean_active_weeks"],
+                "summary_population": "display_groups",
+                "others_counted_once": True,
+                "exclude_undefined_aww": True,
+                "include_zero_week_counts": True,
+                "focal_highlight": False,
+                "business_timezone": "Europe/Podgorica",
+                "include_current_partial_week": True,
+                "current_rows_through_reference_date": True,
+                "previous_year_through_matching_iso_week": True,
+                "missing_period": "unavailable",
+            },
+        )
+        data["filters"].insert(
+            5,
+            {
+                "id": "active-week-threshold",
+                "label": "Minimum weekly rating for active weeks and AWW",
+                "kind": "number",
+                "binding": "parameter",
+                "parameter": "active_week_threshold",
+                "scope": "chart",
+                "default": 0.0,
+                "minimum": 0.0,
+                "options_from_data": False,
+                "chart_ids": ["weekly-weight-scatter"],
+            },
+        )
+        year = next(control for control in data["filters"] if control["id"] == "profile-year")
+        year["chart_ids"] = [chart_id for chart_id in year["chart_ids"] if chart_id != scatter["id"]]
+        weekly = next(
+            section for section in data["layout"]["sections"] if scatter["id"] in section["chart_ids"]
+        )
+        weekly["filter_ids"].append("active-week-threshold")
     data["layout"]["sections"][0]["chart_ids"].reverse()
     return data
 
@@ -403,9 +428,10 @@ async def test_marked_scope_required_and_generation_precedes_scope_refusal(scope
 
 
 @pytest.mark.parametrize("scope_env", [False], indirect=True)
-async def test_v1_runtime_remains_compatible(scope_env: _QueryEnv):
+async def test_packaged_runtime_requires_the_marked_scope(scope_env: _QueryEnv):
+    """The packaged resource is the marked design: it requires and echoes the scope."""
     binding = scope_env.result.binding
-    assert definition_fingerprints(binding.snapshot) == _V1_HASHES
+    assert definition_fingerprints(binding.snapshot) == _PACKAGED_HASHES
     assert DashboardPackageBinding.model_validate_json(binding.model_dump_json()) == binding
     async with scope_env.maker() as db:
         preview = await scope_env.package_service.preview(
@@ -416,19 +442,26 @@ async def test_v1_runtime_remains_compatible(scope_env: _QueryEnv):
         )
     assert preview.changes == [] and not applied.changed
     assert applied.binding == binding
-    response = await scope_env.client.post(scope_env.url, json={"audience": "A1"})
-    assert response.status_code == 200, response.text
+    # A legacy-shaped request is refused before any data read.
+    refused = await scope_env.client.post(scope_env.url, json={"audience": "A1"})
+    assert refused.status_code == 422
+    assert refused.json()["code"] == ErrorCode.VALIDATION_ERROR
     scope_env.rank_spy.assert_not_awaited()
+    response = await scope_env.client.post(
+        scope_env.url, json={"audience": "A1", "entity_scope": _scope()}
+    )
+    assert response.status_code == 200, response.text
     payload = response.json()
-    assert "entity_scope" not in payload
+    assert payload["entity_scope"] == _scope()
     assert len(payload["charts"]) == 11
-    assert all("comparable_ytd" not in chart for chart in payload["charts"])
-    assert all("segment_order" not in chart for chart in payload["charts"])
-    assert all("profile_scatter" not in chart for chart in payload["charts"])
     first = next(chart for chart in payload["charts"] if chart["chart_id"] == scope_env.chart("G01"))
-    assert [group["id"] for group in first["groups"]] == ["others"]
+    # An empty V2 scope lists every observed group; the pool appears only on demand.
+    assert "brand:Shared" in [group["id"] for group in first["groups"]]
+    assert "others" not in [group["id"] for group in first["groups"]]
+    assert "comparable_ytd" in next(
+        chart for chart in payload["charts"] if chart["chart_id"] == scope_env.chart("G03")
+    )
     for body in (
-        {"chart_ids": [], "entity_scope": _scope()},
         {"chart_ids": [], "entity_scope": None},
         {"chart_ids": [], "options": [{"control_id": "category", "search": "C"}]},
         {"chart_ids": [], "options": [{"control_id": "category", "search": None}]},

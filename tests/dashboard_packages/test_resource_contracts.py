@@ -16,13 +16,54 @@ from mkobi.models.enums import (
     PackageDenominator,
     PackagePeriodPolicy,
     PackageScope,
-    PackageSummaryKind,
 )
 
 V1_THEISS_FINGERPRINTS = (
     "dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57",
     "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0",
 )
+# The packaged resource is the accepted DV2 design: the definition moves and
+# the retained-data contract stays at its literal V1 value.
+THEISS_FINGERPRINTS = (
+    "70493eade6f713797b0cdcac10e455558f307da87660c4edd0fd6c6bedf6e570",
+    V1_THEISS_FINGERPRINTS[1],
+)
+
+
+def _v1_presentation() -> dict:
+    """The V1 chart and control presentation reconstructed over V2 retained data.
+
+    Only the presentation grain moves between V1 and V2, so this rebuilds the
+    V1 period, denominator, scatter and control set to prove the overlay is a
+    byte-level presentation change.
+    """
+    document = load_dashboard_package("theiss").model_dump(mode="json")
+    charts = {chart["id"]: chart for chart in document["charts"]}
+    charts["brand-year-comparison"]["period"] = "calendar_year"
+    charts["weekly-weight-scatter"].update(
+        period="current_iso_ytd",
+        denominator="qualifying_weeks",
+        prior_to_current_arrows=True,
+        scatter={
+            "threshold_filter": "active-week-threshold",
+            "threshold_comparison": "strictly_greater",
+            "numerator": "all_period_ratings",
+            "pool_before_threshold": True,
+            "zero_qualifying_weeks": "undefined",
+            "summaries": ["mean_aww", "mean_active_weeks"],
+            "summary_population": "display_groups",
+            "others_counted_once": True,
+            "exclude_undefined_aww": True,
+            "include_zero_week_counts": True,
+            "focal_highlight": False,
+            "business_timezone": "Europe/Podgorica",
+            "include_current_partial_week": True,
+            "current_rows_through_reference_date": True,
+            "previous_year_through_matching_iso_week": True,
+            "missing_period": "unavailable",
+        },
+    )
+    return document
 
 
 def load_theiss_design_v2() -> DashboardPackageDefinition:
@@ -35,14 +76,16 @@ def load_theiss_design_v2() -> DashboardPackageDefinition:
 
 
 def test_presentation_definition_preserves_v1_and_binds_all_structure_rows() -> None:
-    v1 = load_dashboard_package("theiss")
+    packaged = load_dashboard_package("theiss")
     v2 = load_theiss_design_v2()
-    assert definition_fingerprints(v1) == V1_THEISS_FINGERPRINTS
-    v2_definition, v2_data = definition_fingerprints(v2)
-    assert v2_definition != V1_THEISS_FINGERPRINTS[0]
-    assert v2_data == V1_THEISS_FINGERPRINTS[1]
-    for mode in ("python", "json"):
-        assert all("heading" not in section for section in v1.model_dump(mode=mode)["layout"]["sections"])
+    assert definition_fingerprints(packaged) == THEISS_FINGERPRINTS
+    assert definition_fingerprints(v2) == THEISS_FINGERPRINTS
+    assert packaged.model_dump(mode="json") == v2.model_dump(mode="json")
+    # Only the accepted presentation grain moved; the section skeleton is unchanged.
+    v1 = _v1_presentation()
+    assert [section.id for section in packaged.layout.sections] == [
+        section["id"] for section in v1["layout"]["sections"]
+    ]
     charts = {chart.id: chart.code for chart in v2.charts}
     assert [[charts[chart_id] for chart_id in row.chart_ids] for row in v2.layout.sections] == [
         ["G01", "G02"], ["G03"], ["G04"], ["G05", "G06"], ["G07", "G08"], ["G09"], ["G10"], ["G11"],
@@ -58,6 +101,7 @@ def test_presentation_definition_preserves_v1_and_binds_all_structure_rows() -> 
     ]
     assert len({chart.title for chart in v2.charts}) == 11
     assert sum(chart.segment_field == "duration_seconds" for chart in v2.charts) == 1
+
 
 
 def test_layout_heading_validates_and_round_trips_in_both_dump_modes() -> None:
@@ -98,18 +142,23 @@ def test_controls_preserve_universe_and_share_one_profile_year() -> None:
     controls = {item.id: item for item in definition.filters}
     profiles = {item.id for item in definition.charts if item.period == PackagePeriodPolicy.PROFILE_YEAR}
     assert set(controls["profile-year"].chart_ids) == profiles
-    assert len(profiles) == 6
+    assert len(profiles) == 7
     assert sum(item.scope == PackageScope.PROFILE for item in definition.filters) == 1
     assert len(definition.layout.top_filter_ids) == 6
-    assert controls["brand"].binding == PackageBindingKind.DISPLAY_GROUP
-    assert controls["brand"].default == []
-    assert controls["brand"].unselected_label == "OTHERS"
-    assert not controls["brand"].empty_means_all
+    assert controls["dimension_mode"].binding == PackageBindingKind.PARAMETER
+    assert controls["dimension_mode"].parameter == "dimension_mode"
+    assert controls["dimension_mode"].default == "brand"
+    assert controls["entity_ids"].binding == PackageBindingKind.PARAMETER
+    assert controls["entity_ids"].parameter == "entity_ids"
+    assert controls["entity_ids"].default == []
+    assert controls["entity_ids"].empty_means_all
+    assert controls["entity_ids"].multiple is not False
+    assert controls["category"].kind.value == "multiselect" and controls["category"].multiple
     assert controls["audience"].required and not controls["audience"].multiple
-    assert controls["active-week-threshold"].default == 0.0
-    assert controls["active-week-threshold"].chart_ids == ["weekly-weight-scatter"]
-    assert "weekly-weight-scatter" not in controls["period"].chart_ids
-    assert "weekly-weight-scatter" not in controls["profile-year"].chart_ids
+    # The legacy threshold control was replaced by the observed-week denominator.
+    assert "active-week-threshold" not in controls
+    assert controls["period"].chart_ids[-1] == "weekly-weight-scatter"
+    assert "weekly-weight-scatter" in controls["profile-year"].chart_ids
     assert all(item.field != "competitor" for item in definition.filters)
 
 
@@ -127,19 +176,14 @@ def test_duration_and_scatter_encode_approved_calculation_order() -> None:
         ("SalesRtgPerSum", "StandSalesRtgPerSum"),
     }
     assert any(section.chart_ids == ["duration-mix", "ad-type-mix"] for section in definition.layout.sections)
-    scatter = charts["weekly-weight-scatter"].scatter
-    assert scatter is not None
-    assert scatter.numerator == "all_period_ratings"
-    assert scatter.threshold_comparison == "strictly_greater"
-    assert scatter.pool_before_threshold and scatter.others_counted_once
-    assert scatter.zero_qualifying_weeks == "undefined"
-    assert scatter.summary_population == "display_groups"
-    assert scatter.summaries == [PackageSummaryKind.MEAN_AWW, PackageSummaryKind.MEAN_ACTIVE_WEEKS]
-    assert scatter.exclude_undefined_aww and scatter.include_zero_week_counts
-    assert not scatter.focal_highlight
-    assert scatter.current_rows_through_reference_date
-    assert scatter.previous_year_through_matching_iso_week
-    assert charts["weekly-weight-scatter"].period == PackagePeriodPolicy.CURRENT_ISO_YTD
+    # The accepted observed-week scatter has no legacy threshold calculation block.
+    scatter = charts["weekly-weight-scatter"]
+    assert scatter.scatter is None
+    assert not scatter.prior_to_current_arrows
+    assert scatter.period == PackagePeriodPolicy.PROFILE_YEAR
+    assert scatter.denominator == PackageDenominator.OBSERVED_WEEKS
+    assert charts["brand-year-comparison"].period == PackagePeriodPolicy.COMPARABLE_YTD
+
 
 
 @pytest.mark.parametrize("key", ["unknown", "../theiss", "theiss/manifest.json", "os.system", "__import__('os')", ""])
@@ -182,13 +226,13 @@ def test_invalid_definitions_fail_before_use(mutation, message) -> None:
 
 def test_read_only_validation_cli_reports_success_and_unknown_package(capsys) -> None:
     assert main(["validate", "theiss"]) == 0
-    assert "11 charts, 8 controls, 4 measures" in capsys.readouterr().out
+    assert "11 charts, 7 controls, 4 measures" in capsys.readouterr().out
     assert main(["validate", "../theiss"]) == 1
     assert "Unknown dashboard package" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
-    "control_index, default", [(2, []), (7, float("nan")), (7, float("inf"))]
+    "control_index, default", [(2, []), (5, float("nan")), (5, float("inf"))]
 )
 def test_invalid_control_defaults_raise_validation_errors(control_index, default) -> None:
     data = load_dashboard_package("theiss").model_dump(mode="json")

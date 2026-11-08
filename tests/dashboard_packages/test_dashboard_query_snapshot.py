@@ -23,7 +23,6 @@ from mkobi.db.models.filters import Filter
 from mkobi.db.models.layout import Layout
 from mkobi.db.models.user import User
 from mkobi.models.dashboard_query import (
-    DashboardPackageQueryRequest,
     ExpectedGeneration,
 )
 from mkobi.models.enums import ErrorCode, UserRole
@@ -64,8 +63,8 @@ async def snapshot_env(async_session_maker):
 
 
 def _request(result, **kwargs):
-    return DashboardPackageQueryRequest(
-        audience=fx.AUDIENCE, display_brands=["A", "B"],
+    return fx.scoped_request(
+        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]),
         chart_ids=[fx.chart_id_for(result.binding.snapshot, "G01")], **kwargs,
     )
 
@@ -321,7 +320,7 @@ async def test_unknown_chart_reference_is_rejected(snapshot_env):
     maker, actor, result = snapshot_env
     service = fx.build_service(maker, actor)
     with pytest.raises(AppException) as error:
-        await service.query(result.dashboard_id, DashboardPackageQueryRequest(
+        await service.query(result.dashboard_id, fx.scoped_request(
             audience=fx.AUDIENCE, chart_ids=["no-such-chart"]))
     assert error.value.code == ErrorCode.VALIDATION_ERROR
 
@@ -336,8 +335,7 @@ async def test_unmanaged_dashboard_is_refused(snapshot_env):
     try:
         service = fx.build_service(maker, actor)
         with pytest.raises(AppException):
-            await service.query(plain.id, DashboardPackageQueryRequest(
-                audience=fx.AUDIENCE, chart_ids=[]))
+            await service.query(plain.id, fx.scoped_request(chart_ids=[]))
     finally:
         async with maker() as db:
             await db.execute(delete(Dashboard).where(Dashboard.id == plain.id))
@@ -357,8 +355,8 @@ async def test_budget_recovers_after_overflow(snapshot_env):
     )
     # Two selected brands and one calendar year: G01/G03/G10 each fit in two
     # rows while G04/G06 exceed two and are refused without partial payloads.
-    response = await bounded.query(result.dashboard_id, DashboardPackageQueryRequest(
-        audience=fx.AUDIENCE, display_brands=["A", "B"],
+    response = await bounded.query(result.dashboard_id, fx.scoped_request(
+        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]),
         date_interval=QueryDateInterval(start=date(2026, 1, 1), end=date(2026, 12, 31)),
     ))
     statuses = {c.chart_id: c.status.value for c in response.charts}
@@ -379,6 +377,12 @@ class _SleepingRepository:
     wraps as a ``DBAPIError``. This exercises the genuine server-side
     cancellation rather than a simulated exception type.
     """
+
+    async def market_entity_rank(self, graph_id, dashboard_id, scope, budget, db):
+        # The marked resource ranks entities before any chart read; sleep here so
+        # the timeout fires on the first data statement of the snapshot.
+        await db.execute(text("SELECT pg_sleep(30)"))
+        return []
 
     async def annual_totals(self, graph_id, dashboard_id, scope, budget, db):
         await db.execute(text("SELECT pg_sleep(30)"))
@@ -483,7 +487,7 @@ async def test_all_mapped_graphs_are_verified_in_snapshot(managed_query_env, opt
         dashboard.config = {**dashboard.config, "package_binding": binding}
         await writer.commit()
     try:
-        request = DashboardPackageQueryRequest(
+        request = fx.scoped_request(
             chart_ids=[] if options_only else [chart_ids[0]], audience=fx.AUDIENCE,
             options=[QueryOptionControl(control_id="audience")] if options_only else [],
         )
@@ -532,8 +536,9 @@ async def test_count_and_bounded_fetch_share_snapshot_across_publication(managed
         return value
 
     monkeypatch.setattr(AsyncSession, "scalar", publish_after_count)
-    request = DashboardPackageQueryRequest(audience=fx.AUDIENCE, chart_ids=[chart_id], display_brands=["A", "B", "C"],
-                                           date_interval=QueryDateInterval(start=date(2026, 1, 1), end=date(2026, 12, 31)))
+    request = fx.scoped_request(audience=fx.AUDIENCE, chart_ids=[chart_id],
+                                entity_scope=fx.entity_scope(entities=["A", "B", "C"]),
+                                date_interval=QueryDateInterval(start=date(2026, 1, 1), end=date(2026, 12, 31)))
     with fx.capture_query_reads(maker) as reads:
         first = await service.query(result.dashboard_id, request)
     assert published
