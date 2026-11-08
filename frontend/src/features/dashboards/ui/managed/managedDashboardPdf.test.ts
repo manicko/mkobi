@@ -1,4 +1,6 @@
 /**
+ * @vitest-environment node
+ *
  * Behaviour contract for the lazy browser PDF encoder of the managed V2
  * dashboard export (task 010, plan 26 §DV2-4C).
  *
@@ -11,6 +13,11 @@
  * (research file, not a source dependency): the glyph-coverage proof must come
  * from the bytes the application will actually ship, not from a fixture copied
  * by hand.
+ *
+ * The whole file runs in the Node environment (the docblock directive above,
+ * not the configured `jsdom` default): pdfmake 0.3.13 compresses PNG bytes
+ * through a Web Worker, which jsdom does not provide, and the pinned build is a
+ * browser bundle, so the real encoder needs Node to produce real PDF bytes.
  */
 
 import { readFileSync } from 'node:fs'
@@ -1067,10 +1074,8 @@ function pdfPageCount(bytes: string): number {
   return bytes.match(/\/Type\s*\/Page\b(?!s)/g)?.length ?? 0
 }
 
-// pdfmake 0.3.13 compresses PNG bytes through a Web Worker, and the shared jsdom
-// environment has none; the pinned build is a browser bundle, so this suite runs
-// in the Node environment where the real encoder can produce real PDF bytes.
-// @vitest-environment node
+// The real encoder cases below rely on the file-level `@vitest-environment node`
+// directive in the docblock; the shared jsdom environment has no Web Worker.
 describe('managed dashboard PDF — real pdfmake encoder', () => {
   /**
    * Every string the document draws, decoded from pdfmake's compressed content
