@@ -536,7 +536,7 @@ class TestStarterEngineIsDeliberatelyDifferent:
 
         starter = DatabaseStarter(
             DatabaseStarterConfig(
-                main_database_url="postgresql+asyncpg://u:p@localhost:5434/bidb"
+                main_database_url="postgresql+asyncpg://u:p@localhost:15434/bidb"
             )
         )
 

@@ -110,9 +110,20 @@ def _configure_upload_staging_isolation() -> None:
     )
 
 
+def _host_test_database_port() -> str:
+    """The host port a host-native pytest run reaches the test database on.
+
+    ``docker/docker-compose.test.yml`` publishes the test database on
+    ``${TEST_DB_HOST_PORT:-15434}``, so a host run must follow the same value.
+    An explicit ``DATABASE__PORT`` always wins (``setdefault`` leaves it alone),
+    and a ``TEST_DB_HOST_PORT`` exported by the shell is honoured before the
+    15434 default, mirroring the Compose expression exactly.
+    """
+    return os.environ.get("TEST_DB_HOST_PORT", "15434")
+
+
 def _apply_test_environment() -> None:
     """Set the environment variables the test process depends on.
-
     Every variable here is assigned with ``setdefault`` except the two database
     names and the upload temp dir, which are assigned unconditionally:
     ``docker/docker-compose.test.yml`` hardcodes ``bidb_test`` for both database
@@ -125,7 +136,7 @@ def _apply_test_environment() -> None:
     """
     os.environ.setdefault("ENV", "test")
     os.environ.setdefault("DATABASE__HOST", "localhost")
-    os.environ.setdefault("DATABASE__PORT", "5434")
+    os.environ.setdefault("DATABASE__PORT", _host_test_database_port())
     os.environ.setdefault("DATABASE__USER", "mkobi_app")
     os.environ.setdefault("DATABASE__PASSWORD", "test_app_password")
     os.environ.setdefault("DATABASE__ADMIN_USER", "postgres")

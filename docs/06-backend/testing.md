@@ -222,7 +222,7 @@ never share a database and cannot destroy each other's work.
 | Worker id      | The pytest-xdist worker id (`gw0`, …) with its leading underscore stripped and **concatenated into the same token** |
 | Created        | When `setup_test_database` runs: terminate this name's backends, drop, create, apply the Alembic chain |
 | Dropped        | At session end, guarded so that only a process which created the database can drop it |
-| Connection     | `localhost:5434` by default — the `test-db` container's published host port            |
+| Connection     | `localhost:15434` by default (`TEST_DB_HOST_PORT`) — the `test-db` container's published host port |
 | Engine         | `NullPool`, to prevent connection pooling issues in tests                              |
 | Server         | The test compose still provisions a bare `bidb_test` as `POSTGRES_DB`. That is what `test-migrate` targets, not what a test run uses |
 
@@ -357,7 +357,9 @@ no longer drop each other's database. It is still not the gate, and it is not av
 for every module:
 
 - The test stack must be up (`.\Makefile.ps1 test-up`), because `tests/conftest.py`
-  points a host run at the `test-db` container's published port, `localhost:5434`.
+  points a host run at the `test-db` container's published port,
+  `localhost:${TEST_DB_HOST_PORT:-15434}`. An explicit `DATABASE__PORT` always
+  wins over that resolution.
 - The test image installs `libmagic1`, which the Windows host does not have, so any
   module whose import graph reaches `src/mkobi/services/file_processing.py` (which
   imports `magic`) fails at collection with

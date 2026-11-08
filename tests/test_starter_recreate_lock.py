@@ -18,7 +18,8 @@ import pytest
 
 # Set required env vars before importing app modules (mirrors test_starter.py).
 os.environ.setdefault("DATABASE__HOST", "localhost")
-os.environ.setdefault("DATABASE__PORT", "5434")
+_HOST_DB_PORT = os.environ.get("TEST_DB_HOST_PORT", "15434")
+os.environ.setdefault("DATABASE__PORT", _HOST_DB_PORT)
 os.environ.setdefault("DATABASE__DBNAME", "bidb_test")
 os.environ.setdefault("DATABASE__USER", "mkobi_app")
 os.environ.setdefault("DATABASE__PASSWORD", "StrongDbP@ss123!")
@@ -41,8 +42,8 @@ from mkobi.db.test_database_lock import (  # noqa: E402
 )
 from mkobi.models.enums import EnvironmentEnum  # noqa: E402
 
-_TEST_DB_URL = "postgresql+asyncpg://mkobi_app:pw@localhost:5434/bidb_test"
-_TEST_ADMIN_URL = "postgresql+asyncpg://postgres:pw@localhost:5434/postgres"
+_TEST_DB_URL = f"postgresql+asyncpg://mkobi_app:pw@localhost:{_HOST_DB_PORT}/bidb_test"
+_TEST_ADMIN_URL = f"postgresql+asyncpg://postgres:pw@localhost:{_HOST_DB_PORT}/postgres"
 
 _LOCK_MARKER = "pg_advisory_lock"
 _UNLOCK_MARKER = "pg_advisory_unlock"
@@ -295,7 +296,7 @@ class TestRecreationLockPlacement:
 
         starter = DatabaseStarter(
             DatabaseStarterConfig(
-                test_database_url="postgresql+asyncpg://mkobi_app:pw@localhost:5434/bidb",
+                test_database_url=f"postgresql+asyncpg://mkobi_app:pw@localhost:{_HOST_DB_PORT}/bidb",
                 test_admin_database_url=_TEST_ADMIN_URL,
                 recreate_test_db=True,
             )
@@ -337,7 +338,7 @@ class TestRecreationLockKeyIsPerName:
 
         starter = DatabaseStarter(
             DatabaseStarterConfig(
-                test_database_url=f"postgresql+asyncpg://mkobi_app:pw@localhost:5434/{db_name}",
+                test_database_url=f"postgresql+asyncpg://mkobi_app:pw@localhost:{_HOST_DB_PORT}/{db_name}",
                 test_admin_database_url=_TEST_ADMIN_URL,
                 recreate_test_db=True,
             )

@@ -353,19 +353,19 @@ The standalone test Docker Compose (`docker/docker-compose.test.yml`) uses shift
 
 | Service | Host Port (default) | Env override | Container Port |
 |---------|---------------------|--------------|----------------|
-| `test-db` | **5434** | `TEST_DB_HOST_PORT` | 5432 |
+| `test-db` | **15434** | `TEST_DB_HOST_PORT` | 5432 |
 | `test-redis` | **6381** | `TEST_REDIS_HOST_PORT` | 6379 |
 | `test-app` | **8001** | `TEST_APP_HOST_PORT` | 8000 |
 
-The dev app service (`docker-compose.override.yml`) similarly publishes `${APP_HOST_PORT:-8010}` to container port 8000, reading it by Compose interpolation from the dev invocation's `--env-file`. The three test host ports are consumed only by `docker/docker-compose.test.yml`, which runs **without** `--env-file`, so a value in `.env` is never read for them — supply an override by exporting `TEST_DB_HOST_PORT`, `TEST_REDIS_HOST_PORT` or `TEST_APP_HOST_PORT` in the shell before running the test target.
+The dev app service and the dev database service (`docker-compose.override.yml`) similarly publish `${APP_HOST_PORT:-8010}` to container port 8000 and `${DEV_DB_HOST_PORT:-15432}` (bound to `127.0.0.1`) to container port 5432, reading them by Compose interpolation from the dev invocation's `--env-file`, so `.env` supplies `DEV_DB_HOST_PORT`. The three test host ports are consumed only by `docker/docker-compose.test.yml`, which runs **without** `--env-file`, so a value in `.env` is never read for them — supply an override by exporting `TEST_DB_HOST_PORT`, `TEST_REDIS_HOST_PORT` or `TEST_APP_HOST_PORT` in the shell before running the test target. The production stack publishes **no** database port.
 
 Ports are bound to `0.0.0.0` (Docker default). Security risk is **LOW** — the test database contains no production data and uses default test passwords.
 
 **Rationale:** Native test execution from the host terminal is a documented workflow. Running `pytest` directly (not via `docker compose exec`) is faster for iterative development. The shifted ports enable running dev and test environments simultaneously without conflicts. Ports only are interpolated from the environment — all test credentials remain literal literals in the compose file, so ambient environment variables cannot leak into the test stack.
 
-`tests/conftest.py` uses `os.environ.setdefault("DATABASE__PORT", "5434")` to support both workflows:
+`tests/conftest.py` resolves the host test port from `TEST_DB_HOST_PORT` (default `15434`), so one setting drives both the published test port and a host-native pytest run:
 - Inside Docker: environment variables set by Docker Compose (port 5432 internal)
-- From host: defaults to `localhost:5434` for direct pytest execution
+- From host: `TEST_DB_HOST_PORT` when exported, otherwise `localhost:15434`; an explicit `DATABASE__PORT` always wins
 
 > **Security note:** On shared machines, consider binding to `127.0.0.1` instead of the default `0.0.0.0` to prevent cross-talk between developers. For CI/CD environments, running tests inside the container (`.\Makefile.ps1 test`) avoids exposing ports entirely.
 

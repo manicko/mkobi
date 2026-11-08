@@ -1,0 +1,29 @@
+id: '060'
+title: Move Compose PostgreSQL host bindings off the common ports
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: normal
+depends_on: []
+source_reference: .ai/plans/32-theiss-runtime-gate-followups.md
+source_section: Findings and next implementation batch
+description: Free the conventional PostgreSQL port for other host applications.
+files:
+  - path: docker/docker-compose.override.yml
+  - path: docker/docker-compose.test.yml
+  - path: .env.example
+  - path: tests/conftest.py
+  - path: docs/11-guides/docker.md
+  - path: docs/10-deployment/deployment.md
+  - path: docs/06-backend/testing.md
+changes:
+  - Publish development PostgreSQL as 127.0.0.1:${DEV_DB_HOST_PORT:-15432}:5432 and test PostgreSQL as ${TEST_DB_HOST_PORT:-15434}:5432. Keep the test bind policy, both service DNS names, production DB without a published port and all internal PostgreSQL connections at 5432.
+  - Make host-native pytest's default database port match the test binding and honor TEST_DB_HOST_PORT when DATABASE__PORT is absent. Preserve explicit DATABASE__PORT and Compose's internal service values. Align other host-only test defaults and active runbooks identified by searching 5432, 5434 and TEST_DB_HOST_PORT. Keep genuine standalone and internal connection examples at 5432.
+  - Document that .env supplies DEV_DB_HOST_PORT to the dev stack and the shell supplies TEST_DB_HOST_PORT to the test stack. Document the new host connection strings and a port-only service recreation that preserves volumes. Use a disposable project for verification.
+acceptance_criteria:
+  - Compose config proves the two distinct defaults and environment overrides, internal DB targets at 5432, dev loopback binding and no production database publication.
+  - Host-native test configuration resolves 15434 by default and follows an explicit test override. Container test, API, worker and migration configuration continue to use service DNS and 5432.
+  - A disposable PostgreSQL service accepts a readiness connection through the alternate host port. Existing running projects and their volumes stay outside this task's operational scope.
+tests_to_run:
+  - Run docker compose config for dev, test and production with controlled default and overridden environment values. Project only port fields into evidence.
+  - Run focused database and Compose configuration tests and the disposable readiness check.

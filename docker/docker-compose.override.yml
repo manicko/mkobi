@@ -308,7 +308,9 @@ services:
     ports:
       # Bound to 127.0.0.1 to limit exposure to local machine only.
       # Do not change to 0.0.0.0 — that would expose the database to the network.
-      - "127.0.0.1:5432:5432"
+      # Host port 15432 by default so the conventional 5432 stays free for other
+      # host applications; set DEV_DB_HOST_PORT in .env to move it.
+      - "127.0.0.1:${DEV_DB_HOST_PORT:-15432}:5432"
     environment:
       # Override production postgres password with development default
       POSTGRES_PASSWORD: ${DATABASE__PASSWORD:?DATABASE__PASSWORD must be set}

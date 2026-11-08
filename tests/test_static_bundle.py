@@ -68,7 +68,7 @@ def _set_test_credentials() -> None:
     os.environ.setdefault("ENV", "test")
     os.environ.setdefault("JWT__SECRET_KEY", "test_secret_key_change_in_production")
     os.environ.setdefault("DATABASE__HOST", "localhost")
-    os.environ.setdefault("DATABASE__PORT", "5434")
+    os.environ.setdefault("DATABASE__PORT", os.environ.get("TEST_DB_HOST_PORT", "15434"))
     os.environ.setdefault("DATABASE__DBNAME", "bidb_test")
     os.environ.setdefault("DATABASE__USER", "mkobi_app")
     os.environ.setdefault("DATABASE__PASSWORD", "StrongDbP@ss123!")
