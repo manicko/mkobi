@@ -495,12 +495,16 @@ implicit namespace root and its subpackages are discovered. The layout itself is
 unchanged and `[tool.setuptools.package-data] "mkobi.dashboard_packages.theiss" =
 ["*.json"]` is untouched.
 
-**Observed result.** `uv build --offline --wheel` produces
-`mkobi-1.0.8-py3-none-any.whl` with **154 members**: **143** `.py` files,
-**6** `.json` resources, `mkobi/app.py`, `mkobi/main.py`,
+**Observed result.** At the time of measurement, `uv build --offline --wheel`
+produced `mkobi-1.0.8-py3-none-any.whl` with 154 members, of which 143 were
+`.py` files and 6 were `.json` resources, and the member list included
+`mkobi/app.py`, `mkobi/main.py`,
 `mkobi/workers/ingestion_batch_worker.py` and
-`mkobi/dashboard_packages/theiss/preprocessing.py`. The same result is asserted
-from a synthetic copy of the candidate through `pip wheel`.
+`mkobi/dashboard_packages/theiss/preprocessing.py`. That count is an
+**observation, not a contract**: it depends on the tree at the moment of
+measurement, so it may drift as files are added or removed. The verifier below
+asserts package and resource **membership**, not member counts. The same result
+was observed from a synthetic copy of the candidate through `pip wheel`.
 
 **Where the contract lives.** `tests/dashboard_packages/test_theiss_installed_release_check.py`
 asserts it at two levels. In the **default** suite,

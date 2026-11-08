@@ -616,13 +616,17 @@ The Theiss dashboard definition is a packaged resource under
 no checkout on the import path, so a distribution built with `pip wheel` or
 `uv build` must actually contain those files.
 
-**It does.** `uv build --offline --wheel` produces `mkobi-1.0.8-py3-none-any.whl`
-with **154 members**: **143** `.py` files (including `mkobi/app.py`,
-`mkobi/main.py` and `mkobi/workers/ingestion_batch_worker.py`), the Theiss
-processor `mkobi/dashboard_packages/theiss/preprocessing.py`, and all **six**
-Theiss JSON resources. Until the packaging finder was corrected the wheel was a
-3.9 KB metadata-only artefact; the cause, the fix and the observed result are
-recorded once in
+**It does.** At the time of measurement, `uv build --offline --wheel` produced
+`mkobi-1.0.8-py3-none-any.whl` with 154 members, including the runtime entry
+points `mkobi/app.py`, `mkobi/main.py` and
+`mkobi/workers/ingestion_batch_worker.py`, the Theiss processor
+`mkobi/dashboard_packages/theiss/preprocessing.py`, and all six Theiss JSON
+resources. The member count is an **observation, not a contract** — it depends
+on the tree at the time of measurement and may drift. The release verifier
+asserts package and resource **membership** (the runtime entry points, the
+processor and every declared resource), not member counts. Until the packaging
+finder was corrected the wheel was a 3.9 KB metadata-only artefact; the cause,
+the fix and the observed result are recorded once in
 [Testing → Closed defect — the built wheel ships the package](../06-backend/testing.md#closed-defect-the-built-wheel-ships-the-package);
 this section records the deployment consequence and the gate that keeps it true.
 
