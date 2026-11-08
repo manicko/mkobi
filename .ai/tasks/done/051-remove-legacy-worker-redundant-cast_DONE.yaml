@@ -1,0 +1,20 @@
+id: "051"
+title: "Use the typed legacy aggregate result"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: []
+source_reference: .ai/problems/03_f11_remediation_residual_problems.md
+source_section: "P-01"
+description: "Remove the redundant cast reported on the legacy worker aggregate count."
+files:
+  - path: src/mkobi/workers/data_worker.py
+    targets:
+      - {type: function, name: "_store_aggregates"}
+changes:
+  - "Return the already typed integer from the existing store call. Remove the cast import if unused. Keep the processing and transaction behavior."
+acceptance_criteria:
+  - "Strict mypy reports no error for data_worker.py. Existing aggregate store and append tests pass."
+tests_to_run:
+  - "Run the container typecheck and the store_aggregates cases in tests/test_data_worker.py."

@@ -8,7 +8,7 @@ import asyncio
 import logging
 from datetime import datetime, timedelta, UTC
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from uuid import UUID
 
@@ -1448,7 +1448,7 @@ async def _store_aggregates(
     # figure for this run (DP-106): the number of aggregate rows stored, not the
     # post-transform frame height. Return it so the caller can thread it into
     # the completion message and the returned rows_processed.
-    return cast(int, processed)
+    return processed
 
 
 async def process_csv_background(
