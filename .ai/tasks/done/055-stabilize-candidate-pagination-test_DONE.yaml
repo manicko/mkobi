@@ -1,0 +1,21 @@
+id: "055"
+title: "Make candidate pagination verification deterministic"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: normal
+depends_on: []
+source_reference: .ai/problems/03_f11_remediation_residual_problems.md
+source_section: "P-03"
+description: "Remove load-sensitive synchronization from the confirmed pagination test."
+files:
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+    targets:
+      - {type: test, name: "loads candidates beyond 200 without chart requests, then selects a late candidate and deselects an excluded valid value"}
+changes:
+  - "Drive mocked responses by request payload and offset. Wait for the specific request and settled page or selection before asserting. Replace last-call and last-two-call assumptions with matching expected request shapes."
+  - "Preserve offsets 100 and 200, no chart requests during option paging, the late selection, off-page saved value removal and persisted result. Keep normal deadlines. Investigate the reported filters-suite failure only if a named test and repeatable symptom are available."
+acceptance_criteria:
+  - "The named case passes repeatedly and alongside ManagedDashboardFilters.test.tsx. No relaxed waits or test retries are needed. Report any separate named flake to Codex."
+tests_to_run:
+  - "From frontend run the two dashboard test files with --coverage.enabled=false and the established worker cap. Task 059 repeats the full suite."

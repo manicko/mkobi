@@ -353,15 +353,30 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     await choose('Audience', 'Adults 18+')
     await expectChart()
     const chartReads = post.mock.calls.filter((call) => call[1].chart_ids === null).length
+    /** The paging reads actually issued, in order, as their option controls. */
+    const pagingReads = () =>
+      post.mock.calls
+        .map((call) => call[1])
+        .filter((request) => request.chart_ids?.length === 0 && request.options?.[0]?.control_id === 'brands')
+        .map((request) => request.options![0])
     await user.click(screen.getByRole('button', { name: 'Load more' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Load more' })).toBeEnabled())
+    // The first page is settled only when its own read is recorded and its
+    // values are rendered: an enabled button alone does not prove that. The
+    // options live in the combobox menu, so it is opened to observe the page.
+    await waitFor(() => expect(pagingReads()).toContainEqual({ control_id: 'brands', offset: 100, limit: 100 }))
+    await user.click(screen.getByRole('combobox', { name: 'Display brands' }))
+    await screen.findByRole('option', { name: 'Label brand-100' })
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: 'Load more' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument())
-    expect(post.mock.calls.filter((call) => call[1].chart_ids === null)).toHaveLength(chartReads)
-    expect(post.mock.calls.slice(-2).map((call) => call[1])).toEqual([
-      expect.objectContaining({ chart_ids: [], options: [{ control_id: 'brands', offset: 100, limit: 100 }] }),
-      expect.objectContaining({ chart_ids: [], options: [{ control_id: 'brands', offset: 200, limit: 100 }] }),
+    // Both retained pages and nothing else: offsets are asserted by shape, not
+    // by their position among all requests.
+    expect(pagingReads()).toEqual([
+      { control_id: 'brands', offset: 100, limit: 100 },
+      { control_id: 'brands', offset: 200, limit: 100 },
     ])
+    expect(post.mock.calls.filter((call) => call[1].chart_ids === null)).toHaveLength(chartReads)
     await toggleBrand('Label brand-204')
     await expectChart()
     expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual(['brand-204', 'saved'])
