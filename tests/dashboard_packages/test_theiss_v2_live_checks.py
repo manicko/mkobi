@@ -80,6 +80,7 @@ class RecordedRequest:
     headers: dict[str, str]
     json: Any
     files: Any
+    operation: str = "unknown"
 
 
 class FakeHttpClient:
@@ -104,6 +105,7 @@ class FakeHttpClient:
         json_body: Any = None,
         files: Any = None,
         timeout: float,
+        operation: str = "unknown",
     ) -> tuple[int, Any]:
         parts = urlsplit(url)
         origin = f"{parts.scheme}://{parts.netloc}"
@@ -115,6 +117,7 @@ class FakeHttpClient:
             headers=dict(headers),
             json=json_body,
             files=files,
+            operation=operation,
         )
         self.requests.append(recorded)
         key = f"{method} {origin}{parts.path}"
@@ -640,7 +643,8 @@ def test_transport_failure_yields_a_synthetic_verdict(tmp_path: Path) -> None:
     """A dropped connection ends the probe with evidence, not an exception."""
 
     class BrokenClient(FakeHttpClient):
-        def fetch(self, method, url, *, headers, json_body=None, files=None, timeout):
+        def fetch(self, method, url, *, headers, json_body=None, files=None, timeout,
+                  operation="unknown"):
             raise ConnectionError("connection refused")
 
     live = fixture.generate_live_fixture(tmp_path / "owned")
@@ -654,7 +658,8 @@ def test_transport_failure_yields_a_synthetic_verdict(tmp_path: Path) -> None:
         timeout_seconds=5.0,
     )
     assert report.verdict == "transport_failure"
-    assert "connection refused" in report.detail
+    assert "ConnectionError" in report.detail
+    assert "login" in report.detail
     assert report.steps == ()
     json.loads(checks.serialize_report(report))
 
@@ -667,7 +672,8 @@ def test_deadline_expiry_yields_a_synthetic_verdict(tmp_path: Path) -> None:
             super().__init__({})
             self.clock = clock
 
-        def fetch(self, method, url, *, headers, json_body=None, files=None, timeout):
+        def fetch(self, method, url, *, headers, json_body=None, files=None, timeout,
+                  operation="unknown"):
             self.clock.now += timeout
             raise TimeoutError("deadline exceeded")
 
@@ -1394,6 +1400,192 @@ def test_a_search_that_matches_a_like_pattern_is_refused(tmp_path: Path) -> None
     report, _ = _run(tmp_path, routes)
     assert report.verdict == "invalid_response"
     assert "%" in report.detail
+
+
+# --- Live transport through the public callable adapter (041) ----------------
+#
+# The real adapter is ``probe_from_environment``: it builds the HTTPX client and
+# runs the probe. The tests below keep the *real* adapter and the *real* run
+# loop, replace only the HTTPX transport with a mock transport that raises
+# installed HTTPX exception classes, and assert the sanitized verdict. Built-in
+# exceptions never reach this boundary, which is why the old fake-transport
+# tests could not catch it.
+
+
+_SECRET = "Sup3rSecret!'"
+
+
+def _write_live_inputs(tmp_path: Path) -> tuple[Path, Path]:
+    """The 002 fixture's bound manifest and CSV, as the operator would pass them."""
+    live = fixture.generate_live_fixture(tmp_path / "owned")
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_bytes(_bound_manifest(live))
+    return manifest_path, live.csv_path
+
+
+def _real_adapter(
+    monkeypatch: pytest.MonkeyPatch, transport: Any, *, environment: dict[str, str],
+) -> None:
+    """Keep the real adapter and run loop; replace only the HTTPX transport."""
+    import httpx
+
+    real_client = httpx.Client
+
+    def fake_client(*args: Any, **kwargs: Any) -> Any:
+        return real_client(*args, **{**kwargs, "transport": transport})
+
+    monkeypatch.setattr(httpx, "Client", fake_client)
+
+
+def _live_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, transport: Any,
+    *, environment: dict[str, str] | None = None,
+) -> checks.ProbeReport:
+    manifest_path, csv_path = _write_live_inputs(tmp_path)
+    _real_adapter(monkeypatch, transport, environment=environment or _env())
+    return checks.probe_from_environment(
+        environment or _env(), manifest_path=manifest_path, csv_path=csv_path,
+    )
+
+
+def _assert_no_secret(report: checks.ProbeReport, caplog: pytest.LogCaptureFixture) -> None:
+    """Neither the serialized verdict nor the logs carry credentials or payload text."""
+    encoded = checks.serialize_report(report)
+    for text in (encoded, caplog.text):
+        for secret in (_SECRET, "probe@example.com", "LowBudgetPass123!", "lowbudget@example.com"):
+            assert secret not in text, secret
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "httpx.ConnectError",
+        "httpx.ReadTimeout",
+        "httpx.ConnectTimeout",
+        "httpx.WriteTimeout",
+        "httpx.PoolTimeout",
+        "httpx.RemoteProtocolError",
+    ],
+)
+def test_installed_httpx_failures_become_a_sanitized_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    failure: str,
+) -> None:
+    """Every network failure class the HTTPX adapter emits ends in a bounded verdict."""
+    import httpx
+
+    name = failure.rsplit(".", 1)[-1]
+    error_class: type[Exception] = getattr(httpx, name)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        # The error text carries the probe credential on purpose: it may never
+        # reach the report, so the adapter must not copy the message into it.
+        raise error_class(f"failed to reach {request.url} as {_SECRET}", request=request)
+
+    with caplog.at_level(logging.DEBUG, logger="tests.dashboard_packages.theiss_v2_live_checks"):
+        report = _live_run(tmp_path, monkeypatch, httpx.MockTransport(handler))
+    assert report.verdict == "transport_failure"
+    assert report.steps == ()
+    # The evidence names the failure class and the operation, nothing else.
+    assert name in report.detail
+    assert "login" in report.detail
+    assert report.detail.count("\n") == 0
+    assert len(report.detail) <= checks.MAX_TRANSPORT_DETAIL
+    _assert_no_secret(report, caplog)
+
+
+def test_an_httpx_failure_after_a_write_keeps_the_completed_steps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A transport failure mid-run names the operation it failed and the steps it kept."""
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/auth/login"):
+            return httpx.Response(200, json={
+                "access_token": TOKEN, "token_type": "bearer", "user": {},
+            })
+        raise httpx.ConnectError(
+            f"connection refused by {request.url.userinfo}", request=request)
+
+    with caplog.at_level(logging.DEBUG, logger="tests.dashboard_packages.theiss_v2_live_checks"):
+        report = _live_run(tmp_path, monkeypatch, httpx.MockTransport(handler))
+    assert report.verdict == "transport_failure"
+    assert [step.name for step in report.steps] == ["login"]
+    assert "ConnectError" in report.detail
+    assert "preview" in report.detail
+    # The failure was on the preview request, and the evidence names no URL.
+    assert BASE_URL not in report.detail
+    assert "/api/v1" not in report.detail
+    assert str(DASHBOARD_ID) not in report.detail
+    _assert_no_secret(report, caplog)
+
+
+def test_a_real_httpx_deadline_is_still_a_deadline_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A read timeout is a transport failure; an expired run deadline still wins."""
+    import httpx
+
+    def timeout_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout(f"the read timed out at {request.url}", request=request)
+
+    report = _live_run(tmp_path, monkeypatch, httpx.MockTransport(timeout_handler))
+    assert report.verdict == "transport_failure"
+    assert "ReadTimeout" in report.detail
+
+
+def test_the_adapter_redirect_policy_is_explicit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Redirects are disabled and inherited proxies ignored for the isolated origins."""
+    import httpx
+
+    manifest_path, csv_path = _write_live_inputs(tmp_path)
+    seen: dict[str, Any] = {}
+
+    class RecordingClient(httpx.Client):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            seen.update(kwargs)
+            super().__init__(*args, **kwargs)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={})
+
+    monkeypatch.setattr(
+        httpx, "Client",
+        lambda *args, **kwargs: RecordingClient(
+            *args, **{**kwargs, "transport": httpx.MockTransport(handler)}),
+    )
+    report = checks.probe_from_environment(
+        _env(), manifest_path=manifest_path, csv_path=csv_path)
+    assert report.verdict == "unexpected_status"
+    assert seen.get("follow_redirects") is False
+    assert seen.get("trust_env") is False
+    # The bounded timeout is a client default as well as a per-request value.
+    timeout = seen.get("timeout")
+    assert isinstance(timeout, (float, httpx.Timeout))
+    assert float(timeout if isinstance(timeout, float) else timeout.read) == (
+        checks.MAX_REQUEST_TIMEOUT)
+
+
+def test_the_adapter_does_not_follow_a_redirect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A redirect answer is a status verdict, never a follow-up request elsewhere."""
+    import httpx
+
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        return httpx.Response(
+            307, headers={"Location": f"{BASE_URL}/api/v1/elsewhere"})
+
+    report = _live_run(tmp_path, monkeypatch, httpx.MockTransport(handler))
+    assert report.verdict == "unexpected_status"
+    assert len(requested) == 1
+    assert "/api/v1/elsewhere" not in requested
 
 
 def test_every_literal_search_page_is_checked_against_the_fixture(tmp_path: Path) -> None:

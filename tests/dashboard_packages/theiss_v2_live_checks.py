@@ -74,6 +74,16 @@ The first origin is written to (preview, apply, one batch); the second phase is
 the API it measures. Both origins must publish the fixture's generation, and the
 scoped and combined queries share one filter context so only the output limit
 differs between them.
+
+Live transport (task 041)
+=========================
+
+:func:`probe_from_environment` is the public callable adapter for a real run. It
+builds one bounded HTTPX transport shared by both approved origins, with
+redirects and inherited proxy configuration disabled, and re-raises every
+network failure as :class:`ProbeTransportFailure`. The evidence and the log carry
+only the failure class and the known operation: no URL, user info, credential or
+exception text reaches a report.
 """
 
 from __future__ import annotations
@@ -143,6 +153,8 @@ MAX_POLL_INTERVAL = 2.0
 POLL_INITIAL_INTERVAL = 0.25
 # Every request inherits the remaining probe budget, never an unbounded wait.
 MAX_REQUEST_TIMEOUT = 30.0
+# Sanitized transport evidence names the failure class and the operation only.
+MAX_TRANSPORT_DETAIL = 200
 
 # --- Chart vocabulary (the marked definition's declared order) ---------------
 
@@ -208,8 +220,13 @@ class ProbeHttpClient(Protocol):
     def fetch(
         self, method: str, url: str, *, headers: dict[str, str],
         json_body: Any = None, files: Any = None, timeout: float,
+        operation: str = "unknown",
     ) -> tuple[int, Any]:
-        """Return ``(status_code, decoded_json)`` or raise a transport error."""
+        """Return ``(status_code, decoded_json)`` or raise a transport error.
+
+        ``operation`` is the sanitized operation name the adapter may put in a
+        failure's evidence; the adapter never reports the URL.
+        """
 
 
 @dataclass(frozen=True)
@@ -574,6 +591,11 @@ def run_probe(
     the first request — including a fixture whose bytes are not the manifest's
     CSV — and everything afterwards, including a dropped connection or an
     expired deadline, becomes a :class:`ProbeReport`.
+
+    A transport failure is a :class:`ProbeTransportFailure` raised by the
+    adapter, so the installed HTTPX exception classes never escape the adapter
+    and never decide a verdict here; any other transport-like exception a fake
+    client raises keeps the built-in handling.
     """
     require_fixture_digest(manifest, csv_bytes)
     deadline = clock.monotonic() + timeout_seconds
@@ -592,17 +614,46 @@ def run_probe(
     except _ProbeDeadline:
         _emit(logging.WARNING, f"DV2 probe reached its deadline after {len(run.steps)} steps")
         return _report(run, "deadline_expired", "probe deadline expired before the run completed")
+    except ProbeTransportFailure as exc:
+        if clock.monotonic() >= deadline:
+            # A failure that lands on the deadline is a deadline exit.
+            _emit(logging.WARNING, "DV2 probe hit its deadline during a transport failure")
+            return _report(
+                run, "deadline_expired", "probe deadline expired during a request")
+        # ``exc.detail`` was sanitized where the failure happened (the adapter
+        # named the failure class, or the request path named it), so it is used
+        # verbatim: re-wrapping it would bury the real failure class.
+        _emit(logging.WARNING, f"DV2 probe transport failure: {exc.detail}")
+        return _report(run, "transport_failure", exc.detail)
     except (TimeoutError, ConnectionError, OSError) as exc:
         if clock.monotonic() >= deadline:
             # A timeout or reset that lands on the deadline is a deadline exit.
             _emit(logging.WARNING, "DV2 probe hit its deadline during a transport failure")
             return _report(
                 run, "deadline_expired", "probe deadline expired during a request")
-        _emit(logging.WARNING, f"DV2 probe transport failure: {type(exc).__name__}")
-        return _report(run, "transport_failure", f"transport error: {exc}")
+        # A built-in transport error: the evidence keeps its class and a capped
+        # message, never an unbounded traceback or multi-line payload.
+        detail = (
+            f"transport error: {type(exc).__name__}: {' '.join(str(exc).split())}"
+        )[:MAX_TRANSPORT_DETAIL]
+        _emit(logging.WARNING, f"DV2 probe transport failure: {detail}")
+        return _report(run, "transport_failure", detail)
     except _ProbeRefusal as exc:
         _emit(logging.WARNING, f"DV2 probe refused: {exc.detail}")
         return _report(run, exc.verdict, exc.detail)
+
+
+class ProbeTransportFailure(Exception):
+    """One network exchange failed; the message is bounded, sanitized evidence.
+
+    The adapter raises this instead of the transport library's own exception
+    classes, so the run loop never depends on which classes the installed HTTPX
+    version defines and never sees a raw exception message.
+    """
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
 
 
 class _ProbeDeadline(Exception):
@@ -665,6 +716,11 @@ def _request(
     they are the primary target and its bearer token, so every existing call site
     stays on the primary origin; the independent-budget phase passes the second
     origin and *its* token, so a token never crosses origins.
+
+    A failing exchange is re-raised as a :class:`ProbeTransportFailure` naming
+    the known operation and the failure class only. The known operation is the
+    route, never the URL: no origin, port, path parameter or user info reaches
+    the verdict.
     """
     remaining = _remaining(run)
     if remaining <= 0:
@@ -674,10 +730,17 @@ def _request(
     if authed:
         headers["Authorization"] = f"Bearer {run.token if token is None else token}"
     url = urljoin(origin + "/", f"{API_PREFIX}{path}")
-    status, payload = run.client.fetch(
-        method, url, headers=headers, json_body=json_body, files=files,
-        timeout=min(remaining, MAX_REQUEST_TIMEOUT),
-    )
+    try:
+        status, payload = run.client.fetch(
+            method, url, headers=headers, json_body=json_body, files=files,
+            timeout=min(remaining, MAX_REQUEST_TIMEOUT),
+            operation=_operation_name(path),
+        )
+    except ProbeTransportFailure:
+        # The adapter already named the failure class and the operation.
+        raise
+    except Exception as exc:
+        raise ProbeTransportFailure(_transport_detail(method, path, exc)) from exc
     expected = (expect,) if isinstance(expect, int) else expect
     if status not in expected:
         raise _ProbeRefusal(
@@ -687,6 +750,49 @@ def _request(
     if run.clock.monotonic() > run.deadline:
         raise _ProbeDeadline()
     return status, payload
+
+
+# Route names are the only operation vocabulary the evidence may carry.
+_KNOWN_OPERATIONS: dict[str, str] = {
+    "/auth/login": "login",
+    PREVIEW_PATH: "preview",
+    APPLY_PATH: "apply",
+    CREATE_BATCH_PATH: "create_batch",
+    MEMBER_PATH: "upload_member",
+    FINALIZE_PATH: "finalize_batch",
+    BATCH_STATUS_PATH: "batch_status",
+    "/dashboards/{dashboard}/package-query": "package_query",
+}
+
+
+def _operation_name(path: str) -> str:
+    """The operation name for one concrete request path (route parameters included).
+
+    Call sites build a concrete path (``/dashboards/<uuid>/ingestion-batches/<uuid>``)
+    while the vocabulary names the route templates, so both are split into
+    segments and compared position by position: a template segment that is a
+    parameter accepts any concrete segment, a literal one must match exactly.
+    """
+    known = _KNOWN_OPERATIONS.get(path)
+    if known is not None:
+        return known
+    concrete = path.strip("/").split("/")
+    for template, operation in _KNOWN_OPERATIONS.items():
+        expected = template.strip("/").split("/")
+        if len(expected) == len(concrete) and all(
+            want.startswith("{") or want == have
+            for want, have in zip(expected, concrete, strict=True)
+        ):
+            return operation
+    return "unknown"
+
+
+def _transport_detail(method: str, path: str, exc: BaseException) -> str:
+    """Bounded evidence for a failed exchange: failure class and operation only."""
+    return (
+        f"transport error: {type(exc).__name__} during "
+        f"{_operation_name(path)} ({method})"
+    )[:MAX_TRANSPORT_DETAIL]
 
 
 def _login(run: _Run) -> None:
@@ -1310,6 +1416,58 @@ def _report(
 # --- Callable entry point for a live run -------------------------------------
 
 
+class _HttpxTransport:
+    """The one bounded HTTPX transport both isolated origins share.
+
+    The adapter is created once per run and owns exactly one ``httpx.Client``:
+
+    * ``follow_redirects`` is off, so a redirect answer stays a status verdict and
+      the probe never chases a location it was not configured to reach;
+    * ``trust_env`` is off, so ``HTTP(S)_PROXY`` and the other inherited proxy
+      settings of the host environment never route an isolated-origin request;
+    * the per-request timeout travels with every call and is the probe's own
+      remaining budget, never an unbounded wait.
+
+    A failing exchange is re-raised as a :class:`ProbeTransportFailure` whose
+    evidence is the failure class and the operation. That way the installed
+    HTTPX exception classes (``ConnectError``, ``ReadTimeout`` and their
+    siblings are not built-in exceptions) never escape the adapter.
+    """
+
+    def __init__(self) -> None:
+        import httpx
+
+        self._client = httpx.Client(
+            follow_redirects=False, trust_env=False, timeout=MAX_REQUEST_TIMEOUT,
+        )
+
+    def fetch(
+        self, method: str, url: str, *, headers: dict[str, str],
+        json_body: Any = None, files: Any = None, timeout: float,
+        operation: str = "unknown",
+    ) -> tuple[int, Any]:
+        """One exchange; returns ``(status, decoded_json)`` or raises the typed failure."""
+        import httpx
+
+        try:
+            response = self._client.request(
+                method, url, headers=headers, json=json_body, files=files,
+                timeout=timeout,
+            )
+        except (httpx.RequestError, OSError) as exc:
+            raise ProbeTransportFailure(
+                f"transport error: {type(exc).__name__} during {operation}"
+            ) from exc
+        try:
+            return response.status_code, response.json()
+        except ValueError:
+            return response.status_code, {}
+
+    def close(self) -> None:
+        """Release the single connection pool when the run ends."""
+        self._client.close()
+
+
 def probe_from_environment(
     environment: Mapping[str, str], *, manifest_path: Path, csv_path: Path,
 ) -> ProbeReport:
@@ -1317,11 +1475,10 @@ def probe_from_environment(
 
     The CLI and any agent call this function; it is the parity anchor that keeps
     the live run identical to the unit-tested one apart from the transport and
-    clock. No credential is accepted from the caller.
+    clock. No credential is accepted from the caller. One :class:`_HttpxTransport`
+    serves both approved origins and is closed however the run ends.
     """
     import time
-
-    import httpx
 
     class _TimeClock:
         def monotonic(self) -> float:
@@ -1330,27 +1487,22 @@ def probe_from_environment(
         def sleep(self, seconds: float) -> None:
             time.sleep(seconds)
 
-    class _HttpxClient:
-        def fetch(self, method: str, url: str, *, headers: dict[str, str],
-                  json_body: Any = None, files: Any = None, timeout: float) -> tuple[int, Any]:
-            response = httpx.request(
-                method, url, headers=headers, json=json_body, files=files, timeout=timeout,
-            )
-            try:
-                return response.status_code, response.json()
-            except ValueError:
-                return response.status_code, {}
-
     target = ProbeTarget.from_environment(environment)
-    return run_probe(
-        target=target,
-        client=_HttpxClient(),
-        clock=_TimeClock(),
-        manifest=load_manifest(manifest_path),
-        csv_bytes=Path(csv_path).read_bytes(),
-        csv_name=Path(csv_path).name,
-        timeout_seconds=120.0,
-    )
+    manifest = load_manifest(manifest_path)
+    csv_bytes = Path(csv_path).read_bytes()
+    transport = _HttpxTransport()
+    try:
+        return run_probe(
+            target=target,
+            client=transport,
+            clock=_TimeClock(),
+            manifest=manifest,
+            csv_bytes=csv_bytes,
+            csv_name=Path(csv_path).name,
+            timeout_seconds=120.0,
+        )
+    finally:
+        transport.close()
 
 
 __all__ = [
@@ -1360,6 +1512,7 @@ __all__ = [
     "ProbeManifest",
     "ProbeReport",
     "ProbeTarget",
+    "ProbeTransportFailure",
     "StepEvidence",
     "load_manifest",
     "load_manifest_bytes",
