@@ -103,7 +103,6 @@ def test_presentation_definition_preserves_v1_and_binds_all_structure_rows() -> 
     assert sum(chart.segment_field == "duration_seconds" for chart in v2.charts) == 1
 
 
-
 def test_layout_heading_validates_and_round_trips_in_both_dump_modes() -> None:
     fields = {"id": "market", "chart_ids": ["volume"], "filter_ids": []}
     absent = PackageLayoutSection.model_validate(fields)

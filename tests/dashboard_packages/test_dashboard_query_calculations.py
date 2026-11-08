@@ -269,7 +269,7 @@ async def test_selecting_one_entity_pools_every_eligible_brand(managed_query_env
         assert [group.id for group in chart.groups] == ["brand:A", "others"]
         assert {row.key["group"] for row in chart.rows} <= {"brand:A", "others"}
     annual = _chart(result, response, "G01")
-    by_year = {}
+    by_year: dict[int, float] = {}
     for row in annual.rows:
         by_year[row.key["year"]] = by_year.get(row.key["year"], 0) + row.values["value"].value
     assert by_year == {2025: 100, 2026: 500}
@@ -400,20 +400,50 @@ async def test_g10_pooled_channel_shares(managed_query_env):
     assert sections == {"C1": 250.0, "C2": 250.0}
 
 
-# --- G11: weekly weight scatter ---------------------------------------------
+# --- G11: weekly weight scatter (observed-week profile scatter) -------------
 #
-# The marked G11 is an observed-week scatter with no legacy threshold block. The
-# scatter derives its *named* groups from the legacy display-brand selection, so
-# a V2 entity scope reports the synthetic ``others`` pool: every selected entity
-# is pooled there and the per-week numerator stays observable.
+# The packaged G11 is the observed-week profile scatter from plan 26 DV2-2B2:
+# one calendar profile year, ordered real-entity points carrying total rating,
+# exact observed ISO weeks and AWW, plus full-market typed centres. The V1
+# ISO-YTD threshold fields (``scatter_points`` / ``scatter_summaries``) are
+# deliberately empty for this chart family.
+#
+# Provisional windows (no reference date is injected, the wall clock is 2026):
+# - 2026 window 2026-01-01..2026-12-31
+#   A: rating 250 over weeks {2026-02, 2026-03} -> weeks 2, AWW 125
+#   B: rating 250 over week  {2026-03}          -> weeks 1, AWW 250
+#   market: 2 entities, rating 500, weeks 3 -> x_center 1.5, y_center 500/3
+# - 2025 window 2025-01-01..2025-12-31
+#   A: rating 40 over week {2025-02} -> weeks 1, AWW 40
+#   B: rating 60 over week {2025-02} -> weeks 1, AWW 60
+#   market: 2 entities, rating 100, weeks 2 -> x_center 1, y_center 50
+
+A_CURRENT_RATING = [250.0, 200.0, 500.0, 230.0]
+B_CURRENT_RATING = [250.0, 0.0, 500.0, 0.0]
+AB_CURRENT_MARKET = [500.0, 200.0, 1000.0, 230.0]
+AB_CURRENT_AWW_A = [125.0, 100.0, 250.0, 115.0]
+# A zero numerator over a real observed week is a known numerical zero, never a gap.
+AB_CURRENT_AWW_B = [250.0, 0.0, 500.0, 0.0]
+PRIOR_AB_MARKET = [100.0, 30.0, 200.0, 100.0]
+PRIOR_AB_AWW_A = [40.0, 10.0, 70.0, 35.0]
+PRIOR_AB_AWW_B = [60.0, 20.0, 130.0, 65.0]
+
+
+def _profile_points(chart) -> dict[str, tuple[float, int, float]]:
+    """``group id -> (total rating, observed weeks, AWW)`` from ``profile_scatter``."""
+    assert chart.profile_scatter is not None, "the packaged G11 must publish profile_scatter"
+    return {
+        point.group.id: (point.total_rating, point.observed_weeks, point.aww)
+        for point in chart.profile_scatter.points
+    }
 
 
 @pytest.mark.parametrize("measure_index", [0, 1, 2, 3])
-async def test_g11_current_groups_and_empty_derived_points(managed_query_env, measure_index):
-    """G11 reports the observed entity groups and derives no legacy threshold points.
+async def test_g11_current_aww_and_active_weeks(managed_query_env, measure_index):
+    """G11 publishes exact observed weeks and AWW per entity (undefined for zero weeks).
 
-    The marked scatter has no threshold block, so with a V2 entity scope it emits
-    the two observed groups (A and B) and no per-week points or summaries.
+    A is observed in two weeks and B in one; the standardized measures give B a
+    zero numerator (AWW undefined) but a real, positive observed-week count.
     """
     _, _, service, result = managed_query_env
     service = _service_with_frozen_clock(service)
@@ -421,87 +451,300 @@ async def test_g11_current_groups_and_empty_derived_points(managed_query_env, me
                           entity_scope=fx.entity_scope(entities=["A", "B"]),
                           chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")])
     chart = _chart(result, response, "G11")
-    assert chart.status == DashboardQueryRowStatus.COMPLETE
-    assert [group.id for group in chart.groups] == ["brand:A", "brand:B"]
+    assert chart.profile_scatter.year == CURRENT_YEAR
+    points = _profile_points(chart)
+    assert set(points) == {"brand:A", "brand:B"}
+    assert points["brand:A"] == (
+        A_CURRENT_RATING[measure_index], 2, AB_CURRENT_AWW_A[measure_index],
+    )
+    assert points["brand:B"][:2] == (B_CURRENT_RATING[measure_index], 1)
+    assert points["brand:B"][2] == pytest.approx(AB_CURRENT_AWW_B[measure_index])
+    # The V1 ISO-YTD threshold fields are not used by the observed-week family.
     assert chart.scatter_points == [] and chart.scatter_summaries == []
 
 
-async def test_g11_mean_summary_all_measures(managed_query_env):
-    """G11 derives no mean summary without a legacy threshold population."""
+@pytest.mark.parametrize("measure_index", [0, 1, 2, 3])
+async def test_g11_market_centres_cover_the_full_market(managed_query_env, measure_index):
+    """The centres average the whole market (A and B), not only the selected entity."""
     _, _, service, result = managed_query_env
     service = _service_with_frozen_clock(service)
-    for measure in fx.MEASURES:
+    response = await _run(service, result, measure=fx.MEASURES[measure_index],
+                          entity_scope=fx.entity_scope(entities=["A"]),
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")])
+    chart = _chart(result, response, "G11")
+    assert [point.group.id for point in chart.profile_scatter.points] == ["brand:A"]
+    # market weeks = 2 (A) + 1 (B) = 3; market rating = 500/200/1000/230.
+    assert chart.profile_scatter.x_center.value == pytest.approx(3 / 2)
+    assert chart.profile_scatter.y_center.value == pytest.approx(
+        AB_CURRENT_MARKET[measure_index] / 3
+    )
+
+
+async def test_g11_mean_summary_all_measures(managed_query_env):
+    """G11 market AWW is total market rating over observed market weeks."""
+    _, _, service, result = managed_query_env
+    service = _service_with_frozen_clock(service)
+    expected_market_aww = {
+        "RtgPerSum": 500 / 3,
+        "StandRtgPerSum": 200 / 3,
+        "SalesRtgPerSum": 1000 / 3,
+        "StandSalesRtgPerSum": 230 / 3,
+    }
+    for measure, market_aww in expected_market_aww.items():
         response = await _run(service, result, measure=measure,
                               entity_scope=fx.entity_scope(entities=["A", "B"]),
                               chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")])
         chart = _chart(result, response, "G11")
+        assert chart.profile_scatter.y_center.value == pytest.approx(market_aww)
+        assert chart.profile_scatter.x_center.value == pytest.approx(1.5)
+        # The legacy per-year mean summary is not produced for the observed family.
         assert chart.scatter_summaries == []
 
 
 async def test_g11_standardized_b_undefined_but_zero_count(managed_query_env):
-    """G11 keeps A and B observable for the standardized measures as well."""
+    """G11 standardized B keeps a real observed-week count while AWW is zero, not absent."""
     _, _, service, result = managed_query_env
     service = _service_with_frozen_clock(service)
     response = await _run(service, result, measure="StandRtgPerSum",
                           entity_scope=fx.entity_scope(entities=["A", "B"]),
                           chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")])
     chart = _chart(result, response, "G11")
-    assert [group.id for group in chart.groups] == ["brand:A", "brand:B"]
-    assert chart.scatter_points == []
+    points = _profile_points(chart)
+    # A zero numerator over one observed week is a known numerical zero, not a gap.
+    assert points["brand:B"] == (0.0, 1, 0.0)
+    assert points["brand:A"] == (200.0, 2, 100.0)
+    assert chart.true_row_count == chart.returned_row_count == 2
+
+
+async def test_g11_profile_year_selects_the_calendar_window(managed_query_env):
+    """Each selectable year publishes its own points and full-market centres."""
+    _, _, service, result = managed_query_env
+    service = _service_with_frozen_clock(service)
+    expectations = {
+        # year: (points, market x_center, market y_center)
+        PRIOR_YEAR: (
+            {"brand:A": (40.0, 1, 40.0), "brand:B": (60.0, 1, 60.0)},
+            1.0,
+            PRIOR_AB_MARKET[0] / 2,
+        ),
+        CURRENT_YEAR: (
+            {"brand:A": (250.0, 2, 125.0), "brand:B": (250.0, 1, 250.0)},
+            1.5,
+            AB_CURRENT_MARKET[0] / 3,
+        ),
+    }
+    for year, (expected, x_center, y_center) in expectations.items():
+        response = await _run(service, result, entity_scope=fx.entity_scope(entities=["A", "B"]),
+                              profile_year=year,
+                              chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")])
+        chart = _chart(result, response, "G11")
+        assert chart.profile_scatter.year == year
+        assert _profile_points(chart) == expected
+        assert (chart.scope.date_start, chart.scope.date_end) == (date(year, 1, 1), date(year, 12, 31))
+        assert chart.profile_scatter.x_center.value == pytest.approx(x_center)
+        assert chart.profile_scatter.y_center.value == pytest.approx(y_center)
+        assert chart.scatter_points == []
+
+
+async def test_g11_unresolved_year_publishes_no_scatter(managed_query_env):
+    """A year with no stored rows publishes no points and typed NO_DATA centres."""
+    _, _, service, result = managed_query_env
+    service = _service_with_frozen_clock(service)
+    response = await _run(service, result, entity_scope=fx.entity_scope(entities=["A", "B"]),
+                          profile_year=2030,
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")])
+    chart = _chart(result, response, "G11")
+    assert chart.status == DashboardQueryRowStatus.EMPTY
+    assert chart.profile_scatter is not None
+    assert chart.profile_scatter.year == 2030
+    assert chart.profile_scatter.points == []
+    assert chart.profile_scatter.x_center.reason == DashboardQueryValueReason.NO_DATA
+    assert chart.profile_scatter.y_center.reason == DashboardQueryValueReason.NO_DATA
+    assert chart.groups == [] and chart.scatter_points == [] and chart.scatter_summaries == []
 
 
 # --- All four measures for the remaining chart families ---------------------
 
+# A's current-year per-measure values for the annual/absolute chart families.
+_A_CURRENT = [250.0, 200.0, 500.0, 230.0]
+# A's per-measure Av (ordinary family 16, sales family 20) for G05.
+_A_AV = [16.0, 16.0, 9.2, 9.2]
+# A's per-measure share of the eligible year (ordinary 0.5, standardized 1).
+_A_SHARE = [0.5, 1.0, 0.5, 1.0]
+# A's per-measure values in ISO week 2 and week 3 of 2026.
+_A_WEEK2 = [100.0, 50.0, 300.0, 90.0]
+_A_WEEK3 = [150.0, 150.0, 200.0, 140.0]
 
-@pytest.mark.parametrize("profile_year", [2025, 2030])
-async def test_g11_ignores_disjoint_global_dates_and_profile_year(managed_query_env, profile_year):
-    """Prior and current YTD use the business clock, independently of controls."""
+
+@pytest.mark.parametrize("code", ["G01", "G03", "G10"])
+@pytest.mark.parametrize("measure_index", [0, 1, 2, 3])
+async def test_annual_absolute_families_all_measures(managed_query_env, code, measure_index):
+    """G01/G03/G10 return A's exact current-year value for every measure.
+
+    G03 is the packaged comparable-YTD bars: with no reference date injected the
+    reported year is the latest stored year, and A's current value is unchanged.
+    """
+    _, _, service, result = managed_query_env
+    response = await _run(service, result, measure=fx.MEASURES[measure_index],
+                          entity_scope=fx.entity_scope(entities=["A", "B"]),
+                          date_interval=CURRENT_WINDOW,
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, code)])
+    chart = _chart(result, response, code)
+    if code == "G03":
+        # Comparable YTD publishes the observed cutoff and the windows it can compare.
+        assert chart.comparable_ytd is not None
+        assert chart.comparable_ytd.cutoff == date(2026, 1, 12)
+        window = chart.comparable_ytd.windows[0]
+        assert (window.year, window.start, window.end) == (CURRENT_YEAR, date(2026, 1, 1), date(2026, 1, 12))
+        assert (window.observed_start, window.observed_end) == (date(2026, 1, 5), date(2026, 1, 12))
+        current = next(
+            row for row in chart.rows
+            if row.key["group"] == "brand:A" and row.key["year"] == CURRENT_YEAR
+        )
+        assert current.values["value"].value == _A_CURRENT[measure_index]
+        return
+    a_rows = [r for r in chart.rows if r.key["group"] == "brand:A"]
+    assert sum(r.values["value"].value for r in a_rows) == _A_CURRENT[measure_index]
+
+
+@pytest.mark.parametrize("measure_index", [0, 1, 2, 3])
+async def test_g02_share_all_measures(managed_query_env, measure_index):
+    """G02 returns A's exact eligible-year share for every measure."""
+    _, _, service, result = managed_query_env
+    response = await _run(service, result, measure=fx.MEASURES[measure_index],
+                          entity_scope=fx.entity_scope(entities=["A", "B"]),
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, "G02")])
+    chart = _chart(result, response, "G02")
+    share = next(r.values["share"].value for r in chart.rows
+                 if r.key["year"] == CURRENT_YEAR and r.key["group"] == "brand:A")
+    assert share == pytest.approx(_A_SHARE[measure_index])
+
+
+@pytest.mark.parametrize("measure_index", [0, 1, 2, 3])
+async def test_g05_average_all_measures(managed_query_env, measure_index):
+    """G05 returns A's approved duration average for every measure family."""
+    _, _, service, result = managed_query_env
+    response = await _run(service, result, measure=fx.MEASURES[measure_index],
+                          entity_scope=fx.entity_scope(entities=["A", "B"]), profile_year=CURRENT_YEAR,
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, "G05")])
+    chart = _chart(result, response, "G05")
+    av = {annotation.key: annotation.value.value for annotation in chart.annotations}
+    assert av["brand:A"] == pytest.approx(_A_AV[measure_index])
+
+
+@pytest.mark.parametrize("measure_index", [0, 1, 2, 3])
+async def test_g04_weekly_all_measures(managed_query_env, measure_index):
+    """G04 returns A's exact weekly values for every measure."""
+    _, _, service, result = managed_query_env
+    response = await _run(service, result, measure=fx.MEASURES[measure_index],
+                          entity_scope=fx.entity_scope(entities=["A", "B"]),
+                          date_interval=CURRENT_WINDOW,
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, "G04")])
+    chart = _chart(result, response, "G04")
+    rows = {(r.key["iso_week"], r.key["group"]): r.values["value"].value for r in chart.rows}
+    assert rows[(2, "brand:A")] == _A_WEEK2[measure_index]
+    assert rows[(3, "brand:A")] == _A_WEEK3[measure_index]
+
+
+@pytest.mark.parametrize("measure, annual, weekly", [
+    ("RtgPerSum", [100, 500], [100, 400]),
+    ("StandRtgPerSum", [30, 200], [50, 150]),
+    ("SalesRtgPerSum", [200, 1000], [300, 700]),
+    ("StandSalesRtgPerSum", [100, 230], [90, 140]),
+])
+async def test_server_stack_totals_and_duration_annotation_contract(
+    managed_query_env, measure, annual, weekly,
+):
+    """Totals count complete displayed groups once; duration annotations stay typed."""
+    _, _, service, result = managed_query_env
+    response = await _run(service, result, measure=measure,
+                          entity_scope=fx.entity_scope(entities=["A", "C"]),
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, c) for c in ("G01", "G04", "G05")])
+    annual_annotations = [a.model_dump(mode="json") for a in _chart(result, response, "G01").annotations]
+    assert annual_annotations == [
+        {"key": f"stack:year:{year}", "kind": "stack_total", "dimensions": {"year": year},
+         "value": {"value": total, "reason": None}}
+        for year, total in zip((2025, 2026), annual, strict=True)
+    ]
+    current = [a for a in _chart(result, response, "G04").annotations if a.dimensions["iso_year"] == 2026]
+    assert [(a.key, a.dimensions, a.value.value, a.kind.value) for a in current] == [
+        ("stack:iso:2026:2", {"iso_year": 2026, "iso_week": 2}, weekly[0], "stack_total"),
+        ("stack:iso:2026:3", {"iso_year": 2026, "iso_week": 3}, weekly[1], "stack_total"),
+    ]
+    duration = _chart(result, response, "G05").annotations
+    assert all(a.kind.value == "duration_average" and a.dimensions == {"group": a.key} for a in duration)
+    a = next(a for a in duration if a.key == "brand:A")
+    assert a.value.value == pytest.approx(16 if measure in ("RtgPerSum", "StandRtgPerSum") else 9.2)
+
+
+async def test_g04_week_scopes_clip_interval_across_iso_years(managed_query_env):
+    """Clipping follows the selected interval, not sparse observed row dates."""
     from dataclasses import replace
 
     maker, _, service, result = managed_query_env
-    await fx.seed_bases(maker, result, (replace(fx.CURRENT_ROWS[0], brand="C"),))
-    service.clock = FrozenClock("Europe/Podgorica", date(2026, 1, 18))
-    response = await _run(
-        service, result, chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")],
-        entity_scope=fx.entity_scope(entities=["A", "B"]), profile_year=profile_year,
-        date_interval=QueryDateInterval(start=date(2030, 1, 1), end=date(2030, 1, 31)),
-    )
-    chart = _chart(result, response, "G11")
-    # A disjoint profile-year control leaves no stored year, so the scatter is empty.
-    assert chart.status == DashboardQueryRowStatus.EMPTY
-    assert chart.groups == [] and chart.scatter_points == [] and chart.scatter_summaries == []
+    rows = tuple(replace(fx.CURRENT_ROWS[0], day=d, brand="CrossYear") for d in (
+        date(2025, 12, 28), date(2025, 12, 29), date(2026, 1, 5), date(2024, 12, 29),
+    ))
+    await fx.seed_bases(maker, result, rows)
+    response = await _run(service, result, entity_scope=fx.entity_scope(entities=["A", "C"]),
+                          date_interval=QueryDateInterval(start=date(2025, 12, 27), end=date(2026, 1, 6)),
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, "G04")])
+    chart = _chart(result, response, "G04")
+    assert [(p.iso_year, p.iso_week, p.effective_start, p.effective_end, p.current_partial_week)
+            for p in chart.scope.weekly_periods] == [
+        (2025, 52, date(2025, 12, 27), date(2025, 12, 28), True),
+        (2026, 1, date(2025, 12, 29), date(2026, 1, 4), False),
+        (2026, 2, date(2026, 1, 5), date(2026, 1, 6), True),
+    ]
+    first = chart.scope.weekly_periods[0]
+    assert (first.week_start, first.week_end) == (date(2025, 12, 22), date(2025, 12, 28))
+    assert (first.prior_start, first.prior_end, first.prior_reason) == (date(2024, 12, 23), date(2024, 12, 29), None)
+    comparison = next(c for c in chart.comparisons if c.key["iso_year"] == 2025)
+    assert comparison.values["prior"].value == 100
+    assert response.coverage.coverage.value == "observed_only"
 
 
-async def test_g11_week53_retains_current_and_marks_entire_prior_unavailable(managed_query_env):
-    """The observed scatter resolves one profile year and marks a missing prior year."""
-    _, _, service, result = managed_query_env
-    service.clock = FrozenClock("Europe/Podgorica", date(2026, 12, 31))
-    response = await _run(service, result, entity_scope=fx.entity_scope(entities=["A", "B"]),
-                          chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")])
-    chart = _chart(result, response, "G11")
-    # One frozen profile year drives the scatter; no IS0-53 style weekly period
-    # list is produced because the marked scatter has no threshold block.
-    assert chart.scope.profile_year == 2026
-    assert chart.scope.weekly_periods == []
-    assert chart.scope.prior_date_start is None and chart.scope.prior_date_end is None
-    assert chart.status == DashboardQueryRowStatus.COMPLETE
+async def test_g04_missing_prior_week53_and_zero_stack_are_explicit(managed_query_env):
+    """Known zero remains a stack total while impossible prior weeks are unavailable."""
+    from dataclasses import replace
+
+    maker, _, service, result = managed_query_env
+    await fx.seed_bases(maker, result, (replace(fx.CURRENT_ROWS[0], day=date(2026, 12, 31),
+                                               ratings=(0, 0, 0, 0)),))
+    response = await _run(service, result, entity_scope=fx.entity_scope(entities=["A", "C"]),
+                          date_interval=QueryDateInterval(start=date(2026, 12, 30), end=date(2027, 1, 1)),
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, c) for c in ("G01", "G04")])
+    for code in ("G01", "G04"):
+        chart = _chart(result, response, code)
+        assert len(chart.annotations) == 1
+        assert chart.annotations[0].value.value == 0
+        assert chart.annotations[0].value.reason is None
+    weekly = _chart(result, response, "G04")
+    period = weekly.scope.weekly_periods[0]
+    assert (period.iso_year, period.iso_week) == (2026, 53)
+    assert period.prior_start is None and period.prior_end is None
+    assert period.prior_reason == DashboardQueryValueReason.MISSING_ISO_WEEK
+    assert weekly.comparisons[0].values["prior"].reason == DashboardQueryValueReason.MISSING_ISO_WEEK
 
 
 async def test_g11_no_current_data_does_not_fall_back_to_latest_observed_year(managed_query_env):
-    """The observed scatter resolves its frozen profile year from stored rows."""
+    """An explicitly missing profile year publishes no points and typed NO_DATA centres."""
     _, _, service, result = managed_query_env
-    service.clock = FrozenClock("Europe/Podgorica", date(2027, 1, 18))
+    service = _service_with_frozen_clock(service)
     response = await _run(service, result, entity_scope=fx.entity_scope(entities=["A", "B"]),
+                          profile_year=2027,
                           chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")])
     chart = _chart(result, response, "G11")
-    # A clock year with no rows never fabricates a window: the observed scatter
-    # keeps the frozen profile year of the stored relation.
-    assert chart.scope.profile_year == 2026
-    assert chart.scope.date_start == date(2026, 1, 1)
-    assert chart.scope.date_end == date(2026, 12, 31)
-    assert chart.status == DashboardQueryRowStatus.COMPLETE
-    assert all(p.iso_year == 2026 for p in chart.scatter_points)
-
+    assert chart.status == DashboardQueryRowStatus.EMPTY
+    assert chart.true_row_count == 0
+    # The requested year is honoured; the latest observed year is never substituted.
+    assert chart.profile_scatter.year == 2027
+    assert chart.profile_scatter.points == []
+    assert chart.profile_scatter.x_center.value is None
+    assert chart.profile_scatter.y_center.value is None
+    assert {
+        chart.profile_scatter.x_center.reason, chart.profile_scatter.y_center.reason,
+    } == {DashboardQueryValueReason.NO_DATA}
 
 def test_business_clock_uses_podgorica_date_across_utc_midnight():
     from datetime import UTC, datetime
@@ -620,9 +863,15 @@ async def test_resource_order_allocates_after_exact_refusal(managed_query_env, r
     assert response.total_returned_rows == 3
 
 
-@pytest.mark.parametrize("budget", [5, 6])
-async def test_scatter_actual_union_counts_paired_endpoints_and_bounds_weeks(managed_query_env, budget):
-    """The marked scatter reports observed selected groups and bounds its rows."""
+@pytest.mark.parametrize("budget", [2, 3])
+async def test_scatter_actual_union_counts_and_bounds_its_points(managed_query_env, budget):
+    """G11 counts real entities and refuses to publish a partial point set.
+
+    A, B and C are selected and all three have stored 2026 rows, so the market has
+    three real entities. A budget of 3 cannot hold three points and must refuse
+    with the true count and no partial ``profile_scatter``; a budget of 4
+    publishes all three.
+    """
     from dataclasses import replace
 
     maker, _, service, result = managed_query_env
@@ -633,16 +882,25 @@ async def test_scatter_actual_union_counts_paired_endpoints_and_bounds_weeks(man
         response = await _run(service, result, chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")],
                               entity_scope=fx.entity_scope(entities=["A", "B", "C", "Absent"]))
     chart = _chart(result, response, "G11")
-    # A and B are the selected groups with stored rows; C and Absent are omitted.
     assert chart.true_row_count == 3
     assert all(len(read.parameters) < 100 for read in reads)
-    assert chart.status == DashboardQueryRowStatus.COMPLETE
-    assert [group.id for group in chart.groups] == ["brand:A", "brand:B", "brand:C"]
-    assert chart.scatter_points == [] and chart.scatter_summaries == []
+    if budget == 2:
+        assert chart.status == DashboardQueryRowStatus.OUTPUT_LIMIT
+        assert chart.profile_scatter is None
+        assert not (chart.groups or chart.scatter_points or chart.scatter_summaries)
+    else:
+        assert chart.status == DashboardQueryRowStatus.COMPLETE
+        assert [group.id for group in chart.groups] == ["brand:A", "brand:B", "brand:C"]
+        # C duplicates A's first current row under another brand.
+        points = _profile_points(chart)
+        assert points["brand:A"] == (250.0, 2, 125.0)
+        assert points["brand:B"] == (250.0, 1, 250.0)
+        assert points["brand:C"] == (100.0, 1, 100.0)
+        assert chart.scatter_points == [] and chart.scatter_summaries == []
 
 
-async def test_scatter_complete_week_numerator_equality_and_others_pooling(managed_query_env):
-    """G11 keeps one row per observed entity-week for the selected profile year."""
+async def test_scatter_points_aggregate_each_observed_week_once(managed_query_env):
+    """G11 sums the whole week per entity, then divides by the observed week count."""
     from dataclasses import replace
 
     maker, _, service, result = managed_query_env
@@ -658,15 +916,21 @@ async def test_scatter_complete_week_numerator_equality_and_others_pooling(manag
                           entity_scope={**fx.entity_scope(entities=["A", "Equal"]), "category_ids": ["Arithmetic"]},
                           chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")])
     chart = _chart(result, response, "G11")
-    # The marked scatter reports the observed selected groups; the unselected
-    # remainder never materialises as a pool, and no weekly points are derived.
-    assert chart.status == DashboardQueryRowStatus.COMPLETE
+    # A: 5 + 20 + 8 = 33 over three observed weeks (AWW 11); Equal: 10 over one.
+    # The unselected U1/U2 never materialise because G11 plots real entities only.
+    assert _profile_points(chart) == {
+        "brand:A": (33.0, 3, pytest.approx(11.0)),
+        "brand:Equal": (10.0, 1, 10.0),
+    }
     assert [group.id for group in chart.groups] == ["brand:A", "brand:Equal"]
-    assert chart.true_row_count == 2
-    assert chart.scatter_points == [] and chart.scatter_summaries == []
+    # The market centre spans every real entity, including the unselected ones:
+    # weeks 3 + 1 + 1 + 1 = 6 and rating 33 + 10 + 6 + 6 = 55.
+    assert chart.profile_scatter.x_center.value == pytest.approx(6 / 4)
+    assert chart.profile_scatter.y_center.value == pytest.approx(55 / 6)
 
 
 async def test_scatter_means_use_all_present_groups_and_only_defined_aww(managed_query_env):
+    """G11 points cover A, B and C and keep a known numerical zero."""
     from dataclasses import replace
 
     maker, _, service, result = managed_query_env
@@ -682,11 +946,22 @@ async def test_scatter_means_use_all_present_groups_and_only_defined_aww(managed
                           entity_scope={**fx.entity_scope(entities=["A", "B", "C", "Absent"]), "category_ids": ["Means"]},
                           chart_ids=[fx.chart_id_for(result.binding.snapshot, "G11")])
     chart = _chart(result, response, "G11")
-    # A, B and C are the selected groups with observed rows; Absent never appears.
-    assert chart.status == DashboardQueryRowStatus.COMPLETE
+    # A: 100 over two weeks (AWW 50); B: 100 over one (AWW 100); C: 0 over one
+    # (AWW 0, a real zero rather than an undefined value).
+    assert _profile_points(chart) == {
+        "brand:A": (100.0, 2, 50.0),
+        "brand:B": (100.0, 1, 100.0),
+        "brand:C": (0.0, 1, 0.0),
+    }
     assert [group.id for group in chart.groups] == ["brand:A", "brand:B", "brand:C"]
-    assert chart.scatter_points == [] and chart.scatter_summaries == []
-async def test_empty_scatter_has_no_fabricated_groups_endpoints_or_summaries(managed_query_env):
+    # The declared but unobserved entity never appears in either surface.
+    assert "brand:Absent" not in {point.group.id for point in chart.profile_scatter.points}
+    # market: weeks 2 + 1 + 1 = 4, rating 200 -> x_center 4/3, y_center 50.
+    assert chart.profile_scatter.x_center.value == pytest.approx(4 / 3)
+    assert chart.profile_scatter.y_center.value == pytest.approx(50.0)
+
+
+async def test_empty_scatter_has_no_fabricated_groups_points_or_centres(managed_query_env):
     maker, _, service, result = managed_query_env
     with fx.capture_query_reads(maker) as reads:
         response = await service.query(result.dashboard_id, DashboardPackageQueryRequest(
@@ -696,6 +971,7 @@ async def test_empty_scatter_has_no_fabricated_groups_endpoints_or_summaries(man
     chart = _chart(result, response, "G11")
     assert chart.status == DashboardQueryRowStatus.EMPTY
     assert chart.true_row_count == chart.returned_row_count == 0
+    assert chart.profile_scatter is None
     assert not (chart.groups or chart.scatter_points or chart.scatter_summaries)
     assert len(reads) == 2 and [r.transferred_rows for r in reads] == [1, 1]
 
@@ -720,10 +996,19 @@ async def test_maximum_accepted_selections_execute_below_asyncpg_bind_limit(mana
     with fx.capture_query_reads(maker) as reads:
         response = await service.query(result.dashboard_id, request)
     chart = _chart(result, response, code)
-    chart = _chart(result, response, code)
-    assert chart.status == DashboardQueryRowStatus.EMPTY
-    assert chart.rows == [] and chart.scatter_points == []
-    # The 10k selection is accepted, split into bounded chunks under the bind limit.
+    # The 10k selection is accepted and split into bounded chunks under the bind
+    # limit; every predicate list stays well under asyncpg's 32767 parameter cap.
     assert all(len(read.parameters) < 100 for read in reads)
     assert any("ANY (" in read.sql for read in reads)
     assert max(len(read.parameters) for read in reads) > 0
+    if code == "G02":
+        # The 10k selection includes A, but A has no row in the eligible year for
+        # this audience/window, so the share chart publishes no groups.
+        assert chart.status == DashboardQueryRowStatus.EMPTY
+        assert chart.true_row_count == chart.returned_row_count == 0
+        assert chart.rows == []
+    else:
+        # The 10k selection covers brands with no stored 2026 rows in this window.
+        assert chart.status == DashboardQueryRowStatus.EMPTY
+        assert chart.profile_scatter is None or chart.profile_scatter.points == []
+        assert chart.rows == [] and chart.scatter_points == []

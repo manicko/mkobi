@@ -188,7 +188,6 @@ async def test_statement_timeout_is_rfc7807_503(api_env):
             json={"audience": fx.AUDIENCE, "entity_scope": fx.entity_scope(entities=["A", "B"])},
         )
     assert response.status_code == 503
-    assert response.status_code == 503
     assert response.headers["content-type"].startswith("application/problem+json")
     payload = response.json()
     assert payload["code"] == ErrorCode.SERVICE_UNAVAILABLE
