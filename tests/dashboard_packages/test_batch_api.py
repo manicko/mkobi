@@ -164,6 +164,71 @@ async def test_configured_member_limit_returns_problem_without_durable_admission
         ).all() == [UUID(value["members"][0]["id"])]
 
 
+@pytest.mark.parametrize(
+    ("filename", "extension", "reason"),
+    [
+        # An unsupported declared kind is rejected by the closed enum field
+        # before the model validator runs.
+        ("archive.zip", "zip", "Input should be 'csv' or 'csv.gz'"),
+        # A ZIP display name declared as CSV reaches the model validator, which
+        # requires the name to match the declared kind.
+        ("archive.zip", "csv", "Filename must match declared input kind"),
+        # A non-ZIP name with an unsupported kind follows the enum path too.
+        ("table.xlsx", "xlsx", "Input should be 'csv' or 'csv.gz'"),
+    ],
+)
+async def test_zip_or_unsupported_batch_admission_is_refused_without_durable_rows(
+    api_case, filename, extension, reason
+):
+    """Unsupported batch input is refused by request validation, with no batch row.
+
+    The refusal is FastAPI's body-model validation, not a service error: the
+    problem is 422 ``application/problem+json`` with the stable validation code
+    and an ``errors`` array naming the member. The member-limit ``detail`` string
+    belongs to the other path and is not asserted here.
+    """
+    client, base, case = api_case
+    maker, _, activated, _ = case
+
+    refused = await client.post(
+        base + "/ingestion-batches",
+        json={"members": [{"filename": filename, "extension": extension}]},
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert refused.headers["content-type"] == "application/problem+json"
+    problem = refused.json()
+    assert problem["type"] == "https://api.mkobi.com/errors/validation_error"
+    assert problem["status"] == 422
+    assert problem["code"] == ErrorCode.VALIDATION_ERROR
+    # The request-validation handler adds the structured error list; the
+    # offending member carries the refusal reason.
+    assert isinstance(problem["errors"], list) and problem["errors"]
+    member_errors = [
+        error for error in problem["errors"]
+        if error["loc"][:3] == ["body", "members", 0]
+    ]
+    assert member_errors, problem["errors"]
+    assert any(reason in error["msg"] for error in member_errors), member_errors
+
+    # Nothing became durable: the refused declaration never reached admission.
+    async with maker() as observer:
+        assert (
+            await observer.scalars(
+                select(IngestionBatch.id).where(
+                    IngestionBatch.dashboard_id == activated.dashboard_id
+                )
+            )
+        ).all() == []
+        assert (
+            await observer.scalars(
+                select(IngestionBatchMember.id)
+                .join(IngestionBatch)
+                .where(IngestionBatch.dashboard_id == activated.dashboard_id)
+            )
+        ).all() == []
+
+
 async def test_foreign_batch_member_and_closed_request_contracts(api_case):
     client, base, _ = api_case
     assert (

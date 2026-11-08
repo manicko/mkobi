@@ -108,6 +108,7 @@ from mkobi.models.dashboard_package import (
     DashboardPackagePreview,
 )
 from mkobi.models.dashboard_query import OptionPage
+from mkobi.models.enums import ErrorCode
 from mkobi.models.ingestion_batch import BatchPublicationResult, BatchStatus
 from tests.dashboard_packages import theiss_v2_live_fixture as fixture
 
@@ -182,6 +183,11 @@ CATEGORY_CONTROL_ID = "category"
 
 BATCH_MEMBER_FILENAME = fixture.CSV_NAME
 BATCH_MEMBER_MEDIA_TYPE = "text/csv"
+
+# The managed contract admits CSV and CSV.gz only. A ZIP display name declared
+# as CSV must be refused at the request boundary before any batch exists.
+ZIP_REFUSED_FILENAME = "dv2-probe-member.zip"
+REFUSED_BATCH_STATUS = 422
 
 FAILED_STEP_STATUSES: frozenset[str] = frozenset({"failed", "cancelled", "expired"})
 PENDING_STEP_STATUSES: frozenset[str] = frozenset(
@@ -891,6 +897,40 @@ def _provision_v1_dashboard(run: _Run) -> None:
     ))
 
 
+def _probe_zip_refusal(run: _Run) -> None:
+    """Prove the managed intake still refuses a ZIP display name declared as CSV.
+
+    Runs immediately before the valid fixture admission and against the same
+    existing, explicitly owned dashboard, so the refusal is observed on the
+    routes the run is about to use. The request never reaches a member upload,
+    so a refusal leaves no durable batch this run would have to clean up; the
+    accepted contract is CSV and CSV.gz only.
+    """
+    dashboard = run.target.dashboard_id
+    _, problem = _request(
+        run, "POST", CREATE_BATCH_PATH.format(dashboard=dashboard),
+        json_body={"members": [{"filename": ZIP_REFUSED_FILENAME, "extension": "csv"}]},
+        expect=REFUSED_BATCH_STATUS,
+    )
+    code = problem.get("code") if isinstance(problem, dict) else None
+    errors = problem.get("errors") if isinstance(problem, dict) else None
+    if code != ErrorCode.VALIDATION_ERROR or not isinstance(errors, list) or not errors:
+        # Acceptance (201), a different problem code, or a 422 that is not the
+        # request-validation contract is a broken admission boundary, never
+        # something to work around: stop with sanitized evidence. The refinement
+        # is the ``errors`` array the body-model handler adds; a same-status
+        # service refusal (for example the member limit) does not carry it.
+        raise _ProbeRefusal(
+            "zip_admission_accepted",
+            f"synthetic {ZIP_REFUSED_FILENAME} batch admission was not refused "
+            f"with a {ErrorCode.VALIDATION_ERROR} request-validation problem",
+        )
+    run.steps.append(StepEvidence(
+        "zip_refusal", "ok",
+        f"{ZIP_REFUSED_FILENAME} declared as csv refused before the fixture admission",
+    ))
+
+
 def _publish_fixture(run: _Run) -> None:
     """Create, upload and finalize one batch, then wait for its own publication.
 
@@ -900,6 +940,7 @@ def _publish_fixture(run: _Run) -> None:
     the batch completes with a publication result. A batch that asks for a
     confirmation anyway is an unexpected overlap and is refused without a load.
     """
+    _probe_zip_refusal(run)
     dashboard = run.target.dashboard_id
     _, created = _request(
         run, "POST", CREATE_BATCH_PATH.format(dashboard=dashboard),

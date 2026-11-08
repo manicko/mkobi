@@ -1,0 +1,28 @@
+id: "057"
+title: "Verify managed batch admission rejects ZIP member names"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+priority: high
+depends_on:
+  - "041"
+  - "056"
+blocked_by:
+  - "056"
+source_reference: .ai/problems/03_f11_remediation_residual_problems.md
+source_section: "P-06"
+description: "Pin the existing CSV and CSV.gz managed-upload contract at the public boundary."
+files:
+  - path: tests/dashboard_packages/theiss_v2_live_checks.py
+    targets:
+      - {type: function, name: "_execute"}
+      - {type: function, name: "_request"}
+  - path: tests/dashboard_packages/test_theiss_v2_live_checks.py
+  - path: tests/dashboard_packages/test_batch_api.py
+changes:
+  - "Before valid fixture admission, submit one synthetic .zip display name with a declared CSV kind to the explicitly owned dashboard. Expect the existing 422 VALIDATION_ERROR problem type and stop the probe on a different response. Keep the normal CSV fixture flow."
+  - "Add a real ASGI route test covering an unsupported ZIP kind and a ZIP filename with declared CSV. Assert application/problem+json, stable validation code and no durable batch admission. Add fake-transport tests that prove the live probe rejects unexpected acceptance and the wrong problem payload."
+acceptance_criteria:
+  - "The managed API rejects unsupported ZIP input as specified. The probe captures sanitized refusal evidence and sends the valid fixture only after it. CSV and CSV.gz behavior and the file type allowlist remain the same."
+tests_to_run:
+  - "Run tests/dashboard_packages/test_batch_api.py and tests/dashboard_packages/test_theiss_v2_live_checks.py in the Linux project test environment."

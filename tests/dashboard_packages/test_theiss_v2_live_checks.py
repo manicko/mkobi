@@ -417,20 +417,50 @@ def _low_budget_login(recorded: RecordedRequest) -> tuple[int, Any]:
 LOW_BUDGET_ORIGIN = LOW_BUDGET_BASE_URL
 
 
+def _batch_create() -> Any:
+    """Answer the ZIP refusal with the real problem, then the valid admission.
+
+    The probe issues a synthetic ``.zip`` admission before the fixture one on
+    the same route, so a shared fake must reproduce the production contract:
+    the request-validation problem for the ZIP declaration (422,
+    ``application/problem+json`` shape, ``VALIDATION_ERROR`` and an ``errors``
+    array) and the created batch for the CSV declaration.
+    """
+    valid = (201, {
+        **_batch_status(status="admitting", warning_revision=None),
+        "uploaded_members": 0, "prepared_members": 0, "progress": 0,
+        "members": [{
+            "id": str(MEMBER_ID), "ordinal": 0, "filename": fixture.CSV_NAME,
+            "extension": "csv", "status": "declared", "counts": None, "error": None,
+        }],
+    })
+
+    def create(recorded: RecordedRequest) -> tuple[int, Any]:
+        members = (recorded.json or {}).get("members") or []
+        if any(str(member.get("filename", "")).endswith(".zip") for member in members):
+            return checks.REFUSED_BATCH_STATUS, {
+                "type": "https://api.mkobi.com/errors/validation_error",
+                "title": "Validation error", "status": checks.REFUSED_BATCH_STATUS,
+                "detail": "Request validation failed",
+                "code": checks.ErrorCode.VALIDATION_ERROR,
+                "errors": [{
+                    "loc": ["body", "members", 0],
+                    "msg": "Filename must match declared input kind",
+                    "type": "value_error",
+                }],
+            }
+        return valid
+
+    return create
+
+
 def _healthy_routes() -> dict[str, Any]:
     batch = _BatchState()
     routes: dict[str, Any] = {
         "POST /api/v1/auth/login": {"access_token": TOKEN, "token_type": "bearer", "user": {}},
         f"POST {PREVIEW_PATH}": _preview(),
         f"POST {APPLY_PATH}": _apply_result(),
-        f"POST /api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches": (201, {
-            **_batch_status(status="admitting", warning_revision=None),
-            "uploaded_members": 0, "prepared_members": 0, "progress": 0,
-            "members": [{
-                "id": str(MEMBER_ID), "ordinal": 0, "filename": fixture.CSV_NAME,
-                "extension": "csv", "status": "declared", "counts": None, "error": None,
-            }],
-        }),
+        f"POST /api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches": _batch_create(),
         f"PUT {BATCH_PATH}/members/{MEMBER_ID}": _batch_status(
             status="awaiting_confirmation", warning_revision=0),
         f"POST {BATCH_PATH}/finalize": (202, _batch_status(
@@ -862,12 +892,20 @@ def test_apply_that_would_invalidate_or_reuse_data_is_refused(tmp_path: Path) ->
 
 
 def test_the_next_ingestion_batch_must_be_created_on_the_owned_target(tmp_path: Path) -> None:
-    """The batch is created only after the target identity is confirmed."""
+    """The fixture batch is created only after the target identity is confirmed.
+
+    The probe also issues one synthetic ``.zip`` refusal on the same route
+    before the fixture; that declaration is not the fixture batch.
+    """
     report, client = _run(tmp_path)
     assert report.verdict == "completed"
-    created = client.requests_to("POST", f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches")
+    created = [
+        request
+        for request in client.requests_to(
+            "POST", f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches")
+        if request.json == {"members": [{"filename": fixture.CSV_NAME, "extension": "csv"}]}
+    ]
     assert len(created) == 1
-    assert created[0].json == {"members": [{"filename": fixture.CSV_NAME, "extension": "csv"}]}
 
 
 # --- Finalize once and poll the public BatchStatus contract (033) ------------
@@ -1492,6 +1530,106 @@ def test_installed_httpx_failures_become_a_sanitized_verdict(
     assert report.detail.count("\n") == 0
     assert len(report.detail) <= checks.MAX_TRANSPORT_DETAIL
     _assert_no_secret(report, caplog)
+
+
+def test_the_probe_probes_a_zip_refusal_before_the_fixture(
+    tmp_path: Path,
+) -> None:
+    """The synthetic ZIP admission is issued, and the valid fixture follows it.
+
+    The shared fake reproduces the production contract, so the order is
+    provable: the ZIP request precedes the CSV one on the same owned dashboard.
+    """
+    refused_json = {
+        "members": [{"filename": checks.ZIP_REFUSED_FILENAME, "extension": "csv"}]
+    }
+    report, client = _run(tmp_path)
+
+    assert report.verdict == "completed"
+    create_calls = [
+        request.json for request in client.requests_to(
+            "POST", f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches")
+    ]
+    assert len(create_calls) == 2
+    assert create_calls[0] == refused_json
+    assert create_calls[1] == {"members": [{"filename": fixture.CSV_NAME, "extension": "csv"}]}
+    assert [step.name for step in report.steps][:2] == ["login", "provision_marked"]
+    assert "zip_refusal" in [step.name for step in report.steps]
+    # The evidence names the refused file, never a URL or a credential.
+    evidence = next(step for step in report.steps if step.name == "zip_refusal")
+    assert evidence.status == "ok"
+    assert checks.ZIP_REFUSED_FILENAME in evidence.detail
+    assert BASE_URL not in evidence.detail
+    for request in client.requests:
+        assert _SECRET not in json.dumps(request.headers)
+
+
+def test_the_probe_rejects_a_zip_admission_that_is_accepted(tmp_path: Path) -> None:
+    """An accepted ZIP admission stops the probe before any member upload.
+
+    The status refusal is what stops it: the ZIP request demands 422, so a 201
+    ends the run there and the valid fixture is never admitted.
+    """
+    create_path = f"POST /api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches"
+    routes = _healthy_routes()
+    refused_json = {
+        "members": [{"filename": checks.ZIP_REFUSED_FILENAME, "extension": "csv"}]
+    }
+    create_calls: list[Any] = []
+
+    def create(recorded: RecordedRequest) -> tuple[int, Any]:
+        create_calls.append(recorded.json)
+        if recorded.json == refused_json:
+            # The contract is broken: the invalid declaration was admitted.
+            return 201, {
+                **_batch_status(status="admitting", warning_revision=None),
+                "uploaded_members": 0, "prepared_members": 0, "progress": 0, "members": [],
+            }
+        raise AssertionError("the valid fixture must not be admitted after a refusal")
+
+    routes[create_path] = create
+    report, client = _run(tmp_path, routes)
+
+    assert report.verdict == "unexpected_status"
+    assert create_calls == [refused_json]
+    assert "zip_refusal" not in [step.name for step in report.steps]
+    # Nothing was uploaded or finalized for the accepted-but-forbidden batch.
+    assert client.requests_to("PUT", f"{BATCH_PATH}/members/{MEMBER_ID}") == []
+    assert client.requests_to("POST", f"{BATCH_PATH}/finalize") == []
+    # The evidence names the operation, never the origin or the path parameter.
+    assert "create_batch" not in report.detail or BASE_URL not in report.detail
+    assert BASE_URL not in report.detail
+
+
+def test_the_probe_rejects_the_wrong_zip_problem_payload(tmp_path: Path) -> None:
+    """A 422 with a different problem code is not proof of the ZIP refusal."""
+    create_path = f"POST /api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches"
+    routes = _healthy_routes()
+    valid_batch = routes[create_path]
+
+    def create(recorded: RecordedRequest) -> tuple[int, Any]:
+        if recorded.json == {
+            "members": [{"filename": checks.ZIP_REFUSED_FILENAME, "extension": "csv"}]
+        }:
+            # Right status and media type, wrong reason: the member limit.
+            return 422, {
+                "type": "https://api.mkobi.com/errors/validation_error",
+                "title": "Validation error", "status": 422,
+                "detail": "Managed batch member limit exceeded",
+                "code": checks.ErrorCode.VALIDATION_ERROR,
+            }
+        return valid_batch
+
+    routes[create_path] = create
+    report, client = _run(tmp_path, routes)
+
+    assert report.verdict == "zip_admission_accepted"
+    # The evidence names the refused file and the contract, never a URL.
+    assert checks.ZIP_REFUSED_FILENAME in report.detail
+    assert checks.ErrorCode.VALIDATION_ERROR in report.detail
+    assert BASE_URL not in report.detail
+    assert "zip_refusal" not in [step.name for step in report.steps]
+    assert client.requests_to("PUT", f"{BATCH_PATH}/members/{MEMBER_ID}") == []
 
 
 @pytest.mark.parametrize(
