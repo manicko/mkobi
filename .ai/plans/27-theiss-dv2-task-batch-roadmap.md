@@ -873,6 +873,7 @@ by editing it in place; do not rewrite §4.
 
 | date | task | agent | status change | commit hash | note |
 |---|---|---|---|---|---|
+| 2026-11-07 | batch | Validator | final gate: ACCEPT WITH FOLLOW-UPS | 5c82160e | 0 MUST-FIX. FE 69 files / 1056 tests green, lint+build clean; BE 927 passed + 1 deliberate red (026); BE typecheck 12 errors proven pre-existing at 0d58eab1. Follow-ups FU-1..FU-8 in .ai/tmp/validation-final-batch.md (FU-5 packaging defect is out of batch authority). |
 | 2026-11-07 | 001 | Implementor | pending → done | 3de7bac1 | Verify-only premise confirmed. 4 named suites 146/146 pass (baseline "146" measured, accurate). Gates were RED before: lint `no-unsafe-return` in ManagedDashboardView.test.tsx, build TS2353 `offsetgroup` + TS2322 `markers+text` under @types/plotly.js@3.0.10. Fixed with a local discriminated `PlotTrace` union + typed test helper; behaviour unchanged. lint + build green. Roadmap status synced. |
 
 ---
