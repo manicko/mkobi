@@ -50,8 +50,8 @@ Task files remain the SSOT — this roadmap is a ledger and does not rewrite req
 | 037 | Align managed API error docs | 0 | DONE | inline | Central page is now the canonical RFC 9457 contract; 3 references + inventory link aligned; 18 problem-format tests pass; 0 missing local links. | `5ea9c771` |
 | 038 | Separate screen and PDF typography | 3 | DONE | Planner applied | New `managedChartFigureType.ts`: screen 12/11 px, PDF 17/17 px; one figure builder with explicit profile; planner measures smallest visible px incl. `uniformtext`. 161 passed in scope, mutation proofs red, impossible placement still refuses. | `9a693f04` |
 | 039 | API/worker artifact parity check | 2 | DONE | Planner applied | `RoleCandidate`/`RoleProbe`, in-image `ROLE_SCRIPT`, `compare_role_reports` with typed `RoleParityFailure`, source-shadow rejection, baked-editable allowance, staging handshake. 76 passed, 1 deselected; default selection stays network-free. Live parity verified against rebuilt images. | `ed599f18` |
-| 040 | Validate probe option pages | 4 | blocked←034 | inline | Offsets, counts, unique IDs, options, literal search; reject duplicate/reordered/missing pages. | — |
-| 041 | Normalize live probe transport failures | 4 | blocked←040 | inline | Normalize installed HTTPX exception classes; disable redirects/proxies; sanitized evidence. | — |
+| 040 | Validate probe option pages | 4 | DONE | inline | `_probe_options`/`_require_options` rewritten: absolute offsets, echoed limit, fixture `total_count`, unique IDs, ordered candidate comparison from `expected.paging.labels`, per-search literal evidence, production `OptionPage` model. 64 passed; pre-fix mutation reproduced `completed`. | `b8c8871d` |
+| 041 | Normalize live probe transport failures | 4 | DONE | inline | Shared `_HttpxTransport` (`follow_redirects=False`, `trust_env=False`, bounded timeout) for both origins; typed `ProbeTransportFailure`; evidence limited to failure class + route-template operation. 74 passed; all 10 new tests red pre-fix; redirect/proxy mutation proofs. | `c713f24b` |
 
 ## Meaningful test requirements
 
@@ -101,6 +101,14 @@ Signed: Tech Lead, 2026-11-08
   - 038 introduced `managedChartFigureType.ts` with `MANAGED_SCREEN_FIGURE_TYPE` (12/11 px) and `MANAGED_PDF_FIGURE_TYPE` (17/17 px); the figure builder takes an explicit profile. 161 passed in the selected run; full frontend suite 1087/1088 with one load-sensitive flake in `ManagedDashboardView.test.tsx` (passes in isolation) — to be re-checked by the Validator.
   - 034 introduced `MKOBI_DV2_LOW_BUDGET_BASE_URL` / `_USERNAME` / `_PASSWORD` (+ existing `_DASHBOARD_ID`), origin validation before credentials, alias refusal, constant filter context. 54 passed; 4 mutation proofs.
   - Task 041 must reuse 034's per-origin `_request`/`_query` and share one bounded adapter across both origins.
+- **Wave 4 complete** — 040 (`b8c8871d`), 041 (`c713f24b`). Commits verified scoped. All 12 implementable tasks are committed; only 028 remains blocked.
+  - Open item for the Validator: 041's `httpx.RequestError` adapter clause is defence-in-depth only (not independently mutation-proven because `_request` re-normalizes); the contract is guarded at the public boundary.
+- **Validator gate** (`.ai/tmp/validation-batch-028-041.md`, Signed: Validator) — 9 PASS, 3 PASS WITH NOTES (035, 039, 041), 028 N/A. Gates: lint PASS; typecheck 12 errors identical to baseline `d3eebfe8` (pre-existing); Python suite 3 failed / 2675 passed, all three reproducible at baseline; frontend lint/build PASS and one pre-existing load-sensitive flake. **No required fixes.** All five open items adjudicated ACCEPTABLE.
+- **Hardening** — `0a9e3b0b` (W1: `@vitest-environment node` moved to the file-top docblock, 36 tests still pass), `e94090cf` (W2: wheel member counts stated as observation, membership asserted). Validator W3/W4/W5 recorded as follow-ups, not batch defects.
+- **Docs pass** — docs-specialist found the RFC 9457 rename had been applied only to the four task files and nine other docs still stated RFC 7807 as the current contract; it also documented the probe's two-origin env contract, the offline `release` marker, the role-parity invocation and the PDF plan/typography behaviour. Committed by the Implementor as `dd933a87` (14 files, links verified, no link needed fixing).
+- **Batch closed.** 028 remains BLOCKED on `G-SIZING`; the external plan 29 / tasks 042–047 cover that gate and are not part of this batch. Open follow-ups: mypy baseline (12 errors), `ManagedDashboardView` pagination flake, probe coverage of the `.zip` upload member name (D2-0), and a stale `.ai/tasks/todo/028-…` path reference in `docs/06-backend/testing.md`.
+
+
 - **External activity detected during wave 3** (not mine, not to be touched): `.ai/plans/29-theiss-b07-sizing-gate.md`, new todo tasks `042`–`047`, modified plan 26 and modified `028` task file. These are another agent's work on the `G-SIZING` gate. Our 028 row stays BLOCKED in this batch; the external changes do not authorize implementing 028 here.
 
 
