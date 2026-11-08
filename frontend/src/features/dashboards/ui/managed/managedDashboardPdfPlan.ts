@@ -5,7 +5,8 @@
  * logical size each figure is rendered at and the figure's own text size. Both
  * are fixed contract values of this application, imported here rather than
  * restated, so the plan the caller preflights and the plan the encoder places
- * describe the same images.
+ * describe the same images. The text size is the PDF typography profile's
+ * smallest visible size, not the screen profile's (task 038).
  *
  * This module is deliberately free of React, of the DOM and of pdfmake: the
  * dashboard header action and the shared export command set both read it.
@@ -15,12 +16,13 @@ import type { DashboardPackageBinding } from '../../../../shared/types/api.types
 import type { ManagedExportSnapshotV1 } from '../../model/managedDashboardExport'
 import {
   MANAGED_PDF_DOCUMENT_TITLE,
+  managedFigureSmallestTextPx,
   managedPdfSnapshotContext,
   planManagedPdfPages,
   type ManagedPdfChartGeometry,
   type ManagedPdfPlanResult,
 } from '../../model/managedDashboardPdfPlan'
-import { MANAGED_V2_FIGURE_TYPE } from '../charts/managedChartV2Figure'
+import { MANAGED_PDF_FIGURE_TYPE } from '../charts/managedChartFigureType'
 import { MANAGED_PDF_VIEWPORT } from './managedDashboardPdf'
 
 /**
@@ -43,23 +45,32 @@ export const MANAGED_DASHBOARD_PDF_VIEWPORT = MANAGED_PDF_VIEWPORT
 export const MANAGED_CSS_PX_TO_PT = 0.75
 
 /**
- * The figure's own text size in CSS pixels at natural size.
+ * The typography every dashboard-PDF figure is compiled with.
  *
- * Taken from the figure module's own constant, never restated: the size the
- * planner measures is, by construction, the size the V2 figure draws (Tech Lead
- * ruling 011-follow-up #2b). At 17 px the placed label is
- * `17 × 0.75 × 0.7141 = 9.10 pt`, above 009's 9 pt floor.
+ * The live chart and the per-chart PNG keep the approved 11–12 px design; the
+ * PDF path draws the same chart data, palette and snapshot through the same
+ * figure builder with this profile, because an A3 placement shrinks an 11 px
+ * label to 5.89 pt — under 009's 9 pt floor. The profile is passed explicitly,
+ * never merged into the shared screen constant (task 038).
  */
-export const MANAGED_DASHBOARD_PDF_FIGURE_LABEL_PX = MANAGED_V2_FIGURE_TYPE.labelPx
+export const MANAGED_DASHBOARD_PDF_FIGURE_TYPE = MANAGED_PDF_FIGURE_TYPE
+
+/**
+ * The profile the planner measures: the smallest size the PDF figure draws.
+ *
+ * Both sizes of the profile are equal, but this names the measured size as the
+ * figure's *label* — the value a reader sees after placement.
+ */
+export const MANAGED_DASHBOARD_PDF_FIGURE_LABEL_PX = managedFigureSmallestTextPx(MANAGED_DASHBOARD_PDF_FIGURE_TYPE)
 
 /**
  * The measured render geometry of every drawable position.
  *
  * The figure is rendered at {@link MANAGED_DASHBOARD_PDF_VIEWPORT} with its
- * smallest in-figure text at {@link MANAGED_DASHBOARD_PDF_FIGURE_LABEL_PX}, so
- * the planner is told that size in points
- * (`px × {@link MANAGED_CSS_PX_TO_PT}`) and checks the 9pt floor on the scaled
- * value — the exact number a reader sees after placement.
+ * text drawn from {@link MANAGED_DASHBOARD_PDF_FIGURE_TYPE}, so the planner is
+ * told that profile. It derives the smallest visible size from the profile —
+ * including Plotly's uniform-text hiding — and checks the 9pt floor on the
+ * scaled value, the exact number a reader sees after placement.
  **/
 export function managedDashboardPdfGeometry(
   snapshot: ManagedExportSnapshotV1,
@@ -72,10 +83,12 @@ export function managedDashboardPdfGeometry(
       width: MANAGED_DASHBOARD_PDF_VIEWPORT.width,
       height: MANAGED_DASHBOARD_PDF_VIEWPORT.height,
       labelPt,
+      typography: MANAGED_DASHBOARD_PDF_FIGURE_TYPE,
     }
   }
   return geometry
 }
+
 
 /**
  * 009's accepted page plan for one frozen snapshot.

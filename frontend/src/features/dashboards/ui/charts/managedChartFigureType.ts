@@ -1,0 +1,44 @@
+/**
+ * The V2 figure's two typography profiles, in logical CSS pixels.
+ *
+ * The approved dashboard design draws its charts on screen — and therefore in a
+ * per-chart PNG — at 11–12 px: the axis, tick and legend font is 12 px and the
+ * in-plot data label 11 px. The dashboard PDF cannot use those sizes: it places
+ * the same figure into an A3 slot at ×0.714, where 11 px would read at 5.89 pt
+ * and 12 px at 6.43 pt, both under 009's 9 pt readability floor. The PDF
+ * therefore renders the figure through this same builder with its own profile,
+ * and the placement is measured against that profile (task 038).
+ *
+ * Both profiles derive every text size the figure draws, so a caller can measure
+ * the smallest visible font from one source instead of copying a number:
+ * `axisPx` is the axis/tick/legend and title font, `labelPx` the in-plot data
+ * label, bar annotation and scatter label font, and the bar-label hiding floor
+ * is `labelPx - 1` (Plotly's `uniformtext` hides a bar label below it).
+ *
+ * A value type rather than a constant lives here so the figure module (which
+ * builds the figure) and the PDF plan adapter (which measures its placement) can
+ * share the contract without importing each other.
+ */
+export interface ManagedFigureTypography {
+  /** The axis/tick/legend and title font, in logical CSS pixels. */
+  readonly axisPx: number
+  /** The in-plot data-label and bar-annotation font, in logical CSS pixels. */
+  readonly labelPx: number
+}
+
+/**
+ * The approved screen typography: 12 px axis/tick/legend, 11 px bar labels.
+ *
+ * Used by the live chart and by the per-chart PNG (task 038).
+ */
+export const MANAGED_SCREEN_FIGURE_TYPE: ManagedFigureTypography = Object.freeze({ axisPx: 12, labelPx: 11 })
+
+/**
+ * The PDF typography: the smallest integer size that clears the 9 pt floor.
+ *
+ * The dashboard PDF places a 1600 × 650 figure into an A3 slot at ×0.7141, so
+ * `17 × 0.75 × 0.7141 = 9.10 pt` — above the floor — while 16 px would read at
+ * 8.57 pt. Both axis/legend text and in-plot labels are real page text, so both
+ * are raised to the same size.
+ */
+export const MANAGED_PDF_FIGURE_TYPE: ManagedFigureTypography = Object.freeze({ axisPx: 17, labelPx: 17 })

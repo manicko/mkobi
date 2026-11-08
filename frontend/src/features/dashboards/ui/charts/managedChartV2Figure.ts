@@ -6,6 +6,9 @@ import type {
 } from '../../../../shared/types/managedDashboard.types'
 import type { ManagedChartFigure } from './managedChartConversion'
 import {
+  MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography,
+} from './managedChartFigureType'
+import {
   entitySeriesStyle, segmentSeriesStyle, yearSeriesStyle,
   type ManagedV2FigureInput, type SeriesStyle,
 } from './managedChartPalette'
@@ -25,38 +28,71 @@ type PlotTrace = (
 )
 
 /**
- * The V2 figure's own text sizes, in logical CSS pixels.
+ * The V2 figure's screen typography: the approved 12 px axis/legend and 11 px
+ * bar-label design, used by the live chart and by the per-chart PNG.
  *
- * Every text size the figure draws is derived from this object, so the PDF
- * action (011) can measure the figure's smallest readable text from one source
- * instead of carrying a copy of the number: `axisPx` is the axis/tick/legend
- * and title font, `labelPx` the in-plot data-label and bar-annotation font, and
- * the bar-label hiding floor is `labelPx - 1`.
- *
- * Both sizes are 17 rather than the 11/12 the figure drew before the PDF
- * integration. That is a deliberate size for the printed page, not a semantic
- * change: the dashboard PDF places a 1600 × 650 figure into an A3 slot at
- * ×0.714, so 11 px (8.25 pt) reads at 5.89 pt and 12 px (9 pt) at 6.43 pt —
- * both below 009's 9 pt readability floor, while the axis/legend font and the
- * in-plot labels are equally real page text. 17 px is the smallest integer size
- * that clears the floor after placement (9.10 pt), so the figure grows no more
- * than it must to stay readable in the PDF.
+ * The dashboard PDF does not use it: it compiles the same figure with
+ * {@link MANAGED_PDF_FIGURE_TYPE} so its printed text keeps the 9 pt floor.
  */
-export const MANAGED_V2_FIGURE_TYPE = { axisPx: 17, labelPx: 17 } as const
+export const MANAGED_V2_FIGURE_TYPE = MANAGED_SCREEN_FIGURE_TYPE
 
-const plotFont = { size: MANAGED_V2_FIGURE_TYPE.axisPx, color: '#344255' }
-const rightLegend = { orientation: 'v', x: 1.02, xanchor: 'left', y: 1, yanchor: 'top', traceorder: 'normal' } as const
-const topLegend = { orientation: 'h', x: 0, xanchor: 'left', y: 1.02, yanchor: 'bottom', traceorder: 'normal' } as const
+/** The fonts, legends and the bar-label hiding floor derived from one profile. */
+interface FigureTheme {
+  plotFont: { size: number; color: string }
+  uniformLabels: { uniformtext: { minsize: number; mode: 'hide' } }
+  rightLegend: typeof RIGHT_LEGEND
+  topLegend: typeof TOP_LEGEND
+}
+
+const PLOT_TEXT_COLOR = '#344255'
+const RIGHT_LEGEND = { orientation: 'v', x: 1.02, xanchor: 'left', y: 1, yanchor: 'top', traceorder: 'normal' } as const
+const TOP_LEGEND = { orientation: 'h', x: 0, xanchor: 'left', y: 1.02, yanchor: 'bottom', traceorder: 'normal' } as const
+
+const THEMES: ReadonlyMap<ManagedFigureTypography, FigureTheme> = new Map([
+  [MANAGED_SCREEN_FIGURE_TYPE, themeFor(MANAGED_SCREEN_FIGURE_TYPE)],
+  [MANAGED_PDF_FIGURE_TYPE, themeFor(MANAGED_PDF_FIGURE_TYPE)],
+])
+
+/** Every text attribute the figure draws for one typography profile. */
+function themeFor(type: ManagedFigureTypography): FigureTheme {
+  return {
+    plotFont: { size: type.axisPx, color: PLOT_TEXT_COLOR },
+    // Plotly hides a bar label it cannot draw at `minsize`; the font is one pixel larger.
+    uniformLabels: { uniformtext: { minsize: type.labelPx - 1, mode: 'hide' } },
+    rightLegend: RIGHT_LEGEND,
+    topLegend: TOP_LEGEND,
+  }
+}
+
+/**
+ * The compiled figure theme of one typography profile.
+ *
+ * A profile the module did not compile is refused rather than silently dressed
+ * in the screen sizes: the PDF floor is checked against a measured number, so a
+ * figure drawn at any other size would make that measurement wrong.
+ */
+function themeOf(type: ManagedFigureTypography): FigureTheme {
+  const theme = THEMES.get(type)
+  if (!theme) throw new Error('The managed chart figure supports only its declared typography profiles.')
+  return theme
+}
+
 const hiddenValueAxis = { visible: false, showgrid: false, zeroline: false } as const
 
-function figure(chart: PackageChartDefinition, data: PlotTrace[], layout: Partial<Layout>): ManagedChartFigure {
-  const uniformLabels = { uniformtext: { minsize: MANAGED_V2_FIGURE_TYPE.labelPx - 1, mode: 'hide' } } as const
+/** The figure builder shared by the screen, the PNG and the PDF paths. */
+function figure(
+  chart: PackageChartDefinition,
+  data: PlotTrace[],
+  layout: Partial<Layout>,
+  type: ManagedFigureTypography,
+): ManagedChartFigure {
+  const theme = themeOf(type)
   return {
     // The two omitted spellings are valid Plotly attributes, so the public contract is unchanged.
     data: data as Data[],
     layout: {
-      title: { text: escapeHtml(chart.title) }, font: { ...plotFont }, paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
-      ...uniformLabels, ...layout,
+      title: { text: escapeHtml(chart.title) }, font: { ...theme.plotFont }, paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
+      ...theme.uniformLabels, ...layout,
     },
     config: { responsive: true, displayModeBar: 'hover' },
   }
@@ -83,11 +119,11 @@ function rowsBySeries(rows: readonly TypedRow[], idFor: (key: RowKey) => string 
   return series
 }
 
-function categoricalAxis(ids: readonly string[], labels = ids): Partial<Axis> {
+function categoricalAxis(ids: readonly string[], labels = ids, type: ManagedFigureTypography = MANAGED_SCREEN_FIGURE_TYPE): Partial<Axis> {
   return {
     type: 'category', categoryorder: 'array', categoryarray: [...ids],
     tickmode: 'array', tickvals: [...ids], ticktext: labels.map(wrapPlotlyLabel),
-    automargin: true, showgrid: false, zeroline: false, tickfont: { ...plotFont },
+    automargin: true, showgrid: false, zeroline: false, tickfont: { ...themeOf(type).plotFont },
   }
 }
 
@@ -115,6 +151,14 @@ function entityHoverLabel(group: GroupIdentity | undefined, id: string): string 
   return group?.kind === 'others' ? 'Others (pooled)' : group?.label ?? id
 }
 
+/**
+ * The minimum right-legend height, in logical pixels.
+ *
+ * Deliberately independent of the typography profile: the legend is laid out by
+ * the figure's own margins, and changing it with the text size would move the
+ * PDF figure's height away from the one 009 measured (task 038 keeps the two
+ * profiles identical apart from their four text sizes).
+ */
 function rightLegendHeight(traces: readonly PlotTrace[], minimum: number): number {
   const lines = traces.reduce((total, trace) => total + (trace.name?.split('<br>').length ?? 1), 0)
   return Math.max(minimum, 80 + lines * 19)
@@ -149,7 +193,7 @@ interface BarSeries {
   offsetGroup?: string
 }
 
-function barTrace(series: BarSeries): PlotTrace {
+function barTrace(series: BarSeries, type: ManagedFigureTypography): PlotTrace {
   const categories: string[] = []
   const values: Array<number | null> = []
   const text: string[] = []
@@ -177,7 +221,7 @@ function barTrace(series: BarSeries): PlotTrace {
     x: series.horizontal ? values : categories, y: series.horizontal ? categories : values,
     marker: { color: series.style.color, pattern: { shape: series.style.pattern, fgcolor: color, solidity: 0.12 } },
     text, textposition: 'inside', insidetextanchor: series.offsetGroup ? 'start' : 'middle',
-    textangle: series.verticalText ? -90 : 0, textfont: { size: MANAGED_V2_FIGURE_TYPE.labelPx, color },
+    textangle: series.verticalText ? -90 : 0, textfont: { size: type.labelPx, color },
     constraintext: 'inside', customdata, hovertemplate: '%{customdata}<extra>%{fullData.name}</extra>',
     legendrank: series.legendRank, offsetgroup: series.offsetGroup,
   }
@@ -185,6 +229,7 @@ function barTrace(series: BarSeries): PlotTrace {
 
 function stackTotals(
   result: ChartResult, categories: readonly string[], categoryFor: (key: RowKey) => string | null,
+  type: ManagedFigureTypography,
 ): Annotation[] {
   const ordinals = new Map(categories.map((id, index) => [id, index]))
   return result.annotations.flatMap((annotation) => {
@@ -196,14 +241,15 @@ function stackTotals(
     return [{
       x, xref: 'x', y: value ?? 1, yref: value === null ? 'paper' : 'y',
       text: value === null ? `Total unavailable: ${valueText(annotation.value)}` : formatAbsoluteLabel(value),
-      hovertext: valueText(annotation.value), showarrow: false, yanchor: 'bottom', yshift: 5, font: { size: MANAGED_V2_FIGURE_TYPE.labelPx },
+      hovertext: valueText(annotation.value), showarrow: false, yanchor: 'bottom', yshift: 5, font: { size: type.labelPx },
     }]
   })
 }
 
 function marketStack(
-  chart: PackageChartDefinition, result: ChartResult, input: ManagedV2FigureInput,
+  chart: PackageChartDefinition, result: ChartResult, input: ManagedV2FigureInput, type: ManagedFigureTypography,
 ): ManagedChartFigure {
+  const theme = themeOf(type)
   const weekly = chart.period === 'iso_week_previous_year'
   const share = chart.kind === PackageChartKind.SHARE_BAR
   const categoryFor = (key: RowKey) => weekly ? weekId(key.iso_year, key.iso_week) : rowDimension(key, 'year')
@@ -217,7 +263,7 @@ function marketStack(
       name: wrapPlotlyLabel(entityLabel(group)), style: entitySeriesStyle(input, group), rows: seriesRows,
       category: categoryFor, label: (category) => `${category} · ${entityHoverLabel(group, group.id)}`, shareWidth: share, shareLabel: share,
       verticalText: weekly, legendRank: result.groups.length - index,
-    })] : []
+    }, type)] : []
   })
 
   const traces = [...bars]
@@ -238,16 +284,17 @@ function marketStack(
 
   return figure(chart, traces, {
     height: rightLegendHeight(traces, weekly ? 420 : 350), barmode: 'stack', bargap: weekly ? 0.06 : 0.2,
-    showlegend: true, legend: { ...rightLegend, font: { ...plotFont } }, xaxis: categoricalAxis(categories),
+    showlegend: true, legend: { ...theme.rightLegend, font: { ...theme.plotFont } }, xaxis: categoricalAxis(categories, undefined, type),
     yaxis: { ...hiddenValueAxis, ...(share ? { range: [0, 100] } : {}) },
-    annotations: chart.show_totals ? stackTotals(result, categories, categoryFor) : [],
+    annotations: chart.show_totals ? stackTotals(result, categories, categoryFor, type) : [],
     margin: { t: 48, r: 16, b: 54, l: 20 },
-  })
+  }, type)
 }
 
 function comparableBars(
-  chart: PackageChartDefinition, result: ChartResult, input: ManagedV2FigureInput,
+  chart: PackageChartDefinition, result: ChartResult, input: ManagedV2FigureInput, type: ManagedFigureTypography,
 ): ManagedChartFigure {
+  const theme = themeOf(type)
   const groups = new Map(result.groups.map((group) => [group.id, group]))
   const ids = [...groups.keys()]
   const byYear = rowsBySeries(result.rows, (key) => rowDimension(key, 'year'))
@@ -256,12 +303,12 @@ function comparableBars(
     name: year, style: yearSeriesStyle(input.paletteId, Number(year)), rows: byYear.get(year) ?? [],
     category: (key) => rowDimension(key, 'group'), label: (id) => entityHoverLabel(groups.get(id), id),
     verticalText: true, legendRank: index, offsetGroup: year,
-  }))
+  }, type))
   return figure(chart, traces, {
-    height: 370, barmode: 'group', showlegend: true, legend: { ...topLegend, font: { ...plotFont } },
-    xaxis: categoricalAxis(ids, result.groups.map(entityLabel)), yaxis: { ...hiddenValueAxis },
+    height: 370, barmode: 'group', showlegend: true, legend: { ...theme.topLegend, font: { ...theme.plotFont } },
+    xaxis: categoricalAxis(ids, result.groups.map(entityLabel), type), yaxis: { ...hiddenValueAxis },
     margin: { t: 76, r: 22, b: 58, l: 20 },
-  })
+  }, type)
 }
 
 export function comparableWindowNotes(result: ChartResult): string[] {
@@ -271,7 +318,7 @@ export function comparableWindowNotes(result: ChartResult): string[] {
   })
 }
 
-function durationRail(result: ChartResult, ids: readonly string[]): Annotation[] {
+function durationRail(result: ChartResult, ids: readonly string[], type: ManagedFigureTypography): Annotation[] {
   const ordinals = new Map(ids.map((id, index) => [id, index]))
   return result.annotations.flatMap((annotation) => {
     if (annotation.kind !== DashboardQueryAnnotationKind.DURATION_AVERAGE) return []
@@ -281,13 +328,14 @@ function durationRail(result: ChartResult, ids: readonly string[]): Annotation[]
     const seconds = numericValue(annotation.value)
     const text = seconds === null ? 'Av unavailable' : formatDurationAverage(seconds)
     return [{ x: 1.025, xref: 'paper', y, yref: 'y', text, xanchor: 'left', showarrow: false,
-      hovertext: seconds === null ? valueText(annotation.value) : `${String(seconds)} s`, font: { size: MANAGED_V2_FIGURE_TYPE.labelPx } }]
+      hovertext: seconds === null ? valueText(annotation.value) : `${String(seconds)} s`, font: { size: type.labelPx } }]
   })
 }
 
 function profileStack(
-  chart: PackageChartDefinition, result: ChartResult, input: ManagedV2FigureInput,
+  chart: PackageChartDefinition, result: ChartResult, input: ManagedV2FigureInput, type: ManagedFigureTypography,
 ): ManagedChartFigure {
+  const theme = themeOf(type)
   const groups = new Map(result.groups.map((group) => [group.id, group]))
   const ids = [...groups.keys()]
   const bySegment = rowsBySeries(result.rows, (key) => rowDimension(key, 'segment'))
@@ -305,22 +353,22 @@ function profileStack(
       style: segmentSeriesStyle(input.paletteId, field, segment), rows,
       category: (key) => rowDimension(key, 'group'), label: (id) => `${entityHoverLabel(groups.get(id), id)} · ${segmentLabel}`,
       horizontal, shareWidth: share, shareLabel: true, legendRank: horizontal ? index : segments.length - index,
-    })]
+    }, type)]
   })
 
-  const namesAxis = categoricalAxis(ids, result.groups.map(entityLabel))
+  const namesAxis = categoricalAxis(ids, result.groups.map(entityLabel), type)
   const valueAxis: Partial<Axis> = share
     ? { ticksuffix: '%', range: [0, 100], showgrid: false, zeroline: false }
     : { tickformat: '~s', showgrid: false, zeroline: false }
   const topMargin = horizontal ? Math.max(76, 50 + traces.length * 6) : 48
   return figure(chart, traces, {
     height: horizontal ? Math.max(360, topMargin + 64 + ids.length * 24) : rightLegendHeight(traces, 400),
-    barmode: 'stack', showlegend: true, legend: { ...(horizontal ? topLegend : rightLegend), font: { ...plotFont } },
+    barmode: 'stack', showlegend: true, legend: { ...(horizontal ? theme.topLegend : theme.rightLegend), font: { ...theme.plotFont } },
     xaxis: horizontal ? valueAxis : namesAxis,
     yaxis: horizontal ? { ...namesAxis, autorange: 'reversed' } : { ...valueAxis, visible: false },
-    annotations: chart.show_duration_average ? durationRail(result, ids) : [],
+    annotations: chart.show_duration_average ? durationRail(result, ids, type) : [],
     margin: { t: topMargin, r: chart.show_duration_average ? 96 : 20, b: 54, l: 20 },
-  })
+  }, type)
 }
 
 // Plotly clamps linear ranges outside this finite safe interval internally.
@@ -342,16 +390,19 @@ function paddedRange(center: number, values: readonly number[]): [number, number
     ? [start, end] : null
 }
 
-function freeAxis(title: string, range: [number, number], position: number): Partial<Axis> {
+function freeAxis(title: string, range: [number, number], position: number, type: ManagedFigureTypography): Partial<Axis> {
   return {
     type: 'linear', domain: [0, 1], range, autorange: false, anchor: 'free', position,
     showline: true, showgrid: false, zeroline: false, fixedrange: true, visible: true,
-    linecolor: '#526373', linewidth: 1, tickfont: { ...plotFont }, automargin: true, title: { text: title },
+    linecolor: '#526373', linewidth: 1, tickfont: { ...themeOf(type).plotFont }, automargin: true, title: { text: title },
   }
 }
 
 /** Build native axes from supplied centres and padded display ranges. */
-export function profileScatterAxes(scatter: ProfileScatter): Pick<Partial<Layout>, 'xaxis' | 'yaxis'> | null {
+export function profileScatterAxes(
+  scatter: ProfileScatter,
+  type: ManagedFigureTypography = MANAGED_SCREEN_FIGURE_TYPE,
+): Pick<Partial<Layout>, 'xaxis' | 'yaxis'> | null {
   const xCenter = numericValue(scatter.x_center)
   const yCenter = numericValue(scatter.y_center)
   if (xCenter === null || yCenter === null) return null
@@ -360,20 +411,20 @@ export function profileScatterAxes(scatter: ProfileScatter): Pick<Partial<Layout
   if (!x || !y) return null
   // Both domains span the unit paper interval, so each position is the opposite centre's fraction of its range.
   return {
-    xaxis: freeAxis('Weeks on air', x, (yCenter - y[0]) / (y[1] - y[0])),
-    yaxis: freeAxis('AWW', y, (xCenter - x[0]) / (x[1] - x[0])),
+    xaxis: freeAxis('Weeks on air', x, (yCenter - y[0]) / (y[1] - y[0]), type),
+    yaxis: freeAxis('AWW', y, (xCenter - x[0]) / (x[1] - x[0]), type),
   }
 }
 
 function profileScatterFigure(
-  chart: PackageChartDefinition, scatter: ProfileScatter, input: ManagedV2FigureInput,
+  chart: PackageChartDefinition, scatter: ProfileScatter, input: ManagedV2FigureInput, type: ManagedFigureTypography,
 ): ManagedChartFigure {
   const points = scatter.points
   const styles = points.map((point) => entitySeriesStyle(input, point.group))
   const data: PlotTrace[] = points.length > 0 ? [{
     type: 'scatter', mode: 'markers+text', x: points.map((point) => point.observed_weeks),
     y: points.map((point) => point.aww), text: points.map((point) => escapeHtml(point.group.label)),
-    textposition: 'top center', textfont: { size: MANAGED_V2_FIGURE_TYPE.labelPx, color: '#344255' },
+    textposition: 'top center', textfont: { size: type.labelPx, color: PLOT_TEXT_COLOR },
     marker: { size: 10, color: styles.map((style) => style.color), symbol: styles.map((style) => style.symbol),
       line: { color: '#ffffff', width: 1 } },
     customdata: points.map((point) => [escapeHtml(point.group.label), `Weeks ${point.observed_weeks}`,
@@ -382,19 +433,27 @@ function profileScatterFigure(
   }] : []
 
   return figure(chart, data, {
-    ...profileScatterAxes(scatter), height: 420, showlegend: false, dragmode: false,
+    ...profileScatterAxes(scatter, type), height: 420, showlegend: false, dragmode: false,
     margin: { t: 48, r: 40, b: 48, l: 54 },
-  })
+  }, type)
 }
 
-/** The caller admits only trusted, supported V2 figure inputs. */
+/**
+ * Compile one chart to a figure at the given typography.
+ *
+ * The screen chart and the per-chart PNG use the default (approved 11–12 px)
+ * profile; the dashboard PDF passes {@link MANAGED_PDF_FIGURE_TYPE} so the same
+ * chart data, palette and snapshot are drawn at a size that keeps the printed
+ * 9 pt floor. Only the four text sizes differ between the two figures.
+ */
 export function convertManagedV2Figure(
   chart: PackageChartDefinition, result: ChartResult, input: ManagedV2FigureInput,
+  type: ManagedFigureTypography = MANAGED_SCREEN_FIGURE_TYPE,
 ): ManagedChartFigure {
   if (chart.kind === PackageChartKind.SCATTER && result.profile_scatter) {
-    return profileScatterFigure(chart, result.profile_scatter, input)
+    return profileScatterFigure(chart, result.profile_scatter, input, type)
   }
-  if (chart.period === 'profile_year') return profileStack(chart, result, input)
-  if (chart.period === 'comparable_ytd') return comparableBars(chart, result, input)
-  return marketStack(chart, result, input)
+  if (chart.period === 'profile_year') return profileStack(chart, result, input, type)
+  if (chart.period === 'comparable_ytd') return comparableBars(chart, result, input, type)
+  return marketStack(chart, result, input, type)
 }

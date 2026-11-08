@@ -48,6 +48,7 @@ import {
   COMPARISON_LINE_COLOR, UNAVAILABLE_REASON_TEXT, escapeHtml, formatAbsoluteLabel,
   formatDurationAverage, formatPercent, numericValue, toPercent,
 } from './managedChartPlotValues'
+import { MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography } from './managedChartFigureType'
 import type { ManagedV2FigureInput } from './managedChartPalette'
 import { comparableWindowNotes, convertManagedV2Figure, profileScatterAxes } from './managedChartV2Figure'
 
@@ -1138,12 +1139,15 @@ export function convertManagedChartPresentation(
   chart: PackageChartDefinition,
   result: ChartResult,
   v2?: ManagedV2FigureInput,
+  v2FigureType?: ManagedFigureTypography,
 ): ManagedChartPresentation {
   if (v2) {
     const state = classifyManagedChart(result, chart)
     return {
       state,
-      figure: isManagedChartDrawable(state) ? convertManagedV2Figure(chart, result, v2) : stateFigure(chart, state),
+      figure: isManagedChartDrawable(state)
+        ? convertManagedV2Figure(chart, result, v2, v2FigureType ?? MANAGED_SCREEN_FIGURE_TYPE)
+        : stateFigure(chart, state),
       notes: state.kind === 'output_limit' ? [] : comparableWindowNotes(result),
     }
   }

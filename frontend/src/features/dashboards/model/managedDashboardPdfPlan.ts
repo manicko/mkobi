@@ -46,6 +46,7 @@
  */
 
 import type { DashboardPackageBinding } from '../../../shared/types/api.types'
+import type { ManagedFigureTypography } from '../ui/charts/managedChartFigureType'
 import { stateMessage } from '../ui/charts/managedChartConversion'
 import type {
   ManagedExportPosition,
@@ -132,6 +133,33 @@ export interface ManagedPdfPlanRefusal {
 }
 
 /**
+ * The smallest font size a figure rendered with ``type`` can visibly draw.
+ *
+ * Every text size in the figure derives from the profile: ``axisPx`` is the
+ * axis/tick/legend/title font and ``labelPx`` the in-plot data label. Plotly's
+ * ``uniformtext`` in ``hide`` mode never draws a bar label whose text would be
+ * smaller than ``minsize``; the bar font is exactly one pixel above
+ * ``minsize``, so the bar label is always drawn and the smallest visible size
+ * is ``labelPx``. Taking ``min`` keeps that reasoning explicit and refuses to
+ * claim a size the figure does not draw when the two ever diverge.
+ */
+export function managedFigureSmallestTextPx(type: ManagedFigureTypography): number {
+  return Math.min(type.axisPx, type.labelPx)
+}
+
+/** The size in points a figure's smallest visible text keeps after a uniform ``ratio``. */
+export function managedFigurePlacedLabelPt(type: ManagedFigureTypography, ratio: number): number {
+  return managedFigureSmallestTextPx(type) * CAPTION_CSS_PX_TO_PT * ratio
+}
+
+/**
+ * The logical CSS pixel to PostScript point factor (1 px = 1/96 in, 1 pt = 1/72
+ * in). The PDF adapter renders in CSS pixels and the planner's floor is in
+ * points, so the conversion happens once, in {@link managedFigurePlacedLabelPt}.
+ */
+const CAPTION_CSS_PX_TO_PT = 0.75
+
+/**
  * One figure the caller has already rendered (task 007, at 2× on white).
  *
  * ``labelPt`` is the size of the chart's own text *inside the rendered image*, in
@@ -148,6 +176,14 @@ export interface ManagedPdfChartGeometry {
   height: number
   /** The figure's own text size in points at natural size; defaults to the chart label size. */
   labelPt?: number
+  /**
+   * The typography the figure was rendered with, when the caller knows it.
+   *
+   * The smallest visible size is derived from this profile (including Plotly's
+   * uniform-text hiding) instead of trusted from ``labelPt``, so the floor is
+   * checked against the text the image really draws.
+   */
+  typography?: ManagedFigureTypography
 }
 
 /** Everything the planner reads; all of it is already accepted or measured. */
@@ -414,7 +450,9 @@ function fitImage(
   availableHeightPt: number,
 ): ManagedPdfFittedImage {
   const ratio = Math.min(availableWidthPt / measured.width, availableHeightPt / measured.height)
-  const labelPt = measured.labelPt ?? MANAGED_PDF_TYPE.chartLabelPt
+  const labelPt = measured.typography
+    ? managedFigureSmallestTextPx(measured.typography) * CAPTION_CSS_PX_TO_PT
+    : measured.labelPt ?? MANAGED_PDF_TYPE.chartLabelPt
   return Object.freeze({
     sourceWidth: measured.width,
     sourceHeight: measured.height,

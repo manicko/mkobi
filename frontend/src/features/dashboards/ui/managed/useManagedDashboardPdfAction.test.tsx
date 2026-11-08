@@ -43,10 +43,12 @@ import { MANAGED_PDF_VIEWPORT } from './managedDashboardPdf'
 import {
   MANAGED_CSS_PX_TO_PT,
   MANAGED_DASHBOARD_PDF_FIGURE_LABEL_PX,
+  MANAGED_DASHBOARD_PDF_FIGURE_TYPE,
   MANAGED_DASHBOARD_PDF_VIEWPORT,
   managedDashboardPdfGeometry,
   planManagedDashboardPdf,
 } from './managedDashboardPdfPlan'
+import { MANAGED_PDF_FIGURE_TYPE } from '../charts/managedChartFigureType'
 import { MANAGED_CHART_PNG_VIEWPORT, createManagedChartPngCommands } from './useManagedChartPngAction'
 import {
   MANAGED_DASHBOARD_PDF_ACTION_LABEL,
@@ -407,35 +409,43 @@ describe('managed dashboard PDF — viewport unification with the encoder', () =
 })
 
 describe('managed dashboard PDF — page plan', () => {
-  it('feeds 009 the smallest text size the real figures actually draw', () => {
-    // Build the real figure for every declared position at the PDF viewport and
-    // read the smallest text size out of the produced layout. That number must
-    // be the figure module's own constant and exactly what the planner is told.
+  it('feeds 009 the smallest text size the PDF figures actually draw', () => {
+    // Build the real PDF figure for every declared position and read the smallest
+    // text size out of the produced layout. That number must be the PDF profile's
+    // smallest size and exactly what the planner is told — never the screen size.
     const frozen = snapshotOf()
     const sizes = frozen.positions.map((position) => {
       const definition = BINDING.snapshot.charts.find((chart) => chart.id === position.chartId) as PackageChartDefinition
-      const figure = convertManagedV2Figure(definition, frozen.results[position.chartId], frozen.figureInput)
+      const figure = convertManagedV2Figure(
+        definition, frozen.results[position.chartId], frozen.figureInput, MANAGED_DASHBOARD_PDF_FIGURE_TYPE,
+      )
       return smallestTextSize(figure.layout)
     })
     expect(sizes).toHaveLength(11)
-    // A figure carries only these two text sizes, both from the one constant.
+    // A PDF figure carries only the PDF profile's two sizes.
     expect(sizes.every((size) =>
-      size === MANAGED_V2_FIGURE_TYPE.labelPx || size === MANAGED_V2_FIGURE_TYPE.axisPx)).toBe(true)
+      size === MANAGED_DASHBOARD_PDF_FIGURE_TYPE.labelPx || size === MANAGED_DASHBOARD_PDF_FIGURE_TYPE.axisPx)).toBe(true)
     const smallest = Math.min(...sizes)
-    expect(smallest).toBe(Math.min(MANAGED_V2_FIGURE_TYPE.labelPx, MANAGED_V2_FIGURE_TYPE.axisPx))
+    expect(smallest).toBe(MANAGED_DASHBOARD_PDF_FIGURE_LABEL_PX)
+    // The screen profile the live chart and the PNG draw is a different size.
+    expect(smallest).not.toBe(Math.min(MANAGED_V2_FIGURE_TYPE.labelPx, MANAGED_V2_FIGURE_TYPE.axisPx))
 
     const geometry = managedDashboardPdfGeometry(frozen)
     expect(Object.keys(geometry)).toHaveLength(11)
     for (const entry of Object.values(geometry)) {
       expect(entry.width).toBe(MANAGED_DASHBOARD_PDF_VIEWPORT.width)
       expect(entry.height).toBe(MANAGED_DASHBOARD_PDF_VIEWPORT.height)
-      // 009 is told exactly the measured pixels, in points.
+      // 009 is told exactly the measured pixels, in points, plus the profile.
       expect((entry.labelPt ?? 0) / MANAGED_CSS_PX_TO_PT).toBe(smallest)
+      expect(entry.typography).toBe(MANAGED_DASHBOARD_PDF_FIGURE_TYPE)
     }
   })
 
-  it('keeps the derived label size single-sourced from the figure module', () => {
-    expect(MANAGED_DASHBOARD_PDF_FIGURE_LABEL_PX).toBe(MANAGED_V2_FIGURE_TYPE.labelPx)
+  it('keeps the determined label size single-sourced from the PDF profile', () => {
+    expect(MANAGED_DASHBOARD_PDF_FIGURE_LABEL_PX).toBe(
+      Math.min(MANAGED_DASHBOARD_PDF_FIGURE_TYPE.axisPx, MANAGED_DASHBOARD_PDF_FIGURE_TYPE.labelPx),
+    )
+    expect(MANAGED_DASHBOARD_PDF_FIGURE_TYPE).toBe(MANAGED_PDF_FIGURE_TYPE)
     expect(MANAGED_CSS_PX_TO_PT).toBe(0.75)
     expect(MANAGED_DASHBOARD_PDF_VIEWPORT).toBe(MANAGED_PDF_VIEWPORT)
   })

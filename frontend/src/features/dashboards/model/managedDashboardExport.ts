@@ -47,6 +47,7 @@ import {
   isManagedChartDrawable,
   type ManagedChartFigure,
 } from '../ui/charts/managedChartConversion'
+import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography } from '../ui/charts/managedChartFigureType'
 import type { ChartPaletteId } from '../ui/charts/managedChartPalette'
 import type { ManagedExportCaptureTarget } from './managedDashboardExportSnapshot'
 import {
@@ -129,13 +130,15 @@ export interface ManagedExportViewport {
  * One figure render request handed to the injected renderer port.
  *
  * `figure` is a figure converted from the captured result with the captured
- * palette; `width`/`height` are explicit logical dimensions and `scale` is the
- * fixed 2× output multiplier. The adapter owns Plotly interop, fonts and its
- * offscreen host; it must not mutate the figure.
+ * palette, compiled at `figureType`; `width`/`height` are explicit logical
+ * dimensions and `scale` is the fixed 2× output multiplier. The adapter owns
+ * Plotly interop, fonts and its offscreen host; it must not mutate the figure.
  */
 export interface ManagedExportPngRequest {
   chartId: string
   figure: ManagedChartFigure
+  /** The typography profile `figure` was compiled with; the PNG keeps the screen profile. */
+  figureType: ManagedFigureTypography
   width: number
   height: number
   scale: typeof MANAGED_EXPORT_LIMITS.imageScale
@@ -556,11 +559,25 @@ function chartDefinitionOf(binding: DashboardPackageBinding, chartId: string): P
 }
 
 /**
+ * The typography profile each job compiles its figures with.
+ *
+ * A per-chart PNG is the screen image and keeps the approved 11–12 px profile;
+ * the dashboard PDF renders the same chart data at its own, larger profile so
+ * the placed text keeps the 9 pt floor. The value travels with the render
+ * request, so the injected renderer never guesses which image it is drawing.
+ */
+function figureTypeFor(kind: ManagedExportJobKind): ManagedFigureTypography {
+  return kind === 'pdf' ? MANAGED_PDF_FIGURE_TYPE : MANAGED_SCREEN_FIGURE_TYPE
+}
+
+/**
  * Convert one declared position into the figure the renderer receives.
  *
  * Every figure uses the palette frozen for the job and the palette is never
- * re-read, so all figures of a document share one palette. A position without a
- * drawable result has no figure and is never rendered.
+ * re-read, so all figures of a document share one palette. The typography is the
+ * job's own profile, so a dashboard PDF and a chart PNG draw the same chart
+ * values, semantic colors and snapshot at their respective sizes. A position
+ * without a drawable result has no figure and is never rendered.
  */
 function figureFor(
   binding: DashboardPackageBinding,
@@ -568,12 +585,13 @@ function figureFor(
   position: ManagedExportSnapshotV1['positions'][number],
   paletteId: ChartPaletteId,
   dimensionMode: DashboardQueryDimensionMode,
+  figureType: ManagedFigureTypography,
 ): ManagedChartFigure | null {
   const result: ChartResult | undefined = snapshot.results[position.chartId]
   const definition = chartDefinitionOf(binding, position.chartId)
   if (position.kind !== 'chart' || !result || !definition) return null
   if (!isManagedChartDrawable(classifyManagedChart(result, definition))) return null
-  return convertManagedChartPresentation(definition, result, { paletteId, dimensionMode }).figure
+  return convertManagedChartPresentation(definition, result, { paletteId, dimensionMode }, figureType).figure
 }
 
 // ---------------------------------------------------------------------------
@@ -583,6 +601,8 @@ function figureFor(
 interface JobContext {
   ports: ManagedExportPorts
   input: ManagedExportControlInput
+  /** Which job this is; it selects the figure typography profile. */
+  kind: ManagedExportJobKind
   identity: CapturedIdentity
   /** The trusted binding the accepted results were calculated for. */
   binding: DashboardPackageBinding
@@ -726,6 +746,7 @@ async function renderImage(
     work = context.ports.render({
       chartId,
       figure,
+      figureType: figureTypeFor(context.kind),
       width: context.input.viewport.width,
       height: context.input.viewport.height,
       scale: MANAGED_EXPORT_LIMITS.imageScale,
@@ -792,7 +813,9 @@ async function runPng(context: JobContext): Promise<ManagedExportCommandResult> 
   const { input, snapshot } = context
   const position = input.chartId ? snapshot.positions.find((entry) => entry.chartId === input.chartId) : undefined
   if (!position) return jobRefusal('unknown_target')
-  const figure = figureFor(context.binding, snapshot, position, context.paletteId, context.dimensionMode)
+  const figure = figureFor(
+    context.binding, snapshot, position, context.paletteId, context.dimensionMode, figureTypeFor(context.kind),
+  )
   if (!figure) return jobRefusal('not_drawable')
 
   const beforeRender = boundary(context)
@@ -828,7 +851,9 @@ async function runPdf(context: JobContext): Promise<ManagedExportCommandResult> 
   for (const position of drawablePositions(context.snapshot)) {
     const stopped = boundary(context)
     if (stopped) return stopped
-    const figure = figureFor(context.binding, context.snapshot, position, context.paletteId, context.dimensionMode)
+    const figure = figureFor(
+      context.binding, context.snapshot, position, context.paletteId, context.dimensionMode, figureTypeFor(context.kind),
+    )
     if (!figure) continue
     const rendered = await renderImage(context, figure, position.chartId)
     if (!('dataUrl' in rendered)) return rendered
@@ -920,6 +945,7 @@ async function execute(
   const context: JobContext = {
     ports,
     input,
+    kind,
     identity: identityOf(input),
     binding: input.capture.binding,
     snapshot: captured.snapshot,

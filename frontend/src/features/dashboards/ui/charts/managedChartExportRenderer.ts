@@ -31,6 +31,9 @@
  * - **No PDF dependency.** This module neither imports nor names the PDF
  *   encoder, so a chart image export can never pull the browser PDF writer or
  *   its fonts (the dependency-direction guard asserts it).
+ * - **No typography choice.** The caller compiles the figure (`renderPng` carries
+ *   the profile as a declaration only), so the screen chart, the PNG and the PDF
+ *   all share this one renderer without it learning which text size to draw.
  *
  * Test seam: `loadPlotly` is an injected port so the whole contract runs under
  * Vitest with a fake Plotly. The default loader is a `import('plotly.js-dist-min')`
@@ -49,6 +52,7 @@
 
 import type { Config, Data, Layout } from 'plotly.js'
 import type { ManagedChartFigure } from './managedChartConversion'
+import type { ManagedFigureTypography } from './managedChartFigureType'
 
 export type { ManagedChartFigure }
 
@@ -74,6 +78,15 @@ export interface ManagedChartImageRequest {
   width: number
   height: number
   scale: typeof MANAGED_CHART_IMAGE_SCALE
+  /**
+   * The typography profile the caller compiled the figure with.
+   *
+   * The adapter draws the figure exactly as handed, so this is a declaration the
+   * adapter carries rather than a size it applies: the screen and PNG commands
+   * hand the approved screen profile and the dashboard PDF hands its own profile
+   * (task 038). Omitted means the screen profile.
+   */
+  figureType?: ManagedFigureTypography
 }
 
 /**

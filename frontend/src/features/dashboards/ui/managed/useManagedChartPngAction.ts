@@ -54,6 +54,7 @@ import {
   createManagedDashboardPdfEncoder,
   type ManagedDashboardPdfEncoder,
 } from './managedDashboardPdf'
+import { managedDashboardPdfGeometry } from './managedDashboardPdfPlan'
 
 /**
  * The logical output size of one chart PNG.
@@ -125,10 +126,14 @@ function createProductionPorts(
       const snapshot = pending
       pending = null
       if (!snapshot) throw new Error('The export snapshot was not frozen for this render.')
+      // The command compiles the figure at the request's own profile (screen for a
+      // PNG, PDF profile for the dashboard document), so the adapter never picks
+      // the size itself (task 038).
       const rendered = await exportRenderer.renderPng(request.figure, {
         width: request.width,
         height: request.height,
         scale: request.scale,
+        figureType: request.figureType,
       })
       const embedded = insertManagedPngSnapshotMetadata(rendered, snapshot)
       if (!embedded.ok) throw new Error(embedded.message)
@@ -163,16 +168,24 @@ function dashboardPdfEncoder(): ManagedDashboardPdfEncoder {
  * 010's encoder plans from the request's own frozen snapshot and trusted
  * binding when no plan is supplied, so this is exactly 005's `encode` shape.
  * 011's preflight plan is an admission input only (the page count 005 checks);
- * planning twice from the same pure input yields the same plan.
+ * planning twice from the same pure input yields the same plan. The request
+ * carries only the snapshot, images and viewport, so the port re-derives the
+ * plan from the PDF typography geometry — the same numbers 011 preflighted
+ * against, never a second measurement (task 038).
  */
 function dashboardPdfPort(): ManagedExportPorts['encode'] {
   const encoder = dashboardPdfEncoder()
-  return (request) => encoder.encode(request).then(
-    (outcome) => {
-      if (outcome.ok) return outcome.blob
-      throw new ManagedPdfRefusalError(outcome)
-    },
-  )
+  return (request) => {
+    // The geometry is keyed by the frozen snapshot's own drawable positions and
+    // measured from the PDF typography profile, exactly as 011 preflighted.
+    const geometry = managedDashboardPdfGeometry(request.snapshot)
+    return encoder.encode({ ...request, charts: geometry }).then(
+      (outcome) => {
+        if (outcome.ok) return outcome.blob
+        throw new ManagedPdfRefusalError(outcome)
+      },
+    )
+  }
 }
 
 let production: ManagedExportCommands | null = null
