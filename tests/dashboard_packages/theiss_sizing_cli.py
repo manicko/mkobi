@@ -1,0 +1,425 @@
+"""Bounded, manifest-validated sizing run over the worker preparation path.
+
+What this module is
+-------------------
+A small operator CLI that makes the worker-equivalent adapter in
+``theiss_prepare_capacity`` reproducible in one isolated Linux process. It accepts
+a **closed** versioned manifest, resolves every input inside an approved read-only
+source root, verifies each input's size and SHA-256 **during** staging, and then
+hands the verified paths to the adapter, which calls the production
+``prepare_batch`` exactly once.
+
+Contract
+--------
+* Exit ``0`` — the complete inventory was prepared.
+* Exit ``1`` — the run stopped: a production refusal, a cooperative stop or an
+  outer runner stop. Safe partial evidence is written, never approval.
+* Exit ``2`` — the preflight refused the manifest (mismatch, escape, duplicate,
+  nonfinite bound, or roots inside the input tree). Preparation and publication
+  are never reached.
+
+The evidence is sanitized, written atomically (temp file + ``os.replace``) and
+carries the ordered inventory digest plus the candidate identity. Hard wall,
+memory and disk limits belong to the container runner described in
+``docs/06-backend/testing.md``; this module records the elapsed bound but does not
+enforce one itself. It opens no database session, queue or network connection and
+publishes nothing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import logging
+import os
+import time
+from collections.abc import Callable, Mapping, Sequence
+from enum import StrEnum
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from mkobi.config import ManagedBatchSettings
+
+from tests.dashboard_packages.theiss_prepare_capacity import (
+    CapacityCancelled,
+    CapacityReport,
+    CapacityState,
+    CapacityStop,
+    prepare_capacity,
+)
+
+logger = logging.getLogger(__name__)
+
+SCHEMA_VERSION = 1
+EVIDENCE_FILENAME = "sizing-evidence.json"
+DIGEST_PATTERN = r"^[0-9a-f]{64}$"
+IMAGE_DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
+
+EXIT_COMPLETE = 0
+EXIT_STOPPED = 1
+EXIT_REFUSED = 2
+
+HASH_CHUNK_BYTES = 1 << 20
+
+
+class StopReason(StrEnum):
+    """Why a run ended with exit 1 rather than a complete inventory."""
+
+    PRODUCTION_REFUSAL = "production_refusal"
+    CANCELLED = "cancelled"
+    RUNNER_STOP = "runner_stop"
+
+
+class Refusal(StrEnum):
+    """Stable preflight refusal types; the detail never names a host path."""
+
+    INVALID_MANIFEST = "invalid_manifest"
+    SCHEMA_VERSION = "schema_version"
+    UNSUPPORTED_PATH = "unsupported_path"
+    PATH_ESCAPE = "path_escape"
+    DUPLICATE_INPUT = "duplicate_input"
+    SIZE_MISMATCH = "size_mismatch"
+    DIGEST_MISMATCH = "digest_mismatch"
+    ROOT_INSIDE_SOURCES = "root_inside_sources"
+    OVERLAPPING_ROOTS = "overlapping_roots"
+
+
+class SizingError(RuntimeError):
+    """The preflight refused the run before any preparation was attempted."""
+
+    def __init__(self, refusal: Refusal, detail: str) -> None:
+        super().__init__(detail)
+        self.refusal = refusal
+        self.detail = detail
+
+
+# --- The closed manifest -----------------------------------------------------
+
+
+class ManifestInput(BaseModel):
+    """One expected inventory entry: a relative path, its size and its digest."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    path: str = Field(min_length=1, max_length=512)
+    compressed_bytes: int = Field(gt=0)
+    sha256: str = Field(pattern=DIGEST_PATTERN)
+
+    @field_validator("path")
+    @classmethod
+    def relative_posix_path(cls, value: str) -> str:
+        """Reject absolute paths, drive letters, backslashes and ``.``/``..`` parts."""
+        if value.startswith(("/", "\\")) or ":" in value or "\\" in value:
+            raise ValueError("input paths must be relative POSIX paths")
+        parts = value.split("/")
+        if any(part in ("", ".", "..") for part in parts):
+            raise ValueError("input paths must not contain '.', '..' or empty parts")
+        return value
+
+
+class SizingRunManifest(BaseModel):
+    """The closed versioned manifest a sizing run is authorized by."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: int = Field(default=SCHEMA_VERSION, ge=1)
+    artifact_id: str = Field(min_length=1, max_length=200)
+    worker_image_digest: str = Field(pattern=IMAGE_DIGEST_PATTERN)
+    wheel_sha256: str = Field(pattern=DIGEST_PATTERN)
+    inputs: tuple[ManifestInput, ...] = Field(min_length=1, max_length=64)
+    settings: ManagedBatchSettings
+    max_elapsed_seconds: float = Field(gt=0)
+    max_member_bytes: int = Field(gt=0)
+
+    @field_validator("max_elapsed_seconds")
+    @classmethod
+    def finite_elapsed(cls, value: float) -> float:
+        if value != value or value in (float("inf"), float("-inf")):
+            raise ValueError("max_elapsed_seconds must be finite")
+        return value
+
+    @field_validator("inputs")
+    @classmethod
+    def unique_inputs(cls, value: tuple[ManifestInput, ...]) -> tuple[ManifestInput, ...]:
+        paths = [entry.path for entry in value]
+        if len(set(paths)) != len(paths):
+            raise ValueError("manifest input paths must be unique")
+        return value
+
+
+# --- Preflight ---------------------------------------------------------------
+
+
+def load_manifest(path: Path) -> SizingRunManifest:
+    """Parse the closed manifest; any extra field or bound is a refusal."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise SizingError(Refusal.INVALID_MANIFEST, "the manifest is not readable JSON") from error
+    try:
+        manifest: SizingRunManifest = SizingRunManifest.model_validate(payload)
+    except ValidationError as error:
+        raise SizingError(Refusal.INVALID_MANIFEST, "the manifest failed validation") from error
+    if manifest.schema_version != SCHEMA_VERSION:
+        raise SizingError(Refusal.SCHEMA_VERSION, "unsupported manifest schema version")
+    return manifest
+
+
+def _contains(outer: Path, inner: Path) -> bool:
+    """True when ``inner`` is ``outer`` or lies beneath it; path components only."""
+    outer_text, inner_text = str(outer), str(inner)
+    return os.path.commonpath([outer_text, inner_text]) == outer_text
+
+
+def resolve_inputs(manifest: SizingRunManifest, source_root: Path) -> tuple[Path, ...]:
+    """Resolve every input inside the approved root; refuse escapes and aliases."""
+    root = source_root.resolve()
+    if not root.is_dir():
+        raise SizingError(Refusal.PATH_ESCAPE, "the approved source root is not a directory")
+    resolved: list[Path] = []
+    seen: set[Path] = set()
+    for entry in manifest.inputs:
+        candidate = (root / entry.path).resolve()
+        if candidate == root or not _contains(root, candidate):
+            raise SizingError(Refusal.PATH_ESCAPE, "an input path escapes the approved source root")
+        if not candidate.is_file():
+            raise SizingError(Refusal.UNSUPPORTED_PATH, "an input path is not a regular file")
+        if candidate in seen:
+            raise SizingError(Refusal.DUPLICATE_INPUT, "two inputs resolve to the same file")
+        seen.add(candidate)
+        resolved.append(candidate)
+    return tuple(resolved)
+
+
+def ensure_owned_roots(source_root: Path, scratch_root: Path, output_dir: Path) -> None:
+    """Require the scratch and report roots outside the input tree and disjoint."""
+    root = source_root.resolve()
+    scratch = scratch_root.resolve()
+    output = output_dir.resolve()
+    for label, location in (("scratch", scratch), ("report", output)):
+        if _contains(root, location) or _contains(location, root):
+            raise SizingError(Refusal.ROOT_INSIDE_SOURCES, f"the {label} root must be outside the source tree")
+    if _contains(scratch, output) or _contains(output, scratch):
+        raise SizingError(Refusal.OVERLAPPING_ROOTS, "the scratch and report roots must not overlap")
+    if output.exists() and any(output.iterdir()):
+        raise SizingError(Refusal.INVALID_MANIFEST, "the report directory is not empty")
+
+
+def _digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(HASH_CHUNK_BYTES), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def verify_inputs(
+    manifest: SizingRunManifest, paths: Sequence[Path]
+) -> None:
+    """Compare size and digest to the manifest before any preparation starts."""
+    for entry, path in zip(manifest.inputs, paths, strict=True):
+        size = path.stat().st_size
+        if size != entry.compressed_bytes:
+            raise SizingError(Refusal.SIZE_MISMATCH, "an input size disagrees with the manifest")
+        if size > manifest.max_member_bytes:
+            raise SizingError(Refusal.SIZE_MISMATCH, "an input exceeds the declared member bound")
+        if _digest(path) != entry.sha256:
+            raise SizingError(Refusal.DIGEST_MISMATCH, "an input digest disagrees with the manifest")
+
+
+# --- Evidence ----------------------------------------------------------------
+
+
+def _atomic_write(payload: Mapping[str, object], output: Path) -> str:
+    """Write one sanitized document atomically and return its file SHA-256.
+
+    ``report_sha256`` is the digest of the document *without* that field, so a
+    verifier hashes the file, removes the field, and compares — it never has to
+    guess at serialization details.
+    """
+    output.mkdir(parents=True, exist_ok=True)
+    body = json.dumps(payload, indent=2, sort_keys=True)
+    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    document = dict(payload)
+    document["report_sha256"] = digest
+    final_text = json.dumps(document, indent=2, sort_keys=True)
+    target = output / EVIDENCE_FILENAME
+    staged = output / f".{EVIDENCE_FILENAME}.partial"
+    try:
+        staged.write_text(final_text, encoding="utf-8")
+        staged.replace(target)
+    finally:
+        staged.unlink(missing_ok=True)
+    return digest
+
+
+def evidence_digest(document: Mapping[str, object]) -> str:
+    """Recompute the digest a verifier compares against ``report_sha256``."""
+    body = dict(document)
+    body.pop("report_sha256", None)
+    return hashlib.sha256(json.dumps(body, indent=2, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _candidate(manifest: SizingRunManifest) -> dict[str, str]:
+    return {
+        "artifact_id": manifest.artifact_id,
+        "worker_image_digest": manifest.worker_image_digest,
+        "wheel_sha256": manifest.wheel_sha256,
+    }
+
+
+def _ordered_digest(manifest: SizingRunManifest) -> str:
+    digest = hashlib.sha256()
+    for entry in manifest.inputs:
+        digest.update(f"{entry.compressed_bytes}:{entry.sha256}:{entry.path}\n".encode())
+    return digest.hexdigest()
+
+
+def _refused_evidence(manifest: SizingRunManifest | None, error: SizingError) -> dict[str, object]:
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "state": "refused",
+        "sanitized": True,
+        "approved": False,
+        "exit_code": EXIT_REFUSED,
+        "refusal": error.refusal.value,
+        "error": error.detail,
+        "candidate": _candidate(manifest) if manifest is not None else None,
+        "inventory_sha256": _ordered_digest(manifest) if manifest is not None else None,
+        "adapter": None,
+    }
+
+
+def _run_evidence(
+    manifest: SizingRunManifest,
+    report: CapacityReport,
+    stop_reason: StopReason | None,
+    elapsed: float,
+) -> dict[str, object]:
+    complete = report.state is CapacityState.COMPLETE
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "state": report.state.value,
+        "sanitized": True,
+        "approved": False,
+        "exit_code": EXIT_COMPLETE if complete else EXIT_STOPPED,
+        "refusal": None,
+        "error": report.error_code,
+        "stop_reason": None if stop_reason is None else stop_reason.value,
+        "candidate": _candidate(manifest),
+        "inventory_sha256": _ordered_digest(manifest),
+        "elapsed_seconds": round(elapsed, 6),
+        "adapter": report.as_report(),
+    }
+
+
+# --- Entry point -------------------------------------------------------------
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--manifest", required=True, type=Path)
+    parser.add_argument("--source-root", required=True, type=Path)
+    parser.add_argument("--scratch-root", required=True, type=Path)
+    parser.add_argument("--output-dir", required=True, type=Path)
+    return parser
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    invoke: Callable[..., CapacityReport] = prepare_capacity,
+    check_cancelled: Callable[[], None] | None = None,
+) -> int:
+    """Run one bounded sizing attempt and return its process exit code."""
+    arguments = _parser().parse_args(argv)
+    output: Path = arguments.output_dir
+    manifest: SizingRunManifest | None = None
+    started = time.perf_counter()
+    try:
+        manifest = load_manifest(arguments.manifest)
+        ensure_owned_roots(arguments.source_root, arguments.scratch_root, output)
+        paths = resolve_inputs(manifest, arguments.source_root)
+        verify_inputs(manifest, paths)
+    except SizingError as refusal:
+        logger.warning("sizing run refused: %s", refusal.refusal.value)
+        # A refused report root is not ours to write into; the refusal is still
+        # visible on the exit code and in the log.
+        if refusal.refusal is not Refusal.ROOT_INSIDE_SOURCES:
+            _atomic_write(_refused_evidence(manifest, refusal), output)
+        return EXIT_REFUSED
+
+    try:
+        report = invoke(
+            paths,
+            settings=manifest.settings,
+            scratch_parent=arguments.scratch_root,
+            check_cancelled=check_cancelled,
+        )
+    except CapacityCancelled as stopped:
+        logger.info("sizing run cancelled: %s", stopped)
+        _atomic_write(_runner_evidence(manifest, StopReason.CANCELLED, started), output)
+        return EXIT_STOPPED
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException as stopped:  # noqa: BLE001 - an outer runner stop is not an error
+        logger.warning("sizing run stopped by the runner: %s", type(stopped).__name__)
+        _atomic_write(_runner_evidence(manifest, StopReason.RUNNER_STOP, started), output)
+        return EXIT_STOPPED
+
+    complete = report.state is CapacityState.COMPLETE
+    if complete:
+        stop_reason: StopReason | None = None
+    elif report.stop is CapacityStop.CANCELLED:
+        stop_reason = StopReason.CANCELLED
+    else:
+        stop_reason = StopReason.PRODUCTION_REFUSAL
+    _atomic_write(_run_evidence(manifest, report, stop_reason, time.perf_counter() - started), output)
+    logger.info("sizing run finished: state=%s", report.state.value)
+    return EXIT_COMPLETE if complete else EXIT_STOPPED
+
+
+def _runner_evidence(
+    manifest: SizingRunManifest,
+    reason: StopReason,
+    started: float,
+) -> dict[str, object]:
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "state": "stopped",
+        "sanitized": True,
+        "approved": False,
+        "exit_code": EXIT_STOPPED,
+        "refusal": None,
+        "error": None,
+        "stop_reason": reason.value,
+        "candidate": _candidate(manifest),
+        "inventory_sha256": _ordered_digest(manifest),
+        "elapsed_seconds": round(time.perf_counter() - started, 6),
+        "adapter": None,
+    }
+
+
+if __name__ == "__main__":  # pragma: no cover - operator entry point
+    raise SystemExit(main())
+
+
+__all__ = [
+    "EVIDENCE_FILENAME",
+    "EXIT_COMPLETE",
+    "EXIT_REFUSED",
+    "EXIT_STOPPED",
+    "SCHEMA_VERSION",
+    "ManifestInput",
+    "Refusal",
+    "SizingError",
+    "SizingRunManifest",
+    "StopReason",
+    "ensure_owned_roots",
+    "load_manifest",
+    "main",
+    "resolve_inputs",
+    "verify_inputs",
+]

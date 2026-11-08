@@ -575,6 +575,90 @@ is not run by the wheel check above; the live image run is operator-owned, and
 the harness ships the ready commands and the parity logic covered by the default
 suite.
 
+### Worker sizing run is a bounded, manifest-validated CLI
+
+`tests/dashboard_packages/theiss_sizing_cli.py` measures the **worker
+preparation path** — the production `prepare_batch` call, once per complete
+inventory — without publishing anything. It is the same shape as the installed
+release acceptance above: an operator-owned, isolated Linux process, not part of
+the default suite. Its adapter is `tests/dashboard_packages/theiss_prepare_capacity.py`;
+the CLI only validates a manifest, stages and delegates.
+
+The manifest is a **closed** Pydantic model (`schema_version` `1`): extra fields
+are refused, every bound must be finite, and each input is an ordered relative
+path with its compressed size and SHA-256. The CLI resolves each input inside the
+approved read-only source root, refuses `..`, absolute paths, backslashes and
+symlink escapes, and compares size and digest **before** preparation. The scratch
+and report roots must be outside the input tree and must not overlap it.
+
+The exit code is the contract: **`0`** complete, **`1`** stopped (a production
+refusal, a cooperative stop or an outer runner stop — safe partial evidence, never
+approval), **`2`** refused preflight (no preparation and no publication).
+
+```bash
+# From an isolated Linux container. The pinned candidate worker runtime owns the
+# interpreter, the inventory is mounted read-only, scratch and report live in
+# owned directories outside the checkout, and only the probe modules are copied
+# in — never the whole checkout.
+WORK=/tmp/b07-sizing                       # operator-owned, owned by this run only
+mkdir -p "$WORK"/{inputs,scratch,report,probe}
+cp /authorized/inventory/*.csv.gz "$WORK/inputs/"   # the authorized ordered inventory
+cp tests/dashboard_packages/theiss_sizing_cli.py \
+   tests/dashboard_packages/theiss_prepare_capacity.py \
+   tests/dashboard_packages/theiss_measure_sources.py \
+   tests/dashboard_packages/__init__.py "$WORK/probe/"
+
+docker run --rm \
+  --network none \
+  --read-only \
+  -v "$WORK/inputs:/inputs:ro" \
+  -v "$WORK/scratch:/scratch" \
+  -v "$WORK/report:/report" \
+  --memory 8g --memory-swap 8g \
+  --pids-limit 256 \
+  --tmpfs /tmp:size=16g \
+  --ulimit nofile=4096 \
+  -e PYTHONPATH=/probe \
+  -v /approved/manifest.json:/manifest.json:ro \
+  "$PINNED_WORKER_IMAGE" \
+  bash -lc 'timeout --signal=KILL 3600 \
+    python -m tests.dashboard_packages.theiss_sizing_cli \
+      --manifest /manifest.json \
+      --source-root /inputs \
+      --scratch-root /scratch \
+      --output-dir /report'
+```
+
+Hard memory (`--memory`), wall (`timeout`), scratch (`--tmpfs` size and the
+mounted `/scratch` quota) and PID limits are set **outside Python**: the tool
+records elapsed time but does not enforce a ceiling itself. The run must assert
+that `mkobi` imports from the **pinned image**, not from a checkout:
+
+```bash
+docker run --rm --network none --read-only -e PYTHONPATH=/probe \
+  "$PINNED_WORKER_IMAGE" python -c \
+  'import mkobi, pathlib; p = pathlib.Path(mkobi.__file__); \
+   assert not str(p).startswith("/repo"), p; print(p)'
+```
+
+Capture an outer timeout or OOM from the runner, not from the tool: `docker run`
+returns `124` after `timeout --signal=KILL`, and the kernel reports an OOM kill as
+exit `137`. Neither is approval. When that happens, read whatever `/report`
+already holds (the tool writes evidence atomically, so a truncated file never
+appears), record the runner's exit status next to it, and clean up **only** the
+owned run:
+
+```bash
+rm -rf "$WORK"        # this run's scratch and inputs copies only
+```
+
+Requesting a cooperative stop is `CapacityCancelled` from the adapter's
+`check_cancelled` hook; the tool turns it into exit `1` with
+`stop_reason: cancelled`. Evidence carries the candidate identity
+(`artifact_id`, `worker_image_digest`, `wheel_sha256`), the ordered inventory
+digest, the adapter's counters and a recomputable `report_sha256`. Raw inputs,
+rows, entity names and host paths never enter it.
+
 **Why it was masked.** The development and test images install the project
 **editable** (the `uv`/`pyproject.toml` source layout puts `src/` on the import
 path), so `import mkobi` succeeds from the working tree and the container never
