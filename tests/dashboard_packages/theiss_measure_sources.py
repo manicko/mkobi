@@ -653,7 +653,9 @@ def measure_sources(
 
     Every refusal — a nonfinite bound, a duplicate member, a scratch or output
     location in the input tree, or overlapping scratch and report roots — is
-    raised before the scratch child or the report directory is created.
+    raised before the scratch child or the report directory is created. The
+    package definition is loaded before the scratch child is allocated, and any
+    failure after allocation still removes that child.
     """
     if not math.isfinite(float(deadline_s)):
         raise MeasurementError("deadline_s must be finite")
@@ -667,6 +669,11 @@ def measure_sources(
     output = _ensure_owned_output(output_dir, scope, corpus)
     _ensure_disjoint_roots(workspace, output, scope, corpus)
 
+    # The definition is loaded before anything is allocated: the load is pure
+    # (it reads a packaged definition and touches no scratch), so a raised load
+    # cannot leave an orphaned ``mkobi-measure-*`` child behind. Everything that
+    # can fail after the scratch child exists runs inside the ``try`` below.
+    package = definition or load_dashboard_package("theiss")
     root = allocate_scratch(workspace)
     started_wall = time.perf_counter()
     started_cpu = time.process_time()
@@ -679,9 +686,7 @@ def measure_sources(
         wall_started=started_wall,
         workspace=root,
         member_root=root / WORKSPACE_MEMBERS,
-        # Definition loading is inside the protected lifetime: it can raise, and
-        # the scratch child allocated just above must still be removed.
-        definition=definition or load_dashboard_package("theiss"),
+        definition=package,
     )
     try:
         _run_inventory(run, corpus.members)
@@ -752,17 +757,22 @@ def _ensure_owned_output(output_dir: Path, scope: str | None, corpus: Corpus) ->
     return resolved
 
 
-def _contains(outer: Path, inner: Path) -> bool:
+def contains(outer: Path, inner: Path) -> bool:
     """True when ``inner`` is ``outer`` itself or lies beneath it.
 
     Both paths must already be resolved. The comparison is on path *components*
     (``os.path.commonpath``) rather than on ``Path.parents`` membership or a
     string prefix, so ``/a/members`` is not mistaken for a parent of
-    ``/a/members-2``.
+    ``/a/members-2``. This is the single declaration of the containment
+    predicate; every adapter (the probe, the sizing CLI) imports it.
     """
     outer_text = str(outer)
     inner_text = str(inner)
     return os.path.commonpath([outer_text, inner_text]) == outer_text
+
+
+# Backward-compatible private alias for callers that used the former name.
+_contains = contains
 
 
 def _ensure_outside_sources(
@@ -1210,6 +1220,7 @@ __all__ = [
     "base_cardinality",
     "build_loader",
     "chart_keys",
+    "contains",
     "error_code_of",
     "gzip_member",
     "load_dashboard_package",

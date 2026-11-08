@@ -657,6 +657,42 @@ def test_caller_workspace_survives_success_refusal_and_a_setup_exception(
     ).hexdigest()
 
 
+def test_a_definition_load_failure_leaves_no_scratch_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed package definition load must not orphan an allocated scratch child.
+
+    The definition loader is the *first* thing a run does with the world beyond
+    its preflight checks, so this patches the loader itself — not
+    ``_run_inventory`` — and proves on the filesystem that the run raised and
+    left neither a private child nor a report behind.
+    """
+    corpus = plan23_shape(tmp_path)
+    workspace = workspace_for(tmp_path)
+    sentinel = populate_caller_workspace(workspace)
+    output = owned_output(tmp_path)
+    hashes = {member.path: probe.member_digest(member.path) for member in corpus.members}
+
+    def fail_to_load(_key: str) -> object:
+        raise RuntimeError("definition load failed")
+
+    monkeypatch.setattr(probe, "load_dashboard_package", fail_to_load)
+    with pytest.raises(RuntimeError, match="definition load failed"):
+        probe.measure_sources(
+            corpus,
+            settings=settings(),
+            tolerances=tolerances(),
+            output_dir=output,
+            workspace=workspace,
+        )
+    monkeypatch.undo()
+
+    assert_only_caller_workspace_survived(workspace, sentinel)
+    assert not output.exists()
+    after = {member.path: probe.member_digest(member.path) for member in corpus.members}
+    assert after == hashes
+
+
 def test_caller_files_survive_when_the_workspace_helper_is_used_directly(
     tmp_path: Path,
 ) -> None:
