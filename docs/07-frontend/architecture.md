@@ -213,6 +213,6 @@ ignored, as is the legacy fingerprint-only record.
 - [Upload UI](upload-ui.md) — Legacy upload modal and the managed batch dialog
 - [Frontend Security](frontend-security.md) — CORS, file upload security, JWT handling
 - [API capability inventory](../99-reference/api-capability-inventory.md) — every operation and client-side callable with its verifying test
-- [Authentication API](../../01-auth/auth-api.md) — Backend auth endpoints
-- [Processing API](../../03-processing/processing-api.md) — Upload and data endpoints
-- [System Overview](../../00-overview/overview.md) — Technology stack and system context
+- [Authentication API](../01-auth/auth-api.md) — Backend auth endpoints
+- [Processing API](../03-processing/processing-api.md) — Upload and data endpoints
+- [System Overview](../00-overview/overview.md) — Technology stack and system context

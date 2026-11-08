@@ -363,6 +363,12 @@ for every module:
   imports `magic`) fails at collection with
   `ImportError: failed to find libmagic`. Modules that do not reach it run on the host,
   database-backed ones included.
+- `libmagic1` is one reason the **installed-release harness** is a Linux-only path: it
+  runs in the documented Linux shell and test container, never on the Windows host.
+  Ordinary test selection (`.\Makefile.ps1 test`, `.\Makefile.ps1 test-select`) never
+  runs it, because `addopts` deselects the `release` marker; only the explicit,
+  opt-in offline release run below does. See
+  [Installed release acceptance is explicit](#installed-release-acceptance-is-explicit).
 
 ## Coverage Areas
 
@@ -450,7 +456,7 @@ branch. It is not fixed by "making the test pass".
 
 | Signal | Where it appears | Status | Tracking |
 |---|---|---|---|
-| Task 028 blocker | no code or test change; `.ai/tasks/todo/028-apply-approved-import-bounds.md` stays `status: blocked` | **Blocked on an external input** — the Codex-owned `G-SIZING` sizing manifest does not exist | `.ai/plans/27-theiss-dv2-task-batch-roadmap.md` §2 and §3.2 |
+| Task 028 blocker | no code or test change; `.ai/tasks/todo/028-apply-approved-import-bounds.yaml` stays `status: blocked` | **Blocked on an external input** — the Codex-owned `G-SIZING` sizing manifest does not exist | [Sizing gate](../../.ai/plans/29-theiss-b07-sizing-gate.md); [roadmap](../../.ai/plans/27-theiss-dv2-task-batch-roadmap.md) §2 and §3.2 |
 
 Consequences for a targeted run:
 

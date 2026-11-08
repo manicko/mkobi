@@ -1,0 +1,20 @@
+id: "058"
+title: "Repair task and frontend architecture links"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: low
+depends_on: []
+source_reference: .ai/problems/03_f11_remediation_residual_problems.md
+source_section: "P-08–P-11"
+description: "Fix broken navigation and clarify the existing Linux execution boundary."
+files:
+  - path: docs/06-backend/testing.md
+  - path: docs/07-frontend/architecture.md
+changes:
+  - "Point the sizing blocker reference at the actual 028 YAML task and current sizing plan. Fix the relative links from frontend architecture to Authentication API, Processing API and System Overview."
+  - "Keep the existing libmagic note and clarify that the installed-release harness uses the documented Linux shell and container. Preserve the explicit release marker instructions."
+acceptance_criteria:
+  - "All edited local Markdown links resolve. The release instructions still distinguish ordinary test selection and the opt-in offline release run."
+tests_to_run:
+  - "Run a local relative link check for the two edited documents."
