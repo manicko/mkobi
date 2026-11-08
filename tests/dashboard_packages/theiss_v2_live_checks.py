@@ -16,11 +16,29 @@ The probe owns no network, no clock and no credentials:
   deadline and transport-failure exits are deterministic.
 
 Terminal behaviour is a *synthetic verdict*, never a hang or a raised transport
-error: a dropped connection, an expired deadline or an unresolved overlap
-warning ends the run with a typed :class:`ProbeReport` whose ``verdict`` names
-the outcome. Only :class:`ProbeConfigurationError` is raised, and only before
-any request is issued (a missing variable, a non-isolated target, a manifest that
-is not bound to this probe's generation).
+error: a dropped connection, an expired deadline, an unexpected overlap
+confirmation or a missing publication result ends the run with a typed
+:class:`ProbeReport` whose ``verdict`` names the outcome. Only
+:class:`ProbeConfigurationError` is raised, and only before any request is
+issued (a missing variable, a non-isolated target, a manifest that is not bound
+to this probe's generation, or CSV bytes that are not the manifest's).
+
+The run is bound to one dashboard the caller owns:
+
+* The CSV bytes are verified against the manifest's SHA-256 before authentication,
+  and the isolation check runs in :meth:`ProbeTarget.from_environment`, so no
+  credential leaves the process for a fixture or a host that was not verified.
+* Preview and apply name that dashboard's UUID, and both answers must name it
+  too. An apply that would invalidate retained data, or find a preexisting
+  publication, is refused before a batch exists.
+* The batch is finalized exactly once. A fresh isolated target publishes nothing,
+  so its batch never asks for an overlap confirmation; a confirmation request is
+  an unexpected overlap and is refused without a load. The probe polls the public
+  ``BatchStatus`` contract, requires a publication result, and reports the
+  revision the batch actually published.
+* Before any chart is read, the generation the target reports must be the
+  fixture's generation; the failing ``stale generation`` case is the only request
+  that deliberately alters it.
 
 The fixture is the 002 artifact and is never regenerated: the caller passes the
 ``LiveFixture`` manifest and CSV bytes that
@@ -29,16 +47,26 @@ The fixture is the 002 artifact and is never regenerated: the caller passes the
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
-from collections.abc import Mapping
+import os
+import sys
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urljoin, urlsplit
 from uuid import UUID
 
+from pydantic import ValidationError
+
 from mkobi.app import API_PREFIX
+from mkobi.models.dashboard_package import (
+    DashboardPackageApplyResult,
+    DashboardPackagePreview,
+)
+from mkobi.models.ingestion_batch import BatchPublicationResult, BatchStatus
 from tests.dashboard_packages import theiss_v2_live_fixture as fixture
 
 # --- Environment contract ----------------------------------------------------
@@ -99,8 +127,20 @@ BATCH_MEMBER_FILENAME = fixture.CSV_NAME
 BATCH_MEMBER_MEDIA_TYPE = "text/csv"
 
 FAILED_STEP_STATUSES: frozenset[str] = frozenset({"failed", "cancelled", "expired"})
-PENDING_STEP_STATUSES: frozenset[str] = frozenset({"admitting", "queued", "preparing"})
+PENDING_STEP_STATUSES: frozenset[str] = frozenset(
+    {"admitting", "queued", "preparing", "publishing"}
+)
 SCATTER_FOUND = "profile_scatter"
+
+# The one start and one terminal request the probe issues for publication.
+CREATE_BATCH_PATH = "/dashboards/{dashboard}/ingestion-batches"
+MEMBER_PATH = "/dashboards/{dashboard}/ingestion-batches/{batch}/members/{member}"
+FINALIZE_PATH = "/dashboards/{dashboard}/ingestion-batches/{batch}/finalize"
+BATCH_STATUS_PATH = "/dashboards/{dashboard}/ingestion-batches/{batch}"
+PREVIEW_PATH = "/dashboards/packages/{package}/preview"
+APPLY_PATH = "/dashboards/packages/{package}/apply"
+PROBE_PACKAGE_KEY = "theiss"
+PROBE_DASHBOARD_NAME = "DV2 live probe"
 
 
 class ProbeConfigurationError(ValueError):
@@ -276,6 +316,79 @@ def load_manifest_bytes(raw: bytes) -> ProbeManifest:
     )
 
 
+# --- Fixture integrity and public contract parsing ---------------------------
+
+
+def require_fixture_digest(manifest: ProbeManifest, csv_bytes: bytes) -> None:
+    """Refuse bytes that are not the manifest's CSV, before any request is issued.
+
+    The manifest describes one exact file; a missing digest proves nothing and a
+    different digest proves the wrong file would be uploaded. Both are
+    configuration errors, raised before the target is contacted.
+    """
+    if not manifest.csv_sha256:
+        raise ProbeConfigurationError(
+            "Fixture manifest carries no csv.sha256; the uploaded bytes cannot be verified"
+        )
+    if not csv_bytes:
+        raise ProbeConfigurationError("Fixture CSV is empty; refuse to upload an empty member")
+    actual = hashlib.sha256(csv_bytes).hexdigest()
+    if actual != manifest.csv_sha256.lower():
+        raise ProbeConfigurationError(
+            "Fixture CSV digest does not match the manifest "
+            f"(manifest {manifest.csv_sha256[:12]}…, file {actual[:12]}…)"
+        )
+
+
+def parse_batch_status(payload: Any) -> BatchStatus:
+    """Validate one polled body against the production ``BatchStatus`` contract."""
+    if not isinstance(payload, dict):
+        raise _ProbeRefusal("invalid_response", "batch status is not a JSON object")
+    try:
+        return BatchStatus.model_validate(payload)
+    except ValidationError as exc:
+        raise _ProbeRefusal(
+            "invalid_response",
+            f"batch status does not match BatchStatus ({exc.error_count()} problems)",
+        ) from exc
+
+
+def parse_publication(result: BatchPublicationResult | None) -> int:
+    """The published revision a completed batch reports; no result is a refusal."""
+    if result is None:
+        raise _ProbeRefusal("missing_result", "the completed batch reports no publication result")
+    if result.published_revision is None:
+        raise _ProbeRefusal(
+            "missing_result", "the publication result carries no published revision"
+        )
+    return result.published_revision
+
+
+def _parse_preview(payload: Any) -> DashboardPackagePreview:
+    if not isinstance(payload, dict):
+        raise _ProbeRefusal("invalid_response", "preview is not a JSON object")
+    try:
+        return DashboardPackagePreview.model_validate(payload)
+    except ValidationError as exc:
+        raise _ProbeRefusal(
+            "invalid_response", f"preview does not match its public model ({exc.error_count()} problems)"
+        ) from exc
+
+
+def _parse_apply(payload: Any) -> DashboardPackageApplyResult:
+    if not isinstance(payload, dict):
+        raise _ProbeRefusal("invalid_response", "apply result is not a JSON object")
+    try:
+        return DashboardPackageApplyResult.model_validate(payload)
+    except ValidationError as exc:
+        # ``snapshot`` is a large nested resource; a deliberately minimal fake
+        # transport may omit it, so only a broken envelope is refused here.
+        raise _ProbeRefusal(
+            "invalid_response",
+            f"apply result does not match its public model ({exc.error_count()} problems)",
+        ) from exc
+
+
 # --- Report ------------------------------------------------------------------
 
 
@@ -307,6 +420,7 @@ class ProbeReport:
     generation: Mapping[str, Any] = field(default_factory=dict)
     centres: Mapping[str, float] = field(default_factory=dict)
     budget: BudgetEvidence | None = None
+    published_revision: int | None = None
 
 
 def serialize_report(report: ProbeReport) -> str:
@@ -329,6 +443,7 @@ def serialize_report(report: ProbeReport) -> str:
                 "combined_output_limit": report.budget.combined_output_limit,
             }
         ),
+        "published_revision": report.published_revision,
     }
     return json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True)
 
@@ -350,6 +465,7 @@ class _Run:
     deadline: float = 0.0
     token: str = ""
     steps: list[StepEvidence] = field(default_factory=list)
+    published_revision: int | None = None
 
 
 def _emit(level: int, message: str) -> None:
@@ -375,9 +491,11 @@ def run_probe(
     """Drive the public routes and return a synthetic verdict on every terminal path.
 
     The only raised exception is a ``ProbeConfigurationError`` produced before
-    the first request. Everything afterwards, including a dropped connection or
-    an expired deadline, becomes a :class:`ProbeReport`.
+    the first request — including a fixture whose bytes are not the manifest's
+    CSV — and everything afterwards, including a dropped connection or an
+    expired deadline, becomes a :class:`ProbeReport`.
     """
+    require_fixture_digest(manifest, csv_bytes)
     deadline = clock.monotonic() + timeout_seconds
     run = _Run(
         target=target,
@@ -445,6 +563,7 @@ def _execute(run: _Run) -> ProbeReport:
         centres=_centres_from(structure),
         budget=budget,
         extra_chart_count=len(market),
+        published_revision=run.published_revision,
     )
 
 
@@ -494,13 +613,55 @@ def _login(run: _Run) -> None:
 
 
 def _provision_marked_dashboard(run: _Run) -> None:
-    _, payload = _request(
-        run, "POST", "/dashboards/packages/theiss/apply",
-        json_body={"name": "DV2 live probe"},
+    """Preview, then apply, the package to the one dashboard this run owns.
+
+    The owned UUID travels in both requests, so the target is never chosen by
+    name, and each answer must name that same UUID: a response for another
+    dashboard would mean the run is about to write somewhere it does not own.
+    The apply must neither ask for a data-invalidation acknowledgement nor find
+    a preexisting publication, because either would mean the target is not the
+    fresh isolated dashboard the fixture was built for.
+    """
+    owned = str(run.target.dashboard_id)
+    _, preview_payload = _request(
+        run, "POST", PREVIEW_PATH.format(package=PROBE_PACKAGE_KEY),
+        json_body={"dashboard_id": owned},
     )
+    preview = _parse_preview(preview_payload)
+    if preview.dashboard_id != run.target.dashboard_id:
+        raise _ProbeRefusal(
+            "target_mismatch",
+            f"preview answered for dashboard {preview.dashboard_id}, expected the owned target",
+        )
+    if preview.requires_acknowledgement:
+        raise _ProbeRefusal(
+            "invalidation_required",
+            "the package would invalidate retained data on the owned target; refusing to apply",
+        )
+    _, apply_payload = _request(
+        run, "POST", APPLY_PATH.format(package=PROBE_PACKAGE_KEY),
+        json_body={"dashboard_id": owned, "name": PROBE_DASHBOARD_NAME},
+    )
+    applied = _parse_apply(apply_payload)
+    if applied.dashboard_id != run.target.dashboard_id:
+        raise _ProbeRefusal(
+            "target_mismatch",
+            f"apply answered for dashboard {applied.dashboard_id}, expected the owned target",
+        )
+    if applied.preview.requires_acknowledgement:
+        raise _ProbeRefusal(
+            "invalidation_required",
+            "apply reported a pending data-invalidation acknowledgement",
+        )
+    if applied.data_state.published_revision is not None:
+        raise _ProbeRefusal(
+            "preexisting_publication",
+            "the owned target already publishes data; the fixture needs an empty target",
+        )
     run.steps.append(StepEvidence(
-        "provision_marked", "ok", f"dashboard {run.target.dashboard_id} applied "
-        f"(definition revision {payload.get('definition_revision', '?')})",
+        "provision_marked", "ok",
+        f"owned dashboard {run.target.dashboard_id} applied "
+        f"(definition revision {applied.preview.definition_revision})",
     ))
 
 
@@ -518,10 +679,17 @@ def _provision_v1_dashboard(run: _Run) -> None:
 
 
 def _publish_fixture(run: _Run) -> None:
-    """Create, upload and finalize one batch, then load it under the expected generation."""
+    """Create, upload and finalize one batch, then wait for its own publication.
+
+    The worker requests a confirmation only when incoming dates overlap data the
+    target already publishes; a fresh isolated target has none, so the probe
+    finalizes exactly once and polls the public ``BatchStatus`` contract until
+    the batch completes with a publication result. A batch that asks for a
+    confirmation anyway is an unexpected overlap and is refused without a load.
+    """
     dashboard = run.target.dashboard_id
     _, created = _request(
-        run, "POST", f"/dashboards/{dashboard}/ingestion-batches",
+        run, "POST", CREATE_BATCH_PATH.format(dashboard=dashboard),
         json_body={"members": [{"filename": run.csv_name, "extension": "csv"}]},
         expect=201,
     )
@@ -529,52 +697,44 @@ def _publish_fixture(run: _Run) -> None:
     member = created["members"][0]["id"]
     _request(
         run, "PUT",
-        f"/dashboards/{dashboard}/ingestion-batches/{batch_id}/members/{member}",
+        MEMBER_PATH.format(dashboard=dashboard, batch=batch_id, member=member),
         files={"file": (run.csv_name, run.csv_bytes, BATCH_MEMBER_MEDIA_TYPE)},
     )
-    _, finalized = _request(
-        run, "POST", f"/dashboards/{dashboard}/ingestion-batches/{batch_id}/finalize",
+    _request(
+        run, "POST", FINALIZE_PATH.format(dashboard=dashboard, batch=batch_id),
         expect=202,
     )
-    _await_batch(run, dashboard, batch_id, awaiting_confirmation=True)
-    warning_revision = finalized.get("warning_revision")
-    if warning_revision is None:
-        raise _ProbeRefusal(
-            "overlap_unresolved",
-            "finalize returned no resolved warning revision; refusing to load",
-        )
-    _, loaded = _request(
-        run, "POST", f"/dashboards/{dashboard}/ingestion-batches/{batch_id}/load",
-        json_body={"generation": int(finalized["generation"]),
-                   "warning_revision": int(warning_revision)},
-        expect=202,
-    )
-    if loaded.get("warning_revision") is None:
-        raise _ProbeRefusal(
-            "overlap_unresolved",
-            "load left an unresolved overlap warning; refusing the run",
-        )
-    _await_batch(run, dashboard, batch_id, awaiting_confirmation=False)
+    status = _await_batch(run, dashboard, batch_id)
+    run.published_revision = parse_publication(status.result)
     run.steps.append(StepEvidence(
         "publish", "ok",
-        f"batch {batch_id} published at revision "
-        f"{(loaded.get('result') or {}).get('published_revision', '?')}",
+        f"batch {batch_id} published at revision {run.published_revision}",
     ))
 
 
-def _await_batch(run: _Run, dashboard: UUID, batch_id: str, *, awaiting_confirmation: bool) -> None:
-    """Bounded wait for a terminal phase; never sleeps outside the injected clock."""
+def _await_batch(run: _Run, dashboard: UUID, batch_id: str) -> BatchStatus:
+    """Poll the public batch status until it publishes; never load, never overlap."""
     interval = POLL_INITIAL_INTERVAL
     while True:
-        _, status = _request(run, "GET", f"/dashboards/{dashboard}/ingestion-batches/{batch_id}")
-        phase = str(status.get("status", ""))
+        _, payload = _request(
+            run, "GET",
+            BATCH_STATUS_PATH.format(dashboard=dashboard, batch=batch_id),
+        )
+        status = parse_batch_status(payload)
+        phase = status.status.value
         if phase in FAILED_STEP_STATUSES:
             raise _ProbeRefusal("batch_failed", f"batch entered {phase}")
-        if awaiting_confirmation and phase == "awaiting_confirmation":
-            return
-        if not awaiting_confirmation and status.get("result") is not None:
-            return
-        if phase in PENDING_STEP_STATUSES or phase == "awaiting_confirmation":
+        if phase == "awaiting_confirmation":
+            # A fresh isolated target publishes nothing, so nothing can overlap:
+            # a confirmation request means the probe is not on the target it
+            # owns, and it must never confirm a load it did not intend.
+            raise _ProbeRefusal(
+                "unexpected_overlap",
+                "the batch requested an overlap confirmation on a fresh target; refusing to load",
+            )
+        if phase == "completed":
+            return status
+        if phase in PENDING_STEP_STATUSES:
             if _remaining(run) - interval <= 0:
                 raise _ProbeDeadline()
             run.clock.sleep(interval)
@@ -590,6 +750,29 @@ def _query(run: _Run, dashboard: UUID, body: dict[str, Any],
         json_body=body, expect=expect,
     )
     return payload
+
+
+def _observed_generation(run: _Run, payload: Any) -> dict[str, Any]:
+    """Require the generation the target reports to be the fixture's generation.
+
+    The fixture was built for one exact definition and data generation; if the
+    target reports another one, the probe would be verifying data it did not
+    prepare, so the run stops before it reads a single chart.
+    """
+    if not isinstance(payload, dict):
+        raise _ProbeRefusal("invalid_response", "query response is not a JSON object")
+    observed = payload.get("generation")
+    if not isinstance(observed, dict):
+        raise _ProbeRefusal("invalid_response", "query response carries no generation")
+    expected = run.manifest.generation.request_payload()
+    for field_name in ("published_revision", "reset_epoch", "definition_revision", "fingerprint"):
+        if observed.get(field_name) != expected[field_name]:
+            raise _ProbeRefusal(
+                "generation_mismatch",
+                f"target reports {field_name}={observed.get(field_name)!r}, "
+                f"the fixture expects {expected[field_name]!r}",
+            )
+    return observed
 
 
 def _scope(run: _Run, category: str) -> dict[str, Any]:
@@ -672,6 +855,7 @@ def _probe_market(run: _Run) -> list[dict[str, Any]]:
     """G01-G04 under the market category at the expected generation."""
     payload = _query(run, run.target.dashboard_id,
                      _scoped_body(run, MARKET_CHART_IDS, run.manifest.category))
+    _observed_generation(run, payload)
     charts = {chart["chart_id"]: chart for chart in payload.get("charts", [])}
     for chart_id in MARKET_CHART_IDS:
         if charts.get(chart_id, {}).get("status") not in {"complete", "empty"}:
@@ -689,6 +873,7 @@ def _probe_structure(run: _Run) -> list[dict[str, Any]]:
     """G05-G11 under the geometry category; the scatter must carry the 002 centres."""
     payload = _query(run, run.target.dashboard_id,
                      _scoped_body(run, STRUCTURE_CHART_IDS, run.manifest.geometry_category))
+    _observed_generation(run, payload)
     charts = {chart["chart_id"]: chart for chart in payload.get("charts", [])}
     for chart_id in STRUCTURE_CHART_IDS:
         if charts.get(chart_id, {}).get("status") not in {"complete", "empty"}:
@@ -789,7 +974,7 @@ def _report(
     run: _Run, verdict: str, detail: str, *,
     chart_ids: tuple[str, ...] = (), generation: Mapping[str, Any] | None = None,
     centres: Mapping[str, float] | None = None, budget: BudgetEvidence | None = None,
-    extra_chart_count: int = 0,
+    extra_chart_count: int = 0, published_revision: int | None = None,
 ) -> ProbeReport:
     report = ProbeReport(
         verdict=verdict,
@@ -799,6 +984,7 @@ def _report(
         generation=dict(generation or {}),
         centres=dict(centres or {}),
         budget=budget,
+        published_revision=published_revision,
     )
     _emit(
         logging.INFO,
@@ -865,10 +1051,64 @@ __all__ = [
     "load_manifest",
     "load_manifest_bytes",
     "mark_probe_generation",
+    "parse_batch_status",
+    "parse_publication",
     "probe_from_environment",
+    "require_fixture_digest",
     "run_probe",
+    "scoped_run_command",
     "serialize_report",
 ]
+
+
+def scoped_run_command(
+    *,
+    base_url: str,
+    dashboard_id: UUID,
+    manifest_path: Path,
+    csv_path: Path,
+    timeout_seconds: float,
+    python: str = sys.executable,
+) -> list[str]:
+    """The exact command an operator runs against one owned isolated target.
+
+    Only identifiers and paths reach the command line: the credentials stay in
+    the process environment (``MKOBI_DV2_USERNAME`` / ``MKOBI_DV2_PASSWORD``),
+    so a shared shell history or process listing never carries a secret. The
+    dashboard UUID is the run's owned target; the manifest and CSV are the
+    fixture this run verifies.
+    """
+    return [
+        python, "-m", __name__,
+        "--base-url", base_url,
+        "--dashboard-id", str(dashboard_id),
+        "--manifest", str(manifest_path),
+        "--csv", str(csv_path),
+        "--timeout", f"{timeout_seconds:g}",
+    ]
+
+
+def _main(argv: Sequence[str] | None = None) -> int:
+    """Run one probe from the command line and print its sanitized verdict."""
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Headless DV2 probe against one owned, isolated dashboard target.",
+    )
+    parser.add_argument("--base-url", required=True, help="isolated API base URL")
+    parser.add_argument("--dashboard-id", required=True, help="the dashboard this run owns")
+    parser.add_argument("--manifest", required=True, type=Path, help="fixture manifest JSON")
+    parser.add_argument("--csv", required=True, type=Path, help="fixture CSV bytes")
+    parser.add_argument("--timeout", type=float, default=120.0, help="bounded run deadline")
+    arguments = parser.parse_args(argv)
+    environment = dict(os.environ)
+    environment[ENV_BASE_URL] = arguments.base_url
+    environment[ENV_DASHBOARD_ID] = arguments.dashboard_id
+    report = probe_from_environment(
+        environment, manifest_path=arguments.manifest, csv_path=arguments.csv,
+    )
+    sys.stdout.write(serialize_report(report) + "\n")
+    return 0 if report.verdict == "completed" else 1
 
 
 def mark_probe_generation(manifest_bytes: bytes, generation: ExpectedGeneration) -> bytes:
@@ -881,3 +1121,7 @@ def mark_probe_generation(manifest_bytes: bytes, generation: ExpectedGeneration)
     document["generation"] = generation.request_payload()
     text = json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True)
     return (text + "\n").encode("utf-8")
+
+
+if __name__ == "__main__":  # pragma: no cover - the operator's entry point
+    raise SystemExit(_main())

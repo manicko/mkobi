@@ -22,10 +22,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
+from mkobi.dashboard_packages.registry import load_dashboard_package
 from tests.dashboard_packages import theiss_v2_live_checks as checks
 from tests.dashboard_packages import theiss_v2_live_fixture as fixture
 
@@ -58,6 +59,8 @@ STRUCTURE_CHART_IDS = CHART_IDS[4:]
 DASHBOARD_QUERY_PATH = f"/api/v1/dashboards/{DASHBOARD_ID}/package-query"
 LOW_BUDGET_QUERY_PATH = f"/api/v1/dashboards/{LOW_BUDGET_ID}/package-query"
 V1_QUERY_PATH = f"/api/v1/dashboards/{V1_ID}/package-query"
+APPLY_PATH = "/api/v1/dashboards/packages/theiss/apply"
+PREVIEW_PATH = "/api/v1/dashboards/packages/theiss/preview"
 
 
 # --- Test doubles ------------------------------------------------------------
@@ -305,30 +308,80 @@ BATCH_PATH = f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches/{BATCH_ID}"
 
 
 class _BatchState:
-    """The fake batch's phase, advanced by the load call like the real lifecycle."""
+    """The fake batch's phase, advanced by the worker like the real lifecycle.
 
-    def __init__(self, *, phase: str = "awaiting_confirmation") -> None:
-        self.phase = phase
+    A fresh isolated target has no published data, so the prepared batch never
+    asks for an overlap confirmation: it goes straight from ``queued`` to
+    ``publishing`` and then ``completed`` with its publication result.
+    """
+
+    def __init__(self) -> None:
+        self.polls = 0
 
     def status(self) -> dict[str, Any]:
-        if self.phase == "awaiting_confirmation":
-            return _batch_status(status="awaiting_confirmation", warning_revision=0)
+        self.polls += 1
+        if self.polls == 1:
+            return _batch_status(status="publishing", warning_revision=None)
         return _published_payload()
 
-    def load(self, _: RecordedRequest) -> tuple[int, Any]:
-        self.phase = "completed"
-        return 202, self.status()
+
+def _preview(
+    *, dashboard_id: UUID = DASHBOARD_ID, requires_acknowledgement: bool = False,
+) -> dict[str, Any]:
+    """One ``DashboardPackagePreview``, shaped exactly like the public model."""
+    return {
+        "package_key": "theiss", "dashboard_id": str(dashboard_id),
+        "fingerprint": "fingerprint-1", "data_contract_fingerprint": "data-fingerprint-1",
+        "changes": [], "requires_acknowledgement": requires_acknowledgement,
+        "definition_revision": 1,
+    }
+
+
+def _apply_result(
+    *, dashboard_id: UUID = DASHBOARD_ID,
+    requires_acknowledgement: bool = False,
+    data_state: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """One ``DashboardPackageApplyResult``, shaped exactly like the public model.
+
+    The binding carries the real trusted definition, so a fake transport can
+    never pass with a shape the production route would refuse.
+    """
+    definition = load_dashboard_package("theiss")
+    return {
+        "dashboard_id": str(dashboard_id),
+        "changed": True,
+        "binding": {
+            "package_key": "theiss",
+            "schema_version": 1,
+            "version": definition.manifest.version,
+            "processor_key": definition.manifest.processor,
+            "processor_version": definition.manifest.processor_version,
+            "snapshot": json.loads(definition.model_dump_json()),
+            "fingerprint": "fingerprint-1",
+            "data_contract_fingerprint": "data-fingerprint-1",
+            "definition_revision": 1,
+            "runtime_ids": {"graphs": {}, "filters": {}, "layouts": {}},
+        },
+        "data_state": data_state if data_state is not None else {
+            "published_revision": None, "reset_epoch": 0,
+            "published_contract_fingerprint": None, "status": "empty",
+        },
+        "preview": {
+            "package_key": "theiss", "dashboard_id": str(dashboard_id),
+            "fingerprint": "fingerprint-1", "data_contract_fingerprint": "data-fingerprint-1",
+            "changes": [], "requires_acknowledgement": requires_acknowledgement,
+            "definition_revision": 1,
+        },
+    }
 
 
 def _healthy_routes() -> dict[str, Any]:
     batch = _BatchState()
     routes: dict[str, Any] = {
         "POST /api/v1/auth/login": {"access_token": TOKEN, "token_type": "bearer", "user": {}},
-        "POST /api/v1/dashboards/packages/theiss/apply": {
-            "dashboard_id": str(DASHBOARD_ID), "definition_revision": 1,
-            "published_revision": None, "reset_epoch": 0,
-            "fingerprint": "fingerprint-1", "data_contract_fingerprint": "data-fingerprint-1",
-        },
+        f"POST {PREVIEW_PATH}": _preview(),
+        f"POST {APPLY_PATH}": _apply_result(),
         f"POST /api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches": (201, {
             **_batch_status(status="admitting", warning_revision=None),
             "uploaded_members": 0, "prepared_members": 0, "progress": 0,
@@ -340,8 +393,7 @@ def _healthy_routes() -> dict[str, Any]:
         f"PUT {BATCH_PATH}/members/{MEMBER_ID}": _batch_status(
             status="awaiting_confirmation", warning_revision=0),
         f"POST {BATCH_PATH}/finalize": (202, _batch_status(
-            status="awaiting_confirmation", warning_revision=0)),
-        f"POST {BATCH_PATH}/load": batch.load,
+            status="queued", warning_revision=None)),
         f"GET {BATCH_PATH}": lambda _: batch.status(),
         f"POST {DASHBOARD_QUERY_PATH}": _query_route,
         f"POST {LOW_BUDGET_QUERY_PATH}": _low_budget_route,
@@ -615,23 +667,21 @@ def test_verdict_is_sanitized_json(tmp_path: Path) -> None:
     }
 
 
-def test_unresolved_overlap_warning_refuses_the_run(tmp_path: Path) -> None:
-    """A load that leaves an unresolved overlap warning is refused, never ignored."""
+def test_a_batch_that_never_completes_leaves_no_publication(tmp_path: Path) -> None:
+    """A batch stuck before completion has no result; the run refuses it."""
     routes = _healthy_routes()
-    routes[f"POST {BATCH_PATH}/load"] = (202, _published_payload(warning_revision=None))
-    report, client = _run(tmp_path, routes)
-    assert report.verdict == "overlap_unresolved"
-    assert not client.requests_to("POST", DASHBOARD_QUERY_PATH)
-
-
-def test_missing_finalize_warning_revision_refuses_the_load(tmp_path: Path) -> None:
-    """A finalize without a resolved warning revision never reaches load."""
-    routes = _healthy_routes()
-    routes[f"POST {BATCH_PATH}/finalize"] = (202, _batch_status(
-        status="awaiting_confirmation", warning_revision=None))
-    report, client = _run(tmp_path, routes)
-    assert report.verdict == "overlap_unresolved"
+    routes[f"GET {BATCH_PATH}"] = _batch_status(status="publishing", warning_revision=None)
+    clock = FakeClock()
+    report, client = _run(tmp_path, routes, clock=clock, timeout=3.0)
+    assert report.verdict in {"deadline_expired", "missing_result"}
     assert not client.requests_to("POST", f"{BATCH_PATH}/load")
+
+
+def test_the_probe_never_confirms_a_load_itself(tmp_path: Path) -> None:
+    """Finalize is called once; the probe never issues a load confirmation."""
+    _, client = _run(tmp_path)
+    assert len(client.requests_to("POST", f"{BATCH_PATH}/finalize")) == 1
+    assert client.requests_to("POST", f"{BATCH_PATH}/load") == []
 
 
 def test_failed_batch_is_a_synthetic_verdict(tmp_path: Path) -> None:
@@ -668,6 +718,223 @@ def test_a_scoped_request_hitting_the_low_budget_is_refused(tmp_path: Path) -> N
         200, _query_response(request, chart_status="output_limit"))
     report, _ = _run(tmp_path, routes)
     assert report.verdict == "invalid_response"
+
+
+# --- Fixture integrity (033) -------------------------------------------------
+
+
+def test_mismatched_csv_digest_is_refused_before_any_request(tmp_path: Path) -> None:
+    """Bytes that are not the manifest's CSV are refused before a socket opens."""
+    live = fixture.generate_live_fixture(tmp_path / "owned")
+    manifest = checks.load_manifest_bytes(_bound_manifest(live))
+    client = FakeHttpClient(_healthy_routes())
+    with pytest.raises(checks.ProbeConfigurationError) as caught:
+        checks.run_probe(
+            target=checks.ProbeTarget.from_environment(_env()),
+            client=client,
+            clock=FakeClock(),
+            manifest=manifest,
+            csv_bytes=live.csv_bytes + b"\n",
+            csv_name=fixture.CSV_NAME,
+            timeout_seconds=5.0,
+        )
+    assert "digest" in str(caught.value).lower()
+    assert client.requests == []
+
+
+def test_manifest_without_a_csv_digest_is_refused(tmp_path: Path) -> None:
+    """A manifest that cannot prove which bytes it describes is refused."""
+    live = fixture.generate_live_fixture(tmp_path / "owned")
+    document = json.loads(_bound_manifest(live))
+    document["csv"].pop("sha256")
+    manifest = checks.load_manifest_bytes(
+        json.dumps(document, ensure_ascii=False).encode("utf-8")
+    )
+    with pytest.raises(checks.ProbeConfigurationError) as caught:
+        checks.require_fixture_digest(manifest, live.csv_bytes)
+    assert "sha256" in str(caught.value)
+    with pytest.raises(checks.ProbeConfigurationError):
+        checks.require_fixture_digest(manifest, b"")
+
+
+# --- Apply is bound to the owned target (033) --------------------------------
+
+
+def test_apply_binds_the_owned_dashboard_and_requires_its_identity(tmp_path: Path) -> None:
+    """Preview and apply name the owned UUID, and their answer must be that UUID."""
+    _, client = _run(tmp_path)
+    for request in client.requests_to("POST", APPLY_PATH):
+        assert request.json == {"dashboard_id": str(DASHBOARD_ID), "name": "DV2 live probe"}
+    previews = client.requests_to("POST", PREVIEW_PATH)
+    assert len(previews) == 1
+    assert previews[0].json == {"dashboard_id": str(DASHBOARD_ID)}
+    # Apply comes after the preview it confirms.
+    assert client.requests.index(previews[0]) < client.requests.index(
+        client.requests_to("POST", APPLY_PATH)[0]
+    )
+
+
+def test_apply_answering_another_dashboard_is_refused(tmp_path: Path) -> None:
+    """A response that names a different dashboard never becomes the probe target."""
+    routes = _healthy_routes()
+    routes[f"POST {APPLY_PATH}"] = _apply_result(dashboard_id=uuid4())
+    report, client = _run(tmp_path, routes)
+    assert report.verdict == "target_mismatch"
+    assert not client.requests_to("POST", f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches")
+
+
+def test_preview_answering_another_dashboard_is_refused(tmp_path: Path) -> None:
+    routes = _healthy_routes()
+    routes[f"POST {PREVIEW_PATH}"] = _preview(dashboard_id=uuid4())
+    report, client = _run(tmp_path, routes)
+    assert report.verdict == "target_mismatch"
+    assert not client.requests_to("POST", APPLY_PATH)
+
+
+def test_apply_that_would_invalidate_or_reuse_data_is_refused(tmp_path: Path) -> None:
+    """An acknowledgement request or an existing publication stops the run."""
+    for change, verdict in (
+        ({"requires_acknowledgement": True}, "invalidation_required"),
+        ({"data_state": {"published_revision": 3, "reset_epoch": 0, "status": "compatible"}},
+         "preexisting_publication"),
+    ):
+        routes = _healthy_routes()
+        routes[f"POST {APPLY_PATH}"] = _apply_result(**change)
+        report, client = _run(tmp_path, routes)
+        assert report.verdict == verdict
+        assert not client.requests_to("POST", f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches")
+
+
+def test_the_next_ingestion_batch_must_be_created_on_the_owned_target(tmp_path: Path) -> None:
+    """The batch is created only after the target identity is confirmed."""
+    report, client = _run(tmp_path)
+    assert report.verdict == "completed"
+    created = client.requests_to("POST", f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches")
+    assert len(created) == 1
+    assert created[0].json == {"members": [{"filename": fixture.CSV_NAME, "extension": "csv"}]}
+
+
+# --- Finalize once and poll the public BatchStatus contract (033) ------------
+
+
+def test_completion_without_overlap_never_waits_for_confirmation(tmp_path: Path) -> None:
+    """A fresh target completes on its own: the probe polls and does not retry."""
+    report, client = _run(tmp_path)
+    assert report.verdict == "completed"
+    assert len(client.requests_to("POST", f"{BATCH_PATH}/finalize")) == 1
+
+
+def test_unexpected_overlap_is_refused_without_calling_load(tmp_path: Path) -> None:
+    """Awaiting confirmation after a single finalize is an unexpected overlap."""
+    routes = _healthy_routes()
+    routes[f"GET {BATCH_PATH}"] = lambda _: _batch_status(
+        status="awaiting_confirmation", warning_revision=0)
+    report, client = _run(tmp_path, routes)
+    assert report.verdict == "unexpected_overlap"
+    assert not client.requests_to("POST", f"{BATCH_PATH}/load")
+    assert not client.requests_to("POST", DASHBOARD_QUERY_PATH)
+
+
+def test_a_missing_publication_result_is_refused(tmp_path: Path) -> None:
+    """A completed batch must carry its publication result."""
+    routes = _healthy_routes()
+    routes[f"GET {BATCH_PATH}"] = lambda _: _batch_status(
+        status="completed", warning_revision=0, result=None)
+    report, client = _run(tmp_path, routes)
+    assert report.verdict == "missing_result"
+    assert not client.requests_to("POST", DASHBOARD_QUERY_PATH)
+
+
+def test_the_report_carries_the_observed_publication_revision(tmp_path: Path) -> None:
+    """The run reports the revision the batch published, not the manifest's guess."""
+    report, _ = _run(tmp_path)
+    assert report.verdict == "completed"
+    assert report.published_revision == 1
+
+
+def test_polling_reads_the_public_batch_status_contract(tmp_path: Path) -> None:
+    """Every polled status is validated against the production BatchStatus model."""
+    batch = _BatchState()
+    routes = _healthy_routes()
+    routes[f"GET {BATCH_PATH}"] = lambda _: batch.status()
+    report, client = _run(tmp_path, routes)
+    assert report.verdict == "completed"
+    polls = client.requests_to("GET", BATCH_PATH)
+    # The probe polled past the in-progress phase and validated each body.
+    assert len(polls) >= 2
+    assert report.published_revision == 1
+
+
+# --- Observation vs fixture expectation (033) --------------------------------
+
+
+def test_observed_generation_must_match_the_fixture_manifest(tmp_path: Path) -> None:
+    """A target that reports another generation never receives a chart read."""
+    for index, expected_calls in ((0, 1), (1, 2)):
+        routes = _healthy_routes()
+        counter = {"n": 0}
+
+        def drifted(
+            recorded: RecordedRequest, *, drift_at: int = index, seen: dict[str, int] = counter,
+        ) -> tuple[int, Any]:
+            payload = _query_response(recorded)
+            if recorded.json.get("chart_ids"):
+                seen["n"] += 1
+                if seen["n"] == drift_at + 1:
+                    payload = {**payload, "generation": {**_generation_payload(), "published_revision": 9}}
+            return 200, payload
+
+        routes[f"POST {DASHBOARD_QUERY_PATH}"] = drifted
+        report, client = _run(tmp_path / f"run{index}", routes)
+        assert report.verdict == "generation_mismatch", index
+        chart_reads = [
+            r for r in client.requests_to("POST", DASHBOARD_QUERY_PATH) if r.json.get("chart_ids")
+        ]
+        # The run stopped at the first mismatching chart read.
+        assert len(chart_reads) == expected_calls, index
+
+
+def test_the_happy_path_requests_the_observed_generation(tmp_path: Path) -> None:
+    """Queries carry the generation the target reported, and only the stale test alters it."""
+    _, client = _run(tmp_path)
+    bodies = [r.json for r in client.requests_to("POST", DASHBOARD_QUERY_PATH)]
+    observed = [b["expected_generation"]["published_revision"] for b in bodies]
+    assert observed.count(1) == len(bodies) - 1
+    assert observed.count(2) == 1
+
+
+# --- Scoped run command for the operator (033) -------------------------------
+
+def test_the_probe_requests_validate_against_the_production_models(tmp_path: Path) -> None:
+    """The apply and preview bodies the probe sends are the production request shapes."""
+    from mkobi.models.dashboard_package import (
+        DashboardPackageApplyRequest,
+        DashboardPackagePreviewRequest,
+    )
+
+    _, client = _run(tmp_path)
+    for request in client.requests_to("POST", PREVIEW_PATH):
+        DashboardPackagePreviewRequest.model_validate(request.json)
+    for request in client.requests_to("POST", APPLY_PATH):
+        DashboardPackageApplyRequest.model_validate(request.json)
+
+
+def test_scoped_run_command_names_the_owned_target_without_a_credential(
+    tmp_path: Path,
+) -> None:
+    """The hand-off command is exact, offline-safe and carries no secret."""
+    command = checks.scoped_run_command(
+        base_url="http://app:8000", dashboard_id=DASHBOARD_ID,
+        manifest_path=tmp_path / "manifest.json", csv_path=tmp_path / "live.csv",
+        timeout_seconds=120.0,
+    )
+    assert command[0].endswith("python")
+    assert command[1:3] == ["-m", "tests.dashboard_packages.theiss_v2_live_checks"]
+    assert "--password" not in command
+    assert "--username" not in command
+    assert "http://app:8000" in command
+    assert str(DASHBOARD_ID) in command
+    assert "ProbePass123!" not in " ".join(command)
 
 
 # --- Fixture reuse -----------------------------------------------------------
