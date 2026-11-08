@@ -68,6 +68,11 @@ import {
   type BatchWriteStage,
 } from './managedBatchPersistence'
 import * as intentStore from './managedBatchPersistence'
+import {
+  boundedReadBudgetSpent,
+  pauseStop,
+  transientDelay,
+} from './managedBatchObservationPolicy'
 
 // ---------------------------------------------------------------------------
 // Failure vocabulary
@@ -804,55 +809,6 @@ function rejection(
   extra: { failure?: ManagedBatchFailure; result?: BatchDraftRefusalReason } = {},
 ): ManagedBatchCommandResult {
   return Object.freeze({ ok: false as const, reason, ...extra })
-}
-
-// ---------------------------------------------------------------------------
-// Observation helpers
-// ---------------------------------------------------------------------------
-
-/** A finite `Retry-After` header value in milliseconds, read only when present. */
-function finiteRetryAfterMs(error: unknown): number | null {
-  if (typeof error !== 'object' || error === null || !('response' in error)) return null
-  const response = (error as { response?: { headers?: unknown } }).response
-  if (typeof response !== 'object' || response === null) return null
-  const headers = response.headers
-  if (typeof headers !== 'object' || headers === null) return null
-  const raw = (headers as Record<string, unknown>)['retry-after']
-  if (typeof raw !== 'string' && typeof raw !== 'number') return null
-  const seconds = Number(raw)
-  if (!Number.isFinite(seconds) || seconds < 0) return null
-  return Math.round(seconds * 1000)
-}
-
-/**
- * Scheduled delay after one transient read, or `null` when the rung is spent.
- *
- * The backoff ladder is 2, 5 and 10 seconds; a fourth consecutive transient
- * read has no rung and pauses the loop. A finite `Retry-After` up to 30
- * seconds raises the rung, never shortens it, so a server cannot speed the
- * loop past the contract.
- */
-function transientDelay(retries: number, cause: unknown): number | null {
-  const base = retries > 0 ? OBSERVATION_LIMITS.transientBackoffMs[retries - 1] : undefined
-  if (base === undefined) return null
-  const requested = finiteRetryAfterMs(cause)
-  if (requested !== null && requested <= OBSERVATION_LIMITS.maxRetryAfterMs) {
-    return Math.max(base, requested)
-  }
-  return base
-}
-
-/**
- * Pause conditions that end observation for this run, never retried.
- *
- * A refusal to answer is not a server failure: 401/403/404 end the run and
- * the lane keeps the last published view.
- */
-function pauseStop(failure: ManagedBatchFailure): ManagedBatchObservationStop | null {
-  if (failure.status === 404 || failure.kind === 'not_found') return 'not_found'
-  if (failure.status === 403 || failure.kind === 'forbidden') return 'forbidden'
-  if (failure.status === 401) return 'forbidden'
-  return null
 }
 
 /**
@@ -1910,8 +1866,10 @@ export function createManagedBatchController(
   function armTimer(token: number): void {
     if (observation.token !== token) return
     const startedAt = observation.startedAt
-    const exhausted = observation.reads >= OBSERVATION_LIMITS.maxPollReads ||
-      (startedAt !== null && clock() - startedAt >= OBSERVATION_LIMITS.pollBudgetMs)
+    const exhausted = boundedReadBudgetSpent({
+      reads: observation.reads,
+      elapsedMs: startedAt === null ? 0 : clock() - startedAt,
+    })
     if (exhausted) {
       stopObservation('budget')
       publish()
