@@ -1,0 +1,24 @@
+id: '067'
+title: Wire approved candidate inputs into the role parity command
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['066']
+priority: high
+depends_on: ['066']
+source_reference: .ai/plans/32-theiss-runtime-gate-followups.md
+source_section: Findings and next implementation batch
+files:
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+    targets: [{type: function, name: role_manifest}, {type: function, name: role_commands}]
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+  - path: docs/06-backend/testing.md
+changes:
+  - Expose one operator command that reads the accepted 065 report and the explicit G-B07 candidate manifest. Validate matching candidate ID, wheel and resource hashes, immutable role image IDs, the expected processor, owned network and staging identity, and finite timeouts before starting a probe.
+  - Reuse the existing role collector and comparator. Bind role commands to the exact owned database and network so the probes can read the observed migration head, and use the cross-role staging evidence from 066. Carry credentials through an operator-owned environment file or named environment forwarding so values stay out of argv, reports and logs.
+  - Emit a sanitized comparison report with distinct preflight refusal and parity failure outcomes. Document the 045 to 046 handoff. Keep candidate provisioning and authorization with Codex.
+acceptance_criteria:
+  - The command refuses missing resource digests, mismatched candidates, mutable image tags and missing owned network or database configuration before running Docker.
+  - Injected command tests show both role invocations receive the same validated evidence contract. A successful synthetic comparison consumes the exact 065 report shape. The documented 046 run needs no hand-edited digest maps.
+tests_to_run:
+  - Run test_theiss_installed_release_check.py with the default offline selection in the Linux project test environment.

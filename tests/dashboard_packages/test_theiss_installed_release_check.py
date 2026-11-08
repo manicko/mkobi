@@ -1489,8 +1489,8 @@ def test_role_manifest_is_the_explicit_candidate_contract(tmp_path: Path) -> Non
         sha256="a" * 64,
         processor=check.PINNED_PROCESSOR,
         editor_mode=check.EDITABLE_IMAGE_MODE,
-        api_image="mkobi-api:release",
-        worker_image="mkobi-worker:release",
+        api_image="mkobi-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        worker_image="mkobi-worker@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         timeout_s=120.0,
     )
     assert manifest["queue"] == check.PINNED_QUEUE
@@ -1505,8 +1505,8 @@ def test_role_manifest_is_the_explicit_candidate_contract(tmp_path: Path) -> Non
             sha256="short",
             processor=check.PINNED_PROCESSOR,
             editor_mode=check.WHEEL_IMAGE_MODE,
-            api_image="mkobi-api:release",
-            worker_image="mkobi-worker:release",
+            api_image="mkobi-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            worker_image="mkobi-worker@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             timeout_s=120.0,
         )
     with pytest.raises(check.ReleaseCheckError, match="editor"):
@@ -1515,8 +1515,8 @@ def test_role_manifest_is_the_explicit_candidate_contract(tmp_path: Path) -> Non
             sha256="a" * 64,
             processor=check.PINNED_PROCESSOR,
             editor_mode="rsync",
-            api_image="mkobi-api:release",
-            worker_image="mkobi-worker:release",
+            api_image="mkobi-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            worker_image="mkobi-worker@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             timeout_s=120.0,
         )
     with pytest.raises(check.ReleaseCheckError, match="timeout"):
@@ -1525,8 +1525,8 @@ def test_role_manifest_is_the_explicit_candidate_contract(tmp_path: Path) -> Non
             sha256="a" * 64,
             processor=check.PINNED_PROCESSOR,
             editor_mode=check.WHEEL_IMAGE_MODE,
-            api_image="mkobi-api:release",
-            worker_image="mkobi-worker:release",
+            api_image="mkobi-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            worker_image="mkobi-worker@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             timeout_s=0.0,
         )
 
@@ -1595,15 +1595,17 @@ def test_role_commands_are_ready_for_the_codex_owned_run() -> None:
         sha256="a" * 64,
         processor=check.PINNED_PROCESSOR,
         editor_mode=check.EDITABLE_IMAGE_MODE,
-        api_image="mkobi-api:release",
-        worker_image="mkobi-worker:release",
+        api_image="mkobi-api@sha256:" + "a" * 64,
+        worker_image="mkobi-worker@sha256:" + "b" * 64,
         timeout_s=120.0,
     )
     commands = check.role_commands(manifest)
     assert set(commands) == {check.API_ROLE, check.WORKER_ROLE}
     api = commands[check.API_ROLE]
     worker = commands[check.WORKER_ROLE]
-    assert "mkobi-api:release" in api and "mkobi-worker:release" in worker
+    assert "mkobi-api@sha256:" + "a" * 64 in api
+    assert "mkobi-worker@sha256:" + "b" * 64 in worker
+    assert "mkobi-worker@sha256:" + "b" * 64 in worker
     for command in (api, worker):
         assert not MOUNT_FLAGS.intersection(command)
         assert command[command.index("--network") + 1] == "none"
@@ -1838,3 +1840,201 @@ def test_a_wrong_challenge_fails_against_a_real_sharing_pair(
     assert worker["ok"] is False
     assert worker["detail"] == "the worker read a different run's challenge"
     assert outcome["api"] == {"ok": False, "detail": "the worker answered the wrong challenge"}
+
+
+# --- The operator parity command (067) -------------------------------------
+
+
+def _evidence_document(
+    *,
+    artifact_id: str = "art-candidate",
+    wheel_sha256: str = "d" * 64,
+    resources: dict[str, str] | None = None,
+    passing: bool = True,
+) -> dict[str, object]:
+    """A real 065-shaped document, so the command consumes the shipped contract.
+
+    The default identity matches ``_role_evidence``: the candidate's artifact id
+    and digest, and the package's own declared resource digests. A fixture that
+    disagreed would be refused by the command -- correctly -- so the only
+    consistent fixture is the one the harness would really emit.
+    """
+    declared = dict(_declared_digests())
+    return {
+        "schema_version": check.RELEASE_EVIDENCE_SCHEMA_VERSION,
+        "sanitized": True,
+        "verdict": "ok" if passing else "failed",
+        "passing": passing,
+        "identity": None if not passing else {
+            "artifact_id": artifact_id,
+            "wheel_sha256": wheel_sha256,
+            "version": check.PINNED_DISTRIBUTION_VERSION,
+            "distribution": f"mkobi=={check.PINNED_DISTRIBUTION_VERSION}",
+            "resource_sha256": resources if resources is not None else declared,
+        },
+        "report": {"verdict": "ok" if passing else "failed"},
+    }
+
+
+def _parity_request(**overrides: object) -> check.ParityRequest:
+    values: dict[str, object] = {
+        "evidence": _evidence_document(),
+        "artifact_id": "art-candidate",
+        "api_image": "mkobi-api@sha256:" + "a" * 64,
+        "worker_image": "mkobi-worker@sha256:" + "b" * 64,
+        "network": "mkobi-owned-net",
+        "staging_source": "mkobi-staging-067",
+        "staging_root": check.PINNED_STAGING_ROOT,
+        "staging_run_id": "1e2d3c4b-1111-2222-3333-444455556666",
+        "staging_challenge": "e" * 32,
+        "timeout_s": 120.0,
+        "database_environment": {"DATABASE__HOST": "db", "DATABASE__PORT": "5432"},
+    }
+    values.update(overrides)
+    return check.ParityRequest(**values)
+
+
+class DockerSpy:
+    """A collector that records every call, or refuses to be called at all."""
+
+    def __init__(self, reports: dict[str, dict[str, object]] | None = None) -> None:
+        self.calls: list[tuple[check.RoleCandidate, check.RoleTransport]] = []
+        self._reports = reports
+
+    def __call__(
+        self, candidate: check.RoleCandidate, transport: check.RoleTransport
+    ) -> dict[str, object]:
+        self.calls.append((candidate, transport))
+        if self._reports is None:
+            raise AssertionError("docker must not be invoked for a refused run")
+        return self._reports[candidate.role]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "reason"),
+    [
+        ({"evidence": {"schema_version": "other"}}, check.ParityPreflight.EVIDENCE_UNREADABLE),
+        ({"evidence": _evidence_document(passing=False)}, check.ParityPreflight.EVIDENCE_NOT_PASSING),
+        ({"artifact_id": "art-other"}, check.ParityPreflight.CANDIDATE_MISMATCH),
+        (
+            {"evidence": _evidence_document(resources={})},
+            check.ParityPreflight.RESOURCE_DIGESTS_MISSING,
+        ),
+        (
+            {"evidence": _evidence_document(resources={"charts.json": "not-a-digest"})},
+            check.ParityPreflight.RESOURCE_DIGESTS_MISSING,
+        ),
+        ({"api_image": "mkobi-api:release"}, check.ParityPreflight.IMAGE_NOT_IMMUTABLE),
+        ({"worker_image": "mkobi-worker:latest"}, check.ParityPreflight.IMAGE_NOT_IMMUTABLE),
+        ({"timeout_s": 0.0}, check.ParityPreflight.TIMEOUT_INVALID),
+        ({"timeout_s": float("inf")}, check.ParityPreflight.TIMEOUT_INVALID),
+        ({"network": ""}, check.ParityPreflight.NETWORK_MISSING),
+        ({"network": "none"}, check.ParityPreflight.NETWORK_MISSING),
+        ({"database_environment": {}}, check.ParityPreflight.DATABASE_MISSING),
+        ({"staging_source": ""}, check.ParityPreflight.STAGING_MISSING),
+        ({"staging_challenge": ""}, check.ParityPreflight.STAGING_MISSING),
+    ],
+)
+def test_the_parity_command_refuses_before_any_probe(
+    overrides: dict[str, object], reason: check.ParityPreflight
+) -> None:
+    """Every preflight refusal is provable with no collector call at all."""
+    spy = DockerSpy()
+    outcome = check.run_role_parity(_parity_request(**overrides), collect=spy)
+    assert outcome.outcome == "preflight_refused"
+    assert outcome.preflight is reason
+    assert spy.calls == [], "a refused run must not start a probe"
+    assert outcome.comparison is None
+
+
+def test_both_roles_receive_the_same_validated_contract() -> None:
+    """The injected collector sees one identical evidence contract per role."""
+    manifest = check.parity_manifest(_parity_request())
+    reports = {
+        check.API_ROLE: _role_evidence(role="api"),
+        check.WORKER_ROLE: _role_evidence(role="worker"),
+    }
+    spy = DockerSpy(reports)
+    outcome = check.run_role_parity(_parity_request(), collect=spy)
+
+    assert outcome.outcome == "parity_ok", outcome.comparison
+    assert [candidate.role for candidate, _ in spy.calls] == [check.API_ROLE, check.WORKER_ROLE]
+    api_candidate, api_transport = spy.calls[0]
+    worker_candidate, worker_transport = spy.calls[1]
+    for candidate in (api_candidate, worker_candidate):
+        assert candidate.database_environment == {"DATABASE__HOST": "db", "DATABASE__PORT": "5432"}
+        assert candidate.staging_source == "mkobi-staging-067"
+        assert candidate.staging_run_id == _parity_request().staging_run_id
+        assert candidate.staging_challenge == _parity_request().staging_challenge
+        assert candidate.artifact_id == manifest["artifact_id"]
+        assert candidate.artifact_sha256 == manifest["sha256"]
+    assert api_transport.network == worker_transport.network == "mkobi-owned-net"
+    assert api_transport.timeout_s == worker_transport.timeout_s == 120.0
+
+
+def test_a_parity_disagreement_is_a_distinct_outcome() -> None:
+    """A real probe pair that disagrees is ``parity_failed``, not a refusal."""
+    reports = {
+        check.API_ROLE: _role_evidence(role="api"),
+        check.WORKER_ROLE: _role_evidence(role="worker", processor="theiss_v1"),
+    }
+    outcome = check.run_role_parity(_parity_request(), collect=DockerSpy(reports))
+    assert outcome.outcome == "parity_failed"
+    assert outcome.preflight is None
+    assert check.RoleParityFailure.PROCESSOR_MISMATCH.value in outcome.as_document()["comparison"]["reasons"]
+
+
+def test_the_command_consumes_the_shipped_evidence_document(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """A real ``release_identity_document`` output is accepted as the evidence input.
+
+    The command must work on the exact shape 065 emits, so the fixture is the
+    shipped builder's own document rather than a hand-written map.
+    """
+    report = _passing_report(tmp_path, monkeypatch)
+    document = check.release_identity_document(report)
+    identity = document["identity"]
+    assert isinstance(identity, dict)
+    request = _parity_request(evidence=document, artifact_id=str(identity["artifact_id"]))
+    manifest = check.parity_manifest(request)
+    assert manifest["wheel_sha256s"] == identity["resource_sha256"]
+    # The manifest's own digest is the packaged manifest's, so the shipped
+    # document always agrees with it.
+    assert ("manifest.json" in identity["resource_sha256"]) == bool(manifest["manifest_sha256"])
+    assert check.parity_preflight(request) is None
+
+
+def test_the_bound_commands_need_no_hand_edited_digest_map() -> None:
+    """Binding the validated candidates is enough: no digest is retyped by hand."""
+    request = _parity_request()
+    manifest = check.parity_manifest(request)
+    candidates = check.parity_role_candidates(request, manifest)
+    commands = check.role_commands(manifest, candidates)
+    joined = " ".join(token for command in commands.values() for token in command)
+    assert "charts.json=" not in joined
+    # Both roles' commands mount exactly the owned staging source.
+    for command in commands.values():
+        mounts = [command[index + 1] for index, token in enumerate(command) if token == "--mount"]
+        assert mounts == [
+            f"type=volume,source=mkobi-staging-067,target={check.PINNED_STAGING_ROOT}"
+        ]
+
+
+def test_no_credential_reaches_the_comparison_document() -> None:
+    """A database password is forwarded to the probe but never published."""
+    secret = "s3cr3t-value-067"
+    request = _parity_request(
+        database_environment={"DATABASE__HOST": "db", "DATABASE__PASSWORD": secret},
+    )
+    manifest = check.parity_manifest(request)
+    candidates = check.parity_role_candidates(request, manifest)
+    commands = check.role_commands(manifest, candidates)
+    # Forwarded as a named environment value, which is the only place it appears.
+    assert f"DATABASE__PASSWORD={secret}" in commands[check.API_ROLE]
+    reports = {
+        check.API_ROLE: _role_evidence(role="api"),
+        check.WORKER_ROLE: _role_evidence(role="worker"),
+    }
+    document = check.run_role_parity(request, collect=DockerSpy(reports)).as_document()
+    assert secret not in json.dumps(document)

@@ -64,6 +64,7 @@ import gzip
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -1383,6 +1384,8 @@ def role_manifest(
     api_image: str,
     worker_image: str,
     timeout_s: float,
+    wheel_sha256s: Mapping[str, str] | None = None,
+    manifest_sha256: str = "",
 ) -> dict[str, object]:
     """The explicit candidate manifest the role reports are judged against.
 
@@ -1390,6 +1393,9 @@ def role_manifest(
     arguments: a manifest that could state a different queue would be able to
     bless the very drift the parity check reports. A digest must be a full
     SHA-256 and the editor mode must be one of the two documented image shapes.
+
+    ``wheel_sha256s`` and ``manifest_sha256`` come from the accepted installed
+    report, so the parity command never needs a hand-edited digest map.
     """
     if len(sha256) != 64 or any(character not in "0123456789abcdef" for character in sha256.lower()):
         raise ReleaseCheckError("the candidate sha256 must be 64 hexadecimal characters")
@@ -1404,6 +1410,15 @@ def role_manifest(
     for image in (api_image, worker_image):
         if not _IMAGE_REFERENCE.match(image):
             raise ReleaseCheckError(f"not a container image reference: {image!r}")
+        _require_immutable_image(image)
+    digests = {str(name): str(value) for name, value in (wheel_sha256s or {}).items()}
+    for name, digest in digests.items():
+        if len(digest) != 64 or any(
+            character not in "0123456789abcdef" for character in digest.lower()
+        ):
+            raise ReleaseCheckError(f"the resource digest for {name!r} is not a SHA-256")
+    if manifest_sha256 and len(manifest_sha256) != 64:
+        raise ReleaseCheckError("the manifest digest must be a full SHA-256")
     return {
         "artifact_id": artifact_id.strip(),
         "sha256": sha256.lower(),
@@ -1413,8 +1428,8 @@ def role_manifest(
         "migration_head": PINNED_MIGRATION_HEAD,
         "editor_mode": editor_mode,
         "baked_source": BAKED_SOURCE_PINS[0] if editor_mode == EDITABLE_IMAGE_MODE else "",
-        "wheel_sha256s": {},
-        "manifest_sha256": "",
+        "wheel_sha256s": digests,
+        "manifest_sha256": manifest_sha256.lower(),
         "api_image": api_image,
         "network": RoleTransport().network,
         "worker_image": worker_image,
@@ -1422,21 +1437,42 @@ def role_manifest(
     }
 
 
-def role_commands(manifest: Mapping[str, object]) -> dict[str, list[str]]:
+# A digest-pinned image ends with ``@sha256:<64 hex>``. Any other reference is a
+# mutable tag, and a mutable tag cannot identify the image both roles ran.
+_DIGEST_IMAGE = re.compile(r"@sha256:[0-9a-f]{64}$")
+
+
+def _require_immutable_image(image: str) -> None:
+    """Refuse a role image that is a tag rather than a digest."""
+    if not _DIGEST_IMAGE.search(image):
+        raise ReleaseCheckError(
+            f"the role image must be pinned by digest, not a mutable tag: {image!r}"
+        )
+
+
+def role_commands(
+    manifest: Mapping[str, object],
+    candidates: Mapping[str, RoleCandidate] | None = None,
+) -> dict[str, list[str]]:
     """The two exact commands Codex runs, one per role, with no checkout mount.
 
     The probe joins the deployment's own network, which is how it reads the
     observed migration head from the database the service uses; it still mounts
-    nothing and carries no credential in the report.
+    nothing and carries no credential in the report. When ``candidates`` supplies
+    a bound candidate per role (the parity command's own, validated contract),
+    both commands use exactly those candidates' database, staging and artifact
+    values instead of the manifest's bare image names.
     """
     surface = RoleTransport(
         network=str(manifest.get("network", RoleTransport().network)),
         timeout_s=float(str(manifest["role_timeout_s"])),
     )
+    bound = candidates or {}
     return {
         role: role_run_command(
             role,
-            candidate=RoleCandidate(role=role, image=str(manifest[f"{role}_image"])),
+            candidate=bound.get(role)
+            or RoleCandidate(role=role, image=str(manifest[f"{role}_image"])),
             transport=surface,
         )
         for role in ROLES
@@ -2267,6 +2303,12 @@ __all__ = [
     "ROLE_ENVIRONMENT_KEYS",
     "ROLE_INTERPRETER",
     "role_manifest",
+    "ParityOutcome",
+    "ParityPreflight",
+    "ParityRequest",
+    "parity_preflight",
+    "parity_role_candidates",
+    "run_role_parity",
     "ROLE_MARKER",
     "ROLE_PARITY_FIELDS",
     "role_run_command",
@@ -2292,3 +2334,183 @@ __all__ = [
     "WheelInspection",
     "WORKER_ROLE",
 ]
+
+
+# --- The operator parity command ---------------------------------------------
+
+# The stable codes the parity command reports before it ever starts Docker.
+class ParityPreflight(StrEnum):
+    """Why the parity command refused to start, with no probe attempted."""
+
+    EVIDENCE_UNREADABLE = "evidence_unreadable"
+    EVIDENCE_NOT_PASSING = "evidence_not_passing"
+    CANDIDATE_MISMATCH = "candidate_mismatch"
+    RESOURCE_DIGESTS_MISSING = "resource_digests_missing"
+    IMAGE_NOT_IMMUTABLE = "image_not_immutable"
+    PROCESSOR_MISMATCH = "processor_mismatch"
+    NETWORK_MISSING = "network_missing"
+    DATABASE_MISSING = "database_missing"
+    STAGING_MISSING = "staging_missing"
+    TIMEOUT_INVALID = "timeout_invalid"
+
+
+@dataclass(frozen=True)
+class ParityRequest:
+    """Everything the operator states explicitly, with no hidden default.
+
+    ``owned_network`` and ``staging_source`` name the deployment's own network
+    and the staging volume both role containers share. ``database_environment``
+    carries only the ``DATABASE__*`` coordinates the probe needs; credentials
+    travel here, never in an argv token, a report or a log line.
+    """
+
+    evidence: Mapping[str, object]
+    artifact_id: str
+    api_image: str
+    worker_image: str
+    network: str
+    staging_source: str
+    staging_root: str
+    staging_run_id: str
+    staging_challenge: str
+    timeout_s: float
+    database_environment: Mapping[str, str]
+    editor_mode: str = EDITABLE_IMAGE_MODE
+
+
+@dataclass(frozen=True)
+class ParityOutcome:
+    """The distinct result of the command: refusal before Docker, or a verdict."""
+
+    outcome: str
+    preflight: ParityPreflight | None = None
+    comparison: Mapping[str, object] | None = None
+
+    def as_document(self) -> dict[str, object]:
+        """A sanitized, publishable document; never a credential or a host path."""
+        return {
+            "outcome": self.outcome,
+            "preflight": None if self.preflight is None else self.preflight.value,
+            "comparison": None if self.comparison is None else dict(self.comparison),
+        }
+
+
+def parity_preflight(
+    request: ParityRequest,
+) -> tuple[ParityPreflight, str] | None:
+    """Every refusal the command must make before Docker is ever invoked.
+
+    Each check reads only the accepted evidence document and the request, so a
+    refusal can be proven without a container, a network or a database.
+    """
+    evidence = _mapping(request.evidence)
+    if evidence.get("schema_version") != RELEASE_EVIDENCE_SCHEMA_VERSION:
+        return ParityPreflight.EVIDENCE_UNREADABLE, "the evidence document has an unknown schema"
+    if evidence.get("passing") is not True or _mapping(evidence.get("identity")) == {}:
+        return ParityPreflight.EVIDENCE_NOT_PASSING, "the installed report did not pass"
+    identity = _mapping(evidence.get("identity"))
+    if str(identity.get("artifact_id", "")) != request.artifact_id.strip():
+        return ParityPreflight.CANDIDATE_MISMATCH, "the evidence names a different artifact"
+    sha256 = str(identity.get("wheel_sha256", ""))
+    if len(sha256) != 64:
+        return ParityPreflight.CANDIDATE_MISMATCH, "the evidence carries no wheel digest"
+    digests = _mapping(identity.get("resource_sha256"))
+    if not digests:
+        return ParityPreflight.RESOURCE_DIGESTS_MISSING, "the evidence carries no resource digests"
+    if any(not _is_sha256(str(value)) for value in digests.values()):
+        return ParityPreflight.RESOURCE_DIGESTS_MISSING, "a resource digest is not a SHA-256"
+    for image in (request.api_image, request.worker_image):
+        if not _DIGEST_IMAGE.search(image):
+            return ParityPreflight.IMAGE_NOT_IMMUTABLE, "a role image is a mutable tag"
+    if request.editor_mode not in IMAGE_MODES:
+        return ParityPreflight.CANDIDATE_MISMATCH, "the editor mode is not a documented one"
+    if not request.timeout_s > 0 or not math.isfinite(request.timeout_s):
+        return ParityPreflight.TIMEOUT_INVALID, "the role timeout must be finite and positive"
+    if not request.network or request.network == "none":
+        return ParityPreflight.NETWORK_MISSING, "an owned network is required"
+    if not request.database_environment:
+        return ParityPreflight.DATABASE_MISSING, "the owned database coordinates are required"
+    if not request.staging_source or not request.staging_run_id or not request.staging_challenge:
+        return ParityPreflight.STAGING_MISSING, "the owned staging identity is required"
+    return None
+
+
+def _is_sha256(value: str) -> bool:
+    return len(value) == 64 and all(character in "0123456789abcdef" for character in value.lower())
+
+
+def parity_manifest(request: ParityRequest) -> dict[str, object]:
+    """The validated candidate manifest both roles are judged against."""
+    identity = _mapping(request.evidence.get("identity"))
+    resources = _mapping(identity.get("resource_sha256"))
+    return role_manifest(
+        artifact_id=request.artifact_id.strip(),
+        sha256=str(identity.get("wheel_sha256", "")),
+        processor=PINNED_PROCESSOR,
+        editor_mode=request.editor_mode,
+        api_image=request.api_image,
+        worker_image=request.worker_image,
+        timeout_s=request.timeout_s,
+        wheel_sha256s=resources,
+        manifest_sha256=_manifest_digest(resources),
+    )
+
+
+def _manifest_digest(resources: Mapping[str, object]) -> str:
+    """The candidate manifest's own digest, when the accepted evidence carries it.
+
+    The installed report lists the package's *declared* resources, which do not
+    include the manifest file itself. The digest is therefore taken from the
+    evidence when present and left empty otherwise; the comparator already skips
+    an empty manifest digest rather than demanding a hand-edited map, which is
+    exactly the wiring this command removes.
+    """
+    declared = resources.get("manifest.json")
+    return str(declared) if isinstance(declared, str) and _is_sha256(declared) else ""
+
+
+def parity_role_candidates(request: ParityRequest, manifest: Mapping[str, object]) -> dict[str, RoleCandidate]:
+    """One candidate per role: the same validated evidence contract for both."""
+    return {
+        role: RoleCandidate(
+            role=role,
+            image=str(manifest[f"{role}_image"]),
+            staging_root=request.staging_root,
+            staging_source=request.staging_source,
+            staging_run_id=request.staging_run_id,
+            staging_challenge=request.staging_challenge,
+            database_environment=dict(request.database_environment),
+            artifact_id=str(manifest["artifact_id"]),
+            artifact_sha256=str(manifest["sha256"]),
+        )
+        for role in ROLES
+    }
+
+
+def run_role_parity(
+    request: ParityRequest,
+    *,
+    collect: Callable[[RoleCandidate, RoleTransport], dict[str, object]] | None = None,
+) -> ParityOutcome:
+    """The one operator command: preflight, then two probes, then the verdict.
+
+    ``collect`` is the existing role collector, injected for the command tests.
+    It is called only after every preflight check passes, so a refusal provably
+    starts nothing.
+    """
+    refusal = parity_preflight(request)
+    if refusal is not None:
+        return ParityOutcome(outcome="preflight_refused", preflight=refusal[0])
+    manifest = parity_manifest(request)
+    candidates = parity_role_candidates(request, manifest)
+    transport = RoleTransport(network=request.network, timeout_s=request.timeout_s)
+    collector = collect or (lambda candidate, surface: collect_role_evidence(candidate, transport=surface))
+    reports = {
+        role: collector(candidate, transport)
+        for role, candidate in candidates.items()
+    }
+    comparison = compare_role_reports(reports.get(API_ROLE), reports.get(WORKER_ROLE), manifest)
+    return ParityOutcome(
+        outcome="parity_ok" if comparison["ok"] else "parity_failed",
+        comparison=comparison,
+    )

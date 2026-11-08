@@ -595,12 +595,35 @@ report carries: `artifact_id`, the wheel `sha256`, the wheel `version`, and the
 **API and worker role parity.** The wheel stages answer what the artefact
 carries, not whether the deployed API and worker images run the same candidate.
 The same harness exposes that as a **separate** invocation —
-`collect_role_evidence` probes one role per image (no checkout mount,
-`--network none`) and `compare_role_reports` refuses a source-shadowed role or a
-disagreeing artefact, processor, queue, migration head or staging handshake. It
-is not run by the wheel check above; the live image run is operator-owned, and
-the harness ships the ready commands and the parity logic covered by the default
-suite.
+`collect_role_evidence` probes one role per image (no checkout mount) and
+`compare_role_reports` refuses a source-shadowed role or a disagreeing artefact,
+processor, queue, migration head or staging handoff. It is not run by the wheel
+check above; the live image run is operator-owned, and the harness ships the
+ready commands and the parity logic covered by the default suite.
+
+**The 045 → 046 handoff.** `run_role_parity` (task 067) is the one operator
+command that wires an accepted 045 capture into the 046 parity check:
+
+1. It reads the **accepted** `mkobi.installed-release-evidence/v1` document —
+   the `--json` stdout of the installed release check above — and the explicit
+   G-B07 candidate inputs.
+2. Before starting any probe it refuses, with a distinct `preflight_refused`
+   outcome, an unreadable or non-passing document, a candidate id that differs
+   from the document's, missing or malformed resource digests, a role image that
+   is a mutable tag rather than `@sha256:`-pinned, a missing owned network, a
+   missing owned database configuration, a missing staging identity and a
+   non-finite timeout. A refused run invokes no container at all.
+3. It binds both role commands to the same validated contract — the same
+   digest-pinned images, owned network, database coordinates and shared staging
+   volume — so no digest map is typed by hand and both probes receive identical
+   evidence.
+4. It reports either `parity_ok` or `parity_failed` with the comparator's
+   stable reason codes. Database credentials travel only as forwarded `--env`
+   values and never appear in the report.
+
+Candidate provisioning and authorization remain with Codex; this command
+verifies only what an operator supplies.
+
 
 ### Worker sizing run is a bounded, manifest-validated CLI
 
