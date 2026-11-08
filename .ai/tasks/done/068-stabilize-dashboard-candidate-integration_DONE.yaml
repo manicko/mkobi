@@ -1,0 +1,20 @@
+id: '068'
+title: Stabilize the dashboard candidate interaction test group
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['055']
+source_reference: .ai/plans/32-theiss-runtime-gate-followups.md
+source_section: Findings and next implementation batch
+files:
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+changes:
+  - Reproduce and time the paged candidate and action integration group with one worker. The validation run saw the beyond-200 case time out, the next union case miss the audience option, both reserved-name cases time out, and the deferred select-all context case time out.
+  - Keep the full logical inventory only where offsets 100 and 200 or select-all union behavior require it. Use small response-shaped fixtures for reserved-name, cancellation and other cases. In the beyond-200 case use explicitly controlled page responses or settled page state instead of opening the 200-item menu just to observe the first page.
+  - Scope option queries to the active listbox. Settle or cancel pending mock requests before teardown so a timed-out test cannot affect the next case. Preserve request-shape, persisted selection, keyboard and cancellation assertions. Keep production behavior and existing timeout settings.
+acceptance_criteria:
+  - The focused group and the combined ManagedDashboardView and ManagedDashboardFilters selection each pass twice with one worker, with no retries. Record exact failed IDs and evidence if a failure remains.
+  - The test still proves offsets 100 and 200, no chart request during paging, late selection, removal of an off-page value, legal reserved-looking names, and abort on context replacement.
+tests_to_run:
+  - From frontend run npm run test -- --run src/features/dashboards/__tests__/ManagedDashboardView.test.tsx src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx --coverage.enabled=false --maxWorkers=1.

@@ -233,10 +233,25 @@ function renderView(dashboard = makeDashboard(), headerActions?: ManagedHeaderAc
     rerenderDashboard: (detail: DashboardDetail, metadataError?: Error) => result.rerender(view(detail, metadataError)) }
 }
 
+/**
+ * Open ``label``'s menu and return that control's own listbox.
+ *
+ * MUI names each popup list with the label of the ``Select`` that owns it, so
+ * the menu is addressed by name instead of "any listbox on the page". A menu
+ * that is still closing from a neighbouring control therefore cannot satisfy an
+ * option query meant for this one.
+ */
+async function openListbox(label: string): Promise<HTMLElement> {
+  const user = userEvent.setup()
+  const trigger = await screen.findByRole('combobox', { name: label })
+  await user.click(trigger)
+  return screen.findByRole('listbox', { name: label })
+}
+
 async function choose(label: string, value: string) {
   const user = userEvent.setup()
-  await user.click(await screen.findByRole('combobox', { name: label }))
-  await user.click(await screen.findByRole('option', { name: value }))
+  const listbox = await openListbox(label)
+  await user.click(await within(listbox).findByRole('option', { name: value }))
 }
 
 async function expectChart() {
@@ -248,6 +263,13 @@ const brandCandidates = [
   ...Array.from({ length: 205 }, (_, index) => `brand-${String(index).padStart(3, '0')}`),
   '__select_all__', '__clear_all__',
 ]
+
+/**
+ * A short inventory that still exercises select-all union and the reserved
+ * names, used wherever the case does not depend on paging past 100.
+ */
+const smallBrandCandidates = ['brand-000', 'brand-001', '__select_all__', '__clear_all__']
+
 function makeBrandsDashboard(): DashboardDetail {
   const dashboard = makeDashboard()
   const snapshot = dashboard.config.package_binding!.snapshot
@@ -259,10 +281,20 @@ function makeBrandsDashboard(): DashboardDetail {
   return dashboard
 }
 
-function selectionResponse(request: DashboardPackageQueryRequest): DashboardPackageQueryResponse {
+/**
+ * Option pages over an explicit inventory, shaped exactly like the server page.
+ *
+ * Paging cases pass the full inventory; cases that only prove selection,
+ * reserved names or cancellation pass the short one, so they never render a
+ * 200-item list and never need to poll a large menu under load.
+ */
+function pagedSelectionResponse(
+  inventory: readonly string[],
+  request: DashboardPackageQueryRequest,
+): DashboardPackageQueryResponse {
   const response = makeResponse(request)
   const selected = request.display_brands ?? []
-  const candidates = brandCandidates.filter((value) => !selected.includes(value))
+  const candidates = inventory.filter((value) => !selected.includes(value))
   const control = request.options?.find((option) => option.control_id === 'brands')
   const offset = control?.offset ?? 0
   const limit = control?.limit ?? 100
@@ -271,9 +303,14 @@ function selectionResponse(request: DashboardPackageQueryRequest): DashboardPack
     {
       control_id: 'brands', offset, limit, total_count: candidates.length,
       values: candidates.slice(offset, offset + limit).map((value) => ({ value, label: `Label ${value}` })),
-      validity: { control_id: 'brands', valid: selected.filter((value) => ['saved', ...brandCandidates].includes(value)), invalid: [] },
+      validity: { control_id: 'brands', valid: selected.filter((value) => ['saved', ...inventory].includes(value)), invalid: [] },
     },
   ] }
+}
+
+/** The full-inventory page, for the default mock of the paging suite. */
+function selectionResponse(request: DashboardPackageQueryRequest): DashboardPackageQueryResponse {
+  return pagedSelectionResponse(brandCandidates, request)
 }
 
 function storedBrands(): string[] {
@@ -283,9 +320,9 @@ function storedBrands(): string[] {
 
 async function toggleBrand(label: string) {
   const user = userEvent.setup()
-  await user.click(await screen.findByRole('combobox', { name: 'Display brands' }))
-  await user.click(await screen.findByRole('option', { name: label }))
-  expect(screen.getByRole('listbox')).toContainElement(document.activeElement as HTMLElement)
+  const listbox = await openListbox('Display brands')
+  await user.click(await within(listbox).findByRole('option', { name: label }))
+  expect(listbox).toContainElement(document.activeElement as HTMLElement)
   await user.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
 }
@@ -418,10 +455,12 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
   }, 15_000)
 
   it.each(['__select_all__', '__clear_all__'])('deliberately selects legal source value %s without invoking an action', async (value) => {
-    const candidates = brandCandidates.slice()
-    // Put legal source strings on the first page for deliberate menu selection.
+    // The reserved-looking names are legal source values; the union and paging
+    // paths are covered by the select-all and beyond-200 cases, so this one runs
+    // over a short inventory and never renders a large menu.
+    const inventory = smallBrandCandidates.slice()
     post.mockImplementation((_url, request) => {
-      const response = selectionResponse(request)
+      const response = pagedSelectionResponse(inventory, request)
       const page = response.options.find((option) => option.control_id === 'brands')!
       page.values = [{ value, label: value }, ...page.values.filter((option) => option.value !== value)]
       return Promise.resolve({ data: response })
@@ -434,7 +473,7 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     expect(storedBrands()).toEqual(['saved', value])
     expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual(['saved', value].sort())
     expect(post.mock.calls.some((call) => call[1].options?.[0].limit === 200)).toBe(false)
-    expect(brandCandidates).toEqual(candidates)
+    expect(inventory).toEqual(smallBrandCandidates.slice())
   })
 
   it.each(['select_all', 'load_more'] as const)('keeps a %s error attached after busy ends and retries successfully', async (kind) => {
@@ -461,8 +500,8 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument())
     if (kind === 'select_all') await waitFor(() => expect(storedBrands()).toEqual(['saved', ...brandCandidates].sort()))
     else {
-      await user.click(screen.getByRole('combobox', { name: 'Display brands' }))
-      expect(screen.getByRole('option', { name: 'Label brand-199' })).toBeInTheDocument()
+      const listbox = await openListbox('Display brands')
+      expect(within(listbox).getByRole('option', { name: 'Label brand-199' })).toBeInTheDocument()
       await user.keyboard('{Escape}')
     }
   }, 15_000)
@@ -478,7 +517,7 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
         signal = config.signal
         return new Promise((done) => { resolve = done })
       }
-      return Promise.resolve({ data: selectionResponse(request) })
+      return Promise.resolve({ data: pagedSelectionResponse(smallBrandCandidates, request) })
     })
     renderView(makeBrandsDashboard())
     await choose('Audience', 'Adults 18+')
@@ -488,7 +527,7 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     await user.click(screen.getByRole('button', { name: 'Clear' }))
     await expectChart()
     expect(signal?.aborted).toBe(true)
-    act(() => { resolve({ data: selectionResponse(pendingRequest) }) })
+    act(() => { resolve({ data: pagedSelectionResponse(smallBrandCandidates, pendingRequest) }) })
     await waitFor(() => expect(storedBrands()).toEqual([]))
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
@@ -519,8 +558,9 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Select all' })).toBeEnabled())
     expect(storedBrands()).toEqual(['saved'])
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('combobox', { name: 'Display brands' }))
-    expect(screen.queryByRole('option', { name: 'Label brand-199' })).not.toBeInTheDocument()
+    await user.click(await screen.findByRole('combobox', { name: 'Display brands' }))
+    const listbox = await screen.findByRole('listbox', { name: 'Display brands' })
+    expect(within(listbox).queryByRole('option', { name: 'Label brand-199' })).not.toBeInTheDocument()
     await user.keyboard('{Escape}')
   })
 
@@ -532,7 +572,7 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     const dashboard = makeBrandsDashboard()
     if (change === 'first_publication') dashboard.config.package_data_state!.published_revision = null
     post.mockImplementation((_url, request, config) => {
-      const response = selectionResponse(request)
+      const response = pagedSelectionResponse(smallBrandCandidates, request)
       if (change === 'first_publication') response.generation.published_revision = null
       if (request.options?.[0].limit === 200) {
         pendingRequest = request
@@ -555,7 +595,7 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
       view.rerenderDashboard(next)
     }
     expect(signal?.aborted).toBe(true)
-    act(() => { resolve({ data: selectionResponse(pendingRequest) }) })
+    act(() => { resolve({ data: pagedSelectionResponse(smallBrandCandidates, pendingRequest) }) })
     await waitFor(() => expect(storedBrands()).toEqual(['saved']))
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
@@ -567,7 +607,7 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
       if (request.options?.[0].limit === 200 && request.options[0].offset === 0) {
         return new Promise((resolve) => { pending.push({ request, signal: config.signal, resolve }) })
       }
-      return Promise.resolve({ data: selectionResponse(request) })
+      return Promise.resolve({ data: pagedSelectionResponse(smallBrandCandidates, request) })
     })
     renderView(makeBrandsDashboard())
     await choose('Audience', 'Adults 18+')
@@ -579,11 +619,11 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     await user.click(screen.getByRole('button', { name: 'Select all' }))
     await waitFor(() => expect(pending).toHaveLength(2))
     expect(pending[0].signal?.aborted).toBe(true)
-    act(() => { pending[0].resolve({ data: selectionResponse(pending[0].request) }) })
+    act(() => { pending[0].resolve({ data: pagedSelectionResponse(smallBrandCandidates, pending[0].request) }) })
     expect(screen.getByRole('button', { name: 'Select all' })).toBeDisabled()
     expect(pending[1].signal?.aborted).toBe(false)
-    act(() => { pending[1].resolve({ data: selectionResponse(pending[1].request) }) })
-    await waitFor(() => expect(storedBrands()).toEqual(brandCandidates.slice().sort()))
+    act(() => { pending[1].resolve({ data: pagedSelectionResponse(smallBrandCandidates, pending[1].request) }) })
+    await waitFor(() => expect(storedBrands()).toEqual(smallBrandCandidates.slice().sort()))
   })
 
   it('refuses an oversized complete candidate relation without committing a truncated selection', async () => {
