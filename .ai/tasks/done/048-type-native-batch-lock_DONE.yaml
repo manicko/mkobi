@@ -1,0 +1,21 @@
+id: "048"
+title: "Type the platform-specific staging lock"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: []
+source_reference: .ai/problems/03_f11_remediation_residual_problems.md
+source_section: "P-01"
+description: "Resolve the four Linux mypy attribute errors in the Windows lock branch."
+files:
+  - path: src/mkobi/utils/batch_staging.py
+    targets:
+      - {type: method, name: "BatchStaging.namespace_lock"}
+changes:
+  - "Use a direct msvcrt import under a mypy-recognized sys.platform == 'win32' branch and use the same platform narrowing for unlock. Keep fcntl on POSIX."
+  - "Preserve the lock file identity, descriptor lifetime, contention classification and unlock behavior. Keep the current native lock implementation on each platform."
+acceptance_criteria:
+  - "Linux mypy reports no errors for batch_staging.py. Native namespace-lock contention, cleanup and sentinel tests pass on Linux and the Windows subset passes when the native environment is available."
+tests_to_run:
+  - "Run the container typecheck and focused test_batch_staging.py and test_batch_namespace_cleanup.py suites. Run the native Windows lock subset where supported."

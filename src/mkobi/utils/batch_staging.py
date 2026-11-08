@@ -2,6 +2,7 @@
 
 import os
 import importlib
+import sys
 import time
 from contextlib import contextmanager
 from collections.abc import Callable, Iterator
@@ -105,7 +106,7 @@ class BatchStaging:
                 os.write(descriptor, b"\0")
             os.lseek(descriptor, 0, os.SEEK_SET)
             try:
-                if os.name == "nt":
+                if sys.platform == "win32":
                     import msvcrt
                     msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
                 else:
@@ -121,7 +122,7 @@ class BatchStaging:
         finally:
             if acquired:
                 os.lseek(descriptor, 0, os.SEEK_SET)
-                if os.name == "nt":
+                if sys.platform == "win32":
                     import msvcrt
                     msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
                 else:
