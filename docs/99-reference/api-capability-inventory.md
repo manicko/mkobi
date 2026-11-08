@@ -24,7 +24,12 @@ This is the single map from a capability to its endpoint, authorization gate,
 response contract, and the pytest module that verifies it without a browser. A
 coding agent should never have to hand-audit the route modules or the test tree
 to learn what is callable, how it is gated, or how to verify it. Every mounted
-operation of the FastAPI application is listed here, grouped by API area.
+operation of the FastAPI application is listed here, grouped by API area. The
+client-side capabilities that have **no** backend operation (managed export, the
+managed batch controller, and the Theiss verification harnesses) are mapped in
+[Client-Side Capabilities](#client-side-capabilities-no-backend-operation) so
+the parity question — "what can an agent call instead of a click?" — has an
+answer here too.
 
 The tables are curated from a generator that walks the live application
 (`create_app()`); the companion machine-readable file
@@ -54,6 +59,7 @@ produced by the same generator and must be regenerated, never hand-edited.
 | **DQ** | Data Query — reads or derives data |
 | **SI** | State Inspection — exposes runtime/processing state |
 | **P** | Presentation Interaction — client-side only; no API parity obligation |
+| **CL** | Client Callable — a frontend module function or hook, not an HTTP operation; listed in [Client-Side Capabilities](#client-side-capabilities-no-backend-operation) so the parity question is answerable from this file |
 
 ## Authorization Gates
 
@@ -206,7 +212,14 @@ dependency callables in `src/mkobi/api/deps.py` is:
 > **MG-1** — package provisioning (`preview`/`apply`) is an API-only admin surface
 > by design (no UI provisioning screen; the packaged definitions are provisioned
 > by callers, not by a frontend screen). It is not a "missing" capability.
-> Managed-field mutation is blocked by `ManagedDashboardGuard`.
+> Managed-field mutation is blocked by `ManagedDashboardGuard`. The Python
+> package CLI (`python -m mkobi.dashboard_packages`) is **not** a provisioning
+> path: it accepts only the `validate` subcommand (`__main__.py`), which validates
+> a packaged definition without opening a database. Programmatic provisioning is a
+> `DashboardPackageService.preview` / `.apply` call or the two routes above.
+> The packaged Theiss resource is version `2.0.0` and declares
+> `entity_scope_v2`; the resource files are
+> `src/mkobi/dashboard_packages/theiss/{manifest,charts,filters,layout,processing,metrics}.json`.
 
 ### Managed query (per-dashboard package query)
 
@@ -225,6 +238,17 @@ dependency callables in `src/mkobi/api/deps.py` is:
 | POST | `/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/load` | service:ingestion-batch(edit) | `BatchStatus` | BO | `tests/dashboard_packages/test_batch_api.py`, `tests/dashboard_packages/test_batch_publication.py`, `tests/dashboard_packages/test_batch_recovery.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
 | POST | `/api/v1/dashboards/{dashboard_id}/ingestion-batches/{batch_id}/cancel` | service:ingestion-batch(edit) | `BatchStatus` | BO | `tests/dashboard_packages/test_batch_api.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
 | DELETE | `/api/v1/dashboards/{dashboard_id}/data` | service:ingestion-batch(edit) | `BatchClearResult` | BO | `tests/dashboard_packages/test_batch_api.py`, `tests/dashboard_packages/test_agent_parity_scenarios.py` |
+
+> **Who calls these routes.** Three client layers share them, in increasing
+> abstraction: the raw HTTP routes (this table, Recipe 8 of the
+> [playbook](agent-verification-playbook.md)), the typed callables in
+> `frontend/src/features/upload/api/ingestionBatchApi.ts`, and the single-owner
+> controller `createManagedBatchController` in
+> `frontend/src/features/upload/model/useManagedBatchController.ts`. All three
+> observe the same server authority; only the controller applies the UI's timing
+> policy (bounded polling, one create, sequential member uploads, one finalize,
+> single-send Load/Cancel, explicit clear). No operation was added or renamed by
+> the Theiss V2 resource work — the backend was already complete.
 
 ### Legacy upload and processing status
 
@@ -277,6 +301,71 @@ dependency callables in `src/mkobi/api/deps.py` is:
 > outside this inventory; it is the client-side landing/catch-all, not an API
 > capability.
 
+## Client-Side Capabilities (no backend operation)
+
+These capabilities are implemented in `frontend/src/` and verified by Vitest, not
+pytest. They are listed because the Agent-First rule is about the *capability*,
+not the transport: the same module function is what the UI button calls and what a
+headless test calls, so every behaviour below is testable without a browser. No
+HTTP operation is added by any of them; the only network traffic is the
+already-listed managed routes.
+
+| Capability | Callable (module) | Class | Backend operations used | Verified by |
+|---|---|---|---|---|
+| Capture the versioned export snapshot | `captureManagedExportSnapshot` (`features/dashboards/model/managedDashboardExportSnapshot.ts`) | CL | none — projects already-accepted query state; issues no request | `frontend/src/features/dashboards/model/managedDashboardExportSnapshot.test.ts` |
+| Export one chart as PNG | `createManagedExportCommands(...).exportManagedChartPng` (`features/dashboards/model/managedDashboardExport.ts`); wired by `useManagedChartPngAction` (`ui/managed/useManagedChartPngAction.ts`) | CL | none — reads cached query results | `managedDashboardExport.test.ts`, `ui/managed/ManagedChartPngAction.test.tsx`, `__tests__/ManagedChartCard.test.tsx` |
+| Export the dashboard as PDF | `createManagedExportCommands(...).exportManagedDashboardPdf` (`model/managedDashboardExport.ts`); wired by `useManagedDashboardPdfAction` (`ui/managed/useManagedDashboardPdfAction.tsx`) | CL | none — client-side encoding | `ui/managed/useManagedDashboardPdfAction.test.tsx`, `ui/managed/managedDashboardPdf.test.ts`, `model/managedDashboardPdfPlan.test.ts` |
+| Render a chart image offscreen | `createManagedChartExportRenderer` (`ui/charts/managedChartExportRenderer.ts`) | CL | none | `ui/charts/managedChartExportRenderer.test.ts` |
+| Write PNG snapshot metadata (iTXt `mkobi.export.snapshot.v1`) | `insertManagedPngSnapshotMetadata` (`model/managedPngMetadata.ts`) | CL | none | `model/managedPngMetadata.test.ts` |
+| Plan PDF pages (A3 landscape, 9pt label floor, ≤24 pages) | `planManagedPdfPages` (`model/managedDashboardPdfPlan.ts`) | CL | none | `model/managedDashboardPdfPlan.test.ts` |
+| Encode dashboard PDF in the browser (`pdfmake@0.3.13`) | `createManagedDashboardPdfEncoder` (`ui/managed/managedDashboardPdf.ts`); PDF `info.MKOBIExportSnapshotV1` = the same snapshot string | CL | none | `ui/managed/managedDashboardPdf.test.ts` |
+| Drive the managed ingestion batch | `createManagedBatchController` (`features/upload/model/useManagedBatchController.ts`), exported from `features/upload/index.ts` | CL | the seven [ingestion-batch operations](#ingestion-batches-managed-seven-operations) and `DELETE …/data` | `features/upload/model/__tests__/useManagedBatchController.test.ts` + `managedBatch{Admission,Clear,Observation,OverlapAndStop,State,Persistence}.test.ts` |
+| Type the ingestion-batch routes | `ingestionBatchApi` (`features/upload/api/ingestionBatchApi.ts`) — one callable per route, no retry, no replay | CL | the seven ingestion-batch operations | `features/upload/api/__tests__/ingestionBatchApi.test.ts` |
+| Fence the dashboard after a data write | `refreshAfterBatch`, `acceptClearResult`, `reconcileCurrentData` (`features/dashboards/api/managedDashboardApi.ts`) | CL | `POST …/package-query` (forced refetch) | `__tests__/managedDashboardFence.test.tsx`, `__tests__/dashboardApi.queryKey.test.tsx` |
+| Scope saved V2 control selections | `readManagedV2SavedControls` / `writeManagedV2Selections` / `restoreManagedV2Selections` (`model/managedDashboardState.ts`), keyed by actor + dashboard + epoch; legacy fingerprint-only records are ignored | CL | none | `model/__tests__/managedV2SelectionScope.test.ts` |
+
+Notes:
+
+- **Export is client-side.** PNG rendering is a Plotly `toImage` call against an
+  offscreen `-5000px` host the library owns; the snapshot metadata is written into
+  the PNG `iTXt` chunk (uncompressed, keyword `mkobi.export.snapshot.v1`) and
+  into the PDF `info.MKOBIExportSnapshotV1` key. The PDF is encoded in the
+  browser by `pdfmake@0.3.13` with the bundled Roboto fonts (format-4 cmap, as
+  shipped). There is no server-side export endpoint, none is planned as part of
+  this surface, and no route in this file performs an export. `pdfmake` is a
+  frontend-only dependency and is imported lazily, so the PDF chunk and its font
+  bundle stay out of the dashboard's initial graph.
+- **One in-flight export.** The commands hold a single browser-work reservation;
+  a second request is refused `busy` unless it asks to be `deferred`. Every
+  refusal is a typed reason returned without bytes — never a partial PNG or PDF.
+- **Batch parity.** The controller is the single owner of one
+  actor/dashboard/session-revision lane; a second creation is refused
+  `already_owned`. `byte 100` of a local member transfer is not completion:
+  completion comes only from the server `BatchStatus`. Load, Cancel and clear are
+  explicit commands, never issued on hide or navigation.
+- The controller and the export commands are framework-agnostic cores; the React
+  hooks and components above are thin wiring over them.
+
+## Verification harnesses without an HTTP client
+
+`tests/dashboard_packages/` also carries five Python harnesses that prove package
+behaviour headlessly. They are not API operations; each runs in-container via
+`.\Makefile.ps1 test-select tests/dashboard_packages -q` (the Windows host lacks
+`libmagic`).
+
+| Harness | What it proves | Entry point / test |
+|---|---|---|
+| `theiss_v2_live_fixture.py` | Emits a deterministic DV2 live fixture (CSV + `expected.json` + the four trusted overrides) with no DB, service or network. | `test_theiss_v2_live_fixture.py` |
+| `theiss_v2_live_checks.py` | Headless scoped HTTP probe over the public batch and query routes; drives requests through an injected client so request construction is proved without a socket. | `test_theiss_v2_live_checks.py` |
+| `theiss_installed_release_check.py` | Builds the wheel from a synthetic copy, installs it into a fresh venv, and asserts the six Theiss JSON resources load **outside** the checkout. Reports the known empty-wheel defect (see [Testing → Known deliberate red](../06-backend/testing.md#known-deliberate-red-signals)); it never fixes it. | `test_theiss_installed_release_check.py` |
+| `theiss_measure_sources.py` | Read-only capacity probe over a bounded source inventory; reuses `ManagedBatchSettings` limits and adds no production constant. The real 35-file inventory does not exist, so the tests drive a **synthetic** corpus; real capacity evidence stays Codex-owned (`G-SIZING`). | `test_theiss_measure_sources.py` |
+| `theiss_v2_value_oracle.py` | Independent arithmetic oracle for Theiss V2 chart values: it imports no production reduction path (its import allow-list is asserted) and re-derives every expected number in plain grouped arithmetic over Polars. | `test_theiss_v2_value_oracle.py` |
+
+
+
+These two annotations are recorded so future audits do not misreport existing
+design as a gap (migration plan validation §C.4).
+
 ## Design Annotations Required by the Audit
 
 These two annotations are recorded so future audits do not misreport existing
@@ -298,9 +387,22 @@ Current counts (for cross-reference; corrected per the migration plan validation
 | Location | Count |
 |---|---|
 | `tests/test_*.py` (root) | 93 |
-| `tests/dashboard_packages/test_*.py` | 24 (plus `conftest.py`, `query_fixtures.py`) |
+| `tests/dashboard_packages/test_*.py` | 33 (plus `conftest.py`, `query_fixtures.py`, and five harness modules: `theiss_v2_live_fixture.py`, `theiss_v2_live_checks.py`, `theiss_installed_release_check.py`, `theiss_measure_sources.py`, `theiss_v2_value_oracle.py`) |
 | `tests/api/` | 1 |
 | `tests/core/` | 1 |
+
+One module in `tests/dashboard_packages/` is a deliberate red:
+`test_theiss_installed_release_check.py::test_release_acceptance_reports_the_empty_packaging_defect`
+reports an open packaging defect (see
+[Testing → Known deliberate red](../06-backend/testing.md#known-deliberate-red-signals)).
+A targeted run over `tests/dashboard_packages` therefore ends `1 failed, N passed`
+while the defect is open; that one failure is the report, not a flake.
+
+> The operation tables above are **not** affected by that defect and were not
+> changed by the Theiss V2 resource work: no route was added, renamed or removed
+> by the 025–029 tasks. The client-side export and batch-controller surface they
+> added is recorded in
+> [Client-Side Capabilities](#client-side-capabilities-no-backend-operation).
 
 ## Machine-Readable Companion
 
@@ -350,7 +452,13 @@ by `(path, method)`. Two consecutive runs produce byte-identical output.
 - [Error handling guide](error-handling-guide.md) — RFC 7807 error contracts.
 - [Agent verification playbook](agent-verification-playbook.md) — the executable
   recipes for calling each capability end-to-end without a browser.
-- [Testing](../06-backend/testing.md) — the browserless verification tiers and
-  per-run test databases.
+- [Testing](../06-backend/testing.md) — the browserless verification tiers,
+  per-run test databases, and the known deliberate reds (packaging defect, 028
+  blocker).
+- [Frontend Architecture → Managed V2 surface](../07-frontend/architecture.md#managed-v2-surface)
+  — the export commands, the managed batch controller and the cache fence that
+  back the client-side table above.
+- [Upload UI](../07-frontend/upload-ui.md) — the legacy upload modal and the
+  managed batch dialog over the seven ingestion-batch routes.
 - [Access control](../08-security/access-control.md) — the authorization model
   behind the gates above.

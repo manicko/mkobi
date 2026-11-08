@@ -259,7 +259,18 @@ Notes:
   `VALIDATION_ERROR` (`"Only an existing instance of the same package can be
   synchronized"`). Subsequent applies pass the bound `dashboard_id` to sync; the
   result's `changed` is `false` when nothing moved.
-- `preview` is read-only. `apply` owns the single commit.
+- `preview` issues no `apply` commit; it returns the diff for the target dashboard.
+  `apply` owns the single commit.
+- **Programmatic provisioning is a service call or the two routes above — never a
+  CLI.** `python -m mkobi.dashboard_packages` accepts only the `validate`
+  subcommand (`src/mkobi/dashboard_packages/__main__.py`); it validates a packaged
+  definition without opening a database and does not provision anything. In Python
+  use `DashboardPackageService.preview` / `DashboardPackageService.apply`. The
+  integration test
+  `tests/dashboard_packages/test_package_v2_resource.py` uses that service path to
+  assert the packaged Theiss resource is version `2.0.0`, that its definition hash
+  changed, that the retained-data hash did **not**, and that a second apply reports
+  `changed: false`.
 - `acknowledge_data_invalidation` must be `true` when a retained-semantics change
   would invalidate published data; otherwise the apply is refused.
 - **Managed-write guards:** direct `PUT /dashboards/{id}` of a package-owned
@@ -531,6 +542,58 @@ Notes:
 
 ---
 
+## Recipe 13 — Client-side capabilities (export, managed batch controller)
+
+**Purpose.** The capabilities an agent reaches without an HTTP call: exporting a
+chart PNG or the dashboard PDF, and driving a managed ingestion batch through the
+single-owner controller. This recipe exists because these are the parity anchors
+that cannot be verified by a request/response pair — they are verified by fetching
+the module and calling it. The callable → test map is
+[API capability inventory → Client-Side Capabilities](api-capability-inventory.md#client-side-capabilities-no-backend-operation).
+
+**Where they run.** Both are browser-targeted: the export pipeline needs the
+Plotly `toImage` canvas and the `pdfmake` browser bundle, and the controller needs
+`sessionStorage` for its write-intent record. They are therefore verified by
+Vitest, host-native, not by pytest inside `test-app`:
+
+```powershell
+npm --prefix frontend run test -- src/features/dashboards/model/managedDashboardExport.test.ts src/features/upload/model/__tests__/useManagedBatchController.test.ts --coverage.enabled=false --maxWorkers=1
+```
+
+**Export — what to assert.**
+
+- `createManagedExportCommands(ports)` returns `exportManagedChartPng` and
+  `exportManagedDashboardPdf`; both take an already-accepted capture and return a
+  typed artifact or a typed refusal with no bytes.
+- One export may be in flight: a second call is refused `busy` unless it is
+  `deferred`, in which case it queues.
+- The PNG carries exactly one `iTXt` chunk, keyword `mkobi.export.snapshot.v1`,
+  holding the snapshot from `captureManagedExportSnapshot`. The PDF carries the
+  same string under `info.MKOBIExportSnapshotV1`.
+- The PDF is planned (≤2 charts per page, 9 pt label floor, ≤24 pages) and encoded
+  in the browser. There is no server-side export call to make: a recipe that
+  "exports via the API" does not exist and would be wrong.
+
+**Managed batch — what to assert.**
+
+- `createManagedBatchController` yields one owner per
+  actor/dashboard/session-revision; a second creation is refused `already_owned`.
+- The controller's network work is exactly the seven
+  [ingestion-batch operations](api-capability-inventory.md#ingestion-batches-managed-seven-operations);
+  it never retries and never replays a write whose outcome is unknown. Recipe 8
+  covers the same routes directly over HTTP if a raw client is what you need.
+- `byte 100` of a local transfer is not completion; only the server `BatchStatus`
+  completes a member, a load or a batch.
+- Hide and navigation never issue Load or Cancel; clear requires an explicit
+  confirmation and a dashboard permission of EDIT or ADMIN.
+
+**Twin tests.**
+`frontend/src/features/dashboards/model/managedDashboardExport.test.ts`,
+`frontend/src/features/dashboards/ui/managed/useManagedDashboardPdfAction.test.tsx`,
+`frontend/src/features/upload/model/__tests__/useManagedBatchController.test.ts`.
+
+---
+
 ## Smoke validation record
 
 Each recipe family above was **live-validated once on 2026-10-30** against the
@@ -579,7 +642,10 @@ remained in the test cluster) and the scratch container was removed.
 ## Related Docs
 
 - [API capability inventory](api-capability-inventory.md) — endpoint, gate,
-  response model, and twin test per operation (this playbook's backbone).
+  response model, and twin test per operation (this playbook's backbone), plus the
+  client-side capabilities and the Python verification harnesses.
+- [Testing](../06-backend/testing.md) — per-run databases, the browserless
+  verification tiers, and the two known deliberate red signals.
 - [Error handling guide](error-handling-guide.md) — RFC 7807 contracts and codes.
 - [Swagger UI guide](swagger.md) — the interactive OpenAPI surface per tier.
 - [Testing](../06-backend/testing.md) — per-run databases and the browserless

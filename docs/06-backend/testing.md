@@ -31,11 +31,16 @@ The project uses **pytest** as its testing framework with async support via `pyt
 
 ## Test Structure
 
-The suite holds **119 test modules**: 93 at the root of `tests/`, 24 in
+The suite holds **128 test modules**: 93 at the root of `tests/`, 33 in
 `tests/dashboard_packages/`, one in `tests/api/`, and one in `tests/core/`, plus
 the shared `tests/conftest.py`. `tests/api/` and `tests/core/` group modules that
 mirror the corresponding `src/mkobi/` subpackages. The tree below is the full
-root inventory; `tests/dashboard_packages/` is not expanded here.
+root inventory; `tests/dashboard_packages/` is not expanded here — besides its API,
+service and package suites it carries five headless harness modules
+(`theiss_v2_live_fixture.py`, `theiss_v2_live_checks.py`,
+`theiss_installed_release_check.py`, `theiss_measure_sources.py`,
+`theiss_v2_value_oracle.py`), catalogued in
+[API capability inventory → Verification harnesses](../99-reference/api-capability-inventory.md#verification-harnesses-without-an-http-client).
 
 The agent-first guards live beside the code they police. The meta-test
 `tests/test_agent_entry_documentation.py` (select with `-k agent_entry`) fails
@@ -437,9 +442,84 @@ request shares the session, so the guard sees the pending deletes, and the fixtu
 SAVEPOINT rollback restores those rows for every later test. It asserts its own state
 by selecting the uuid-suffixed addresses it created, never a global row count.
 
+## Known deliberate red signals
+
+Two non-green signals are expected on this repository. They are documented so a
+future maintainer does not read them as random failures, flakes, or a broken
+branch. Neither is fixed by "making the test pass".
+
+| Signal | Where it appears | Status | Tracking |
+|---|---|---|---|
+| Packaging defect red | `tests/dashboard_packages/test_theiss_installed_release_check.py::test_release_acceptance_reports_the_empty_packaging_defect` fails | **Open defect** — the published wheel is empty | [Open defect — the built wheel ships no package](#open-defect--the-built-wheel-ships-no-package) |
+| Task 028 blocker | no code or test change; `.ai/tasks/todo/028-apply-approved-import-bounds.md` stays `status: blocked` | **Blocked on an external input** — the Codex-owned `G-SIZING` sizing manifest does not exist | `.ai/plans/27-theiss-dv2-task-batch-roadmap.md` §2 and §3.2 |
+
+Consequences for a targeted run:
+
+- `.\Makefile.ps1 test-select tests/dashboard_packages -q` ends `1 failed, N passed`
+  while the defect is open. The one failure is the packaging report.
+- The full suite (`.\Makefile.ps1 test`) is therefore **not** green: the same module
+  fails there too. Do not suppress or `xfail` it — seeing red is the point of the
+  test until the packaging is fixed.
+- The 028 blocker produces no failing test. Its only evidence commit is a
+  coherence check of the existing limits (`tests/test_config.py`); the sizing
+  manifest it needs is a human/Codex decision, not an implementable change.
+
+### Open defect — the built wheel ships no package
+
+**Symptom.** `pip wheel` of this repository produces a wheel of about 3.9 KB that
+contains the `dist-info` directory and nothing else: zero `.py` files and zero
+`.json` resources. Installed into a clean environment that wheel cannot import
+`mkobi`, and `mkobi.dashboard_packages.theiss` (and its six JSON files) is absent,
+so a packaged deployment cannot load the trusted Theiss resource.
+
+**Cause.** `pyproject.toml` declares
+
+```toml
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["mkobi", "mkobi.*"]
+namespaces = false
+```
+
+while `src/mkobi/` has **no** `__init__.py` (`src/mkobi/settings/` and
+`src/mkobi/workers/` likewise have none). With `namespaces = false`, setuptools
+discovers only regular packages — that is, directories with an `__init__.py` — and
+finds no top-level `mkobi` package, so nothing under `src/mkobi/` is shipped. The
+subpackages that *do* carry an `__init__.py` are never reached because their parent
+is not discovered.
+
+**Why it is masked.** The development and test images install the project
+**editable** (the `uv`/`pyproject.toml` source layout puts `src/` on the import
+path), so `import mkobi` succeeds from the working tree and the container never
+exercises the built wheel. Only the installed-release harness
+(`tests/dashboard_packages/theiss_installed_release_check.py`), which builds the
+wheel from a copy and installs it into a fresh virtual environment outside the
+checkout, observes the real artifact.
+
+**Where the defect is reported.** The failing test named above. It fails loudly
+with the member counts and the `namespaces = false` / missing `__init__.py`
+explanation, and it refuses to pass against the source tree. It is a defect
+report, not a broken assertion.
+
+**Fix (separate packaging task; not part of the Theiss V2 batch).** Choose **one**:
+
+1. Remove `namespaces = false` from `pyproject.toml`, so setuptools discovers
+   `src/mkobi` (and its subpackages) as a namespace package; or
+2. Add `src/mkobi/__init__.py` (and `src/mkobi/settings/__init__.py`,
+   `src/mkobi/workers/__init__.py` if those are intended as regular packages) and
+   keep `namespaces = false`.
+
+Then rebuild the wheel, confirm the six Theiss JSON resources are present
+(`package-data` already declares
+`"mkobi.dashboard_packages.theiss" = ["*.json"]`), and re-run the harness. Only
+then is the installed-wheel evidence for `G-INSTALLED` real. Do **not** patch
+`pyproject.toml` from inside a task that is forbidden to change packaging.
+
 ## Cross-References
 
 - [Backend Architecture](architecture.md) — System architecture and layer responsibilities
 - [Configuration](configuration.md) — Test configuration via environment variables
 - [Logging](logging.md) — Log output during test runs
 - [Database Schema](../09-database/schema-core.md) — Test database structure and migrations
+- [API capability inventory](../99-reference/api-capability-inventory.md) — operation → gate → verifying test, plus the client-side capabilities and the five Python harnesses
+- [Deployment → Packaging](../10-deployment/deployment.md) — the wheel/image build the installed-release harness grades

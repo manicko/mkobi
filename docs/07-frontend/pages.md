@@ -220,6 +220,24 @@ operator's **pre-alias** input, and the client applies no `_{metric_agg}` suffix
 rule to them. See
 [Processing API → Served measure and dimension names](../03-processing/processing-api.md#served-measure-and-dimension-names).
 
+### Managed (packaged) dashboards
+
+A dashboard bound to a packaged definition does not use the elements and flow
+above. Its host is `features/dashboards/ui/managed/ManagedDashboardView.tsx`, which
+renders the packaged controls, the chart cards and two data actions:
+
+| Action | Component | Effect |
+| --- | --- | --- |
+| Export a chart as PNG | `ManagedChartCard` card action (`useManagedChartPngAction`) | Calls `exportManagedChartPng`; no request |
+| Export the dashboard as PDF | V2 header action (`ManagedDashboardPdfAction` over `useManagedDashboardPdfAction`) | Calls `exportManagedDashboardPdf`; client-side encoding |
+| Upload data | `ManagedDashboardActions` → `ManagedBatchUploadModal` | The managed ingestion batch (not the legacy `/upload` route) |
+| Clear data | `ManagedDashboardActions` → `ClearDashboardDataDialog` | One confirmed `DELETE …/data` |
+
+After either data write, the host fences the dashboards cache so the charts and
+filter options never describe the previous data. See
+[Frontend Architecture → Managed V2 surface](architecture.md#managed-v2-surface)
+for the modules and their contracts.
+
 ---
 
 ## 5. User Profile Page (`/profile`)

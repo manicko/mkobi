@@ -13,6 +13,7 @@ related:
   - pages
   - auth-flow
   - upload-ui
+  - api-capability-inventory
 ---
 
 # FSD Project Structure
@@ -59,26 +60,52 @@ frontend/
 │   │   ├── dashboards/                   # Dashboard viewing feature
 │   │   │   ├── index.ts                  # Public API exports
 │   │   │   ├── api/
-│   │   │   │   └── dashboardApi.ts       # Dashboard data fetching
-│   │   │   ├── model/                    # (empty — state via TanStack Query)
+│   │   │   │   ├── dashboardApi.ts       # Legacy dashboard data fetching
+│   │   │   │   └── managedDashboardApi.ts # Managed V2 query, generation guard, cache fence
+│   │   │   ├── model/
+│   │   │   │   ├── managedDashboardState.ts        # V2 control selections (actor/epoch-scoped)
+│   │   │   │   ├── managedDashboardExportSnapshot.ts # The one versioned export projection
+│   │   │   │   ├── managedDashboardExport.ts       # PNG/PDF export commands + reservation
+│   │   │   │   ├── managedPngMetadata.ts           # PNG iTXt snapshot chunk
+│   │   │   │   ├── managedDashboardPdfPlan.ts      # Pure A3 page planner
+│   │   │   │   └── managedExportFilename.ts        # Artifact filename stem
 │   │   │   └── ui/
 │   │   │       ├── DashboardList.tsx     # Dashboard list page (DataGrid table)
-│   │   │       ├── DashboardView.tsx     # Single dashboard view with charts + UploadModal
+│   │   │       ├── DashboardView.tsx     # Legacy dashboard view with charts + UploadModal
+│   │   │       ├── UnmanagedDashboardView.tsx
 │   │   │       ├── DashboardFilters.tsx  # Filter panel component
-│   │   │       └── charts/
-│   │   │           ├── index.ts          # Chart exports
-│   │   │           ├── ChartRenderer.tsx # Main renderer with data conversion logic
-│   │   │           ├── LineChart.tsx     # Line chart (Plotly.js)
-│   │   │           ├── PlotlyChart.tsx   # Generic Plotly wrapper
-│   │   │           └── TableChart.tsx    # Table chart
+│   │   │       ├── charts/
+│   │   │       │   ├── index.ts          # Chart exports
+│   │   │       │   ├── ChartRenderer.tsx # Legacy renderer with data conversion logic
+│   │   │       │   ├── ManagedChartRenderer.tsx     # Managed V2 renderer
+│   │   │       │   ├── managedChartV2Figure.ts       # V2 figure construction
+│   │   │       │   ├── managedChartExportRenderer.ts # Offscreen Plotly PNG adapter
+│   │   │       │   ├── LineChart.tsx     # Line chart (Plotly.js)
+│   │   │       │   ├── PlotlyChart.tsx   # Generic Plotly wrapper
+│   │   │       │   └── TableChart.tsx    # Table chart
+│   │   │       └── managed/              # Managed V2 dashboard host and its actions
+│   │   │           ├── ManagedDashboardView.tsx     # V2 host (header/actions seam)
+│   │   │           ├── ManagedDashboardActions.tsx  # Upload + reset composition
+│   │   │           ├── ClearDashboardDataDialog.tsx # Explicit clear confirmation
+│   │   │           ├── managedDashboardPdf.ts       # Browser pdfmake encoder
+│   │   │           ├── ManagedChartCard.tsx         # Card + PNG action
+│   │   │           └── useManagedBatchLane.ts       # One controller per actor/dashboard
 │   │   │
-│   │   ├── upload/                       # File upload feature
-│   │   │   ├── index.ts                  # Public API exports
+│   │   ├── upload/                       # File upload feature (legacy + managed batch)
+│   │   │   ├── index.ts                  # Public API exports (incl. managed controller)
 │   │   │   ├── api/
-│   │   │   │   └── uploadApi.ts          # File upload and processing status
+│   │   │   │   ├── uploadApi.ts          # Legacy file upload and processing status
+│   │   │   │   └── ingestionBatchApi.ts  # Typed client for the 7 ingestion-batch routes
+│   │   │   ├── model/
+│   │   │   │   ├── managedBatchState.ts       # Pure draft/status rules
+│   │   │   │   ├── managedBatchPersistence.ts # Write-intent + sentinels
+│   │   │   │   └── useManagedBatchController.ts # Single-owner batch controller
 │   │   │   └── ui/
-│   │   │       ├── UploadModal.tsx       # Upload modal dialog (opened from DashboardView)
-│   │   │       └── FileDropzone.tsx      # Drag-and-drop file selector
+│   │   │       ├── UploadModal.tsx       # Legacy upload modal (opened from DashboardView)
+│   │   │       ├── FileDropzone.tsx      # Legacy drag-and-drop file selector
+│   │   │       ├── ManagedBatchUploadModal.tsx # Managed batch dialog
+│   │   │       ├── BatchFileDropzone.tsx # Managed draft file selector
+│   │   │       └── BatchProgress.tsx     # Managed progress/recovery region
 │   │   │
 │   │   ├── users/                        # User profile feature
 │   │   │   ├── index.ts                  # Public API exports
@@ -200,32 +227,48 @@ Do NOT use when:
 
 Chart components (`LineChart`, `TableChart`, `ChartRenderer`, `PlotlyChart`) reside in `features/dashboards/ui/charts/` — they are dashboard-specific UI components tightly coupled to dashboard data models (`GraphDataWithConfig`). A standalone `features/charts/` module is not warranted because:
 - Chart components are presentation-layer elements scoped to dashboard visualization
-- No standalone chart features (export, templates, embedding) currently exist
 - Chart functionality is fully contained within the dashboard rendering pipeline
 - All chart types (bar, pie, line, table) are rendered through `ChartRenderer`, which delegates to `PlotlyChart` (for bar/pie), `LineChart` (for line), and `TableChart` (for table)
+
+**Export lives here too, and it does not create a chart feature.** The managed PNG/PDF
+export is a dashboard capability over the same dashboard-specific figure builder: the
+snapshot projection, the commands, the PNG metadata writer and the PDF page planner sit
+in `features/dashboards/model/`, and the offscreen Plotly `toImage` adapter sits beside
+the renderers in `features/dashboards/ui/charts/`. The browser PDF encoder is in
+`features/dashboards/ui/managed/` because it consumes the V2 host's plan and images.
+None of these is a generic chart library; see
+[Frontend Architecture → Managed V2 surface](architecture.md#managed-v2-surface).
 
 ### Dashboard-Focused Charts Directory
 
 ```
 features/dashboards/ui/charts/
-├── index.ts          # Barrel export (PlotlyChart, ChartRenderer)
-├── ChartRenderer.tsx # Main renderer with data conversion logic
-├── LineChart.tsx     # Line chart component
-├── PlotlyChart.tsx   # Generic Plotly wrapper
-└── TableChart.tsx    # HTML table rendering
+├── index.ts                          # Barrel export (PlotlyChart, ChartRenderer)
+├── ChartRenderer.tsx                 # Legacy renderer with data conversion logic
+├── ManagedChartRenderer.tsx          # Managed V2 renderer
+├── managedChartV2Figure.ts           # V2 figure construction (palette, ranks, traces)
+├── managedChartConversion.ts         # V2 presentation conversion + drawability
+├── managedChartExportRenderer.ts     # Offscreen Plotly PNG adapter (export)
+├── LineChart.tsx                     # Line chart component
+├── PlotlyChart.tsx                   # Generic Plotly wrapper
+└── TableChart.tsx                    # HTML table rendering
 ```
 
 ## Enum Synchronization
 
-The frontend does **not** mirror the backend enum surface wholesale. `src/mkobi/models/enums.py` declares **20** `StrEnum` classes; `shared/types/enums.ts` declares **10** families. **Nine** of those ten mirror a backend class one-for-one — `UserRole`, `DashboardPermission`, `GraphType`, `FilterType`, `RegistrationStatus`, `UploadMode`, `ProcessingStatus`, `BarmodeEnum` and `ErrorCode`. The tenth, `FileUploadStatus`, is **client-only** and has no backend counterpart.
+The frontend does **not** mirror the backend enum surface wholesale. `src/mkobi/models/enums.py` declares **47** `StrEnum` classes; `shared/types/enums.ts` declares **26** families. **25** of those 26 mirror a backend class one-for-one. The twenty-sixth, `FileUploadStatus`, is **client-only** and has no backend counterpart.
 
-The remaining **11** backend classes are deliberately **not** mirrored, either because nothing on the client consumes them or because they are backend presentation vocabulary with no client counterpart — `ButtonVariant` and `ComponentSize` among them, which the server does not enforce (see [`SPEC.md`](../SPEC.md) row `3.42`). That leaves **9 mirrored + 11 unmirrored = 20**.
+The mirrored set is the original nine — `UserRole`, `DashboardPermission`, `GraphType`, `FilterType`, `RegistrationStatus`, `UploadMode`, `ProcessingStatus`, `BarmodeEnum` and `ErrorCode` — plus the packaged-dashboard vocabulary (`PackageDataStatus`, `PackageDiffAction`, `PackageEntityKind`, `DashboardPackageCapability`, `DashboardQueryDimensionMode`, `DashboardQueryGroupKind`, `DashboardQueryAnnotationKind`, `DashboardQueryRowStatus`, `DashboardQueryCoverage`, `DashboardQueryValueReason`, `PackageControlKind`, `PackageChartKind`), the managed-ingestion families `IngestionBatchStatus`, `IngestionMemberStatus`, `IngestionCleanupStatus` and `FileExtensionEnum`.
+
+The remaining **22** backend classes are deliberately **not** mirrored, either because nothing on the client consumes them or because they are backend presentation vocabulary with no client counterpart — `ButtonVariant` and `ComponentSize` among them, which the server does not enforce (see [`SPEC.md`](../SPEC.md) row `3.42`). `IngestionDeliveryStatus` stays server-only on purpose. The suite asserts exact sets in both directions, so it is the executable statement of these numbers.
+
+The managed-ingestion mirrors were added together with their client (the seven-route typed client in `features/upload/api/ingestionBatchApi.ts`). The four names were removed from `SERVER_ONLY_FAMILIES` in the **same** change that added them, because the guard asserts an exact set — adding a mirror without removing it from the allow-list fails the suite.
 
 The asymmetry is **two-directional** and is now declared, not implied. Two named allow-lists live beside the mirrors in `frontend/src/shared/types/enums.ts`:
 
 | Allow-list             | Contents                | Meaning                                                                                                    |
 | ---------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `SERVER_ONLY_FAMILIES` | 11 backend class names | A backend `StrEnum` with no mirror, recorded so the absence is an explicit decision rather than an oversight. |
+| `SERVER_ONLY_FAMILIES` | 22 backend class names  | A backend `StrEnum` with no mirror, recorded so the absence is an explicit decision rather than an oversight. |
 | `CLIENT_ONLY_FAMILIES` | `FileUploadStatus`      | A frontend family with no backend counterpart.                                                              |
 
 `shared/types/__tests__/enums.test.ts` asserts **exact sets** in both directions rather than membership: every member of every mirrored family matches the backend, every unmirrored backend class appears in `SERVER_ONLY_FAMILIES`, every client-only family appears in `CLIENT_ONLY_FAMILIES`, and neither allow-list may name a mirrored family. A newly added family on either tier therefore fails the suite until its placement is declared.
@@ -237,5 +280,6 @@ The frontend uses `as const` objects with derived union types instead of TypeScr
 - [Frontend Architecture](architecture.md) — System context, principles, and data flow
 - [Pages](pages.md) — UI pages mapped to these features
 - [Auth Flow](auth-flow.md) — Detailed auth feature documentation
-- [Upload UI](upload-ui.md) — Upload modal feature and API integration
+- [Upload UI](upload-ui.md) — Legacy upload modal and the managed batch dialog
+- [API capability inventory](../99-reference/api-capability-inventory.md) — the callable → test map for the client-side capabilities above
 - [Frontend Security](frontend-security.md) — Security measures across all features

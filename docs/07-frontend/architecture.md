@@ -57,6 +57,7 @@ PostgreSQL
 | State Management (client) | React hooks (`useState`, `useReducer`) |
 | Forms | React Hook Form + Zod |
 | Charts | Plotly.js React |
+| Export (client-side) | Plotly `toImage` (PNG) + `pdfmake` 0.3.13 (PDF) |
 | File Upload | react-dropzone |
 | HTTP Client | Axios (with JWT interceptors) |
 | Notifications | react-hot-toast |
@@ -133,13 +134,84 @@ User Action → React Component → API Call (Axios) → FastAPI Endpoint
 4. FastAPI processes the request and returns JSON.
 5. TanStack Query caches the response; component re-renders.
 
+## Managed V2 surface
+
+The managed (packaged) dashboard has three capabilities that are **client-side
+by design**: export, managed batch upload, and the post-write cache fence. Each is
+a framework-agnostic callable or pure function; the React hook or component above
+it is only wiring. A headless test can drive the same callable, which is what the
+Agent-First rule requires — see
+[API capability inventory → Client-Side Capabilities](../99-reference/api-capability-inventory.md#client-side-capabilities-no-backend-operation)
+for the callable → test map.
+
+### Export (PNG and PDF)
+
+Both formats share **one** versioned snapshot projection,
+`captureManagedExportSnapshot` in
+`features/dashboards/model/managedDashboardExportSnapshot.ts`. It is a
+synchronous, read-only projection over already-accepted state: the trusted
+binding, the two scoped query responses, the active palette and the shared label
+resolver. It issues no request and never mutates its input.
+
+| Stage | Module | Notes |
+| --- | --- | --- |
+| Snapshot (one projection) | `model/managedDashboardExportSnapshot.ts` | Serialized UTF-8 JSON key `mkobi.export.snapshot.v1`; excludes actor, session revision and cache keys |
+| Commands + scheduling | `model/managedDashboardExport.ts` | `createManagedExportCommands(...)` → `exportManagedChartPng`, `exportManagedDashboardPdf`; one in-flight reservation (`busy` / `deferred`), no partial bytes |
+| Offscreen render | `ui/charts/managedChartExportRenderer.ts` | Plotly `toImage` on the library's own `-5000px` host; 2× scale; shared by both formats |
+| PNG metadata | `model/managedPngMetadata.ts` | Single uncompressed `iTXt` chunk keyed `mkobi.export.snapshot.v1`, inserted before `IEND` |
+| PDF page plan | `model/managedDashboardPdfPlan.ts` | Pure planner: A3 landscape, declared order, ≤2 charts per page, 9 pt post-fit label floor, ≤24 pages |
+| PDF encoder | `ui/managed/managedDashboardPdf.ts` | Browser-only `pdfmake@0.3.13`; bundled Roboto (format-4 cmap, as shipped); `info.MKOBIExportSnapshotV1` carries the same snapshot string |
+| UI wiring | `ui/managed/useManagedChartPngAction.ts`, `ui/managed/useManagedDashboardPdfAction.tsx`, `ui/managed/ManagedChartCard.tsx`, `ui/managed/ManagedDashboardView.tsx` | Card-level PNG action, header PDF action; V1/unmanaged cards are untouched |
+
+**The PDF is encoded in the browser, not on the server.** There is no export
+endpoint in the backend. `pdfmake` and its ~855 kB font bundle are imported
+lazily on the first encode, so they stay in separate Vite chunks and out of the
+dashboard's initial graph.
+
+### Managed batch upload
+
+Legacy upload (`UploadModal` → `POST /upload/{dashboard_id}`) is unchanged. The
+managed flow is separate and lives in `features/upload/`:
+
+| Layer | Module | Responsibility |
+| --- | --- | --- |
+| API client | `api/ingestionBatchApi.ts` | One typed callable per ingestion-batch route; captures the session revision before dispatch, never retries, never replays |
+| Pure model | `model/managedBatchState.ts` | Draft admission (≤64 members, `.csv`/`.csv.gz`), status decoding, byte-100 ≠ completion, typed refusals |
+| Write-intent persistence | `model/managedBatchPersistence.ts` | Versioned known-batch / pending-write record and separate unknown-create / unknown-clear sentinels in authenticated session storage |
+| Single-owner controller | `model/useManagedBatchController.ts` | `createManagedBatchController` — one lane per actor/dashboard/revision; observation with bounded polling, admission, single-send Load/Cancel, confirmed clear, reconciliation |
+| UI | `ui/ManagedBatchUploadModal.tsx`, `ui/BatchProgress.tsx`, `ui/BatchFileDropzone.tsx` | Dialog, and a progress/recovery region that renders only authoritative server state (no locally derived percentages) |
+| Composition | `features/dashboards/ui/managed/ManagedDashboardActions.tsx`, `ClearDashboardDataDialog.tsx` | Wires the controller, the fence and the explicit clear confirmation into the V2 host |
+
+A second `createManagedBatchController` for the same lane is refused
+`already_owned`. Hiding or navigating away never issues Cancel or Load. The
+controller is exported from `features/upload/index.ts`, so the dialog and a
+programmatic caller use the same commands.
+
+### Cache fence after a data write
+
+`features/dashboards/api/managedDashboardApi.ts` exposes three functions the V2
+host binds into the actions seam (`managedDashboardViewState.ts`):
+
+- `refreshAfterBatch(...)` — cancel and drop the affected managed query keys, then
+  force exactly one refetch; a fresh cache does not exempt the read.
+- `acceptClearResult(...)` — accept an authoritative clear and admit the new
+  (empty) generation.
+- `reconcileCurrentData(...)` — re-read the current data when the outcome of a
+  write is unknown, without replaying the write.
+
+Saved V2 control selections are stored per actor and dashboard and keyed by the
+data generation in authenticated session storage
+(`managedDashboardState.ts`); a record from another actor or a stale epoch is
+ignored, as is the legacy fingerprint-only record.
+
 ## Cross-References
 
 - [FSD Structure](fsd-structure.md) — Detailed project folder tree
 - [Pages](pages.md) — All 7 UI pages with endpoints and elements
 - [Auth Flow](auth-flow.md) — JWT handling, role-based access, email validation
-- [Upload UI](upload-ui.md) — Upload modal and file handling
+- [Upload UI](upload-ui.md) — Legacy upload modal and the managed batch dialog
 - [Frontend Security](frontend-security.md) — CORS, file upload security, JWT handling
+- [API capability inventory](../99-reference/api-capability-inventory.md) — every operation and client-side callable with its verifying test
 - [Authentication API](../../01-auth/auth-api.md) — Backend auth endpoints
 - [Processing API](../../03-processing/processing-api.md) — Upload and data endpoints
 - [System Overview](../../00-overview/overview.md) — Technology stack and system context

@@ -78,35 +78,35 @@ Order column reflects the recommended sequence from audit §3b/§3c.
 
 | order | id | title | predecessors | status | complexity | risk | test requirement | notes |
 |---|---|---|---|---|---|---|---|---|
-| 1 | 001 | Finish v2 figure patch | Accepted DV2-3C | `pending (verify-only, likely already done)` | simple | low | verify-only + regression | Premise stale; patch committed 7096e46f (audit §5.1). Do not re-implement. |
-| 2 | 002 | Generate live v2 fixture | Accepted DV2-3C | pending | complex | low | unit + contract | Prereq-free. Python harness; in-container. Emits fixture + manifest. |
-| 3 | 003 | Verify scoped http fixture | 002 | pending | complex | low | unit + integration | Unblocks G-PRESENTATION with 001. Python harness; in-container. |
-| 4 | 004 | Capture export snapshot | **G-PRESENTATION** (=001,003) | pending | complex | high | unit + behavior | Defines the one versioned snapshot projection 006/010 must reuse (audit §5.10). |
-| 5 | 005 | Orchestrate export commands | 004 | pending | complex | high | unit + behavior | Agent-First parity anchor: callable export commands. |
-| 6 | 007 | Render offscreen chart png | 005 | pending | complex | high | unit + integration | RESEARCH Q (audit §4). Plotly adapter seam. |
-| 7 | 006 | Encode png snapshot metadata | **G-PRESENTATION** (=001,003) | pending | complex | medium | unit + contract | Shares 004's projection; sequence after 007 to avoid `model`+`ui/managed` file collisions. |
-| 8 | 008 | Wire v2 chart png action | 006, 007 | pending | complex | medium | unit + behavior | Reaches **G-EXPORT** with 011. |
-| 9 | 009 | Plan dashboard pdf pages | 004 | pending | complex | medium | unit | Pure planner; A3 landscape frozen. |
-| 10 | 010 | Encode dashboard pdf | 005, 007, 009 | pending | complex | high | unit + contract | RESEARCH Q (audit §4). Adds `pdfmake@0.3.13` pin. Shares 004's projection. |
-| 11 | 011 | Wire dashboard pdf action | 008, 010 | pending | complex | medium | unit + behavior | Reaches **G-EXPORT** with 008. |
-| 12 | 012 | Add managed batch http client | **G-BATCH** (=G-PRESENTATION, G-B05, B03, A0) | pending | complex | high | unit + contract | RESEARCH Q (audit §4). MUST edit `SERVER_ONLY_FAMILIES` + `enums.test.ts` in lockstep (audit §5.2). |
-| 13 | 013 | Model batch draft and status | 012 | pending | complex | medium | unit | Pure transitions. |
-| 14 | 014 | Persist batch write intent | 012 | pending | complex | medium | unit | Injected session storage; no HTTP. |
-| 15 | 015 | Create single owner batch lane | 012, 013, 014 | pending | complex | high | unit + behavior | Agent-First parity anchor: `createManagedBatchController`. |
-| 16 | 016 | Observe known batch safely | 015 | pending | complex | high | unit + integration | Timing contract plan 26 L127–131. |
-| 17 | 017 | Send one batch inventory | 016 | pending | complex | high | unit + behavior | Reuses 013 transitions / 014 intents. |
-| 18 | 018 | Handle overlap and cancel | 017 | pending | complex | high | unit + behavior | Single-send Load/Cancel. |
-| 19 | 019 | Implement confirmed clear command | 018 | pending | complex | high | unit + behavior | Injects host callbacks; barrier lands in 022. |
-| 20 | 020 | Render managed upload dialog | 018 | pending | complex | medium | unit + behavior | Controller stays outside the modal. |
-| 21 | 021 | Render batch progress and recovery | 020 | pending | complex | medium | unit + behavior | Truthful states only; no derived percentages. |
-| 22 | 022 | Fence dashboard after data write | 019 | pending | complex | high | integration + behavior | Real QueryClient race tests. |
-| 23 | 023 | Scope saved v2 controls | 022 | pending | complex | high | unit + integration | Authenticated session storage; epoch keying. |
-| 24 | 024 | Compose upload and reset actions | 021, 022, 023 | pending | complex | high | unit + integration | Reaches **G-BATCH-ACCEPT**. |
-| 25 | 025 | Package accepted v2 resource | **G-CANDIDATE** (=G-EXPORT, G-BATCH-ACCEPT) | pending | complex | high | integration + contract | RESEARCH Q (audit §4). Uses service `preview`/`apply`, NOT CLI (audit §5.4). |
-| 26 | 026 | Verify installed package artifacts | **G-B07** (=G-DV2-5, B05, B06) | pending | complex | medium | integration + contract | RESEARCH Q (audit §4). Python harness; in-container. |
-| 27 | 027 | Measure bounded source capacity | **G-INSTALLED** (=026) | pending | complex | high | unit + integration | RESEARCH Q (audit §4). Python harness; in-container. 35-file inventory absent. |
-| 28 | 028 | Apply approved import bounds | 027, **G-SIZING** | pending | simple | medium | unit + contract | RESEARCH Q (audit §4). Target override file unknown (audit §5.5). |
-| 29 | 029 | Add independent chart value oracle | **G-B07** (=G-DV2-5, B05, B06) | pending | complex | medium | unit + contract | RESEARCH Q (audit §4). Python harness; in-container. |
+| 1 | 001 | Finish v2 figure patch | Accepted DV2-3C | `done` (3de7bac1) | simple | low | verify-only + regression | Premise stale; patch committed 7096e46f (audit §5.1). Do not re-implement. |
+| 2 | 002 | Generate live v2 fixture | Accepted DV2-3C | `done` (95a1152d) | complex | low | unit + contract | Prereq-free. Python harness; in-container. Emits fixture + manifest. |
+| 3 | 003 | Verify scoped http fixture | 002 | `done` (aac48658) | complex | low | unit + integration | Unblocks G-PRESENTATION with 001. Python harness; in-container. |
+| 4 | 004 | Capture export snapshot | **G-PRESENTATION** (=001,003) | `done` (b34833d4) | complex | high | unit + behavior | Defines the one versioned snapshot projection 006/010 must reuse (audit §5.10). |
+| 5 | 005 | Orchestrate export commands | 004 | `done` (9b4b81cd) | complex | high | unit + behavior | Agent-First parity anchor: callable export commands. |
+| 6 | 007 | Render offscreen chart png | 005 | `done` (982ee963) | complex | high | unit + integration | RESEARCH Q (audit §4). Plotly adapter seam. |
+| 7 | 006 | Encode png snapshot metadata | **G-PRESENTATION** (=001,003) | `done` (32cd7f4e) | complex | medium | unit + contract | Shares 004's projection; sequence after 007 to avoid `model`+`ui/managed` file collisions. |
+| 8 | 008 | Wire v2 chart png action | 006, 007 | `done` (d6c5ad23) | complex | medium | unit + behavior | Reaches **G-EXPORT** with 011. |
+| 9 | 009 | Plan dashboard pdf pages | 004 | `done` (f1bb8e8f) | complex | medium | unit | Pure planner; A3 landscape frozen. |
+| 10 | 010 | Encode dashboard pdf | 005, 007, 009 | `done` (c2489f11) | complex | high | unit + contract | RESEARCH Q (audit §4). Adds `pdfmake@0.3.13` pin. Shares 004's projection. |
+| 11 | 011 | Wire dashboard pdf action | 008, 010 | `done` (b7309f54 + a89ac2ad) | complex | medium | unit + behavior | Reaches **G-EXPORT** with 008. |
+| 12 | 012 | Add managed batch http client | **G-BATCH** (=G-PRESENTATION, G-B05, B03, A0) | `done` (37d55e72) | complex | high | unit + contract | RESEARCH Q (audit §4). MUST edit `SERVER_ONLY_FAMILIES` + `enums.test.ts` in lockstep (audit §5.2). |
+| 13 | 013 | Model batch draft and status | 012 | `done` (4a2045b1) | complex | medium | unit | Pure transitions. |
+| 14 | 014 | Persist batch write intent | 012 | `done` (c19b17fa) | complex | medium | unit | Injected session storage; no HTTP. |
+| 15 | 015 | Create single owner batch lane | 012, 013, 014 | `done` (256b6da1) | complex | high | unit + behavior | Agent-First parity anchor: `createManagedBatchController`. |
+| 16 | 016 | Observe known batch safely | 015 | `done` (70a2748c) | complex | high | unit + integration | Timing contract plan 26 L127–131. |
+| 17 | 017 | Send one batch inventory | 016 | `done` (9c745d51) | complex | high | unit + behavior | Reuses 013 transitions / 014 intents. |
+| 18 | 018 | Handle overlap and cancel | 017 | `done` (9a8594bd) | complex | high | unit + behavior | Single-send Load/Cancel. |
+| 19 | 019 | Implement confirmed clear command | 018 | `done` (bcc44ea7) | complex | high | unit + behavior | Injects host callbacks; barrier lands in 022. |
+| 20 | 020 | Render managed upload dialog | 018 | `done` (963352a2) | complex | medium | unit + behavior | Controller stays outside the modal. |
+| 21 | 021 | Render batch progress and recovery | 020 | `done` (b0ba5de9) | complex | medium | unit + behavior | Truthful states only; no derived percentages. |
+| 22 | 022 | Fence dashboard after data write | 019 | `done` (336e95c9) | complex | high | integration + behavior | Real QueryClient race tests. |
+| 23 | 023 | Scope saved v2 controls | 022 | `done` (1529ecb0) | complex | high | unit + integration | Authenticated session storage; epoch keying. |
+| 24 | 024 | Compose upload and reset actions | 021, 022, 023 | `done` (6106216c) | complex | high | unit + integration | Reaches **G-BATCH-ACCEPT**. |
+| 25 | 025 | Package accepted v2 resource | **G-CANDIDATE** (=G-EXPORT, G-BATCH-ACCEPT) | `done` (596b25b3 + 20245fa1, validator ACCEPT) | complex | high | integration + contract | RESEARCH Q (audit §4). Uses service `preview`/`apply`, NOT CLI (audit §5.4). |
+| 26 | 026 | Verify installed package artifacts | **G-B07** (=G-DV2-5, B05, B06) | `done` (a0de69b3; 1 deliberate red = packaging defect) | complex | medium | integration + contract | RESEARCH Q (audit §4). Python harness; in-container. |
+| 27 | 027 | Measure bounded source capacity | **G-INSTALLED** (=026) | `done` (e9f2cb45; synthetic corpus) | complex | high | unit + integration | RESEARCH Q (audit §4). Python harness; in-container. 35-file inventory absent. |
+| 28 | 028 | Apply approved import bounds | 027, **G-SIZING** | `blocked` (G-SIZING manifest absent; coherence test d8c91841) | simple | medium | unit + contract | RESEARCH Q (audit §4). Target override file unknown (audit §5.5). |
+| 29 | 029 | Add independent chart value oracle | **G-B07** (=G-DV2-5, B05, B06) | `done` (81924989) | complex | medium | unit + contract | RESEARCH Q (audit §4). Python harness; in-container. |
 
 ---
 
@@ -868,6 +868,12 @@ Rules: one row per transition; `commit hash` is the exact commit that carries th
 evidence (use `-` when the change is verify-only with no diff); `note` records the
 observed evidence, not intent. Keep the ordering table's `status` column in sync
 by editing it in place; do not rewrite §4.
+
+### Rows
+
+| date | task | agent | status change | commit hash | note |
+|---|---|---|---|---|---|
+| 2026-11-07 | 001 | Implementor | pending → done | 3de7bac1 | Verify-only premise confirmed. 4 named suites 146/146 pass (baseline "146" measured, accurate). Gates were RED before: lint `no-unsafe-return` in ManagedDashboardView.test.tsx, build TS2353 `offsetgroup` + TS2322 `markers+text` under @types/plotly.js@3.0.10. Fixed with a local discriminated `PlotTrace` union + typed test helper; behaviour unchanged. lint + build green. Roadmap status synced. |
 
 ---
 

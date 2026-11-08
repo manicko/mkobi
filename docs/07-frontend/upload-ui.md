@@ -21,7 +21,17 @@ related:
 
 ## Overview
 
-The upload feature (`features/upload/`) provides the UI and API integration for uploading CSV and CSV.gz files to a dashboard. Upload is implemented as a **modal dialog** (`UploadModal`) opened from the DashboardView page, rather than a separate page. This eliminates page navigation during upload and provides a smoother user experience.
+There are **two** upload paths, and they do not share code:
+
+| Path | Entry point | Transport | Status source |
+| --- | --- | --- | --- |
+| Legacy | "Upload Data" on `DashboardView` → `UploadModal` | `POST /api/v1/upload/{dashboard_id}` | polled `GET /api/v1/upload/status/{task_id}` |
+| Managed (packaged dashboards) | `ManagedDashboardActions` in the V2 host → `ManagedBatchUploadModal` | the seven [ingestion-batch operations](../99-reference/api-capability-inventory.md#ingestion-batches-managed-seven-operations) | the authoritative `BatchStatus` the server returns |
+
+The rest of this page documents the **legacy** path. The managed path is
+documented in [Managed batch dialog](#managed-batch-dialog) below.
+
+The legacy upload feature (`features/upload/`) provides the UI and API integration for uploading CSV and CSV.gz files to a dashboard. Upload is implemented as a **modal dialog** (`UploadModal`) opened from the DashboardView page, rather than a separate page. This eliminates page navigation during upload and provides a smoother user experience.
 
 **Access:** Restricted to users with `admin` or `editor` roles. The "Upload Data" button is only visible to these roles on the DashboardView page.
 
@@ -214,10 +224,51 @@ The backend independently enforces:
 
 **Note:** Client-side validation is a UX convenience. The backend is the security boundary — all validation is enforced server-side regardless of client behavior.
 
+## Managed batch dialog
+
+A packaged (managed) dashboard uses the managed ingestion batch instead of the
+legacy upload loop. The dialog is `features/upload/ui/ManagedBatchUploadModal.tsx`,
+mounted by `features/dashboards/ui/managed/ManagedDashboardActions.tsx` in the V2
+host. It renders only the controller's snapshot; it creates no controller and
+issues no request of its own.
+
+| Module | Role |
+| --- | --- |
+| `api/ingestionBatchApi.ts` | Typed callable per route: create, upload member, finalize, status, load, cancel, clear (`DELETE /data`). Captures the session revision before dispatch; no retry, no replay. |
+| `model/managedBatchState.ts` | Pure draft and status rules. At most **64** members; basenames 1–255 characters; extensions `.csv` and `.csv.gz`. `byte 100` of a local transfer is **not** completion. |
+| `model/managedBatchPersistence.ts` | Write-intent record in authenticated session storage, plus separate unknown-create and unknown-clear sentinels so a lost response is reconciled, never re-sent. |
+| `model/useManagedBatchController.ts` | `createManagedBatchController` — the single owner of one actor/dashboard/revision lane. Observation with bounded polling and backoff; admission, one create + sequential member uploads + one finalize; single-send Load and Cancel; confirmed clear. |
+| `ui/BatchProgress.tsx` | Progress and recovery region. Renders server text verbatim (`view.progressLabel`); never derives a percentage or total locally. |
+| `ui/BatchFileDropzone.tsx` | Managed file selector for the draft. |
+
+Behaviour that is deliberate and must not be "improved":
+
+- **Completion is server-only.** A local transfer at 100 % while the server is
+  still preparing is shown as *"N of N files transferred"* and is not success.
+  Completion comes only from the committed `BatchStatus`.
+- **Unknown outcome is surfaced, not hidden.** A create or clear whose response
+  was lost shows an explicit "could not confirm" state with no retry and no
+  second Cancel; recovery is a fresh status read (`refreshStatus`).
+- **No implicit writes.** Hiding or navigating away never issues Load or Cancel.
+  Clear requires an explicit confirmation in `ClearDashboardDataDialog.tsx` and
+  is gated to dashboard permissions EDIT or ADMIN (`canMutateDashboardData` in
+  `ui/managed/managedDataActionsState.ts`); a VIEW-only user never sees either
+  mutation control.
+- **After a data write** the host calls `refreshAfterBatch` /
+  `acceptClearResult` / `reconcileCurrentData`
+  (`features/dashboards/api/managedDashboardApi.ts`) so the charts and the cached
+  filter options never describe the previous data. See
+  [Frontend Architecture → Cache fence](architecture.md#cache-fence-after-a-data-write).
+
+The managed client mirrors those limits and adds none of its own; the server is
+the authority for every status transition.
+
 ## Cross-References
 
+- [Frontend Architecture → Managed V2 surface](architecture.md#managed-v2-surface) — export, batch controller and cache fence
 - [Frontend Security](frontend-security.md) — File upload security details
-- [Processing API](../../03-processing/processing-api.md) — Backend upload and processing endpoints
+- [Processing API](../03-processing/processing-api.md) — Backend legacy upload and processing endpoints
+- [API capability inventory](../99-reference/api-capability-inventory.md) — every ingestion-batch route, gate and verifying test
 - [Pages](pages.md) — DashboardView page with integrated upload modal
-- [Data Flow](../../00-overview/data-flow.md) — End-to-end upload-to-display pipeline
-- [Task Queue](../../03-processing/task-queue.md) — Background processing architecture
+- [Data Flow](../00-overview/data-flow.md) — End-to-end upload-to-display pipeline
+- [Task Queue](../03-processing/task-queue.md) — Background processing architecture
