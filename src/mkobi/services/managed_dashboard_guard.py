@@ -139,9 +139,8 @@ class ManagedDashboardGuard:
             query = query.options(raiseload("*"))
         # The typecheck gate runs with follow_imports = "skip", so SQLAlchemy
         # results are Any here; the annotation asserts the runtime model contract.
-        dashboard: Dashboard | None = (
-            await db.execute(query.execution_options(populate_existing=True))
-        ).scalar_one_or_none()
+        dashboard: Dashboard | None = await db.scalar(
+            query.execution_options(populate_existing=True))
         if authorize:
             await self.authorize(db, dashboard_id, permission, required=False)
         return dashboard
@@ -223,11 +222,9 @@ class ManagedDashboardGuard:
         """Used at admission and independently under the worker rebuild lock."""
         # The typecheck gate runs with follow_imports = "skip", so SQLAlchemy
         # results are Any here; the annotation asserts the runtime model contract.
-        dashboard: Dashboard | None = (
-            await db.execute(select(Dashboard).where(
-                Dashboard.id == dashboard_id
-            ).execution_options(populate_existing=True))
-        ).scalar_one_or_none()
+        dashboard: Dashboard | None = await db.scalar(
+            select(Dashboard).where(Dashboard.id == dashboard_id)
+            .execution_options(populate_existing=True))
         if dashboard is not None:
             if package_binding(dashboard.config) is not None:
                 raise AppException(code=ErrorCode.PERMISSION_DENIED,
