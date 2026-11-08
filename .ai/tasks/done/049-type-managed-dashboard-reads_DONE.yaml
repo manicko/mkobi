@@ -1,0 +1,22 @@
+id: "049"
+title: "Type managed dashboard ORM results"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: []
+source_reference: .ai/problems/03_f11_remediation_residual_problems.md
+source_section: "P-01"
+description: "Resolve the two no-any-return errors at the typed ORM result boundary."
+files:
+  - path: src/mkobi/services/managed_dashboard_guard.py
+    targets:
+      - {type: method, name: "ManagedDashboardGuard.lock_dashboard"}
+      - {type: method, name: "ManagedDashboardGuard.legacy_upload"}
+changes:
+  - "Use typed SQLAlchemy result extraction for the existing Dashboard selects, such as (await db.execute(statement)).scalar_one_or_none(), so model typing flows through the query. Preserve select options, identity refresh, lock order, permissions and None behavior."
+  - "Keep this task scoped to the two methods. Task 054 owns the separate readable query change."
+acceptance_criteria:
+  - "Both methods return Dashboard | None under strict mypy and existing package permission and legacy upload protection tests pass."
+tests_to_run:
+  - "Run the container typecheck and the focused package provisioning and managed ingestion API tests."

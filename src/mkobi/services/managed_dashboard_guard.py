@@ -137,7 +137,11 @@ class ManagedDashboardGuard:
         query = select(Dashboard).where(Dashboard.id == dashboard_id)
         if not load_relationships:
             query = query.options(raiseload("*"))
-        dashboard = await db.scalar(query.execution_options(populate_existing=True))
+        # The typecheck gate runs with follow_imports = "skip", so SQLAlchemy
+        # results are Any here; the annotation asserts the runtime model contract.
+        dashboard: Dashboard | None = (
+            await db.execute(query.execution_options(populate_existing=True))
+        ).scalar_one_or_none()
         if authorize:
             await self.authorize(db, dashboard_id, permission, required=False)
         return dashboard
@@ -208,9 +212,13 @@ class ManagedDashboardGuard:
 
     async def legacy_upload(self, dashboard_id: UUID, db: AsyncSession) -> Dashboard | None:
         """Used at admission and independently under the worker rebuild lock."""
-        dashboard = await db.scalar(select(Dashboard).where(
-            Dashboard.id == dashboard_id
-        ).execution_options(populate_existing=True))
+        # The typecheck gate runs with follow_imports = "skip", so SQLAlchemy
+        # results are Any here; the annotation asserts the runtime model contract.
+        dashboard: Dashboard | None = (
+            await db.execute(select(Dashboard).where(
+                Dashboard.id == dashboard_id
+            ).execution_options(populate_existing=True))
+        ).scalar_one_or_none()
         if dashboard is not None:
             if package_binding(dashboard.config) is not None:
                 raise AppException(code=ErrorCode.PERMISSION_DENIED,
