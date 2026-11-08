@@ -1,0 +1,21 @@
+id: '062'
+title: Reserve a private sizing evidence directory before writing
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['061']
+priority: critical
+depends_on: ['061']
+source_reference: .ai/plans/32-theiss-runtime-gate-followups.md
+source_section: Findings and next implementation batch
+files:
+  - path: tests/dashboard_packages/theiss_sizing_cli.py
+  - path: tests/dashboard_packages/test_theiss_sizing_cli.py
+changes:
+  - Validate root containment and overlap before parsing input or creating evidence. Atomically reserve a fresh private run directory under the approved report parent. Keep one run's started and terminal artifacts in that directory and expose its safe relative identifier to the caller.
+  - Write refusal evidence only after successful ownership reservation. Emit log and exit status when ownership cannot be established. Update the caller contract and focused tests for exclusive ownership, concurrent invocations and symlink aliases.
+acceptance_criteria:
+  - Malformed manifests and overlapping, redirected or occupied paths cannot overwrite preexisting evidence or write into sources or scratch. A concurrent run cannot replace another run's output.
+  - Started and terminal evidence retain atomic writes and stable exit contracts under the owned run directory.
+tests_to_run:
+  - Run test_theiss_sizing_cli.py in the Linux project test environment.

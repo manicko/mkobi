@@ -45,6 +45,8 @@ import argparse
 import hashlib
 import json
 import logging
+import re
+import secrets
 import time
 from collections.abc import Callable, Mapping, Sequence
 from enum import StrEnum
@@ -101,6 +103,8 @@ class Refusal(StrEnum):
     DIGEST_MISMATCH = "digest_mismatch"
     ROOT_INSIDE_SOURCES = "root_inside_sources"
     OVERLAPPING_ROOTS = "overlapping_roots"
+    # The run's private directory could not be reserved exclusively.
+    RUN_DIRECTORY_OCCUPIED = "run_directory_occupied"
 
 
 class SizingError(RuntimeError):
@@ -204,8 +208,14 @@ def resolve_inputs(manifest: SizingRunManifest, source_root: Path) -> tuple[Path
     return tuple(resolved)
 
 
-def ensure_owned_roots(source_root: Path, scratch_root: Path, output_dir: Path) -> None:
-    """Require the scratch and report roots outside the input tree and disjoint."""
+def ensure_owned_roots(source_root: Path, scratch_root: Path, output_dir: Path) -> Path:
+    """Require an owned, disjoint report parent and return its resolved path.
+
+    Purely a containment/overlap check on already-resolved paths, so it can run
+    before the manifest is parsed: a malformed manifest must never be reachable
+    before the roots are known to be safe. The report parent may be empty or not
+    yet exist; the run directory itself is reserved separately and exclusively.
+    """
     root = source_root.resolve()
     scratch = scratch_root.resolve()
     output = output_dir.resolve()
@@ -214,8 +224,41 @@ def ensure_owned_roots(source_root: Path, scratch_root: Path, output_dir: Path) 
             raise SizingError(Refusal.ROOT_INSIDE_SOURCES, f"the {label} root must be outside the source tree")
     if _contains(scratch, output) or _contains(output, scratch):
         raise SizingError(Refusal.OVERLAPPING_ROOTS, "the scratch and report roots must not overlap")
-    if output.exists() and any(output.iterdir()):
-        raise SizingError(Refusal.INVALID_MANIFEST, "the report directory is not empty")
+    if output.exists() and not output.is_dir():
+        raise SizingError(Refusal.OVERLAPPING_ROOTS, "the report parent is not a directory")
+    return output
+
+
+def reserve_run_directory(output_parent: Path, run_id: str) -> Path:
+    """Atomically create this run's private directory under the approved parent.
+
+    ``mkdir`` without ``exist_ok`` is the reservation: the filesystem itself
+    decides exclusivity, so two concurrent runs can never share one directory and
+    a second run cannot replace the first run's artifacts. Nothing is written
+    when this raises, which is what lets the caller refuse without leaving a file
+    in a directory it does not own. The parent is created only if it is missing,
+    so a caller-owned non-empty parent keeps its unrelated contents.
+    """
+    output_parent.mkdir(parents=True, exist_ok=True)
+    run_directory = output_parent / run_id
+    try:
+        run_directory.mkdir()
+    except FileExistsError as occupied:
+        raise SizingError(
+            Refusal.RUN_DIRECTORY_OCCUPIED, "the run directory already exists"
+        ) from occupied
+    return run_directory
+
+
+def _run_identifier(manifest: SizingRunManifest) -> str:
+    """A safe, stable-once relative name for one run's private directory.
+
+    Only a slug of the artifact id and a random suffix reach the filesystem: the
+    id is operator-supplied text, and the suffix makes two runs of one candidate
+    distinct without exposing a host path.
+    """
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", manifest.artifact_id).strip("-.")[:48] or "run"
+    return f"{slug}-{secrets.token_hex(6)}"
 
 
 def _digest(path: Path) -> str:
@@ -404,20 +447,35 @@ def main(
     final document replaces it whenever this function returns.
     """
     arguments = _parser().parse_args(argv)
-    output: Path = arguments.output_dir
     manifest: SizingRunManifest | None = None
+    output: Path | None = None
     started = time.perf_counter()
+    # Roots first: containment and overlap are checked on resolved paths before
+    # the manifest is even read, so a malformed manifest cannot reach a check
+    # that would then write refusal evidence into a caller-owned directory.
+    try:
+        output_parent = ensure_owned_roots(
+            arguments.source_root, arguments.scratch_root, arguments.output_dir
+        )
+    except SizingError as refusal:
+        logger.error("sizing run cannot establish a report root: %s", refusal.refusal.value)
+        return EXIT_REFUSED
     try:
         manifest = load_manifest(arguments.manifest)
-        ensure_owned_roots(arguments.source_root, arguments.scratch_root, output)
+        run_id = _run_identifier(manifest)
+        output = reserve_run_directory(output_parent, run_id)
         paths = resolve_inputs(manifest, arguments.source_root)
         verify_inputs(manifest, paths)
     except SizingError as refusal:
         logger.warning("sizing run refused: %s", refusal.refusal.value)
-        # A refused report root is not ours to write into; the refusal is still
-        # visible on the exit code and in the log.
-        if refusal.refusal is not Refusal.ROOT_INSIDE_SOURCES:
-            _atomic_write(_refused_evidence(manifest, refusal), output)
+        if output is None or refusal.refusal is Refusal.RUN_DIRECTORY_OCCUPIED:
+            # Ownership was never established: a parse-stage refusal or an
+            # occupied run name owns no directory, so nothing may be written and
+            # the log line plus the exit status are the whole record.
+            if refusal.refusal is Refusal.RUN_DIRECTORY_OCCUPIED:
+                logger.error("sizing run could not reserve its own evidence directory")
+            return EXIT_REFUSED
+        _atomic_write(_refused_evidence(manifest, refusal), output)
         return EXIT_REFUSED
 
     _atomic_write(_started_evidence(manifest), output, STARTED_EVIDENCE_FILENAME)

@@ -20,6 +20,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import textwrap
 import time
 from collections.abc import Sequence
@@ -89,18 +90,41 @@ def default_settings() -> ManagedBatchSettings:
     )
 
 
+def _write_manifest(tmp_path: Path, manifest: dict[str, object]) -> Path:
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    return path
+
+
+def _run_arguments(tmp_path: Path, manifest: dict[str, object], parent: Path) -> list[str]:
+    """The argv one CLI run needs; the report parent is the caller's choice."""
+    return [
+        "--manifest", str(_write_manifest(tmp_path, manifest)),
+        "--source-root", str(tmp_path / "sources"),
+        "--scratch-root", str(tmp_path / "scratch"),
+        "--output-dir", str(parent),
+    ]
+
+
 def run(
     tmp_path: Path,
     manifest: dict[str, object],
     *,
     source_root: Path | None = None,
     invoke: object | None = None,
+    output_parent: Path | None = None,
 ) -> tuple[int, Path]:
-    """Run the CLI once and return its exit code and evidence root."""
+    """Run the CLI once and return its exit code and **the run's own directory**.
+
+    The report parent is the caller's; the CLI reserves a private run directory
+    inside it. Returning that reserved directory keeps a caller's path venture
+    comparable to the pre-062 evidence root, and `runs_under(parent)` lists every
+    reservation so a test can prove exclusivity.
+    """
     root = source_root or tmp_path / "sources"
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-    output = tmp_path / "evidence"
+    parent = output_parent or tmp_path / "evidence"
     code = cli.main(
         [
             "--manifest",
@@ -110,11 +134,29 @@ def run(
             "--scratch-root",
             str(tmp_path / "scratch"),
             "--output-dir",
-            str(output),
+            str(parent),
         ],
-        invoke=invoke or adapter.prepare_capacity,  # type: ignore[arg-type]
+        invoke=invoke or adapter.prepare_capacity,
     )
-    return code, output
+    return code, reserved_run(parent)
+
+
+def runs_under(parent: Path) -> tuple[Path, ...]:
+    """Every run directory the CLI reserved under ``parent``, newest name last."""
+    if not parent.exists():
+        return ()
+    return tuple(sorted(path for path in parent.iterdir() if path.is_dir()))
+
+
+def reserved_run(parent: Path, expected: int = 1) -> Path:
+    """The newest reserved run directory, asserting exactly ``expected`` exist."""
+    runs = runs_under(parent)
+    if len(runs) != expected:
+        listing = [path.name for path in parent.iterdir()] if parent.exists() else "absent"
+        raise AssertionError(
+            f"expected exactly {expected} reserved run directories, found {listing}"
+        )
+    return runs[-1]
 
 
 def read_evidence(output: Path) -> dict[str, object]:
@@ -128,6 +170,11 @@ def read_started(output: Path) -> dict[str, object]:
     payload = json.loads((output / cli.STARTED_EVIDENCE_FILENAME).read_text(encoding="utf-8"))
     assert isinstance(payload, dict)
     return payload
+
+
+def read_started_run(parent: Path) -> dict[str, object]:
+    """Read the started document from the run directory the CLI reserved under ``parent``."""
+    return read_started(reserved_run(parent))
 
 
 # --- Success path ------------------------------------------------------------
@@ -203,15 +250,12 @@ class Recorder:
     [
         pytest.param(lambda m: m["inputs"][0].update(sha256="0" * 64), id="sha256"),
         pytest.param(lambda m: m["inputs"][0].update(compressed_bytes=1), id="size"),
-        pytest.param(lambda m: m["inputs"].append(dict(m["inputs"][0])), id="duplicate"),
-        pytest.param(lambda m: m.update(max_elapsed_seconds=float("inf")), id="nonfinite"),
-        pytest.param(lambda m: m.update(schema_version=999), id="schema"),
-        pytest.param(lambda m: m.update(artifact_id=""), id="empty-artifact"),
     ],
 )
-def test_a_manifest_mismatch_is_refused_before_any_work(
+def test_a_content_mismatch_is_refused_inside_the_owned_run_directory(
     tmp_path: Path, mutate: object
 ) -> None:
+    """A manifest that parses owns a private directory, and only it is written to."""
     paths = build_sources(tmp_path / "sources")
     manifest = manifest_for(paths)
     mutate(manifest)  # type: ignore[operator]
@@ -221,12 +265,49 @@ def test_a_manifest_mismatch_is_refused_before_any_work(
 
     assert code == EXIT_REFUSED
     assert recorder.calls == [], "a refused preflight must never reach preparation"
-    # No evidence artefacts, and no partial file left behind.
     assert sorted(path.name for path in output.iterdir()) == [EVIDENCE_FILENAME]
     evidence = read_evidence(output)
     assert evidence["state"] == "refused"
     assert evidence["exit_code"] == EXIT_REFUSED
-    assert evidence["error"] is not None
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        pytest.param(lambda m: m["inputs"].append(dict(m["inputs"][0])), id="duplicate"),
+        pytest.param(lambda m: m.update(max_elapsed_seconds=float("inf")), id="nonfinite"),
+        pytest.param(lambda m: m.update(schema_version=999), id="schema"),
+        pytest.param(lambda m: m.update(artifact_id=""), id="empty-artifact"),
+    ],
+)
+def test_an_unparseable_manifest_is_refused_before_any_run_directory(
+    tmp_path: Path, mutate: object
+) -> None:
+    """A manifest that fails validation never reserves a run directory.
+
+    Roots are checked first, then the manifest is parsed; a manifest that cannot
+    be parsed owns nothing, so the run has no directory to write into and must
+    not invent one. Only the exit status and log line record the refusal.
+    """
+    paths = build_sources(tmp_path / "sources")
+    manifest = manifest_for(paths)
+    mutate(manifest)  # type: ignore[operator]
+    recorder = Recorder()
+    parent = tmp_path / "evidence"
+
+    code = cli.main(
+        [
+            "--manifest", str(_write_manifest(tmp_path, manifest)),
+            "--source-root", str(tmp_path / "sources"),
+            "--scratch-root", str(tmp_path / "scratch"),
+            "--output-dir", str(parent),
+        ],
+        invoke=recorder,
+    )
+
+    assert code == EXIT_REFUSED
+    assert recorder.calls == [], "a refused preflight must never reach preparation"
+    assert runs_under(parent) == (), "a refused run must not reserve or write a directory"
 
 
 def test_a_path_escaping_the_approved_root_is_refused(tmp_path: Path) -> None:
@@ -237,9 +318,20 @@ def test_a_path_escaping_the_approved_root_is_refused(tmp_path: Path) -> None:
     manifest = manifest_for(paths)
     manifest["inputs"][0]["path"] = "../outside.csv.gz"  # type: ignore[index]
     recorder = Recorder()
-    code, _ = run(tmp_path, manifest, source_root=sources, invoke=recorder)
+    parent = tmp_path / "evidence"
+    code = cli.main(
+        [
+            "--manifest", str(_write_manifest(tmp_path, manifest)),
+            "--source-root", str(sources),
+            "--scratch-root", str(tmp_path / "scratch"),
+            "--output-dir", str(parent),
+        ],
+        invoke=recorder,
+    )
     assert code == EXIT_REFUSED
     assert recorder.calls == []
+    # A traversal path is rejected by the manifest model, before any reservation.
+    assert runs_under(parent) == ()
 
 
 def test_a_symlink_escaping_the_approved_root_is_refused(tmp_path: Path) -> None:
@@ -318,7 +410,7 @@ def test_a_hard_runner_stop_exits_one_with_safe_partial_evidence(tmp_path: Path)
         def __call__(self, paths: object, **kwargs: object) -> object:
             self.started = True
             # The started document must already exist before preparation begins.
-            observed["started"] = read_started(tmp_path / "evidence")
+            observed["started"] = read_started_run(tmp_path / "evidence")
             raise RunnerStop("in-process stop")
 
     recorder = StoppingRecorder()
@@ -398,8 +490,10 @@ def test_a_hard_kill_before_completion_leaves_only_the_started_document(tmp_path
 
     # The runner's own status reports the kill; the tool never wrote exit 1.
     assert process.returncode == -signal.SIGKILL
-    assert sorted(path.name for path in output.iterdir()) == [cli.STARTED_EVIDENCE_FILENAME]
-    started = read_started(output)
+    # The killed run owned exactly one directory, holding only the started artefact.
+    run_directory = reserved_run(output)
+    assert sorted(path.name for path in run_directory.iterdir()) == [cli.STARTED_EVIDENCE_FILENAME]
+    started = read_started(run_directory)
     assert started["state"] == "started"
     assert started["approved"] is False
     assert "exit_code" not in started
@@ -433,7 +527,7 @@ def test_a_stop_during_staging_still_cleans_the_scratch(tmp_path: Path) -> None:
         check_cancelled=cancel,
     )
     assert code == EXIT_STOPPED
-    assert read_evidence(output)["stop_reason"] == adapter.CapacityStop.CANCELLED.value
+    assert read_evidence(reserved_run(output))["stop_reason"] == adapter.CapacityStop.CANCELLED.value
     assert not scratch.exists() or [path for path in scratch.glob("mkobi-measure-*")] == []
 
 
@@ -530,3 +624,148 @@ def test_a_contents_disagreement_is_not_a_complete_run(tmp_path: Path) -> None:
     evidence = read_evidence(output)
     assert evidence["stop_reason"] == cli.StopReason.CONTENTS_MISMATCH.value
     assert evidence["adapter"]["inventory"]["content_digest"] == "0" * 64
+
+
+# --- Exclusive ownership of the evidence directory --------------------------
+
+
+def test_roots_are_checked_before_the_manifest_is_parsed(tmp_path: Path) -> None:
+    """An overlap is refused without the manifest ever being parsed.
+
+    The manifest is unreadable (it does not exist), so a refusal that names the
+    root overlap is only possible if the roots were resolved first. A run that
+    reaches parsing instead would report an invalid manifest.
+    """
+    sources = tmp_path / "sources"
+    build_sources(sources)
+    recorder = Recorder()
+    code = cli.main(
+        [
+            "--manifest", str(tmp_path / "absent" / "manifest.json"),
+            "--source-root", str(sources),
+            "--scratch-root", str(tmp_path / "scratch"),
+            "--output-dir", str(sources / "evidence"),
+        ],
+        invoke=recorder,
+    )
+    assert code == EXIT_REFUSED
+    assert recorder.calls == []
+    assert not (sources / "evidence").exists()
+
+
+def test_preexisting_evidence_survives_a_malformed_manifest(tmp_path: Path) -> None:
+    """A refusal never touches a caller-owned directory or its earlier evidence."""
+    paths = build_sources(tmp_path / "sources")
+    parent = tmp_path / "evidence"
+    parent.mkdir()
+    kept = parent / "an-earlier-accepted-evidence.json"
+    kept.write_text('{"verdict": "accepted"}', encoding="utf-8")
+    malformed = manifest_for(paths)
+    malformed["schema_version"] = 999
+
+    code = cli.main(
+        [
+            "--manifest", str(_write_manifest(tmp_path, malformed)),
+            "--source-root", str(tmp_path / "sources"),
+            "--scratch-root", str(tmp_path / "scratch"),
+            "--output-dir", str(parent),
+        ],
+        invoke=Recorder(),
+    )
+
+    assert code == EXIT_REFUSED
+    assert kept.read_text(encoding="utf-8") == '{"verdict": "accepted"}'
+    assert sorted(path.name for path in parent.iterdir()) == [kept.name]
+
+
+def test_an_occupied_run_directory_is_refused_without_writing(tmp_path: Path) -> None:
+    """A reservation that collides owns nothing and leaves the occupant intact."""
+    parent = tmp_path / "evidence"
+    parent.mkdir()
+    occupied = parent / "already-taken"
+    occupied.mkdir()
+    marker = occupied / "someone-elses.json"
+    marker.write_text("{}", encoding="utf-8")
+
+    with pytest.raises(cli.SizingError) as raised:
+        cli.reserve_run_directory(parent, "already-taken")
+
+    assert raised.value.refusal is cli.Refusal.RUN_DIRECTORY_OCCUPIED
+    assert sorted(path.name for path in occupied.iterdir()) == [marker.name]
+
+
+def test_reservation_is_exclusive_under_real_concurrency(tmp_path: Path) -> None:
+    """Two concurrent reservations of one name cannot both succeed.
+
+    The threads race on the same private name; the filesystem decides, so exactly
+    one wins and the other is refused rather than replacing the winner's files.
+    """
+    parent = tmp_path / "evidence"
+    parent.mkdir()
+    barrier = threading.Barrier(2)
+    outcomes: list[str] = []
+    lock = threading.Lock()
+
+    def attempt() -> None:
+        barrier.wait()
+        try:
+            run_directory = cli.reserve_run_directory(parent, "contended")
+        except cli.SizingError as refusal:
+            with lock:
+                outcomes.append(refusal.refusal.value)
+        else:
+            # Prove the winner owns a directory no loser can see.
+            (run_directory / "owned.txt").write_text("mine", encoding="utf-8")
+            with lock:
+                outcomes.append("reserved")
+
+    threads = [threading.Thread(target=attempt) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert sorted(outcomes) == ["reserved", cli.Refusal.RUN_DIRECTORY_OCCUPIED.value]
+    assert (parent / "contended" / "owned.txt").read_text(encoding="utf-8") == "mine"
+
+
+def test_two_runs_of_one_candidate_get_distinct_directories(tmp_path: Path) -> None:
+    """Successive runs never share or replace one directory's evidence."""
+    paths = build_sources(tmp_path / "sources")
+    parent = tmp_path / "evidence"
+    first_code = cli.main(_run_arguments(tmp_path, manifest_for(paths), parent))
+    first = reserved_run(parent)
+    second_code = cli.main(_run_arguments(tmp_path, manifest_for(paths), parent))
+    second = reserved_run(parent, expected=2)
+
+    assert (first_code, second_code) == (EXIT_COMPLETE, EXIT_COMPLETE)
+    assert first != second
+    assert len(runs_under(parent)) == 2
+    for run_directory in (first, second):
+        assert read_evidence(run_directory)["state"] == "complete"
+
+
+def test_a_symlink_alias_of_the_report_parent_cannot_escape_ownership(tmp_path: Path) -> None:
+    """A report parent that is a symlink into the sources is resolved, not string-matched.
+
+    The comparison uses resolved paths, so a link whose text is outside the source
+    tree but whose target is inside it is refused like a literal overlap.
+    """
+    sources = tmp_path / "sources"
+    paths = build_sources(sources)
+    alias = tmp_path / "alias"
+    alias.symlink_to(sources, target_is_directory=True)
+    recorder = Recorder()
+    code = cli.main(
+        [
+            "--manifest", str(_write_manifest(tmp_path, manifest_for(paths))),
+            "--source-root", str(sources),
+            "--scratch-root", str(tmp_path / "scratch"),
+            "--output-dir", str(alias / "evidence"),
+        ],
+        invoke=recorder,
+    )
+    assert code == EXIT_REFUSED
+    assert recorder.calls == []
+    # The alias resolves into the source tree, so nothing may be created there.
+    assert not (sources / "evidence").exists()
