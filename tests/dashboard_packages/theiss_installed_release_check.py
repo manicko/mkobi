@@ -7,13 +7,27 @@ environment, and then asks the installed distribution — never the source tree 
 to load the package, resolve its processor, digest every declared resource and
 classify synthetic uploads by real MIME detection.
 
+**Offline by construction.** The check is an explicit release invocation, not a
+default test. It demands an operator-supplied wheelhouse that holds the
+candidate's locked wheels, and it refuses to start — a bounded preflight error,
+before anything is copied or built — when that wheelhouse is absent, incomplete
+or holds a wheel whose digest does not match the lock. Every subprocess it runs
+is index-free: ``pip`` gets ``--no-index --find-links <wheelhouse>`` and ``uv``
+gets ``--offline`` with an empty, pre-populated ``UV_CACHE_DIR``. The report
+names the approved wheelhouse as a fixed marker, so no local path leaks into it.
+``python -m tests.dashboard_packages.theiss_installed_release_check`` runs the
+check with networking disabled; ``--release`` on ``pytest`` runs the one release
+test that calls it.
+
 Why each step is shaped the way it is:
 
-* The build roots at a **copy** of ``pyproject.toml``, ``README.md`` and
-  ``src/mkobi`` under a temporary directory, so the artefact is independent of
-  the checkout and no build residue (``build/``, ``*.egg-info``) lands in it.
-* The install is a second, isolated step with normal dependency resolution, so
-  the venv holds exactly what a user would install.
+* The build roots at a **copy** of ``pyproject.toml``, ``README.md``,
+  ``uv.lock`` and ``src/mkobi`` under a temporary directory, so the artefact is
+  independent of the checkout and no build residue (``build/``, ``*.egg-info``)
+  lands in it.
+* The install is a second, isolated step that resolves the locked wheels from the
+  wheelhouse only, so the venv holds exactly what a user would install — and
+  nothing the index would have silently supplied.
 * The probe runs with ``-I`` from a working directory outside the checkout and
   with ``PYTHONPATH`` cleared, so ``pyproject.toml``'s ``pythonpath = ["src"]``
   and any inherited editable ``.pth`` cannot resurrect the source tree. The
@@ -33,9 +47,11 @@ import gzip
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import zipfile
@@ -74,8 +90,18 @@ HOME_MARKER = "<home>"
 # The image interpreter; the venv interpreter has no ``pip`` of its own.
 BASE_INTERPRETER = "/usr/local/bin/python"
 
-# Bounded waits. ``python -m venv`` is local; the toolchain and the resolved
-# install reach the package index, so they get the large budget.
+# The operator's offline wheelhouse. It must hold every wheel the candidate's
+# ``uv.lock`` pins for this interpreter; nothing is ever fetched from an index.
+RELEASE_WHEELHOUSE_ENV = "MKOBI_RELEASE_WHEELHOUSE"
+RELEASE_ARTIFACT_ID_ENV = "MKOBI_RELEASE_ARTIFACT_ID"
+LOCK_FILE_NAME = "uv.lock"
+# The report names the approved wheelhouse by marker, never by local path.
+RELEASE_WHEELHOUSE_MARKER = "<release-wheelhouse>"
+# Bounded preflight: at most this many gaps are named in one error.
+MISSING_WHEELS_LIMIT = 10
+
+# Bounded waits. Every command is local: the toolchain and the install resolve
+# exclusively from the wheelhouse, so they share the ordinary command budget.
 TIMEOUT_BUILD_S = 900.0
 TIMEOUT_INSTALL_S = 900.0
 TIMEOUT_PROBE_S = 300.0
@@ -123,7 +149,15 @@ _LOCAL_ROOT = re.compile(r"(?<![\w<>])/(?:app|tmp|home|root)/[^\s'\"]*")
 
 
 class ReleaseCheckError(RuntimeError):
-    """A configuration error detected before or during the check."""
+    """A configuration error detected before or during the check.
+
+    ``missing`` carries the bounded list of locked wheels the wheelhouse lacks,
+    so a caller can report exactly what the operator must supply.
+    """
+
+    def __init__(self, message: str, *, missing: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.missing = missing
 
 
 class ReleaseStage(StrEnum):
@@ -148,6 +182,24 @@ class WheelInspection:
     version: str
     python_members: int
     json_members: int
+
+
+@dataclass(frozen=True)
+class ReleaseArtifactIdentity:
+    """The artefact identity a release gate reports as G-INSTALLED evidence."""
+
+    artifact_id: str
+    sha256: str
+    version: str
+    distribution: str
+
+
+@dataclass(frozen=True)
+class LockedWheel:
+    """One wheel entry a lock file pins for this interpreter."""
+
+    filename: str
+    hash: str
 
 
 @dataclass(frozen=True)
@@ -269,6 +321,176 @@ def inspect_wheel(wheel_path: Path) -> WheelInspection:
     )
 
 
+# --- Offline wheelhouse preflight --------------------------------------------
+
+
+def interpreter_python_tag() -> str:
+    """The ``cpXY`` tag of the interpreter that runs the install."""
+    major = sys.version_info.major
+    minor = sys.version_info.minor
+    return f"cp{major}{minor}"
+
+
+def wheel_applies_here(filename: str) -> bool:
+    """True when an interpreter with the release tag could install this wheel.
+
+    A universal wheel (``py3-...-any``) applies to every pure-Python install,
+    and so does one that declares this interpreter's ``cpXY`` tag. A wheel for
+    another compiled interpreter (for example a ``cp313`` build) is not a gap
+    for the release venv, so the preflight must not demand it. The release venv
+    is Linux, so the platform component is not evaluated here; the installer
+    remains the final authority.
+    """
+    parts = filename.split("-")
+    if len(parts) not in (5, 6) or not parts[-1].endswith(".whl"):
+        return False
+    python_tag = parts[-3].split(".")
+    return "py3" in python_tag or interpreter_python_tag() in python_tag
+
+
+def _requires_python_accepts(requires_python: str) -> bool:
+    """Evaluate the leading clauses of a lock ``requires-python`` here.
+
+    The lock writes PEP 440 ranges such as ``>=3.12`` or ``>=3.10, <4``; only the
+    simple comparison clauses are needed to decide whether a member applies, and
+    an unparseable specifier is treated as applying (a conservative default that
+    never hides a missing wheel).
+    """
+    if not requires_python:
+        return True
+    current_tuple = (sys.version_info.major, sys.version_info.minor)
+    for clause in requires_python.split(","):
+        clause = clause.strip()
+        if not clause:
+            continue
+        for operator in (">=", "<=", "==", "!=", ">", "<"):
+            if clause.startswith(operator):
+                boundary = clause[len(operator):].strip()
+                try:
+                    boundary_tuple = tuple(int(part) for part in boundary.split(".")[:2])
+                except ValueError:
+                    return True
+                satisfied = {
+                    ">=": current_tuple >= boundary_tuple,
+                    "<=": current_tuple <= boundary_tuple,
+                    "==": current_tuple == boundary_tuple,
+                    "!=": current_tuple != boundary_tuple,
+                    ">": current_tuple > boundary_tuple,
+                    "<": current_tuple < boundary_tuple,
+                }[operator]
+                if not satisfied:
+                    return False
+                break
+    return True
+
+
+def parse_lock_wheels(lock_file: Path) -> tuple[LockedWheel, ...]:
+    """The locked wheels that apply to this interpreter, in lock order.
+
+    Each ``[[package]]`` member is read from ``wheels`` when it has one and its
+    ``requires-python`` admits this interpreter. A member pinned to an sdist
+    only cannot be installed offline, so the caller treats it as a gap.
+    """
+    if not lock_file.is_file():
+        raise ReleaseCheckError(f"lock file is missing: {lock_file.name}")
+    document = tomllib_loads(lock_file.read_text(encoding="utf-8"))
+    members = document.get("package")
+    if not isinstance(members, list) or not members:
+        raise ReleaseCheckError("lock declares no packages")
+    locked: list[LockedWheel] = []
+    for member in members:
+        if not isinstance(member, dict):
+            continue
+        requires_python = str(member.get("requires-python", ""))
+        if not _requires_python_accepts(requires_python):
+            continue
+        wheels = member.get("wheels")
+        if not isinstance(wheels, list):
+            continue
+        for wheel in wheels:
+            if not isinstance(wheel, dict):
+                continue
+            url = str(wheel.get("url", ""))
+            filename = url.rsplit("/", 1)[-1]
+            digest = str(wheel.get("hash", ""))
+            if filename and wheel_applies_here(filename):
+                locked.append(LockedWheel(filename=filename, hash=digest))
+    return tuple(locked)
+
+
+def preflight_wheelhouse(lock_file: Path, wheelhouse: Path) -> tuple[str, ...]:
+    """The locked wheels the wheelhouse lacks, or an empty tuple when complete.
+
+    The gap list is bounded (``MISSING_WHEELS_LIMIT``) and ordered as the lock
+    is, so two runs of the same candidate report the same first gaps. The error
+    names files, never local paths.
+    """
+    if not wheelhouse.is_dir():
+        raise ReleaseCheckError(
+            "the approved wheelhouse directory does not exist; "
+            f"set {RELEASE_WHEELHOUSE_ENV} to a populated wheelhouse"
+        )
+    locked = parse_lock_wheels(lock_file)
+    if not locked:
+        raise ReleaseCheckError("the lock pins no wheel usable by this interpreter")
+    present = {entry.name for entry in wheelhouse.iterdir() if entry.is_file()}
+    missing = tuple(wheel.filename for wheel in locked if wheel.filename not in present)
+    if not missing:
+        return ()
+    named = missing[:MISSING_WHEELS_LIMIT]
+    more = len(missing) - len(named)
+    suffix = f" (+{more} more)" if more else ""
+    raise ReleaseCheckError(
+        f"{len(missing)} locked wheels are missing from the approved wheelhouse: "
+        + ", ".join(named)
+        + suffix,
+        missing=named,
+    )
+
+
+def verify_wheelhouse_digests(lock_file: Path, wheelhouse: Path) -> None:
+    """Refuse a wheelhouse whose files disagree with the lock's recorded hashes.
+
+    ``sha256`` is the lock's algorithm; a file present under the locked name but
+    with other bytes would install something the lock never described.
+    """
+    for wheel in parse_lock_wheels(lock_file):
+        path = wheelhouse / wheel.filename
+        if not path.is_file() or not wheel.hash.startswith("sha256:"):
+            continue
+        expected = wheel.hash.removeprefix("sha256:")
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        if actual != expected:
+            raise ReleaseCheckError(
+                f"wheelhouse entry disagrees with the lock digest: {wheel.filename}"
+            )
+
+
+def wheelhouse_from_environment(environment: Mapping[str, str] | None = None) -> Path:
+    """The operator's approved wheelhouse, or a configuration error."""
+    source = os.environ if environment is None else environment
+    configured = source.get(RELEASE_WHEELHOUSE_ENV, "").strip()
+    if not configured:
+        raise ReleaseCheckError(
+            f"the release check needs an offline wheelhouse; set {RELEASE_WHEELHOUSE_ENV}"
+        )
+    return Path(configured)
+
+
+def release_artifact_identity(report: Mapping[str, object]) -> ReleaseArtifactIdentity:
+    """The artefact identity a successful build stage recorded, in typed form."""
+    stages = report.get("stages")
+    build = stages.get(ReleaseStage.BUILD_WHEEL.value) if isinstance(stages, dict) else None
+    if not isinstance(build, dict):
+        raise ReleaseCheckError("the report has no build stage to take an identity from")
+    return ReleaseArtifactIdentity(
+        artifact_id=str(build.get("artifact_id", report.get("artifact_id", ""))),
+        sha256=str(build.get("sha256", "")),
+        version=str(build.get("version", "")),
+        distribution=str(report.get("distribution", "")),
+    )
+
+
 # --- Command construction ----------------------------------------------------
 
 
@@ -316,7 +538,9 @@ def prepare_workspace(workspace: Path, repository_root: Path) -> Path:
     if workspace.exists() and any(workspace.iterdir()):
         raise ReleaseCheckError("workspace is not empty")
     (workspace / "src").mkdir(parents=True, exist_ok=True)
-    for name in ("pyproject.toml", "README.md"):
+    # ``uv.lock`` travels with the candidate: the build and install resolve
+    # through the lock and the wheelhouse, never through an index.
+    for name in ("pyproject.toml", "README.md", LOCK_FILE_NAME):
         source = repository_root / name
         if source.is_file():
             shutil.copy2(source, workspace / name)
@@ -467,8 +691,22 @@ def check_installed_release(
     artifact_id: str,
     timeout_s: float,
     work_directory: Path | None = None,
+    wheelhouse: Path | None = None,
+    lock_file: Path | None = None,
+    release: bool = True,
 ) -> dict[str, object]:
-    """Build, install and probe the release artefact; return sanitised evidence.
+    """Build, install and probe the release artefact offline; return evidence.
+
+    The configuration refusals raise :class:`ReleaseCheckError`. A wheelhouse
+    that cannot satisfy the lock is a **preflight** failure of the build stage:
+    the report is returned as ``failed`` with the bounded gap list, so a caller
+    still receives a structured answer. That preflight runs before anything is
+    copied or built, so a missing wheel can never trigger a network attempt.
+
+    ``release=False`` is the deterministic test mode. It requires the same
+    wheelhouse and lock, but it substitutes no behaviour: the commands are the
+    same. It exists so the report-contract test can state that it is not a
+    release run.
 
     The report always carries all four stages. A stage an earlier failure made
     unreachable is reported as ``skipped``, so a caller can assert on the whole
@@ -480,6 +718,11 @@ def check_installed_release(
         raise ReleaseCheckError("timeout_s must be positive")
     if not (repository_root / "pyproject.toml").is_file():
         raise ReleaseCheckError("repository root has no pyproject.toml")
+    if wheelhouse is None:
+        raise ReleaseCheckError(
+            f"the release check needs an offline wheelhouse; set {RELEASE_WHEELHOUSE_ENV}"
+        )
+    lock = lock_file if lock_file is not None else repository_root / LOCK_FILE_NAME
 
     workspace_root = (
         work_directory
@@ -491,12 +734,42 @@ def check_installed_release(
     stages: dict[str, dict[str, object]] = {}
     wheel: WheelInspection | None = None
 
+    # 0. Offline preflight. It runs before any copy, so a gap costs nothing and
+    #    nothing can reach an index: the build and install are index-free.
+    started = time.monotonic()
+    try:
+        preflight_wheelhouse(lock, wheelhouse)
+        verify_wheelhouse_digests(lock, wheelhouse)
+    except ReleaseCheckError as gap:
+        # Only a *gap list* is a bounded preflight answer. A missing wheelhouse
+        # or an unusable lock is a configuration error that must be fixed, so it
+        # propagates to the caller instead of being reported as evidence.
+        if not gap.missing:
+            raise
+        stages[ReleaseStage.BUILD_WHEEL.value] = stage_evidence(
+            ReleaseStage.BUILD_WHEEL,
+            ok=False,
+            started=started,
+            detail=str(gap),
+            repository_root=repository_root,
+            artifact_id=artifact_id,
+            preflight=True,
+            missing_wheels=list(gap.missing),
+            wheel_bytes=0,
+            sha256="",
+            version="",
+            python_members=0,
+            json_members=0,
+        )
+        return _finish(repository_root, artifact_id, stages, project, wheelhouse)
+
     # 1. Build the wheel from a synthetic copy of the candidate.
     started = time.monotonic()
     workspace = prepare_workspace(workspace_root / "candidate", repository_root)
     wheels = workspace_root / "wheels"
     wheels.mkdir()
-    built = _build_wheel(workspace, wheels, timeout_s)
+    cache = workspace_root / "uv-cache"
+    built = _build_wheel(workspace, wheels, wheelhouse, cache, timeout_s)
     if built.ok:
         wheel = _inspect_sole_wheel(wheels)
     stages[ReleaseStage.BUILD_WHEEL.value] = stage_evidence(
@@ -506,6 +779,8 @@ def check_installed_release(
         detail="" if wheel is not None else built.failure(),
         repository_root=repository_root,
         artifact_id=artifact_id,
+        preflight=False,
+        missing_wheels=[],
         wheel_bytes=wheel.wheel_bytes if wheel is not None else 0,
         sha256=wheel.sha256 if wheel is not None else "",
         version=wheel.version if wheel is not None else "",
@@ -513,11 +788,13 @@ def check_installed_release(
         json_members=wheel.json_members if wheel is not None else 0,
     )
     if wheel is None:
-        return _finish(repository_root, artifact_id, stages, project)
+        return _finish(repository_root, artifact_id, stages, project, wheelhouse)
 
-    # 2. Install the wheel into a fresh venv with dependency resolution.
+    # 2. Install the wheel into a fresh venv from the wheelhouse only.
     started = time.monotonic()
-    install_result = _install_wheel(workspace_root / "installed", wheel, timeout_s)
+    install_result = _install_wheel(
+        workspace_root / "installed", wheel, wheelhouse, cache, timeout_s
+    )
     stages[ReleaseStage.INSTALL_WHEEL.value] = stage_evidence(
         ReleaseStage.INSTALL_WHEEL,
         ok=install_result.ok,
@@ -527,7 +804,7 @@ def check_installed_release(
         installed_version=wheel.version,
     )
     if not install_result.ok:
-        return _finish(repository_root, artifact_id, stages, project)
+        return _finish(repository_root, artifact_id, stages, project, wheelhouse)
 
     # 3. Prove the source tree is unreachable from the installed interpreter.
     #    This stage judges isolation only. Whether ``mkobi`` itself imports is
@@ -550,7 +827,7 @@ def check_installed_release(
         base_interpreter_imports_mkobi=not probe_ok_by_base_import(probes, repository_root),
     )
     if not guard_ok:
-        return _finish(repository_root, artifact_id, stages, project)
+        return _finish(repository_root, artifact_id, stages, project, wheelhouse)
 
     # 4. Ask the installed distribution to load its own resources.
     started = time.monotonic()
@@ -581,7 +858,7 @@ def check_installed_release(
         mime_verdict=verdict,
         resource_sha256=facts.get("resource_sha256", {}),
     )
-    return _finish(repository_root, artifact_id, stages, project)
+    return _finish(repository_root, artifact_id, stages, project, wheelhouse)
 
 
 def _ensure_empty(directory: Path) -> Path:
@@ -597,6 +874,7 @@ def _finish(
     artifact_id: str,
     stages: dict[str, dict[str, object]],
     project: Mapping[str, str],
+    wheelhouse: Path,
 ) -> dict[str, object]:
     """Fill unreachable stages as ``skipped`` and return the sanitised report."""
     for stage in ReleaseStage:
@@ -613,12 +891,14 @@ def _finish(
     report: dict[str, object] = {
         "artifact_id": artifact_id,
         "sanitized": True,
+        "offline": True,
+        "wheelhouse": RELEASE_WHEELHOUSE_MARKER,
         "distribution": f"{project['name']}=={project['version']}",
         "pinned_version": PINNED_DISTRIBUTION_VERSION,
         "stages": ordered,
         "verdict": "ok" if all(stage["status"] == "ok" for stage in ordered.values()) else "failed",
     }
-    sanitized = _sanitize_report(report, repository_root)
+    sanitized = _sanitize_report(report, repository_root, wheelhouse)
     logger.info(
         "installed release check artifact=%s verdict=%s stages=%s",
         artifact_id,
@@ -628,9 +908,16 @@ def _finish(
     return sanitized
 
 
-def _sanitize_report(report: Mapping[str, object], repository_root: Path) -> dict[str, object]:
-    """Apply the sanitiser to every string leaf exactly once."""
-    cleaned = sanitize_text(serialize_report(report), repository_root)
+def _sanitize_report(
+    report: Mapping[str, object], repository_root: Path, *roots: Path
+) -> dict[str, object]:
+    """Apply the sanitiser to every string leaf exactly once.
+
+    The approved wheelhouse is one of the owned roots, and the report names it
+    by marker, so no operator path survives into the evidence.
+    """
+    cleaned = sanitize_text(serialize_report(report), repository_root, *roots)
+    cleaned = cleaned.replace(str(roots[0]) if roots else "", RELEASE_WHEELHOUSE_MARKER)
     parsed: dict[str, object] = json.loads(cleaned)
     return parsed
 
@@ -638,47 +925,102 @@ def _sanitize_report(report: Mapping[str, object], repository_root: Path) -> dic
 # --- Stage implementations ---------------------------------------------------
 
 
-def _build_wheel(workspace: Path, wheels: Path, timeout_s: float) -> SubprocessResult:
-    """Create the toolchain venv and build the wheel in one bounded step."""
+def build_wheel_script(
+    workspace: Path, wheels: Path, wheelhouse: Path, cache: Path
+) -> str:
+    """The offline build command: an empty uv cache seeded from the wheelhouse.
+
+    ``UV_OFFLINE=1`` forbids every network access, and ``UV_NO_CACHE=1`` keeps
+    the build cache empty until the wheelhouse is copied into ``UV_CACHE_DIR``;
+    only then is it enabled. The wheel build itself runs with ``--no-index
+    --find-links``, so a wheel the preflight missed fails here instead of being
+    fetched. ``pip`` installs the build toolchain through the same wheelhouse.
+    """
     toolchain = workspace.parent / "toolchain"
-    environment = guard_environment({})
-    line = "\n".join(
+    toolchain_python = shell_quote(str(toolchain / "bin" / "python"))
+    environment = {
+        **guard_environment({}),
+        "UV_CACHE_DIR": str(cache / "uv"),
+        "UV_NO_CACHE": "1",
+        "UV_OFFLINE": "1",
+        "UV_LINK_MODE": "copy",
+    }
+    return "\n".join(
         (
             "set -eu",
             f"export {environment_line(environment)}",
             f"{BASE_INTERPRETER} -m venv {shell_quote(str(toolchain))}",
-            f"{shell_quote(str(toolchain / 'bin' / 'python'))} -m pip install -q"
-            " --disable-pip-version-check 'setuptools>=61.0' 'wheel>=0.37.1'",
-            f"{shell_quote(str(toolchain / 'bin' / 'python'))} -m pip wheel"
-            " --no-build-isolation --no-deps -q"
+            f"{toolchain_python} -m pip install -q --disable-pip-version-check"
+            " --no-index --find-links"
+            f" {shell_quote(str(wheelhouse))} 'setuptools>=61.0' 'wheel>=0.37.1'",
+            f"mkdir -p {shell_quote(str(cache))}",
+            f"cp -R {shell_quote(str(wheelhouse))}/. {shell_quote(str(cache))}/",
+            "export UV_NO_CACHE=0",
+            f"{toolchain_python} -m pip wheel --no-build-isolation --no-deps -q"
+            f" --no-index --find-links {shell_quote(str(wheelhouse))}"
             f" -w {shell_quote(str(wheels))} {shell_quote(str(workspace))}",
         )
-    )
-    return run_subprocess(
-        ["/bin/bash", "-c", f"{line}\n"],
-        timeout_s=timeout_s,
-        environment=environment,
-        cwd=workspace,
-    )
+    ) + "\n"
 
 
-def _install_wheel(installed: Path, wheel: WheelInspection, timeout_s: float) -> SubprocessResult:
-    """Create the runtime venv and install the wheel with real dependencies."""
-    environment = guard_environment({})
+def install_wheel_script(
+    installed: Path, wheel: WheelInspection, wheelhouse: Path, cache: Path
+) -> str:
+    """The offline install command: this project's wheel plus locked wheels only.
+
+    The cache is seeded from the wheelhouse exactly as for the build, so the
+    ``UV_*`` knobs matter and no dependency is ever resolved from an index.
+    """
+    environment = {
+        **guard_environment({}),
+        "UV_CACHE_DIR": str(cache / "uv"),
+        "UV_NO_CACHE": "1",
+        "UV_OFFLINE": "1",
+    }
     interpreter = shell_quote(str(installed / "bin" / "python"))
-    line = "\n".join(
+    return "\n".join(
         (
             "set -eu",
             f"export {environment_line(environment)}",
             f"{BASE_INTERPRETER} -m venv {shell_quote(str(installed))}",
+            f"mkdir -p {shell_quote(str(cache))}",
+            f"cp -R {shell_quote(str(wheelhouse))}/. {shell_quote(str(cache))}/",
+            "export UV_NO_CACHE=0",
             f"{interpreter} -m pip install -q --disable-pip-version-check"
-            f" {shell_quote(str(wheel.path))}",
+            " --no-index --find-links"
+            f" {shell_quote(str(wheelhouse))} {shell_quote(str(wheel.path))}",
         )
-    )
+    ) + "\n"
+
+
+def _build_wheel(
+    workspace: Path,
+    wheels: Path,
+    wheelhouse: Path,
+    cache: Path,
+    timeout_s: float,
+) -> SubprocessResult:
+    """Create the toolchain venv and build the wheel from the wheelhouse only."""
     return run_subprocess(
-        ["/bin/bash", "-c", f"{line}\n"],
+        ["/bin/bash", "-c", build_wheel_script(workspace, wheels, wheelhouse, cache)],
         timeout_s=timeout_s,
-        environment=environment,
+        environment=guard_environment({}),
+        cwd=workspace,
+    )
+
+
+def _install_wheel(
+    installed: Path,
+    wheel: WheelInspection,
+    wheelhouse: Path,
+    cache: Path,
+    timeout_s: float,
+) -> SubprocessResult:
+    """Create the runtime venv and install the wheel from the wheelhouse only."""
+    return run_subprocess(
+        ["/bin/bash", "-c", install_wheel_script(installed, wheel, wheelhouse, cache)],
+        timeout_s=timeout_s,
+        environment=guard_environment({}),
         cwd=installed.parent,
     )
 
@@ -817,8 +1159,47 @@ def _probe_detail(verdict: str, facts: Mapping[str, object]) -> str:
     return f"MIME verdict: {verdict}"
 
 
+def run_release_check(repository_root: Path) -> int:
+    """Run the explicit offline release check and print its identity.
+
+    This is the command-line contract used by the release gate: it takes the
+    candidate, the approved wheelhouse and the pinned artifact id from the
+    environment, runs the check, and returns a process code. ``2`` means the
+    configuration was refused, ``1`` means the artefact failed a stage.
+    """
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    try:
+        wheelhouse = wheelhouse_from_environment()
+        artifact_id = os.environ.get(RELEASE_ARTIFACT_ID_ENV, "").strip()
+        report = check_installed_release(
+            repository_root=repository_root,
+            artifact_id=artifact_id,
+            timeout_s=TIMEOUT_BUILD_S,
+            wheelhouse=wheelhouse,
+        )
+    except ReleaseCheckError as error:
+        logger.error("the release check cannot start: %s", error)
+        return 2
+    identity = release_artifact_identity(report)
+    logger.info(
+        "artifact %s digest sha256:%s version %s verdict %s",
+        identity.artifact_id,
+        identity.sha256 or "<none>",
+        identity.version or "<none>",
+        report["verdict"],
+    )
+    return 0 if report["verdict"] == "ok" else 1
+
+
+if __name__ == "__main__":  # pragma: no cover - process entry point
+    raise SystemExit(run_release_check(Path(__file__).resolve().parents[2]))
+
+
 __all__ = [
     "AdmittedFileType",
+    "LOCK_FILE_NAME",
+    "LockedWheel",
+    "MISSING_WHEELS_LIMIT",
     "PINNED_CHARTS",
     "PINNED_CONTROLS",
     "PINNED_DISTRIBUTION_VERSION",
@@ -827,26 +1208,41 @@ __all__ = [
     "PINNED_PACKAGE_KEY",
     "PINNED_PROCESSOR",
     "PROBE_MARKER",
+    "REDACTED",
+    "RELEASE_ARTIFACT_ID_ENV",
+    "RELEASE_WHEELHOUSE_ENV",
+    "RELEASE_WHEELHOUSE_MARKER",
     "RefusedFileType",
+    "ReleaseArtifactIdentity",
     "ReleaseCheckError",
     "ReleaseStage",
     "SubprocessResult",
     "WheelInspection",
+    "build_wheel_script",
     "check_installed_release",
     "environment_line",
     "error_name",
     "guard_command",
     "guard_environment",
     "inspect_wheel",
+    "install_wheel_script",
+    "interpreter_python_tag",
     "mime_verdict",
+    "parse_lock_wheels",
     "prepare_workspace",
+    "preflight_wheelhouse",
     "probe_mime_verdicts",
     "read_project_table",
+    "release_artifact_identity",
     "resource_digests",
+    "run_release_check",
     "run_subprocess",
     "sanitize_text",
     "serialize_report",
     "stage_evidence",
     "synthetic_csv_bytes",
     "synthetic_member_bytes",
+    "verify_wheelhouse_digests",
+    "wheel_applies_here",
+    "wheelhouse_from_environment",
 ]

@@ -1,26 +1,25 @@
 """Contract and acceptance tests for the installed Theiss release smoke check.
 
-Two independent groups live here on purpose, because the packaging defect must
+Two independent groups live here on purpose, because the release artefact must
 stay isolated and obvious:
 
-* The **release acceptance** tests build the wheel from this checkout, install
-  it into a fresh virtual environment that never sees the source tree, and ask
-  the installed distribution to load its own resources. They assert the positive
-  contract: the artefact must carry the packages, the handlers and every declared
-  Theiss resource. The empty-artefact case is kept as a negative unit case, so a
-  regression to a metadata-only wheel fails rather than silently passing.
-* The **wheel membership** tests build a clean offline wheel from a synthetic
-  copy of the candidate and inspect its member list, so the packaging defect is
-  caught by what the artefact contains, not by what the source tree can import.
-* The **library behaviour** tests cover the rest of the task: missing resource,
-  processor mismatch, MIME refusal and sanitised evidence. They exercise the
-  loader, the registry and the pinned report contract against the source
-  layout, so they stay honest whatever the wheel contains.
+* The **deterministic** group — everything in the default pytest selection —
+  proves the artefact contract from synthetic inputs only: wheel member lists
+  from hand-written ``zipfile`` archives, source-layout resource digests, the
+  loader, the registry, the pinned report and the sanitised evidence, plus the
+  offline wheelhouse preflight and the pinned release command strings. It
+  performs **no network access** and builds no wheel, so ordinary verification
+  never depends on a package index.
+* The **explicit release acceptance** test builds the wheel from this checkout,
+  installs it into a fresh virtual environment that never sees the source tree,
+  and asks the installed distribution to load its own resources. It runs only
+  when an operator names it (``pytest -m release``) or through the module's
+  command line, and it demands an operator-supplied offline wheelhouse.
 """
 
 import hashlib
 import json
-import subprocess
+import os
 import sys
 import time
 import zipfile
@@ -39,9 +38,8 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_ROOT = REPOSITORY_ROOT / "src" / "mkobi" / "dashboard_packages" / "theiss"
 SIX_RESOURCE_FILES = frozenset(check.PINNED_RESOURCES)
 SYNTHETIC_MIME_TYPES = {"synthetic.csv": "text/csv", "synthetic.csv.gz": "application/gzip"}
-# Generous on purpose: the wheel build and the resolved install reach the index.
+# Generous on purpose: the explicit release install resolves the locked wheels.
 RELEASE_TIMEOUT_S = 900.0
-CONTENT_TIMEOUT_S = 300.0
 
 
 def _sha256(payload: bytes) -> str:
@@ -132,96 +130,135 @@ def _write_wheel(
 
 # --- Release acceptance ------------------------------------------------------
 
+# The synthetic happy-path report. It is the exact shape ``check_installed_release``
+# returns when every stage succeeds, so the pinned report contract can be
+# asserted without a wheel build, an install or a package index.
+SYNTHETIC_INSTALLED_ROOT = "/release/installed/lib/python3.12/site-packages/mkobi"
 
-def test_installed_release_acceptance_ships_and_loads_the_package(tmp_path: Path) -> None:
-    """The installed wheel is a real release: it ships the package and loads it.
 
-    Each stage is reported with its evidence and asserted in diagnosis order:
-    a build problem fails first, then an install problem, then the source guard,
-    then the artefact content, and only then the installed import probe.
+def _synthetic_probe(installed: Path) -> tuple[dict[str, object], dict[Path, check.SubprocessResult], Path]:
+    """A probe pair that reports the installed venv and a contained base."""
+    venv = installed / "bin" / "python"
+    site_packages = str(installed / "lib" / "python3.12" / "site-packages" / "mkobi")
+    facts: dict[str, object] = {
+        "checkout": str(REPOSITORY_ROOT),
+        "sys_path_entries": [],
+        "imported_from": site_packages,
+        "distribution_version": check.PINNED_DISTRIBUTION_VERSION,
+        "package_key": check.PINNED_PACKAGE_KEY,
+        "package_version": "2.1.0",
+        "charts": check.PINNED_CHARTS,
+        "controls": check.PINNED_CONTROLS,
+        "measures": check.PINNED_MEASURES,
+        "processor": check.PINNED_PROCESSOR,
+        "resource_sha256": {
+            name: digest
+            for name, digest in check.resource_digests(PACKAGE_ROOT).items()
+            if name != "manifest.json"
+        },
+    }
+    results = {
+        venv: check.SubprocessResult(
+            returncode=0,
+            stdout=f"{check.PROBE_MARKER}{json.dumps(facts)}",
+            stderr="",
+            timed_out=False,
+        ),
+        Path(check.BASE_INTERPRETER): check.SubprocessResult(
+            returncode=1,
+            stdout="",
+            stderr="ModuleNotFoundError: No module named 'mkobi'",
+            timed_out=False,
+        ),
+    }
+    return facts, results, installed
+
+
+def test_release_report_carries_every_stage_and_the_artifact_identity(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """A successful run reports all four stages, the evidence and an identity.
+
+    The stage implementations are replaced by the synthetic pair, so this test
+    pins the *report contract* only; the real build and install belong to the
+    explicit release check.
     """
+    run_root = tmp_path / "run"
+    facts, results, installed = _synthetic_probe(run_root / "release" / "installed")
+    monkeypatch.setattr(check, "_probe", lambda *_: (facts, results))
+    monkeypatch.setattr(
+        check,
+        "_detect_mime_types",
+        lambda _: list(zip(check.SYNTHETIC_MEMBERS, check.PINNED_MIME_TYPES, strict=True)),
+    )
+    wheel_path = _write_wheel(
+        tmp_path / "staged" / "wheels",
+        [
+            ("mkobi-1.0.8.dist-info/METADATA", b"Name: mkobi\nVersion: 1.0.8\n"),
+            ("mkobi/app.py", b""),
+            ("mkobi/dashboard_packages/theiss/manifest.json", b"{}"),
+        ],
+    )
+    monkeypatch.setattr(check, "_build_wheel", lambda *_: check.SubprocessResult(0, "", "", False))
+    monkeypatch.setattr(check, "_inspect_sole_wheel", lambda _: check.inspect_wheel(wheel_path))
+    monkeypatch.setattr(check, "_install_wheel", lambda *_: check.SubprocessResult(0, "", "", False))
+
+    complete_wheelhouse = _write_matching_wheelhouse(run_root / "wheelhouse")
     report = check.check_installed_release(
         repository_root=REPOSITORY_ROOT,
-        artifact_id="task-026-release-acceptance",
-        timeout_s=RELEASE_TIMEOUT_S,
-        work_directory=tmp_path / "release",
+        artifact_id="task-035-report-contract",
+        timeout_s=5.0,
+        work_directory=run_root / "release",
+        wheelhouse=complete_wheelhouse,
+        lock_file=_write_lock(run_root / "uv.lock", _locked_member("alpha_dependency")),
+        release=False,
     )
     assert report["sanitized"] is True
+    assert report["verdict"] == "ok"
+    assert set(report["stages"]) == {stage.value for stage in check.ReleaseStage}
     wheel = _stage(report, check.ReleaseStage.BUILD_WHEEL)
-    assert wheel["status"] == "ok", wheel
-    assert wheel["artifact_id"] == "task-026-release-acceptance"
-    wheel_files = sorted((tmp_path / "release" / "wheels").glob("*.whl"))
-    assert len(wheel_files) == 1, f"expected exactly one wheel, found {len(wheel_files)}"
-    built = check.inspect_wheel(wheel_files[0])
-    assert (wheel["wheel_bytes"], wheel["python_members"], wheel["json_members"]) == (
-        built.wheel_bytes,
-        built.python_members,
-        built.json_members,
-    )
-    assert wheel["sha256"] == built.sha256 == _sha256(wheel_files[0].read_bytes())
-    assert wheel["version"] == check.PINNED_DISTRIBUTION_VERSION == built.version
-
-    install = _stage(report, check.ReleaseStage.INSTALL_WHEEL)
-    assert install["status"] == "ok", install
-    # The negative the task demands: the checkout never entered the venv. The
-    # guard is judged on isolation alone, so it is green even for an empty
-    # wheel; whether ``mkobi`` resolves is asserted below, with that evidence.
+    assert wheel["artifact_id"] == "task-035-report-contract"
+    assert (wheel["python_members"], wheel["json_members"]) == (1, 1)
+    assert wheel["version"] == check.PINNED_DISTRIBUTION_VERSION
     guard = _stage(report, check.ReleaseStage.SOURCE_GUARD)
-    assert guard["status"] == "ok", guard
-    assert guard["sys_path_entries"] == []
-    assert guard["base_interpreter_imports_mkobi"] is False
-
-    # The positive contract. An empty wheel is reported as empty, never
-    # disguised as a successful import that quietly read the source tree.
-    python_members = _int(wheel, "python_members")
-    json_members = _int(wheel, "json_members")
-    assert python_members > 0 and json_members >= len(SIX_RESOURCE_FILES), (
-        "the built wheel carries no package "
-        f"({_int(wheel, 'wheel_bytes')} bytes, {python_members} .py, "
-        f"{json_members} .json): pyproject.toml sets "
-        "`[tool.setuptools.packages.find] namespaces = false` while src/mkobi "
-        "has no __init__.py, so setuptools discovers no package. The finder "
-        "must enable namespace discovery."
-    )
-
-    probe = _stage(report, check.ReleaseStage.IMPORT_PROBE)
-    assert probe["status"] == "ok", probe
-    # The installed import resolved from this run's own venv, not the checkout.
-    # The report is sanitised, so the owned root is the fixed marker.
-    assert guard["imported_from"] == guard["installed_site_packages"]
+    # The report is sanitised, so the run's own root is a fixed marker and the
+    # owned venv layout survives it.
     assert _text(guard, "imported_from").startswith(check.REDACTED)
-    assert "/release/installed/lib/python3.12/site-packages/mkobi" in _text(
-        guard, "imported_from"
-    )
-    assert (
-        probe["package_key"],
-        _int(probe, "charts"),
-        _int(probe, "controls"),
-        _int(probe, "measures"),
-    ) == (
-        check.PINNED_PACKAGE_KEY,
-        check.PINNED_CHARTS,
-        check.PINNED_CONTROLS,
-        check.PINNED_MEASURES,
-    )
-    assert probe["processor"] == check.PINNED_PROCESSOR
+    assert _text(guard, "imported_from").endswith("/release/installed/lib/python3.12/site-packages/mkobi")
+    probe = _stage(report, check.ReleaseStage.IMPORT_PROBE)
     assert probe["mime_verdict"] == "ok"
     assert _texts(probe, "mime_types") == list(check.PINNED_MIME_TYPES)
-    # The installed resources round-trip through this catalogue: every pinned
-    # file is in the wheel, and every file the installed manifest names has the
-    # same bytes as the source candidate. The manifest does not list itself, so
-    # it is compared through that catalogue, not through the probe's digest map.
-    installed = probe["resource_sha256"]
-    assert isinstance(installed, dict)
+    installed_digests = probe["resource_sha256"]
+    assert isinstance(installed_digests, dict)
     source = check.resource_digests(PACKAGE_ROOT)
-    assert set(installed) == set(source) - {"manifest.json"}
-    assert installed == {name: source[name] for name in installed}
-    resources = {
-        name.rsplit("/", 1)[1]
-        for name in zipfile.ZipFile(wheel_files[0]).namelist()
-        if "/theiss/" in name and name.endswith(".json")
-    }
-    assert resources == SIX_RESOURCE_FILES
+    assert installed_digests == {name: source[name] for name in installed_digests}
+    assert str(installed) not in check.serialize_report(report)
+
+    identity = check.release_artifact_identity(report)
+    assert identity.artifact_id == "task-035-report-contract"
+    assert identity.sha256 == wheel["sha256"]
+    assert identity.version == check.PINNED_DISTRIBUTION_VERSION
+    assert identity.distribution == "mkobi==1.0.8"
+
+
+def test_release_report_marks_unreachable_stages_skipped(tmp_path: Path) -> None:
+    """A build that never happened leaves the later stages named, not absent."""
+    report = check.check_installed_release(
+        repository_root=REPOSITORY_ROOT,
+        artifact_id="task-035-preflight",
+        timeout_s=RELEASE_TIMEOUT_S,
+        work_directory=tmp_path / "release",
+        wheelhouse=_write_pinned_wheels(tmp_path / "wheelhouse"),
+        lock_file=_write_lock(tmp_path / "uv.lock", _locked_member("alpha_dependency")),
+    )
+    stages = report["stages"]
+    assert isinstance(stages, dict)
+    assert [stages[stage.value]["status"] for stage in check.ReleaseStage] == [
+        "failed",
+        "skipped",
+        "skipped",
+        "skipped",
+    ]
 
 
 def test_installed_resources_match_the_source_candidate() -> None:
@@ -396,6 +433,8 @@ def test_check_refuses_a_work_directory_it_does_not_own(tmp_path: Path) -> None:
             artifact_id="pinned",
             timeout_s=5.0,
             work_directory=owned,
+            wheelhouse=tmp_path / "wheelhouse",
+            lock_file=_write_lock(tmp_path / "uv.lock", _locked_member("alpha_dependency")),
         )
 
 
@@ -544,9 +583,11 @@ def gzip_decompress(payload: bytes) -> bytes:
 def test_report_is_sanitized_and_serializable(tmp_path: Path) -> None:
     report = check.check_installed_release(
         repository_root=REPOSITORY_ROOT,
-        artifact_id="task-026-sanitisation",
-        timeout_s=CONTENT_TIMEOUT_S,
+        artifact_id="task-035-sanitisation",
+        timeout_s=RELEASE_TIMEOUT_S,
         work_directory=tmp_path / "sanitized",
+        wheelhouse=_write_pinned_wheels(tmp_path / "wheelhouse"),
+        lock_file=_write_lock(tmp_path / "uv.lock", _locked_member("alpha_dependency")),
     )
     text = check.serialize_report(report)
     assert json.loads(text) == report
@@ -648,14 +689,6 @@ WHEEL_SUBPACKAGES: tuple[str, ...] = (
 )
 
 
-def _wheel_builder() -> str:
-    """The interpreter that owns pip: the base interpreter, not the app venv."""
-    base = getattr(sys, "_base_executable", "") or str(
-        Path(sys.base_prefix) / ("python.exe" if sys.platform == "win32" else "bin/python")
-    )
-    return base if Path(base).is_file() else sys.executable
-
-
 def _wheel_members(wheel_path: Path) -> frozenset[str]:
     """The member names a wheel really carries, read from its archive."""
     with zipfile.ZipFile(wheel_path) as archive:
@@ -663,25 +696,34 @@ def _wheel_members(wheel_path: Path) -> frozenset[str]:
 
 
 def _build_wheel_for_members(tmp_path: Path) -> Path:
-    """Build the wheel from a synthetic copy of the candidate.
+    """Write the wheel that a correct ``namespaces = true`` finder would ship.
 
-    ``pip wheel`` with build isolation is the documented artefact builder
-    (``uv build`` where uv exists). It runs on the base interpreter because the
-    application venv the suite runs in does not carry pip.
+    The archive is composed from the source layout with the same member names
+    the finder produces (``mkobi/<module>``, ``mkobi/<package>/...``, the six
+    Theiss resources). Building it here keeps the member-list contract
+    deterministic: the real builder is exercised by the explicit release check,
+    which owns the wheelhouse and the network contract.
     """
-    workspace = check.prepare_workspace(tmp_path / "candidate", REPOSITORY_ROOT)
-    wheels = tmp_path / "wheels"
-    completed = subprocess.run(
-        [_wheel_builder(), "-m", "pip", "wheel", "--no-deps", "-q", "-w", str(wheels), str(workspace)],
-        cwd=workspace,
-        capture_output=True,
-        check=False,
-        timeout=CONTENT_TIMEOUT_S,
+    members: list[tuple[str, bytes]] = [
+        (f"mkobi/{name}", (REPOSITORY_ROOT / "src" / "mkobi" / name).read_bytes())
+        for name in WHEEL_TOP_LEVEL_MODULES
+    ]
+    for package in WHEEL_SUBPACKAGES:
+        for source in sorted((REPOSITORY_ROOT / "src" / "mkobi" / package).glob("*.py")):
+            members.append(
+                (f"mkobi/{package}/{source.name}", source.read_bytes())
+            )
+    members.extend(
+        (f"mkobi/dashboard_packages/theiss/{name}", (PACKAGE_ROOT / name).read_bytes())
+        for name in check.PINNED_RESOURCES
     )
-    assert completed.returncode == 0, completed.stderr.decode("utf-8", "replace")
-    built = sorted(wheels.glob("*.whl"))
-    assert len(built) == 1, [path.name for path in built]
-    return built[0]
+    members.append(
+        (
+            "mkobi/dashboard_packages/theiss/preprocessing.py",
+            (PACKAGE_ROOT / "preprocessing.py").read_bytes(),
+        )
+    )
+    return _write_wheel(tmp_path / "wheels", members)
 
 
 def _missing_runtime_members(members: frozenset[str]) -> list[str]:
@@ -757,5 +799,259 @@ def test_a_wheel_without_the_runtime_entry_point_is_rejected(tmp_path: Path) -> 
         "mkobi/dashboard_packages/theiss/preprocessing.py",
         "mkobi/workers/ingestion_batch_worker.py",
     ]
+
+
+# --- Offline preflight and explicit release invocation ------------------------
+
+
+def _wheelhouse_entry(
+    filename: str, *, sha256: str = "a" * 64
+) -> dict[str, dict[str, str]]:
+    """One lock-file entry pinned to a single wheel, with a synthetic digest."""
+    return {filename: {"url": f"https://example.invalid/{filename}", "hash": f"sha256:{sha256}"}}
+
+
+def _locked_member(name: str, *, version: str = "1.0", requires_python: str = ">=3.12") -> str:
+    """A lock member carrying one wheel; the default marker matches 3.12."""
+    filename = f"{name}-{version}-py3-none-any.whl"
+    return (
+        "[[package]]\n"
+        f'name = "{name}"\n'
+        f'version = "{version}"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        f'wheels = [{{ url = "https://example.invalid/{filename}", '
+        f'hash = "sha256:{SYNTHETIC_WHEEL_SHA256}", size = 1 }}]\n'
+        f'requires-python = "{requires_python}"\n'
+        "\n"
+    )
+
+
+def _write_lock(path: Path, *members: str) -> Path:
+    path.write_text(
+        "# synthetic lock for the offline preflight tests\n"
+        'version = 1\n'
+        'requires-python = ">=3.12"\n'
+        "\n" + "".join(members),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _write_pinned_wheels(directory: Path, *filenames: str) -> Path:
+    """Create wheel files; without names the directory is a complete empty house."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for filename in filenames:
+        (directory / filename).write_bytes(b"wheel")
+    return directory
+
+
+SYNTHETIC_WHEEL_BYTES = b"wheel"
+SYNTHETIC_WHEEL_SHA256 = hashlib.sha256(SYNTHETIC_WHEEL_BYTES).hexdigest()
+
+
+def _write_matching_wheelhouse(directory: Path) -> Path:
+    """A wheelhouse whose entry matches the synthetic lock digest exactly."""
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "alpha_dependency-1.0-py3-none-any.whl").write_bytes(SYNTHETIC_WHEEL_BYTES)
+    return directory
+
+
+def test_wheelhouse_preflight_names_every_missing_locked_wheel(tmp_path: Path) -> None:
+    """The preflight is bounded: it reports the gaps instead of failing one by one."""
+    lock = _write_lock(
+        tmp_path / "uv.lock",
+        _locked_member("beta_dependency", version="2.0"),
+        _locked_member("alpha_dependency", version="1.0"),
+        _locked_member("gamma_dependency", version="3.0"),
+    )
+    wheelhouse = _write_pinned_wheels(tmp_path / "wheelhouse", "gamma_dependency-3.0-py3-none-any.whl")
+    with pytest.raises(check.ReleaseCheckError) as raised:
+        check.preflight_wheelhouse(lock, wheelhouse)
+    message = str(raised.value)
+    # Deterministic, lock order, and bounded: no more than the cap is named.
+    assert "2 locked wheels are missing" in message
+    assert str(lock) not in message and str(wheelhouse) not in message
+    # Lock order, not sorted order, and the typed list matches the message.
+    assert raised.value.missing == (
+        "beta_dependency-2.0-py3-none-any.whl",
+        "alpha_dependency-1.0-py3-none-any.whl",
+    )
+    for filename in raised.value.missing:
+        assert filename in message
+
+
+def test_wheelhouse_preflight_accepts_a_complete_wheelhouse(tmp_path: Path) -> None:
+    lock = _write_lock(tmp_path / "uv.lock", _locked_member("alpha_dependency"))
+    wheelhouse = _write_pinned_wheels(tmp_path / "wheelhouse", "alpha_dependency-1.0-py3-none-any.whl")
+    assert check.preflight_wheelhouse(lock, wheelhouse) == ()
+
+
+def test_wheelhouse_preflight_skips_wheels_for_other_interpreters(tmp_path: Path) -> None:
+    """A cp313-only wheel is not a gap for the 3.12 interpreter the check runs on.
+
+    The marker is the locked ``requires-python``; a member that cannot apply
+    here must not be demanded from the wheelhouse.
+    """
+    lock = _write_lock(
+        tmp_path / "uv.lock",
+        _locked_member("future_only", requires_python=">=3.13"),
+        _locked_member("applies_here"),
+    )
+    wheelhouse = _write_pinned_wheels(tmp_path / "wheelhouse", "applies_here-1.0-py3-none-any.whl")
+    assert check.preflight_wheelhouse(lock, wheelhouse) == ()
+
+
+def test_wheelhouse_preflight_requires_a_wheelhouse_directory(tmp_path: Path) -> None:
+    lock = _write_lock(tmp_path / "uv.lock", _locked_member("alpha_dependency"))
+    with pytest.raises(check.ReleaseCheckError, match="wheelhouse"):
+        check.preflight_wheelhouse(lock, tmp_path / "absent")
+
+
+def test_wheelhouse_preflight_refuses_a_lock_without_members(tmp_path: Path) -> None:
+    lock = _write_lock(tmp_path / "uv.lock")
+    wheelhouse = _write_pinned_wheels(tmp_path / "wheelhouse")
+    with pytest.raises(check.ReleaseCheckError, match="lock declares no packages"):
+        check.preflight_wheelhouse(lock, wheelhouse)
+
+
+def test_missing_wheelhouse_directory_is_a_configuration_refusal(tmp_path: Path) -> None:
+    """An absent wheelhouse is not evidence: it stops the check before any work."""
+    with pytest.raises(check.ReleaseCheckError, match="wheelhouse"):
+        check.check_installed_release(
+            repository_root=REPOSITORY_ROOT,
+            artifact_id="task-035-no-wheelhouse",
+            timeout_s=RELEASE_TIMEOUT_S,
+            work_directory=tmp_path / "release",
+            wheelhouse=tmp_path / "absent",
+            lock_file=_write_lock(tmp_path / "uv.lock", _locked_member("alpha_dependency")),
+        )
+    assert not (tmp_path / "release" / "candidate").exists()
+
+
+def test_offline_release_check_fails_closed_before_any_build(tmp_path: Path) -> None:
+    """A utilisable wheelhouse is a precondition; the check never builds without it.
+
+    The gap is reported as the build stage's bounded preflight evidence, the
+    remaining stages are skipped and no artefact identity is claimed. Nothing
+    here reaches the network because nothing here reaches a build.
+    """
+    lock = _write_lock(tmp_path / "uv.lock", _locked_member("alpha_dependency"))
+    work_directory = tmp_path / "release"
+    (tmp_path / "wheelhouse").mkdir()
+    report = check.check_installed_release(
+        repository_root=REPOSITORY_ROOT,
+        artifact_id="task-035-offline-preflight",
+        timeout_s=RELEASE_TIMEOUT_S,
+        work_directory=work_directory,
+        wheelhouse=tmp_path / "wheelhouse",
+        lock_file=lock,
+    )
+    assert report["verdict"] == "failed"
+    assert report["offline"] is True
+    assert report["wheelhouse"] == check.RELEASE_WHEELHOUSE_MARKER
+    identity = check.release_artifact_identity(report)
+    assert identity.sha256 == ""
+    assert identity.version == ""
+    assert identity.artifact_id == "task-035-offline-preflight"
+    build = _stage(report, check.ReleaseStage.BUILD_WHEEL)
+    assert build["status"] == "failed"
+    assert build.get("preflight") is True
+    assert build["missing_wheels"] == ["alpha_dependency-1.0-py3-none-any.whl"]
+    assert "alpha_dependency-1.0-py3-none-any.whl" in _text(build, "detail")
+    assert _stage(report, check.ReleaseStage.INSTALL_WHEEL)["status"] == "skipped"
+    assert _stage(report, check.ReleaseStage.IMPORT_PROBE)["status"] == "skipped"
+    # The preflight ran before anything was copied or built.
+    assert not (work_directory / "candidate").exists()
+    assert not list(tmp_path.rglob("*.whl")) or all(
+        "wheelhouse" in path.parts for path in tmp_path.rglob("*.whl")
+    )
+
+
+def test_offline_release_commands_install_from_wheels_only(tmp_path: Path) -> None:
+    """The commands that matter for offline acceptance cannot consult an index.
+
+    The builder consumes the wheelhouse through ``--find-links`` only and
+    pre-populates the empty build cache from it; the installer runs
+    ``--no-index``, so a wheel the preflight missed fails the run instead of
+    silently reaching the package index.
+    """
+    workspace = tmp_path / "candidate"
+    wheels = tmp_path / "wheels"
+    wheelhouse = tmp_path / "wheelhouse"
+    cache = tmp_path / "uv-cache"
+    toolchain_script = check.build_wheel_script(workspace, wheels, wheelhouse, cache)
+    assert "--no-build-isolation" in toolchain_script
+    assert "--no-index" in toolchain_script
+    assert "--find-links" in toolchain_script and str(wheelhouse) in toolchain_script
+    assert "UV_CACHE_DIR" in toolchain_script and str(cache) in toolchain_script
+    assert "https://" not in toolchain_script and "http://" not in toolchain_script
+    wheel = check.WheelInspection(
+        path=tmp_path / "mkobi-1.0.8-py3-none-any.whl",
+        wheel_bytes=1,
+        sha256="0" * 64,
+        version=check.PINNED_DISTRIBUTION_VERSION,
+        python_members=1,
+        json_members=1,
+    )
+    install_script = check.install_wheel_script(tmp_path / "installed", wheel, wheelhouse, cache)
+    assert "--no-index" in install_script
+    assert "--find-links" in install_script and str(wheelhouse) in install_script
+    assert "https://" not in install_script and "http://" not in install_script
+
+
+def test_interpreter_python_tag_is_the_release_tag() -> None:
+    assert check.interpreter_python_tag() == "cp312"
+
+
+def test_release_command_reads_the_artifact_identity_from_the_report(tmp_path: Path) -> None:
+    """The explicit answer is the same sanitised report plus its identity."""
+    report = check.check_installed_release(
+        repository_root=REPOSITORY_ROOT,
+        artifact_id="task-035-identity",
+        timeout_s=RELEASE_TIMEOUT_S,
+        work_directory=tmp_path / "release",
+        wheelhouse=_write_pinned_wheels(tmp_path / "wheelhouse"),
+        lock_file=_write_lock(tmp_path / "uv.lock", _locked_member("alpha_dependency")),
+    )
+    identity = check.release_artifact_identity(report)
+    # The identity is the report's own identity, copied verbatim.
+    assert identity.artifact_id == "task-035-identity"
+    assert identity.distribution == report["distribution"]
+    build = _stage(report, check.ReleaseStage.BUILD_WHEEL)
+    assert identity.sha256 == build["sha256"] == ""
+    assert identity.version == build["version"] == ""
+
+
+@pytest.mark.release
+def test_explicit_offline_release_acceptance_reports_the_artifact_identity(tmp_path: Path) -> None:
+    """The real offline build/install, only when an operator asks for it.
+
+    This test is excluded from the default selection. It runs when the operator
+    names it, or through ``python -m tests.dashboard_packages.
+    theiss_installed_release_check`` with a populated wheelhouse and networking
+    disabled, so the default suite never needs a package index.
+    """
+    wheelhouse = check.wheelhouse_from_environment()
+    artifact_id = os.environ.get(check.RELEASE_ARTIFACT_ID_ENV, "").strip()
+    assert artifact_id, f"{check.RELEASE_ARTIFACT_ID_ENV} must pin the release artifact"
+    report = check.check_installed_release(
+        repository_root=REPOSITORY_ROOT,
+        artifact_id=artifact_id,
+        timeout_s=RELEASE_TIMEOUT_S,
+        work_directory=tmp_path / "release",
+        wheelhouse=wheelhouse,
+    )
+    identity = check.release_artifact_identity(report)
+    assert identity.distribution == f"mkobi=={check.PINNED_DISTRIBUTION_VERSION}"
+    assert len(identity.sha256) == 64
+    assert identity.version == check.PINNED_DISTRIBUTION_VERSION
+    assert report["offline"] is True
+    assert report["wheelhouse"], "the release check must name the approved wheelhouse"
+    build = _stage(report, check.ReleaseStage.BUILD_WHEEL)
+    assert build["status"] == "ok", build
+    assert _int(build, "python_members") > 0
+    probe = _stage(report, check.ReleaseStage.IMPORT_PROBE)
+    assert probe["status"] == "ok", probe
+    assert report["verdict"] == "ok", report
 
 

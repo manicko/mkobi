@@ -461,6 +461,11 @@ Consequences for a targeted run:
 - The 028 blocker produces no failing test. Its only evidence commit is a
   coherence check of the existing limits (`tests/test_config.py`); the sizing
   manifest it needs is a human/Codex decision, not an implementable change.
+- The default suite makes **no network request** for installed acceptance: the
+  installed-release module is selected deterministically, and the one test that
+  really builds and installs a wheel is marked `release` and deselected by
+  `addopts = "… -m 'not release'"`. See
+  [Installed release acceptance is explicit](#installed-release-acceptance-is-explicit).
 
 ### Closed defect — the built wheel ships the package
 
@@ -498,13 +503,63 @@ unchanged and `[tool.setuptools.package-data] "mkobi.dashboard_packages.theiss" 
 from a synthetic copy of the candidate through `pip wheel`.
 
 **Where the contract lives.** `tests/dashboard_packages/test_theiss_installed_release_check.py`
-asserts it twice. `test_built_wheel_ships_every_package_and_declared_resource`
-builds a clean wheel and checks its member list;
-`test_installed_release_acceptance_ships_and_loads_the_package` builds the wheel,
-installs it into a fresh virtual environment outside the checkout, and asks the
-installed distribution to load its own resources. The empty-artefact case is kept
-as `test_empty_wheel_fails_the_same_membership_contract`, so a regression to a
-metadata-only wheel fails instead of silently passing.
+asserts it at two levels. In the **default** suite,
+`test_built_wheel_ships_every_package_and_declared_resource` composes the member
+list a correct `namespaces = true` finder produces from the source layout and
+checks the runtime entry points and all six resources; the empty-artefact and
+missing-worker cases are `test_empty_wheel_fails_the_same_membership_contract`
+and `test_a_wheel_without_the_runtime_entry_point_is_rejected`, so a regression
+to a metadata-only wheel fails instead of silently passing. In the **explicit
+release invocation** (below) the real wheel is built, installed into a fresh
+virtual environment outside the checkout, and asked to load its own resources.
+
+### Installed release acceptance is explicit
+
+Building a real wheel and installing it needs a build toolchain and the locked
+dependencies. The default suite therefore never does it: `addopts` deselects the
+`release` marker, so `.\Makefile.ps1 test` and every `test-select` selection stay
+deterministic and offline. The harness module is still a normal importable module
+and its report, preflight and command contract are covered by the default suite.
+
+The explicit run is a **release gate**, not an ordinary test. It needs an
+operator-supplied offline wheelhouse that holds every wheel `uv.lock` pins for
+the release interpreter, and it refuses to start — before copying or building
+anything — when a wheel is missing, the wheelhouse is absent, or a wheel's
+digest disagrees with the lock. Missing wheels are reported as one bounded
+preflight error in lock order.
+
+```bash
+# From the test container (or any Linux environment with the pinned interpreter).
+# 1. Provide the approved wheelhouse: uv.lock-resolved wheels for cp312.
+WHEELHOUSE=/opt/mkobi-wheelhouse        # operator-owned, outside the checkout
+export MKOBI_RELEASE_WHEELHOUSE="$WHEELHOUSE"
+export MKOBI_RELEASE_ARTIFACT_ID="mkobi-1.0.8-$(git rev-parse --short HEAD)"
+
+# 2. Run with networking disabled. The check itself is index-free
+#    (pip --no-index --find-links, uv offline with a cache seeded from the
+#    wheelhouse); the network namespace is the outer guarantee.
+docker run --rm --network none \
+  -v "$PWD:/repo:ro" -v "$WHEELHOUSE:/wheelhouse:ro" \
+  python:3.12-bookworm \
+  bash -lc "MKOBI_RELEASE_WHEELHOUSE=/wheelhouse MKOBI_RELEASE_ARTIFACT_ID=$MKOBI_RELEASE_ARTIFACT_ID \
+            PYTHONPATH=/repo/src:/repo \
+            /usr/local/bin/python -m tests.dashboard_packages.theiss_installed_release_check"
+```
+
+The command prints the sanitised report through the module logger and exits `0`
+only when every stage is `ok`; `2` means the configuration was refused (no
+wheelhouse, no artifact id, an unusable lock) and `1` means the artefact failed a
+stage. The same check runs through pytest when the operator names it:
+
+```bash
+MKOBI_RELEASE_WHEELHOUSE=/wheelhouse MKOBI_RELEASE_ARTIFACT_ID=mkobi-1.0.8-abc1234 \
+  uv run pytest tests/dashboard_packages/test_theiss_installed_release_check.py -m release -q
+```
+
+Either way the answer for the **G-INSTALLED** gate is the artifact identity the
+report carries: `artifact_id`, the wheel `sha256`, the wheel `version`, and the
+`distribution` (`mkobi==1.0.8`). The report names the wheelhouse by the fixed
+`<release-wheelhouse>` marker, so no operator path enters the evidence.
 
 **Why it was masked.** The development and test images install the project
 **editable** (the `uv`/`pyproject.toml` source layout puts `src/` on the import

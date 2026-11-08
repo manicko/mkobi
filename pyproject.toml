@@ -188,11 +188,17 @@ python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 asyncio_mode = "auto"
-addopts = "--import-mode=importlib -ra -v --strict-markers --cov-fail-under=65"
+addopts = "--import-mode=importlib -ra -v --strict-markers -m 'not release' --cov-fail-under=65"
 console_output_style = "classic"
 pythonpath = ["src"]
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
+# ``release`` marks the explicit installed-artifact check: it builds a wheel and
+# installs it from an operator-supplied offline wheelhouse (MKOBI_RELEASE_WHEELHOUSE),
+# so it is deselected by default and never needs a package index.
+markers = [
+    "release: explicit offline installed-release check; requires MKOBI_RELEASE_WHEELHOUSE and MKOBI_RELEASE_ARTIFACT_ID",
+]
 
 [tool.coverage.run]
 source = ["src/mkobi"]
