@@ -1,0 +1,24 @@
+id: '034'
+title: Check independent query budgets against a separately configured API
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['033']
+priority: high
+depends_on: ['033']
+source_reference: .ai/plans/_code-context/theiss-post-implementation-audit-2026-11-08.md
+source_section: F5
+description: Prove budget isolation with a preseeded fixture and the server-wide row setting.
+files:
+  - path: tests/dashboard_packages/theiss_v2_live_checks.py
+    targets: [{type: class, name: ProbeTarget}, {type: function, name: _probe_independent_budgets}]
+  - path: tests/dashboard_packages/test_theiss_v2_live_checks.py
+changes:
+  - Require a second isolated API origin with separately scoped credentials, dashboard identity and expected generation. Validate the origin before sending credentials and reuse the bounded request helper with the correct token. The secondary phase is read-only.
+  - Query each scope and their combined chart set with the same category, profile year and filter context. Check exact chart IDs and usable rows for both scoped responses and explicit output-limited status in the combined response.
+  - Document the two-target setup in the probe module usage.
+acceptance_criteria:
+  - The probe rejects an aliased origin or missing secondary identity before writes. Tests prove token and generation stay bound to their origins.
+  - Tests reject empty successful-looking scoped responses and a combined request that only differs because its filter context changed.
+tests_to_run:
+  - In the Linux project test environment run uv run pytest tests/dashboard_packages/test_theiss_v2_live_checks.py -q

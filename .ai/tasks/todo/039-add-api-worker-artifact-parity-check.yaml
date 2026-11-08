@@ -1,0 +1,23 @@
+id: '039'
+title: Compare the installed API and worker candidate identities
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['035']
+priority: high
+depends_on: ['035']
+source_reference: .ai/plans/_code-context/theiss-post-implementation-audit-2026-11-08.md
+source_section: F10
+description: Complete the missing API and worker comparison portion of the installed verification contract.
+files:
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+changes:
+  - Add one sanitized role-evidence command using the existing resource, processor, settings and migration contracts. Run it separately inside each candidate image with no checkout mount and report the role, artifact identity, package/processor identity, queue, migration head, and owned staging handshake result.
+  - Compare the role reports to the explicit candidate manifest and to each other. Match declared resource digests to the separate isolated wheel report. Allow baked source inside the pinned image under its documented editable installation and reject host checkout imports. Preserve Docker build and entrypoint conventions.
+  - Require bounded timeouts and explicit role identities. Keep orchestration of the owned runtime and cleanup with Codex.
+acceptance_criteria:
+  - Fixture tests reject a source-shadowed role and mismatched artifact, processor, queue, migration, or staging evidence. Report no credentials or source paths.
+  - Provide exact commands for the Codex-owned API and worker run without a checkout mount and its comparison against the installed wheel. No target deployment or real upload is required for implementation acceptance.
+tests_to_run:
+  - In the Linux project test environment run uv run pytest tests/dashboard_packages/test_theiss_installed_release_check.py -q

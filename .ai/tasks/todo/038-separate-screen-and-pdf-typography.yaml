@@ -1,0 +1,24 @@
+id: '038'
+title: Restore screen typography while retaining the PDF text floor
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['032']
+priority: high
+depends_on: ['032']
+source_reference: .ai/plans/_code-context/theiss-post-implementation-audit-2026-11-08.md
+source_section: F9
+description: Preserve the approved screen typography and size offscreen PDF figures for their actual placement.
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets: [{type: constant, name: MANAGED_V2_FIGURE_TYPE}]
+  - path: frontend/src/features/dashboards/ui/charts/managedChartExportRenderer.ts
+  - path: frontend/src/features/dashboards/ui/managed/managedDashboardPdfPlan.ts
+changes:
+  - Restore the approved 11–12 px screen figure tokens from before a89ac2ad. Use screen tokens for the live chart and chart PNG.
+  - Pass an explicit PDF typography profile through the existing offscreen figure path. Measure the actual smallest visible font from that profile in the planner, including Plotly uniform-text behavior. Keep the same chart values, semantic colors, palette, and snapshot.
+acceptance_criteria:
+  - Figure tests verify screen and PNG typography follows the approved design and the PDF adapter uses its own profile through the same figure builder.
+  - A default coherent eleven-chart PDF passes the 9 pt placed-text floor and the artifact geometry checks from 032. An impossible placement still refuses.
+tests_to_run:
+  - From frontend run npm run test -- --run managedChartConversion managedChartExportRenderer managedDashboardPdf --coverage.enabled=false

@@ -1,0 +1,20 @@
+id: '028'
+title: Apply approved import bounds
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+priority: high
+depends_on: ['027', G-SIZING]
+blocked_by: [G-SIZING]
+source_reference: .ai/plans/23-theiss-dashboard-implementation-execution.md
+source_section: B07-B
+description: Apply only measured and approved capacity overrides to the B07 environment.
+files:
+  - path_from: G-SIZING approved manifest, owned B07 Compose override
+changes:
+  - Copy the approved finite values to both API and worker and apply matching infrastructure settings. Preserve defaults, admission validation and lease and heartbeat safety.
+  - Return a verified no-change result when the manifest approves current values. Return to Codex if any value, target or environment identity is missing.
+acceptance_criteria:
+  - API and worker resolve the exact approved nonsecret settings and coherent positive lease, row, storage and memory limits. No import or deployment runs in this task.
+tests_to_run:
+  - Run the existing config coherence and managed preparation refusal tests.

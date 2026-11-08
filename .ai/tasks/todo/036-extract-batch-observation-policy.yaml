@@ -1,0 +1,23 @@
+id: '036'
+title: Separate pure batch observation policy from controller orchestration
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: normal
+depends_on: ['024']
+source_reference: .ai/plans/_code-context/theiss-post-implementation-audit-2026-11-08.md
+source_section: F7
+description: Extract the cohesive retry-delay and stop-classification policy in one behavior-preserving slice.
+files:
+  - path: frontend/src/features/upload/model/useManagedBatchController.ts
+    targets: [{type: function, name: finiteRetryAfterMs}, {type: function, name: transientDelay}, {type: function, name: pauseStop}]
+  - path: frontend/src/features/upload/model/managedBatchObservationPolicy.ts
+changes:
+  - Move observation-only retry limits, Retry-After handling and stop mapping into a small typed module. Preserve existing public exports through the existing module where callers use them.
+  - Keep request, timers, cancellation, write intent, identity and lane ownership in the existing controller. Avoid new state, abstractions and dependencies on React in the policy.
+acceptance_criteria:
+  - Existing observation, admission and authority tests pass with the same deadlines, retry bounds, stop reasons and request counts.
+  - The policy is callable headlessly. Shared types have a one-way dependency and the module introduces no controller cycle.
+tests_to_run:
+  - From frontend run npm run test -- --run src/features/upload/model --coverage.enabled=false
+  - From frontend run npm run lint

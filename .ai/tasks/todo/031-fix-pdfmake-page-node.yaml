@@ -1,0 +1,23 @@
+id: '031'
+title: Encode planned pages with valid pdfmake nodes
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: critical
+depends_on: ['010']
+source_reference: .ai/plans/_code-context/theiss-post-implementation-audit-2026-11-08.md
+source_section: F2
+description: Repair a runtime rejection of every nonempty export document.
+files:
+  - path: frontend/src/features/dashboards/ui/managed/managedDashboardPdf.ts
+    targets: [{type: function, name: managedPdfDocumentDefinition}]
+  - path: frontend/src/features/dashboards/ui/managed/managedDashboardPdf.test.ts
+changes:
+  - Emit a stack node for each planned page and keep explicit page breaks. Model the valid node shape in TypeScript, traverse its children for glyph validation, and preserve the snapshot info field.
+  - Add a focused headless test with the real pinned pdfmake browser encoder and bundled fonts. Use a small in-memory chart or status plan and assert actual PDF bytes plus the planned page breaks. Keep injected-loader tests for refusals.
+acceptance_criteria:
+  - The public callable encoder resolves a PDF blob with at least two explicitly planned pages through real pdfmake.
+  - Missing-image and stale-authority failures preserve their existing behavior. pdfmake stays in the lazy export chunk.
+tests_to_run:
+  - From frontend run npm run test -- --run src/features/dashboards/ui/managed/managedDashboardPdf.test.ts --coverage.enabled=false
+  - From frontend run npm run build

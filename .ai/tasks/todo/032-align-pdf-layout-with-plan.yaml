@@ -1,0 +1,25 @@
+id: '032'
+title: Measure and render the same PDF content
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['031']
+priority: high
+depends_on: ['031']
+source_reference: .ai/plans/_code-context/theiss-post-implementation-audit-2026-11-08.md
+source_section: F3
+description: Prevent unmeasured text from altering page geometry and clipping filter context.
+files:
+  - path: frontend/src/features/dashboards/model/managedDashboardPdfPlan.ts
+    targets: [{type: function, name: planManagedPdfPages}]
+  - path: frontend/src/features/dashboards/ui/managed/managedDashboardPdf.ts
+    targets: [{type: function, name: pageLeaves}]
+  - path: frontend/src/features/dashboards/ui/managed/managedDashboardPdf.test.ts
+changes:
+  - Build title and full active context from the frozen export snapshot before planning. Represent them once as measured planner content and render the plan's exact lines, typography and gaps.
+  - Render chart and status captions using the measured wrapping and existing vertical chart arrangement. Preserve section order, A3 geometry, continuation rules, at most two charts per page and the 9 pt figure label floor.
+acceptance_criteria:
+  - Inspect a real encoded PDF with all eleven positions, an unavailable chart and long context/captions. Confirm page count matches the plan, content fits page bounds, and no extra pages or clipped lines appear.
+  - The complete context and snapshot metadata survive export. Failure remains typed when the bounded layout cannot fit.
+tests_to_run:
+  - From frontend run npm run test -- --run managedDashboardPdf --coverage.enabled=false

@@ -13,7 +13,7 @@ related:
 
 Reconcile the supplied design with the managed dashboard already in the repository. This is the design delta to [plan 23](23-theiss-dashboard-implementation-execution.md). The [primary Markdown requirements](design/MKOBI_REQUIREMENTS_V2.md) govern the delta. The prototype and screenshots establish appearance. Their numbers are illustrative. The original PDF establishes the chart families.
 
-**Status on 2026-11-06.** The project has accepted 8 of 16 roadmap milestones (**50%**). The V2 API, shared session safety, scoped host and trusted layout are accepted. Figure conversion and palettes are in progress. V2 activation is pending. [Product decisions](../problems/02_theiss_dashboard_design_v2_spec.md), [backend review](_code-context/design-v2-backend-review-2026-11-04.md) and [frontend review](_code-context/design-v2-frontend-review-2026-11-04.md).
+**Status on 2026-11-08.** The project has accepted 9 of 16 roadmap milestones (**56.25%**), including figure conversion and palettes at the source milestone. The batch delivered 28 of 29 coding items. The PDF writer and empty wheel block release. The live probe and screen typography need repair before presentation acceptance. No target activation or real-data acceptance has been recorded. [Product decisions](../problems/02_theiss_dashboard_design_v2_spec.md), [implementation ledger](27-theiss-dv2-task-batch-roadmap.md) and [independent audit](_code-context/theiss-post-implementation-audit-2026-11-08.md).
 
 ## Project roadmap
 
@@ -29,22 +29,22 @@ Each row counts equally once accepted. The percentage measures milestone accepta
 | B06-A0 · Shared session safety | Complete | A0 preflight. Accepted at `83ba630e`, with 507 frontend tests and real cookie ordering. [Browser evidence](_code-context/theiss-b06-a0-browser-verification-2026-11-06.md) |
 | DV2-3B · Scoped host and controls | Complete | DV2-3A and A0. Accepted at `a7fafc50`, with 161 focused checks. |
 | DV2-3C · Trusted layout and context | Complete | DV2-3B. Accepted at `8ca501ea`, with 76 backend and 115 frontend checks and the Docker frontend build. |
-| DV2-3D · Figures and palettes | In progress | DV2-3C. Implement and test sparse figures, stable colours and native G11 axes. |
-| DV2-3-VERIFY · Live V2 browser acceptance | Pending | DV2-3D. Publish the marked synthetic fixture and verify the real API and Plotly at two desktop widths and a narrow width. |
-| B05 · V1 and shared browser regression | Pending | Accepted B04 and B05 repairs. Recheck the preserved browser behaviors in the isolated environment. |
-| DV2-4 · PNG and full PDF | Pending | A0 and DV2-3-VERIFY. Build the callable snapshot and output commands, then measure and inspect actual artifacts. |
-| B06 · Batch and reset UI | Blocked | B06-GATE requires accepted producer interfaces, B05 and DV2-3-VERIFY. Complete the controller, upload UI, and post-write cache barrier. |
-| DV2-5 · Integration and activation | Blocked | DV2-4 and B06 acceptance, plus A0 and V2 browser evidence. Verify the same candidate, compatible activation and rollback. |
-| B07 · Deployment and real-data acceptance | Blocked | DV2-5 and the B07 gate. Verify installed API and worker compatibility, size the real inputs, and complete the approved import and deployed UI checks. |
-| D01/V01 · Documentation and final acceptance | Pending | B07, then D01 before V01. Update affected documentation and run the independent final review. |
+| DV2-3D · Figures and palettes | Complete | Source converter, palette and axes landed in `7096e46f` and `3de7bac1`. Focused frontend rerun passed. Live typography regression from the later PDF change belongs to `038` and the presentation gate. |
+| DV2-3-VERIFY · Live V2 browser acceptance | Blocked | `033`, `034`, `038`, `040`, `041` and owned isolated targets. Run public API probe and Plotly matrix. |
+| B05 · V1 and shared browser regression | Pending | Accepted B04 and B05 repairs. Recheck the preserved browser behaviors in an owned isolated environment. |
+| DV2-4 · PNG and full PDF | Blocked | 004–011 delivered. Fix the PDF writer, measured page geometry and typography in `031`, `032`, `038`. Accept real PNG/PDF artifacts after presentation acceptance. |
+| B06 · Batch and reset UI | Blocked | 012–024 delivered. Accept real upload/reset, overlap, authority and cache fencing after B05 and DV2-3-VERIFY. |
+| DV2-5 · Integration and activation | Blocked | 025 packaged the V2 resource. Accept the same-build candidate, compatibility and rollback after DV2-4 and B06. |
+| B07 · Deployment and real-data acceptance | Blocked | DV2-5, `030`, `035`, `039`, then approved sizing and `028`. Run representative and full 35-member UI import and independent data checks. |
+| D01/V01 · Documentation and final acceptance | Blocked | Batch documentation landed. Complete release evidence, B07 and D01 before V01. |
 
-**ETA.** The next checkpoint is independently accepted figures followed by the live V2 browser gate. Recent measured checks include 6m 45s for 498 backend tests and 1m 36s for 115 focused frontend tests. A calendar delivery ETA needs observed export rendering and real-input sizing, plus the deployment window from B07. The current evidence supports the sequence above and test-runtime figures.
+**ETA.** The next checkpoints are a nonempty wheel, a real PDF and a corrected live fixture probe. A calendar delivery date requires measured artifact and 35-file verification, an owned environment and an authorized deployment window. No calendar ETA is supported yet.
 
 ### Agent ownership
 
 | Agents | Contribution and remaining ownership |
 | --- | --- |
-| `/root` | Tech lead. Owns the roadmap, dependency decisions, isolated runtime and browser verification, and exact-file commits. |
+| Codex `/root` | Architect and reviewer. Owns the audit, YAML contracts, gate decisions, isolated runtime and browser verification, sizing approval and roadmap updates. |
 | `active_task_reconciliation` | Reconciled the active queue and archived superseded contracts. |
 | `b03_config_limit_impl`, `b03_crash_window_tests`, `b03_integrated_validation` | Producer limits, interrupted-publication tests and independent B03 acceptance. |
 | `b04_api_docs` | Accepted query contract and API documentation. |
@@ -52,10 +52,10 @@ Each row counts equally once accepted. The percentage measures milestone accepta
 | `design_v2_contract_plan`, `design_v2_contract_validator` | Sequencing and task contracts, and independent readiness/source acceptance. Independent validation continues at the remaining gates. |
 | `design_v2_entity_scope_worker`, `dv2_scatter_acceptance` | Implemented entity scope through the V2 host and A0, and independently accepted scatter, respectively. |
 | `design_v2_presentation_research`, `b06_a0_cookie_research`, `dv2_export_research` | Frontend and figures, auth transport, and export technical handoffs. |
-| `dv2_layout_worker` | Completed the trusted layout. Currently implements DV2-3D. |
-| Planned Auditor, Researcher and Planner | Refresh the B06/B07 contracts and evidence, and settle export bounds and rollout sequencing. Assignments follow readiness. |
-| Planned Implementor and Validator | One implementor at a time for remaining feature slices. Independent Validator owns acceptance and V01. |
-| Planned docs-specialist | D01 and affected API capability and verification documentation after integration evidence. |
+| `dv2_layout_worker` | Completed the trusted layout and handed off figure conversion. |
+| DeepSeek V4.1 Flash and the batch Validator | Implementor delivered 001–027 and 029. Validator recorded the batch test evidence and follow-ups. The current audit revises the acceptance scope. |
+| DeepSeek V4.1 Flash, planned | Implements one YAML repair per coding session. Reports exact paths and artifact/test results for Codex review. |
+| Independent Validator and docs-specialist, planned | V01 reviews final candidate evidence. D01 updates release documentation after B07. |
 
 Earlier records also describe Auditor, Researcher, Planner, Implementor and Validator work by role. Individual agent IDs are unavailable for some of that history. The [handoff assessment](_code-context/theiss-handoff-quality-review-2026-10-28.md) records the evidence and reuse decision.
 
@@ -65,52 +65,38 @@ Update this roadmap at each acceptance or blocker change. Record the commit and 
 
 DeepSeek V4.1 Flash implements one numbered task per session and reports changed paths and verification. Codex owns architecture, audit, independent acceptance, browser and deployment gates, and roadmap status. Tasks marked Pending have no outstanding queue prerequisite. Blocked tasks wait for every ID listed. A task becomes Complete only after Codex accepts the evidence. Tasks that share source files run in sequence even if their prerequisites permit parallel work. Reuse existing layers, callable operations and public APIs. Check AGENTS.md and run tests from the repository root unless a command names another directory. If a requirement conflicts with the supplied contract or a test exposes work outside the task, return the precise finding to Codex.
 
+The [closed implementation ledger](27-theiss-dv2-task-batch-roadmap.md#2-ordering-table-exact-execution-order) records 001–027 and 029 as delivered. The Markdown files in [the archive](../tasks/done/) retain their original dispatch frontmatter. Use this queue and the audit for current status. The archived 003, 010 and 026 have follow-up repairs before their corresponding gates can pass.
+
 | Task | Implementation | Status | Prerequisites |
 | --- | --- | --- | --- |
-| [001](../tasks/001-finish-v2-figure-patch.md) | finish v2 figure patch | Pending | Accepted DV2-3C |
-| [002](../tasks/002-generate-live-v2-fixture.md) | generate live v2 fixture | Pending | Accepted DV2-3C |
-| [003](../tasks/003-verify-scoped-http-fixture.md) | verify scoped http fixture | Blocked | `002` |
-| [004](../tasks/004-capture-export-snapshot.md) | capture export snapshot | Blocked | `G-PRESENTATION` |
-| [005](../tasks/005-orchestrate-export-commands.md) | orchestrate export commands | Blocked | `004` |
-| [006](../tasks/006-encode-png-snapshot-metadata.md) | encode png snapshot metadata | Blocked | `G-PRESENTATION` |
-| [007](../tasks/007-render-offscreen-chart-png.md) | render offscreen chart png | Blocked | `005` |
-| [008](../tasks/008-wire-v2-chart-png-action.md) | wire v2 chart png action | Blocked | `006`, `007` |
-| [009](../tasks/009-plan-dashboard-pdf-pages.md) | plan dashboard pdf pages | Blocked | `004` |
-| [010](../tasks/010-encode-dashboard-pdf.md) | encode dashboard pdf | Blocked | `005`, `007`, `009` |
-| [011](../tasks/011-wire-dashboard-pdf-action.md) | wire dashboard pdf action | Blocked | `008`, `010` |
-| [012](../tasks/012-add-managed-batch-http-client.md) | add managed batch http client | Blocked | `G-BATCH` |
-| [013](../tasks/013-model-batch-draft-and-status.md) | model batch draft and status | Blocked | `012` |
-| [014](../tasks/014-persist-batch-write-intent.md) | persist batch write intent | Blocked | `012` |
-| [015](../tasks/015-create-single-owner-batch-lane.md) | create single owner batch lane | Blocked | `012`, `013`, `014` |
-| [016](../tasks/016-observe-known-batch-safely.md) | observe known batch safely | Blocked | `015` |
-| [017](../tasks/017-send-one-batch-inventory.md) | send one batch inventory | Blocked | `016` |
-| [018](../tasks/018-handle-overlap-and-cancel.md) | handle overlap and cancel | Blocked | `017` |
-| [019](../tasks/019-implement-confirmed-clear-command.md) | implement confirmed clear command | Blocked | `018` |
-| [020](../tasks/020-render-managed-upload-dialog.md) | render managed upload dialog | Blocked | `018` |
-| [021](../tasks/021-render-batch-progress-and-recovery.md) | render batch progress and recovery | Blocked | `020` |
-| [022](../tasks/022-fence-dashboard-after-data-write.md) | fence dashboard after data write | Blocked | `019` |
-| [023](../tasks/023-scope-saved-v2-controls.md) | scope saved v2 controls | Blocked | `022` |
-| [024](../tasks/024-compose-upload-and-reset-actions.md) | compose upload and reset actions | Blocked | `021`, `022`, `023` |
-| [025](../tasks/025-package-accepted-v2-resource.md) | package accepted v2 resource | Blocked | `G-CANDIDATE` |
-| [026](../tasks/026-verify-installed-package-artifacts.md) | verify installed package artifacts | Blocked | `G-B07` |
-| [027](../tasks/027-measure-bounded-source-capacity.md) | measure bounded source capacity | Blocked | `G-INSTALLED` |
-| [028](../tasks/028-apply-approved-import-bounds.md) | apply approved import bounds | Blocked | `027`, `G-SIZING` |
-| [029](../tasks/029-add-independent-chart-value-oracle.md) | add independent chart value oracle | Blocked | `G-B07` |
+| [028](../tasks/todo/028-apply-approved-import-bounds.yaml) | Apply measured B07 bounds | Blocked | `027`, `G-SIZING` |
+| [030](../tasks/todo/030-fix-wheel-package-discovery.yaml) | Restore wheel modules and resources | Pending | `026` delivered |
+| [031](../tasks/todo/031-fix-pdfmake-page-node.yaml) | Repair PDF encoding and test the real writer | Pending | `010` delivered |
+| [032](../tasks/todo/032-align-pdf-layout-with-plan.yaml) | Align measured and rendered PDF layout | Blocked | `031` |
+| [033](../tasks/todo/033-fix-probe-target-and-publication.yaml) | Bind the live probe to the owned target and publication | Pending | `003` delivered |
+| [034](../tasks/todo/034-bind-probe-to-low-budget-api.yaml) | Verify independent request budgets | Blocked | `033` |
+| [035](../tasks/todo/035-make-installed-release-check-offline.yaml) | Run installed acceptance offline | Blocked | `030` |
+| [036](../tasks/todo/036-extract-batch-observation-policy.yaml) | Extract pure batch observation policy | Pending | `024` delivered |
+| [037](../tasks/todo/037-align-managed-api-error-docs.yaml) | Align managed API error documentation | Pending | None |
+| [038](../tasks/todo/038-separate-screen-and-pdf-typography.yaml) | Restore screen typography and preserve the PDF font floor | Blocked | `032` |
+| [039](../tasks/todo/039-add-api-worker-artifact-parity-check.yaml) | Verify installed API and worker identity | Blocked | `035` |
+| [040](../tasks/todo/040-validate-probe-option-pages.yaml) | Verify live options pagination and search | Blocked | `034` |
+| [041](../tasks/todo/041-normalize-live-probe-transport-failures.yaml) | Bound and sanitize HTTPX probe failures | Blocked | `040` |
 
 ### Codex gate register
 
 | Gate | Status | Prerequisites and acceptance evidence |
 | --- | --- | --- |
-| `G-PRESENTATION` | Blocked | 001 and 003. Run the DV2-3-VERIFY matrix on the actual marked API and Plotly at 1920×1080, 1366×768 and a narrow viewport. Verify real axes, hover, palettes, accessibility and current authority. |
-| `G-B05` | Pending | Accepted B04 and B05 repairs plus isolated V1 evidence. Use 003 for the shared V1 parity check. Verify existing browser interactions and managed/unmanaged routing on the same candidate. |
-| `G-EXPORT` | Blocked | 008 and 011. Verify PNG/PDF in Vite dev and production, exact metadata and fonts with independent decoders, actual page and chart geometry, memory and elapsed time, and no download after authority changes. Review the existing audit findings and any added dependency findings before release. |
-| `G-BATCH` | Blocked | `G-PRESENTATION`, `G-B05`, accepted B03 producer and A0. Check current public signatures, configured limits, status transitions and permission/refusal evidence before dispatching 012. |
-| `G-BATCH-ACCEPT` | Blocked | 024. Verify two-member transfer and authoritative completion, warning Load/Cancel, failures and unknown writes, logout, permissions, reset and stale-read suppression using real API and isolated browser. |
-| `G-CANDIDATE` | Blocked | `G-EXPORT` and `G-BATCH-ACCEPT`. Rehearse same-build integration, preview/apply, old-binding and queued-snapshot compatibility, retention, rollback, and stale-generation refusal in an isolated environment before 025. |
-| `G-DV2-5` | Blocked | 025 and accepted candidate evidence. Verify the packaged resource matches the verified overlay and the recorded activation/rollback procedure. Keep target activation under the applicable release authorization. |
+| `G-PRESENTATION` | Blocked | 033, 034, 038, 040 and 041. Run the DV2-3-VERIFY matrix on the actual marked API and Plotly at 1920×1080, 1366×768 and a narrow viewport. Verify real axes, hover, palettes, accessibility and current authority. |
+| `G-B05` | Pending | Accepted B04 and B05 repairs plus isolated V1 evidence. Verify existing browser interactions and managed/unmanaged routing on the same candidate. Use the repaired probe for V1 API parity. |
+| `G-EXPORT` | Blocked | `G-PRESENTATION`, 031, 032 and 038. Verify PNG/PDF in Vite dev and production, exact metadata and fonts with independent decoders, actual geometry, runtime bounds and no download after authority changes. Review current dependency findings before release. |
+| `G-BATCH` | Blocked | Implementation 012–024 landed. Reconcile public signatures, configured limits, status transitions and permission/refusal evidence with the accepted B03 producer, A0, `G-PRESENTATION` and `G-B05` before final batch acceptance. |
+| `G-BATCH-ACCEPT` | Blocked | `G-BATCH` and 024. Verify two-member transfer and authoritative completion, warning Load/Cancel, failures and unknown writes, logout, permissions, reset and stale-read suppression using real API and isolated browser. |
+| `G-CANDIDATE` | Blocked | `G-EXPORT` and `G-BATCH-ACCEPT`. Rehearse same-build integration, preview/apply, old-binding and queued-snapshot compatibility, retention, rollback and stale-generation refusal on the packaged candidate. |
+| `G-DV2-5` | Blocked | 025 and `G-CANDIDATE`. Verify packaged identity, retained-data compatibility and the recorded activation and rollback procedure. Keep target activation under the applicable release authorization. |
 | `G-B07` | Blocked | `G-DV2-5`, accepted B05/B06. Freeze exact artifact IDs, Compose project, owned DB/Redis/staging, authorized target, actual source inventory and finite runtime stop limits. |
-| `G-INSTALLED` | Blocked | 026. Run the installed-wheel and matching API/worker checks outside the checkout before measuring real inputs. |
-| `G-SIZING` | Blocked | 027. Execute bounded measurement against the supplied 35 files without publication. Codex approves exact finite environment settings from measured high-water values and headroom before 028. |
+| `G-INSTALLED` | Blocked | `G-B07`, 030, 035 and 039. The audited wheel is empty. Verify installed wheel contents and matching API/worker artifacts outside the checkout before measuring real inputs. |
+| `G-SIZING` | Blocked | `G-INSTALLED`, 027 and the authorized 35-file inventory. Execute bounded measurement without publication. Codex approves exact finite settings and the owned B07 Compose override from measured high-water values and headroom before 028. |
 | `G-REAL-DATA` | Blocked | 028, 029 and `G-INSTALLED`. In the authorized environment, check one representative import and then one 35-member logical batch through the real UI. Record input/result reconciliation, query values and all chart/controls evidence. |
 | `G-DOCS` | Blocked | `G-REAL-DATA`. D01 records only accepted behavior in the owning API, upload, query and deployment pages and refreshes the capability inventory and verification playbook. |
 | `G-FINAL` | Blocked | `G-DOCS`. V01 independently traces the final candidate and evidence to both accepted specs. A failed check returns a scoped coding task to the queue. |
@@ -548,7 +534,7 @@ Accepted in `8ca501ea` after independent review, 76 backend checks, 115 focused 
 id: DV2-3D
 title: Convert scoped results into sparse palette-aware figures
 type: implementation
-status: in_progress
+status: complete
 depends_on: [DV2-3C]
 risk_level: high
 semantic_targets:
@@ -577,8 +563,8 @@ Run `npm --prefix frontend run test -- src/features/dashboards/ui/charts/managed
 id: DV2-3-VERIFY
 title: Verify scoped API parity and actual Plotly presentation
 type: verification
-status: planned
-depends_on: [DV2-3D]
+status: blocked
+depends_on: [DV2-3D, '033', '034', '038', '040', '041']
 verifies: [DV2-3A, DV2-3B, DV2-3C, DV2-3D]
 failure_action: Return the failing slice before starting DV2-4.
 ```
@@ -600,7 +586,7 @@ Use the [export handoff](_code-context/design-v2-export-handoff-2026-11-05.md) a
 id: DV2-4A
 title: Capture immutable authorized snapshots for callable exports
 type: implementation
-status: planned
+status: delivered
 depends_on: [THEISS-B06-A0, DV2-3-VERIFY]
 blocked_by: [Independent DV2-4A preflight]
 risk_level: high
@@ -627,7 +613,7 @@ Run `npm --prefix frontend run test -- src/features/dashboards/model/managedDash
 id: DV2-4B
 title: Render bounded Plotly figures and write managed PNG metadata
 type: implementation
-status: planned
+status: delivered
 depends_on: [DV2-4A]
 blocked_by: [Independent DV2-4B preflight]
 risk_level: high
@@ -652,7 +638,7 @@ Run `npm --prefix frontend run test -- src/features/dashboards/model/managedPngM
 id: DV2-4C
 title: Plan readable pages and compose full V2 dashboard PDF bytes
 type: implementation
-status: planned
+status: delivered
 depends_on: [DV2-4B]
 blocked_by: [Independent DV2-4C preflight]
 risk_level: high
@@ -677,8 +663,8 @@ Run `npm --prefix frontend run test -- src/features/dashboards/model/managedDash
 id: DV2-4
 title: Independently verify callable export and rendered artifacts
 type: verification
-status: planned
-depends_on: [DV2-4C]
+status: blocked
+depends_on: [DV2-3-VERIFY, DV2-4C, '031', '032', '038']
 verifies: [DV2-4A, DV2-4B, DV2-4C]
 failure_action: Return scoped failures before DV2-5 integration.
 ```
@@ -693,8 +679,8 @@ failure_action: Return scoped failures before DV2-5 integration.
 id: DV2-5
 title: Verify integrated V2 presentation, export and managed batch authority
 type: verification
-status: planned
-depends_on: [THEISS-B06-A0, DV2-3-VERIFY, DV2-4, VERIFY-THEISS-B06]
+status: blocked
+depends_on: [THEISS-B06-A0, DV2-3-VERIFY, DV2-4, G-BATCH-ACCEPT, '025']
 failure_action: Return the scoped failure to its owner before activation or B07 real-data acceptance.
 ```
 

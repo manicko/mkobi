@@ -1,0 +1,22 @@
+id: '040'
+title: Verify the live probe's options and pagination results
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['034']
+priority: high
+depends_on: ['034']
+source_reference: .ai/plans/_code-context/theiss-post-implementation-audit-2026-11-08.md
+source_section: F5
+description: Prevent a green evidence result when option pagination repeats or loses candidates.
+files:
+  - path: tests/dashboard_packages/theiss_v2_live_checks.py
+    targets: [{type: function, name: _probe_options}, {type: function, name: _require_options}]
+  - path: tests/dashboard_packages/test_theiss_v2_live_checks.py
+changes:
+  - Validate options-only results using public response models, the deterministic fixture's expected ordered candidate IDs, and its literal search cases. Check page offsets, counts, unique IDs and the category options independently.
+  - Keep exact literal matching evidence, including wildcard-like fixture inputs. Keep the assertions headless and reuse the existing probe request path.
+acceptance_criteria:
+  - The probe rejects duplicated, reordered, missing or wrong-context pages and admits the correct two-page fixture.
+tests_to_run:
+  - In the Linux project test environment run uv run pytest tests/dashboard_packages/test_theiss_v2_live_checks.py -q

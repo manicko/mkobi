@@ -1,0 +1,23 @@
+id: '041'
+title: Return bounded sanitized live probe transport verdicts
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['040']
+priority: high
+depends_on: ['040']
+source_reference: .ai/plans/_code-context/theiss-post-implementation-audit-2026-11-08.md
+source_section: F11
+description: Handle the exception classes emitted by the real HTTPX adapter.
+files:
+  - path: tests/dashboard_packages/theiss_v2_live_checks.py
+    targets: [{type: function, name: probe_from_environment}, {type: function, name: run_probe}]
+  - path: tests/dashboard_packages/test_theiss_v2_live_checks.py
+changes:
+  - Normalize HTTPX request failures at the transport adapter and preserve the existing deadline versus transport-failure verdicts. Keep only the failure class and known operation in evidence and logs.
+  - Explicitly disable redirects and inherited proxy configuration for isolated origins. Preserve the bounded request timeout and share the adapter between both approved origins.
+acceptance_criteria:
+  - HTTPX connect errors and read timeouts exercise the public callable adapter path and produce sanitized verdicts. No URL user info, credentials or exception message content reaches reports.
+  - The existing injected transport cases and deadline tests still pass.
+tests_to_run:
+  - In the Linux project test environment run uv run pytest tests/dashboard_packages/test_theiss_v2_live_checks.py -q

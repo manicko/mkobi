@@ -29,6 +29,8 @@ Current frontend: implementation repairs 1 (`aa710b32`), 2 (`9b9b1909`), 3 (`5f9
 Actual browser discovery additionally found label/date/accessibility defects; their narrow source repair is accepted at `a235c20c` after four new and 106 regression checks plus lint/build. Its actual desktop/narrow recheck and final coverage are pending while the owned fixture is restored after test-environment removal.
 ## Execution order and progress
 
+The 2026-11-08 audit records B06 implementation delivery and separate acceptance blockers. The [current roadmap](26-theiss-dashboard-design-v2-execution.md#project-roadmap) and [numbered YAML queue](26-theiss-dashboard-design-v2-execution.md#numbered-implementation-queue) govern new dispatch and gates.
+
 | Block | Deliverable | Dependencies | Risk / agents | Status |
 |---|---|---|---|---|
 | B01 | Trusted resource contracts, Theiss definitions, package-data inclusion and pure canonical preparation | Initial audit | Moderate: initial Auditor + Planner, then Implementor | Accepted, `85b21f11` |
@@ -37,14 +39,16 @@ Actual browser discovery additionally found label/date/accessibility defects; th
 | B04 | Server-side chart queries, filtering/folding/regrouping and all11 calculations | B03 | High: all five agents sequentially | Accepted repair a8c39376/40017a69/893d9097; wire and docs accepted 289eac00 |
 | B05 | Preserved V1 and shared managed dashboard behavior | B04 | Accepted source repairs, independent V1/common browser gate | Scoped browser verification pending. DV2-3-VERIFY owns V2 visuals |
 | B06-A0 | Shared authority revision, revoke/cleanup, logout/login ordering and replay fencing | Independent B06-A0-GATE | High: focused shared auth preflight and independent acceptance | Accepted `83ba630e` |
-| B06 | Batch upload UI, Load/Cancel warning, truthful progress and clear-data action | B06-A0 and B06-GATE, which requires accepted B03, compatible B05 evidence and DV2-3-VERIFY | High: all five agents sequentially | Batch slices blocked on the refreshed gate |
-| B07 | Installed packaging/API-worker compatibility, deployment and real-data UI acceptance | B02-B06 and accepted DV2-5 | High: all five agents sequentially | Pending |
+| B06 | Batch upload UI, Load/Cancel warning, truthful progress and clear-data action | B06-A0 and the Plan 26 `G-BATCH` and `G-BATCH-ACCEPT` gates | DeepSeek implementation and Codex acceptance | Code delivered in 012–024. Acceptance blocked on B05 and DV2-3-VERIFY. |
+| B07 | Installed packaging/API-worker compatibility, deployment and real-data UI acceptance | B02–B06 and accepted DV2-5 | DeepSeek repairs and Codex verification | Empty wheel and incomplete installed-artifact evidence. 028 awaits approved sizing. |
 | D01 | Affected documentation, separate commit | B07 | docs-specialist | Pending |
 | V01 | Independent final validation; fixes and revalidation if needed | D01 | Validator | Pending |
 
 Maximum two active subagents; one implementor at a time. Parent performs exact-file commits because Implementor has read-only Git access. Before each high-risk implementation, independent Validator reviews the Planner's task. Later paths remain research gates: composable provisioning transactions, shared filter identity/field mapping, persisted scatter migration, durable batch/RQ recovery, grouped query boundaries and measured import limits. Do not implement speculative alternatives in B01.
 
-## Active task index
+## Historical task index
+
+These task references record the earlier planning state. The active contracts are the numbered YAML queue in Plan 26.
 
 Reconciled 2026-10-29 at the user's request to keep only unfinished work in `.ai/tasks`. At reconciliation the queue contained **17 unique records in five YAML files**. Twenty-three completed or superseded records were preserved in five archived contracts under `./_code-context/completed-task-contracts/`, with their original statuses and historical approval limitations. The current B06 authority extraction adds two records to the existing B06 task file.
 

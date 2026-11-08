@@ -1,0 +1,24 @@
+id: '035'
+title: Make installed release acceptance reproducible offline
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['030']
+priority: normal
+depends_on: ['030']
+source_reference: .ai/plans/_code-context/theiss-post-implementation-audit-2026-11-08.md
+source_section: F6
+description: Separate deterministic verifier tests from the explicit installed-artifact run.
+files:
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+  - path: docs/06-backend/testing.md
+changes:
+  - Make the real build/install smoke check an explicit release invocation using an operator-supplied offline wheelhouse with the candidate's locked inputs. Require an explicit artifact ID and report missing wheels as a bounded preflight error.
+  - Keep wheel contents, source-shadowing, resource, processor, MIME and sanitization checks in the default deterministic suite where their inputs are synthetic. Document both commands and the isolated environment contract.
+acceptance_criteria:
+  - Default test selection makes no network requests. An explicitly requested release check runs with an empty package cache, an approved wheelhouse and networking disabled.
+  - The explicit check fails if the wheel or declared resources are missing and reports the resulting artifact identity for G-INSTALLED.
+tests_to_run:
+  - In the Linux project test environment run uv run pytest tests/dashboard_packages/test_theiss_installed_release_check.py -q
+  - Run the explicit release check with networking disabled using the supplied wheelhouse.

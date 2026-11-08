@@ -10,6 +10,8 @@ related:
 
 # Theiss DV2 task-batch roadmap (001–029)
 
+**Audit update, 2026-11-08.** This ledger records batch implementation delivery. The [current roadmap](26-theiss-dashboard-design-v2-execution.md#project-roadmap) and [YAML queue](26-theiss-dashboard-design-v2-execution.md#numbered-implementation-queue) govern new work. Independent audit reproduced PDF writer and wheel failures and reopened their acceptance gates. The live probe also needs contract repairs. Task 028 remains blocked. [Audit findings and evidence](_code-context/theiss-post-implementation-audit-2026-11-08.md).
+
 Signed: Planner, 2026-11-07
 
 ## 1. Header

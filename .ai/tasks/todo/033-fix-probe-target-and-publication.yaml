@@ -1,0 +1,24 @@
+id: '033'
+title: Bind the live probe to its authorized V2 dashboard and publication
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['003']
+source_reference: .ai/plans/_code-context/theiss-post-implementation-audit-2026-11-08.md
+source_section: F4
+description: Use the existing apply and batch contracts for a fresh, isolated synthetic fixture.
+files:
+  - path: tests/dashboard_packages/theiss_v2_live_checks.py
+    targets: [{type: function, name: _provision_marked_dashboard}, {type: function, name: _publish_fixture}, {type: function, name: _await_batch}]
+  - path: tests/dashboard_packages/test_theiss_v2_live_checks.py
+changes:
+  - Verify the CSV bytes against the manifest SHA-256 before any network call. Refuse missing and mismatched digests.
+  - Require the explicitly owned, empty V2 target. Bind preview/apply to its UUID, require matching response identity and generation evidence, and refuse invalidation or a preexisting publication before batch creation.
+  - Finalize once. Poll using the public BatchStatus contract until completed with a publication result. Refuse unexpected overlap without calling Load. Preserve one bounded deadline and report the actual publication revision.
+  - Reconcile the observed definition and data generation with the fixture manifest before any queries. Use the observed generation for the happy path and alter only the stale test request. Use validated public response models in fake transport fixtures.
+acceptance_criteria:
+  - Cover a mismatched CSV digest, pending finalize followed by no-overlap completion, incorrect apply target, missing result, unexpected overlap, failed batch and deadline. Assert no unauthorized target writes or Load calls.
+  - Fresh-path requests and responses conform to production schemas. Hand off a scoped run command for Codex to execute against an owned isolated target.
+tests_to_run:
+  - In the Linux project test environment run uv run pytest tests/dashboard_packages/test_theiss_v2_live_checks.py -q
