@@ -386,9 +386,11 @@ docker compose -p mkobi --env-file .env \
   -f docker/docker-compose.yml -f docker/docker-compose.override.yml config
 ```
 
-`.\Makefile.ps1 clean`, `fullclean` and `nuke` cover the equivalent cleanup
-across both projects; `fullclean` and `nuke` prompt before removing volumes and
-are scoped to `mkobi` and `mkobi-test` only.
+`.\Makefile.ps1 clean` and `fullclean` cover the equivalent cleanup across both
+projects; `fullclean` prompts before removing volumes and is scoped to `mkobi` and
+`mkobi-test` only. Neither target runs a daemon-global prune, so images, volumes
+and build cache belonging to other Compose projects on the same daemon are left
+untouched.
 
 ## Development Workflow
 
@@ -874,7 +876,7 @@ as the variable that is wrong instead of as a compose interpolation error follow
 by the misleading "did not become healthy within 180 seconds" message. A compose
 failure that happens before the health phase is also now reported as such; the
 health-timeout text is reserved for a stack that actually started and did not come
-up. Teardown targets (`down`, `clean`, `fullclean`, `nuke`) are deliberately not
+up. Teardown targets (`down`, `clean`, `fullclean`) are deliberately not
 gated, so a stack can still be removed while `.env` is broken.
 
 ## Security

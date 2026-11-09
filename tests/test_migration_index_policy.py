@@ -20,9 +20,10 @@ _POLICY = (
 )
 
 # Makefile targets that destroy state and must never appear as a rehearsal step.
-# "test-reset", "test-fresh", "fullclean", "nuke", "clean", "restore" and
-# "test-down" are all destructive to data or volumes; none belongs in a
-# forward-from-head rehearsal or in a policy that an operator will paste.
+# "test-reset", "test-fresh", "fullclean", "clean", "restore" and "test-down" are
+# all destructive to data or volumes; none belongs in a forward-from-head
+# rehearsal or in a policy that an operator will paste. "nuke" is retained here
+# as a guard so the removed target is not reintroduced into the policy text.
 _FORBIDDEN_DESTRUCTIVE_TARGETS = (
     "test-fresh",
     "test-reset",

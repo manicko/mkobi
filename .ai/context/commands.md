@@ -154,11 +154,10 @@ to have been run once.
 | Versions + service lists | `.\Makefile.ps1 doctor` |
 | Remove containers/networks, keep volumes | `.\Makefile.ps1 clean` |
 | Remove both projects' volumes (prompts) | `.\Makefile.ps1 fullclean` |
-| fullclean + cache/image prune (prompts) | `.\Makefile.ps1 nuke` |
 
 `config` and `config-test` print resolved secrets. Do not paste their output into
-a shared channel. `fullclean` and `nuke` are scoped to `-p mkobi` / `-p mkobi-test`
-only and never run a daemon-global volume prune.
+a shared channel. `clean` and `fullclean` are scoped to `-p mkobi` / `-p mkobi-test`
+only and never run a daemon-global prune.
 
 ---
 

@@ -65,9 +65,9 @@ $RequiredDevEnv = @(
 )
 
 # Targets whose Docker Compose invocation reads .env. Pre-flight validation runs
-# for these only: ``down``, ``clean``, ``fullclean`` and ``nuke`` must stay
-# usable to tear a stack down even when .env is broken, and ``config-test`` /
-# the ``test-*`` targets use the hermetic test compose, which needs no .env.
+# for these only: ``down``, ``clean`` and ``fullclean`` must stay usable to tear
+# a stack down even when .env is broken, and ``config-test`` / the ``test-*``
+# targets use the hermetic test compose, which needs no .env.
 $EnvDependentTargets = @(
     'up', 'restart', 'build', 'rebuild', 'ps', 'logs', 'shell', 'exec',
     'dev-watch', 'lint', 'format', 'typecheck', 'migrate', 'migration-new',
@@ -172,7 +172,6 @@ function Show-Help {
     Write-Host "  doctor         Print Docker/Compose/PS versions and service lists"
     Write-Host "  clean          Remove dev + test containers and networks, keep volumes"
     Write-Host "  fullclean      Same, plus remove both projects' volumes (prompts first)"
-    Write-Host "  nuke           fullclean + build-cache and unused-image prune (prompts)"
     Write-Host "  help           Print this target list"
 }
 
@@ -1188,7 +1187,7 @@ function Invoke-Clean {
 }
 
 function Invoke-FullClean {
-    Write-Host "This removes volumes for the '$DevProject' and '$TestProject' projects only." -ForegroundColor Yellow
+    Write-Host "This removes containers, networks and volumes for the '$DevProject' and '$TestProject' projects only." -ForegroundColor Yellow
     $answer = Read-Host "Type 'yes' to continue"
     if ($answer -ne 'yes') {
         Write-Host "Aborted." -ForegroundColor Yellow
@@ -1196,15 +1195,7 @@ function Invoke-FullClean {
     }
     docker compose @DevCompose down -v --remove-orphans
     docker compose @TestCompose down -v --remove-orphans
-    Write-Host "Volumes for '$DevProject' and '$TestProject' removed." -ForegroundColor Green
-}
-
-function Invoke-Nuke {
-    Invoke-FullClean
-    if ($LASTEXITCODE -ne 0) { return }
-    Write-Host "Pruning build cache and unused images (daemon-global)." -ForegroundColor Yellow
-    docker builder prune -af
-    docker image prune -af
+    Write-Host "Containers, networks and volumes for '$DevProject' and '$TestProject' removed." -ForegroundColor Green
 }
 
 # ---------------------------------------------------------------------------
@@ -1214,7 +1205,7 @@ function Invoke-Nuke {
 # Pre-flight: validate the development environment before any target whose
 # compose invocation reads .env. This runs before the switch so a bad .env is
 # reported as a named miss instead of a compose interpolation error, and the
-# teardown targets (down, clean, fullclean, nuke) that must keep working on a
+# teardown targets (down, clean, fullclean) that must keep working on a
 # broken .env are deliberately outside the list.
 $TargetKey = $Target.ToLower()
 if ($EnvDependentTargets -contains $TargetKey) {
@@ -1271,7 +1262,6 @@ switch ($TargetKey) {
     'doctor'           { Invoke-Doctor }
     'clean'            { Invoke-Clean }
     'fullclean'        { Invoke-FullClean }
-    'nuke'             { Invoke-Nuke }
     default {
         Write-Host "Unknown target: $Target" -ForegroundColor Red
         Show-Help
