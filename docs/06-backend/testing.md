@@ -629,8 +629,17 @@ command that wires an accepted 045 capture into the 046 parity check:
    digest-pinned images, owned network, database **coordinates** (`DATABASE__HOST`,
    `PORT`, `DBNAME`, `USER`) and shared staging volume — so no digest map is typed
    by hand and both probes receive identical evidence.
-4. It reports either `parity_ok` or `parity_failed` with the comparator's
-   stable reason codes.
+4. It starts both role probes **before** awaiting either — the API's staging
+   handshake cannot finish until the worker answers — and bounds the pair with
+   one finite deadline, the request's own timeout. It then reports
+   `parity_ok` or `parity_failed` with the comparator's stable reason codes, and a
+   pair that did not settle inside the deadline as the distinct `parity_timeout`.
+   On every exit path it removes only this run's own `handshake/challenge` and
+   `handshake/response` (through the `BatchStaging` guard, and only when the
+   staging source is an absolute host path — a named volume is left to the
+   containers); the per-run namespace and any unrelated staging data survive,
+   including when a probe overran the deadline — a late probe clears this run's
+   pair once more when it finally returns, so no stale handshake is left behind.
 
 **Credentials never appear in argv.** A database password is *not* forwarded as a
 `--env` pair, which is visible in `ps`. The operator instead supplies an
@@ -640,8 +649,13 @@ any probe starts. It then **parses** the file: only the approved credential keys
 (currently `DATABASE__PASSWORD`) may appear, each exactly once with a non-empty
 `KEY=VALUE` value, so a database override, a shell/runtime variable, a duplicate
 credential, a bare inherited key or any unrelated entry is refused before Docker
-ever sees the file. Only the **path** is later handed to Docker, and a path is not
-a secret. Both role commands carry `--env-file <path>` — the *path* only. Docker
+ever sees the file. Blank lines and `#` comment lines are ignored. A value that
+itself contains `=` is refused by design — including a `"quoted"` value — so there
+is exactly one unambiguous `KEY=VALUE` parse and no quoting rule to get wrong; a
+password that genuinely contains `=` must be changed rather than quoted. A file
+that names none of the approved keys is refused too. Only the **path** is later
+handed to Docker, and a path is not a secret. Both role commands carry
+`--env-file <path>` — the *path* only. Docker
 reads the values itself, so no secret value reaches argv, the comparison document
 or the logs; a credential offered as a value is refused
 (`credential_must_be_file`), and an unusable file is refused
@@ -652,8 +666,11 @@ copies the parsed credential into a **private per-run snapshot** — a directory
 outside the operator's tree, mode `0700`, file mode `0600` — and hands that
 snapshot to *both* role commands, so validation and Docker consumption refer to
 the same bytes and a later edit of the operator's file cannot change what a probe
-reads. The snapshot is removed once both probes have settled, on success and on
-every failure path.
+reads. The snapshot is written by re-reading and re-validating the operator's file
+once more, so the bytes Docker consumes are bytes that passed the same parse;
+because it is a copy, an operator edit made after the preflight has no effect on
+the run. It is removed once both probes have settled, on success and on every
+failure path; only its own directory is deleted, never the operator's file.
 
 Candidate provisioning and authorization remain with Codex; this command
 verifies only what an operator supplies.
@@ -697,7 +714,7 @@ approval.
 # owned directories outside the checkout, and only the probe modules are copied
 # in — never the whole checkout.
 WORK=/tmp/b07-sizing                       # operator-owned, owned by this run only
-mkdir -p "$WORK"/{inputs,scratch,report,probe/tests/dashboard_packages}
+mkdir -p "$WORK"/{inputs,scratch,evidence,probe/tests/dashboard_packages}
 cp /authorized/inventory/*.csv.gz "$WORK/inputs/"   # the authorized ordered inventory
 # The modules import each other as `tests.dashboard_packages.*`, so they keep that
 # nested layout under the staged probe root. The repository ships no
@@ -715,13 +732,13 @@ docker run --rm \
   --cpus "$CPU_QUOTA" \
   --memory "$MEMORY_CAP" --memory-swap "$MEMORY_SWAP_TOTAL" \
   --pids-limit 256 \
+  --ulimit nofile=4096 \
+  --tmpfs /tmp:size=1g,exec \
+  --tmpfs /scratch:size="$SCRATCH_QUOTA",exec \
   -v "$WORK/inputs:/inputs:ro" \
   -v "$WORK/probe:/probe:ro" \
   -v "$WORK/evidence:/report" \
-  --tmpfs /scratch:size="$SCRATCH_QUOTA",exec \
-  --tmpfs /tmp:size=1g,exec \
   -v /approved/manifest.json:/manifest.json:ro \
-  --ulimit nofile=4096 \
   -e PYTHONPATH=/probe \
   -w /tmp \
   "$PINNED_WORKER_IMAGE" \
@@ -734,16 +751,26 @@ docker run --rm \
       --envelope-bound'
 ```
 
+This is `operator_command(manifest, manifest_path=/approved/manifest.json, work="$WORK")`
+expanded: it mounts only the approved inputs (read-only), the probe copy
+(read-only), the writable evidence directory and the approved manifest, and it
+turns networking off and makes the root filesystem read-only.
+
 Every variable above is **required**; the recipe fails closed without it:
 
 | Variable | Meaning | Derivation |
 |---|---|---|
-| `CPU_QUOTA` | `--cpus` quota | the approved processor count for the run |
+| `CPU_QUOTA` | `--cpus` quota | `cpu_quota` from the envelope |
 | `MEMORY_CAP` | `--memory` | the approved RSS ceiling (`memory_bytes`) |
 | `MEMORY_SWAP_TOTAL` | `--memory-swap` | `memory_bytes + swap_bytes` from the envelope; equal to `MEMORY_CAP` means swap off |
-| `SCRATCH_QUOTA` | the `size=` of the dedicated `/scratch` tmpfs | the approved scratch bound, never a default |
+| `SCRATCH_QUOTA` | the `size=` of the dedicated `/scratch` tmpfs | `scratch_bytes` from the envelope, never a default |
 | `HARD_TIMEOUT` | `timeout --signal=KILL` | **derived from the manifest**, see below |
 | `PINNED_WORKER_IMAGE` | the candidate worker image as `name@sha256:<64>` | the envelope's `worker_image` (its digest must equal `worker_image_digest`) |
+
+`--memory-swap` is therefore the allowance **total**, never the allowance itself.
+The examples in "Demonstrated synthetic run" below use `--memory 2g --memory-swap
+2g`, which is the `swap_bytes: 0` case (swap off); a run with a non-zero
+`swap_bytes` must raise `MEMORY_SWAP_TOTAL` by exactly that many bytes.
 
 `--envelope-bound` makes the CLI itself fail closed, and it checks far more than
 the wall deadline. The manifest's **`envelope`** section is a closed model that
@@ -765,9 +792,23 @@ swap, so `--memory-swap` equal to `--memory` reports `memory.swap.max == 0`
 `swap_bytes: 1073741824`.
 
 With the flag, an incomplete envelope is refused as `envelope_incomplete`, exit
-`2`, naming every missing bound (`worker_image`, `worker_image_reference`,
-`cpu_quota`, `memory_bytes`, `swap_bytes`, `scratch_bytes`); a digest-only
-envelope names `worker_image_reference` because a bare digest cannot be pulled.
+`2`, naming every missing bound one by one. An absent `envelope` section names
+`worker_image`, `cpu_quota`, `memory_bytes`, `swap_bytes` and `scratch_bytes`.
+
+Two distinct names cover the image, and they must not be confused:
+
+- `worker_image` is the pullable `name@sha256:<64>` reference itself. It is
+  required under `--envelope-bound`, and a missing `envelope` section is refused
+  naming it alongside the other bounds.
+- `worker_image_reference` is the problem code for a **missing** reference, i.e. an
+  envelope that states only `worker_image_digest`, because a bare digest cannot be
+  pulled. Such a run therefore refuses with `envelope_incomplete` naming
+  `worker_image_reference`, never a bare `worker_image`.
+
+`worker_image_digest` is neither of those: it is the model field the reference must
+agree with. A stated reference whose digest disagrees with it never reaches this
+check at all — the envelope model refuses to parse it.
+
 A complete one is then **verified against the running container before a single
 source byte is hashed**: the CLI reads the process's own cgroup v2 files and the
 scratch mount and refuses
@@ -787,10 +828,19 @@ and writes `envelope: null` — it is explicitly not a real run. The compressed
 ceiling is not checked here because `ManagedBatchSettings` already declares it
 `gt=0`.
 
-`operator_command(manifest, manifest_path=..., work=...)` prints the complete
-`docker run` argv above, with the CPU, memory, swap and scratch values read from
-the approved envelope and the hard `timeout` derived from the manifest, so no
-operator types a bound that disagrees with the approval.
+`operator_command(manifest, manifest_path=..., work=...)` returns the same
+`docker run` argv as a list, with the CPU, memory, swap, scratch and image values
+read from the approved envelope and the hard `timeout` derived from the manifest,
+so no operator types a bound that disagrees with the approval. Its image token is
+the envelope's `worker_image` — a full `name@sha256:<64>` reference, i.e. the
+recipe's `$PINNED_WORKER_IMAGE` — and it refuses with `envelope_incomplete` rather
+than fall back to an unpullable bare digest when the envelope states only
+`worker_image_digest`. Its mounts are exactly the four authorized locations
+(`inputs:ro`, `probe:ro`, the writable `evidence` directory and
+`manifest.json:ro`, all under `work` plus the manifest path), it sets
+`--network none` and `--read-only`, and its inner `timeout --signal=KILL` is
+`outer_hard_timeout(manifest)` — the manifest's `max_elapsed_seconds` plus the
+CLI's fixed grace period, never a hand-typed wall limit.
 
 **The wall deadline is enforced twice, on purpose.** The manifest's
 `max_elapsed_seconds` is a *cooperative* ceiling: the CLI passes a hook to the
@@ -942,7 +992,11 @@ in-process failure. The disk bound is therefore demonstrably enforced.
 
 **Observed envelope, on the same host.** The same synthetic inventory was re-run
 with an approved `envelope` (`cpu_quota: 2`, `memory_bytes: 2147483648`,
-`swap_bytes: 0`, `scratch_bytes: 1073741824`) and `--envelope-bound`:
+`scratch_bytes: 1073741824`) and `--envelope-bound`, with `worker_image` set to
+the pinned `name@sha256:<64>` reference and `swap_bytes: 0`. Because
+`swap_bytes` is `0`, the `--memory-swap` total equals `--memory` in every command
+below; a non-zero allowance would set `--memory-swap` to
+`memory_bytes + swap_bytes`.
 
 - matching container (`--cpus 2 --memory 2g --memory-swap 2g
   --tmpfs /scratch:size=1g`): **docker exit code `0`**, `state: complete`, and
@@ -953,7 +1007,11 @@ with an approved `envelope` (`cpu_quota: 2`, `memory_bytes: 2147483648`,
   `refusal: envelope_bound_exceeded`, `error` naming `cpu_quota`,
   `memory_bytes`, `scratch_bytes`;
 - no `envelope` section: **docker exit code `2`**, `refusal:
-  envelope_incomplete` naming every bound — before any source byte is hashed;
+  envelope_incomplete` naming `worker_image`, `cpu_quota`, `memory_bytes`,
+  `swap_bytes` and `scratch_bytes` — before any source byte is hashed;
+- an `envelope` that states only `worker_image_digest` and no `worker_image`:
+  **docker exit code `2`**, `refusal: envelope_incomplete` naming
+  `worker_image_reference` — also before any source byte is hashed;
 - the 64 KiB scratch command above: `stop_reason: resource_exhausted` with
   `envelope.observed.scratch_bytes 65536`, `scratch_backing tmpfs`.
 
@@ -984,11 +1042,12 @@ checkout, observes the real artifact. That harness is still the required
 `tests/dashboard_packages/theiss_v2_live_checks.py` is a headless probe over the
 public batch and query routes. Its default-suite tests drive it through an injected
 client (no socket); the module also has an operator entry point,
-`python -m tests.dashboard_packages.theiss_v2_live_checks`, which builds the real
-bounded HTTPX transport via `probe_from_environment`. The run is bound to
-dashboards the caller owns. Budget isolation needs a **second, separately
-configured** API, so the probe takes two origins from the environment — the
-`MKOBI_DV2_` names are the single declaration site (module docstring):
+`python -m tests.dashboard_packages.theiss_v2_live_checks --base-url … --dashboard-id
+… --manifest … --csv …`, which builds the real bounded HTTPX transport via
+`probe_from_environment`. The run is bound to dashboards the caller owns. Budget
+isolation needs a **second, separately configured** API, so the probe takes two
+origins from the environment — the `MKOBI_DV2_` names are the single declaration
+site (module docstring):
 
 | Variable | Role |
 |---|---|
@@ -997,11 +1056,13 @@ configured** API, so the probe takes two origins from the environment — the
 | `MKOBI_DV2_LOW_BUDGET_BASE_URL`, `MKOBI_DV2_LOW_BUDGET_USERNAME`, `MKOBI_DV2_LOW_BUDGET_PASSWORD` | A **different** isolated API with a small server-wide per-request budget, and its own credentials |
 | `MKOBI_DV2_LOW_BUDGET_DASHBOARD_ID` | A dashboard that already publishes the fixture on the second origin |
 
-An aliased low-budget origin (the same origin as the primary) is refused before
-any request, and the second phase is read-only. A dropped connection or an
-expired deadline ends the run as a typed **verdict**, not a raised error: the
-adapter re-raises every network failure as `ProbeTransportFailure`, so only the
-failure class and the operation reach the evidence. The fixture CSV is checked
+An aliased low-budget origin (the same origin as the primary, with or without a
+trailing slash, or the same host and port) is refused before any request, and a
+non-loopback/non-container origin is refused as not isolated. The second phase is
+read-only. A dropped connection or an expired deadline ends the run as a typed
+**verdict**, not a raised error: the adapter re-raises every network failure as
+`ProbeTransportFailure`, so only the failure class and the operation reach the
+evidence. The fixture CSV is checked
 against the manifest SHA-256 before authentication, and option pages are validated
 against the packaged fixture. The real two-origin run is operator-owned; the
 default suite covers the request construction and the refusal paths.
@@ -1020,15 +1081,24 @@ python -m tests.dashboard_packages.theiss_v2_live_fixture `
 ```
 
 The workspace then holds `v1_resource/` (the frozen V1 resource at
-`95a1152d`, exported by `git archive 95a1152d src/mkobi/dashboard_packages/theiss`
-or the committed `tests/dashboard_packages/fixtures/theiss_frozen_v1/`),
-`v2_resource/` (the shipped packaged resource), `fixture/` (the 002 fixture),
-`probe.manifest.json` (the fixture bound to the recorded generation),
-`probe_preconditions.json` (the before-write checks), `handoff.json` (the
-repeatable manifest) and `RUNBOOK.md`. Preparation fails closed unless the V1
-and V2 **retained-data** fingerprints agree and their **definition** fingerprints
-differ; `probe_preconditions.json` records the two distinct origins, the three
-role environments, the generation and the row-budget interval read from the
+`95a1152d25fef2819058d146630e1d0f428d959e`, exported by
+`git archive 95a1152d src/mkobi/dashboard_packages/theiss` — a directory or a zip
+of one — or copied from the committed
+`tests/dashboard_packages/fixtures/theiss_frozen_v1/`), `v2_resource/` (the
+shipped packaged resource), `fixture/` (the generated fixture directory: the CSV,
+`expected.json` and the four `overrides/`), `expected.json` (the published copy —
+the 002 fixture manifest byte for byte), `probe.manifest.json` (the same manifest
+bound to the recorded generation), `probe_preconditions.json` (the before-write
+checks), `handoff.json` (the repeatable manifest) and `RUNBOOK.md`. Preparation
+fails closed
+unless all of the following hold: `--workspace` is an absolute operator-owned path
+that is neither the repository nor one of its parents; `--frozen-v1` is not the
+shipped packaged resource; the V1 and V2 **retained-data** fingerprints agree; the
+V1 and V2 **definition** fingerprints differ; and the generated overrides
+reproduce the shipped V2 definition. A frozen-V1 source that is not V1, a missing
+resource file or an unsupported archive shape is refused rather than filled from
+the worktree. `probe_preconditions.json` records the two distinct origins, the
+three role environments, the generation and the row-budget interval read from the
 fixture manifest (`DATA__MAX_ROWS_TOTAL` / `DATA__MAX_ROWS_PER_GRAPH`), so the
 low-budget origin is configured from that interval instead of a guessed cap. The
 secondary publishes before the probe; the primary stays empty for the probe's
@@ -1038,7 +1108,10 @@ own publication. Credentials stay in the environment (the handoff names the
 The harness tests run on the host and inside the container; the disposable
 Compose check renders a project named `mkobi-handoff-*` and only consumes
 `docker compose config`, so the running `mkobi` / `mkobi-test` stacks and their
-volumes are never touched.
+volumes are never touched. It renders and validates the project — it never starts
+a container — and it is skipped where the `docker` CLI is unavailable (as in the
+test container), so the default in-container run proves the rendered handoff, not
+a running one.
 
 ## Cross-References
 

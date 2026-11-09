@@ -356,10 +356,10 @@ behaviour headlessly. They are not API operations; each runs in-container via
 
 | Harness | What it proves | Entry point / test |
 |---|---|---|
-| `theiss_v2_live_fixture.py` | Emits a deterministic DV2 live fixture (CSV + `expected.json` + the four trusted overrides) with no DB, service or network. | `test_theiss_v2_live_fixture.py` |
+| `theiss_v2_live_fixture.py` | Emits a deterministic DV2 live fixture (CSV + `expected.json` + the four trusted overrides) with no DB, service or network; also stages the reproducible two-origin presentation handoff (`python -m tests.dashboard_packages.theiss_v2_live_fixture --workspace … --frozen-v1 …`, see [Testing → DV2 live probe](../06-backend/testing.md#dv2-live-probe-two-isolated-origins)). | `test_theiss_v2_live_fixture.py` |
 | `theiss_v2_live_checks.py` | Headless scoped HTTP probe over the public batch and query routes; drives requests through an injected client so request construction is proved without a socket. | `test_theiss_v2_live_checks.py` |
 | `theiss_installed_release_check.py` | The installed release gate. Builds the wheel from a copy, installs it into a fresh venv **offline** from an operator wheelhouse, and asserts the runtime entry points, the Theiss processor and the six JSON resources load **outside** the checkout; it also compares the API and worker role evidence. The real build/install is explicit and refuses to start without the wheelhouse (see [Testing → Installed release acceptance is explicit](../06-backend/testing.md#installed-release-acceptance-is-explicit)). | `test_theiss_installed_release_check.py` |
-| `theiss_measure_sources.py` | Read-only capacity probe over a bounded source inventory; reuses `ManagedBatchSettings` limits and adds no production constant. The real 35-file inventory does not exist, so the tests drive a **synthetic** corpus; real capacity evidence stays Codex-owned (`G-SIZING`). | `test_theiss_measure_sources.py` |
+| `theiss_measure_sources.py` | Read-only capacity probe over a bounded source inventory; reuses `ManagedBatchSettings` limits and adds no production constant. The real 35-file inventory is present at `data/tmp_uploads/theiss/data/` (35 files, 352,112,434 bytes), but running it stays Codex-authorized and requires the owned candidate identity, so the default tests drive a **synthetic** corpus; real capacity evidence stays Codex-owned (`G-SIZING`). Its `theiss_sizing_cli.py` consumer refuses a container envelope that is incomplete or looser than approved and renders the matching `docker run` argv (`operator_command`); see [Testing → Worker sizing run](../06-backend/testing.md#worker-sizing-run-is-a-bounded-manifest-validated-cli). | `test_theiss_measure_sources.py`, `test_theiss_sizing_cli.py` |
 | `theiss_v2_value_oracle.py` | Independent arithmetic oracle for Theiss V2 chart values: it imports no production reduction path (its import allow-list is asserted) and re-derives every expected number in plain grouped arithmetic over Polars. | `test_theiss_v2_value_oracle.py` |
 
 
@@ -454,7 +454,8 @@ by `(path, method)`. Two consecutive runs produce byte-identical output.
 - [Agent verification playbook](agent-verification-playbook.md) — the executable
   recipes for calling each capability end-to-end without a browser.
 - [Testing](../06-backend/testing.md) — the browserless verification tiers,
-  per-run test databases, the closed packaging defect and the 028 blocker.
+  per-run test databases, the closed packaging defect, the sizing and DV2
+  operator procedures and the 028 blocker.
 - [Deployment → Package artefact](../10-deployment/deployment.md#package-artefact-installed-release-gate)
   — the installed release gate the harness runs before a publish.
 - [Frontend Architecture → Managed V2 surface](../07-frontend/architecture.md#managed-v2-surface)
