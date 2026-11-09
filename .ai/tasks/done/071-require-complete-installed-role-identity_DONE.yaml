@@ -1,0 +1,24 @@
+id: "071"
+title: "Require complete installed artifact identity at role preflight"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+priority: high
+depends_on:
+  - "070"
+blocked_by:
+  - "070"
+source_reference: .ai/plans/34-theiss-candidate-verification-readiness.md
+source_section: Next implementation batch
+description: "Current role preflight accepts a nonempty partial resource map and checks wheel SHA length without checking hexadecimal characters."
+files:
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+changes:
+  - "Require exactly the package's existing pinned resource roles, including manifest.json, in the accepted wheel report and validate the wheel and resource SHA-256 values. Require verdict and identity to agree. Use full immutable image reference validation. Refuse malformed staging run IDs or incomplete explicit database coordinates before launching probes."
+  - "Pass the verified manifest digest to the existing comparator and remove the optional empty-digest acceptance path for the candidate entry point."
+acceptance_criteria:
+  - "Missing manifest or another resource, invalid hex, malformed pinned references, incomplete database coordinates and contradictory wheel verdicts each produce a typed preflight refusal without a collector call."
+  - "The genuine 065 report shape passes and a mismatched role manifest or resource digest fails comparison."
+tests_to_run:
+  - "Run test_theiss_installed_release_check.py with the default offline selection."

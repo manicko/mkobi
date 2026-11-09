@@ -256,7 +256,9 @@ evidence = {
     ).__name__,
     "resource_sha256": {
         name: hashlib.sha256(root.joinpath(name).read_bytes()).hexdigest()
-        for name in package.manifest.files.model_dump().values()
+        # The declared resources plus the manifest file itself, so the identity
+        # names every pinned resource the role preflight requires.
+        for name in [*package.manifest.files.model_dump().values(), "manifest.json"]
     },
 }
 sys.stdout.write("@@RELEASE_PROBE@@" + json.dumps(evidence) + "\\n")
@@ -877,6 +879,9 @@ def main():
             for name in declared.values()
         }
         manifest_sha256 = hashlib.sha256(root.joinpath("manifest.json").read_bytes()).hexdigest()
+        # The identity names the manifest file's own digest too, so it states the
+        # whole pinned resource set the preflight requires.
+        digests["manifest.json"] = manifest_sha256
         config = get_config()
         # The producer is what this process actually enqueues onto; the consumer
         # name is the helper's declaration. Reporting both proves they agree.
@@ -1592,14 +1597,34 @@ def role_manifest(
     }
 
 
-# A digest-pinned image ends with ``@sha256:<64 hex>``. Any other reference is a
-# mutable tag, and a mutable tag cannot identify the image both roles ran.
-_DIGEST_IMAGE = re.compile(r"@sha256:[0-9a-f]{64}$")
+# A digest-pinned image is a whole reference whose tail is ``@sha256:<64 hex>``:
+# a registry path, an optional name, then the algorithm and digest. Any extra
+# suffix — another ``:tag`` after the digest, for instance — means the reference
+# does not identify one immutable image. A bare tag cannot either.
+_DIGEST_IMAGE = re.compile(
+    r"^(?:[A-Za-z0-9][A-Za-z0-9._-]*(?::[0-9]+)?/)*"
+    r"[A-Za-z0-9][A-Za-z0-9._-]*"
+    r"@sha256:[0-9a-f]{64}$"
+)
+
+
+def _is_immutable_image(image: str) -> bool:
+    """True only for a whole, digest-pinned image reference.
+
+    The reference must be well-formed for Docker and end with exactly one
+    ``@sha256:<64 lowercase hex>``. A mutable tag, a short or non-hex digest, a
+    digest with a trailing tag, or an empty reference is not immutable.
+    """
+    return bool(
+        image
+        and _IMAGE_REFERENCE.match(image)
+        and _DIGEST_IMAGE.match(image)
+    )
 
 
 def _require_immutable_image(image: str) -> None:
     """Refuse a role image that is a tag rather than a digest."""
-    if not _DIGEST_IMAGE.search(image):
+    if not _is_immutable_image(image):
         raise ReleaseCheckError(
             f"the role image must be pinned by digest, not a mutable tag: {image!r}"
         )
@@ -2508,6 +2533,8 @@ class ParityPreflight(StrEnum):
     EVIDENCE_NOT_PASSING = "evidence_not_passing"
     CANDIDATE_MISMATCH = "candidate_mismatch"
     RESOURCE_DIGESTS_MISSING = "resource_digests_missing"
+    STAGING_RUN_ID_INVALID = "staging_run_id_invalid"
+    DATABASE_COORDINATES_INCOMPLETE = "database_coordinates_incomplete"
     IMAGE_NOT_IMMUTABLE = "image_not_immutable"
     PROCESSOR_MISMATCH = "processor_mismatch"
     NETWORK_MISSING = "network_missing"
@@ -2583,6 +2610,73 @@ class ParityOutcome:
         }
 
 
+_DATABASE_COORDINATE_KEYS: Final[tuple[str, ...]] = (
+    "DATABASE__HOST",
+    "DATABASE__PORT",
+    "DATABASE__DBNAME",
+    "DATABASE__USER",
+)
+# A staging run identifier is the UUID the staging guard namespaces by, so
+# anything else cannot name one per-run staging namespace.
+_STAGING_RUN_ID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+_PORT = re.compile(r"^[0-9]{1,5}$")
+
+
+def _database_coordinates_problem(coordinates: Mapping[str, str]) -> str | None:
+    """Why the explicit ``DATABASE__*`` coordinates cannot be used, if they cannot.
+
+    A probe reads the observed migration head through exactly these coordinates,
+    so a missing host or user, or a port that is not a TCP port, would make the
+    probe fail after it started instead of refusing before Docker. Only the
+    non-secret keys are inspected; a credential never travels this way.
+    """
+    for key in _DATABASE_COORDINATE_KEYS:
+        if not str(coordinates.get(key, "")).strip():
+            return f"the database coordinates must include {key}"
+    port = str(coordinates["DATABASE__PORT"]).strip()
+    if not _PORT.match(port) or not 1 <= int(port) <= 65535:
+        return "the database port is not a TCP port"
+    return None
+
+
+def _evidence_refusal(
+    evidence: Mapping[str, object], request: ParityRequest
+) -> tuple[ParityPreflight, str] | None:
+    """Why the accepted evidence document cannot state the candidate, if it cannot.
+
+    The document must pass, and its verdict must agree with its identity: a
+    "failed" verdict beside a populated identity is contradictory and neither
+    side may be trusted. The identity must name the artifact the operator states,
+    carry a real wheel SHA-256, and list **exactly** the package's pinned
+    resource roles — the manifest file included — each with a real SHA-256. A
+    merely non-empty or partial map is refused, and the manifest digest is
+    therefore always present rather than left optional.
+    """
+    if evidence.get("schema_version") != RELEASE_EVIDENCE_SCHEMA_VERSION:
+        return ParityPreflight.EVIDENCE_UNREADABLE, "the evidence document has an unknown schema"
+    identity = _mapping(evidence.get("identity"))
+    if evidence.get("passing") is not True or identity == {}:
+        return ParityPreflight.EVIDENCE_NOT_PASSING, "the installed report did not pass"
+    if evidence.get("verdict") != "ok":
+        return (
+            ParityPreflight.EVIDENCE_NOT_PASSING,
+            "the report's verdict contradicts its passing identity",
+        )
+    if str(identity.get("artifact_id", "")) != request.artifact_id.strip():
+        return ParityPreflight.CANDIDATE_MISMATCH, "the evidence names a different artifact"
+    if not _is_sha256(str(identity.get("wheel_sha256", ""))):
+        return ParityPreflight.CANDIDATE_MISMATCH, "the evidence carries no wheel digest"
+    digests = _mapping(identity.get("resource_sha256"))
+    if set(digests) != set(PINNED_RESOURCES):
+        return (
+            ParityPreflight.RESOURCE_DIGESTS_MISSING,
+            "the evidence must name exactly the package's pinned resources",
+        )
+    if any(not _is_sha256(str(value)) for value in digests.values()):
+        return ParityPreflight.RESOURCE_DIGESTS_MISSING, "a resource digest is not a SHA-256"
+    return None
+
+
 def parity_preflight(
     request: ParityRequest,
 ) -> tuple[ParityPreflight, str] | None:
@@ -2592,24 +2686,12 @@ def parity_preflight(
     refusal can be proven without a container, a network or a database.
     """
     evidence = _mapping(request.evidence)
-    if evidence.get("schema_version") != RELEASE_EVIDENCE_SCHEMA_VERSION:
-        return ParityPreflight.EVIDENCE_UNREADABLE, "the evidence document has an unknown schema"
-    if evidence.get("passing") is not True or _mapping(evidence.get("identity")) == {}:
-        return ParityPreflight.EVIDENCE_NOT_PASSING, "the installed report did not pass"
-    identity = _mapping(evidence.get("identity"))
-    if str(identity.get("artifact_id", "")) != request.artifact_id.strip():
-        return ParityPreflight.CANDIDATE_MISMATCH, "the evidence names a different artifact"
-    sha256 = str(identity.get("wheel_sha256", ""))
-    if len(sha256) != 64:
-        return ParityPreflight.CANDIDATE_MISMATCH, "the evidence carries no wheel digest"
-    digests = _mapping(identity.get("resource_sha256"))
-    if not digests:
-        return ParityPreflight.RESOURCE_DIGESTS_MISSING, "the evidence carries no resource digests"
-    if any(not _is_sha256(str(value)) for value in digests.values()):
-        return ParityPreflight.RESOURCE_DIGESTS_MISSING, "a resource digest is not a SHA-256"
+    refusal = _evidence_refusal(evidence, request)
+    if refusal is not None:
+        return refusal
     for image in (request.api_image, request.worker_image):
-        if not _DIGEST_IMAGE.search(image):
-            return ParityPreflight.IMAGE_NOT_IMMUTABLE, "a role image is a mutable tag"
+        if not _is_immutable_image(image):
+            return ParityPreflight.IMAGE_NOT_IMMUTABLE, "a role image is not a digest-pinned reference"
     if request.editor_mode not in IMAGE_MODES:
         return ParityPreflight.CANDIDATE_MISMATCH, "the editor mode is not a documented one"
     if not request.timeout_s > 0 or not math.isfinite(request.timeout_s):
@@ -2618,13 +2700,18 @@ def parity_preflight(
         return ParityPreflight.NETWORK_MISSING, "an owned network is required"
     if not request.database_environment:
         return ParityPreflight.DATABASE_MISSING, "the owned database coordinates are required"
-    if not request.staging_source or not request.staging_run_id or not request.staging_challenge:
-        return ParityPreflight.STAGING_MISSING, "the owned staging identity is required"
     if any(key in ROLE_SECRET_KEYS for key in request.database_environment):
         return (
             ParityPreflight.CREDENTIAL_MUST_BE_FILE,
             "a database credential must be supplied through the environment file",
         )
+    coordinates_problem = _database_coordinates_problem(request.database_environment)
+    if coordinates_problem is not None:
+        return ParityPreflight.DATABASE_COORDINATES_INCOMPLETE, coordinates_problem
+    if not request.staging_source or not request.staging_run_id or not request.staging_challenge:
+        return ParityPreflight.STAGING_MISSING, "the owned staging identity is required"
+    if not _STAGING_RUN_ID.match(request.staging_run_id):
+        return ParityPreflight.STAGING_RUN_ID_INVALID, "the staging run id must be a UUID"
     if request.env_file is not None:
         try:
             validate_env_file(request.env_file, report_root=request.evidence_root)
@@ -2644,6 +2731,7 @@ def parity_manifest(request: ParityRequest) -> dict[str, object]:
     """The validated candidate manifest both roles are judged against."""
     identity = _mapping(request.evidence.get("identity"))
     resources = _mapping(identity.get("resource_sha256"))
+    digests = {str(name): str(value) for name, value in resources.items()}
     return role_manifest(
         artifact_id=request.artifact_id.strip(),
         sha256=str(identity.get("wheel_sha256", "")),
@@ -2652,22 +2740,23 @@ def parity_manifest(request: ParityRequest) -> dict[str, object]:
         api_image=request.api_image,
         worker_image=request.worker_image,
         timeout_s=request.timeout_s,
-        wheel_sha256s=resources,
+        wheel_sha256s=digests,
         manifest_sha256=_manifest_digest(resources),
     )
 
 
 def _manifest_digest(resources: Mapping[str, object]) -> str:
-    """The candidate manifest's own digest, when the accepted evidence carries it.
+    """The candidate manifest's own digest from the accepted evidence.
 
-    The installed report lists the package's *declared* resources, which do not
-    include the manifest file itself. The digest is therefore taken from the
-    evidence when present and left empty otherwise; the comparator already skips
-    an empty manifest digest rather than demanding a hand-edited map, which is
-    exactly the wiring this command removes.
+    The preflight requires the evidence to name **exactly** the package's pinned
+    resources, the manifest file included, so this value is always present and a
+    real SHA-256. It is still validated here so the comparator can never receive
+    an empty or malformed digest and silently skip the check.
     """
     declared = resources.get("manifest.json")
-    return str(declared) if isinstance(declared, str) and _is_sha256(declared) else ""
+    if isinstance(declared, str) and _is_sha256(declared):
+        return declared
+    raise ReleaseCheckError("the accepted evidence carries no manifest digest")
 
 
 def parity_role_candidates(request: ParityRequest, manifest: Mapping[str, object]) -> dict[str, RoleCandidate]:

@@ -160,7 +160,6 @@ def _synthetic_probe(installed: Path) -> tuple[dict[str, object], dict[Path, che
         "resource_sha256": {
             name: digest
             for name, digest in check.resource_digests(PACKAGE_ROOT).items()
-            if name != "manifest.json"
         },
     }
     results = {
@@ -1161,19 +1160,15 @@ CHECKOUT_PARTS = ("src", "tests", "alembic")
 HOST_CHECKOUT = "/host/checkout"
 
 
-# The files the manifest declares as its resources; ``manifest.json`` is not one.
-_DECLARED_RESOURCES = ("charts.json", "filters.json", "layout.json", "metrics.json", "processing.json")
+# The complete pinned resource identity a role reports, manifest file included.
+_PINNED_RESOURCES_FOR_ROLE = check.PINNED_RESOURCES
 
 
 def _declared_digests(sha256s: dict[str, str] | None = None) -> dict[str, str]:
-    """The resource digests the manifest declares (the manifest is not one of them)."""
+    """The complete pinned resource digests, the manifest file included."""
     if sha256s is not None:
         return dict(sha256s)
-    return {
-        name: digest
-        for name, digest in check.resource_digests(PACKAGE_ROOT).items()
-        if name in _DECLARED_RESOURCES
-    }
+    return dict(check.resource_digests(PACKAGE_ROOT))
 
 
 def _role_evidence(
@@ -1933,7 +1928,12 @@ def _parity_request(**overrides: object) -> check.ParityRequest:
         "staging_run_id": "1e2d3c4b-1111-2222-3333-444455556666",
         "staging_challenge": "e" * 32,
         "timeout_s": 120.0,
-        "database_environment": {"DATABASE__HOST": "db", "DATABASE__PORT": "5432"},
+        "database_environment": {
+            "DATABASE__HOST": "db",
+            "DATABASE__PORT": "5432",
+            "DATABASE__DBNAME": "bidb",
+            "DATABASE__USER": "mkobi_app",
+        },
     }
     values.update(overrides)
     return check.ParityRequest(**values)
@@ -2012,7 +2012,12 @@ def test_both_roles_receive_the_same_validated_contract() -> None:
     api_candidate, api_transport = spy.calls[0]
     worker_candidate, worker_transport = spy.calls[1]
     for candidate in (api_candidate, worker_candidate):
-        assert candidate.database_environment == {"DATABASE__HOST": "db", "DATABASE__PORT": "5432"}
+        assert candidate.database_environment == {
+            "DATABASE__HOST": "db",
+            "DATABASE__PORT": "5432",
+            "DATABASE__DBNAME": "bidb",
+            "DATABASE__USER": "mkobi_app",
+        }
         assert candidate.staging_source == "mkobi-staging-067"
         assert candidate.staging_run_id == _parity_request().staging_run_id
         assert candidate.staging_challenge == _parity_request().staging_challenge
@@ -2049,9 +2054,11 @@ def test_the_command_consumes_the_shipped_evidence_document(
     request = _parity_request(evidence=document, artifact_id=str(identity["artifact_id"]))
     manifest = check.parity_manifest(request)
     assert manifest["wheel_sha256s"] == identity["resource_sha256"]
-    # The manifest's own digest is the packaged manifest's, so the shipped
-    # document always agrees with it.
-    assert ("manifest.json" in identity["resource_sha256"]) == bool(manifest["manifest_sha256"])
+    # The shipped document names the manifest file's own digest too, and the
+    # command always binds it instead of skipping an empty value (071).
+    assert "manifest.json" in identity["resource_sha256"]
+    assert check._is_sha256(manifest["manifest_sha256"])
+    assert manifest["manifest_sha256"] == identity["resource_sha256"]["manifest.json"]
     assert check.parity_preflight(request) is None
 
 
@@ -2081,7 +2088,12 @@ def test_no_credential_reaches_the_comparison_document(tmp_path: Path) -> None:
     secret = "s3cr3t-value-067"
     env_file = _owned_env_file(tmp_path, f"DATABASE__PASSWORD={secret}\n")
     request = _parity_request(
-        database_environment={"DATABASE__HOST": "db"},
+        database_environment={
+            "DATABASE__HOST": "db",
+            "DATABASE__PORT": "5432",
+            "DATABASE__DBNAME": "bidb",
+            "DATABASE__USER": "mkobi_app",
+        },
         env_file=env_file,
     )
     manifest = check.parity_manifest(request)
@@ -2113,7 +2125,13 @@ def test_no_credential_reaches_the_comparison_document(tmp_path: Path) -> None:
 def test_a_password_in_the_environment_value_is_refused(tmp_path: Path) -> None:
     """A credential supplied as a value is refused instead of leaking to argv."""
     request = _parity_request(
-        database_environment={"DATABASE__HOST": "db", "DATABASE__PASSWORD": "oops"},
+        database_environment={
+            "DATABASE__HOST": "db",
+            "DATABASE__PORT": "5432",
+            "DATABASE__DBNAME": "bidb",
+            "DATABASE__USER": "mkobi_app",
+            "DATABASE__PASSWORD": "oops",
+        },
         env_file=_owned_env_file(tmp_path, "DATABASE__PASSWORD=oops\n"),
     )
     outcome = check.run_role_parity(request, collect=DockerSpy())
@@ -2687,5 +2705,229 @@ def test_the_secret_never_reaches_argv_or_a_rendered_command(tmp_path: Path) -> 
         assert snapshot.parent != operator_file.resolve().parent
     finally:
         snapshot.unlink(missing_ok=True)
+
+
+# --- The preflight requires the complete installed identity (071) -----------
+
+
+# The package's pinned resource roles, manifest file included. The preflight
+# must see every one of them, because a role is judged against exactly these.
+_PINNED_RESOURCE_ROLES = check.PINNED_RESOURCES
+
+
+def _complete_resources() -> dict[str, str]:
+    """The real package's digests for **every** pinned resource, manifest included."""
+    return dict(check.resource_digests(PACKAGE_ROOT))
+
+
+def _complete_evidence(
+    *,
+    artifact_id: str = "art-candidate",
+    wheel_sha256: str = "d" * 64,
+    resource_sha256: dict[str, str] | None = None,
+    verdict: str | None = None,
+    passing: bool | None = None,
+) -> dict[str, object]:
+    """A passing evidence document that names the complete pinned resource set.
+
+    It is the accepted ``mkobi.installed-release-evidence/v1`` shape with the
+    manifest file's own digest included, so it states the whole trusted identity
+    the preflight must require.
+    """
+    document = _evidence_document(
+        artifact_id=artifact_id,
+        wheel_sha256=wheel_sha256,
+        resources=_complete_resources() if resource_sha256 is None else resource_sha256,
+    )
+    if verdict is not None:
+        document["verdict"] = verdict
+    if passing is not None:
+        document["passing"] = passing
+    return document
+
+
+def _complete_request(**overrides: object) -> check.ParityRequest:
+    """A request whose evidence states the complete pinned identity."""
+    values: dict[str, object] = {"evidence": _complete_evidence()}
+    values.update(overrides)
+    return _parity_request(**values)
+
+
+@pytest.mark.parametrize(
+    ("resources", "reason"),
+    [
+        # The manifest file itself is a pinned role; without it the identity is
+        # incomplete and no probe may run.
+        (
+            {name: d for name, d in _complete_resources().items() if name != "manifest.json"},
+            check.ParityPreflight.RESOURCE_DIGESTS_MISSING,
+        ),
+        # Any other pinned role may not be dropped either.
+        (
+            {name: d for name, d in _complete_resources().items() if name != "charts.json"},
+            check.ParityPreflight.RESOURCE_DIGESTS_MISSING,
+        ),
+        # An entry outside the pinned set is not part of the package identity.
+        (
+            {**_complete_resources(), "extra.json": "a" * 64},
+            check.ParityPreflight.RESOURCE_DIGESTS_MISSING,
+        ),
+        # A length-only value is not a SHA-256.
+        (
+            {**_complete_resources(), "manifest.json": "z" * 64},
+            check.ParityPreflight.RESOURCE_DIGESTS_MISSING,
+        ),
+    ],
+)
+def test_an_incomplete_or_malformed_resource_identity_is_refused_before_docker(
+    resources: dict[str, str], reason: check.ParityPreflight
+) -> None:
+    """A missing pinned role, an extra role or a non-hex digest refuses with no probe."""
+    spy = DockerSpy()
+    outcome = check.run_role_parity(
+        _complete_request(evidence=_complete_evidence(resource_sha256=resources)),
+        collect=spy,
+    )
+    assert outcome.outcome == check.ParityRun.PREFLIGHT_REFUSED
+    assert outcome.preflight is reason
+    assert spy.calls == [], "a refused run must not start a probe"
+    assert outcome.comparison is None
+
+
+def test_a_length_only_wheel_digest_is_refused() -> None:
+    """A 64-character wheel digest that is not hexadecimal is refused."""
+    spy = DockerSpy()
+    outcome = check.run_role_parity(
+        _complete_request(evidence=_complete_evidence(wheel_sha256="Z" * 64)),
+        collect=spy,
+    )
+    assert outcome.outcome == check.ParityRun.PREFLIGHT_REFUSED
+    assert outcome.preflight is check.ParityPreflight.CANDIDATE_MISMATCH
+    assert spy.calls == []
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        # A mutable tag.
+        "mkobi-api:release",
+        # A digest with a short hash.
+        "mkobi-api@sha256:" + "a" * 63,
+        # A digest with non-hex characters.
+        "mkobi-api@sha256:" + "g" * 64,
+        # A digest followed by a mutable tag is not a pure digest reference.
+        "mkobi-api@sha256:" + "a" * 64 + ":latest",
+        # An empty reference.
+        "",
+    ],
+)
+def test_a_malformed_pinned_image_reference_is_refused(image: str) -> None:
+    """Only a whole ``name@sha256:<64 hex>`` reference pins a role image."""
+    api_image = image if image else ""
+    spy = DockerSpy()
+    outcome = check.run_role_parity(
+        _complete_request(api_image=api_image), collect=spy
+    )
+    assert outcome.outcome == check.ParityRun.PREFLIGHT_REFUSED
+    assert outcome.preflight is check.ParityPreflight.IMAGE_NOT_IMMUTABLE
+    assert spy.calls == []
+
+
+@pytest.mark.parametrize(
+    "coordinates",
+    [
+        # A port that is not a number.
+        {"DATABASE__HOST": "db", "DATABASE__PORT": "not-a-port"},
+        # A port out of range.
+        {"DATABASE__HOST": "db", "DATABASE__PORT": "70000"},
+        # A missing host.
+        {"DATABASE__PORT": "5432"},
+        # An empty value.
+        {"DATABASE__HOST": "", "DATABASE__PORT": "5432"},
+        # A password supplied as a value instead of the env file.
+        {"DATABASE__HOST": "db", "DATABASE__PASSWORD": "oops"},
+    ],
+)
+def test_incomplete_or_malformed_database_coordinates_are_refused_before_docker(
+    coordinates: dict[str, str],
+) -> None:
+    """The coordinates must be complete and well-formed before a probe runs."""
+    spy = DockerSpy()
+    outcome = check.run_role_parity(
+        _complete_request(database_environment=coordinates), collect=spy
+    )
+    assert outcome.outcome == check.ParityRun.PREFLIGHT_REFUSED
+    assert spy.calls == []
+
+
+@pytest.mark.parametrize(
+    "run_id",
+    [
+        "",
+        "not-a-uuid",
+        # A path fragment is not a run identifier.
+        "../../etc/passwd",
+        # A UUID with a stray suffix.
+        "1e2d3c4b-1111-2222-3333-4444555566669",
+    ],
+)
+def test_a_malformed_staging_run_id_is_refused_before_docker(run_id: str) -> None:
+    """Only a well-formed UUID names the per-run staging namespace."""
+    spy = DockerSpy()
+    outcome = check.run_role_parity(
+        _complete_request(staging_run_id=run_id), collect=spy
+    )
+    assert outcome.outcome == check.ParityRun.PREFLIGHT_REFUSED
+    assert outcome.preflight in {
+        check.ParityPreflight.STAGING_MISSING,
+        check.ParityPreflight.STAGING_RUN_ID_INVALID,
+    }
+    assert spy.calls == []
+
+
+def test_a_document_whose_verdict_contradicts_its_identity_is_refused() -> None:
+    """A "failed" verdict that nonetheless carries a passing identity is refused."""
+    spy = DockerSpy()
+    document = _complete_evidence(verdict="failed")
+    outcome = check.run_role_parity(_complete_request(evidence=document), collect=spy)
+    assert outcome.outcome == check.ParityRun.PREFLIGHT_REFUSED
+    assert outcome.preflight is check.ParityPreflight.EVIDENCE_NOT_PASSING
+    assert spy.calls == []
+
+
+def test_a_passing_document_without_an_identity_is_refused() -> None:
+    """`passing` without an identity block cannot state a candidate."""
+    spy = DockerSpy()
+    document = _complete_evidence()
+    document["identity"] = None
+    outcome = check.run_role_parity(_complete_request(evidence=document), collect=spy)
+    assert outcome.outcome == check.ParityRun.PREFLIGHT_REFUSED
+    assert outcome.preflight is check.ParityPreflight.EVIDENCE_NOT_PASSING
+    assert spy.calls == []
+
+
+def test_a_complete_genuine_identity_passes_and_binds_the_manifest_digest() -> None:
+    """The complete pinned identity passes, and the manifest digest is verified."""
+    request = _complete_request()
+    manifest = check.parity_manifest(request)
+    assert set(manifest["wheel_sha256s"]) == set(_PINNED_RESOURCE_ROLES)
+    # The manifest file's own digest is carried into the manifest, so the
+    # comparator verifies it rather than skipping an empty value.
+    assert manifest["manifest_sha256"] == _complete_resources()["manifest.json"]
+    assert check.parity_preflight(request) is None
+
+
+def test_a_role_that_reports_a_wrong_manifest_digest_fails_comparison() -> None:
+    """A role whose reported manifest digest differs from the identity fails."""
+    request = _complete_request()
+    manifest = check.parity_manifest(request)
+    api = _role_evidence(role="api")
+    worker = _role_evidence(role="worker")
+    for report in (api, worker):
+        report["manifest_sha256"] = "0" * 64
+    verdict = check.compare_role_reports(api, worker, manifest)
+    assert verdict["ok"] is False
+    assert check.RoleParityFailure.MANIFEST_MISMATCH.value in verdict["reasons"]
+
 
 

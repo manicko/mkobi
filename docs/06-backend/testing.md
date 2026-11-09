@@ -587,6 +587,14 @@ the document with `"passing": false` and `"identity": null` — it can never emi
 passing identity, so 045 must treat only `"passing": true` as a pass and must
 distinguish a `"refused"` verdict from a stage failure.
 
+`identity.resource_sha256` names **every** pinned resource role, including the
+package's own `manifest.json` (the installed probe hashes it like the declared
+resource files, and the role probe reports it in the same map as its
+`manifest_sha256`). The role preflight requires exactly that set: a missing
+`manifest.json` or any other pinned resource, an extra entry, a non-SHA-256 digest
+and any verdict/identity contradiction are refused before a probe starts, and the
+manifest digest is bound into the comparison rather than left optional.
+
 Either way the answer for the **G-INSTALLED** gate is the artifact identity the
 report carries: `artifact_id`, the wheel `sha256`, the wheel `version`, and the
 `distribution` (`mkobi==1.0.8`). The report names the wheelhouse by the fixed
@@ -608,10 +616,12 @@ command that wires an accepted 045 capture into the 046 parity check:
    the `--json` stdout of the installed release check above — and the explicit
    G-B07 candidate inputs.
 2. Before starting any probe it refuses, with a distinct `preflight_refused`
-   outcome, an unreadable or non-passing document, a candidate id that differs
-   from the document's, missing or malformed resource digests, a role image that
-   is a mutable tag rather than `@sha256:`-pinned, a missing owned network, a
-   missing owned database configuration, a missing staging identity, a
+   outcome, an unreadable or non-passing document, a verdict that contradicts a
+   passing identity, a candidate id that differs from the document's, a wheel or
+   resource digest that is not a full SHA-256, a resource map that does not name
+   exactly the pinned roles (including `manifest.json`), a role image that is not
+   a whole `name@sha256:`-pinned reference, a missing owned network, incomplete or
+   malformed database coordinates, a missing or non-UUID staging run id, a
    non-finite timeout and an env file that carries any key other than the
    approved credential (or repeats it, leaves it empty or omits its value). A
    refused run invokes no container at all.
