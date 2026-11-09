@@ -27,22 +27,22 @@ tests_to_run:
 responsible_fixes:
   - commit: "3b12edee"
     scope: "initial 078 implementation"
-    fixed: "Separate ole_generations for the retained V1, the primary's expected first publication and the secondary's published V2; secondary generation on calibration/low-budget requests; non-empty usable V1 dashboard required."
+    fixed: "Separate role_generations for the retained V1, the primary's expected first publication and the secondary's published V2; secondary generation on calibration/low-budget requests; non-empty usable V1 dashboard required."
   - commit: "9f709440"
     scope: "follow-up probe fix (found by 079)"
-    fixed: "Corrected the V1 probe's accepted response contract so the retained published V1 dashboard is validated against the server's real shape."
+    fixed: "Sent entity_scope on V2 options discovery: an entity_scope_v2 package refuses any request without it (422), including an options page."
   - commit: "751b5604"
     scope: "follow-up probe fix (found by 079)"
-    fixed: "Corrected the role-generation binding so the secondary/origin requests carry the secondary's own generation rather than the primary's."
+    fixed: "Scoped options discovery and literal search to the paging category, the one the options/paging fixture describes (total_count 201, not the market category's 6)."
   - commit: "7d12d6df"
     scope: "follow-up probe fix (found by 079)"
-    fixed: "Corrected the remaining presentation probe contract found by the executed 079 handoff; no assertion was relaxed."
+    fixed: "Moved the if __name__ == '__main__' guard to the end of the live-probe module, so python -m binds every definition the probe uses before running it."
 
 completion_evidence:
   commits:
     - "3b12edee — initial 078 implementation: distinct role generations, secondary generation on budget/calibration requests, non-empty V1 probe."
-    - "9f709440 — follow-up: V1 probe accepts the server's real retained-dashboard contract (usable charts, no V2-only fields)."
-    - "751b5604 — follow-up: secondary origin requests bound to the secondary's own published generation."
-    - "7d12d6df — follow-up: remaining probe-contract fix surfaced by the executed 079 handoff."
+    - "9f709440 — follow-up: V2 options discovery carries entity_scope (server 422 without it)."
+    - "751b5604 — follow-up: options discovery and literal search use the paging category."
+    - "7d12d6df — follow-up: operator entry point runs after every definition (NameError fix)."
   tests: "tests/dashboard_packages/test_theiss_v2_live_fixture.py and tests/dashboard_packages/test_theiss_v2_live_checks.py (fixture + live-probe suites)."
   validation: "Validator PASS WITH MINOR NOTES (validate-075-080), W-5: these follow-up commits were previously attributed only to 079; now recorded here."
