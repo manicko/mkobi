@@ -1731,8 +1731,6 @@ def mark_probe_generation(
 
 
 
-if __name__ == "__main__":  # pragma: no cover - the operator's entry point
-    raise SystemExit(_main())
 
 # --- Independent-budget recheck (task 077) -----------------------------------
 
@@ -1832,3 +1830,10 @@ def system_clock() -> ProbeClock:
 def live_recheck_client() -> Any:
     """The real bounded transport an operator recheck uses (one client, closed later)."""
     return _HttpxTransport()
+
+
+# The operator entry point stays the last statement in the module: running the
+# file as __main__ executes only what follows, so every definition the probe
+# reaches must already be bound above this guard (task 079).
+if __name__ == "__main__":  # pragma: no cover - the operator's entry point
+    raise SystemExit(_main())

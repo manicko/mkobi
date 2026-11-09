@@ -2098,3 +2098,32 @@ def test_the_normal_primary_batch_follows_the_public_flow(tmp_path: Path) -> Non
         "POST", f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches")
     assert client.requests_to("PUT", f"{BATCH_PATH}/members/{MEMBER_ID}")
     assert client.requests_to("POST", f"{BATCH_PATH}/finalize")
+
+# --- Module execution order (task 079) ---------------------------------------
+
+
+def test_the_main_guard_is_the_last_top_level_statement() -> None:
+    """``python -m`` runs the probe only after every definition exists.
+
+    Running the module as ``__main__`` executes statements in source order, so a
+    guard placed before a definition the probe uses raises ``NameError`` on a live
+    target (measured: ``_budget_body_from`` in ``_probe_independent_budgets``).
+    The guard must therefore be the final top-level statement of the module.
+    """
+    import ast
+
+    source = Path(checks.__file__).read_text(encoding="utf-8")
+    module = ast.parse(source)
+    guards = [
+        index for index, node in enumerate(module.body)
+        if isinstance(node, ast.If)
+        and isinstance(node.test, ast.Compare)
+        and any(
+            isinstance(side, ast.Name) and side.id == "__name__"
+            for side in (node.test.left, *node.test.comparators)
+        )
+    ]
+    assert guards, "the module must expose an operator entry point"
+    assert guards == [len(module.body) - 1], (
+        "the ``if __name__ == '__main__'`` guard must be the last top-level statement"
+    )
