@@ -1027,6 +1027,13 @@ def read_credential_environment(path: Path) -> dict[str, str]:
     * a key may appear once — a duplicate would let Docker keep the last value
       and make the operator's intent ambiguous.
 
+    Values containing ``=`` are refused **by design**, including a "quoted" value
+    such as ``DATABASE__PASSWORD="p=a"``: the credential is a single opaque
+    deployment secret, and refusing every ``=`` keeps one unambiguous
+    ``KEY=VALUE`` parse with no quoting or escaping rules an operator could get
+    subtly wrong. An operator whose password genuinely contains ``=`` must
+    restart the database with a different credential rather than rely on quoting.
+
     Only one shape remains, so the returned mapping is exactly what the probe
     will receive; the message names the offending shape, never a value.
     """
@@ -2815,6 +2822,9 @@ def _probe_pair(
     env_file: Path | None,
     collector: Callable[[RoleCandidate, RoleTransport, Path | None], dict[str, object]],
     deadline: float,
+    *,
+    staging_source: str = "",
+    staging_run_id: str = "",
 ) -> tuple[dict[str, dict[str, object]], dict[str, str], list[str]]:
     """Start every role probe, then settle the whole pair under one deadline.
 
@@ -2829,6 +2839,7 @@ def _probe_pair(
     """
     reports: dict[str, dict[str, object]] = {}
     failures: dict[str, str] = {}
+    late = threading.Event()
     guard = threading.Lock()
 
     def run_role(role: str, candidate: RoleCandidate) -> None:
@@ -2843,9 +2854,11 @@ def _probe_pair(
         else:
             with guard:
                 reports[role] = report
+            _settle_handshake_after_late_probe(late, staging_source, staging_run_id)
             return
         with guard:
             failures[role] = failure
+        _settle_handshake_after_late_probe(late, staging_source, staging_run_id)
 
     threads: dict[str, threading.Thread] = {}
     for role, candidate in candidates.items():
@@ -2866,7 +2879,29 @@ def _probe_pair(
             unsettled.append(role)
             with guard:
                 failures[role] = RoleParityFailure.PROBE_TIMEOUT.value
+    # From here on, a probe that is still running may write its half of the
+    # handshake after the command has already cleaned up. Mark the run late so
+    # that such a probe, when it finally returns, clears this run's pair once
+    # more — bounded, and never blocking the command.
+    if unsettled:
+        late.set()
+        _remove_current_handshake(staging_source, staging_run_id)
     return reports, failures, unsettled
+
+
+def _settle_handshake_after_late_probe(
+    late: threading.Event, staging_source: str, staging_run_id: str
+) -> None:
+    """Clear this run's pair once more if the command already gave up on it.
+
+    A probe that outlived the shared deadline may write its challenge or response
+    after ``run_role_parity`` has returned. When it finally finishes it removes
+    only this run's own pair, so the last write is always followed by a cleanup
+    and the staging root never keeps a stale handshake. It never waits on another
+    probe and never touches unrelated staging data.
+    """
+    if late.is_set() and staging_source and staging_run_id:
+        _remove_current_handshake(staging_source, staging_run_id)
 
 
 def _pair_failure_comparison(
@@ -2952,7 +2987,13 @@ def run_role_parity(
     unsettled: list[str] = []
     try:
         reports, failures, unsettled = _probe_pair(
-            candidates, transport, env_file, collector, deadline
+            candidates,
+            transport,
+            env_file,
+            collector,
+            deadline,
+            staging_source=request.staging_source,
+            staging_run_id=request.staging_run_id,
         )
     finally:
         # Success or failure, the private credential snapshot is removed once

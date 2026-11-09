@@ -2,7 +2,7 @@ id: "069"
 title: "Run the paired role probes under one deadline"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: critical
 depends_on:
   - "067"

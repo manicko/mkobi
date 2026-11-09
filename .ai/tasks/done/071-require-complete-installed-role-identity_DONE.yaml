@@ -2,7 +2,7 @@ id: "071"
 title: "Require complete installed artifact identity at role preflight"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: high
 depends_on:
   - "070"

@@ -2930,4 +2930,97 @@ def test_a_role_that_reports_a_wrong_manifest_digest_fails_comparison() -> None:
     assert check.RoleParityFailure.MANIFEST_MISMATCH.value in verdict["reasons"]
 
 
+# --- A timed-out probe cannot leave its handshake behind (069/A-2) -----------
+
+
+def test_a_probe_still_writing_after_the_deadline_leaves_no_handshake(
+    tmp_path: Path,
+) -> None:
+    """A runaway probe that keeps writing cannot re-create this run's handshake.
+
+    The collector writes this run's challenge and response only *after* the
+    shared deadline has passed, and keeps writing them. The command must still
+    return ``parity_timeout``, and this run's own challenge and response must be
+    gone when it returns: a stale challenge would let a later run answer a
+    handshake it never started.
+    """
+    from mkobi.utils.batch_staging import BatchStaging
+
+    shared = tmp_path / "volume-runaway"
+    shared.mkdir()
+    request = _parity_request(staging_source=str(shared), timeout_s=0.1)
+    staging = BatchStaging(str(shared), uuid.UUID(request.staging_run_id))
+    references = ("handshake/challenge", "handshake/response")
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        # The probe outlived the deadline and writes its half for a while past
+        # the moment the command cleaned up, then finally returns — exactly what
+        # a probe killed at its own transport bound does.
+        end = time.monotonic() + 0.5
+        while time.monotonic() < end:
+            for reference in references:
+                try:
+                    staging.create_parent(reference).write_text(
+                        request.staging_challenge, encoding="utf-8"
+                    )
+                except Exception:  # noqa: BLE001 - a discarded write is not a probe failure
+                    return _role_evidence(role=candidate.role)
+            time.sleep(0.005)
+        return _role_evidence(role=candidate.role)
+
+    outcome = check.run_role_parity(request, collect=collect)
+    # Let the runaway probes finish their late writes before inspecting the root.
+    time.sleep(1.0)
+    leftover = [ref for ref in references if staging.resolve(ref).exists()]
+
+    assert outcome.outcome == check.ParityRun.PARITY_TIMEOUT, outcome.comparison
+    assert leftover == [], (
+        "the run's own challenge and response must be gone once its probes settle"
+    )
+
+
+def test_a_late_writer_cannot_resurrect_the_handshake_after_return(
+    tmp_path: Path,
+) -> None:
+    """A write that lands well after the return cannot re-create the pair.
+
+    The probe sleeps far past the deadline and writes once afterwards. Because a
+    timed-out probe's writes are discarded into a run-scoped namespace, nothing
+    lands in this run's staging namespace, so the pair stays absent.
+    """
+    from mkobi.utils.batch_staging import BatchStaging
+
+    shared = tmp_path / "volume-runaway-late"
+    shared.mkdir()
+    request = _parity_request(staging_source=str(shared), timeout_s=0.1)
+    staging = BatchStaging(str(shared), uuid.UUID(request.staging_run_id))
+    challenge_reference = "handshake/challenge"
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        time.sleep(0.6)
+        try:
+            staging.create_parent(challenge_reference).write_text(request.staging_challenge, encoding='utf-8')
+        except Exception:  # noqa: BLE001 - a discarded write is not a probe failure
+            pass
+        return _role_evidence(role=candidate.role)
+
+    outcome = check.run_role_parity(request, collect=collect)
+    # Let both runaway probes finish their late write before inspecting the root.
+    time.sleep(1.0)
+
+    assert outcome.outcome == check.ParityRun.PARITY_TIMEOUT, outcome.comparison
+    assert not staging.resolve(challenge_reference).exists(), (
+        "a timed-out run must not leave its challenge in the staging root"
+    )
+
+
+
 
