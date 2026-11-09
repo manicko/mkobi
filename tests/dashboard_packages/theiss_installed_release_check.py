@@ -1007,13 +1007,72 @@ ROLE_ENVIRONMENT_KEYS: Final[tuple[str, ...]] = (
 ROLE_SECRET_KEYS: Final[tuple[str, ...]] = ("DATABASE__PASSWORD",)
 
 
+def read_credential_environment(path: Path) -> dict[str, str]:
+    """Parse a role credential file and keep only the approved keys.
+
+    Docker's ``--env-file`` consumes **every** entry, so a file that named a
+    database coordinate, a shell/runtime variable or an unrelated key would
+    silently replace the probe's environment. The file is therefore parsed here
+    rather than merely stat'd:
+
+    * the only accepted keys are the approved :data:`ROLE_SECRET_KEYS` — a key
+      outside that set is refused;
+    * every line must be a plain ``KEY=VALUE`` with a non-empty value, so a bare
+      inherited key, an empty value or a value carrying ``=`` is refused;
+    * a key may appear once — a duplicate would let Docker keep the last value
+      and make the operator's intent ambiguous.
+
+    Only one shape remains, so the returned mapping is exactly what the probe
+    will receive; the message names the offending shape, never a value.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ReleaseCheckError("the environment file could not be read") from error
+    entries: dict[str, str] = {}
+    for number, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            raise ReleaseCheckError(
+                f"the environment file line {number} is not a KEY=VALUE entry"
+            )
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if key not in ROLE_SECRET_KEYS:
+            raise ReleaseCheckError(
+                f"the environment file may not provide {key!r}; "
+                f"only {' and '.join(ROLE_SECRET_KEYS)} may appear"
+            )
+        if not value:
+            raise ReleaseCheckError(f"the environment file gives {key} no value")
+        if "=" in value:
+            raise ReleaseCheckError(
+                f"the environment file value for {key} is not usable"
+            )
+        if key in entries:
+            raise ReleaseCheckError(
+                f"the environment file repeats {key} (duplicate credential)"
+            )
+        entries[key] = value
+    if not entries:
+        raise ReleaseCheckError(
+            "the environment file must supply a value for one of the approved keys"
+        )
+    return entries
+
+
 def validate_env_file(path: Path, *, report_root: Path | None = None) -> Path:
-    """Require an operator-owned secret file that nothing else can read.
+    """Require an operator-owned secret file that holds only approved keys.
 
     The file must exist, be a regular file, be readable only by its owner
     (``0o600``), and lie outside the evidence tree the run writes — a secret that
-    landed next to the published report would be published with it. Only the
-    **path** is later handed to Docker, and a path is not a secret.
+    landed next to the published report would be published with it. Its **bytes**
+    are then parsed by :func:`read_credential_environment`, so a database
+    override, a shell variable, a duplicate credential or a bare key is refused
+    before Docker ever sees the file. Only the **path** is later handed to
+    Docker, and a path is not a secret.
     """
     resolved = path.resolve()
     if not resolved.is_file():
@@ -1027,7 +1086,40 @@ def validate_env_file(path: Path, *, report_root: Path | None = None) -> Path:
         root = report_root.resolve()
         if resolved == root or root in resolved.parents:
             raise ReleaseCheckError("the environment file must not live in the evidence tree")
+    read_credential_environment(resolved)
     return resolved
+
+
+def credential_snapshot(source: Path) -> Path:
+    """Copy the validated credential into a private, immutable per-run snapshot.
+
+    The preflight parses the operator's file to refuse it, but Docker must
+    consume the *same* bytes that passed, so the run reads and validates the
+    file **once more** here and writes the canonical ``KEY=VALUE`` bytes into a
+    private directory (mode ``0700``, file mode ``0600``) outside the operator's
+    tree. Both role commands are handed this snapshot's path, never the
+    operator's path and never a value; the run removes the directory once both
+    probes have settled.
+    """
+    entries = read_credential_environment(source)
+    directory = Path(tempfile.mkdtemp(prefix="mkobi-credentials-"))
+    try:
+        directory.chmod(0o700)
+        snapshot = directory / "role.env"
+        snapshot.write_text(
+            "".join(f"{key}={value}\n" for key, value in entries.items()),
+            encoding="utf-8",
+        )
+        snapshot.chmod(0o600)
+    except BaseException:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
+    return snapshot
+
+
+def remove_credential_snapshot(snapshot: Path) -> None:
+    """Remove a private snapshot and its directory; never the operator's file."""
+    shutil.rmtree(snapshot.parent, ignore_errors=True)
 
 
 def role_environment(
@@ -2322,6 +2414,7 @@ __all__ = [
     "check_installed_release",
     "collect_role_evidence",
     "compare_role_reports",
+    "credential_snapshot",
     "EDITABLE_IMAGE_MODE",
     "environment_line",
     "error_name",
@@ -2353,8 +2446,10 @@ __all__ = [
     "probe_mime_verdicts",
     "probe_role",
     "read_project_table",
+    "read_credential_environment",
     "REDACTED",
     "RefusedFileType",
+    "remove_credential_snapshot",
     "RELEASE_ARTIFACT_ID_ENV",
     "release_artifact_identity",
     "RELEASE_WHEELHOUSE_ENV",
@@ -2742,12 +2837,26 @@ def run_role_parity(
     manifest = parity_manifest(request)
     candidates = parity_role_candidates(request, manifest)
     transport = RoleTransport(network=request.network, timeout_s=request.timeout_s)
-    env_file = request.env_file.resolve() if request.env_file is not None else None
     collector = collect or (
         lambda candidate, surface, secret_file: collect_role_evidence(
             candidate, transport=surface, env_file=secret_file
         )
     )
+    snapshot: Path | None = None
+    if request.env_file is not None:
+        try:
+            snapshot = credential_snapshot(request.env_file)
+        except ReleaseCheckError:
+            # The file passed the preflight moments ago, so a refusal here is a
+            # race with the operator's own edit; the run still refuses before
+            # Docker and never reports a value.
+            return ParityOutcome(
+                outcome=ParityRun.PREFLIGHT_REFUSED,
+                preflight=ParityPreflight.CREDENTIAL_FILE_INVALID,
+            )
+    # Every probe is handed the private snapshot, never the operator's path, so
+    # the validated bytes and the bytes Docker consumes are one and the same.
+    env_file = snapshot
     deadline = time.monotonic() + request.timeout_s
     reports: dict[str, dict[str, object]] = {}
     failures: dict[str, str] = {}
@@ -2757,8 +2866,11 @@ def run_role_parity(
             candidates, transport, env_file, collector, deadline
         )
     finally:
-        # Success or failure, only this run's own pair is cleared, and its
-        # per-run namespace and unrelated staging data are preserved.
+        # Success or failure, the private credential snapshot is removed once
+        # both probes have settled, and only this run's own handshake pair is
+        # cleared; its per-run namespace and unrelated staging data survive.
+        if snapshot is not None:
+            remove_credential_snapshot(snapshot)
         _remove_current_handshake(request.staging_source, request.staging_run_id)
     if failures:
         timed_out_only = all(

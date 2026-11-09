@@ -20,6 +20,7 @@ import hashlib
 import io
 import json
 import os
+import stat
 import sys
 import threading
 import time
@@ -2101,8 +2102,12 @@ def test_no_credential_reaches_the_comparison_document(tmp_path: Path) -> None:
     spy = DockerSpy(reports)
     document = check.run_role_parity(request, collect=spy).as_document()
     assert secret not in json.dumps(document)
-    # Both roles received the validated file path, never a value.
-    assert spy.env_files == [env_file.resolve(), env_file.resolve()]
+    # Both roles received one private snapshot of the validated bytes, never the
+    # operator's path and never a value.
+    assert len(spy.env_files) == 2
+    snapshot, worker_snapshot = spy.env_files
+    assert snapshot is not None and snapshot == worker_snapshot
+    assert snapshot != env_file.resolve()
 
 
 def test_a_password_in_the_environment_value_is_refused(tmp_path: Path) -> None:
@@ -2458,3 +2463,229 @@ def test_one_finite_deadline_bounds_the_pair() -> None:
     # Both probes were started before the deadline was judged.
     assert sorted(seen) == sorted([check.API_ROLE, check.WORKER_ROLE])
     assert str(Path.cwd()) not in json.dumps(outcome.as_document())
+
+
+# --- The role credential file is parsed, not just stat'd (070) ---------------
+
+
+# The only key a role probe's credential file may carry today.
+_APPROVED_CREDENTIAL = "DATABASE__PASSWORD"
+
+
+def _env_file_with(tmp_path: Path, content: str, name: str = "operator.env") -> Path:
+    """An operator-owned file at ``0600`` holding exactly ``content``."""
+    path = tmp_path / name
+    path.write_bytes(content.encode("utf-8"))
+    path.chmod(0o600)
+    return path
+
+
+def test_only_the_approved_credential_key_may_appear(tmp_path: Path) -> None:
+    """A file naming one approved credential key is accepted and its bytes returned."""
+    path = _env_file_with(tmp_path, f"{_APPROVED_CREDENTIAL}=deployment-secret\n")
+    assert check.validate_env_file(path) == path.resolve()
+    assert check.read_credential_environment(path) == {
+        _APPROVED_CREDENTIAL: "deployment-secret"
+    }
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        # A database override would replace the coordinates the command states.
+        ("DATABASE__HOST=evil\n", "may not"),
+        ("DATABASE__PORT=6543\n", "may not"),
+        ("DATABASE__USER=other\n", "may not"),
+        ("DATABASE__DBNAME=other\n", "may not"),
+        # A shell/runtime variable reaches the container's process environment.
+        ("PYTHONPATH=/tmp/evil\n", "may not"),
+        ("JWT__SECRET_KEY=shared\n", "may not"),
+        ("MKOBI_STAGING_CHALLENGE=deadbeef\n", "may not"),
+        # An unrelated entry is not a credential at all.
+        ("SOMETHING_ELSE=1\n", "may not"),
+        # The approved key twice; Docker keeps the last, so the operator's intent
+        # is ambiguous and the file cannot be the single statement of the secret.
+        (f"{_APPROVED_CREDENTIAL}=one\n{_APPROVED_CREDENTIAL}=two\n", "duplicate"),
+        # A bare key with no value, or an empty value, is not a usable credential.
+        (f"{_APPROVED_CREDENTIAL}\n", "KEY=VALUE"),
+        (f"{_APPROVED_CREDENTIAL}=\n", "value"),
+        # Docker's env-file syntax also accepts ``export KEY=...`` and comments;
+        # a key can therefore be hidden behind a prefix the metadata check missed.
+        (f"export {_APPROVED_CREDENTIAL}=x\n", "may not"),
+    ],
+)
+def test_a_credential_file_that_could_change_the_probe_environment_is_refused(
+    tmp_path: Path, content: str, reason: str
+) -> None:
+    """Every entry that is not the one approved key is refused when the file is parsed."""
+    path = _env_file_with(tmp_path, content)
+    with pytest.raises(check.ReleaseCheckError, match=reason):
+        check.read_credential_environment(path)
+
+
+def test_a_credential_file_that_is_not_the_approved_shape_is_refused(
+    tmp_path: Path,
+) -> None:
+    """An empty file, or one whose line is not ``KEY=VALUE``, is refused."""
+    with pytest.raises(check.ReleaseCheckError, match="value"):
+        check.read_credential_environment(_env_file_with(tmp_path, ""))
+    with pytest.raises(check.ReleaseCheckError, match="not usable"):
+        check.read_credential_environment(
+            _env_file_with(tmp_path, f"{_APPROVED_CREDENTIAL}=a=b=c\n")
+        )
+
+
+class _EnvSpy:
+    """A collector that records the env-file path it was handed and reads it once."""
+
+    def __init__(self, reports: dict[str, dict[str, object]] | None = None) -> None:
+        self.calls: list[tuple[check.RoleCandidate, check.RoleTransport]] = []
+        self.env_files: list[Path | None] = []
+        # What each probe saw, read at probe time, so the snapshot's lifetime is
+        # observable: a value read now must equal the operator's own bytes.
+        self.seen: list[str] = []
+        self._reports = reports
+
+    def __call__(
+        self,
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        self.calls.append((candidate, transport))
+        self.env_files.append(env_file)
+        self.seen.append("" if env_file is None else env_file.read_text(encoding="utf-8"))
+        if self._reports is None:
+            raise AssertionError("docker must not be invoked for a refused run")
+        return self._reports[candidate.role]
+
+
+def test_a_refused_credential_file_never_reaches_any_probe(tmp_path: Path) -> None:
+    """A file with a database override is refused before Docker, with no leakage."""
+    secret = "s3cr3t-must-not-leak"
+    path = _env_file_with(tmp_path, f"DATABASE__HOST=evil\n{_APPROVED_CREDENTIAL}={secret}\n")
+    spy = _EnvSpy()
+
+    outcome = check.run_role_parity(_parity_request(env_file=path), collect=spy)
+
+    assert outcome.outcome == check.ParityRun.PREFLIGHT_REFUSED
+    assert outcome.preflight is check.ParityPreflight.CREDENTIAL_FILE_INVALID
+    assert spy.calls == [], "a refused run must not start a probe"
+    document = json.dumps(outcome.as_document())
+    assert secret not in document
+    assert str(tmp_path) not in document
+
+
+def test_the_validated_bytes_reach_every_probe_from_a_private_snapshot(
+    tmp_path: Path,
+) -> None:
+    """Both probes read the same snapshot, and it is removed once they settle.
+
+    The snapshot is private (outside the run's own directory, mode ``0600``),
+    immutable for the run (the operator's later edit cannot change what a probe
+    reads), removed afterwards, and never named by the operator's path in argv.
+    """
+    secret = "snapshot-secret-070"
+    operator_file = _env_file_with(tmp_path, f"{_APPROVED_CREDENTIAL}={secret}\n")
+    reports = {
+        check.API_ROLE: _role_evidence(role="api"),
+        check.WORKER_ROLE: _role_evidence(role="worker"),
+    }
+    spy = _EnvSpy(reports)
+
+    outcome = check.run_role_parity(
+        _parity_request(env_file=operator_file), collect=spy
+    )
+
+    assert outcome.outcome == check.ParityRun.PARITY_OK, outcome.comparison
+    assert len(spy.env_files) == 2
+    snapshot, worker_snapshot = spy.env_files
+    # One snapshot, handed to both roles, whose bytes are the validated secret.
+    assert snapshot == worker_snapshot and snapshot is not None
+    assert snapshot != operator_file.resolve()
+    assert spy.seen == [f"{_APPROVED_CREDENTIAL}={secret}\n"] * 2
+    # Private: outside the operator's tree, and gone after the probes settle.
+    assert not snapshot.exists(), "the private snapshot must be removed after the probes"
+    assert snapshot.parent != operator_file.resolve().parent
+
+
+def test_the_operator_file_may_change_after_validation_without_effect(
+    tmp_path: Path,
+) -> None:
+    """The run consumes the snapshot, so a later operator edit changes nothing.
+
+    Validation and Docker consumption must refer to the same bytes; the spy
+    mutates the operator's file before the second probe, and reads must still
+    show the originally validated value.
+    """
+    secret = "original-secret"
+    operator_file = _env_file_with(tmp_path, f"{_APPROVED_CREDENTIAL}={secret}\n")
+    seen: list[str] = []
+    reports = {
+        check.API_ROLE: _role_evidence(role="api"),
+        check.WORKER_ROLE: _role_evidence(role="worker"),
+    }
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        seen.append("" if env_file is None else env_file.read_text(encoding="utf-8"))
+        if candidate.role == check.API_ROLE:
+            operator_file.write_text(f"{_APPROVED_CREDENTIAL}=tampered\n", encoding="utf-8")
+            operator_file.chmod(0o600)
+        return reports[candidate.role]
+
+    outcome = check.run_role_parity(_parity_request(env_file=operator_file), collect=collect)
+
+    assert outcome.outcome == check.ParityRun.PARITY_OK, outcome.comparison
+    assert seen == [f"{_APPROVED_CREDENTIAL}={secret}\n"] * 2
+
+
+def test_the_snapshot_is_removed_even_when_a_probe_refuses(tmp_path: Path) -> None:
+    """A probe failure still removes the private snapshot before the run returns."""
+    operator_file = _env_file_with(tmp_path, f"{_APPROVED_CREDENTIAL}=refusal-secret\n")
+    captured: list[Path] = []
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        assert env_file is not None
+        captured.append(env_file)
+        raise check.ReleaseCheckError("the api role probe reported no evidence")
+
+    outcome = check.run_role_parity(_parity_request(env_file=operator_file), collect=collect)
+
+    assert outcome.outcome in {check.ParityRun.PARITY_FAILED, check.ParityRun.PARITY_TIMEOUT}
+    assert captured, "the probe must still have been handed the snapshot"
+    assert all(not path.exists() for path in captured), (
+        "the private snapshot must be removed on the failure path too"
+    )
+
+
+def test_the_secret_never_reaches_argv_or_a_rendered_command(tmp_path: Path) -> None:
+    """The validated snapshot path, never a secret value, is what a command names."""
+    secret = "argv-containment-070"
+    operator_file = _env_file_with(tmp_path, f"{_APPROVED_CREDENTIAL}={secret}\n")
+    request = _parity_request(env_file=operator_file)
+    manifest = check.parity_manifest(request)
+    candidates = check.parity_role_candidates(request, manifest)
+    snapshot = check.credential_snapshot(operator_file)
+
+    try:
+        commands = check.role_commands(manifest, candidates, snapshot)
+        joined = " ".join(token for command in commands.values() for token in command)
+        assert secret not in joined
+        assert f"{_APPROVED_CREDENTIAL}=" not in joined
+        assert f"--env-file {snapshot}" in joined
+        assert str(operator_file.resolve()) not in joined
+        # Private, immutable-to-others: nothing but its owner can read it.
+        assert stat.S_IMODE(snapshot.stat().st_mode) == 0o600
+        assert snapshot.parent != operator_file.resolve().parent
+    finally:
+        snapshot.unlink(missing_ok=True)
+
+
