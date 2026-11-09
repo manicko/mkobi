@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any, cast
+from uuid import UUID
 
 import polars as pl
 import pytest
@@ -21,6 +22,7 @@ from mkobi.dashboard_packages.models import DashboardPackageDefinition
 from mkobi.dashboard_packages.registry import load_dashboard_package
 from mkobi.models.dashboard_package import definition_fingerprints
 from mkobi.models.enums import DashboardQueryGroupKind
+from tests.dashboard_packages import theiss_v2_live_checks as probe
 from tests.dashboard_packages import theiss_v2_live_fixture as fixture
 from tests.dashboard_packages.test_resource_contracts import (
     V1_THEISS_FINGERPRINTS,
@@ -496,11 +498,22 @@ def test_the_committed_frozen_v1_fixture_is_v1_and_shares_retained_data() -> Non
 
 
 
+def _budget_inputs() -> fixture.BudgetInputs:
+    """The default synthetic capture every handoff test calibrates from."""
+    results, client, manifest = _capture(generation=SYNTHETIC_GENERATION)
+    return fixture.BudgetInputs(
+        target=_capture_target(), client=client, clock=_FrozenClock(),
+        manifest=manifest, results=results,
+    )
+
+
 def _handoff(tmp_path: Path, frozen_v1: Path) -> fixture.PresentationHandoff:
+    """A prepared handoff whose row budget is derived from a synthetic capture."""
     return fixture.prepare_presentation_fixture(
         tmp_path / "workspace",
         frozen_v1,
         generation=dict(SYNTHETIC_GENERATION),
+        budget_inputs=_budget_inputs(),
     )
 
 
@@ -597,19 +610,521 @@ def test_retained_data_fingerprints_agree_and_definition_fingerprints_differ(
 
 
 def test_fixture_row_budget_is_read_from_the_manifest_not_guessed(tmp_path: Path, frozen_v1_zip: Path) -> None:
-    """The budget interval comes from the fixture manifest's own chart rows."""
+    """The manifest records the probe-test budget; the handoff records the derived one."""
     live = _generated(tmp_path)
     budget = live.manifest["budget"]
-    assert budget["max_rows_total"] == DataSettings().max_rows_total
-    assert budget["max_rows_per_graph"] == DataSettings().max_rows_per_graph
-    assert budget["chart_rows"]["paging"] == fixture.PAGING_LABEL_COUNT
-    assert max(budget["chart_rows"].values()) <= budget["max_rows_per_graph"]
+    assert budget["source"] == fixture.PROBE_DEFAULT_BUDGET.source
+    assert budget["max_rows_total"] == fixture.PROBE_DEFAULT_BUDGET.max_rows_total
+    assert budget["max_rows_per_graph"] == fixture.PROBE_DEFAULT_BUDGET.max_rows_per_graph
     assert budget["bulk_chart_count"] == 11
     assert budget["bulk_read_exceeds_total"] is True
     handoff = _handoff(tmp_path, frozen_v1_zip)
-    assert handoff.budget.max_rows_total == budget["max_rows_total"]
-    assert handoff.budget.chart_counts == budget["chart_rows"]
+    handoff_budget = json.loads(handoff.handoff_path.read_text(encoding="utf-8"))["budget"]
+    assert handoff.budget.max_rows_total == handoff_budget["max_rows_total"]
+    assert handoff_budget["source"] == fixture.BUDGET_SOURCE
     assert "DATA__MAX_ROWS_TOTAL" in handoff.runbook_path.read_text(encoding="utf-8")
+
+
+# --- Row-budget calibration (task 077) --------------------------------------
+#
+# The probe reads three public API results from the secondary origin: the market
+# scope, the structure scope and the combined scope. The interval is derived from
+# that captured answer, never from the packaged defaults. ``_capture`` below
+# synthesizes the real responses (same chart vocabulary, multi-row totals,
+# complete scopes, and a provider-limited combined read) and then *drives the real
+# probe* through them as a recheck, so the capture cannot pass a request the probe
+# would not send.
+
+CAPTURE_GENERATION: dict[str, object] = {
+    "published_revision": 7,
+    "reset_epoch": 2,
+    "definition_revision": 3,
+    "fingerprint": "ab" * 32,
+}
+# The captured returned-row totals. They are deliberately uneven and larger than
+# either packaged default (20 000 total, 2 000 per graph) so the derived interval
+# cannot coincide with the defaults and a per-graph minimum is meaningful.
+CAPTURE_ROWS_MARKET: dict[str, int] = {
+    "annual-brand-volume": 21_000,
+    "annual-brand-share": 21_000,
+    "brand-year-comparison": 21_000,
+    "weekly-brand-comparison": 21_000,
+}
+CAPTURE_ROWS_STRUCTURE: dict[str, int] = {
+    "duration-mix": 2_500,
+    "ad-type-mix": 2_400,
+    "distribution-mix": 2_300,
+    "prime-mix": 2_200,
+    "position-mix": 2_100,
+    "channel-mix": 2_600,
+    "weekly-weight-scatter": 3_100,
+}
+CAPTURE_DASHBOARD_ID = UUID("11111111-1111-4111-8111-111111111111")
+CAPTURE_ORIGIN = "http://127.0.0.1:8002"
+
+
+class _CaptureClient:
+    """Answer the probe's own market/structure/combined requests from a fixture.
+
+    The three budget bodies are built by the probe module itself (it receives the
+    recorded body, not a test-side copy), so the capture and the live recheck agree
+    on chart sets, filter context and generation. A wrong chart set, a repeated
+    chart or a negative total raises, which drives the probe to a refusal verdict.
+    """
+
+    def __init__(self, rows: dict[str, dict[str, int]]) -> None:
+        self.rows = rows
+        self.bodies: list[dict[str, Any]] = []
+        self.last_combined: dict[str, Any] = {}
+
+    def fetch(
+        self, method: str, url: str, *, headers: dict[str, str], json_body: Any = None,
+        files: Any = None, timeout: float, operation: str = "unknown",
+    ) -> tuple[int, Any]:
+        if str(url).endswith("/api/v1/auth/login"):
+            return 200, {"access_token": "capture.token", "token_type": "bearer", "user": {}}
+        body = dict(json_body or {})
+        self.bodies.append(body)
+        chart_ids = list(body.get("chart_ids") or ())
+        if chart_ids == list(probe.MARKET_CHART_IDS):
+            return 200, self._complete(chart_ids, self.rows["market"])
+        if chart_ids == list(probe.STRUCTURE_CHART_IDS):
+            return 200, self._complete(chart_ids, self.rows["structure"])
+        if chart_ids == list(probe.MARKETS_PLUS_STRUCTURE):
+            self.last_combined = self._limited(chart_ids)
+            return 200, self.last_combined
+        raise AssertionError(f"unexpected capture request for {chart_ids}")
+
+    @staticmethod
+    def _envelope(body: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "generation": dict(body.get("expected_generation") or {}),
+            "context": {},
+            "options": [],
+            "coverage": {},
+            "entity_scope": body.get("entity_scope"),
+        }
+
+    def _complete(self, chart_ids: list[str], rows: dict[str, int]) -> dict[str, Any]:
+        charts = [
+            {"chart_id": chart_id, "status": "complete", "returned_row_count": rows[chart_id]}
+            for chart_id in chart_ids
+        ]
+        return {
+            **self._envelope(self.bodies[-1]),
+            "charts": charts,
+            "total_returned_rows": sum(item["returned_row_count"] for item in charts),
+            "output_limit_reached": False,
+        }
+
+    def _limited(self, chart_ids: list[str]) -> dict[str, Any]:
+        charts = [
+            {"chart_id": chart_id, "status": "output_limit",
+             "returned_row_count": 0, "true_row_count": 40_000}
+            for chart_id in chart_ids
+        ]
+        return {
+            **self._envelope(self.bodies[-1]),
+            "charts": charts,
+            "total_returned_rows": 0,
+            "output_limit_reached": True,
+        }
+
+
+def _capture_manifest(generation: dict[str, object]) -> probe.ProbeManifest:
+    """The one filter context the capture and the recheck share (no live server)."""
+    return probe.ProbeManifest(
+        generation=probe.ExpectedGeneration(
+            published_revision=cast(int, generation["published_revision"]),
+            reset_epoch=cast(int, generation["reset_epoch"]),
+            definition_revision=cast(int, generation["definition_revision"]),
+            fingerprint=str(generation["fingerprint"]),
+        ),
+        audience=fixture.WIDE_AUDIENCE,
+        measure=probe.MEASURE_ID,
+        category=fixture.WIDE_CATEGORY,
+        geometry_category=fixture.GEOMETRY_CATEGORY,
+        geometry_year=fixture.GEOMETRY_YEAR,
+        paging_category=fixture.PAGING_CATEGORY,
+        paging_total_count=fixture.PAGING_LABEL_COUNT,
+        paging_page_limit=fixture.MAX_OPTION_PAGE_LIMIT,
+        expected_option_values=(),
+        search_cases={},
+        expected_centres={"x_center": 7.5, "y_center": 1300 / 15},
+        csv_sha256="",
+    )
+
+
+def _capture(
+    *,
+    generation: dict[str, object] = CAPTURE_GENERATION,
+    rows: dict[str, dict[str, int]] | None = None,
+) -> tuple[dict[str, Any], _CaptureClient, probe.ProbeManifest]:
+    """Capture the three secondary results and recheck them with the real probe."""
+    captured_rows = rows or {"market": dict(CAPTURE_ROWS_MARKET),
+                             "structure": dict(CAPTURE_ROWS_STRUCTURE)}
+    manifest = _capture_manifest(generation)
+    target = probe.ProbeTarget(
+        base_url=CAPTURE_ORIGIN,
+        username="probe",
+        password="probe",
+        dashboard_id=CAPTURE_DASHBOARD_ID,
+        low_budget_base_url="http://127.0.0.1:8003",
+        low_budget_username="low",
+        low_budget_password="low",
+        low_budget_dashboard_id=CAPTURE_DASHBOARD_ID,
+        v1_dashboard_id=CAPTURE_DASHBOARD_ID,
+    )
+    client = _CaptureClient(captured_rows)
+    recheck = probe.recheck_independent_budgets(
+        target=target, client=client, clock=_FrozenClock(), manifest=manifest,
+    )
+    assert recheck.verdict == "completed"
+    results = {
+        "generation": manifest.generation.request_payload(),
+        "market": [captured_rows["market"][chart_id] for chart_id in probe.MARKET_CHART_IDS],
+        "structure": [
+            captured_rows["structure"][chart_id] for chart_id in probe.STRUCTURE_CHART_IDS
+        ],
+        "combined": client.last_combined,
+    }
+    return results, client, manifest
+
+
+class _FrozenClock:
+    def monotonic(self) -> float:
+        return 0.0
+
+    def sleep(self, seconds: float) -> None:  # pragma: no cover - never waits
+        raise AssertionError("calibration must not wait")
+
+
+def test_a_captured_multi_row_answer_derives_the_interval_from_observed_totals() -> None:
+    """The interval is derived, not the packaged default (audit-075-080 §1.2)."""
+    results, _client, _manifest = _capture()
+    interval = fixture.derive_row_budget(results)
+    scoped = (sum(CAPTURE_ROWS_MARKET.values()), sum(CAPTURE_ROWS_STRUCTURE.values()))
+    larger = max(scoped)
+    combined = sum(scoped)
+    assert larger == 84_000 and combined == 101_200
+    assert interval.max_rows_total >= larger
+    assert interval.max_rows_total < combined
+    # A finite integer strictly between the larger scope and the combined read.
+    assert isinstance(interval.max_rows_total, int)
+    by_chart = {**CAPTURE_ROWS_MARKET, **CAPTURE_ROWS_STRUCTURE}
+    assert interval.chart_counts == by_chart
+    assert interval.max_rows_per_graph == max(by_chart.values()) == 21_000
+    assert interval.max_rows_total != DataSettings().max_rows_total
+    assert interval.max_rows_per_graph != DataSettings().max_rows_per_graph
+    assert interval.bounds()["per_graph_upper_bound"] == interval.max_rows_per_graph
+
+
+def test_the_interval_derivation_is_independent_of_the_packaged_defaults() -> None:
+    """A small capture derives a small interval: no packaged default leaks in."""
+    rows = {
+        "market": {chart_id: 5 for chart_id in probe.MARKET_CHART_IDS},
+        "structure": {chart_id: 9 for chart_id in probe.STRUCTURE_CHART_IDS},
+    }
+    results, _client, _manifest = _capture(rows=rows)
+    interval = fixture.derive_row_budget(results)
+    assert interval.max_rows_per_graph == 9
+    # Structure (7 x 9 = 63) is the larger scope, still below the combined 83 rows.
+    assert interval.max_rows_total == 63
+    assert 63 <= interval.max_rows_total < 20 + 63
+    # The packaged default would be "genuinely" below the combined total too, so
+    # the proof is that the interval tracks the capture.
+    smaller_results, _client2, _manifest2 = _capture(rows={
+        "market": {chart_id: 3 for chart_id in probe.MARKET_CHART_IDS},
+        "structure": {chart_id: 4 for chart_id in probe.STRUCTURE_CHART_IDS},
+    })
+    assert fixture.derive_row_budget(smaller_results).max_rows_total < interval.max_rows_total
+
+
+@pytest.mark.parametrize(
+    ("mutation", "reason"),
+    [
+        ("missing_scope", "market"),
+        ("missing_scope", "structure"),
+        ("extra_scope", None),
+        ("partial_scope", "structure"),
+        ("missing_chart", "market"),
+        ("empty_scope", "structure"),
+        ("non_integer_rows", "market"),
+        ("zero_rows", "structure"),
+        ("negative_rows", "market"),
+        ("bool_rows", "market"),
+        ("wrong_generation", "market"),
+        ("missing_generation", None),
+        ("missing_combined", None),
+        ("combined_not_ours", None),
+        ("combined_reports_rows", None),
+    ],
+)
+def test_a_bad_capture_cannot_certify_a_budget(mutation: str, reason: str | None) -> None:
+    """A partial, stale, duplicate or wrong-context capture is a typed refusal."""
+    results, _client, _manifest = _capture()
+    market = results["market"]
+    structure = results["structure"]
+    if mutation == "missing_scope":
+        assert reason is not None
+        results.pop(reason)
+    elif mutation == "extra_scope":
+        results["paging_json"] = [1]
+    elif mutation == "partial_scope":
+        structure[-1] = 0
+    elif mutation == "missing_chart":
+        market.pop()
+    elif mutation == "empty_scope":
+        results["structure"] = []
+    elif mutation == "non_integer_rows":
+        market[0] = "21000"
+    elif mutation == "zero_rows":
+        structure[0] = 0
+    elif mutation == "negative_rows":
+        market[2] = -1
+    elif mutation == "bool_rows":
+        market[0] = True
+    elif mutation == "wrong_generation":
+        results["generation"] = {**CAPTURE_GENERATION, "reset_epoch": 9}
+    elif mutation == "missing_generation":
+        results.pop("generation")
+    elif mutation == "missing_combined":
+        results["combined"] = {}
+    elif mutation == "combined_not_ours":
+        results["combined"] = {"output_limit_reached": False}
+    elif mutation == "combined_reports_rows":
+        results["combined"] = {
+            "output_limit_reached": True,
+            "generation": dict(CAPTURE_GENERATION),
+            "total_returned_rows": 5,
+        }
+    with pytest.raises(fixture.RowBudgetRefused):
+        fixture.derive_row_budget(results, expected_generation=CAPTURE_GENERATION)
+
+
+def test_no_interval_exists_when_a_scope_covers_the_combined_total() -> None:
+    """The derivation refuses when one scoped total cannot sit below the combined."""
+    with pytest.raises(fixture.RowBudgetRefused, match="no finite interval"):
+        fixture._fitted_total(500, 500)
+    with pytest.raises(fixture.RowBudgetRefused, match="no finite interval"):
+        fixture._fitted_total(600, 500)
+    # Any larger scoped total strictly below the combined total is a valid bound.
+    assert fixture._fitted_total(400, 407) == 400
+
+
+def test_a_stale_recheck_cannot_certify_a_budget() -> None:
+    """The probe itself must refuse: a scoped answer at another generation is stale."""
+    rows = {"market": dict(CAPTURE_ROWS_MARKET),
+            "structure": dict(CAPTURE_ROWS_STRUCTURE)}
+    manifest = _capture_manifest(CAPTURE_GENERATION)
+    target = probe.ProbeTarget(
+        base_url=CAPTURE_ORIGIN, username="p", password="p",
+        dashboard_id=CAPTURE_DASHBOARD_ID,
+        low_budget_base_url="http://127.0.0.1:8003", low_budget_username="l",
+        low_budget_password="l", low_budget_dashboard_id=CAPTURE_DASHBOARD_ID,
+        v1_dashboard_id=CAPTURE_DASHBOARD_ID,
+    )
+
+    class _Stale(_CaptureClient):
+        def _complete(self, chart_ids: list[str], counts: dict[str, int]) -> dict[str, Any]:
+            payload = super()._complete(chart_ids, counts)
+            payload["generation"] = {**payload["generation"], "reset_epoch": 99}
+            return payload
+
+    recheck = probe.recheck_independent_budgets(
+        target=target, client=_Stale(rows), clock=_FrozenClock(), manifest=manifest,
+    )
+    assert recheck.verdict == "generation_mismatch"
+    assert recheck.budget is None
+
+
+def test_the_capture_recheck_sends_every_constant_context_with_structure_year() -> None:
+    """The probe's requests carry their real bodies; the structure one names its year."""
+    results, client, manifest = _capture()
+    market_body, structure_body, combined_body = client.bodies
+    shared = {key: value for key, value in market_body.items() if key != "chart_ids"}
+    assert probe._filter_context_from(manifest, fixture.WIDE_CATEGORY) == shared
+    assert structure_body["chart_ids"] == list(probe.STRUCTURE_CHART_IDS)
+    assert structure_body["profile_year"] == fixture.GEOMETRY_YEAR
+    assert combined_body["chart_ids"] == list(probe.MARKETS_PLUS_STRUCTURE)
+    assert combined_body["profile_year"] == fixture.GEOMETRY_YEAR
+    assert combined_body == {"chart_ids": list(probe.MARKETS_PLUS_STRUCTURE), **shared}
+
+
+def test_a_market_body_without_its_scope_is_refused_before_deriving() -> None:
+    """The exact probe chart sets are required; a substituted body is refused."""
+    results, _client, _manifest = _capture()
+    results["market"] = results["market"][:3]
+    with pytest.raises(fixture.RowBudgetRefused):
+        fixture.derive_row_budget(results, expected_generation=CAPTURE_GENERATION)
+
+
+def test_calibration_calls_every_scoped_request_and_the_combined_read() -> None:
+    """The calibration drives the three public API results and records both outcomes."""
+    results, client, manifest = _capture()
+    calibrated = fixture.calibrate_row_budget(
+        target=_capture_target(), client=client, clock=_FrozenClock(),
+        manifest=manifest, results=results,
+    )
+    assert calibrated.interval.max_rows_total >= 84_000
+    assert calibrated.recheck.verdict == "completed"
+    assert calibrated.bounds["scoped_scopes_complete"] is True
+    assert calibrated.bounds["combined_output_limit"] is True
+    assert calibrated.bounds["scoped_totals"] == {"market": 84_000, "structure": 17_200}
+
+
+def test_calibration_refuses_a_capture_the_probe_does_not_confirm() -> None:
+    """A capture the probe's own recheck refuses cannot calibrate."""
+    results, _, manifest = _capture()
+
+    class _Unlimited(_CaptureClient):
+        def _limited(self, chart_ids: list[str]) -> dict[str, Any]:
+            payload = super()._complete(chart_ids, {cid: 1 for cid in chart_ids})
+            payload["output_limit_reached"] = False
+            return payload
+
+    with pytest.raises(fixture.RowBudgetRefused, match="recheck"):
+        fixture.calibrate_row_budget(
+            target=_capture_target(), client=_Unlimited({
+                "market": dict(CAPTURE_ROWS_MARKET),
+                "structure": dict(CAPTURE_ROWS_STRUCTURE),
+            }),
+            clock=_FrozenClock(), manifest=manifest, results=results,
+        )
+
+
+def test_a_duplicate_scoped_chart_cannot_certify_a_budget() -> None:
+    """A scoped answer that repeats a chart is not the scope the probe asked for."""
+    results, _, manifest = _capture()
+
+    class _Duplicate(_CaptureClient):
+        def _complete(self, chart_ids: list[str], counts: dict[str, int]) -> dict[str, Any]:
+            payload = super()._complete(chart_ids, counts)
+            if chart_ids == list(probe.MARKET_CHART_IDS):
+                payload["charts"][1] = dict(payload["charts"][0])
+            return payload
+
+    with pytest.raises(fixture.RowBudgetRefused):
+        fixture.calibrate_row_budget(
+            target=_capture_target(),
+            client=_Duplicate({"market": dict(CAPTURE_ROWS_MARKET),
+                               "structure": dict(CAPTURE_ROWS_STRUCTURE)}),
+            clock=_FrozenClock(), manifest=manifest, results=results,
+        )
+
+
+def test_a_synthetic_live_recheck_with_the_derived_budget_trips_the_combined_read() -> None:
+    """The derived interval admits both scopes and limits the combined read."""
+    results, _client, manifest = _capture()
+    interval = fixture.derive_row_budget(results, expected_generation=CAPTURE_GENERATION)
+    per_graph = interval.max_rows_per_graph
+    market = sum(CAPTURE_ROWS_MARKET.values())
+    structure = sum(CAPTURE_ROWS_STRUCTURE.values())
+
+    class _Budgeted(_CaptureClient):
+        """One target configured with the derived interval; the limit is enforced."""
+
+        def _complete(self, chart_ids: list[str], counts: dict[str, int]) -> dict[str, Any]:
+            payload = super()._complete(chart_ids, counts)
+            if payload["total_returned_rows"] > interval.max_rows_total:
+                return self._limited(chart_ids)
+            assert all(count <= per_graph for count in counts.values())
+            return payload
+
+    recheck = probe.recheck_independent_budgets(
+        target=_capture_target(), client=_Budgeted({
+            "market": dict(CAPTURE_ROWS_MARKET),
+            "structure": dict(CAPTURE_ROWS_STRUCTURE),
+        }),
+        clock=_FrozenClock(), manifest=manifest,
+    )
+    assert recheck.verdict == "completed"
+    assert market <= interval.max_rows_total
+    assert structure <= interval.max_rows_total
+
+
+def _capture_target() -> probe.ProbeTarget:
+    return probe.ProbeTarget(
+        base_url=CAPTURE_ORIGIN, username="p", password="p",
+        dashboard_id=CAPTURE_DASHBOARD_ID,
+        low_budget_base_url="http://127.0.0.1:8003", low_budget_username="l",
+        low_budget_password="l", low_budget_dashboard_id=CAPTURE_DASHBOARD_ID,
+        v1_dashboard_id=CAPTURE_DASHBOARD_ID,
+    )
+
+
+def _calibrated_handoff(
+    tmp_path: Path, frozen_v1: Path,
+    *, rows: dict[str, dict[str, int]] | None = None,
+    budget_inputs: fixture.BudgetInputs | None = None,
+) -> fixture.PresentationHandoff:
+    """Prepare the handoff from a synthetic capture instead of a live target."""
+    results, client, manifest = _capture(generation=SYNTHETIC_GENERATION, rows=rows)
+    return fixture.prepare_presentation_fixture(
+        tmp_path / "workspace", frozen_v1,
+        generation=dict(SYNTHETIC_GENERATION),
+        budget_inputs=budget_inputs or fixture.BudgetInputs(
+            target=_capture_target(), client=client, clock=_FrozenClock(),
+            manifest=manifest, results=results,
+        ),
+    )
+
+
+def test_the_handoff_publishes_the_measured_interval_not_the_packaged_default(
+    tmp_path: Path, frozen_v1_zip: Path,
+) -> None:
+    """The handoff, its manifest and the runbook carry the derived bounds."""
+    handoff = _calibrated_handoff(tmp_path, frozen_v1_zip)
+    handoff_doc = json.loads(handoff.handoff_path.read_text(encoding="utf-8"))
+    manifest_doc = json.loads(handoff.published_manifest_path.read_text(encoding="utf-8"))
+    conditions = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))
+    for document in (handoff_doc["budget"], manifest_doc["budget"], conditions["budget"]):
+        assert document["max_rows_total"] == handoff.budget.max_rows_total
+        assert document["max_rows_per_graph"] == handoff.budget.max_rows_per_graph
+        assert 84_000 <= document["max_rows_total"] < 101_200
+        assert document["max_rows_per_graph"] == 21_000
+        assert document["bulk_read_exceeds_total"] is True
+        assert document["source"] == fixture.BUDGET_SOURCE
+        assert document["observed_scoped_totals"] == {"market": 84_000, "structure": 17_200}
+        assert document["low_budget_max_rows_total"] < document["max_rows_total"]
+        assert document["low_budget_max_rows_total"] >= document["max_rows_per_graph"]
+    assert handoff.budget.max_rows_total != DataSettings().max_rows_total
+    runbook = handoff.runbook_path.read_text(encoding="utf-8")
+    assert str(handoff.budget.max_rows_total) in runbook
+    assert "restart" in runbook.lower()
+    assert "DATA__MAX_ROWS_TOTAL" in runbook
+
+
+def test_a_capture_the_probe_cannot_confirm_refuses_preparation(
+    tmp_path: Path, frozen_v1_zip: Path,
+) -> None:
+    """Preparation fails closed when the capture is not a certifying one."""
+    results, client, manifest = _capture(generation=SYNTHETIC_GENERATION)
+    results["market"] = results["market"][:-1]
+    with pytest.raises(fixture.RowBudgetRefused):
+        fixture.prepare_presentation_fixture(
+            tmp_path / "workspace", frozen_v1_zip,
+            generation=dict(SYNTHETIC_GENERATION),
+            budget_inputs=fixture.BudgetInputs(
+                target=_capture_target(), client=client, clock=_FrozenClock(),
+                manifest=manifest, results=results,
+            ),
+        )
+    assert not (tmp_path / "workspace" / "handoff.json").exists()
+
+
+def test_preparation_without_a_calibration_needs_an_observed_interval(
+    tmp_path: Path, frozen_v1_zip: Path,
+) -> None:
+    """Without a capture the packaged default cannot stand in for the interval."""
+    with pytest.raises(fixture.RowBudgetRefused):
+        fixture.prepare_presentation_fixture(
+            tmp_path / "workspace", frozen_v1_zip,
+            generation=dict(SYNTHETIC_GENERATION),
+            budget_inputs=fixture.BudgetInputs(
+                target=None, client=None, clock=None, manifest=None, results=None,
+            ),
+        )
 
 
 def test_handoff_writes_only_inside_the_owned_workspace(tmp_path: Path, frozen_v1_zip: Path) -> None:
@@ -619,6 +1134,7 @@ def test_handoff_writes_only_inside_the_owned_workspace(tmp_path: Path, frozen_v
     before = source.read_bytes()
     handoff = fixture.prepare_presentation_fixture(
         workspace, source, generation=dict(SYNTHETIC_GENERATION),
+        budget_inputs=_budget_inputs(),
     )
     produced = {path.resolve() for path in workspace.rglob("*") if path.is_file()}
     for path in (
@@ -676,7 +1192,8 @@ def test_generation_binding_is_required_and_validated(tmp_path: Path, frozen_v1_
             generation={**SYNTHETIC_GENERATION, "fingerprint": "nope"},
         )
     monkeypatch.setenv(fixture.GENERATION_ENV, json.dumps(SYNTHETIC_GENERATION))
-    handoff = fixture.prepare_presentation_fixture(tmp_path / "w3", source)
+    handoff = fixture.prepare_presentation_fixture(
+        tmp_path / "w3", source, budget_inputs=_budget_inputs())
     assert handoff.binding.generation == SYNTHETIC_GENERATION
 
 
@@ -703,9 +1220,11 @@ def test_the_handoff_is_repeatable(tmp_path: Path, frozen_v1_zip: Path) -> None:
     """Two preparations from the same inputs produce identical identities and bytes."""
     source = frozen_v1_zip
     first = fixture.prepare_presentation_fixture(
-        tmp_path / "first", source, generation=dict(SYNTHETIC_GENERATION))
+        tmp_path / "first", source, generation=dict(SYNTHETIC_GENERATION),
+        budget_inputs=_budget_inputs())
     second = fixture.prepare_presentation_fixture(
-        tmp_path / "second", source, generation=dict(SYNTHETIC_GENERATION))
+        tmp_path / "second", source, generation=dict(SYNTHETIC_GENERATION),
+        budget_inputs=_budget_inputs())
     assert first.csv_sha256 == second.csv_sha256
     assert first.manifest_path.read_bytes() == second.manifest_path.read_bytes()
     assert first.published_manifest_path.read_bytes() == (

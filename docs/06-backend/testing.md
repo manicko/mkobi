@@ -1160,6 +1160,28 @@ a container — and it is skipped where the `docker` CLI is unavailable (as in t
 test container), so the default in-container run proves the rendered handoff, not
 a running one.
 
+**Row-budget calibration (task 077).** The row-budget interval in
+`handoff.json`, `probe_preconditions.json` and the published manifest is **derived
+from observed scoped rows**, never from the packaged `DataSettings` defaults.
+`theiss_v2_live_fixture.derive_row_budget` reads the three public API results the
+probe sends to the secondary origin — the market scope, the structure scope and
+the combined scope — validates that the exact probe chart sets came back with
+positive integer `returned_row_count`s under the fixture's one generation and a
+complete combined read, then sets `max_rows_total` to **at least the larger scoped
+total and below the combined total** and `max_rows_per_graph` to the observed
+largest chart. `prepare_presentation_fixture(..., budget_inputs=…)` refuses with
+`RowBudgetRefused` when no interval exists (a scoped total already covers the
+combined total), when the capture is partial, stale, duplicated or wrong-context,
+or when the capture does not pass `theiss_v2_live_checks.recheck_independent_budgets`
+— which drives the probe's own `_budget_body` requests through a synthetic client
+offline, so no live server is contacted by the default suite. For the shipped
+fixture's own chart shape the deterministic capture (7 market entities × 4 charts,
+2 geometry points × 7 charts) derives `max_rows_total=28`, `max_rows_per_graph=7`
+and a low-budget total of `27`; a real secondary capture typically derives larger
+bounds. The runbook records the measured bounds and the exact
+`DATA__MAX_ROWS_TOTAL` / `DATA__MAX_ROWS_PER_GRAPH` values plus the
+`docker compose -p <owned-project> restart app` step needed to re-read them.
+
 ## Cross-References
 
 - [Backend Architecture](architecture.md) — System architecture and layer responsibilities

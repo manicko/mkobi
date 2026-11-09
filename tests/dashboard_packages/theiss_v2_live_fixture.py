@@ -31,12 +31,14 @@ import os
 import shutil
 import string
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from mkobi.config import DataSettings
+from pydantic import BaseModel, ConfigDict
+
 from mkobi.dashboard_packages.models import DashboardPackageDefinition
 from mkobi.dashboard_packages.registry import load_dashboard_package
 from mkobi.models.dashboard_package import definition_fingerprints
@@ -575,14 +577,23 @@ def bind_generation(manifest_bytes: bytes, generation: dict[str, Any]) -> bytes:
     return (text + "\n").encode(ENCODING)
 
 
-def generate_live_fixture(root: Path) -> LiveFixture:
+def generate_live_fixture(
+    root: Path, *, budget: RowBudget | None = None,
+) -> LiveFixture:
     """Write the CSV, the expected-value manifest and the four overrides.
 
     ``root`` must be an absolute directory the caller owns; it is created when
-    missing and is the only location this function writes to.
+    missing and is the only location this function writes to. ``budget`` is the
+    calibrated interval (task 077). Omitted, the manifest records
+    :data:`PROBE_DEFAULT_BUDGET`, a small non-certifying interval used only by the
+    probe tests; preparation (:func:`prepare_presentation_fixture`) always passes
+    an interval derived from a captured, rechecked answer and never falls back to
+    the packaged default.
     """
     owned = _validate_destination(Path(root))
     owned.mkdir(parents=True, exist_ok=True)
+    if budget is None:
+        budget = PROBE_DEFAULT_BUDGET
 
     rows = all_rows()
     csv_bytes = render_csv(rows)
@@ -623,7 +634,7 @@ def generate_live_fixture(root: Path) -> LiveFixture:
         "overrides": [f"{role}.json" for role in OVERRIDE_ROLES],
         "inherited_roles": list(INHERITED_ROLES),
         "fingerprints": _fingerprints(overrides_dir),
-        "budget": _budget_contract(),
+        "budget": _budget_contract(budget),
     }
     manifest_bytes = _serialize_manifest(manifest)
     manifest_path = owned / MANIFEST_NAME
@@ -718,24 +729,87 @@ class ResourceStage:
     data_fingerprint: str
 
 
+# --- Row-budget calibration (task 077) ---------------------------------------
+# The probe sends three public API requests to the secondary origin: the market
+# scope, the structure scope, and both together. The interval is derived from that
+# captured answer, never from the packaged defaults. One page covers the derived
+# bound, so one scope never trips the limit the combined read proves.
+
+
+class BudgetScope(StrEnum):
+    """The named scopes of one calibrated row-budget capture."""
+
+    MARKET = "market"
+    STRUCTURE = "structure"
+    COMBINED = "combined"
+
+
+# The generation fields every captured scoped result must carry (their values are
+# compared through the probe's own recheck, which owns the generation contract).
+GENERATION_FIELDS: tuple[str, ...] = (
+    "published_revision", "reset_epoch", "definition_revision", "fingerprint",
+)
+
+# The two scopes the probe reads and the scope whose output limit proves the bound.
+SCOPED_BUDGET_SCOPES: tuple[BudgetScope, ...] = (BudgetScope.MARKET, BudgetScope.STRUCTURE)
+CALIBRATED_BUDGET_SCOPES: tuple[BudgetScope, ...] = (*SCOPED_BUDGET_SCOPES, BudgetScope.COMBINED)
+# The provenance every measured interval records: never the packaged defaults.
+BUDGET_SOURCE = "observed-secondary-scopes"
+
+
+class RowBudgetRefused(ValueError):
+    """The captured rows cannot certify a finite interval, so nothing is staged."""
+
+
 @dataclass(frozen=True)
 class RowBudget:
-    """The row-budget interval the fixture's own charts occupy.
+    """The row-budget interval the probe's scoped requests observe.
 
-    ``max_rows_total`` bounds a whole response, ``max_rows_per_graph`` one chart.
-    ``chart_counts`` records the rows each expected chart contributes on
-    ``max_rows_total``; the handoff's bulk read exceeds the total and no single
-    chart exceeds the per-graph bound.
+    ``max_rows_total`` bounds one response, ``max_rows_per_graph`` one chart.
+    ``chart_counts`` records the observed rows of each probe chart,
+    ``observed_scoped_totals`` the observed total of each scope the interval was
+    derived from, and ``source`` names that provenance (never the packaged
+    defaults): the bulk read exceeds the total and no single chart exceeds the
+    per-graph bound.
     """
 
     max_rows_total: int
     max_rows_per_graph: int
     chart_counts: dict[str, int]
+    source: str = BUDGET_SOURCE
+    observed_scoped_totals: dict[str, int] = field(default_factory=dict)
+
+    @classmethod
+    def from_manifest(cls, document: dict[str, Any]) -> RowBudget:
+        """Read back the interval a generated manifest recorded."""
+        return cls(
+            max_rows_total=int(document["max_rows_total"]),
+            max_rows_per_graph=int(document["max_rows_per_graph"]),
+            chart_counts={str(key): int(value) for key, value in document["chart_rows"].items()},
+            source=str(document.get("source", BUDGET_SOURCE)),
+            observed_scoped_totals={
+                str(key): int(value)
+                for key, value in (document.get("observed_scoped_totals") or {}).items()
+            },
+        )
 
     @property
     def chart_upper_bound(self) -> int:
-        """No single expected chart can occupy more rows than the total budget."""
-        return self.max_rows_total
+        """No single observed chart can occupy more rows than the per-graph bound."""
+        return self.max_rows_per_graph
+
+    @property
+    def combined_total(self) -> int:
+        """The complete combined total the total budget must stay below."""
+        return sum(self.observed_scoped_totals.values())
+
+    def low_budget_max_rows_total(self) -> int:
+        """The secondary total: strictly below the primary total and above every chart."""
+        if self.max_rows_total <= self.chart_upper_bound:
+            raise RowBudgetRefused(
+                "the total budget leaves no room for a lower secondary total"
+            )
+        return self.max_rows_total - 1
 
     def exceeds_total(self, chart_count: int) -> bool:
         """Whether one read of ``chart_count`` charts must trip ``output_limit_reached``."""
@@ -743,6 +817,287 @@ class RowBudget:
             chart_count * self.max_rows_per_graph > self.max_rows_total
             and all(self.chart_counts.values())
         )
+
+    def bounds(self) -> dict[str, Any]:
+        """The measured evidence the handoff and the runbook publish."""
+        combined = self.combined_total
+        return {
+            "source": self.source,
+            "observed_scoped_totals": dict(self.observed_scoped_totals),
+            "larger_scoped_total": max(self.observed_scoped_totals.values(), default=0),
+            "combined_total": combined,
+            "low_budget_max_rows_total": self.low_budget_max_rows_total(),
+            "per_graph_upper_bound": self.chart_upper_bound,
+            "bulk_read_exceeds_total": self.exceeds_total(
+                len((*MARKET_CHART_IDS, *STRUCTURE_CHART_IDS))
+            ),
+            "bounded": 0 < self.max_rows_total < combined,
+        }
+
+
+# A small interval a *probe test* fixture records so a generated manifest carries
+# a bounded budget. It is NOT a calibration: the production handoff requires the
+# interval derived from a captured, rechecked answer (task 077) and never uses it.
+PROBE_DEFAULT_BUDGET = RowBudget(
+    max_rows_total=40,
+    max_rows_per_graph=9,
+    chart_counts={chart_id: 9 for chart_id in (*MARKET_CHART_IDS, *STRUCTURE_CHART_IDS)},
+    source="probe-test-fixture",
+    observed_scoped_totals={BudgetScope.MARKET.value: 36, BudgetScope.STRUCTURE.value: 63},
+)
+
+
+class BudgetCapture(BaseModel):
+    """The three public API results read from the published secondary fixture.
+
+    ``generation`` is the one generation every result belongs to; ``market`` and
+    ``structure`` are the ordered ``returned_row_count`` of exactly the probe's
+    chart sets (the probe's own chart order); ``combined`` is the combined read's
+    result, which must be output-limited with no rows.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    generation: dict[str, Any]
+    market: list[int]
+    structure: list[int]
+    combined: dict[str, Any] = field(default_factory=dict)
+
+
+class BudgetInputs(BaseModel):
+    """Everything a calibration reads: the probe client, target and captured answer."""
+
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+
+    target: Any | None = None
+    client: Any | None = None
+    clock: Any | None = None
+    manifest: Any | None = None
+    results: dict[str, Any] | None = None
+
+
+class CalibratedBudget(BaseModel):
+    """A derived interval with the observed evidence it was derived from."""
+
+    model_config = ConfigDict(frozen=True)
+
+    interval: RowBudget
+    scoped_totals: dict[str, int]
+    combined_total: int
+    recheck: Any = None
+
+    @property
+    def bounds(self) -> dict[str, Any]:
+        """The measured evidence, including what the live recheck proved."""
+        return {
+            **self.interval.bounds(),
+            "scoped_totals": dict(self.scoped_totals),
+            "scoped_scopes_complete": bool(
+                self.recheck is not None and self.recheck.budget is not None
+                and self.recheck.budget.scoped_scopes_complete
+            ),
+            "combined_output_limit": bool(
+                self.recheck is not None and self.recheck.budget is not None
+                and self.recheck.budget.combined_output_limit
+            ),
+        }
+
+
+def _row_count(scope: BudgetScope, raw: Any, position: int, chart_id: str) -> int:
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
+        raise RowBudgetRefused(
+            f"{scope.value} chart {chart_id!r} ({position}) returned {raw!r}; "
+            "a scoped answer must carry a positive integer row count"
+        )
+    return raw
+
+
+def _scoped_counts(scope: BudgetScope, raw: Any, chart_ids: tuple[str, ...]) -> dict[str, int]:
+    if not isinstance(raw, list) or not raw:
+        raise RowBudgetRefused(f"{scope.value} must be a non-empty list of returned row counts")
+    if len(raw) != len(chart_ids):
+        raise RowBudgetRefused(
+            f"{scope.value} asked for {len(chart_ids)} charts and captured {len(raw)}; "
+            "the capture is partial"
+        )
+    return {
+        chart_id: _row_count(scope, value, position, chart_id)
+        for position, (chart_id, value) in enumerate(zip(chart_ids, raw, strict=True))
+    }
+
+
+def _combined_result(raw: Any) -> None:
+    if not isinstance(raw, dict):
+        raise RowBudgetRefused(f"{BudgetScope.COMBINED.value} result is missing")
+    if raw.get("output_limit_reached") is not True:
+        raise RowBudgetRefused(f"{BudgetScope.COMBINED.value} did not hit its output limit")
+    if raw.get("total_returned_rows", 0) != 0:
+        raise RowBudgetRefused(
+            f"{BudgetScope.COMBINED.value} reports rows despite its output limit"
+        )
+
+
+def _validated_capture(
+    results: dict[str, Any],
+    expected_generation: dict[str, Any] | None,
+    chart_sets: dict[BudgetScope, tuple[str, ...]],
+) -> BudgetCapture:
+    """Require exactly the three results, one generation, complete scoped rows."""
+    wanted = {scope.value for scope in CALIBRATED_BUDGET_SCOPES}
+    unexpected = set(results) - wanted - {"generation"}
+    if unexpected:
+        raise RowBudgetRefused(
+            "the capture carries unexpected results: " + ", ".join(sorted(unexpected))
+        )
+    present = wanted.intersection(results)
+    if present != wanted:
+        raise RowBudgetRefused(
+            "the capture must hold exactly " + ", ".join(scope.value for scope in CALIBRATED_BUDGET_SCOPES)
+        )
+    generation = results.get("generation")
+    if not isinstance(generation, dict) or set(generation) != set(GENERATION_FIELDS):
+        raise RowBudgetRefused("the capture is not bound to exactly one generation")
+    if expected_generation is not None and dict(generation) != dict(expected_generation):
+        raise RowBudgetRefused("the capture is bound to a different generation than the probe")
+    scopes = {
+        scope: _scoped_counts(scope, results[scope.value], chart_sets[scope])
+        for scope in SCOPED_BUDGET_SCOPES
+    }
+    _combined_result(results[BudgetScope.COMBINED.value])
+    return BudgetCapture(
+        generation=dict(generation),
+        market=list(scopes[BudgetScope.MARKET].values()),
+        structure=list(scopes[BudgetScope.STRUCTURE].values()),
+        combined=dict(results[BudgetScope.COMBINED.value]),
+    )
+
+
+def _probe_chart_sets() -> dict[BudgetScope, tuple[str, ...]]:
+    from tests.dashboard_packages import theiss_v2_live_checks as probe
+
+    return {BudgetScope.MARKET: probe.MARKET_CHART_IDS,
+            BudgetScope.STRUCTURE: probe.STRUCTURE_CHART_IDS}
+
+
+def _per_graph_minimum(counts: list[int]) -> int:
+    """The observed largest chart, never below one row, so a chart can always render."""
+    return max(*counts, 1)
+
+
+def _fitted_total(larger: int, combined: int) -> int:
+    """The smallest total at or above ``larger`` and strictly below ``combined``.
+
+    Every scoped read must complete, so the total is at least the larger scoped
+    total; the combined read must trip its output limit, so the total is below the
+    complete combined total. When a single scoped read already covers the combined
+    total, no interval can distinguish the two, so the derivation refuses.
+    """
+    if larger >= combined:
+        raise RowBudgetRefused(
+            f"no finite interval exists: the larger scoped total ({larger}) does not "
+            f"sit below the complete combined total ({combined})"
+        )
+    return larger
+
+
+def derive_row_budget(
+    results: dict[str, Any],
+    *,
+    expected_generation: dict[str, Any] | None = None,
+    chart_sets: dict[BudgetScope, tuple[str, ...]] | None = None,
+) -> RowBudget:
+    """Derive the finite interval from one captured secondary answer.
+
+    The total satisfies ``larger scoped total <= total < complete combined total``
+    and is a one-page bound: it must also exceed what the combined read returns in
+    one page, because one page is how the production chart assembly enforces the
+    cap. The per-graph minimum is the observed largest chart.
+    """
+    capture = _validated_capture(
+        results, expected_generation, chart_sets if chart_sets is not None else _probe_chart_sets()
+    )
+    chart_sets = _probe_chart_sets()
+    market = _scoped_counts(BudgetScope.MARKET, capture.market, chart_sets[BudgetScope.MARKET])
+    structure = _scoped_counts(
+        BudgetScope.STRUCTURE, capture.structure, chart_sets[BudgetScope.STRUCTURE])
+    scoped = {
+        BudgetScope.MARKET.value: sum(market.values()),
+        BudgetScope.STRUCTURE.value: sum(structure.values()),
+    }
+    larger = max(scoped.values())
+    combined = sum(scoped.values())
+    per_graph = _per_graph_minimum([*market.values(), *structure.values()])
+    total = _fitted_total(larger, combined)
+    return RowBudget(
+        max_rows_total=total,
+        max_rows_per_graph=per_graph,
+        chart_counts={**market, **structure},
+        source=BUDGET_SOURCE,
+        observed_scoped_totals=scoped,
+    )
+
+
+def calibrate_row_budget(
+    *, target: Any, client: Any, clock: Any, manifest: Any, results: dict[str, Any],
+) -> CalibratedBudget:
+    """Derive the interval from the captured answer after the probe rechecks it.
+
+    ``results`` is the captured answer (``generation`` plus the ordered
+    ``returned_row_count`` lists of the market and structure scopes and the
+    combined result). The probe rechecks by driving its identical budget requests
+    through ``client``: a capture the probe would refuse cannot certify.
+    """
+    from tests.dashboard_packages import theiss_v2_live_checks as probe
+
+    recheck = probe.recheck_independent_budgets(
+        target=target, client=client, clock=clock, manifest=manifest,
+    )
+    if recheck.verdict != "completed":
+        raise RowBudgetRefused(
+            "the captured scoped results do not pass the probe's recheck "
+            f"({recheck.verdict}: {recheck.detail})"
+        )
+    interval = derive_row_budget(
+        results, expected_generation=manifest.generation.request_payload(),
+    )
+    return CalibratedBudget(
+        interval=interval,
+        scoped_totals=dict(interval.observed_scoped_totals),
+        combined_total=interval.combined_total,
+        recheck=recheck,
+    )
+
+
+def _calibrated_interval(budget_inputs: BudgetInputs | None, generation: dict[str, Any]) -> RowBudget:
+    """The interval the handoff publishes: derived from a rechecked capture.
+
+    Preparation never falls back to the packaged default. ``budget_inputs`` is
+    the operator's captured answer and a client that rechecks it through the
+    probe's own budget step; without it, or when the capture is not a certifying
+    one, preparation refuses rather than staging a guessed cap.
+    """
+    if budget_inputs is None or any(
+        value is None for value in (
+            budget_inputs.target, budget_inputs.client, budget_inputs.clock,
+            budget_inputs.manifest, budget_inputs.results,
+        )
+    ):
+        raise RowBudgetRefused(
+            "prepare_presentation_fixture requires budget_inputs captured on the "
+            "published secondary fixture; the packaged default is not an interval"
+        )
+    results = budget_inputs.results or {}
+    captured_generation = results.get("generation")
+    if captured_generation is not None and dict(captured_generation) != generation:
+        raise RowBudgetRefused("the captured rows are bound to a different generation")
+    return calibrate_row_budget(
+        target=budget_inputs.target,
+        client=budget_inputs.client,
+        clock=budget_inputs.clock,
+        manifest=budget_inputs.manifest,
+        results=results,
+    ).interval
+
 
 
 @dataclass(frozen=True)
@@ -798,45 +1153,35 @@ class PresentationHandoff:
         return self.v1.definition_fingerprint != self.v2.definition_fingerprint
 
 
-def _budget_contract() -> dict[str, Any]:
-    """The row-budget interval the fixture's own charts occupy.
-
-    The bounds are the packaged ``DataSettings`` defaults the API and the
-    low-budget origin both read (``DATA__MAX_ROWS_TOTAL`` /
-    ``DATA__MAX_ROWS_PER_GRAPH``); the chart rows are the fixture's own, so the
-    interval is derived here instead of being guessed by an operator. The
-    low-budget origin is configured with a total strictly below
-    ``max_rows_total``, and no single expected chart may exceed one per-graph
-    budget, or a scoped read would trip the limit the combined read proves.
-    """
-    contract = RowBudget(
-        max_rows_total=DataSettings().max_rows_total,
-        max_rows_per_graph=DataSettings().max_rows_per_graph,
-        chart_counts={
-            "market": len(_market_expected(all_rows())["entities"]),
-            "paging": PAGING_LABEL_COUNT,
-            "geometry_points": len(GEOMETRY_POINTS),
-        },
-    )
-    if any(count > contract.max_rows_per_graph for count in contract.chart_counts.values()):
-        raise ValueError(
-            "A fixture chart needs more rows than one per-graph budget; the "
-            "independent-budget check could not distinguish the two scopes"
-        )
+def _budget_bounds(interval: RowBudget) -> dict[str, Any]:
+    """The measured bounds every handoff document publishes."""
     return {
-        "max_rows_total": contract.max_rows_total,
-        "max_rows_per_graph": contract.max_rows_per_graph,
-        "chart_rows": dict(contract.chart_counts),
-        "per_graph_upper_bound": contract.chart_upper_bound,
+        "max_rows_total": interval.max_rows_total,
+        "max_rows_per_graph": interval.max_rows_per_graph,
+        "chart_rows": dict(interval.chart_counts),
+        **interval.bounds(),
+    }
+
+
+def _budget_contract(interval: RowBudget) -> dict[str, Any]:
+    """The row-budget interval observed on the published secondary fixture.
+
+    The bounds are derived from the returned-row totals of the exact market and
+    structure request pair the probe sends (task 077), never from the packaged
+    ``DataSettings`` defaults: a default proves nothing about the rows these
+    charts actually return. The low-budget origin is configured with a total
+    strictly below ``max_rows_total`` but above every observed chart, so no single
+    scoped read trips the limit the combined read proves.
+    """
+    return {
+        **_budget_bounds(interval),
         "bulk_chart_count": len((*MARKET_CHART_IDS, *STRUCTURE_CHART_IDS)),
-        "bulk_read_exceeds_total": contract.exceeds_total(
-            len((*MARKET_CHART_IDS, *STRUCTURE_CHART_IDS))
-        ),
         "env": {
             "max_rows_total": "DATA__MAX_ROWS_TOTAL",
             "max_rows_per_graph": "DATA__MAX_ROWS_PER_GRAPH",
         },
     }
+
 
 
 
@@ -966,14 +1311,9 @@ def _handoff_document(
 
 
 def _budget_document(budget: RowBudget) -> dict[str, Any]:
+    """The measured interval and its provenance, as every handoff document records it."""
     return {
-        "max_rows_total": budget.max_rows_total,
-        "max_rows_per_graph": budget.max_rows_per_graph,
-        "chart_rows": dict(budget.chart_counts),
-        "per_graph_upper_bound": budget.chart_upper_bound,
-        "bulk_read_exceeds_total": budget.exceeds_total(
-            len((*MARKET_CHART_IDS, *STRUCTURE_CHART_IDS))
-        ),
+        **_budget_bounds(budget),
         "env": {"max_rows_total": "DATA__MAX_ROWS_TOTAL",
                 "max_rows_per_graph": "DATA__MAX_ROWS_PER_GRAPH"},
     }
@@ -1107,15 +1447,30 @@ def _render_runbook(*, handoff: PresentationHandoff) -> str:
         f"- V1 differs from the packaged resource: "
         f"{v1.definition_fingerprint != packaged[0]}",
         "",
-        "## Row budget (from the fixture manifest, never guessed)",
+        "## Row budget (measured on the published secondary fixture, never guessed)",
         "",
-        f"- `DATA__MAX_ROWS_TOTAL` (primary default): {budget.max_rows_total}",
-        f"- `DATA__MAX_ROWS_PER_GRAPH` (primary default): {budget.max_rows_per_graph}",
-        f"- per-chart rows: {json.dumps(budget.chart_counts, sort_keys=True)}",
-        f"- low-budget target: `DATA__MAX_ROWS_TOTAL` must be strictly below "
-        f"{budget.max_rows_total} and above every single chart count; "
-        f"`DATA__MAX_ROWS_PER_GRAPH` must admit the largest chart "
-        f"({max(budget.chart_counts.values(), default=0)} rows).",
+        f"- observed scoped totals: {json.dumps(budget.observed_scoped_totals, sort_keys=True)} "
+        f"(market + structure = combined {budget.combined_total})",
+        f"- `DATA__MAX_ROWS_TOTAL` (both origins): {budget.max_rows_total} "
+        f"(>= the larger scoped total and < the combined total)",
+        f"- `DATA__MAX_ROWS_PER_GRAPH` (both origins): {budget.max_rows_per_graph} "
+        f"(the observed largest chart)",
+        f"- per-chart observed rows: {json.dumps(budget.chart_counts, sort_keys=True)}",
+        f"- low-budget origin only: `DATA__MAX_ROWS_TOTAL={budget.low_budget_max_rows_total()}` "
+        f"(strictly below {budget.max_rows_total}, above the largest chart); the combined "
+        "read exceeds it while each scoped read fits.",
+        "",
+        "### Apply the measured budget (exact steps)",
+        "",
+        "```bash",
+        "# On each isolated API's own configuration (never the primary for the low budget):",
+        f"export DATA__MAX_ROWS_PER_GRAPH={budget.max_rows_per_graph}",
+        f"export DATA__MAX_ROWS_TOTAL={budget.max_rows_total}",
+        f"export DATA__MAX_ROWS_TOTAL={budget.low_budget_max_rows_total()}  # low-budget origin only",
+        "# Restart the API process so the settings are re-read; a running process keeps",
+        "# the previous caps:",
+        "docker compose -p <owned-project> restart app",
+        "```",
         "",
         "## Isolated setup and handoff",
         "",
@@ -1254,7 +1609,7 @@ def _preconditions_problems(
     declared_budget = document.get("budget") or {}
     fixture_budget = manifest.get("budget") or {}
     for key in ("max_rows_total", "max_rows_per_graph", "chart_rows",
-                "bulk_read_exceeds_total"):
+                "bulk_read_exceeds_total", "source", "observed_scoped_totals"):
         if declared_budget.get(key) != fixture_budget.get(key):
             problems.append(f"row-budget {key} must come from the fixture manifest")
     max_total = fixture_budget.get("max_rows_total")
@@ -1267,14 +1622,25 @@ def _preconditions_problems(
             problems.append("a fixture chart exceeds one per-graph budget")
         if len((*MARKET_CHART_IDS, *STRUCTURE_CHART_IDS)) * per_graph <= max_total:
             problems.append("the bulk read cannot exceed the fixture's total budget")
+    scoped_totals = fixture_budget.get("observed_scoped_totals") or {}
+    if not scoped_totals:
+        problems.append("the fixture budget records no observed scoped totals")
+    elif isinstance(max_total, int):
+        if not max(scoped_totals.values()) <= max_total < sum(scoped_totals.values()):
+            problems.append(
+                "the fixture's total budget must be at least the larger scoped total "
+                "and below the combined total"
+            )
+    if fixture_budget.get("source") != BUDGET_SOURCE:
+        problems.append("the fixture budget must record its observed source")
     return problems
-
 
 def prepare_presentation_fixture(
     workspace: Path,
     frozen_v1: Path,
     *,
     generation: dict[str, Any] | None = None,
+    budget_inputs: BudgetInputs | None = None,
 ) -> PresentationHandoff:
     """Stage the frozen V1 resource, the shipped V2 resource and the fixture.
 
@@ -1290,6 +1656,12 @@ def prepare_presentation_fixture(
     ``generation`` binds the run: ``published_revision`` (>= 1),
     ``reset_epoch``, ``definition_revision`` and ``fingerprint``. Omitted, the
     values of the ``MKOBI_GENERATION`` JSON object are used.
+
+    ``budget_inputs`` is the captured answer read from the published secondary
+    fixture, together with a client that rechecks it through the probe's own
+    budget step (task 077). The row-budget interval is derived from it; without a
+    certifying capture preparation refuses instead of publishing the packaged
+    default (:class:`RowBudgetRefused`).
     """
     owned = _validate_destination(Path(workspace))
     owned.mkdir(parents=True, exist_ok=True)
@@ -1318,18 +1690,14 @@ def prepare_presentation_fixture(
     if v1.definition_fingerprint == v2.definition_fingerprint:
         raise ValueError("The V1 and V2 presentation definitions are identical")
 
-    live = generate_live_fixture(owned / "fixture")
+    binding = _dashboard_binding(_normalize_generation(generation))
+    budget = _calibrated_interval(budget_inputs, binding.generation)
+
+    live = generate_live_fixture(owned / "fixture", budget=budget)
     if definition_fingerprints(_overridden_definition(live.overrides_dir))[0] != (
         v2.definition_fingerprint
     ):
         raise ValueError("The generated overrides do not reproduce the shipped V2 presentation")
-
-    binding = _dashboard_binding(_normalize_generation(generation))
-    budget = RowBudget(
-        max_rows_total=live.manifest["budget"]["max_rows_total"],
-        max_rows_per_graph=live.manifest["budget"]["max_rows_per_graph"],
-        chart_counts=dict(live.manifest["budget"]["chart_rows"]),
-    )
 
     # The probe's constrained manifest is the fixture's exact bytes with only its
     # ``expected_generation`` field bound; the published fixture copy keeps the
@@ -1380,11 +1748,17 @@ def prepare_presentation_fixture(
 def _main(argv: list[str] | None = None) -> int:
     """Prepare one handoff workspace from the command line.
 
-    ``python -m tests.dashboard_packages.theiss_v2_live_fixture --workspace DIR``
-    with ``MKOBI_GENERATION`` in the environment. The command prints only the
-    staged paths.
+    ``python -m tests.dashboard_packages.theiss_v2_live_fixture --workspace DIR
+    --frozen-v1 SRC --manifest PROBE_MANIFEST --capture captured.json`` with
+    ``MKOBI_GENERATION`` in the environment. ``--manifest`` is the probe manifest
+    bound to the run's generation and ``--capture`` the recorded three-result
+    answer read from the published secondary fixture (see ``BudgetCapture``); the
+    interval is derived only after the capture passes the probe's recheck on the
+    live secondary origin. The command prints only the staged paths and bounds.
     """
     import argparse
+
+    from tests.dashboard_packages import theiss_v2_live_checks as probe
 
     parser = argparse.ArgumentParser(
         description="Stage the isolated DV2 presentation fixture handoff.",
@@ -1393,16 +1767,39 @@ def _main(argv: list[str] | None = None) -> int:
                         help="absolute operator-owned workspace directory")
     parser.add_argument("--frozen-v1", required=True, type=Path,
                         help=f"directory or zip exported from {FROZEN_V1_REVISION}")
+    parser.add_argument("--manifest", required=True, type=Path,
+                        help="probe manifest bound to the run's recorded generation")
+    parser.add_argument("--capture", required=True, type=Path,
+                        help="the captured market/structure/combined results to derive the "
+                             "row budget from (never the packaged default)")
     arguments = parser.parse_args(argv)
-    handoff = prepare_presentation_fixture(arguments.workspace, arguments.frozen_v1)
+    target = probe.ProbeTarget.from_environment(os.environ)
+    manifest = probe.load_manifest(arguments.manifest)
+    results = json.loads(Path(arguments.capture).read_text(ENCODING))
+    transport = probe.live_recheck_client()
+    try:
+        handoff = prepare_presentation_fixture(
+            arguments.workspace, arguments.frozen_v1,
+            budget_inputs=BudgetInputs(
+                target=target, client=transport, clock=probe.system_clock(),
+                manifest=manifest, results=results,
+            ),
+        )
+    finally:
+        close = getattr(transport, "close", None)
+        if close is not None:
+            close()
     sys.stdout.write(
         f"handoff: {handoff.handoff_path}\n"
         f"preconditions: {handoff.probe_preconditions}\n"
         f"runbook: {handoff.runbook_path}\n"
         f"probe manifest: {handoff.manifest_path}\n"
+        f"row budget: {handoff.budget.max_rows_total} total / "
+        f"{handoff.budget.max_rows_per_graph} per graph\n"
     )
     return 0
 
 
 if __name__ == "__main__":  # pragma: no cover - the operator's entry point
     raise SystemExit(_main())
+

@@ -1806,3 +1806,87 @@ def test_every_literal_search_page_is_checked_against_the_fixture(tmp_path: Path
     wildcard = dict(seen)
     assert wildcard["%"] == tuple(fixture.ESCAPED_LABELS)
     assert wildcard["literally no match"] == ()
+
+
+# --- Independent-budget recheck (task 077) -----------------------------------
+
+
+class _BudgetOnlyClient:
+    """Answer only the probe's budget bodies, failing on anything else."""
+
+    def __init__(self) -> None:
+        self.bodies: list[dict[str, Any]] = []
+
+    def fetch(
+        self, method: str, url: str, *, headers: dict[str, str], json_body: Any = None,
+        files: Any = None, timeout: float, operation: str = "unknown",
+    ) -> tuple[int, Any]:
+        if str(url).endswith("/api/v1/auth/login"):
+            return 200, {"access_token": LOW_BUDGET_TOKEN, "token_type": "bearer", "user": {}}
+        body = dict(json_body or {})
+        self.bodies.append(body)
+        chart_ids = list(body.get("chart_ids") or ())
+        envelope: dict[str, Any] = {
+            "generation": _generation_payload(),
+            "context": {},
+            "options": [],
+            "coverage": {},
+            "entity_scope": body.get("entity_scope"),
+        }
+        if chart_ids == [*MARKET_CHART_IDS, *STRUCTURE_CHART_IDS]:
+            return 200, {
+                **envelope,
+                "charts": [_chart(cid, rows=0, status="output_limit") for cid in chart_ids],
+                "total_returned_rows": 0,
+                "output_limit_reached": True,
+            }
+        if chart_ids in (list(MARKET_CHART_IDS), list(STRUCTURE_CHART_IDS)):
+            return 200, {
+                **envelope,
+                "charts": [_chart(cid, rows=3) for cid in chart_ids],
+                "total_returned_rows": 3 * len(chart_ids),
+                "output_limit_reached": False,
+            }
+        raise AssertionError(f"the recheck must not send {chart_ids}")
+
+
+def _recheck(tmp_path: Path, client: _BudgetOnlyClient) -> checks.ProbeReport:
+    live = fixture.generate_live_fixture(tmp_path / "owned")
+    return checks.recheck_independent_budgets(
+        target=checks.ProbeTarget.from_environment(_env()),
+        client=client,
+        clock=FakeClock(),
+        manifest=checks.load_manifest_bytes(_bound_manifest(live)),
+    )
+
+
+def test_the_independent_budget_recheck_drives_only_the_three_budget_requests(tmp_path: Path) -> None:
+    """The recheck is the probe's own budget step, not a reimplementation."""
+    client = _BudgetOnlyClient()
+    report = _recheck(tmp_path, client)
+    assert report.verdict == "completed"
+    assert [list(body["chart_ids"]) for body in client.bodies] == [
+        list(MARKET_CHART_IDS), list(STRUCTURE_CHART_IDS),
+        [*MARKET_CHART_IDS, *STRUCTURE_CHART_IDS],
+    ]
+    # Every budget body names the one expected generation; nothing is provisioned.
+    assert all(body["expected_generation"] == _generation_payload() for body in client.bodies)
+    assert report.budget == checks.BudgetEvidence(
+        scoped_scopes_complete=True, combined_output_limit=True)
+
+
+def test_the_independent_budget_recheck_refuses_an_uncertifiable_scope(tmp_path: Path) -> None:
+    """An empty scoped answer ends the recheck without a budget verdict."""
+
+    class _EmptyScopes(_BudgetOnlyClient):
+        def fetch(self, *args: Any, **kwargs: Any) -> tuple[int, Any]:
+            status, payload = super().fetch(*args, **kwargs)
+            if self.bodies and list(self.bodies[-1].get("chart_ids") or ()) == list(
+                MARKET_CHART_IDS
+            ):
+                return status, {**payload, "charts": []}
+            return status, payload
+
+    report = _recheck(tmp_path, _EmptyScopes())
+    assert report.verdict == "invalid_response"
+    assert report.budget is None

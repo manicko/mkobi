@@ -1040,15 +1040,9 @@ def _filter_context(run: _Run, category: str) -> dict[str, Any]:
     Category, audience, measure, profile year and generation are identical for
     each scoped request and for the combined request; only ``chart_ids`` may
     differ. A budget comparison whose context changed would be meaningless, so
-    the context is built once here and reused verbatim.
+    the context is built once by :func:`_filter_context_from` and reused verbatim.
     """
-    return {
-        "measure": run.manifest.measure,
-        "audience": run.manifest.audience,
-        "profile_year": run.manifest.geometry_year,
-        "entity_scope": _scope(run, category),
-        "expected_generation": run.manifest.generation.request_payload(),
-    }
+    return _filter_context_from(run.manifest, category)
 
 
 def _scoped_body(run: _Run, chart_ids: tuple[str, ...], category: str) -> dict[str, Any]:
@@ -1066,7 +1060,7 @@ def _scoped_body(run: _Run, chart_ids: tuple[str, ...], category: str) -> dict[s
 
 def _budget_body(run: _Run, chart_ids: tuple[str, ...], category: str) -> dict[str, Any]:
     """One independent-budget request: the shared filter context plus its chart set."""
-    return {"chart_ids": list(chart_ids), **_filter_context(run, category)}
+    return _budget_body_from(run.manifest, chart_ids, category)
 
 
 def _probe_options(run: _Run) -> None:
@@ -1346,6 +1340,9 @@ def _probe_independent_budgets(run: _Run) -> BudgetEvidence:
                 "invalid_response",
                 "a single scoped request hit the low-budget target's total-row budget",
             )
+        # The scoped answer must belong to the fixture's one generation: a stale
+        # or foreign answer would bound rows the probe never published (task 077).
+        _observed_generation(run, payload)
         _require_scoped_chart_set(run, payload, chart_ids, name)
     combined_body = _budget_body(run, MARKETS_PLUS_STRUCTURE, category)
     _require_constant_context(run, scoped_bodies, combined_body)
@@ -1354,6 +1351,7 @@ def _probe_independent_budgets(run: _Run) -> BudgetEvidence:
         raise _ProbeRefusal(
             "invalid_response", "the combined request did not hit the low-budget total row budget"
         )
+    _observed_generation(run, combined)
     run.steps.append(StepEvidence(
         "independent_budgets", "ok",
         "two scoped requests complete; the combined request is output-limited",
@@ -1634,3 +1632,100 @@ def mark_probe_generation(manifest_bytes: bytes, generation: ExpectedGeneration)
 
 if __name__ == "__main__":  # pragma: no cover - the operator's entry point
     raise SystemExit(_main())
+
+# --- Independent-budget recheck (task 077) -----------------------------------
+
+
+def recheck_independent_budgets(
+    *, target: ProbeTarget, client: ProbeHttpClient, clock: ProbeClock,
+    manifest: ProbeManifest, timeout_seconds: float = MAX_REQUEST_TIMEOUT,
+) -> ProbeReport:
+    """Drive only the independent-budget step and return its synthetic verdict.
+
+    This is the calibration entry point (task 077). It issues exactly the three
+    requests :func:`_probe_independent_budgets` sends — the market scope, the
+    structure scope and the combined scope — through the same builders
+    (:func:`_budget_body` / :func:`_filter_context`), the same chart-set check and
+    the same ``output_limit_reached`` requirement. It performs no login,
+    provisioning or publication, so a captured answer can be rechecked offline
+    against a synthetic client without touching a live target.
+    """
+    deadline = clock.monotonic() + timeout_seconds
+    run = _Run(
+        target=target,
+        client=client,
+        clock=clock,
+        manifest=manifest,
+        csv_bytes=b"",
+        csv_name=BATCH_MEMBER_FILENAME,
+        timeout_seconds=timeout_seconds,
+        deadline=deadline,
+    )
+    try:
+        budget = _probe_independent_budgets(run)
+    except _ProbeDeadline:
+        _emit(logging.WARNING, "Budget recheck reached its deadline")
+        return _report(run, "deadline_expired", "budget recheck deadline expired")
+    except _ProbeRefusal as exc:
+        _emit(logging.WARNING, f"Budget recheck refused: {exc.detail}")
+        return _report(run, exc.verdict, exc.detail)
+    return _report(
+        run, "completed", "independent budgets rechecked", budget=budget,
+        chart_ids=(*MARKET_CHART_IDS, *STRUCTURE_CHART_IDS),
+    )
+
+
+def _filter_context_from(manifest: ProbeManifest, category: str) -> dict[str, Any]:
+    """The shared filter context of one budget request, without a run.
+
+    :func:`_filter_context` reads it from a :class:`_Run`; this exposes the same
+    body for callers that hold the manifest only, such as the calibration, so the
+    expected context is never re-derived in a second place.
+    """
+    return {
+        "measure": manifest.measure,
+        "audience": manifest.audience,
+        "profile_year": manifest.geometry_year,
+        "entity_scope": {
+            "dimension_mode": "brand", "category_ids": [category], "entity_ids": [],
+        },
+        "expected_generation": manifest.generation.request_payload(),
+    }
+
+
+
+def _budget_body_from(
+    manifest: ProbeManifest, chart_ids: tuple[str, ...], category: str,
+) -> dict[str, Any]:
+    """One independent-budget request body built from the manifest alone.
+
+    :func:`_budget_body` needs a :class:`_Run`; this is the same body for callers
+    that only hold the manifest (the calibration), so both places send exactly one
+    shape and the recheck never compares a test-side copy against itself.
+    """
+    return {"chart_ids": list(chart_ids), **_filter_context_from(manifest, category)}
+
+
+
+class _SystemClock:
+    """Monotonic real time for an operator-owned calibration recheck."""
+
+    def monotonic(self) -> float:
+        import time
+
+        return time.monotonic()
+
+    def sleep(self, seconds: float) -> None:
+        import time
+
+        time.sleep(seconds)
+
+
+def system_clock() -> ProbeClock:
+    """The real clock an operator recheck uses."""
+    return _SystemClock()
+
+
+def live_recheck_client() -> Any:
+    """The real bounded transport an operator recheck uses (one client, closed later)."""
+    return _HttpxTransport()
