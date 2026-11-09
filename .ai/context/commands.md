@@ -26,7 +26,7 @@ file, the files under `docker/`) resolve against the current working directory.
 |---|---|
 | Dev up (app :8010 + Vite :5173) | `.\Makefile.ps1 up` |
 | Stop dev stack | `.\Makefile.ps1 down` |
-| Start test services (test-db :5434, test-redis :6381) | `.\Makefile.ps1 test-up` |
+| Start test services (test-db :15434, test-redis :6381) | `.\Makefile.ps1 test-up` |
 | Full test suite | `.\Makefile.ps1 test` |
 | Full suite with live coverage gate | `.\Makefile.ps1 test-all` |
 | Fresh test schema (after migration changes) | `.\Makefile.ps1 test-fresh` |
@@ -51,7 +51,7 @@ file, the files under `docker/`) resolve against the current working directory.
 
 `.\Makefile.ps1 test` — the canonical gate — runs the suite through the `test-app`
 service of the `mkobi-test` Compose project (`docker/docker-compose.test.yml`,
-PostgreSQL on host port 5434).
+PostgreSQL on host port 15434).
 
 A host-side `uv run pytest` is **not** excluded any more. Every pytest process
 resolves its own test database name, `bidb_test_<run token>`, so a host run and a
@@ -59,7 +59,7 @@ container run — or two host runs — can no longer drop each other's database.
 limits are left, and both are real:
 
 - The test stack must be up (`.\Makefile.ps1 test-up`), because `tests/conftest.py`
-  points a host run at the `test-db` container's published port, `localhost:5434`.
+  points a host run at the `test-db` container's published port, `localhost:${TEST_DB_HOST_PORT:-15434}`.
 - The image installs `libmagic1`; the Windows host does not have it. Any module whose
   import graph reaches `src/mkobi/services/file_processing.py` therefore fails to
   collect on the host with `ImportError: failed to find libmagic`. Modules that do
@@ -162,9 +162,9 @@ only and never run a daemon-global volume prune.
 
 ## Database tips
 
-- **Database (Development):** PostgreSQL at `localhost:5432`, database `bidb`,
-  user `mkobi_app`.
-- **Database (Testing):** PostgreSQL at `localhost:5434`, user `mkobi_app`.
+- **Database (Development):** PostgreSQL at `localhost:15432` by default
+  (`DEV_DB_HOST_PORT`), database `bidb`, user `mkobi_app`.
+- **Database (Testing):** PostgreSQL at `localhost:15434` by default (`TEST_DB_HOST_PORT`), user `mkobi_app`.
   - The server provisions `bidb_test`, but every pytest run creates, migrates and then
     drops its own `bidb_test_<run token>` (`MKOBI_TEST_RUN_ID` when set, otherwise
     `uuid4().hex[:8]`). Two runs therefore cannot collide. Never pass the same

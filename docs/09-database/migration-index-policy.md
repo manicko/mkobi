@@ -27,7 +27,7 @@ The two canonical quality-gate and database targets it relies on are:
 - `.\Makefile.ps1 migration-check` — the mandatory post-landing drift assertion
   (defined in `Makefile.ps1`, target `Invoke-MigrationCheck`).
 - `.\Makefile.ps1 test-up` — starts the hermetic test stack
-  (`test-db` on host port 5434) that the rehearsal below targets.
+  (`test-db` on host port 15434) that the rehearsal below targets.
 
 ---
 
@@ -155,7 +155,7 @@ shape, and any document or revision claiming otherwise is wrong.
 ## 2. Rehearsal: apply the chain forward from the current head
 
 Run this against a **uniquely named, disposable database on the test stack's
-PostgreSQL** (host port 5434), never against any live database. It applies the
+PostgreSQL** (host port 15434), never against any live database. It applies the
 chain **from the current head forward**, not from `base`, so it exercises the
 incremental step a new revision adds.
 
