@@ -713,7 +713,7 @@ docker run --rm \
   --network none \
   --read-only \
   --cpus "$CPU_QUOTA" \
-  --memory "$MEMORY_CAP" --memory-swap "$MEMORY_CAP" \
+  --memory "$MEMORY_CAP" --memory-swap "$MEMORY_SWAP_TOTAL" \
   --pids-limit 256 \
   -v "$WORK/inputs:/inputs:ro" \
   -v "$WORK/probe:/probe:ro" \
@@ -739,10 +739,11 @@ Every variable above is **required**; the recipe fails closed without it:
 | Variable | Meaning | Derivation |
 |---|---|---|
 | `CPU_QUOTA` | `--cpus` quota | the approved processor count for the run |
-| `MEMORY_CAP` | `--memory` and `--memory-swap` (swap is capped to the same value) | the approved RSS ceiling |
+| `MEMORY_CAP` | `--memory` | the approved RSS ceiling (`memory_bytes`) |
+| `MEMORY_SWAP_TOTAL` | `--memory-swap` | `memory_bytes + swap_bytes` from the envelope; equal to `MEMORY_CAP` means swap off |
 | `SCRATCH_QUOTA` | the `size=` of the dedicated `/scratch` tmpfs | the approved scratch bound, never a default |
 | `HARD_TIMEOUT` | `timeout --signal=KILL` | **derived from the manifest**, see below |
-| `PINNED_WORKER_IMAGE` | the candidate worker image, by digest | the approved candidate |
+| `PINNED_WORKER_IMAGE` | the candidate worker image as `name@sha256:<64>` | the envelope's `worker_image` (its digest must equal `worker_image_digest`) |
 
 `--envelope-bound` makes the CLI itself fail closed, and it checks far more than
 the wall deadline. The manifest's **`envelope`** section is a closed model that
@@ -750,7 +751,8 @@ binds every outer bound of a real run:
 
 | Field | Container flag | Observed as |
 |---|---|---|
-| `worker_image_digest` | the `docker run` image | must equal the manifest's `worker_image_digest` |
+| `worker_image_digest` | the image digest | must equal the manifest's `worker_image_digest` |
+| `worker_image` | the `docker run` image token | a pullable `name@sha256:<64>`; optional in the model, **required** under `--envelope-bound`, and its digest must equal `worker_image_digest` — a tag is refused because it is mutable, and a bare digest cannot be pulled |
 | `cpu_quota` | `--cpus` | `cpu.max` (`quota period`) as a processor count |
 | `memory_bytes` | `--memory` | `memory.max` |
 | `swap_bytes` | `--memory-swap` **minus** `--memory` | `memory.swap.max` |
@@ -763,10 +765,12 @@ swap, so `--memory-swap` equal to `--memory` reports `memory.swap.max == 0`
 `swap_bytes: 1073741824`.
 
 With the flag, an incomplete envelope is refused as `envelope_incomplete`, exit
-`2`, naming every missing bound (`worker_image`, `cpu_quota`, `memory_bytes`,
-`swap_bytes`, `scratch_bytes`). A complete one is then **verified against the
-running container before a single source byte is hashed**: the CLI reads the
-process's own cgroup v2 files and the scratch mount and refuses
+`2`, naming every missing bound (`worker_image`, `worker_image_reference`,
+`cpu_quota`, `memory_bytes`, `swap_bytes`, `scratch_bytes`); a digest-only
+envelope names `worker_image_reference` because a bare digest cannot be pulled.
+A complete one is then **verified against the running container before a single
+source byte is hashed**: the CLI reads the process's own cgroup v2 files and the
+scratch mount and refuses
 
 - `envelope_unknown` (exit `2`) when a bound cannot be observed at all — a
   missing file or `max` is not a pass;

@@ -77,6 +77,12 @@ EVIDENCE_FILENAME = "sizing-evidence.json"
 STARTED_EVIDENCE_FILENAME = "sizing-started.json"
 DIGEST_PATTERN = r"^[0-9a-f]{64}$"
 IMAGE_DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
+# A pullable pinned image reference: a registry/repository name at a digest.
+# The name may carry a registry port, a repository path and a namespace, but
+# never a mutable tag -- the reference is pinned by the digest alone.
+PINNED_IMAGE_PATTERN = re.compile(
+    r"^[a-z0-9][a-z0-9._-]*(?::[0-9]+)?(?:/[a-z0-9][a-z0-9._-]*)*@sha256:[0-9a-f]{64}$"
+)
 
 EXIT_COMPLETE = 0
 EXIT_STOPPED = 1
@@ -176,6 +182,11 @@ class ContainerEnvelope(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     worker_image_digest: str = Field(pattern=IMAGE_DIGEST_PATTERN)
+    # The pullable ``name@sha256:<64>`` reference. Optional so an already
+    # approved manifest that states only the digest still parses, but a real run
+    # (``--envelope-bound``) requires it: a bare digest can only resolve an image
+    # already present locally and cannot be pulled.
+    worker_image: str | None = None
     cpu_quota: float = Field(gt=0)
     memory_bytes: int = Field(gt=0)
     # The swap allowance, i.e. --memory-swap minus --memory; 0 means swap is off.
@@ -188,6 +199,32 @@ class ContainerEnvelope(BaseModel):
         if value != value or value in (float("inf"), float("-inf")):
             raise ValueError("cpu_quota must be finite")
         return value
+
+    @field_validator("worker_image")
+    @classmethod
+    def pinned_reference(cls, value: str | None) -> str | None:
+        """A reference is ``name@sha256:<64>``; a tag is mutable and never pinned."""
+        if value is None:
+            return None
+        match = PINNED_IMAGE_PATTERN.match(value)
+        if match is None:
+            raise ValueError("worker_image must be name@sha256:<64>")
+        return value
+
+    @property
+    def image_digest(self) -> str | None:
+        """The digest portion of ``worker_image``, or ``None`` when unstated."""
+        if self.worker_image is None:
+            return None
+        return "sha256:" + self.worker_image.rsplit("@sha256:", 1)[1]
+
+    @model_validator(mode="after")
+    def reference_names_the_same_digest(self) -> ContainerEnvelope:
+        """An image reference may not point at bytes other than the approved digest."""
+        digest = self.image_digest
+        if digest is not None and digest != self.worker_image_digest:
+            raise ValueError("worker_image must carry the approved worker_image_digest")
+        return self
 
     @property
     def memory_swap_total(self) -> int:
@@ -684,6 +721,9 @@ def _envelope_problems(manifest: SizingRunManifest) -> list[str]:
         ]
     if envelope.worker_image_digest != manifest.worker_image_digest:
         problems.append("worker_image")
+    # A bare digest cannot be pulled: a real run must name a pinned reference.
+    if envelope.worker_image is None:
+        problems.append("worker_image_reference")
     for name in ("cpu_quota", "memory_bytes", "scratch_bytes"):
         if not getattr(envelope, name) > 0:
             problems.append(name)
@@ -830,6 +870,19 @@ def _envelope_evidence(
     }
 
 
+def _pinned_reference(envelope: ContainerEnvelope) -> str:
+    """The image token a real run passes to ``docker run``.
+
+    ``operator_command`` requires a real run, so a missing reference is a refusal
+    rather than a silent fall back to the unpullable bare digest.
+    """
+    if envelope.worker_image is None:
+        raise SizingError(
+            Refusal.ENVELOPE_INCOMPLETE, "the envelope states no pinned worker image"
+        )
+    return envelope.worker_image
+
+
 def operator_command(
     manifest: SizingRunManifest,
     *,
@@ -874,7 +927,7 @@ def operator_command(
         "-v", f"{manifest_path}:/manifest.json:ro",
         "-e", "PYTHONPATH=/probe",
         "-w", "/tmp",
-        envelope.worker_image_digest,
+        _pinned_reference(envelope),
         "bash", "-lc", inner,
     ]
 

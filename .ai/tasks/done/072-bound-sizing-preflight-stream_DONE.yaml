@@ -2,7 +2,7 @@ id: "072"
 title: "Apply the sizing deadline during input verification"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on:
   - "064"

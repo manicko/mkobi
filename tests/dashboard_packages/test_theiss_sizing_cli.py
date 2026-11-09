@@ -219,6 +219,51 @@ def test_a_complete_run_exits_zero_with_one_atomic_sanitized_evidence(tmp_path: 
     assert "a.csv.gz" not in text
 
 
+def test_a_tag_only_or_mismatched_worker_image_is_refused(tmp_path: Path) -> None:
+    """An envelope must name a pinned reference at the approved digest."""
+    tagged = dict(APPROVED_ENVELOPE) | {
+        "worker_image": "registry.internal:5000/mkobi/worker:latest"
+    }
+    with pytest.raises(ValidationError):
+        cli.ContainerEnvelope.model_validate(tagged)
+
+    other = dict(APPROVED_ENVELOPE) | {
+        "worker_image": "registry.internal:5000/mkobi/worker@sha256:" + "b" * 64
+    }
+    with pytest.raises(ValidationError):
+        cli.ContainerEnvelope.model_validate(other)
+
+    # And a real run refuses a manifest whose envelope omits the reference,
+    # before a single source byte is hashed.
+    paths = build_sources(tmp_path / "sources")
+    recorder = Recorder()
+    parent = tmp_path / "evidence"
+    without_reference = {
+        key: value for key, value in APPROVED_ENVELOPE.items() if key != "worker_image"
+    }
+    hashed: list[Path] = []
+
+    def watching_digest(path: Path, limit: int, check: object = None) -> str:
+        hashed.append(path)
+        return "0" * 64
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(cli, "_digest", watching_digest)
+        code = cli.main(
+            _run_arguments(tmp_path, manifest_with_envelope(paths, without_reference), parent)
+            + ["--envelope-bound"],
+            invoke=recorder,
+            observe=lambda scratch: observed(),
+        )
+
+    assert code == EXIT_REFUSED
+    assert recorder.calls == []
+    assert hashed == []
+    evidence = read_evidence(reserved_run(parent))
+    assert evidence["refusal"] == cli.Refusal.ENVELOPE_INCOMPLETE.value
+    assert "worker_image_reference" in str(evidence["error"])
+
+
 def test_status_is_deterministic_across_repeated_runs(tmp_path: Path) -> None:
     paths = build_sources(tmp_path / "sources")
     manifest = manifest_for(paths)
@@ -1214,8 +1259,12 @@ def test_a_wrapped_parquet_disk_error_is_also_a_resource_stop() -> None:
 
 # --- The real-run container envelope (073) ----------------------------------
 
+APPROVED_IMAGE_DIGEST = "sha256:" + "a" * 64
+APPROVED_IMAGE = "registry.internal:5000/mkobi/worker@" + APPROVED_IMAGE_DIGEST
+
 APPROVED_ENVELOPE: dict[str, object] = {
-    "worker_image_digest": "sha256:" + "a" * 64,
+    "worker_image_digest": APPROVED_IMAGE_DIGEST,
+    "worker_image": APPROVED_IMAGE,
     "cpu_quota": 2.0,
     "memory_bytes": 2 * 1024 * 1024 * 1024,
     # The swap *allowance*: --memory-swap equal to --memory disables swap.
@@ -1250,6 +1299,8 @@ def test_the_envelope_is_a_closed_typed_manifest_section() -> None:
     valid = dict(APPROVED_ENVELOPE)
     parsed = cli.ContainerEnvelope.model_validate(valid)
     assert parsed.cpu_quota == 2.0
+    assert parsed.worker_image == APPROVED_IMAGE
+    assert parsed.image_digest == APPROVED_IMAGE_DIGEST
     # The section is closed: an unknown bound is a manifest refusal, not a shrug.
     with pytest.raises(ValidationError):
         cli.ContainerEnvelope.model_validate(valid | {"gpu_count": 1})
@@ -1259,6 +1310,11 @@ def test_the_envelope_is_a_closed_typed_manifest_section() -> None:
         del partial[key]
         with pytest.raises(ValidationError):
             cli.ContainerEnvelope.model_validate(partial)
+    # The reference is optional in the model (an already approved digest-only
+    # manifest still parses) but a real run requires it at preflight.
+    assert cli.ContainerEnvelope.model_validate(
+        {key: value for key, value in valid.items() if key != "worker_image"}
+    ).worker_image is None
     for key in ("cpu_quota", "memory_bytes", "scratch_bytes"):
         with pytest.raises(ValidationError):
             cli.ContainerEnvelope.model_validate(valid | {key: 0})
@@ -1316,7 +1372,6 @@ def test_an_observed_bound_larger_than_approved_is_refused(
     paths = build_sources(tmp_path / "sources")
     recorder = Recorder()
     parent = tmp_path / "evidence"
-    observed_values = observed()
 
     code = cli.main(
         _run_arguments(tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent)
@@ -1330,7 +1385,6 @@ def test_an_observed_bound_larger_than_approved_is_refused(
     evidence = read_evidence(reserved_run(parent))
     assert evidence["refusal"] == cli.Refusal.ENVELOPE_BOUND_EXCEEDED.value
     assert bound in str(evidence["error"])
-    assert observed_values is not None
 
 
 def test_an_unknown_bound_is_refused_rather_than_trusted(tmp_path: Path) -> None:
@@ -1444,6 +1498,11 @@ def test_the_operator_command_mounts_only_authorized_paths(tmp_path: Path) -> No
     assert f"size={manifest.envelope.scratch_bytes}" in text
     assert cli.outer_hard_timeout(manifest) in text
     assert "--envelope-bound" in text
+    # The image token is the pullable pinned reference, never the bare digest.
+    image_token = command[command.index("bash") - 1]
+    assert image_token == APPROVED_IMAGE
+    assert command.count(APPROVED_IMAGE) == 1
+    assert APPROVED_IMAGE_DIGEST not in command
     # Only the authorized inputs, probe, evidence and manifest are mounted.
     mounts = sorted(
         command[index + 1]

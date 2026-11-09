@@ -2,7 +2,7 @@ id: "073"
 title: "Verify the actual container envelope before real sizing"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: high
 depends_on:
   - "072"
