@@ -663,6 +663,30 @@ after both probes *and* their owned containers have settled. A probe that return
 after the deadline keeps its `probe_timeout` verdict: its late client error is not
 reinterpreted as a refusal.
 
+**Failed handshakes are cleared on an owned named volume too.** An absolute bind
+staging path is reachable from the host, so the run clears its own
+`handshake/challenge` and `handshake/response` there through the existing
+`BatchStaging` guard with the exact run UUID. A Docker **named volume** is
+reachable only inside a container, so `NamedVolumeHandshakeCleaner` starts **one**
+bounded, offline cleanup container: it mounts exactly that volume at the staging
+root (`type=volume,source=<volume>,target=<staging_root>,readonly=false`), joins
+no network, runs the `--entrypoint` role interpreter of the digest-pinned API
+image (`RoleTransport.cleanup_image`) against the installed distribution, and is
+identified like a role container (`mkobi-role-probe-<run-uuid>-cleanup`, same
+ownership labels). It passes only the run UUID and the two fixed references, and
+executes `BatchStaging.remove` — never a recursive delete — so an unrelated
+namespace and every other file on the shared volume survive. The container prints
+one marker line with a boolean per reference; the run reports `cleaned` only when
+it ran cleanly **and** both references are absent. Any other result — a missing
+cleanup image, a refused argv, a crashed or silent container, or a surviving
+reference — is the typed `handshake_cleanup_failed` reason in the comparison
+document, and it forces `parity_failed` (never `parity_ok`). The volume itself is
+never removed: `docker volume rm` is not part of this path, and a per-run
+namespace directory is left in place. `handshake_cleanup` records `cleaned`,
+`not_required` or `failed` in the comparison document. An injected collector or
+lifecycle owns its own staging, so the cleanup container runs only for the real
+collector unless a cleaner is supplied explicitly.
+
 **Credentials never appear in argv.** A database password is *not* forwarded as a
 `--env` pair, which is visible in `ps`. The operator instead supplies an
 `--env-file`: `ParityRequest.env_file` names it, and the command validates that

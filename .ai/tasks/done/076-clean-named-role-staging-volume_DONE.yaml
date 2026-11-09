@@ -1,0 +1,23 @@
+id: "076"
+title: "Clean failed role handshakes on owned named volumes"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+priority: high
+depends_on:
+  - "075"
+blocked_by:
+  - "075"
+source_reference: .ai/plans/36-theiss-runtime-evidence-closure.md
+source_section: Next batch
+description: "The host cleanup helper returns immediately for a Docker named volume, even after a failed handshake has left files there."
+files:
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+changes:
+  - "After 075 settles both roles, clean the two run-owned handshake references using the existing BatchStaging boundary. For an approved named volume use one bounded offline cleanup container with the exact volume and run UUID. For a bind path retain guarded cleanup."
+  - "Verify the exact probe files are absent and keep unrelated files, namespaces and the volume itself intact. Surface a typed cleanup failure rather than assuming absence."
+acceptance_criteria:
+  - "Disposable named-volume success, peer refusal and timeout cases leave no current challenge or response. A different namespace's sentinel remains unchanged. No Docker volume is removed."
+tests_to_run:
+  - "Run focused installed-verifier tests and the real named-volume failure-path proof."

@@ -77,7 +77,7 @@ import time
 import uuid
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Final, Protocol, TextIO
@@ -160,6 +160,11 @@ CONTAINER_OWNER_LABEL = "mkobi.probe.ownership"
 CONTAINER_OWNER_VALUE = "mkobi-role-probe"
 CONTAINER_RUN_LABEL = "mkobi.probe.run"
 CONTAINER_ROLE_LABEL = "mkobi.probe.role"
+# The one cleanup container a named-volume run starts is owned and named like a
+# role container, so a client killed before it exits can still be settled.
+CLEANUP_ROLE = "cleanup"
+# Every identity a role-probe container name may carry.
+CONTAINER_ROLES: tuple[str, ...] = (*ROLES, CLEANUP_ROLE)
 
 # The interpreter a role's entrypoint uses: the image venv. The probe runs under
 # it with ``-I`` so the working directory is not an import root, while the
@@ -237,6 +242,8 @@ class RoleParityFailure(StrEnum):
     PROBE_TIMEOUT = "probe_timeout"
     # An owned role container could not be proved stopped or absent.
     CONTAINER_CLEANUP_UNPROVED = "container_cleanup_unproved"
+    # This run's own handshake pair could not be proved removed from staging.
+    HANDSHAKE_CLEANUP_FAILED = "handshake_cleanup_failed"
 
 
 # The exact verdict each role reports only after taking part in the shared
@@ -394,6 +401,9 @@ class RoleTransport:
     timeout_s: float = ROLE_TIMEOUT_S
     # The finite allowance for settling an owned container after the deadline.
     cleanup_timeout_s: float = CLEANUP_TIMEOUT_S
+    # The image the named-volume cleanup container runs: it must carry the
+    # installed distribution, so it is one of the role images, never a host path.
+    cleanup_image: str = ""
 
 
 @dataclass(frozen=True)
@@ -432,6 +442,18 @@ class ContainerCleanup(StrEnum):
     UNPROVED = "unproved"
 
 
+class HandshakeCleanup(StrEnum):
+    """What the run could prove about this run's own handshake pair."""
+
+    # The pair is absent: the probes removed it, or the cleanup removed it.
+    CLEANED = "cleaned"
+    # No staging source was named, so there was nothing to clean.
+    NOT_REQUIRED = "not_required"
+    # The pair could not be proved removed. The run must refuse, never assume
+    # absence: a surviving challenge lets a later run answer it.
+    FAILED = "failed"
+
+
 @dataclass(frozen=True)
 class ContainerOwnership:
     """The run-scoped identity of one role's container.
@@ -449,6 +471,11 @@ class ContainerOwnership:
     def for_run(cls, run_id: str, role: str) -> ContainerOwnership:
         """The identity of one role container for a validated run UUID."""
         return cls(name=role_container_name(run_id, role), run_id=_canonical_run_id(run_id), role=role)
+
+    @classmethod
+    def for_cleanup(cls, run_id: str) -> ContainerOwnership:
+        """The identity of the one named-volume cleanup container of a run."""
+        return cls.for_run(run_id, CLEANUP_ROLE)
 
     def labels(self) -> dict[str, str]:
         """The ownership labels every command for this container states."""
@@ -478,11 +505,12 @@ def role_container_name(run_id: str, role: str) -> str:
 
     It starts with a fixed prefix, embeds the whole run UUID and ends with the
     role, so two roles of one run never collide and a container can be found
-    from the run identity alone.
+    from the run identity alone. The cleanup container names its identity from
+    the same run UUID, so a killed cleanup client is settled the same way.
     """
-    if role not in ROLES:
+    if role not in CONTAINER_ROLES:
         raise ReleaseCheckError(
-            f"unknown role: {role!r}; expected one of {', '.join(ROLES)}"
+            f"unknown role: {role!r}; expected one of {', '.join(CONTAINER_ROLES)}"
         )
     return f"{CONTAINER_NAME_PREFIX}{_canonical_run_id(run_id).replace('-', '')}-{role}"
 
@@ -1921,6 +1949,14 @@ STATE_FORMAT = " {{.Id}}|{{.Name}}|{{.State.Status}}|{{.State.Running}}|{{.State
 CLEANUP_POLL_S = 0.1
 # The statuses Docker reports for a container that is not doing work any more.
 TERMINAL_CONTAINER_STATUSES: Final[frozenset[str]] = frozenset({"exited", "dead"})
+# The one marker line the cleanup container prints; only booleans follow it.
+CLEANUP_MARKER = "@@HANDSHAKE_CLEANUP@@"
+
+
+class HandshakeCleanerLike(Protocol):
+    """What the run needs to clear its handshake pair on an owned named volume."""
+
+    def remove_handshake(self, volume: str, run_id: str, staging_root: str) -> bool: ...
 
 
 class ContainerLifecycleLike(Protocol):
@@ -2723,7 +2759,14 @@ __all__ = [
     "CONTAINER_OWNER_LABEL",
     "CONTAINER_OWNER_VALUE",
     "CONTAINER_ROLE_LABEL",
+    "CONTAINER_ROLES",
     "CONTAINER_RUN_LABEL",
+    "CLEANUP_ROLE",
+    "CLEANUP_SCRIPT",
+    "handshake_cleanup_command",
+    "HandshakeCleanerLike",
+    "HandshakeCleanup",
+    "NamedVolumeHandshakeCleaner",
     "ContainerCleanup",
     "ContainerLifecycle",
     "ContainerLifecycleLike",
@@ -3090,26 +3133,200 @@ def _handshake_references() -> tuple[str, str]:
     return namespace + "/challenge", namespace + "/response"
 
 
-def _remove_current_handshake(staging_source: str, run_id: str) -> None:
+# The cleanup container runs the installed distribution's own staging guard, so
+# it removes the pair through exactly the boundary the probes used. It prints one
+# marker line carrying only a boolean per reference: no path, no content.
+CLEANUP_SCRIPT = (
+    "import json, sys, uuid\n"
+    "from mkobi.utils.batch_staging import BatchStaging\n"
+    "root, run_id, challenge, response = sys.argv[1:]\n"
+    "staging = BatchStaging(root, uuid.UUID(run_id))\n"
+    "removed = {}\n"
+    "for name, reference in (('challenge', challenge), ('response', response)):\n"
+    "    staging.remove(reference)\n"
+    "    removed[name] = not staging.resolve(reference).exists()\n"
+    f"print({CLEANUP_MARKER!r} + json.dumps(removed, sort_keys=True))\n"
+)
+
+
+def handshake_cleanup_command(
+    *,
+    image: str,
+    volume: str,
+    staging_root: str,
+    run_id: str,
+    transport: RoleTransport | None = None,
+    container: ContainerOwnership | None = None,
+) -> list[str]:
+    """The one bounded, offline container that cleans this run's handshake pair.
+
+    It mounts **exactly** the owned named volume at the staging root, joins no
+    network, runs the role interpreter against the installed distribution, and
+    passes only the run UUID and the two fixed references. It is owned and named
+    like a role container, so a killed client is settled by the same lifecycle;
+    it never removes the volume itself.
+    """
+    surface = transport if transport is not None else RoleTransport()
+    if not _IMAGE_REFERENCE.match(image):
+        raise ReleaseCheckError(f"not a container image reference: {image!r}")
+    if not _OWNED_VOLUME.match(volume):
+        raise ReleaseCheckError(f"not an owned named volume: {volume!r}")
+    if not staging_root.startswith("/") or ".." in staging_root.split("/"):
+        raise ReleaseCheckError(f"not an absolute staging root: {staging_root!r}")
+    canonical = _canonical_run_id(run_id)
+    ownership = container if container is not None else ContainerOwnership.for_cleanup(canonical)
+    if ownership.role != CLEANUP_ROLE:
+        raise ReleaseCheckError("the cleanup container ownership names another role")
+    identity = ["--name", ownership.name]
+    for key, value in ownership.labels().items():
+        identity.extend(("--label", f"{key}={value}"))
+    challenge, response = _handshake_references()
+    return [
+        surface.docker,
+        "run",
+        "--rm",
+        *identity,
+        # No network: the cleanup reads and writes only the owned volume.
+        "--network",
+        "none",
+        "--mount",
+        f"type=volume,source={volume},target={staging_root},readonly=false",
+        "--entrypoint",
+        ROLE_INTERPRETER,
+        image,
+        "-I",
+        "-c",
+        CLEANUP_SCRIPT,
+        staging_root,
+        canonical,
+        challenge,
+        response,
+    ]
+
+
+class NamedVolumeHandshakeCleaner:
+    """Cleans a run's handshake pair on an owned named volume, from outside it.
+
+    The host cannot reach a named volume, so this starts one bounded container
+    that mounts it and applies the same ``BatchStaging`` removal the probes used.
+    It reports success only when the container runs cleanly **and** reports both
+    references absent; anything else is ``False``, which the run turns into a
+    typed refusal. It never removes the volume, and it never mounts a host path.
+    """
+
+    def __init__(
+        self,
+        transport: RoleTransport | None = None,
+        execute: Callable[..., SubprocessResult] | None = None,
+    ) -> None:
+        self.transport = transport if transport is not None else RoleTransport()
+        self.execute = execute if execute is not None else run_subprocess
+
+    def remove_handshake(self, volume: str, run_id: str, staging_root: str) -> bool:
+        """Remove this run's pair on ``volume``; ``True`` only when both are absent."""
+        image = self.transport.cleanup_image
+        if not image:
+            logger.warning("no cleanup image was named for the named staging volume")
+            return False
+        try:
+            argv = handshake_cleanup_command(
+                image=image,
+                volume=volume,
+                staging_root=staging_root,
+                run_id=run_id,
+                transport=self.transport,
+            )
+        except ReleaseCheckError:
+            logger.warning("the named-volume handshake cleanup was refused before Docker")
+            return False
+        result = self.execute(
+            argv,
+            timeout_s=self.transport.cleanup_timeout_s,
+            environment=guard_environment({}),
+            cwd=Path.cwd(),
+        )
+        if not result.ok:
+            logger.warning("the named-volume handshake cleanup container did not succeed")
+            return False
+        return _cleanup_reported_absent(result.stdout)
+
+
+def _cleanup_reported_absent(stdout: str) -> bool:
+    """True only when the cleanup container states both references are absent."""
+    for line in stdout.splitlines():
+        if not line.startswith(CLEANUP_MARKER):
+            continue
+        try:
+            reported: object = json.loads(line[len(CLEANUP_MARKER):])
+        except json.JSONDecodeError:
+            return False
+        if not isinstance(reported, dict):
+            return False
+        return reported.get("challenge") is True and reported.get("response") is True
+    return False
+
+
+def _remove_current_handshake(
+    staging_source: str,
+    run_id: str,
+    cleaner: HandshakeCleanerLike | None = None,
+    *,
+    staging_root: str = PINNED_STAGING_ROOT,
+) -> HandshakeCleanup:
     """Remove only this run's challenge and response after both probes settle.
 
     A role container removes its own pair on the happy path, and on failure the
-    API half may not have reached that point. When the operator named an
-    absolute host directory as the shared staging source, this command can and
-    must clear that run's pair through the same ``BatchStaging`` guard the
-    probe uses. A named volume is reachable only inside the containers, so it is
-    left to them; this never mounts, opens or recurses into the volume.
+    API half may not have reached that point. An absolute host directory is
+    reachable here, so it is cleared through the same ``BatchStaging`` guard the
+    probe uses. A named volume is reachable only inside a container, so it is
+    cleared through ``cleaner`` (one bounded, offline cleanup container). In both
+    cases a removal that cannot be proved is :data:`HandshakeCleanup.FAILED`,
+    never an assumed absence.
     """
+    if not staging_source:
+        return HandshakeCleanup.NOT_REQUIRED
     if not os.path.isabs(staging_source):
-        return
+        return _named_volume_handshake(staging_source, run_id, cleaner, staging_root)
     from mkobi.utils.batch_staging import BatchStaging
 
-    staging = BatchStaging(staging_source, uuid.UUID(run_id))
+    try:
+        staging = BatchStaging(staging_source, uuid.UUID(run_id))
+    except (ValueError, OSError):
+        logger.warning("the bind staging source could not be addressed")
+        return HandshakeCleanup.FAILED
+    cleaned = True
     for reference in _handshake_references():
         try:
             staging.remove(reference)
+            cleaned = cleaned and not staging.resolve(reference).exists()
         except (OSError, AppException):
             logger.warning("could not remove this run's staging handshake file")
+            cleaned = False
+    return HandshakeCleanup.CLEANED if cleaned else HandshakeCleanup.FAILED
+
+
+def _named_volume_handshake(
+    volume: str,
+    run_id: str,
+    cleaner: HandshakeCleanerLike | None,
+    staging_root: str,
+) -> HandshakeCleanup:
+    """Clean a run's pair on a named volume, or refuse if it cannot be proved.
+
+    ``cleaner`` is the run's own bounded cleanup container. Without one (an
+    injected collector owns its staging), a named volume cannot be addressed from
+    here, so the run reports no cleanup rather than claiming an absence.
+    """
+    if not _OWNED_VOLUME.match(volume):
+        return HandshakeCleanup.FAILED
+    if cleaner is None:
+        return HandshakeCleanup.NOT_REQUIRED
+    try:
+        removed = cleaner.remove_handshake(volume, run_id, staging_root)
+    except Exception as error:  # noqa: BLE001 - every cleanup failure is a refusal
+        logger.warning("the named-volume cleanup failed: %s", type(error).__name__)
+        return HandshakeCleanup.FAILED
+    return HandshakeCleanup.CLEANED if removed else HandshakeCleanup.FAILED
 
 
 def _probe_pair(
@@ -3207,8 +3424,12 @@ def _settle_handshake_after_late_probe(
     only this run's own pair, so the last write is always followed by a cleanup
     and the staging root never keeps a stale handshake. It never waits on another
     probe and never touches unrelated staging data.
+
+    Only an absolute bind path is settled here: it is the one the finishing probe
+    thread can address without starting a container. A named volume is settled by
+    the command's own bounded cleanup container before it returns.
     """
-    if late.is_set() and staging_source and staging_run_id:
+    if late.is_set() and staging_source and staging_run_id and os.path.isabs(staging_source):
         _remove_current_handshake(staging_source, staging_run_id)
 
 
@@ -3273,6 +3494,22 @@ def _cleanup_comparison(
     return document
 
 
+def _handshake_comparison(
+    comparison: Mapping[str, object], handshake: HandshakeCleanup
+) -> dict[str, object]:
+    """Attach this run's handshake verdict; a cleanup that failed is a refusal."""
+    document = dict(comparison)
+    document["handshake_cleanup"] = handshake.value
+    if handshake is not HandshakeCleanup.FAILED:
+        return document
+    reasons = _reason_codes(document)
+    if RoleParityFailure.HANDSHAKE_CLEANUP_FAILED.value not in reasons:
+        reasons.append(RoleParityFailure.HANDSHAKE_CLEANUP_FAILED.value)
+    document["reasons"] = reasons
+    document["ok"] = False
+    return document
+
+
 def _container_verdicts(
     lifecycle: ContainerLifecycleLike,
     candidates: Mapping[str, RoleCandidate],
@@ -3293,6 +3530,7 @@ def run_role_parity(
     *,
     collect: Callable[[RoleCandidate, RoleTransport, Path | None], dict[str, object]] | None = None,
     lifecycle: ContainerLifecycleLike | None = None,
+    cleaner: HandshakeCleanerLike | None = None,
 ) -> ParityOutcome:
     """The one operator command: preflight, then two concurrent probes, then the verdict.
 
@@ -3314,6 +3552,11 @@ def run_role_parity(
     its own containers, so the default lifecycle runs only for the real collector;
     a caller that injects one opts into the container lifecycle explicitly. A
     cleanup that cannot be proved turns the verdict into a refusal.
+
+    This run's own handshake pair is then cleared: directly for an absolute bind
+    path, or through ``cleaner`` — one bounded, offline cleanup container that
+    mounts the owned named volume — for a named volume. A pair that cannot be
+    proved removed is a typed ``handshake_cleanup_failed`` refusal.
     """
     refusal = parity_preflight(request)
     if refusal is not None:
@@ -3321,6 +3564,9 @@ def run_role_parity(
     manifest = parity_manifest(request)
     candidates = parity_role_candidates(request, manifest)
     transport = parity_transport(request)
+    # Whether the caller owns the containers and staging decides whether the run
+    # performs the real cleanup; capture it before the defaults are applied.
+    injected = collect is not None or lifecycle is not None or cleaner is not None
     collector = collect or (
         lambda candidate, surface, secret_file: collect_role_evidence(
             candidate, transport=surface, env_file=secret_file
@@ -3343,10 +3589,14 @@ def run_role_parity(
     # Every probe is handed the private snapshot, never the operator's path, so
     # the validated bytes and the bytes Docker consumes are one and the same.
     env_file = snapshot
+    # The cleanup container runs the installed distribution, so it uses the same
+    # digest-pinned API image the probes run; only a named volume needs it.
+    cleanup_transport = replace(transport, cleanup_image=request.api_image)
     deadline = time.monotonic() + request.timeout_s
     reports: dict[str, dict[str, object]] = {}
     failures: dict[str, str] = {}
     unsettled: list[str] = []
+    handshake = HandshakeCleanup.NOT_REQUIRED
     try:
         reports, failures, unsettled = _probe_pair(
             candidates,
@@ -3368,7 +3618,19 @@ def run_role_parity(
         # unrelated staging data survive.
         if snapshot is not None:
             remove_credential_snapshot(snapshot)
-        _remove_current_handshake(request.staging_source, request.staging_run_id)
+        surface = cleaner
+        if surface is None and not injected:
+            # A real run starts one bounded cleanup container; an injected
+            # collector, lifecycle or cleaner owns its own staging and containers,
+            # so a caller that injects one opts into the container cleanup
+            # explicitly.
+            surface = NamedVolumeHandshakeCleaner(cleanup_transport)
+        handshake = _remove_current_handshake(
+            request.staging_source,
+            request.staging_run_id,
+            surface,
+            staging_root=request.staging_root,
+        )
     if failures:
         timed_out_only = all(
             failure == RoleParityFailure.PROBE_TIMEOUT.value for failure in failures.values()
@@ -3378,6 +3640,9 @@ def run_role_parity(
             comparison = _cleanup_comparison(comparison, cleanup)
             if RoleParityFailure.CONTAINER_CLEANUP_UNPROVED.value in _reason_codes(comparison):
                 timed_out_only = False
+        comparison = _handshake_comparison(comparison, handshake)
+        if handshake is HandshakeCleanup.FAILED:
+            timed_out_only = False
         return ParityOutcome(
             outcome=ParityRun.PARITY_TIMEOUT if timed_out_only else ParityRun.PARITY_FAILED,
             comparison=comparison,
@@ -3385,6 +3650,7 @@ def run_role_parity(
     comparison = compare_role_reports(reports.get(API_ROLE), reports.get(WORKER_ROLE), manifest)
     if cleanup is not None:
         comparison = _cleanup_comparison(comparison, cleanup)
+    comparison = _handshake_comparison(comparison, handshake)
     return ParityOutcome(
         outcome=ParityRun.PARITY_OK if comparison["ok"] else ParityRun.PARITY_FAILED,
         comparison=comparison,

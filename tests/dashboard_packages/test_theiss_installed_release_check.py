@@ -3447,3 +3447,370 @@ def test_the_lifecycle_reports_an_already_terminal_container_without_stopping_it
 
     assert verdict == {check.API_ROLE: check.ContainerCleanup.TERMINAL}
     assert [call for call in daemon.calls if call[1] == "stop"] == []
+
+# --- Failed handshakes on an owned named volume (076) ------------------------
+#
+# A named volume is reachable only inside a container, so the host-side
+# ``BatchStaging`` cleanup can never touch it. After both roles settle, a run on
+# an approved named volume cleans its own ``handshake/challenge`` and
+# ``handshake/response`` through one bounded, offline cleanup container that
+# mounts exactly that volume at the staging root and uses the exact run UUID.
+# The volume itself is never removed; another run's namespace is never touched;
+# a cleanup that cannot be proved is a typed failure, never an assumed absence.
+
+NAMED_VOLUME = "mkobi-staging-076"  # matches check._OWNED_VOLUME; never created here
+
+
+def _staged_namespace(root: Path, run_id: str) -> Path:
+    """Where a run's own ``BatchStaging`` file would live under one staging root."""
+    return root / "batches" / run_id / "handshake"
+
+
+class VolumeCleanerStub:
+    """The real cleanup contract, recorded and applied to a local directory.
+
+    It stands in for the one-shot cleanup container: the container mounts the
+    named volume at the staging root, so applying the same ``BatchStaging``
+    removal to ``root`` is exactly what the container does inside the volume.
+    """
+
+    def __init__(self, root: Path, *, reachable: bool = True) -> None:
+        self.root = root
+        self.reachable = reachable
+        self.calls: list[tuple[str, str, str]] = []
+
+    def remove_handshake(self, volume: str, run_id: str, staging_root: str) -> bool:
+        self.calls.append((volume, run_id, staging_root))
+        if not self.reachable:
+            return False
+        from mkobi.utils.batch_staging import BatchStaging
+
+        staging = BatchStaging(self.root, uuid.UUID(run_id))
+        for reference in ("handshake/challenge", "handshake/response"):
+            staging.remove(reference)
+        return True
+
+
+def _seed_named_volume_handshake(root: Path, run_id: str, *, response: bool = True) -> None:
+    """Write the run's own challenge (and response) as a failed probe would leave them."""
+    namespace = _staged_namespace(root, run_id)
+    namespace.mkdir(parents=True, exist_ok=True)
+    (namespace / "challenge").write_text("stale-challenge", encoding="utf-8")
+    if response:
+        (namespace / "response").write_text("stale-response", encoding="utf-8")
+
+
+def _seed_foreign_namespace(root: Path) -> Path:
+    """Another run's namespace on the same volume: it must never be cleaned."""
+    sentinel = _staged_namespace(root, "99999999-1111-2222-3333-444455556666")
+    sentinel.mkdir(parents=True, exist_ok=True)
+    (sentinel / "challenge").write_text("another-run", encoding="utf-8")
+    (sentinel / "response").write_text("another-run", encoding="utf-8")
+    return sentinel
+
+
+def _named_volume_request(root: Path, **overrides: object) -> check.ParityRequest:
+    return _parity_request(staging_source=NAMED_VOLUME, staging_root=str(root), **overrides)
+
+
+def _outcome_with_volume_cleanup(
+    request: check.ParityRequest,
+    cleaner: VolumeCleanerStub,
+    collect: Callable[[check.RoleCandidate, check.RoleTransport, Path | None], dict[str, object]],
+) -> check.ParityOutcome:
+    return check.run_role_parity(
+        request, collect=collect, lifecycle=RecordingLifecycle(), cleaner=cleaner
+    )
+
+
+def _assert_only_own_namespace_written(root: Path, run_id: str) -> None:
+    """The volume keeps the files it must, and only this run's pair was removed."""
+    assert _staged_namespace(root, run_id).exists(), "the per-run namespace itself survives"
+    foreign = _staged_namespace(root, "99999999-1111-2222-3333-444455556666")
+    assert (foreign / "challenge").exists() and (foreign / "response").exists()
+
+
+@pytest.mark.parametrize(
+    ("label", "failed_role", "timed_out"),
+    [
+        ("peer_refusal", check.WORKER_ROLE, False),
+        ("timeout", check.API_ROLE, True),
+    ],
+)
+def test_a_failed_named_volume_run_leaves_no_current_challenge_or_response(
+    tmp_path: Path, label: str, failed_role: str, timed_out: bool
+) -> None:
+    """Peer refusal and timeout both clear this run's pair on the volume.
+
+    Each case seeds the pair a failed half can leave behind, then runs the
+    operator path: the run must remove exactly its own ``handshake/challenge``
+    and ``handshake/response`` through the named-volume cleanup, keep another
+    run's namespace intact, and never ask for the volume to be removed.
+    """
+    root = tmp_path / f"volume-{label}"
+    root.mkdir()
+    request = _named_volume_request(root, timeout_s=0.3)
+    _seed_named_volume_handshake(root, request.staging_run_id)
+    foreign = _seed_foreign_namespace(root)
+    cleaner = VolumeCleanerStub(root)
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        if candidate.role == failed_role:
+            if timed_out:
+                time.sleep(1.0)
+                return _role_evidence(role=candidate.role)
+            raise check.ReleaseCheckError(f"the {candidate.role} probe failed")
+        return _role_evidence(role=candidate.role)
+
+    outcome = _outcome_with_volume_cleanup(request, cleaner, collect)
+
+    assert outcome.outcome != check.ParityRun.PARITY_OK, outcome.comparison
+    # The named-volume cleanup ran exactly once for this volume and run UUID.
+    assert cleaner.calls == [(NAMED_VOLUME, request.staging_run_id, str(root))]
+    # The exact probe files are absent, not merely "the helper ran".
+    assert not (root / "batches" / request.staging_run_id / "handshake" / "challenge").exists()
+    assert not (root / "batches" / request.staging_run_id / "handshake" / "response").exists()
+    # A different namespace's sentinel survives, so a broader delete would fail.
+    assert (foreign / "challenge").exists() and (foreign / "response").exists()
+    assert outcome.comparison["handshake_cleanup"] == check.HandshakeCleanup.CLEANED.value
+
+
+def test_a_successful_named_volume_pair_also_clears_its_pair(tmp_path: Path) -> None:
+    """A passing pair on a named volume still removes its own handshake files."""
+    root = tmp_path / "volume-pass"
+    root.mkdir()
+    request = _named_volume_request(root)
+    _seed_named_volume_handshake(root, request.staging_run_id)
+    foreign = _seed_foreign_namespace(root)
+    cleaner = VolumeCleanerStub(root)
+    reports = {
+        check.API_ROLE: _role_evidence(role=check.API_ROLE),
+        check.WORKER_ROLE: _role_evidence(role=check.WORKER_ROLE),
+    }
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        return reports[candidate.role]
+
+    outcome = _outcome_with_volume_cleanup(request, cleaner, collect)
+
+    assert outcome.outcome == check.ParityRun.PARITY_OK, outcome.comparison
+    assert cleaner.calls == [(NAMED_VOLUME, request.staging_run_id, str(root))]
+    assert not (root / "batches" / request.staging_run_id / "handshake" / "challenge").exists()
+    assert not (root / "batches" / request.staging_run_id / "handshake" / "response").exists()
+    assert (foreign / "challenge").exists()
+    assert outcome.comparison["handshake_cleanup"] == check.HandshakeCleanup.CLEANED.value
+
+
+def test_the_named_volume_is_never_removed(tmp_path: Path) -> None:
+    """The cleanup never asks for a volume removal; only the files are addressed."""
+    root = tmp_path / "volume-survives"
+    root.mkdir()
+    request = _named_volume_request(root)
+    _seed_named_volume_handshake(root, request.staging_run_id)
+    cleaner = VolumeCleanerStub(root)
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        raise check.ReleaseCheckError("the pair refused")
+
+    _outcome_with_volume_cleanup(request, cleaner, collect)
+
+    # The volume root and its batches tree are still present after cleanup.
+    assert root.exists() and (root / "batches").exists()
+    assert _staged_namespace(root, request.staging_run_id).exists()
+
+
+def test_a_typed_cleanup_failure_is_surfaced_and_cannot_pass(tmp_path: Path) -> None:
+    """A cleanup that cannot prove removal is a typed failure, never ``parity_ok``.
+
+    Both probes report passing evidence, yet the volume cleanup cannot reach the
+    volume. The run must not assume absence: it reports the stable
+    ``handshake_cleanup_failed`` reason and refuses the pair.
+    """
+    root = tmp_path / "volume-unreachable"
+    root.mkdir()
+    request = _named_volume_request(root)
+    _seed_named_volume_handshake(root, request.staging_run_id)
+    cleaner = VolumeCleanerStub(root, reachable=False)
+    reports = {
+        check.API_ROLE: _role_evidence(role=check.API_ROLE),
+        check.WORKER_ROLE: _role_evidence(role=check.WORKER_ROLE),
+    }
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        return reports[candidate.role]
+
+    outcome = _outcome_with_volume_cleanup(request, cleaner, collect)
+
+    assert outcome.outcome != check.ParityRun.PARITY_OK
+    assert outcome.comparison["ok"] is False
+    assert check.RoleParityFailure.HANDSHAKE_CLEANUP_FAILED.value in outcome.comparison["reasons"]
+    assert outcome.comparison["handshake_cleanup"] == check.HandshakeCleanup.FAILED.value
+    # The pair files really are still there: absence was not assumed.
+    assert (root / "batches" / request.staging_run_id / "handshake" / "challenge").exists()
+
+
+def test_an_absolute_bind_path_keeps_the_guarded_host_cleanup(tmp_path: Path) -> None:
+    """A bind staging source is still cleaned through the host ``BatchStaging`` guard.
+
+    No cleanup container is used for an absolute path: the host can reach it, and
+    the same run-scoped removal applies, so a different namespace is untouched.
+    """
+    root = tmp_path / "volume-bind"
+    root.mkdir()
+    request = _parity_request(staging_source=str(root), staging_run_id=_parity_request().staging_run_id)
+    _seed_named_volume_handshake(root, request.staging_run_id)
+    foreign = _seed_foreign_namespace(root)
+    cleaner = VolumeCleanerStub(root)
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        raise check.ReleaseCheckError("the pair refused")
+
+    outcome = _outcome_with_volume_cleanup(request, cleaner, collect)
+
+    assert cleaner.calls == [], "the bind path must not start a cleanup container"
+    assert not (root / "batches" / request.staging_run_id / "handshake" / "challenge").exists()
+    assert not (root / "batches" / request.staging_run_id / "handshake" / "response").exists()
+    assert (foreign / "challenge").exists()
+    assert outcome.comparison["handshake_cleanup"] == check.HandshakeCleanup.CLEANED.value
+
+
+def test_the_cleanup_container_is_bounded_offline_and_run_scoped() -> None:
+    """The cleanup argv mounts only the owned volume and names this run."""
+    run_id = _parity_request().staging_run_id
+    argv = check.handshake_cleanup_command(
+        image="mkobi-api@sha256:" + "a" * 64,
+        volume=NAMED_VOLUME,
+        staging_root=check.PINNED_STAGING_ROOT,
+        run_id=run_id,
+        transport=check.RoleTransport(network="none", timeout_s=30.0),
+        container=check.ContainerOwnership.for_cleanup(run_id),
+    )
+    labels = {
+        argv[index + 1].split("=", 1)[0]: argv[index + 1].split("=", 1)[1]
+        for index, token in enumerate(argv)
+        if token == "--label"
+    }
+    assert argv[:3] == ["docker", "run", "--rm"]
+    assert argv[argv.index("--network") + 1] == "none"
+    mounts = [argv[index + 1] for index, token in enumerate(argv) if token == "--mount"]
+    assert mounts == [
+        f"type=volume,source={NAMED_VOLUME},target={check.PINNED_STAGING_ROOT},readonly=false"
+    ]
+    assert labels[check.CONTAINER_OWNER_LABEL] == check.CONTAINER_OWNER_VALUE
+    assert labels[check.CONTAINER_RUN_LABEL] == run_id
+    assert labels[check.CONTAINER_ROLE_LABEL] == check.CLEANUP_ROLE
+    assert argv[argv.index("--name") + 1] == check.role_container_name(run_id, check.CLEANUP_ROLE)
+    # Only the run UUID and the two fixed references enter the container as argv.
+    assert run_id in argv and "--volume" not in argv and "volume" not in argv[:1]
+
+
+def test_the_cleanup_container_never_addresses_a_removal_of_the_volume() -> None:
+    """No cleanup argv is a ``docker volume rm``; only ``docker run`` and the script."""
+    run_id = _parity_request().staging_run_id
+    argv = check.handshake_cleanup_command(
+        image="mkobi-api@sha256:" + "a" * 64,
+        volume=NAMED_VOLUME,
+        staging_root=check.PINNED_STAGING_ROOT,
+        run_id=run_id,
+        transport=check.RoleTransport(),
+        container=check.ContainerOwnership.for_cleanup(run_id),
+    )
+    assert argv[1] == "run"
+    assert "volume" not in argv[1:2]
+    assert not any(token in ("rm", "volume", "prune") for token in argv[:3])
+
+class CleanupExecutor:
+    """Records cleanup-container argv and answers with a chosen stdout."""
+
+    def __init__(self, stdout: str, *, returncode: int = 0) -> None:
+        self.stdout = stdout
+        self.returncode = returncode
+        self.calls: list[list[str]] = []
+
+    def __call__(
+        self, parts: list[str], *, timeout_s: float, environment: object, cwd: Path
+    ) -> check.SubprocessResult:
+        self.calls.append(list(parts))
+        return check.SubprocessResult(self.returncode, self.stdout, "", timed_out=False)
+
+
+def test_the_real_named_volume_cleaner_mounts_only_the_volume_and_requires_absence() -> None:
+    """The shipped cleaner proves absence, and a silent container is a failure."""
+    run_id = _parity_request().staging_run_id
+    transport = check.RoleTransport(
+        network="none", cleanup_timeout_s=20.0,
+        cleanup_image="mkobi-api@sha256:" + "a" * 64,
+    )
+    proof = CleanupExecutor(
+        f'{check.CLEANUP_MARKER}{{"challenge": true, "response": true}}\n'
+    )
+    cleaner = check.NamedVolumeHandshakeCleaner(transport, execute=proof)
+
+    assert cleaner.remove_handshake(NAMED_VOLUME, run_id, "/app/data/tmp_uploads") is True
+    argv = proof.calls[0]
+    assert argv[:3] == ["docker", "run", "--rm"]
+    assert argv[argv.index("--network") + 1] == "none"
+    assert argv[argv.index("--mount") + 1] == (
+        "type=volume,source=mkobi-staging-076,target=/app/data/tmp_uploads,readonly=false"
+    )
+    assert run_id in argv
+    assert "handshake/challenge" in argv and "handshake/response" in argv
+    # The cleanup container never removes the volume.
+    assert "volume" not in argv[1:2]
+
+    # A container that exits cleanly but reports a surviving reference is not proof.
+    survivor = CleanupExecutor(
+        f'{check.CLEANUP_MARKER}{{"challenge": false, "response": true}}\n'
+    )
+    assert (
+        check.NamedVolumeHandshakeCleaner(transport, execute=survivor).remove_handshake(
+            NAMED_VOLUME, run_id, "/app/data/tmp_uploads"
+        )
+        is False
+    )
+    # A silent or crashed cleanup container is a failure too, never an assumption.
+    silent = CleanupExecutor("")
+    assert (
+        check.NamedVolumeHandshakeCleaner(transport, execute=silent).remove_handshake(
+            NAMED_VOLUME, run_id, "/app/data/tmp_uploads"
+        )
+        is False
+    )
+    crashed = CleanupExecutor(
+        f'{check.CLEANUP_MARKER}{{"challenge": true, "response": true}}', returncode=1
+    )
+    assert (
+        check.NamedVolumeHandshakeCleaner(transport, execute=crashed).remove_handshake(
+            NAMED_VOLUME, run_id, "/app/data/tmp_uploads"
+        )
+        is False
+    )
+    # Without a named cleanup image the cleaner refuses rather than guessing one.
+    no_image = CleanupExecutor("")
+    assert (
+        check.NamedVolumeHandshakeCleaner(
+            check.RoleTransport(), execute=no_image
+        ).remove_handshake(NAMED_VOLUME, run_id, "/app/data/tmp_uploads")
+        is False
+    )
+    assert no_image.calls == []
