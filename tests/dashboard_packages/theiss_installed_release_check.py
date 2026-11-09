@@ -3212,15 +3212,23 @@ class NamedVolumeHandshakeCleaner:
     It reports success only when the container runs cleanly **and** reports both
     references absent; anything else is ``False``, which the run turns into a
     typed refusal. It never removes the volume, and it never mounts a host path.
+
+    The cleanup container is owned and named like a role container, so a killed
+    ``docker run`` client could otherwise leave it running. It is therefore
+    settled through the same ``lifecycle`` as the role containers: a container
+    left running is stopped and verified terminal, and a container that cannot be
+    proved gone makes the cleanup ``False``.
     """
 
     def __init__(
         self,
         transport: RoleTransport | None = None,
         execute: Callable[..., SubprocessResult] | None = None,
+        lifecycle: ContainerLifecycleLike | None = None,
     ) -> None:
         self.transport = transport if transport is not None else RoleTransport()
         self.execute = execute if execute is not None else run_subprocess
+        self.lifecycle = lifecycle
 
     def remove_handshake(self, volume: str, run_id: str, staging_root: str) -> bool:
         """Remove this run's pair on ``volume``; ``True`` only when both are absent."""
@@ -3228,6 +3236,7 @@ class NamedVolumeHandshakeCleaner:
         if not image:
             logger.warning("no cleanup image was named for the named staging volume")
             return False
+        ownership = ContainerOwnership.for_cleanup(run_id)
         try:
             argv = handshake_cleanup_command(
                 image=image,
@@ -3235,20 +3244,42 @@ class NamedVolumeHandshakeCleaner:
                 staging_root=staging_root,
                 run_id=run_id,
                 transport=self.transport,
+                container=ownership,
             )
         except ReleaseCheckError:
             logger.warning("the named-volume handshake cleanup was refused before Docker")
             return False
-        result = self.execute(
-            argv,
-            timeout_s=self.transport.cleanup_timeout_s,
-            environment=guard_environment({}),
-            cwd=Path.cwd(),
-        )
+        try:
+            result = self.execute(
+                argv,
+                timeout_s=self.transport.cleanup_timeout_s,
+                environment=guard_environment({}),
+                cwd=Path.cwd(),
+            )
+        finally:
+            # The client may have timed out while its container kept running.
+            settled = self._settle(ownership)
+        if not settled:
+            logger.warning("the cleanup container could not be proved gone")
+            return False
         if not result.ok:
             logger.warning("the named-volume handshake cleanup container did not succeed")
             return False
         return _cleanup_reported_absent(result.stdout)
+
+    def _settle(self, ownership: ContainerOwnership) -> bool:
+        """Stop and verify the cleanup container, or report it could not be proved."""
+        if self.lifecycle is None:
+            return True
+        try:
+            verdicts = dict(self.lifecycle.settle([ownership]))
+        except Exception as error:  # noqa: BLE001 - every lifecycle failure is a refusal
+            logger.warning("the cleanup container could not be settled: %s", type(error).__name__)
+            return False
+        verdict = verdicts.get(CLEANUP_ROLE)
+        if verdict is ContainerCleanup.UNPROVED:
+            return False
+        return True
 
 
 def _cleanup_reported_absent(stdout: str) -> bool:
@@ -3623,8 +3654,9 @@ def run_role_parity(
             # A real run starts one bounded cleanup container; an injected
             # collector, lifecycle or cleaner owns its own staging and containers,
             # so a caller that injects one opts into the container cleanup
-            # explicitly.
-            surface = NamedVolumeHandshakeCleaner(cleanup_transport)
+            # explicitly. The cleanup container is settled through the same
+            # lifecycle as the role containers.
+            surface = NamedVolumeHandshakeCleaner(cleanup_transport, lifecycle=lifecycle)
         handshake = _remove_current_handshake(
             request.staging_source,
             request.staging_run_id,

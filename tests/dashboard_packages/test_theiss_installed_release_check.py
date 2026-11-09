@@ -3814,3 +3814,91 @@ def test_the_real_named_volume_cleaner_mounts_only_the_volume_and_requires_absen
         is False
     )
     assert no_image.calls == []
+
+class CleanupSettleSpy:
+    """A lifecycle that records the containers it settles and answers per role."""
+
+    def __init__(self, verdicts: dict[str, check.ContainerCleanup] | None = None) -> None:
+        self.settled: list[check.ContainerOwnership] = []
+        self._verdicts = verdicts or {}
+
+    def settle(
+        self, containers: Sequence[check.ContainerOwnership]
+    ) -> dict[str, check.ContainerCleanup]:
+        self.settled.extend(containers)
+        return {
+            container.role: self._verdicts.get(container.role, check.ContainerCleanup.NOT_PRESENT)
+            for container in containers
+        }
+
+
+def test_a_killed_cleanup_client_still_settles_its_owned_container() -> None:
+    """The named-volume cleanup container is stopped and verified like a role one.
+
+    Its ``docker run`` client times out (a killed client leaves the container
+    running), so the cleaner must settle the container it proved it owns before
+    reporting success. Without that, ``mkobi-role-probe-<uuid>-cleanup`` could
+    outlive the run.
+    """
+    run_id = _parity_request().staging_run_id
+    transport = check.RoleTransport(
+        network="none", cleanup_timeout_s=20.0,
+        cleanup_image="mkobi-api@sha256:" + "a" * 64,
+    )
+    # The client was killed mid-run, so no evidence line is trustworthy.
+    killed = CleanupExecutor("", returncode=124)
+    lifecycle = CleanupSettleSpy({check.CLEANUP_ROLE: check.ContainerCleanup.STOPPED})
+    cleaner = check.NamedVolumeHandshakeCleaner(transport, execute=killed, lifecycle=lifecycle)
+
+    assert cleaner.remove_handshake(NAMED_VOLUME, run_id, "/app/data/tmp_uploads") is False
+    # The owned cleanup container was settled by name, not left running.
+    assert [c.name for c in lifecycle.settled] == [
+        check.role_container_name(run_id, check.CLEANUP_ROLE)
+    ]
+    assert [c.role for c in lifecycle.settled] == [check.CLEANUP_ROLE]
+
+
+def test_an_unprovable_cleanup_container_surfaces_a_typed_failure() -> None:
+    """A cleanup container that cannot be proved gone makes the cleanup fail.
+
+    Even when the cleanup reported both references absent, a container the
+    lifecycle cannot prove terminal is a typed refusal — never an assumed
+    success.
+    """
+    run_id = _parity_request().staging_run_id
+    transport = check.RoleTransport(
+        network="none", cleanup_timeout_s=20.0,
+        cleanup_image="mkobi-api@sha256:" + "a" * 64,
+    )
+    proof = CleanupExecutor(
+        f'{check.CLEANUP_MARKER}{{"challenge": true, "response": true}}\n'
+    )
+    lifecycle = CleanupSettleSpy({check.CLEANUP_ROLE: check.ContainerCleanup.UNPROVED})
+    cleaner = check.NamedVolumeHandshakeCleaner(transport, execute=proof, lifecycle=lifecycle)
+
+    assert cleaner.remove_handshake(NAMED_VOLUME, run_id, "/app/data/tmp_uploads") is False
+    assert [c.role for c in lifecycle.settled] == [check.CLEANUP_ROLE]
+
+
+def test_an_unsettleable_cleanup_container_is_a_refusal_not_an_assumption() -> None:
+    """A lifecycle that raises while settling the cleanup container is a failure."""
+
+    class RaisingLifecycle:
+        def settle(
+            self, containers: Sequence[check.ContainerOwnership]
+        ) -> dict[str, check.ContainerCleanup]:
+            raise RuntimeError("the daemon is unreachable")
+
+    run_id = _parity_request().staging_run_id
+    transport = check.RoleTransport(
+        network="none", cleanup_timeout_s=20.0,
+        cleanup_image="mkobi-api@sha256:" + "a" * 64,
+    )
+    proof = CleanupExecutor(
+        f'{check.CLEANUP_MARKER}{{"challenge": true, "response": true}}\n'
+    )
+    cleaner = check.NamedVolumeHandshakeCleaner(
+        transport, execute=proof, lifecycle=RaisingLifecycle()
+    )
+
+    assert cleaner.remove_handshake(NAMED_VOLUME, run_id, "/app/data/tmp_uploads") is False

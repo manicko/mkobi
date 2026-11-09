@@ -683,9 +683,13 @@ reference — is the typed `handshake_cleanup_failed` reason in the comparison
 document, and it forces `parity_failed` (never `parity_ok`). The volume itself is
 never removed: `docker volume rm` is not part of this path, and a per-run
 namespace directory is left in place. `handshake_cleanup` records `cleaned`,
-`not_required` or `failed` in the comparison document. An injected collector or
-lifecycle owns its own staging, so the cleanup container runs only for the real
-collector unless a cleaner is supplied explicitly.
+`not_required` or `failed` in the comparison document. The cleanup container is
+owned and named like a role container, so it is settled through the same
+`ContainerLifecycle` as the role containers: a `docker run` client killed during
+the cleanup cannot leave it running, and a cleanup container that cannot be proved
+gone makes the cleanup `failed`. An injected collector or lifecycle owns its own
+staging, so the cleanup container runs only for the real collector unless a
+cleaner is supplied explicitly.
 
 **Credentials never appear in argv.** A database password is *not* forwarded as a
 `--env` pair, which is visible in `ps`. The operator instead supplies an

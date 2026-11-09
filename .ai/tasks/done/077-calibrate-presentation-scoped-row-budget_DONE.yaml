@@ -2,7 +2,7 @@ id: "077"
 title: "Derive the secondary budget from observed scoped rows"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on:
   - "074"
@@ -11,7 +11,9 @@ source_section: Next batch
 description: "The handoff reports defaults, entity counts and paging counts as a budget interval. These do not bound the market and structure requests used by the probe."
 files:
   - path: tests/dashboard_packages/theiss_v2_live_fixture.py
+  - path: tests/dashboard_packages/theiss_v2_live_checks.py
   - path: tests/dashboard_packages/test_theiss_v2_live_fixture.py
+  - path: tests/dashboard_packages/test_theiss_v2_live_checks.py
   - path: docs/06-backend/testing.md
 changes:
   - "Use the existing probe request bodies to calibrate on the published secondary fixture under generous limits. Validate the exact chart sets, identical filter context and generation, complete results, and observed returned-row totals."

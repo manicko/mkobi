@@ -2,7 +2,7 @@ id: "078"
 title: "Bind the presentation handoff to actual V1 and V2 roles"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: high
 depends_on:
   - "077"
@@ -24,3 +24,25 @@ acceptance_criteria:
   - "Tests reject an empty V1 dashboard and a V2 fingerprint in the V1 role. Distinct primary and secondary publication revisions are handled correctly. The normal primary batch still follows the current public flow."
 tests_to_run:
   - "Run the fixture and live-probe tests in the Linux project test environment."
+responsible_fixes:
+  - commit: "3b12edee"
+    scope: "initial 078 implementation"
+    fixed: "Separate ole_generations for the retained V1, the primary's expected first publication and the secondary's published V2; secondary generation on calibration/low-budget requests; non-empty usable V1 dashboard required."
+  - commit: "9f709440"
+    scope: "follow-up probe fix (found by 079)"
+    fixed: "Corrected the V1 probe's accepted response contract so the retained published V1 dashboard is validated against the server's real shape."
+  - commit: "751b5604"
+    scope: "follow-up probe fix (found by 079)"
+    fixed: "Corrected the role-generation binding so the secondary/origin requests carry the secondary's own generation rather than the primary's."
+  - commit: "7d12d6df"
+    scope: "follow-up probe fix (found by 079)"
+    fixed: "Corrected the remaining presentation probe contract found by the executed 079 handoff; no assertion was relaxed."
+
+completion_evidence:
+  commits:
+    - "3b12edee — initial 078 implementation: distinct role generations, secondary generation on budget/calibration requests, non-empty V1 probe."
+    - "9f709440 — follow-up: V1 probe accepts the server's real retained-dashboard contract (usable charts, no V2-only fields)."
+    - "751b5604 — follow-up: secondary origin requests bound to the secondary's own published generation."
+    - "7d12d6df — follow-up: remaining probe-contract fix surfaced by the executed 079 handoff."
+  tests: "tests/dashboard_packages/test_theiss_v2_live_fixture.py and tests/dashboard_packages/test_theiss_v2_live_checks.py (fixture + live-probe suites)."
+  validation: "Validator PASS WITH MINOR NOTES (validate-075-080), W-5: these follow-up commits were previously attributed only to 079; now recorded here."
