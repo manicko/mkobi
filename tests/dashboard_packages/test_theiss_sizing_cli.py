@@ -25,6 +25,7 @@ import textwrap
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import BinaryIO, cast
 
 import pytest
 from pydantic import ValidationError
@@ -113,6 +114,7 @@ def run(
     source_root: Path | None = None,
     invoke: object | None = None,
     output_parent: Path | None = None,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> tuple[int, Path]:
     """Run the CLI once and return its exit code and **the run's own directory**.
 
@@ -137,6 +139,7 @@ def run(
             str(parent),
         ],
         invoke=invoke or adapter.prepare_capacity,
+        check_cancelled=check_cancelled,
     )
     return code, reserved_run(parent)
 
@@ -829,8 +832,10 @@ def test_the_public_entry_point_honours_the_manifest_wall_deadline(
     recorder = Recorder()
     parent = tmp_path / "evidence"
 
-    # The entry stamps its start with the first observation of the clock; every
-    # later observation is past the approved bound.
+    # The entry stamps its start with the first observation of the clock. The
+    # deadline is consulted next: once during input verification and once by the
+    # preflight hook, so the second observation already reports an expiry and the
+    # run must stop before the adapter is entered.
     original = cli.time.perf_counter
     observations = {"n": 0}
 
@@ -913,32 +918,263 @@ def test_the_deadline_also_reaches_the_production_callback(
     manifest = manifest_for(paths, max_elapsed_seconds=0.05)
     parent = tmp_path / "evidence"
     entered: list[object] = []
-    original = cli.time.perf_counter
-    observations = {"n": 0}
-    baseline: list[float] = []
-
-    def skewing_clock() -> float:
-        observations["n"] += 1
-        now = original()
-        if not baseline:
-            baseline.append(now)
-        # Past the bound from the third observation on: start, preflight, then in-run.
-        return now + (0.0 if observations["n"] <= 2 else 1.0)
+    clock = Clock(cli.time.perf_counter())
 
     class EnteringAdapter:
         def __call__(self, paths: object, **kwargs: object) -> object:
             entered.append(kwargs.get("check_cancelled"))
             hook = kwargs.get("check_cancelled")
             assert callable(hook)
+            # The run is healthy until preparation is entered; only now does the
+            # clock cross the approved bound, so the stop must come from the hook
+            # the adapter itself consults during staging.
+            clock.advance(60.0)
             hook()
             raise AssertionError("the adapter must have been stopped by the hook")
 
-    monkeypatch.setattr(cli.time, "perf_counter", skewing_clock)
+    monkeypatch.setattr(cli.time, "perf_counter", clock)
     code = cli.main(_run_arguments(tmp_path, manifest, parent), invoke=EnteringAdapter())
 
     assert entered, "the adapter must be entered before the callback stop"
     assert code == EXIT_STOPPED
     assert read_evidence(reserved_run(parent))["stop_reason"] == cli.StopReason.CANCELLED.value
+
+
+# --- The deadline bounds input verification (072) ---------------------------
+
+
+class GrowingSource:
+    """Serves ``stream.read`` for one input and appends to the file after each block.
+
+    It is a real file on disk, opened through the normal ``Path.open`` path, so
+    the preflight hashes genuine bytes. Growth happens **after** the block is
+    handed back, which is exactly the race the preflight bound exists to survive:
+    an unbounded reader would never reach the end of a file that keeps growing.
+    """
+
+    def __init__(
+        self, path: Path, growth_bytes: int, original: Callable[..., object]
+    ) -> None:
+        self.path = path
+        self.growth_bytes = growth_bytes
+        self.original = original
+        self.bytes_delivered = 0
+        self.blocks_read = 0
+
+    def open(self, target: Path, *args: object, **kwargs: object) -> object:
+        """Wrap one binary read of the input under test through the real opener."""
+        return _GrowingStream(self, self.original(target, *args, **kwargs))
+
+
+class _GrowingStream:
+    """Context manager around one handle: count delivered bytes, then grow the file."""
+
+    def __init__(self, owner: GrowingSource, stream: object) -> None:
+        self._owner = owner
+        self._stream: BinaryIO = cast(BinaryIO, stream)
+
+    def read(self, size: int = -1) -> bytes:
+        block = self._stream.read(size)
+        self._owner.blocks_read += 1
+        self._owner.bytes_delivered += len(block)
+        with self._owner.path.open("ab") as grown:
+            grown.write(b"\0" * self._owner.growth_bytes)
+        return block
+
+    def __enter__(self) -> _GrowingStream:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self._stream.close()
+
+
+class Clock:
+    """A controllable monotonic clock: only ``advance`` moves it forward."""
+
+    def __init__(self, start: float) -> None:
+        self.start = start
+        self.now = start
+        self.observations = 0
+
+    def __call__(self) -> float:
+        self.observations += 1
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def test_a_clock_expiring_during_an_input_hash_stops_before_preparation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hash that outlives the approved bound stops the run before preparation.
+
+    The clock is frozen for the whole run, so the only way it can expire is if
+    the hash itself advances it -- which is what a large source does on a real
+    clock. The deadline must therefore already exist and be consulted *inside*
+    input verification: a deadline constructed after verification would read a
+    healthy clock and prepare anyway. The caller supplies no hook at all, so the
+    stop can only come from the manifest's own wall bound.
+    """
+    paths = build_sources(tmp_path / "sources", names=("a.csv.gz",))
+    manifest = manifest_for(paths, max_elapsed_seconds=0.05)
+    clock = Clock(cli.time.perf_counter())
+    parent = tmp_path / "evidence"
+    blocks: list[int] = []
+
+    def hash_for_an_hour(target: Path, *args: object, **kwargs: object) -> object:
+        # The hash is where a real run spends its wall time. Blocks are capped at
+        # a few bytes so a small fixture still spans several hash chunks: an
+        # unbounded digest would read every one, while a deadline-aware digest
+        # stops handing out blocks as soon as the approved bound has passed.
+        mode = str(args[0] if args else kwargs.get("mode", "r"))
+        stream = cast(BinaryIO, open(target, mode))  # noqa: SIM115 - the caller owns the handle
+        if target.name != "a.csv.gz":
+            return stream
+
+        class Expiring:
+            def read(self, size: int = -1) -> bytes:
+                block = stream.read(min(size, 8) if size > 0 else 8)
+                blocks.append(len(block))
+                if block:
+                    clock.advance(1.0)
+                return block
+
+            def __enter__(self) -> Expiring:
+                return self
+
+            def __exit__(self, *exc_info: object) -> None:
+                stream.close()
+
+        return Expiring()
+
+    recorder = Recorder()
+    monkeypatch.setattr(cli.time, "perf_counter", clock)
+    monkeypatch.setattr(Path, "open", hash_for_an_hour)
+    try:
+        code = cli.main(_run_arguments(tmp_path, manifest, parent), invoke=recorder)
+    finally:
+        monkeypatch.undo()
+
+    approved_blocks = -(-paths[0].stat().st_size // 8)
+    assert blocks and blocks[0] > 0, "the run must have hashed real input bytes"
+    assert len(blocks) < approved_blocks, (
+        f"the hash read {len(blocks)} of {approved_blocks} blocks: "
+        "an expired deadline must stop it mid-file, not after the whole digest"
+    )
+    assert recorder.calls == [], "an expired deadline must stop before the adapter is entered"
+    assert code == EXIT_STOPPED
+    run_directory = reserved_run(parent)
+    evidence = read_evidence(run_directory)
+    assert evidence["state"] == "stopped"
+    assert evidence["exit_code"] == EXIT_STOPPED
+    assert evidence["stop_reason"] == cli.StopReason.CANCELLED.value
+    assert evidence["approved"] is False
+    assert evidence["adapter"] is None
+    # The started document is superseded: an early cancellation still reports.
+    assert sorted(path.name for path in run_directory.iterdir()) == [EVIDENCE_FILENAME]
+
+
+def test_a_source_that_grows_during_the_collect_never_reads_past_its_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The collect phase stops at the approved size even while the file grows.
+
+    Each block read appends more bytes to the file, so an unbounded hash would
+    keep reading a file that never ends. The preflight must charge the approved
+    per-member size before it hands a block back, name the size disagreement, and
+    never enter the adapter.
+    """
+    paths = build_sources(tmp_path / "sources", names=("a.csv.gz",))
+    approved = paths[0].stat().st_size
+
+    def real_open(target: Path, *args: object, **kwargs: object) -> object:
+        """The unpatched binary/text opener for a path."""
+        mode = str(args[0] if args else kwargs.get("mode", "r"))
+        return open(target, mode)  # noqa: SIM115 - the caller owns the handle
+
+    grown = GrowingSource(paths[0], growth_bytes=8 * 1024 * 1024, original=real_open)
+    manifest = manifest_for(paths)
+    recorder = Recorder()
+    parent = tmp_path / "evidence"
+    # The manifest is written by the real opener; only the input under test is
+    # replaced, and only for its binary read.
+    arguments = _run_arguments(tmp_path, manifest, parent)
+
+    def growing_open(target: Path, *args: object, **kwargs: object) -> object:
+        mode = str(args[0] if args else kwargs.get("mode", "r"))
+        if target.name == paths[0].name and mode == "rb":
+            return grown.open(target, *args, **kwargs)
+        return open(target, mode)  # noqa: SIM115 - the caller owns the handle
+
+    monkeypatch.setattr(Path, "open", growing_open)
+    try:
+        code = cli.main(arguments, invoke=recorder)
+    finally:
+        monkeypatch.undo()
+
+    assert code == EXIT_REFUSED
+    assert recorder.calls == [], "a grown source must be refused before preparation"
+    # Every delivered block makes the file deeper than one hash chunk, so an
+    # unbounded reader would keep pulling blocks forever. A bounded reader stops
+    # as soon as the cumulative total would cross the approved size: the block
+    # that crosses it is refused and nothing after it is ever read.
+    assert grown.blocks_read == 2, (
+        f"the preflight read {grown.blocks_read} blocks ({grown.bytes_delivered} bytes) "
+        f"for an approved {approved}: it must refuse at the first block that crosses the bound"
+    )
+    evidence = read_evidence(reserved_run(parent))
+    assert evidence["state"] == "refused"
+    assert evidence["exit_code"] == EXIT_REFUSED
+    assert evidence["refusal"] == cli.Refusal.SIZE_MISMATCH.value
+
+
+def test_an_early_cancellation_records_typed_evidence_when_a_report_exists(tmp_path: Path) -> None:
+    """A caller stop during verification is a cooperative stop with typed evidence.
+
+    The caller's own hook expires during the input collect, before the manifest
+    establishes any preparation. The run owns its private directory by then, so a
+    stopped document -- not a refusal -- is written there, and the adapter that
+    follows preparation is never entered.
+    """
+    paths = build_sources(tmp_path / "sources")
+    readings = {"n": 0}
+
+    def cancel_after_one_block() -> None:
+        readings["n"] += 1
+        if readings["n"] >= 2:
+            raise adapter.CapacityCancelled("caller requested stop")
+
+    parent = tmp_path / "evidence"
+    code, output = run(
+        tmp_path, manifest_for(paths), output_parent=parent, check_cancelled=cancel_after_one_block
+    )
+
+    assert code == EXIT_STOPPED
+    assert readings["n"] >= 2, "the hook must be consulted per chunk of input verification"
+    evidence = read_evidence(output)
+    assert evidence["state"] == "stopped"
+    assert evidence["exit_code"] == EXIT_STOPPED
+    assert evidence["stop_reason"] == cli.StopReason.CANCELLED.value
+    assert evidence["approved"] is False
+    assert evidence["adapter"] is None
+    assert sorted(path.name for path in output.iterdir()) == [EVIDENCE_FILENAME]
+
+
+def test_the_normal_run_keeps_its_complete_evidence(tmp_path: Path) -> None:
+    """The preflight deadline is inert on a run that finishes inside its bound."""
+    paths = build_sources(tmp_path / "sources")
+    parent = tmp_path / "evidence"
+    code = cli.main(_run_arguments(tmp_path, manifest_for(paths), parent))
+
+    assert code == EXIT_COMPLETE
+    evidence = read_evidence(reserved_run(parent))
+    assert evidence["state"] == "complete"
+    assert evidence["stop_reason"] is None
+    report = evidence["adapter"]
+    assert isinstance(report, dict)
+    assert report["cleanup"] == adapter.CleanupState.COMPLETE.value
+    assert evidence["report_sha256"] == cli.evidence_digest(evidence)
 
 
 def test_a_disk_exhaustion_is_a_typed_resource_stop(tmp_path: Path) -> None:

@@ -200,14 +200,27 @@ def load_manifest(path: Path) -> SizingRunManifest:
     return manifest
 
 
-def resolve_inputs(manifest: SizingRunManifest, source_root: Path) -> tuple[Path, ...]:
-    """Resolve every input inside the approved root; refuse escapes and aliases."""
+def resolve_inputs(
+    manifest: SizingRunManifest,
+    source_root: Path,
+    check_cancelled: Callable[[], None] | None = None,
+) -> tuple[Path, ...]:
+    """Resolve every input inside the approved root; refuse escapes and aliases.
+
+    ``check_cancelled`` is consulted before each path is resolved, so a deadline
+    that expires while the inventory is being walked stops the run there instead
+    of after the whole path set has been inspected.
+    """
     root = source_root.resolve()
+    if check_cancelled is not None:
+        check_cancelled()
     if not root.is_dir():
         raise SizingError(Refusal.PATH_ESCAPE, "the approved source root is not a directory")
     resolved: list[Path] = []
     seen: set[Path] = set()
     for entry in manifest.inputs:
+        if check_cancelled is not None:
+            check_cancelled()
         candidate = (root / entry.path).resolve()
         if candidate == root or not _contains(root, candidate):
             raise SizingError(Refusal.PATH_ESCAPE, "an input path escapes the approved source root")
@@ -273,25 +286,63 @@ def _run_identifier(manifest: SizingRunManifest) -> str:
     return f"{slug}-{secrets.token_hex(6)}"
 
 
-def _digest(path: Path) -> str:
+def _digest(
+    path: Path,
+    limit: int,
+    check_cancelled: Callable[[], None] | None = None,
+) -> str:
+    """Hash one input in bounded chunks, charging the bound and the hook per chunk.
+
+    ``limit`` is the approved byte count for this member. It is charged **before**
+    every block is folded, so a source that grows after it was measured can never
+    be read past its approved size: the first block that would cross ``limit`` is
+    refused as a size disagreement instead of being hashed. ``check_cancelled``
+    runs before each chunk, which is what lets an installed wall deadline stop a
+    hash that is itself outliving the run.
+    """
     digest = hashlib.sha256()
+    read = 0
     with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(HASH_CHUNK_BYTES), b""):
+        while True:
+            if check_cancelled is not None:
+                check_cancelled()
+            block = stream.read(HASH_CHUNK_BYTES)
+            if not block:
+                break
+            projected = read + len(block)
+            if projected > limit:
+                raise SizingError(
+                    Refusal.SIZE_MISMATCH, "an input grew past its approved size during the run"
+                )
             digest.update(block)
+            read = projected
     return digest.hexdigest()
 
 
 def verify_inputs(
-    manifest: SizingRunManifest, paths: Sequence[Path]
+    manifest: SizingRunManifest,
+    paths: Sequence[Path],
+    check_cancelled: Callable[[], None] | None = None,
 ) -> None:
-    """Compare size and digest to the manifest before any preparation starts."""
+    """Compare size and digest to the manifest before any preparation starts.
+
+    ``check_cancelled`` is the run's cooperative deadline. It is consulted before
+    each path is inspected and before every hash chunk, so a deadline that
+    expires while the inventory is being verified stops the run here rather than
+    only once preparation begins.
+    """
     for entry, path in zip(manifest.inputs, paths, strict=True):
+        if check_cancelled is not None:
+            check_cancelled()
         size = path.stat().st_size
         if size != entry.compressed_bytes:
             raise SizingError(Refusal.SIZE_MISMATCH, "an input size disagrees with the manifest")
+        if check_cancelled is not None:
+            check_cancelled()
         if size > manifest.max_member_bytes:
             raise SizingError(Refusal.SIZE_MISMATCH, "an input exceeds the declared member bound")
-        if _digest(path) != entry.sha256:
+        limit = min(entry.compressed_bytes, manifest.max_member_bytes)
+        if _digest(path, limit, check_cancelled) != entry.sha256:
             raise SizingError(Refusal.DIGEST_MISMATCH, "an input digest disagrees with the manifest")
 
 
@@ -557,15 +608,28 @@ def main(
         manifest = load_manifest(arguments.manifest)
         run_id = _run_identifier(manifest)
         output = reserve_run_directory(output_parent, run_id)
-        paths = resolve_inputs(manifest, arguments.source_root)
-        verify_inputs(manifest, paths)
+        # The cooperative deadline exists from the moment the manifest is
+        # accepted, so it bounds path checks, the whole input verification and
+        # the envelope checks -- not only the preparation that follows them.
+        guarded = _bounded_cancellation(manifest, check_cancelled, started)
+        paths = resolve_inputs(manifest, arguments.source_root, guarded)
+        verify_inputs(manifest, paths, guarded)
         if arguments.envelope_bound:
+            guarded()
             missing = _envelope_problems(manifest)
             if missing:
                 raise SizingError(
                     Refusal.ENVELOPE_INCOMPLETE,
                     "the approved envelope is missing: " + ", ".join(missing),
                 )
+    except CapacityCancelled as stopped:
+        # An early cancellation owns its private directory but nothing has been
+        # prepared, so it records a typed stopped document and never a refusal.
+        # The deadline only exists once the manifest is accepted, so both are set.
+        logger.info("sizing run cancelled during preflight: %s", stopped)
+        if manifest is not None and output is not None:
+            _atomic_write(_runner_evidence(manifest, StopReason.CANCELLED, started), output)
+        return EXIT_STOPPED
     except SizingError as refusal:
         logger.warning("sizing run refused: %s", refusal.refusal.value)
         if output is None or refusal.refusal is Refusal.RUN_DIRECTORY_OCCUPIED:
@@ -579,7 +643,6 @@ def main(
         return EXIT_REFUSED
 
     _atomic_write(_started_evidence(manifest), output, STARTED_EVIDENCE_FILENAME)
-    guarded = _bounded_cancellation(manifest, check_cancelled, started)
     try:
         # Preflight consults the same hook the staging loop and the production
         # callback do, so a run already past its wall bound never starts work.

@@ -1,0 +1,21 @@
+id: "072"
+title: "Apply the sizing deadline during input verification"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on:
+  - "064"
+source_reference: .ai/plans/34-theiss-candidate-verification-readiness.md
+source_section: Next implementation batch
+description: "Current verify_inputs hashes every input before the cooperative deadline is constructed and does not stop a source that grows during that read."
+files:
+  - path: tests/dashboard_packages/theiss_sizing_cli.py
+  - path: tests/dashboard_packages/test_theiss_sizing_cli.py
+changes:
+  - "Construct the cooperative deadline immediately after accepting the manifest. Apply it during path checks and each chunk of input verification, including the limit and expected size checks. Reuse the staged-byte verification from 061 as the authoritative check before production preparation."
+  - "Emit typed nonzero evidence for early cancellation when a private report exists. Preserve outer hard timeout behavior."
+acceptance_criteria:
+  - "A controllable clock expiring during an input hash stops before the preparation adapter. A growing file cannot make the preflight read beyond its bound. All normal evidence and cleanup tests pass."
+tests_to_run:
+  - "Run test_theiss_sizing_cli.py and test_theiss_prepare_capacity.py in the Linux project test environment."
