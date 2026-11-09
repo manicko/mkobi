@@ -614,12 +614,21 @@ command that wires an accepted 045 capture into the 046 parity check:
    missing owned database configuration, a missing staging identity and a
    non-finite timeout. A refused run invokes no container at all.
 3. It binds both role commands to the same validated contract — the same
-   digest-pinned images, owned network, database coordinates and shared staging
-   volume — so no digest map is typed by hand and both probes receive identical
-   evidence.
+   digest-pinned images, owned network, database **coordinates** (`DATABASE__HOST`,
+   `PORT`, `DBNAME`, `USER`) and shared staging volume — so no digest map is typed
+   by hand and both probes receive identical evidence.
 4. It reports either `parity_ok` or `parity_failed` with the comparator's
-   stable reason codes. Database credentials travel only as forwarded `--env`
-   values and never appear in the report.
+   stable reason codes.
+
+**Credentials never appear in argv.** A database password is *not* forwarded as a
+`--env` pair, which is visible in `ps`. The operator instead supplies an
+`--env-file`: `ParityRequest.env_file` names it, and the command validates that
+the file exists, is mode `0600` and does not live inside the evidence tree before
+any probe starts. Both role commands then carry `--env-file <path>` — the *path*
+only. Docker reads the values itself, so no secret value reaches argv, the
+comparison document, or the logs; a credential offered as a value is refused
+(`credential_must_be_file`), and an unusable file is refused
+(`credential_file_invalid`).
 
 Candidate provisioning and authorization remain with Codex; this command
 verifies only what an operator supplies.

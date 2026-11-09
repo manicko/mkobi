@@ -68,6 +68,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -919,6 +920,7 @@ def role_run_command(
     *,
     candidate: RoleCandidate | None = None,
     transport: RoleTransport | None = None,
+    env_file: Path | None = None,
 ) -> list[str]:
     """The argv that runs one role probe inside its candidate image.
 
@@ -954,7 +956,9 @@ def role_run_command(
             )
         mount = ["--mount", f"type={'bind' if os.path.isabs(staging_source) else 'volume'},"
                  f"source={staging_source},target={staging_root}"]
-    environment = role_environment(candidate or RoleCandidate(role=role, image=image), staging_root)
+    environment = role_environment(
+        candidate or RoleCandidate(role=role, image=image), staging_root, env_file
+    )
     return [
         surface.docker,
         "run",
@@ -976,9 +980,9 @@ def role_run_command(
 
 
 # The only variables a role probe may be handed. Everything else inherits from
-# the caller and could silently replace the deployment's values. The database
-# entry is how the probe reads the observed migration head; it is passed through
-# to the container and never printed — the report has no field for it.
+# the caller and could silently replace the deployment's values. These are the
+# **non-secret** coordinates: they travel as ``--env`` pairs, which are visible
+# in ``ps`` and therefore must never carry a credential.
 ROLE_ENVIRONMENT_KEYS: Final[tuple[str, ...]] = (
     UPLOAD_TEMP_DIR_ENV,
     RELEASE_ARTIFACT_ID_ENV,
@@ -989,19 +993,56 @@ ROLE_ENVIRONMENT_KEYS: Final[tuple[str, ...]] = (
     "DATABASE__PORT",
     "DATABASE__DBNAME",
     "DATABASE__USER",
-    "DATABASE__PASSWORD",
 )
 
+# Secret variables. They are accepted by the same allow-list but are **never**
+# placed in argv: an operator-owned ``--env-file`` carries them, and Docker reads
+# that file itself, so no secret value ever appears on a command line, in the
+# comparison document or in the logs.
+ROLE_SECRET_KEYS: Final[tuple[str, ...]] = ("DATABASE__PASSWORD",)
 
-def role_environment(candidate: RoleCandidate, staging_root: str) -> list[str]:
-    """The ``--env`` pairs one role probe states, and nothing else.
+
+def validate_env_file(path: Path, *, report_root: Path | None = None) -> Path:
+    """Require an operator-owned secret file that nothing else can read.
+
+    The file must exist, be a regular file, be readable only by its owner
+    (``0o600``), and lie outside the evidence tree the run writes — a secret that
+    landed next to the published report would be published with it. Only the
+    **path** is later handed to Docker, and a path is not a secret.
+    """
+    resolved = path.resolve()
+    if not resolved.is_file():
+        raise ReleaseCheckError("the environment file does not exist")
+    mode = stat.S_IMODE(resolved.stat().st_mode)
+    if mode != 0o600:
+        raise ReleaseCheckError(
+            f"the environment file must be mode 0600, found {mode:04o}"
+        )
+    if report_root is not None:
+        root = report_root.resolve()
+        if resolved == root or root in resolved.parents:
+            raise ReleaseCheckError("the environment file must not live in the evidence tree")
+    return resolved
+
+
+def role_environment(
+    candidate: RoleCandidate,
+    staging_root: str,
+    env_file: Path | None = None,
+) -> list[str]:
+    """The non-secret ``--env`` pairs and, when given, the secret ``--env-file``.
 
     The probe runs outside the service entrypoint, so it must be told what the
     deployment tells the service: the shared staging root, the candidate's
-    artifact identity, and — when the caller supplies them — the database
-    coordinates that let it read the observed migration head. A value is passed
-    to the container and is never part of the evidence; a key outside the
-    allow-list is refused rather than leaked onto a command line.
+    artifact identity and the database coordinates that let it read the observed
+    migration head. Coordinates are non-secret and travel as ``--env`` pairs.
+
+    A **secret** never travels this way. Every ``DATABASE__PASSWORD`` in
+    ``database_environment`` is routed through ``env_file``, whose validated path
+    is passed as ``--env-file``; Docker reads the values itself, so argv, the
+    comparison document and the logs carry the path only. A secret offered
+    without an env file is refused rather than leaked onto a command line, and a
+    key outside the allow-lists is refused outright.
     """
     pairs: list[tuple[str, str]] = [(UPLOAD_TEMP_DIR_ENV, staging_root)]
     if candidate.artifact_id:
@@ -1012,14 +1053,27 @@ def role_environment(candidate: RoleCandidate, staging_root: str) -> list[str]:
         pairs.append(("MKOBI_STAGING_RUN_ID", candidate.staging_run_id))
     if candidate.staging_challenge:
         pairs.append(("MKOBI_STAGING_CHALLENGE", candidate.staging_challenge))
+    secrets: list[str] = []
     for key, value in candidate.database_environment.items():
-        if value:
-            pairs.append((key, value))
+        if not value:
+            continue
+        if key in ROLE_SECRET_KEYS:
+            secrets.append(key)
+            continue
+        if key not in ROLE_ENVIRONMENT_KEYS:
+            raise ReleaseCheckError(f"the role probe may not receive {key!r}")
+        pairs.append((key, value))
+    if secrets and env_file is None:
+        raise ReleaseCheckError(
+            "a role probe credential requires an operator-owned environment file"
+        )
     argv: list[str] = []
     for key, value in pairs:
         if key not in ROLE_ENVIRONMENT_KEYS:
             raise ReleaseCheckError(f"the role probe may not receive {key!r}")
         argv.extend(("--env", f"{key}={value}"))
+    if env_file is not None:
+        argv.extend(("--env-file", str(env_file)))
     return argv
 
 
@@ -1061,6 +1115,7 @@ def probe_role(
     *,
     transport: RoleTransport | None = None,
     runner: Callable[..., SubprocessResult] | None = None,
+    env_file: Path | None = None,
 ) -> RoleProbe:
     """Run one role probe, bounded, offline and with no checkout mount.
 
@@ -1071,7 +1126,9 @@ def probe_role(
     """
     surface = transport if transport is not None else RoleTransport()
     probe = candidate if candidate is not None else RoleCandidate(role=API_ROLE, image="mkobi-api")
-    command = role_run_command(probe.role, candidate=probe, transport=surface)
+    command = role_run_command(
+        probe.role, candidate=probe, transport=surface, env_file=env_file
+    )
     execute = runner if runner is not None else run_subprocess
     result = execute(
         command,
@@ -1102,6 +1159,7 @@ def collect_role_evidence(
     *,
     transport: RoleTransport | None = None,
     runner: Callable[..., SubprocessResult] | None = None,
+    env_file: Path | None = None,
 ) -> dict[str, object]:
     """Run one role probe and return its sanitised report.
 
@@ -1112,7 +1170,7 @@ def collect_role_evidence(
     """
     surface = transport if transport is not None else RoleTransport()
     probe = candidate if candidate is not None else RoleCandidate(role=API_ROLE, image="mkobi-api")
-    result = probe_role(probe, transport=surface, runner=runner)
+    result = probe_role(probe, transport=surface, runner=runner, env_file=env_file)
     if not result.report:
         raise ReleaseCheckError(
             f"the {probe.role} role probe reported no evidence; "
@@ -1453,15 +1511,17 @@ def _require_immutable_image(image: str) -> None:
 def role_commands(
     manifest: Mapping[str, object],
     candidates: Mapping[str, RoleCandidate] | None = None,
+    env_file: Path | None = None,
 ) -> dict[str, list[str]]:
     """The two exact commands Codex runs, one per role, with no checkout mount.
 
     The probe joins the deployment's own network, which is how it reads the
     observed migration head from the database the service uses; it still mounts
-    nothing and carries no credential in the report. When ``candidates`` supplies
-    a bound candidate per role (the parity command's own, validated contract),
-    both commands use exactly those candidates' database, staging and artifact
-    values instead of the manifest's bare image names.
+    nothing and carries no credential value. When ``candidates`` supplies a bound
+    candidate per role (the parity command's own, validated contract), both
+    commands use exactly those candidates' database, staging and artifact values
+    instead of the manifest's bare image names. A credential reaches the probe
+    only through ``--env-file``, whose path — not a secret — is what appears here.
     """
     surface = RoleTransport(
         network=str(manifest.get("network", RoleTransport().network)),
@@ -1474,6 +1534,7 @@ def role_commands(
             candidate=bound.get(role)
             or RoleCandidate(role=role, image=str(manifest[f"{role}_image"])),
             transport=surface,
+            env_file=env_file,
         )
         for role in ROLES
     }
@@ -2351,6 +2412,10 @@ class ParityPreflight(StrEnum):
     NETWORK_MISSING = "network_missing"
     DATABASE_MISSING = "database_missing"
     STAGING_MISSING = "staging_missing"
+    # A credential was supplied as a value instead of through the env file.
+    CREDENTIAL_MUST_BE_FILE = "credential_must_be_file"
+    # The operator's env file is missing, too permissive, or inside the evidence.
+    CREDENTIAL_FILE_INVALID = "credential_file_invalid"
     TIMEOUT_INVALID = "timeout_invalid"
 
 
@@ -2358,10 +2423,16 @@ class ParityPreflight(StrEnum):
 class ParityRequest:
     """Everything the operator states explicitly, with no hidden default.
 
-    ``owned_network`` and ``staging_source`` name the deployment's own network
-    and the staging volume both role containers share. ``database_environment``
-    carries only the ``DATABASE__*`` coordinates the probe needs; credentials
-    travel here, never in an argv token, a report or a log line.
+    ``network`` and ``staging_source`` name the deployment's own network and the
+    staging volume both role containers share. ``database_environment`` carries
+    the ``DATABASE__*`` **coordinates** (host, port, name, user), which are not
+    secret and travel as ``--env`` pairs.
+
+    A credential is stated by path, never by value: ``env_file`` is an
+    operator-owned file that Docker reads through ``--env-file``. It must exist,
+    be mode ``0600`` and lie outside the evidence tree; its **path** is the only
+    thing in argv, and no secret value ever reaches argv, the comparison
+    document or the logs.
     """
 
     evidence: Mapping[str, object]
@@ -2375,6 +2446,9 @@ class ParityRequest:
     staging_challenge: str
     timeout_s: float
     database_environment: Mapping[str, str]
+    env_file: Path | None = None
+    # The evidence tree the run publishes into; the env file must not live there.
+    evidence_root: Path | None = None
     editor_mode: str = EDITABLE_IMAGE_MODE
 
 
@@ -2432,6 +2506,19 @@ def parity_preflight(
         return ParityPreflight.DATABASE_MISSING, "the owned database coordinates are required"
     if not request.staging_source or not request.staging_run_id or not request.staging_challenge:
         return ParityPreflight.STAGING_MISSING, "the owned staging identity is required"
+    if any(key in ROLE_SECRET_KEYS for key in request.database_environment):
+        return (
+            ParityPreflight.CREDENTIAL_MUST_BE_FILE,
+            "a database credential must be supplied through the environment file",
+        )
+    if request.env_file is not None:
+        try:
+            validate_env_file(request.env_file, report_root=request.evidence_root)
+        except ReleaseCheckError:
+            return (
+                ParityPreflight.CREDENTIAL_FILE_INVALID,
+                "the environment file must exist, be mode 0600 and sit outside the evidence tree",
+            )
     return None
 
 
@@ -2490,13 +2577,14 @@ def parity_role_candidates(request: ParityRequest, manifest: Mapping[str, object
 def run_role_parity(
     request: ParityRequest,
     *,
-    collect: Callable[[RoleCandidate, RoleTransport], dict[str, object]] | None = None,
+    collect: Callable[[RoleCandidate, RoleTransport, Path | None], dict[str, object]] | None = None,
 ) -> ParityOutcome:
     """The one operator command: preflight, then two probes, then the verdict.
 
     ``collect`` is the existing role collector, injected for the command tests.
     It is called only after every preflight check passes, so a refusal provably
-    starts nothing.
+    starts nothing; it receives the validated environment-file path, never a
+    secret value.
     """
     refusal = parity_preflight(request)
     if refusal is not None:
@@ -2504,9 +2592,14 @@ def run_role_parity(
     manifest = parity_manifest(request)
     candidates = parity_role_candidates(request, manifest)
     transport = RoleTransport(network=request.network, timeout_s=request.timeout_s)
-    collector = collect or (lambda candidate, surface: collect_role_evidence(candidate, transport=surface))
+    env_file = request.env_file.resolve() if request.env_file is not None else None
+    collector = collect or (
+        lambda candidate, surface, secret_file: collect_role_evidence(
+            candidate, transport=surface, env_file=secret_file
+        )
+    )
     reports = {
-        role: collector(candidate, transport)
+        role: collector(candidate, transport, env_file)
         for role, candidate in candidates.items()
     }
     comparison = compare_role_reports(reports.get(API_ROLE), reports.get(WORKER_ROLE), manifest)

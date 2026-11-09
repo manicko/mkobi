@@ -1531,12 +1531,14 @@ def test_role_manifest_is_the_explicit_candidate_contract(tmp_path: Path) -> Non
         )
 
 
-def test_role_environment_passes_deployment_coordinates_but_no_report_value() -> None:
-    """The probe is told where the database is; the evidence never repeats it.
+def test_role_environment_passes_deployment_coordinates_but_no_report_value(tmp_path: Path) -> None:
+    """Coordinates travel as ``--env``; a credential never does.
 
     The observed migration head can only be read with the deployment's database
-    coordinates, so the command may carry them. Every other variable is refused,
-    and no report field echohes a supplied value.
+    coordinates, so the command may carry them. The password is different: it is
+    supplied through the operator's env file, so argv holds only that file's path
+    and never the value. Every other variable is refused, and no report field
+    echoes a supplied value.
     """
     coordinates = {
         "DATABASE__HOST": "db",
@@ -1545,25 +1547,64 @@ def test_role_environment_passes_deployment_coordinates_but_no_report_value() ->
         "DATABASE__USER": "mkobi_app",
         "DATABASE__PASSWORD": "deployment-secret",
     }
+    env_file = _owned_env_file(tmp_path, "DATABASE__PASSWORD=deployment-secret\n")
     candidate = check.RoleCandidate(
         role="api",
-        image="mkobi-api:release",
+        image="mkobi-api@sha256:" + "a" * 64,
         database_environment=coordinates,
         artifact_id="art",
         artifact_sha256="a" * 64,
     )
-    argv = check.role_environment(candidate, "/app/data/tmp_uploads")
+    argv = check.role_environment(candidate, "/app/data/tmp_uploads", env_file)
     joined = " ".join(argv)
     for key, value in coordinates.items():
-        assert f"{key}={value}" in joined
+        if key in check.ROLE_SECRET_KEYS:
+            assert f"{key}={value}" not in joined, "a credential reached argv"
+        else:
+            assert f"{key}={value}" in joined
+    # The path, not the secret, is what argv carries.
+    assert f"--env-file {env_file}" in joined
+    assert "deployment-secret" not in joined
     with pytest.raises(check.ReleaseCheckError, match="may not receive"):
         check.role_environment(
             check.RoleCandidate(role="api", image="x", database_environment={"AWS_SECRET_ACCESS_KEY": "s"}),
             "/app/data/tmp_uploads",
         )
+    # A credential with no env file is refused rather than leaked onto a command line.
+    with pytest.raises(check.ReleaseCheckError, match="environment file"):
+        check.role_environment(candidate, "/app/data/tmp_uploads")
     report = _role_evidence()
     assert "deployment-secret" not in json.dumps(report)
     assert "DATABASE__" not in json.dumps(_parity(report, _role_evidence(role="worker")))
+
+
+def _owned_env_file(tmp_path: Path, content: str) -> Path:
+    """An operator-owned env file with the required ``0600`` mode."""
+    path = tmp_path / "operator.env"
+    path.write_text(content, encoding="utf-8")
+    path.chmod(0o600)
+    return path
+
+
+def test_the_env_file_is_validated_before_any_probe(tmp_path: Path) -> None:
+    """An env file that is missing, too permissive or inside the evidence is refused."""
+    good = _owned_env_file(tmp_path, "DATABASE__PASSWORD=x\n")
+    assert check.validate_env_file(good) == good.resolve()
+
+    permissive = tmp_path / "permissive.env"
+    permissive.write_text("DATABASE__PASSWORD=x\n", encoding="utf-8")
+    permissive.chmod(0o644)
+    with pytest.raises(check.ReleaseCheckError, match="0600"):
+        check.validate_env_file(permissive)
+
+    with pytest.raises(check.ReleaseCheckError, match="does not exist"):
+        check.validate_env_file(tmp_path / "absent.env")
+
+    report_root = tmp_path / "evidence"
+    report_root.mkdir()
+    inside = _owned_env_file(report_root, "DATABASE__PASSWORD=x\n")
+    with pytest.raises(check.ReleaseCheckError, match="evidence tree"):
+        check.validate_env_file(inside, report_root=report_root)
 
 
 def test_pinned_migration_head_is_the_tracked_head_revision() -> None:
@@ -1899,12 +1940,17 @@ class DockerSpy:
 
     def __init__(self, reports: dict[str, dict[str, object]] | None = None) -> None:
         self.calls: list[tuple[check.RoleCandidate, check.RoleTransport]] = []
+        self.env_files: list[Path | None] = []
         self._reports = reports
 
     def __call__(
-        self, candidate: check.RoleCandidate, transport: check.RoleTransport
+        self,
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
     ) -> dict[str, object]:
         self.calls.append((candidate, transport))
+        self.env_files.append(env_file)
         if self._reports is None:
             raise AssertionError("docker must not be invoked for a refused run")
         return self._reports[candidate.role]
@@ -2021,20 +2067,70 @@ def test_the_bound_commands_need_no_hand_edited_digest_map() -> None:
         ]
 
 
-def test_no_credential_reaches_the_comparison_document() -> None:
-    """A database password is forwarded to the probe but never published."""
+def test_no_credential_reaches_the_comparison_document(tmp_path: Path) -> None:
+    """A database password is in **neither** argv nor the comparison document.
+
+    The credential travels only through the operator's ``--env-file``; the file
+    path is what the command carries, and the value never appears in argv, the
+    comparison document or the collector's arguments.
+    """
     secret = "s3cr3t-value-067"
+    env_file = _owned_env_file(tmp_path, f"DATABASE__PASSWORD={secret}\n")
     request = _parity_request(
-        database_environment={"DATABASE__HOST": "db", "DATABASE__PASSWORD": secret},
+        database_environment={"DATABASE__HOST": "db"},
+        env_file=env_file,
     )
     manifest = check.parity_manifest(request)
     candidates = check.parity_role_candidates(request, manifest)
-    commands = check.role_commands(manifest, candidates)
-    # Forwarded as a named environment value, which is the only place it appears.
-    assert f"DATABASE__PASSWORD={secret}" in commands[check.API_ROLE]
+    commands = check.role_commands(manifest, candidates, env_file)
+    joined = " ".join(token for command in commands.values() for token in command)
+
+    # The secret is in neither the argv nor any ``--env`` pair.
+    assert secret not in joined
+    assert "DATABASE__PASSWORD=" not in joined
+    # The path is what is passed, and it is the validated absolute path.
+    assert f"--env-file {env_file.resolve()}" in joined
+
     reports = {
         check.API_ROLE: _role_evidence(role="api"),
         check.WORKER_ROLE: _role_evidence(role="worker"),
     }
-    document = check.run_role_parity(request, collect=DockerSpy(reports)).as_document()
+    spy = DockerSpy(reports)
+    document = check.run_role_parity(request, collect=spy).as_document()
     assert secret not in json.dumps(document)
+    # Both roles received the validated file path, never a value.
+    assert spy.env_files == [env_file.resolve(), env_file.resolve()]
+
+
+def test_a_password_in_the_environment_value_is_refused(tmp_path: Path) -> None:
+    """A credential supplied as a value is refused instead of leaking to argv."""
+    request = _parity_request(
+        database_environment={"DATABASE__HOST": "db", "DATABASE__PASSWORD": "oops"},
+        env_file=_owned_env_file(tmp_path, "DATABASE__PASSWORD=oops\n"),
+    )
+    outcome = check.run_role_parity(request, collect=DockerSpy())
+    assert outcome.outcome == "preflight_refused"
+    assert outcome.preflight is check.ParityPreflight.CREDENTIAL_MUST_BE_FILE
+
+
+@pytest.mark.parametrize("kind", ["missing", "permissive", "inside-evidence"])
+def test_an_invalid_env_file_is_refused_before_any_probe(tmp_path: Path, kind: str) -> None:
+    """A missing, world-readable or evidence-resident env file refuses the run."""
+    evidence_root: Path | None = None
+    if kind == "missing":
+        path = tmp_path / "absent.env"
+    elif kind == "permissive":
+        path = tmp_path / "permissive.env"
+        path.write_text("DATABASE__PASSWORD=x\n", encoding="utf-8")
+        path.chmod(0o644)
+    else:
+        evidence_root = tmp_path / "reports"
+        evidence_root.mkdir()
+        path = _owned_env_file(evidence_root, "DATABASE__PASSWORD=x\n")
+    spy = DockerSpy()
+    outcome = check.run_role_parity(
+        _parity_request(env_file=path, evidence_root=evidence_root), collect=spy
+    )
+    assert outcome.outcome == "preflight_refused"
+    assert outcome.preflight is check.ParityPreflight.CREDENTIAL_FILE_INVALID
+    assert spy.calls == []
