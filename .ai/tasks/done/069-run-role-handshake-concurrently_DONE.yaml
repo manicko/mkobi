@@ -1,0 +1,22 @@
+id: "069"
+title: "Run the paired role probes under one deadline"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: critical
+depends_on:
+  - "067"
+source_reference: .ai/plans/34-theiss-candidate-verification-readiness.md
+source_section: Next implementation batch
+description: "`run_role_parity` collects API to completion before starting worker, but the API waits for the worker during its staging handshake."
+files:
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+changes:
+  - "Start both role commands before awaiting either result. Use one finite run deadline, preserve role-labelled outcomes and settle both owned commands on any refusal or timeout."
+  - "Remove only the current handshake's challenge and response on success or failure. Preserve the per-run namespace and the source-free image boundary."
+acceptance_criteria:
+  - "A regression invokes run_role_parity with a collector whose API cannot finish until the worker starts. It fails under the old serial implementation and succeeds with the real bounded pair."
+  - "A disposable two-container run exercises the operator path, not the handshake helper alone. Timeout and peer failure leave no active owned probe and report a sanitized verdict."
+tests_to_run:
+  - "Run test_theiss_installed_release_check.py in the Linux test environment and the disposable same-volume operator-path proof."

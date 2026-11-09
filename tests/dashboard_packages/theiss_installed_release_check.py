@@ -72,7 +72,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import uuid
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -212,6 +214,9 @@ class RoleParityFailure(StrEnum):
     # A role reported no evidence that it took part in the cross-role exchange.
     STAGING_HANDOFF_MISSING = "staging_handoff_missing"
     MANIFEST_MISMATCH = "manifest_mismatch"
+    # A role probe returned no verdict: it refused, or it outlived the run bound.
+    PROBE_REFUSED = "probe_refused"
+    PROBE_TIMEOUT = "probe_timeout"
 
 
 # The exact verdict each role reports only after taking part in the shared
@@ -2367,6 +2372,7 @@ __all__ = [
     "ParityOutcome",
     "ParityPreflight",
     "ParityRequest",
+    "ParityRun",
     "parity_preflight",
     "parity_role_candidates",
     "run_role_parity",
@@ -2417,6 +2423,19 @@ class ParityPreflight(StrEnum):
     # The operator's env file is missing, too permissive, or inside the evidence.
     CREDENTIAL_FILE_INVALID = "credential_file_invalid"
     TIMEOUT_INVALID = "timeout_invalid"
+
+
+class ParityRun(StrEnum):
+    """The distinct outcome of one paired run, before or after the probes.
+
+    ``PARITY_TIMEOUT`` is separate from ``PARITY_FAILED`` so an operator can
+    tell a pair that disagreed from a pair that never settled under its bound.
+    """
+
+    PREFLIGHT_REFUSED = "preflight_refused"
+    PARITY_OK = "parity_ok"
+    PARITY_FAILED = "parity_failed"
+    PARITY_TIMEOUT = "parity_timeout"
 
 
 @dataclass(frozen=True)
@@ -2574,21 +2593,152 @@ def parity_role_candidates(request: ParityRequest, manifest: Mapping[str, object
     }
 
 
+def _handshake_references() -> tuple[str, str]:
+    """The current handshake's own challenge and response references.
+
+    They are relative to one run's ``BatchStaging`` namespace, so removing them
+    can never reach another run's files or any unrelated staging data.
+    """
+    namespace = "handshake"
+    return namespace + "/challenge", namespace + "/response"
+
+
+def _remove_current_handshake(staging_source: str, run_id: str) -> None:
+    """Remove only this run's challenge and response after both probes settle.
+
+    A role container removes its own pair on the happy path, and on failure the
+    API half may not have reached that point. When the operator named an
+    absolute host directory as the shared staging source, this command can and
+    must clear that run's pair through the same ``BatchStaging`` guard the
+    probe uses. A named volume is reachable only inside the containers, so it is
+    left to them; this never mounts, opens or recurses into the volume.
+    """
+    if not os.path.isabs(staging_source):
+        return
+    from mkobi.utils.batch_staging import BatchStaging
+
+    staging = BatchStaging(staging_source, uuid.UUID(run_id))
+    for reference in _handshake_references():
+        try:
+            staging.remove(reference)
+        except (OSError, AppException):
+            logger.warning("could not remove this run's staging handshake file")
+
+
+def _probe_pair(
+    candidates: Mapping[str, RoleCandidate],
+    transport: RoleTransport,
+    env_file: Path | None,
+    collector: Callable[[RoleCandidate, RoleTransport, Path | None], dict[str, object]],
+    deadline: float,
+) -> tuple[dict[str, dict[str, object]], dict[str, str], list[str]]:
+    """Start every role probe, then settle the whole pair under one deadline.
+
+    Both probes are started **before** either is awaited, because the API's
+    staging handshake waits for the worker to answer it. Each probe is joined
+    only until the one shared ``deadline``; a probe still running then is
+    reported as timed out rather than allowed to hold the command open.
+
+    Returns the settled reports by role, the role-labelled failure of each probe
+    that did not produce a report (``refused`` or ``timeout``), and the roles
+    whose probe could not be settled in time.
+    """
+    reports: dict[str, dict[str, object]] = {}
+    failures: dict[str, str] = {}
+    guard = threading.Lock()
+
+    def run_role(role: str, candidate: RoleCandidate) -> None:
+        try:
+            report = collector(candidate, transport, env_file)
+        except ReleaseCheckError:
+            failure = RoleParityFailure.PROBE_REFUSED.value
+            logger.warning("the %s role probe refused to report evidence", role)
+        except Exception as error:  # noqa: BLE001 - every probe failure is typed below
+            failure = RoleParityFailure.PROBE_REFUSED.value
+            logger.warning("the %s role probe failed: %s", role, type(error).__name__)
+        else:
+            with guard:
+                reports[role] = report
+            return
+        with guard:
+            failures[role] = failure
+
+    threads: dict[str, threading.Thread] = {}
+    for role, candidate in candidates.items():
+        thread = threading.Thread(
+            target=run_role,
+            args=(role, candidate),
+            name=f"role-probe-{role}",
+            daemon=True,
+        )
+        threads[role] = thread
+        thread.start()
+
+    unsettled: list[str] = []
+    for role, thread in threads.items():
+        remaining = deadline - time.monotonic()
+        thread.join(max(0.0, remaining))
+        if thread.is_alive():
+            unsettled.append(role)
+            with guard:
+                failures[role] = RoleParityFailure.PROBE_TIMEOUT.value
+    return reports, failures, unsettled
+
+
+def _pair_failure_comparison(
+    failures: Mapping[str, str],
+    unsettled: Sequence[str],
+    manifest: Mapping[str, object],
+) -> dict[str, object]:
+    """The sanitized verdict of a pair whose probes did not both report.
+
+    It carries stable reason codes, the roles that could not report, and the
+    candidate identity the pair was judged against — never a host path, a
+    credential or a staging challenge.
+    """
+    reasons = sorted({failure for failure in failures.values()})
+    comparison: dict[str, object] = {
+        "ok": False,
+        "reasons": reasons,
+        "failed_roles": sorted(failures),
+        "evidence": {"identity": _manifest_identity(manifest)},
+    }
+    if RoleParityFailure.PROBE_REFUSED.value in reasons:
+        comparison["refused_roles"] = sorted(
+            role for role, failure in failures.items() if failure == RoleParityFailure.PROBE_REFUSED.value
+        )
+    if RoleParityFailure.PROBE_TIMEOUT.value in reasons:
+        comparison["timed_out_roles"] = sorted(
+            role for role, failure in failures.items() if failure == RoleParityFailure.PROBE_TIMEOUT.value
+        )
+    if unsettled:
+        logger.warning("the role probes for %s did not settle within the run bound", ", ".join(unsettled))
+    return comparison
+
+
 def run_role_parity(
     request: ParityRequest,
     *,
     collect: Callable[[RoleCandidate, RoleTransport, Path | None], dict[str, object]] | None = None,
 ) -> ParityOutcome:
-    """The one operator command: preflight, then two probes, then the verdict.
+    """The one operator command: preflight, then two concurrent probes, then the verdict.
 
     ``collect`` is the existing role collector, injected for the command tests.
     It is called only after every preflight check passes, so a refusal provably
     starts nothing; it receives the validated environment-file path, never a
     secret value.
+
+    Both role probes are started before either is awaited: the API's staging
+    handshake cannot complete until the worker answers, so collecting the API to
+    completion first would wait out the handshake bound and refuse a pair that
+    would otherwise pass. One finite deadline — the request's own bound — covers
+    both probes, and the run always settles them, removes only this run's own
+    handshake pair once both have settled, and reports a role-labelled,
+    sanitized verdict.
     """
     refusal = parity_preflight(request)
     if refusal is not None:
-        return ParityOutcome(outcome="preflight_refused", preflight=refusal[0])
+        return ParityOutcome(outcome=ParityRun.PREFLIGHT_REFUSED, preflight=refusal[0])
     manifest = parity_manifest(request)
     candidates = parity_role_candidates(request, manifest)
     transport = RoleTransport(network=request.network, timeout_s=request.timeout_s)
@@ -2598,12 +2748,30 @@ def run_role_parity(
             candidate, transport=surface, env_file=secret_file
         )
     )
-    reports = {
-        role: collector(candidate, transport, env_file)
-        for role, candidate in candidates.items()
-    }
+    deadline = time.monotonic() + request.timeout_s
+    reports: dict[str, dict[str, object]] = {}
+    failures: dict[str, str] = {}
+    unsettled: list[str] = []
+    try:
+        reports, failures, unsettled = _probe_pair(
+            candidates, transport, env_file, collector, deadline
+        )
+    finally:
+        # Success or failure, only this run's own pair is cleared, and its
+        # per-run namespace and unrelated staging data are preserved.
+        _remove_current_handshake(request.staging_source, request.staging_run_id)
+    if failures:
+        timed_out_only = all(
+            failure == RoleParityFailure.PROBE_TIMEOUT.value for failure in failures.values()
+        )
+        return ParityOutcome(
+            outcome=ParityRun.PARITY_TIMEOUT if timed_out_only else ParityRun.PARITY_FAILED,
+            comparison=_pair_failure_comparison(failures, unsettled, manifest),
+        )
     comparison = compare_role_reports(reports.get(API_ROLE), reports.get(WORKER_ROLE), manifest)
     return ParityOutcome(
-        outcome="parity_ok" if comparison["ok"] else "parity_failed",
+        outcome=ParityRun.PARITY_OK if comparison["ok"] else ParityRun.PARITY_FAILED,
         comparison=comparison,
     )
+
+

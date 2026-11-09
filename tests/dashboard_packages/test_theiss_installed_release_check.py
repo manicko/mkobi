@@ -21,6 +21,7 @@ import io
 import json
 import os
 import sys
+import threading
 import time
 import uuid
 import zipfile
@@ -2219,3 +2220,241 @@ def test_a_stale_challenge_from_a_prior_run_cannot_pass(
     if run_two_challenge.exists():
         assert run_two_challenge.read_text(encoding="utf-8") == second.staging_challenge
     assert unrelated.read_text(encoding="utf-8") == "survives"
+
+
+# --- The paired probes run under one deadline (069) --------------------------
+
+
+# A short handoff bound, so a role left waiting on its peer fails fast instead
+# of stalling the suite.
+HANDSHAKE_WAIT_S = "0.3"
+# How long the tests allow one probe to wait for its peer to *start*.
+STARTS_WITHIN_S = 3.0
+
+
+def _own_handshake_files(shared: Path, run_id: str) -> list[Path]:
+    """The current run's own challenge/response files, wherever they survive."""
+    from mkobi.utils.batch_staging import BatchStaging
+
+    root = BatchStaging(shared, uuid.UUID(run_id)).root / "handshake"
+    return [root / name for name in ("challenge", "response") if (root / name).exists()]
+
+
+def _container_generator(
+    handshake: Callable[..., dict[str, object]],
+    shared: Path,
+) -> Callable[..., check.SubprocessResult]:
+    """A runner whose probe argv completes only when its peer probe has started.
+
+    It stands in for the two role containers on one shared volume: the API probe
+    performs the API half of the handshake and the worker probe the worker half.
+    The API half cannot succeed alone, so a run that collects the API before it
+    starts the worker waits out the handoff bound and prints nothing.
+    """
+
+    def runner(
+        command: list[str], *, timeout_s: float, environment: object, cwd: Path
+    ) -> check.SubprocessResult:
+        from mkobi.utils.batch_staging import BatchStaging
+
+        role = command[command.index(check.ROLE_SCRIPT) + 1]
+        run_id = next(
+            token.split("=", 1)[1]
+            for token in command
+            if token.startswith("MKOBI_STAGING_RUN_ID=")
+        )
+        challenge = next(
+            token.split("=", 1)[1]
+            for token in command
+            if token.startswith("MKOBI_STAGING_CHALLENGE=")
+        )
+        staging = handshake(BatchStaging, str(shared), role, run_id, challenge)
+        if not staging["ok"]:
+            # A probe that never completed its half printed no evidence.
+            return check.SubprocessResult(1, "", "no handoff", timed_out=False)
+        report = json.dumps(
+            _role_evidence(
+                role=role,
+                staging_ok=True,
+                staging_detail=str(staging["detail"]),
+            )
+        )
+        return check.SubprocessResult(0, f"{check.ROLE_MARKER}{report}", "", timed_out=False)
+
+    return runner
+
+
+def test_the_api_probe_cannot_finish_until_the_worker_starts() -> None:
+    """The operator command starts both probes before awaiting either.
+
+    Each probe refuses to answer until its peer has *started*. A command that
+    collects the API to completion first can never let the pair exchange, so the
+    API probe times out waiting; the fixed command starts the worker while the
+    API is still waiting, so the shared exchange completes and both roles report
+    their own verdicts.
+    """
+    arrived = threading.Barrier(2, timeout=STARTS_WITHIN_S)
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        # Both probes must be in flight at once for the barrier to open.
+        arrived.wait()
+        return _role_evidence(role=candidate.role)
+
+    outcome = check.run_role_parity(_parity_request(), collect=collect)
+
+    assert outcome.outcome == check.ParityRun.PARITY_OK, outcome.comparison
+    evidence = outcome.comparison["evidence"]
+    assert evidence[check.API_ROLE]["staging"]["detail"] == check.STAGING_HANDOFF_VERDICTS[check.API_ROLE]
+    assert evidence[check.WORKER_ROLE]["staging"]["detail"] == check.STAGING_HANDOFF_VERDICTS[check.WORKER_ROLE]
+
+
+def test_the_operator_path_completes_the_real_pair_on_one_shared_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``run_role_parity`` itself — not the helper — completes the shared exchange.
+
+    The collector is ``collect_role_evidence``, built by a runner that stands in
+    for two containers on the owned staging volume, so this exercises the
+    operator command end to end: preflight, the shared handshake, the comparison
+    and the per-run cleanup.
+    """
+    shared = tmp_path / "volume-operator"
+    shared.mkdir()
+    monkeypatch.setenv("MKOBI_STAGING_WAIT_S", HANDSHAKE_WAIT_S)
+    handshake = _handshake_function(monkeypatch)
+    runner = _container_generator(handshake, shared)
+
+    def collector(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        return check.collect_role_evidence(
+            candidate, transport=transport, runner=runner, env_file=env_file
+        )
+
+    request = _parity_request()
+
+    outcome = check.run_role_parity(request, collect=collector)
+
+    assert outcome.outcome == check.ParityRun.PARITY_OK, outcome.comparison
+    # The real pair removed only its own challenge and response.
+    assert _own_handshake_files(shared, request.staging_run_id) == []
+    # Nothing outside this run's own namespace was written except the stable
+    # lock the staging guard keeps outside a removable namespace.
+    from mkobi.utils.batch_staging import BatchStaging
+
+    own_root = BatchStaging(shared, uuid.UUID(request.staging_run_id)).root
+    lock_root = shared / "batch_locks"
+    written = [path for path in shared.rglob("*") if path.is_file()]
+    assert written, "the shared exchange must have written through the staging guard"
+    assert all(
+        path.is_relative_to(own_root) or path.is_relative_to(lock_root) for path in written
+    )
+
+
+def test_a_refused_peer_settles_both_probes_and_reports_a_sanitized_verdict(
+    tmp_path: Path,
+) -> None:
+    """A peer failure starts both probes, settles both, and starts no replacement.
+
+    The API probe is still running when the worker refuses, so an implementation
+    that returns on the first failure would leave the API probe active. The run
+    must settle it, report ``parity_failed`` with a role-labelled stable reason,
+    and keep host paths, the challenge and the credential out of the document.
+    """
+    secret = "s3cr3t-pair-value"
+    env_file = _owned_env_file(tmp_path, f"DATABASE__PASSWORD={secret}\n")
+    api_running = threading.Event()
+    api_settled = threading.Event()
+    worker_refused = threading.Event()
+    started: list[str] = []
+    settled: list[str] = []
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        started.append(candidate.role)
+        try:
+            if candidate.role == check.API_ROLE:
+                api_running.set()
+                worker_refused.wait(timeout=STARTS_WITHIN_S)
+                time.sleep(0.05)
+                api_settled.set()
+                return _role_evidence(role=candidate.role)
+            assert api_running.wait(timeout=STARTS_WITHIN_S), "the API probe must be in flight"
+            worker_refused.set()
+            raise check.ReleaseCheckError("the worker refused the challenge")
+        finally:
+            settled.append(candidate.role)
+
+    request = _parity_request(staging_challenge="c0ffee", env_file=env_file)
+
+    outcome = check.run_role_parity(request, collect=collect)
+
+    assert outcome.outcome == check.ParityRun.PARITY_FAILED
+    assert check.RoleParityFailure.PROBE_REFUSED.value in outcome.comparison["reasons"]
+    assert outcome.comparison["refused_roles"] == [check.WORKER_ROLE]
+    assert sorted(started) == sorted([check.API_ROLE, check.WORKER_ROLE])
+    assert sorted(settled) == sorted([check.API_ROLE, check.WORKER_ROLE]), (
+        "a refused pair must settle both owned probes"
+    )
+    assert api_settled.is_set(), "the API probe must not be left active"
+    document = json.dumps(outcome.as_document())
+    assert secret not in document
+    assert str(tmp_path) not in document
+    assert request.staging_challenge not in document
+
+
+def _blocking_collector(
+    seen: list[str], *, settle_within_s: float = 0.6
+) -> Callable[..., dict[str, object]]:
+    """A collector whose probes outlive the pair deadline but stay bounded.
+
+    Like a real probe, each call is internally bounded: it settles on its own
+    after ``settle_within_s``. That makes the probe *slower* than the pair
+    deadline while still leaving the process clean, so a command that waits for
+    the probes instead of its own deadline overshoots it.
+    """
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        seen.append(candidate.role)
+        time.sleep(settle_within_s)
+        return _role_evidence(role=candidate.role)
+
+    return collect
+
+
+def test_one_finite_deadline_bounds_the_pair() -> None:
+    """A probe pair slower than its deadline stops at the deadline, sanitized.
+
+    The deadline is the request's own finite bound; the run must not wait for a
+    probe beyond it, must start both probes first, and must report a stable
+    ``probe_timeout`` verdict naming the roles with no host path in it.
+    """
+    seen: list[str] = []
+    request = _parity_request(timeout_s=0.1)
+
+    started = time.monotonic()
+    outcome = check.run_role_parity(
+        request, collect=_blocking_collector(seen, settle_within_s=2.0)
+    )
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 1.5, f"the pair ran for {elapsed:.1f}s, beyond its 0.1s deadline"
+    assert outcome.outcome == check.ParityRun.PARITY_TIMEOUT
+    assert outcome.comparison["reasons"] == [check.RoleParityFailure.PROBE_TIMEOUT.value]
+    assert sorted(outcome.comparison["timed_out_roles"]) == sorted([check.API_ROLE, check.WORKER_ROLE])
+    # Both probes were started before the deadline was judged.
+    assert sorted(seen) == sorted([check.API_ROLE, check.WORKER_ROLE])
+    assert str(Path.cwd()) not in json.dumps(outcome.as_document())
