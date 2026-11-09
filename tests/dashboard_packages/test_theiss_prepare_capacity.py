@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -504,17 +505,48 @@ def test_an_injected_setup_failure_removes_the_private_child(
     assert survivors == [], f"the private scratch child leaked: {survivors}"
 
 
-def test_a_cleanup_failure_after_successful_preparation_is_a_stopped_report(
+def _obstruct_scratch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Materialise a real undeletable child inside every allocated scratch child.
+
+    A directory whose parent mode is ``0500`` cannot be removed by a non-root
+    process, so ``shutil.rmtree`` genuinely fails and ``_remove_scratch`` earns
+    ``CleanupState.FAILED`` from the filesystem rather than from a mock. The
+    obstruction is created as soon as the private child exists.
+    """
+    real_allocate = adapter.allocate_scratch
+
+    def allocate(workspace: Path | None) -> Path:
+        scratch = real_allocate(workspace)
+        blocked = scratch / "blocked"
+        blocked.mkdir()
+        (blocked / "held").write_text("undeletable", encoding="utf-8")
+        blocked.chmod(0o500)
+        return scratch
+
+    monkeypatch.setattr(adapter, "allocate_scratch", allocate)
+
+
+def _release_obstructions(root: Path) -> None:
+    """Undo the mode so the temporary directory can be cleaned up afterwards."""
+    for blocked in list(root.rglob("blocked")):
+        blocked.chmod(0o700)
+
+
+def test_a_real_undeletable_child_earns_the_cleanup_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A surviving private child outranks a successful preparation.
+    """A genuinely undeletable child produces ``CleanupState.FAILED``.
 
-    ``prepare_batch`` is allowed to run to completion, then the removal is made to
-    fail. The report must be stopped with the cleanup reason, keep the sanitized
-    partial metrics, and never claim a complete charge.
+    The obstruction is a directory the process may not remove (parent mode 0500,
+    non-root runner), not a patched return value: ``shutil.rmtree`` really fails,
+    the child really survives, and the report is stopped even though preparation
+    succeeded.
     """
+    if os.geteuid() == 0:  # pragma: no cover - root ignores the directory mode
+        pytest.skip("running as root: a directory mode cannot block removal")
     paths = write_inventory(tmp_path / "inventory", (shared_key_payload("100"),))
     scratch_parent = tmp_path / "scratch"
+    _obstruct_scratch(monkeypatch)
     real_prepare = adapter.prepare_batch
     prepared: list[object] = []
 
@@ -524,16 +556,17 @@ def test_a_cleanup_failure_after_successful_preparation_is_a_stopped_report(
         return batch
 
     monkeypatch.setattr(adapter, "prepare_batch", prepare)
-    monkeypatch.setattr(adapter, "_remove_scratch", lambda scratch: adapter.CleanupState.FAILED)
-
-    report = adapter.prepare_capacity(
-        paths, settings=settings(), scratch_parent=scratch_parent
-    )
+    try:
+        report = adapter.prepare_capacity(
+            paths, settings=settings(), scratch_parent=scratch_parent
+        )
+    finally:
+        _release_obstructions(scratch_parent)
 
     assert prepared, "preparation must actually have succeeded before the cleanup failed"
+    assert report.cleanup is adapter.CleanupState.FAILED, "the failure must be earned"
     assert report.state is adapter.CapacityState.STOPPED
     assert report.stop is adapter.CapacityStop.CLEANUP_FAILED
-    assert report.cleanup is adapter.CleanupState.FAILED
     # The sanitized partial metrics survive: the run measured something.
     assert report.compressed_total > 0
     assert report.scratch_high_water_bytes > 0
