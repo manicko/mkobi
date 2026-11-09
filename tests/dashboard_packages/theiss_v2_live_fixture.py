@@ -946,15 +946,30 @@ def _scoped_counts(scope: BudgetScope, raw: Any, chart_ids: tuple[str, ...]) -> 
     }
 
 
-def _combined_result(raw: Any) -> None:
+def _combined_result(raw: Any, complete_combined: int) -> None:
+    """Require the combined read to be a real, properly-limited prefix.
+
+    The server enforces the row budget as a running total across charts, so a
+    combined read that trips the limit after some charts still returns the rows it
+    accumulated before the limit (``0 <= returned < complete``). Requiring zero
+    rows would be unattainable on a live server. A read that returns the complete
+    set (``returned >= complete``) never tripped the limit and cannot certify it.
+    """
     if not isinstance(raw, dict):
         raise RowBudgetRefused(f"{BudgetScope.COMBINED.value} result is missing")
     if raw.get("output_limit_reached") is not True:
         raise RowBudgetRefused(f"{BudgetScope.COMBINED.value} did not hit its output limit")
-    if raw.get("total_returned_rows", 0) != 0:
+    returned = raw.get("total_returned_rows")
+    if isinstance(returned, bool) or not isinstance(returned, int) or returned < 0:
         raise RowBudgetRefused(
-            f"{BudgetScope.COMBINED.value} reports rows despite its output limit"
+            f"{BudgetScope.COMBINED.value} reports no usable returned-row total"
         )
+    if returned >= complete_combined:
+        raise RowBudgetRefused(
+            f"{BudgetScope.COMBINED.value} returned {returned} rows of a complete "
+            f"{complete_combined}-row set; the read was not limited"
+        )
+
 
 
 def _validated_capture(
@@ -983,7 +998,10 @@ def _validated_capture(
         scope: _scoped_counts(scope, results[scope.value], chart_sets[scope])
         for scope in SCOPED_BUDGET_SCOPES
     }
-    _combined_result(results[BudgetScope.COMBINED.value])
+    complete_combined = sum(
+        sum(counts.values()) for counts in scopes.values()
+    )
+    _combined_result(results[BudgetScope.COMBINED.value], complete_combined)
     return BudgetCapture(
         generation=dict(generation),
         market=list(scopes[BudgetScope.MARKET].values()),

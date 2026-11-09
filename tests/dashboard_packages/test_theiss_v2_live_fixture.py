@@ -717,16 +717,32 @@ class _CaptureClient:
             "output_limit_reached": False,
         }
 
-    def _limited(self, chart_ids: list[str]) -> dict[str, Any]:
-        charts = [
-            {"chart_id": chart_id, "status": "output_limit",
-             "returned_row_count": 0, "true_row_count": 40_000}
-            for chart_id in chart_ids
-        ]
+    def _limited(self, chart_ids: list[str], returned_total: int | None = None) -> dict[str, Any]:
+        """A combined read that trips the row budget as a running total.
+
+        The server keeps accumulating rows per chart until the total is exceeded,
+        so the returned charts are a prefix: the first charts are complete and the
+        rest carry zero rows. ``returned_total`` defaults to half the complete set,
+        a proper prefix of the captured rows.
+        """
+        if returned_total is None:
+            complete = sum(sum(counts.values()) for counts in self.rows.values())
+            returned_total = max(complete // 2, 1)
+        remaining = returned_total
+        charts: list[dict[str, Any]] = []
+        for chart_id in chart_ids:
+            rows = min(remaining, 15)
+            remaining -= rows
+            charts.append({
+                "chart_id": chart_id,
+                "status": "output_limit" if rows else "skipped",
+                "returned_row_count": rows,
+                "true_row_count": 40_000,
+            })
         return {
             **self._envelope(self.bodies[-1]),
             "charts": charts,
-            "total_returned_rows": 0,
+            "total_returned_rows": returned_total,
             "output_limit_reached": True,
         }
 
@@ -857,7 +873,7 @@ def test_the_interval_derivation_is_independent_of_the_packaged_defaults() -> No
         ("missing_generation", None),
         ("missing_combined", None),
         ("combined_not_ours", None),
-        ("combined_reports_rows", None),
+        ("combined_not_limited", None),
     ],
 )
 def test_a_bad_capture_cannot_certify_a_budget(mutation: str, reason: str | None) -> None:
@@ -892,13 +908,59 @@ def test_a_bad_capture_cannot_certify_a_budget(mutation: str, reason: str | None
         results["combined"] = {}
     elif mutation == "combined_not_ours":
         results["combined"] = {"output_limit_reached": False}
-    elif mutation == "combined_reports_rows":
+    elif mutation == "combined_not_limited":
+        # A read that returns the complete set never tripped the row budget.
         results["combined"] = {
             "output_limit_reached": True,
             "generation": dict(CAPTURE_GENERATION),
-            "total_returned_rows": 5,
+            "total_returned_rows": sum(results["market"]) + sum(results["structure"]),
         }
     with pytest.raises(fixture.RowBudgetRefused):
+        fixture.derive_row_budget(results, expected_generation=CAPTURE_GENERATION)
+
+
+def test_a_running_total_combined_read_is_accepted() -> None:
+    """A limited combined read that returns the rows it accumulated still certifies.
+
+    The server accumulates rows per chart until the budget trips, so the combined
+    read returns a proper prefix (rows ``8, 8, 8, 15, 6, 0, ...`` — 45 of 101 200),
+    never zero. Requiring zero would refuse what a live server actually produces.
+    """
+    results, _client, manifest = _capture()
+    running_total = [8, 8, 8, 15, 6, 0, 0, 0, 0, 0, 0]
+    results["combined"] = {
+        "output_limit_reached": True,
+        "generation": dict(CAPTURE_GENERATION),
+        "total_returned_rows": sum(running_total),
+        "charts": [
+            {"chart_id": chart_id, "status": "output_limit", "returned_row_count": rows}
+            for chart_id, rows in zip(probe.MARKETS_PLUS_STRUCTURE, running_total, strict=True)
+        ],
+    }
+    interval = fixture.derive_row_budget(results, expected_generation=CAPTURE_GENERATION)
+    complete = sum(CAPTURE_ROWS_MARKET.values()) + sum(CAPTURE_ROWS_STRUCTURE.values())
+    assert sum(running_total) == 45 < complete
+    assert max(interval.observed_scoped_totals.values()) <= interval.max_rows_total < complete
+    # The same capture still calibrates through the probe's own recheck.
+    calibrated = fixture.calibrate_row_budget(
+        target=_capture_target(), client=_CaptureClient({
+            "market": dict(CAPTURE_ROWS_MARKET),
+            "structure": dict(CAPTURE_ROWS_STRUCTURE),
+        }),
+        clock=_FrozenClock(), manifest=manifest, results=results,
+    )
+    assert calibrated.recheck.verdict == "completed"
+
+
+def test_a_combined_read_that_returns_the_full_set_is_refused() -> None:
+    """A combined read reporting the complete set never tripped the limit."""
+    results, _client, _manifest = _capture()
+    results["combined"] = {
+        "output_limit_reached": True,
+        "generation": dict(CAPTURE_GENERATION),
+        "total_returned_rows": sum(results["market"]) + sum(results["structure"]),
+    }
+    with pytest.raises(fixture.RowBudgetRefused, match="not limited"):
         fixture.derive_row_budget(results, expected_generation=CAPTURE_GENERATION)
 
 

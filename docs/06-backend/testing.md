@@ -1264,9 +1264,14 @@ from observed scoped rows**, never from the packaged `DataSettings` defaults.
 probe sends to the secondary origin — the market scope, the structure scope and
 the combined scope — validates that the exact probe chart sets came back with
 positive integer `returned_row_count`s under the fixture's one generation and a
-complete combined read, then sets `max_rows_total` to **at least the larger scoped
+properly-limited combined read, then sets `max_rows_total` to **at least the larger scoped
 total and below the combined total** and `max_rows_per_graph` to the observed
-largest chart. `prepare_presentation_fixture(..., budget_inputs=…)` refuses with
+largest chart. The server enforces the budget as a **running total across charts**,
+so a limited combined read returns the rows it accumulated before the limit
+(`0 ≤ total_returned_rows < complete combined total`), not zero:
+`derive_row_budget` accepts that prefix and refuses a combined read that reports
+the complete set (`total_returned_rows ≥ complete combined total`), which never
+tripped the limit. `prepare_presentation_fixture(..., budget_inputs=…)` refuses with
 `RowBudgetRefused` when no interval exists (a scoped total already covers the
 combined total), when the capture is partial, stale, duplicated or wrong-context,
 or when the capture does not pass `theiss_v2_live_checks.recheck_independent_budgets`
