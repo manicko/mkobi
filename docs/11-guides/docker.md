@@ -865,6 +865,18 @@ Compose cannot interpolate a variable the compose file requires with
 This affects read-only commands too: a base-file `config` or `config --services`
 without `--env-file .env` fails in exactly the same way.
 
+`.\Makefile.ps1` now runs a pre-flight check (`Assert-DevEnv`) before any target
+whose compose invocation reads `.env`. It reads `.env` itself and stops with a
+message that names the exact problem — a missing file, a missing variable, an
+empty or whitespace-only value, or a `CHANGE_ME` placeholder (a warning only, the
+dev tier still starts). Because the check runs first, a broken `.env` is reported
+as the variable that is wrong instead of as a compose interpolation error followed
+by the misleading "did not become healthy within 180 seconds" message. A compose
+failure that happens before the health phase is also now reported as such; the
+health-timeout text is reserved for a stack that actually started and did not come
+up. Teardown targets (`down`, `clean`, `fullclean`, `nuke`) are deliberately not
+gated, so a stack can still be removed while `.env` is broken.
+
 ## Security
 
 1. **Non-root user:** the application runs as `app` (not root)

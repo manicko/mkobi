@@ -38,6 +38,41 @@ $BackupDir   = 'backups'
 $UpTimeout   = 180
 $TestDbName  = 'bidb_test'
 
+# The dev stack interpolates these six variables with the required-value form
+# ``${VAR:?}`` in docker/docker-compose.yml and docker/docker-compose.override.yml.
+# When any is absent, ``docker compose`` aborts during interpolation, before a
+# single container is created, so the failure surfaces as an interpolation error
+# and NOT as a health-check timeout. Assert-DevEnv fronts the compose call to
+# report which variable is wrong instead of leaving the operator to decode a
+# compose interpolation message. The list is the union of the base and override
+# files for the dev profile (``tools`` declares no credentials and ``nginx`` is
+# production-only). Kept in step with docs/11-guides/docker.md.
+$RequiredDevEnv = @(
+    'DATABASE__PASSWORD',
+    'MKOBI_APP_PASSWORD',
+    'JWT__SECRET_KEY',
+    'ADMIN_USERNAME',
+    'ADMIN_PASSWORD',
+    'DATABASE__ADMIN_PASSWORD'
+)
+
+# Targets whose Docker Compose invocation reads .env. Pre-flight validation runs
+# for these only: ``down``, ``clean``, ``fullclean`` and ``nuke`` must stay
+# usable to tear a stack down even when .env is broken, and ``config-test`` /
+# the ``test-*`` targets use the hermetic test compose, which needs no .env.
+$EnvDependentTargets = @(
+    'up', 'restart', 'build', 'rebuild', 'ps', 'logs', 'shell', 'exec',
+    'dev-watch', 'lint', 'format', 'typecheck', 'migrate', 'migration-new',
+    'migration-status', 'psql', 'psql-c', 'backup', 'restore', 'restore-redis',
+    'rehearse-restore', 'config', 'doctor'
+)
+
+# A value the templates ship as a "fill me in" marker. Such a value passes
+# Compose interpolation, so the guard must flag it separately; it is a warning
+# in development, never a block (a local scratch stack may legitimately carry a
+# placeholder password).
+$PlaceholderEnvPrefix = 'CHANGE_ME'
+
 # A restore database dump must be non-trivial: a truncated or empty artefact is
 # the exact failure this floor catches before it is handed to pg_restore. The
 # floor is named in the target's output so the operator sees the number that
@@ -138,16 +173,45 @@ function Show-Help {
 # ---------------------------------------------------------------------------
 
 function Invoke-Up {
-    docker compose @DevCompose rm -sf migrate
-    docker compose @DevCompose up -d --wait --wait-timeout $UpTimeout
-    $upExit = $LASTEXITCODE
-    if ($upExit -ne 0) {
-        Write-Host "The dev stack did not become healthy within $UpTimeout seconds (docker compose returned $upExit)." -ForegroundColor Red
-        Write-Host "Docker Compose reported the failing service and reason above. Next steps:"
-        Write-Host "  .\Makefile.ps1 ps            - container and health status"
-        Write-Host "  .\Makefile.ps1 logs <service>  - logs for the failing service (db, app, redis, rq-worker, frontend)"
-        Write-Host "  To allow a slow start, raise --wait-timeout above $UpTimeout in Makefile.ps1."
+    # ``rm -sf migrate`` interpolates the same .env. If the environment is not
+    # usable, this fails here, before the stack is touched; report the real
+    # compose error and never the health-timeout message.
+    $rmOutput = docker compose @DevCompose rm -sf migrate 2>&1
+    $rmExit = $LASTEXITCODE
+    if ($rmExit -ne 0) {
+        $rmOutput | ForEach-Object { Write-Host $_ }
+        Write-Host "Docker Compose failed before the stack was started (exit $rmExit). Nothing was reported as a health timeout because no container ran." -ForegroundColor Red
+        $global:LASTEXITCODE = $rmExit
+        return
     }
+
+    $upOutput = docker compose @DevCompose up -d --wait --wait-timeout $UpTimeout 2>&1
+    $upExit = $LASTEXITCODE
+    if ($upExit -eq 0) {
+        $upOutput | ForEach-Object { Write-Host $_ }
+        return
+    }
+
+    # A non-zero exit is one of two failures: an interpolation/setup error (the
+    # stack never started) or a genuine health timeout (the stack started and did
+    # not become healthy within $UpTimeout). Only the second is a timeout; the
+    # first must be reported verbatim so the operator sees the real cause.
+    $outputText = ($upOutput | Out-String)
+    $isInterpolation = $outputText -match 'interpolating|lacks a value|missing a value|is required'
+    $upOutput | ForEach-Object { Write-Host $_ }
+    if ($isInterpolation) {
+        Write-Host "Docker Compose failed to resolve the environment (exit $upExit). The stack was not started, so this is not a health timeout." -ForegroundColor Red
+        Write-Host "Run '.\Makefile.ps1 up' again after fixing .env; 'config' prints the resolved configuration." -ForegroundColor Red
+        $global:LASTEXITCODE = $upExit
+        return
+    }
+
+    Write-Host "The dev stack did not become healthy within $UpTimeout seconds (docker compose returned $upExit)." -ForegroundColor Red
+    Write-Host "Docker Compose reported the failing service and reason above. Next steps:"
+    Write-Host "  .\Makefile.ps1 ps            - container and health status"
+    Write-Host "  .\Makefile.ps1 logs <service>  - logs for the failing service (db, app, redis, rq-worker, frontend)"
+    Write-Host "  To allow a slow start, raise --wait-timeout above $UpTimeout in Makefile.ps1."
+    $global:LASTEXITCODE = $upExit
 }
 
 function Invoke-Down {
@@ -364,6 +428,102 @@ function Invoke-PsqlC {
 # Artefact movement always goes through `docker compose cp`; the database
 # service writes the file inside its container. Nothing is ever piped through a
 # host shell redirection: PowerShell's binary redirection corrupts a dump.
+
+# Validate the required development environment variables before a target runs.
+#
+# ``docker compose`` enforces ``${VAR:?}`` at interpolation time and aborts
+# before creating any container. Left unguarded, that failure reaches
+# Invoke-Up, which then reports a misleading "did not become healthy within N
+# seconds" message even though nothing ever started. This helper reads .env
+# itself, so the operator sees exactly which variable is missing, empty or a
+# placeholder, and the health-timeout text is reserved for a stack that actually
+# ran and did not come up.
+#
+# Four failure classes are distinguished:
+#   - the .env file does not exist          -> hard failure, points at .env.example
+#   - a required variable line is absent    -> hard failure, names it
+#   - a required variable is empty/whitespace -> hard failure, names it
+#   - a required variable is a CHANGE_ME placeholder -> warning only, never blocks
+#
+# Returns $true when the environment is usable for a compose call, $false when a
+# hard failure was found. Reuses the Assert-* contract: a coloured message and a
+# boolean verdict, so the caller decides the exit status.
+function Assert-DevEnv {
+    param(
+        # The .env file to validate. Overridable so tests can point the helper at
+        # a fixture without touching the real file.
+        [string] $EnvFile = '.env',
+        # The required keys. Defaults to the dev-stack set; exposed so a test can
+        # narrow the set without re-deriving it from the compose files.
+        [string[]] $Required = $RequiredDevEnv
+    )
+
+    if (-not (Test-Path -LiteralPath $EnvFile)) {
+        Write-Host "Pre-flight failed: $EnvFile does not exist." -ForegroundColor Red
+        Write-Host "Create it from the template, e.g. 'Copy-Item .env.example $EnvFile', then fill in the required values." -ForegroundColor Red
+        return $false
+    }
+
+    # Parse KEY=VALUE lines the way Compose reads them for presence: split on the
+    # first '=', trim trailing CR (a CRLF checkout), and strip one matching pair
+    # of surrounding single or double quotes so a quoted value is judged by its
+    # content. A key is never quoted, so only the value is normalised.
+    $values = @{}
+    foreach ($line in [System.IO.File]::ReadAllLines($EnvFile)) {
+        $trimmed = $line.Trim()
+        if ($trimmed.Length -eq 0 -or $trimmed.StartsWith('#')) { continue }
+        $eq = $trimmed.IndexOf('=')
+        if ($eq -lt 1) { continue }
+        $key = $trimmed.Substring(0, $eq).Trim()
+        $value = $trimmed.Substring($eq + 1).Trim()
+        if ($value.Length -ge 2) {
+            $first = $value[0]
+            if (($first -eq "'" -or $first -eq '"') -and $value[$value.Length - 1] -eq $first) {
+                $value = $value.Substring(1, $value.Length - 2)
+            }
+        }
+        $values[$key] = $value
+    }
+
+    $missing = @()
+    $empty = @()
+    $placeholders = @()
+    foreach ($key in $Required) {
+        if (-not $values.ContainsKey($key)) {
+            $missing += $key
+            continue
+        }
+        $value = $values[$key]
+        if ([string]::IsNullOrWhiteSpace($value)) {
+            $empty += $key
+            continue
+        }
+        # Case-insensitive prefix match: the templates use upper-case markers but
+        # a hand-edited file may not, and a placeholder is a placeholder either way.
+        if ($value.StartsWith($PlaceholderEnvPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $placeholders += $key
+        }
+    }
+
+    if ($missing.Count -gt 0) {
+        Write-Host "Pre-flight failed: $EnvFile is missing required variable(s): $($missing -join ', ')." -ForegroundColor Red
+        Write-Host "Add each missing key with a value; see .env.example for the expected set." -ForegroundColor Red
+    }
+    if ($empty.Count -gt 0) {
+        Write-Host "Pre-flight failed: $EnvFile has empty required variable(s): $($empty -join ', ')." -ForegroundColor Red
+        Write-Host "Compose treats an empty value the same as an absent one; set a real value." -ForegroundColor Red
+    }
+    if ($missing.Count -gt 0 -or $empty.Count -gt 0) {
+        return $false
+    }
+
+    if ($placeholders.Count -gt 0) {
+        Write-Host "Pre-flight warning: $EnvFile still contains $PlaceholderEnvPrefix placeholders for: $($placeholders -join ', ')." -ForegroundColor Yellow
+        Write-Host "The stack will start, but these values are not secrets. Replace them before any shared or production use." -ForegroundColor Yellow
+    }
+
+    return $true
+}
 
 # A fresh restore artefact must exist and reach the size floor before it is
 # handed to pg_restore. Returns $true only when both hold.
@@ -1023,7 +1183,20 @@ function Invoke-Nuke {
 # Dispatch
 # ---------------------------------------------------------------------------
 
-switch ($Target.ToLower()) {
+# Pre-flight: validate the development environment before any target whose
+# compose invocation reads .env. This runs before the switch so a bad .env is
+# reported as a named miss instead of a compose interpolation error, and the
+# teardown targets (down, clean, fullclean, nuke) that must keep working on a
+# broken .env are deliberately outside the list.
+$TargetKey = $Target.ToLower()
+if ($EnvDependentTargets -contains $TargetKey) {
+    if (-not (Assert-DevEnv)) {
+        Write-Host "Aborted: the development .env is not usable (see the pre-flight messages above)." -ForegroundColor Red
+        exit 1
+    }
+}
+
+switch ($TargetKey) {
     'help'             { Show-Help }
     'up'               { Invoke-Up }
     'down'             { Invoke-Down }
