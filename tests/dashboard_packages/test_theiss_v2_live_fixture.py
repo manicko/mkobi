@@ -1207,12 +1207,19 @@ def test_probe_manifest_is_bound_and_the_published_copy_stays_the_002_manifest(
     assert "generation" not in published
     assert published["fingerprints"]["data_preserved"] is True
     assert probe["generation"] == SYNTHETIC_GENERATION
+    assert probe["secondary_generation"] == SYNTHETIC_GENERATION
+    assert probe["v1_generation"]["fingerprint"] == V1_THEISS_FINGERPRINTS[0]
     assert probe["fingerprints"] == published["fingerprints"]
-    assert fixture.bind_generation(handoff.published_manifest_path.read_bytes(),
-                                   SYNTHETIC_GENERATION) == handoff.manifest_path.read_bytes()
-    # Nothing that is not the fixture and the generation differs between the two.
+    assert fixture.bind_generation(
+        handoff.published_manifest_path.read_bytes(),
+        SYNTHETIC_GENERATION,
+        secondary_generation=handoff.binding.roles.secondary.as_payload(),
+        v1_generation=handoff.binding.roles.v1.as_payload(),
+    ) == handoff.manifest_path.read_bytes()
+    # Nothing that is not the fixture and the role generations differs.
     published.pop("generation", None)
-    probe.pop("generation")
+    for key in ("generation", "secondary_generation", "v1_generation"):
+        probe.pop(key)
     assert probe == published
 
 
@@ -1373,3 +1380,124 @@ def test_docker_compose_config_accepts_the_disposable_project(
     low_total = int(services["low-budget"]["environment"]["DATA__MAX_ROWS_TOTAL"])
     assert primary_total == handoff.budget.max_rows_total
     assert low_total < primary_total
+
+
+
+# --- Role generation binding (task 078) --------------------------------------
+
+
+def _role_generations(**overrides: dict[str, object]) -> fixture.RoleGenerations:
+    """Three role generations: primary first publication, retained V1, secondary V2."""
+    primary = {"published_revision": 1, "reset_epoch": 0, "definition_revision": 1,
+               "fingerprint": "0f" * 32}
+    secondary = {"published_revision": 7, "reset_epoch": 2, "definition_revision": 1,
+                 "fingerprint": "0f" * 32}
+    v1 = {"published_revision": 4, "reset_epoch": 1, "definition_revision": 1,
+          "fingerprint": V1_THEISS_FINGERPRINTS[0]}
+    return fixture.RoleGenerations.model_validate({
+        "primary": {**primary, **overrides.get("primary", {})},
+        "secondary": {**secondary, **overrides.get("secondary", {})},
+        "v1": {**v1, **overrides.get("v1", {})},
+    })
+
+
+def _role_handoff(
+    tmp_path: Path, frozen_v1: Path, *, role_generations: fixture.RoleGenerations,
+) -> fixture.PresentationHandoff:
+    # The captured rows are read from the secondary origin, so the capture must
+    # be bound to the secondary's own generation.
+    results, client, manifest = _capture(
+        generation=role_generations.secondary.as_payload())
+    budget_inputs = fixture.BudgetInputs(
+        target=_capture_target(), client=client, clock=_FrozenClock(),
+        manifest=manifest, results=results,
+    )
+    return fixture.prepare_presentation_fixture(
+        tmp_path / "workspace",
+        frozen_v1,
+        role_generations=role_generations,
+        budget_inputs=budget_inputs,
+    )
+
+
+def test_handoff_records_separate_v1_primary_and_secondary_generations(
+    tmp_path: Path, frozen_v1_zip: Path,
+) -> None:
+    """Each role records its own generation: V1 fingerprint, empty primary, V2 secondary."""
+    handoff = _role_handoff(tmp_path, frozen_v1_zip, role_generations=_role_generations())
+    document = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))
+    roles = document["role_generations"]
+    assert roles["primary"]["published_revision"] == 1
+    assert roles["primary"]["expect_first_publication"] == 1
+    assert roles["v1"]["published_revision"] == 4
+    assert roles["v1"]["fingerprint"] == V1_THEISS_FINGERPRINTS[0]
+    assert roles["v1"]["fingerprint"] != roles["secondary"]["fingerprint"]
+    assert roles["secondary"]["published_revision"] == 7
+    # The primary's observed (empty) precondition is not a publication.
+    assert document["dashboards"]["primary"]["expect_empty"] is True
+    assert document["dashboards"]["primary"]["expect_generation"]["published_revision"] is None
+    binding = handoff.binding
+    assert binding.dashboards[fixture.ROLE_LOW_BUDGET].generation["published_revision"] == 7
+    assert binding.dashboards[fixture.ROLE_V1].generation["fingerprint"] == (
+        V1_THEISS_FINGERPRINTS[0])
+    assert binding.generation["published_revision"] == 1
+
+
+def test_handoff_refuses_a_v2_fingerprint_in_the_v1_role(
+    tmp_path: Path, frozen_v1_zip: Path,
+) -> None:
+    """The V1 role must carry the pinned V1 fingerprint, never the V2 one."""
+    with pytest.raises(ValueError, match="V1"):
+        _role_handoff(
+            tmp_path, frozen_v1_zip,
+            role_generations=_role_generations(v1={"fingerprint": "ab" * 32}),
+        )
+    assert not (tmp_path / "workspace" / "handoff.json").exists()
+
+
+def test_handoff_refuses_an_empty_v1_dashboard(tmp_path: Path, frozen_v1_zip: Path) -> None:
+    """A retained V1 dashboard that has published nothing cannot bind the V1 role."""
+    with pytest.raises(ValueError, match="V1"):
+        _role_handoff(
+            tmp_path, frozen_v1_zip,
+            role_generations=_role_generations(v1={"published_revision": None}),
+        )
+
+
+def test_handoff_refuses_a_republished_v1_binding(tmp_path: Path, frozen_v1_zip: Path) -> None:
+    """The retained V1 binding keeps the fixture's definition revision; a change is refused."""
+    with pytest.raises(ValueError, match="V1"):
+        _role_handoff(
+            tmp_path, frozen_v1_zip,
+            role_generations=_role_generations(v1={"definition_revision": 2}),
+        )
+
+
+def test_handoff_handles_distinct_primary_and_secondary_revisions(
+    tmp_path: Path, frozen_v1_zip: Path,
+) -> None:
+    """A secondary at its own revision never aliases the primary's first publication."""
+    handoff = _role_handoff(tmp_path, frozen_v1_zip, role_generations=_role_generations())
+    document = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))
+    roles = document["role_generations"]
+    assert roles["secondary"]["published_revision"] != roles["primary"]["expect_first_publication"]
+    manifest = json.loads(handoff.manifest_path.read_text(encoding="utf-8"))
+    assert manifest["secondary_generation"] == roles["secondary"]
+    assert manifest["v1_generation"]["fingerprint"] == roles["v1"]["fingerprint"]
+    assert manifest["generation"]["published_revision"] == 1
+
+
+def test_the_rendered_probe_invocation_is_executable_and_shell_quoted(
+    tmp_path: Path, frozen_v1_zip: Path,
+) -> None:
+    """The runbook's probe command is one shell-quoted argv that names the probe."""
+    import shlex
+
+    handoff = _role_handoff(tmp_path, frozen_v1_zip, role_generations=_role_generations())
+    command = fixture.probe_invocation(handoff)
+    argv = shlex.split(command)
+    assert argv[1:3] == ["-m", "tests.dashboard_packages.theiss_v2_live_checks"]
+    assert "--base-url" in argv and "--dashboard-id" in argv
+    assert argv[argv.index("--manifest") + 1] == str(handoff.manifest_path)
+    assert argv[argv.index("--csv") + 1] == str(handoff.csv_path)
+    assert command in handoff.runbook_path.read_text(encoding="utf-8")

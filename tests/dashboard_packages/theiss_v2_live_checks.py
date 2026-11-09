@@ -342,7 +342,16 @@ class ExpectedGeneration:
 
 @dataclass(frozen=True)
 class ProbeManifest:
-    """The subset of the 002 manifest this probe consumes, plus its generation."""
+    """The subset of the 002 manifest this probe consumes, plus its generations.
+
+    ``generation`` is the primary target's expected first publication. The
+    retained V1 role and the secondary (low-budget) role each publish on their own
+    dashboard, so their observed generations are recorded separately:
+    ``v1_generation`` is the V1 definition's generation and ``secondary_generation``
+    is the V2 generation the low-budget origin already published. When a role
+    generation is absent the primary's is used, so a single-generation manifest
+    keeps its old meaning.
+    """
 
     generation: ExpectedGeneration
     audience: str
@@ -357,6 +366,13 @@ class ProbeManifest:
     search_cases: Mapping[str, tuple[str, ...]]
     expected_centres: Mapping[str, float]
     csv_sha256: str
+    secondary_generation: ExpectedGeneration | None = None
+    v1_generation: ExpectedGeneration | None = None
+
+    @property
+    def secondary(self) -> ExpectedGeneration:
+        """The low-budget origin's own generation (falls back to the primary's)."""
+        return self.secondary_generation or self.generation
 
 
 def load_manifest(path: Path) -> ProbeManifest:
@@ -388,12 +404,7 @@ def load_manifest_bytes(raw: bytes) -> ProbeManifest:
     centres = geometry.get("centres", {})
     search = expected.get("search", {})
     return ProbeManifest(
-        generation=ExpectedGeneration(
-            published_revision=generation["published_revision"],
-            reset_epoch=generation["reset_epoch"],
-            definition_revision=generation["definition_revision"],
-            fingerprint=generation["fingerprint"],
-        ),
+        generation=_expected_generation(generation, "generation"),
         audience=fixture.WIDE_AUDIENCE,
         measure=MEASURE_ID,
         category=market.get("category", fixture.WIDE_CATEGORY),
@@ -413,7 +424,43 @@ def load_manifest_bytes(raw: bytes) -> ProbeManifest:
             "y_center": float(centres.get("y_center", 0.0)),
         },
         csv_sha256=str(document.get("csv", {}).get("sha256", "")),
+        secondary_generation=_optional_generation(document, "secondary_generation"),
+        v1_generation=_optional_generation(document, "v1_generation"),
     )
+
+
+def _expected_generation(raw: Any, label: str) -> ExpectedGeneration:
+    """Validate one generation object recorded in the bound manifest."""
+    if not isinstance(raw, dict):
+        raise ProbeConfigurationError(f"Fixture manifest {label} is not an object")
+    for field_name in ("reset_epoch", "definition_revision"):
+        if not isinstance(raw.get(field_name), int):
+            raise ProbeConfigurationError(
+                f"Fixture manifest {label}.{field_name} must be an integer"
+            )
+    if not isinstance(raw.get("fingerprint"), str) or not raw["fingerprint"]:
+        raise ProbeConfigurationError(
+            f"Fixture manifest {label}.fingerprint must be a non-empty string"
+        )
+    published = raw.get("published_revision")
+    if published is not None and not isinstance(published, int):
+        raise ProbeConfigurationError(
+            f"Fixture manifest {label}.published_revision must be an integer or null"
+        )
+    return ExpectedGeneration(
+        published_revision=published,
+        reset_epoch=raw["reset_epoch"],
+        definition_revision=raw["definition_revision"],
+        fingerprint=raw["fingerprint"],
+    )
+
+
+def _optional_generation(document: dict[str, Any], key: str) -> ExpectedGeneration | None:
+    """Read an optional role generation, refusing a malformed one."""
+    raw = document.get(key)
+    if raw is None:
+        return None
+    return _expected_generation(raw, key)
 
 
 # --- Fixture integrity and public contract parsing ---------------------------
@@ -1007,19 +1054,22 @@ def _query(run: _Run, dashboard: UUID, body: dict[str, Any],
     return payload
 
 
-def _observed_generation(run: _Run, payload: Any) -> dict[str, Any]:
-    """Require the generation the target reports to be the fixture's generation.
+def _observed_generation(
+    run: _Run, payload: Any, generation: ExpectedGeneration | None = None,
+) -> dict[str, Any]:
+    """Require the generation the target reports to match the expected one.
 
-    The fixture was built for one exact definition and data generation; if the
-    target reports another one, the probe would be verifying data it did not
-    prepare, so the run stops before it reads a single chart.
+    ``generation`` defaults to the primary's expected first publication; the
+    retained V1 read and the read-only secondary budget reads pass their own role
+    generation, so a target that reports another generation is refused rather than
+    verified against data the probe did not prepare (task 078).
     """
     if not isinstance(payload, dict):
         raise _ProbeRefusal("invalid_response", "query response is not a JSON object")
     observed = payload.get("generation")
     if not isinstance(observed, dict):
         raise _ProbeRefusal("invalid_response", "query response carries no generation")
-    expected = run.manifest.generation.request_payload()
+    expected = (generation or run.manifest.generation).request_payload()
     for field_name in ("published_revision", "reset_epoch", "definition_revision", "fingerprint"):
         if observed.get(field_name) != expected[field_name]:
             raise _ProbeRefusal(
@@ -1296,7 +1346,14 @@ def _probe_stale_generation(run: _Run) -> None:
 
 
 def _probe_v1(run: _Run) -> None:
-    """The retained V1 dashboard answers without any V2 scope field."""
+    """The retained V1 dashboard answers with usable chart rows and no V2 field.
+
+    The V1 read is a plain chart request (no ``entity_scope``, no
+    ``expected_generation``): the V1 contract predates both. A response that
+    echoes a V2-only field, carries no charts, or carries no usable chart row is a
+    broken V1 binding, not an empty-but-valid answer. When the manifest records the
+    retained V1 generation, the answer must also belong to it (task 078).
+    """
     body = {
         "chart_ids": list(MARKET_CHART_IDS),
         "measure": run.manifest.measure,
@@ -1304,11 +1361,32 @@ def _probe_v1(run: _Run) -> None:
         "category": run.manifest.category,
     }
     payload = _query(run, run.target.v1_dashboard_id, body)
+    if not isinstance(payload, dict):
+        raise _ProbeRefusal("invalid_response", "V1 response is not a JSON object")
     if "entity_scope" in payload:
         raise _ProbeRefusal("invalid_response", "V1 response carries a V2 entity scope")
-    if payload.get("charts") is None:
-        raise _ProbeRefusal("invalid_response", "V1 response carries no charts")
-    run.steps.append(StepEvidence("v1", "ok", "V1 dashboard answered without V2 fields"))
+    charts = payload.get("charts")
+    if not isinstance(charts, list) or not charts:
+        raise _ProbeRefusal("invalid_response", "V1 response carries no usable chart result")
+    usable = [
+        chart for chart in charts
+        if isinstance(chart, dict)
+        and chart.get("status") == "complete"
+        and isinstance(chart.get("returned_row_count"), int)
+        and not isinstance(chart["returned_row_count"], bool)
+        and chart["returned_row_count"] > 0
+    ]
+    if not usable:
+        raise _ProbeRefusal(
+            "invalid_response", "V1 response carries no chart with usable rows"
+        )
+    if run.manifest.v1_generation is not None:
+        _observed_generation(run, payload, run.manifest.v1_generation)
+    run.steps.append(StepEvidence(
+        "v1", "ok",
+        f"V1 dashboard answered {len(charts)} charts, {len(usable)} with usable rows, "
+        "no V2 fields",
+    ))
 
 
 def _probe_independent_budgets(run: _Run) -> BudgetEvidence:
@@ -1340,9 +1418,10 @@ def _probe_independent_budgets(run: _Run) -> BudgetEvidence:
                 "invalid_response",
                 "a single scoped request hit the low-budget target's total-row budget",
             )
-        # The scoped answer must belong to the fixture's one generation: a stale
-        # or foreign answer would bound rows the probe never published (task 077).
-        _observed_generation(run, payload)
+        # The scoped answer must belong to the secondary's own generation: a stale
+        # or foreign answer would bound rows the probe never published (task 077),
+        # and the budget requests carry that generation, not the primary's (078).
+        _observed_generation(run, payload, run.manifest.secondary)
         _require_scoped_chart_set(run, payload, chart_ids, name)
     combined_body = _budget_body(run, MARKETS_PLUS_STRUCTURE, category)
     _require_constant_context(run, scoped_bodies, combined_body)
@@ -1351,7 +1430,7 @@ def _probe_independent_budgets(run: _Run) -> BudgetEvidence:
         raise _ProbeRefusal(
             "invalid_response", "the combined request did not hit the low-budget total row budget"
         )
-    _observed_generation(run, combined)
+    _observed_generation(run, combined, run.manifest.secondary)
     run.steps.append(StepEvidence(
         "independent_budgets", "ok",
         "two scoped requests complete; the combined request is output-limited",
@@ -1618,15 +1697,29 @@ def _main(argv: Sequence[str] | None = None) -> int:
     return 0 if report.verdict == "completed" else 1
 
 
-def mark_probe_generation(manifest_bytes: bytes, generation: ExpectedGeneration) -> bytes:
-    """Return manifest bytes bound to ``generation`` (used before the first probe).
+def mark_probe_generation(
+    manifest_bytes: bytes,
+    generation: ExpectedGeneration,
+    *,
+    secondary_generation: ExpectedGeneration | None = None,
+    v1_generation: ExpectedGeneration | None = None,
+) -> bytes:
+    """Return manifest bytes bound to the roles' generations (used before the probe).
 
-    The 002 manifest describes the data; the generation is a property of the
-    target that published it, so it is bound here rather than guessed. The
-    binding format is owned by the fixture module, so the handoff writes the
-    same bytes this wrapper produces.
+    The 002 manifest describes the data; the generations are properties of the
+    dashboards that published it, so they are bound here rather than guessed. The
+    binding format is owned by the fixture module, so the handoff writes the same
+    bytes this wrapper produces. ``secondary_generation`` and ``v1_generation``
+    are recorded only when supplied, so a single-role manifest keeps its old bytes.
     """
-    return fixture.bind_generation(manifest_bytes, generation.request_payload())
+    return fixture.bind_generation(
+        manifest_bytes,
+        generation.request_payload(),
+        secondary_generation=(
+            None if secondary_generation is None else secondary_generation.request_payload()
+        ),
+        v1_generation=None if v1_generation is None else v1_generation.request_payload(),
+    )
 
 
 
@@ -1680,7 +1773,9 @@ def _filter_context_from(manifest: ProbeManifest, category: str) -> dict[str, An
 
     :func:`_filter_context` reads it from a :class:`_Run`; this exposes the same
     body for callers that hold the manifest only, such as the calibration, so the
-    expected context is never re-derived in a second place.
+    expected context is never re-derived in a second place. The budget requests
+    are read-only on the *secondary* (low-budget) origin, so they carry the
+    secondary's own generation, never the primary's (task 078).
     """
     return {
         "measure": manifest.measure,
@@ -1689,7 +1784,7 @@ def _filter_context_from(manifest: ProbeManifest, category: str) -> dict[str, An
         "entity_scope": {
             "dimension_mode": "brand", "category_ids": [category], "entity_ids": [],
         },
-        "expected_generation": manifest.generation.request_payload(),
+        "expected_generation": manifest.secondary.request_payload(),
     }
 
 

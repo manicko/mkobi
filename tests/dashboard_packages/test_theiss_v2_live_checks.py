@@ -16,6 +16,7 @@ unexpected request is a test failure rather than a silent pass.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 from dataclasses import dataclass
@@ -301,11 +302,20 @@ def _query_route(recorded: RecordedRequest, *, chart_status: str = "complete") -
 
 
 def _low_budget_route(recorded: RecordedRequest) -> tuple[int, Any]:
-    """The low-budget target: two scopes of different categories still fit."""
+    """The low-budget target echoes its own (secondary) generation, never 409s."""
     # The combined body carries the market category only, so the chart set alone
     # decides which response the budget produces.
-    return _query_route(recorded, chart_status="output_limit"
-                        if len(recorded.json.get("chart_ids") or ()) == len(CHART_IDS) else "complete")
+    chart_status = (
+        "output_limit"
+        if len(recorded.json.get("chart_ids") or ()) == len(CHART_IDS)
+        else "complete"
+    )
+    expected = recorded.json.get("expected_generation") if recorded.json else None
+    body = dict(recorded.json or {})
+    body.pop("expected_generation", None)
+    payload = _query_response(dataclasses.replace(recorded, json=body), chart_status=chart_status)
+    payload["generation"] = expected or payload["generation"]
+    return 200, payload
 
 
 def _batch_status(
@@ -1890,3 +1900,147 @@ def test_the_independent_budget_recheck_refuses_an_uncertifiable_scope(tmp_path:
     report = _recheck(tmp_path, _EmptyScopes())
     assert report.verdict == "invalid_response"
     assert report.budget is None
+
+
+
+# --- Role generations (task 078) ---------------------------------------------
+
+
+def _v1_generation(revision: int = 9, fingerprint: str = "v1-fingerprint") -> checks.ExpectedGeneration:
+    return checks.ExpectedGeneration(
+        published_revision=revision, reset_epoch=0, definition_revision=1,
+        fingerprint=fingerprint,
+    )
+
+
+def _secondary_generation(revision: int = 5) -> checks.ExpectedGeneration:
+    return checks.ExpectedGeneration(
+        published_revision=revision, reset_epoch=3, definition_revision=1,
+        fingerprint="fingerprint-1",
+    )
+
+
+def _role_manifest(
+    live: fixture.LiveFixture, *, v1_fingerprint: str = "v1-fingerprint",
+) -> bytes:
+    """The fixture manifest bound to three distinct role generations."""
+    return checks.mark_probe_generation(
+        live.manifest_bytes,
+        _expected_generation(),
+        secondary_generation=_secondary_generation(),
+        v1_generation=_v1_generation(fingerprint=v1_fingerprint),
+    )
+
+
+def _role_routes() -> dict[str, Any]:
+    """Healthy routes whose V1 read answers the V1 generation."""
+    routes = _healthy_routes()
+
+    def v1(recorded: RecordedRequest) -> tuple[int, Any]:
+        status, payload = _query_route(recorded)
+        payload = dict(payload)
+        payload["generation"] = _v1_generation().request_payload()
+        return status, payload
+
+    routes[f"POST {V1_QUERY_PATH}"] = v1
+    return routes
+
+
+def _run_roles(tmp_path: Path, routes: dict[str, Any]) -> tuple[checks.ProbeReport, FakeHttpClient]:
+    live = fixture.generate_live_fixture(tmp_path / "owned")
+    client = FakeHttpClient(routes)
+    report = checks.run_probe(
+        target=checks.ProbeTarget.from_environment(_env()),
+        client=client,
+        clock=FakeClock(),
+        manifest=checks.load_manifest_bytes(_role_manifest(live)),
+        csv_bytes=live.csv_bytes,
+        csv_name=fixture.CSV_NAME,
+        timeout_seconds=5.0,
+    )
+    return report, client
+
+
+def test_the_secondary_budget_requests_carry_the_secondary_generation(tmp_path: Path) -> None:
+    """The low-budget origin reads its own generation, never the primary's."""
+    report, client = _run_roles(tmp_path, _role_routes())
+    assert report.verdict == "completed"
+    secondary = client.requests_to_origin(LOW_BUDGET_BASE_URL)
+    budget = [r for r in secondary if r.json and r.json.get("chart_ids")]
+    assert len(budget) == 3
+    for request in budget:
+        assert request.json["expected_generation"] == _secondary_generation().request_payload()
+    primary_chart_requests = [
+        request for request in client.requests_to("POST", DASHBOARD_QUERY_PATH)
+        if request.json.get("chart_ids")
+    ]
+    assert primary_chart_requests
+    # The primary's chart reads never carry the secondary's generation (5).
+    assert all(
+        request.json.get("expected_generation", {}).get("published_revision") != 5
+        for request in primary_chart_requests
+    )
+
+
+def test_the_v1_probe_requires_usable_charts(tmp_path: Path) -> None:
+    """A V1 answer with no usable chart result is refused, not accepted as empty."""
+    routes = _role_routes()
+
+    def empty_v1(recorded: RecordedRequest) -> tuple[int, Any]:
+        return 200, {
+            "generation": _v1_generation().request_payload(),
+            "context": {}, "charts": [], "options": [], "coverage": {},
+        }
+
+    routes[f"POST {V1_QUERY_PATH}"] = empty_v1
+    report, _client = _run_roles(tmp_path, routes)
+    assert report.verdict == "invalid_response"
+
+
+def test_the_v1_probe_refuses_a_v2_generation(tmp_path: Path) -> None:
+    """The retained V1 read at the V2 fingerprint is a generation mismatch."""
+    routes = _role_routes()
+
+    def v2_fingerprint(recorded: RecordedRequest) -> tuple[int, Any]:
+        status, payload = _query_route(recorded)
+        payload = dict(payload)
+        payload["generation"] = _generation_payload()  # the V2 generation
+        return status, payload
+
+    routes[f"POST {V1_QUERY_PATH}"] = v2_fingerprint
+    report, _client = _run_roles(tmp_path, routes)
+    assert report.verdict == "generation_mismatch"
+
+
+def test_the_v1_probe_still_refuses_a_v2_only_scope_field(tmp_path: Path) -> None:
+    """A V1 answer echoing ``entity_scope`` is a V2-only field and is refused."""
+    routes = _role_routes()
+
+    def scoped_v1(recorded: RecordedRequest) -> tuple[int, Any]:
+        status, payload = _query_route(recorded)
+        payload = dict(payload)
+        payload["generation"] = _v1_generation().request_payload()
+        payload["entity_scope"] = {"dimension_mode": "brand"}
+        return status, payload
+
+    routes[f"POST {V1_QUERY_PATH}"] = scoped_v1
+    report, _client = _run_roles(tmp_path, routes)
+    assert report.verdict == "invalid_response"
+
+
+def test_the_normal_primary_batch_follows_the_public_flow(tmp_path: Path) -> None:
+    """Preview, apply, provision, upload and finalize remain the primary's flow."""
+    report, client = _run_roles(tmp_path, _role_routes())
+    assert report.verdict == "completed"
+    order = [step.name for step in report.steps]
+    assert order[:5] == [
+        "login", "provision_marked", "provision_v1", "zip_refusal", "publish",
+    ]
+    assert "options_first_page" in order and order.index("publish") < order.index(
+        "options_first_page")
+    assert client.requests_to("POST", PREVIEW_PATH)
+    assert client.requests_to("POST", APPLY_PATH)
+    assert client.requests_to(
+        "POST", f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches")
+    assert client.requests_to("PUT", f"{BATCH_PATH}/members/{MEMBER_ID}")
+    assert client.requests_to("POST", f"{BATCH_PATH}/finalize")

@@ -1182,6 +1182,26 @@ bounds. The runbook records the measured bounds and the exact
 `DATA__MAX_ROWS_TOTAL` / `DATA__MAX_ROWS_PER_GRAPH` values plus the
 `docker compose -p <owned-project> restart app` step needed to re-read them.
 
+**Role generation binding (task 078).** The presentation handoff records the
+three dashboard roles' generations **separately** in `role_generations`
+(`handoff.json` and `probe_preconditions.json`), and the probe manifest carries
+`generation` (the primary's expected first publication), `secondary_generation`
+(the low-budget origin's own published V2 generation) and `v1_generation` (the
+retained V1 dashboard's published generation). The probe's budget and calibration
+requests (`_budget_body` / `_filter_context`) carry the **secondary's** generation,
+never the primary's; `_probe_v1` requires usable chart rows (`charts` non-empty and
+at least one `complete` chart with `returned_row_count > 0`), refuses any V2-only
+field and verifies the answer belongs to `v1_generation`.
+`prepare_presentation_fixture(..., role_generations=…)` refuses with `ValueError`
+**before the fixture is generated** on an empty V1 dashboard, a V2 fingerprint in
+the V1 role, a republished V1 binding (a different definition revision) or an
+explicitly aliased secondary, so an unsafe handoff never reaches a write. The
+runbook renders the probe invocation from the accepted handoff via
+`probe_invocation()` — a single `shlex`-quoted `argv` naming the probe module and
+the staged manifest/CSV, so it is executable as written. Everything stays
+synthetic: the tests drive captured answers through the real probe with a fake
+client, so no live server is contacted.
+
 ## Cross-References
 
 - [Backend Architecture](architecture.md) — System architecture and layer responsibilities

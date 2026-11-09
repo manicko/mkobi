@@ -28,6 +28,7 @@ import hashlib
 import json
 import logging
 import os
+import shlex
 import shutil
 import string
 import sys
@@ -564,15 +565,32 @@ def _serialize_manifest(manifest: dict[str, Any]) -> bytes:
     return (text + "\n").encode(ENCODING)
 
 
-def bind_generation(manifest_bytes: bytes, generation: dict[str, Any]) -> bytes:
-    """Return manifest bytes bound to ``generation`` (used before the first probe).
+def bind_generation(
+    manifest_bytes: bytes,
+    generation: dict[str, Any],
+    *,
+    secondary_generation: dict[str, Any] | None = None,
+    v1_generation: dict[str, Any] | None = None,
+) -> bytes:
+    """Return manifest bytes bound to the roles' generations (used before the probe).
 
-    The 002 manifest describes the data; the generation is a property of the
-    target that published it, so it is bound by the operator and never guessed.
-    The probe imports this helper, so the fixture owns the one binding format.
+    The 002 manifest describes the data; the generations are properties of the
+    dashboards that published it, so they are bound by the operator and never
+    guessed. ``generation`` is the primary target's expected first publication;
+    ``secondary_generation`` and ``v1_generation`` record the low-budget V2 and the
+    retained V1 roles separately (task 078). A role generation is written only when
+    supplied, so a single-role manifest keeps its exact old bytes.
     """
     document = json.loads(manifest_bytes)
     document["generation"] = dict(generation)
+    if secondary_generation is not None:
+        document["secondary_generation"] = dict(secondary_generation)
+    else:
+        document.pop("secondary_generation", None)
+    if v1_generation is not None:
+        document["v1_generation"] = dict(v1_generation)
+    else:
+        document.pop("v1_generation", None)
     text = json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True)
     return (text + "\n").encode(ENCODING)
 
@@ -693,6 +711,8 @@ PUBLISHED_MANIFEST_NAME = MANIFEST_NAME
 ROLE_PRIMARY = "primary"
 ROLE_V1 = "v1_retained"
 ROLE_LOW_BUDGET = "low_budget"
+# The role-generation vocabulary (primary / retained V1 / secondary V2).
+GENERATION_ROLES: tuple[str, ...] = ("primary", "v1", "secondary")
 DASHBOARD_ROLES: tuple[str, ...] = (ROLE_PRIMARY, ROLE_V1, ROLE_LOW_BUDGET)
 
 # The chart sets the independent-budget check reads: the market scope and the
@@ -1057,8 +1077,10 @@ def calibrate_row_budget(
             "the captured scoped results do not pass the probe's recheck "
             f"({recheck.verdict}: {recheck.detail})"
         )
+    # The captured rows are read from the secondary origin, so they belong to the
+    # secondary's own generation, never the primary's (task 078).
     interval = derive_row_budget(
-        results, expected_generation=manifest.generation.request_payload(),
+        results, expected_generation=manifest.secondary.request_payload(),
     )
     return CalibratedBudget(
         interval=interval,
@@ -1116,12 +1138,18 @@ class LocalDashboard:
 
 @dataclass(frozen=True)
 class DashboardBinding:
-    """The three dashboard roles, their independent origins and generations."""
+    """The three dashboard roles, their independent origins and generations.
+
+    ``generation`` is the primary target's expected first publication; the
+    per-role generations live in ``roles`` so the secondary and the retained V1
+    are never replaced by the primary's (task 078).
+    """
 
     origin_env: str
     low_budget_origin_env: str
     dashboards: dict[str, LocalDashboard]
     generation: dict[str, Any]
+    roles: RoleGenerations
 
 
 @dataclass(frozen=True)
@@ -1151,6 +1179,68 @@ class PresentationHandoff:
     def definition_fingerprints_differ(self) -> bool:
         """The V1 and V2 presentations are one distinct definition each."""
         return self.v1.definition_fingerprint != self.v2.definition_fingerprint
+
+    def probe_arguments(self) -> tuple[str, ...]:
+        """The probe argv, every path shell-quoted, ending at its timeout."""
+        return (
+            "python", "-m", "tests.dashboard_packages.theiss_v2_live_checks",
+            "--base-url", "$MKOBI_DV2_BASE_URL",
+            "--dashboard-id", "$MKOBI_DV2_DASHBOARD_ID",
+            "--manifest", shlex.quote(str(self.manifest_path)),
+            "--csv", shlex.quote(str(self.csv_path)),
+            "--timeout", "120",
+        )
+
+
+class RoleGeneration(BaseModel):
+    """One dashboard role's own generation, as recorded in the handoff."""
+
+    model_config = ConfigDict(frozen=True)
+
+    published_revision: int | None
+    reset_epoch: int
+    definition_revision: int
+    fingerprint: str
+
+    def as_payload(self) -> dict[str, Any]:
+        """The closed ``expected_generation`` wire shape."""
+        return {
+            "published_revision": self.published_revision,
+            "reset_epoch": self.reset_epoch,
+            "definition_revision": self.definition_revision,
+            "fingerprint": self.fingerprint,
+        }
+
+
+class RoleGenerations(BaseModel):
+    """The three roles' generations: primary, retained V1 and secondary (V2).
+
+    ``primary`` is the primary target's expected first publication (the producer
+    then reads it back at that revision from an empty target). ``v1`` is the
+    retained V1 dashboard's published generation under the V1 definition.
+    ``secondary`` is the low-budget origin's own observed V2 generation. They are
+    recorded and validated separately, so no role is ever verified against
+    another role's generation (task 078).
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    primary: RoleGeneration
+    v1: RoleGeneration
+    secondary: RoleGeneration
+
+    def role(self, role: str) -> RoleGeneration:
+        """The generation for one dashboard role."""
+        return {ROLE_PRIMARY: self.primary, ROLE_V1: self.v1,
+                ROLE_LOW_BUDGET: self.secondary}[role]
+
+    def payloads(self) -> dict[str, dict[str, Any]]:
+        """The generation payload for each role, keyed by role."""
+        return {
+            ROLE_PRIMARY: self.primary.as_payload(),
+            ROLE_V1: self.v1.as_payload(),
+            ROLE_LOW_BUDGET: self.secondary.as_payload(),
+        }
 
 
 def _budget_bounds(interval: RowBudget) -> dict[str, Any]:
@@ -1257,6 +1347,19 @@ def _stage_resource(target: Path, name: str, source: str,
     )
 
 
+def _role_generations_document(roles: RoleGenerations) -> dict[str, Any]:
+    """The three role generations, each with its primary-first-publication note."""
+    primary = roles.primary.as_payload()
+    return {
+        "primary": {
+            **primary,
+            "expect_first_publication": primary["published_revision"],
+        },
+        "v1": roles.v1.as_payload(),
+        "secondary": roles.secondary.as_payload(),
+    }
+
+
 def _handoff_document(
     *, workspace: Path, live: LiveFixture, v1: ResourceStage, v2: ResourceStage,
     binding: DashboardBinding, budget: RowBudget,
@@ -1306,6 +1409,7 @@ def _handoff_document(
             for dashboard in (binding.dashboards[role] for role in DASHBOARD_ROLES)
         ],
         "generation": binding.generation,
+        "role_generations": _role_generations_document(binding.roles),
         "budget": _budget_document(budget),
     }
 
@@ -1346,6 +1450,7 @@ def _preconditions_document(
         },
         "generation": binding.generation,
         "definition_revision": binding.generation["definition_revision"],
+        "role_generations": _role_generations_document(binding.roles),
         "retained_data": {
             "v1_data_fingerprint": v1.data_fingerprint,
             "v2_data_fingerprint": v2.data_fingerprint,
@@ -1379,22 +1484,151 @@ def _credential_env(role: str) -> tuple[str, str]:
     return f"{prefix}_USERNAME", f"{prefix}_PASSWORD"
 
 
-def _dashboard_binding(generation: dict[str, Any]) -> DashboardBinding:
-    """The three roles bound to their origins, with independent generations.
+class _RoleGenerationError(ValueError):
+    """A role generation cannot be bound safely; raised before any fixture write."""
+
+
+def _resolve_role_generations(
+    generation: dict[str, Any] | None,
+    supplied: RoleGenerations | None,
+    *,
+    v1_definition_fingerprint: str,
+    explicit: bool,
+) -> RoleGenerations:
+    """Resolve the three role generations, refusing anything unsafe.
+
+    Supplied roles are normalised like the single-generation path; otherwise the
+    primary's expected first publication is derived from ``generation`` (or
+    ``MKOBI_GENERATION``), the retained V1 keeps that revision under the pinned V1
+    definition fingerprint, and the secondary inherits the primary's V2 payload.
+    Every role is then validated before the fixture is generated (task 078).
+    """
+    if supplied is not None:
+        # The primary and secondary are publications, so they are normalised like
+        # the single-generation path. The V1 role is validated by
+        # ``_require_role_generations`` so an empty V1 dashboard is refused with
+        # its own message instead of a generic revision error.
+        roles = RoleGenerations(
+            primary=_role_generation(_normalize_generation(supplied.primary.as_payload())),
+            v1=_as_role_generation(supplied.v1),
+            secondary=_role_generation(
+                _normalize_generation(supplied.secondary.as_payload())),
+        )
+    else:
+        primary = _normalize_generation(generation)
+        roles = RoleGenerations(
+            primary=_role_generation(primary),
+            v1=RoleGeneration(
+                published_revision=primary["published_revision"],
+                reset_epoch=primary["reset_epoch"],
+                definition_revision=primary["definition_revision"],
+                fingerprint=v1_definition_fingerprint,
+            ),
+            secondary=_role_generation(primary),
+        )
+    _require_role_generations(roles, v1_definition_fingerprint, explicit=explicit)
+    return roles
+
+
+def _as_role_generation(role: RoleGeneration) -> RoleGeneration:
+    """Return a role generation unchanged (the model already validated its shape)."""
+    return RoleGeneration(
+        published_revision=role.published_revision,
+        reset_epoch=role.reset_epoch,
+        definition_revision=role.definition_revision,
+        fingerprint=role.fingerprint,
+    )
+
+
+def _role_generation(payload: dict[str, Any]) -> RoleGeneration:
+    return RoleGeneration(
+        published_revision=payload["published_revision"],
+        reset_epoch=payload["reset_epoch"],
+        definition_revision=payload["definition_revision"],
+        fingerprint=payload["fingerprint"],
+    )
+
+
+def _require_role_generations(
+    roles: RoleGenerations, v1_definition_fingerprint: str, *, explicit: bool,
+) -> None:
+    """Refuse an empty V1, a V2 fingerprint in V1, a republished V1 or aliased roles."""
+    if roles.v1.published_revision is None or roles.v1.published_revision < 1:
+        raise _RoleGenerationError(
+            "V1: the retained V1 dashboard must report a published revision; an empty "
+            "V1 dashboard cannot bind the V1 role"
+        )
+    if roles.v1.fingerprint != v1_definition_fingerprint:
+        raise _RoleGenerationError(
+            "V1: the V1 role carries the V2 fingerprint; it must be the pinned V1 "
+            f"definition ({v1_definition_fingerprint[:12]}...)"
+        )
+    if roles.v1.definition_revision != roles.primary.definition_revision:
+        raise _RoleGenerationError(
+            "V1: the V1 binding was republished under another definition revision; the "
+            "retained V1 binding must keep the fixture's definition revision"
+        )
+    if explicit and roles.secondary == roles.primary:
+        raise _RoleGenerationError(
+            "the secondary (low-budget) role aliases the primary's generation; it must "
+            "record its own published V2 generation"
+        )
+
+
+def _role_generation_problems(document: dict[str, Any]) -> list[str]:
+    """Every way the declared role generations fail, without rejecting valid defaults."""
+    roles = document.get("role_generations")
+    if not isinstance(roles, dict) or set(roles) != set(GENERATION_ROLES):
+        return ["exactly the three role generations must be declared"]
+    problems: list[str] = []
+    primary = roles["primary"]
+    if not isinstance(primary.get("expect_first_publication"), int) or (
+        primary["expect_first_publication"] < 1
+    ):
+        problems.append("the primary must record its expected first publication")
+    v1 = roles["v1"]
+    if not isinstance(v1.get("published_revision"), int) or v1["published_revision"] < 1:
+        problems.append("the V1 role must report a published revision (no empty V1 dashboard)")
+    retained = document.get("retained_data") or {}
+    if v1.get("fingerprint") != retained.get("v1_definition_fingerprint"):
+        problems.append("the V1 role must carry the pinned V1 definition fingerprint")
+    if v1.get("definition_revision") != primary.get("definition_revision"):
+        problems.append("the retained V1 binding must keep the fixture's definition revision")
+    secondary = roles["secondary"]
+    if not isinstance(secondary.get("published_revision"), int) or (
+        secondary["published_revision"] < 1
+    ):
+        problems.append("the secondary role must report its published V2 generation")
+    if secondary.get("fingerprint") == v1.get("fingerprint"):
+        problems.append("the secondary role must not carry the V1 definition fingerprint")
+    return problems
+
+
+def probe_invocation(handoff: PresentationHandoff) -> str:
+    """The runbook's executable, shell-quoted probe command for this handoff."""
+    return shlex.join(handoff.probe_arguments())
+
+
+def _dashboard_binding(roles: RoleGenerations) -> DashboardBinding:
+    """The three roles bound to their origins, each with its own generation.
 
     The primary is an empty, already-provisioned target the probe fills with the
-    fixture's one public revision. The V1 binding is the *retained* binding of a
-    separate dashboard: the fixture generation is recorded for the V2 data, but
-    ``published_revision`` stays ``None`` because that dashboard is never
-    (re)published by this handoff — it reads under the V2 definition. The
-    low-budget target already publishes the fixture generation and is read-only.
+    fixture's one public revision, so its observed generation has no
+    ``published_revision``; ``binding.generation`` is the revision the probe then
+    reads back. The V1 binding is the *retained* published generation of a separate
+    dashboard under the V1 definition; it is never republished by this handoff. The
+    low-budget target already publishes the fixture under the secondary's own V2
+    generation and is read-only.
     """
-    empty = {"published_revision": None,
-             "reset_epoch": generation["reset_epoch"],
-             "definition_revision": generation["definition_revision"],
-             "fingerprint": generation["fingerprint"]}
+    primary_read = {**roles.primary.as_payload(), "published_revision": None}
+    per_role = {
+        ROLE_PRIMARY: primary_read,
+        ROLE_V1: roles.v1.as_payload(),
+        ROLE_LOW_BUDGET: roles.secondary.as_payload(),
+    }
+    publishes = {ROLE_PRIMARY: False, ROLE_V1: False, ROLE_LOW_BUDGET: True}
     dashboards: dict[str, LocalDashboard] = {}
-    for role, publishes in ((ROLE_PRIMARY, False), (ROLE_V1, False), (ROLE_LOW_BUDGET, True)):
+    for role in DASHBOARD_ROLES:
         username_env, password_env = _credential_env(role)
         dashboards[role] = LocalDashboard(
             role=role,
@@ -1403,14 +1637,15 @@ def _dashboard_binding(generation: dict[str, Any]) -> DashboardBinding:
             username_env=username_env,
             password_env=password_env,
             package_applied=True,
-            publishes_fixture=publishes,
-            generation=dict(generation) if publishes else dict(empty),
+            publishes_fixture=publishes[role],
+            generation=dict(per_role[role]),
         )
     return DashboardBinding(
         origin_env=_base_url_env(ROLE_PRIMARY),
         low_budget_origin_env=_base_url_env(ROLE_LOW_BUDGET),
         dashboards=dashboards,
-        generation=dict(generation),
+        generation=roles.primary.as_payload(),
+        roles=roles,
     )
 
 
@@ -1505,23 +1740,31 @@ def _render_runbook(*, handoff: PresentationHandoff) -> str:
         "  --frozen-v1 /abs/frozen-v1.zip",
         "```",
         "",
+        "## Role generations (recorded separately, verified separately)",
+        "",
+        f"- primary expected first publication: `{handoff.binding.roles.primary.published_revision}` "
+        "(the target starts empty; the probe reads this revision back)",
+        f"- retained V1 published revision: `{handoff.binding.roles.v1.published_revision}` "
+        f"under the V1 definition `{handoff.binding.roles.v1.fingerprint[:12]}…`",
+        f"- secondary (low-budget) V2 published revision: "
+        f"`{handoff.binding.roles.secondary.published_revision}` under "
+        f"`{handoff.binding.roles.secondary.fingerprint[:12]}…`",
+        "- the low-budget/calibration requests carry the secondary's own generation, never the",
+        "  primary's; a V2 fingerprint in the V1 role, an empty V1 dashboard, a republished",
+        "  V1 binding or an aliased role is refused before the fixture is generated.",
+        "",
         "## Probe invocation",
         "",
-        "```",
-        "python -m tests.dashboard_packages.theiss_v2_live_checks",
-        "  --base-url $MKOBI_DV2_BASE_URL",
-        "  --dashboard-id $MKOBI_DV2_DASHBOARD_ID",
-        f"  --manifest {handoff.manifest_path}",
-        f"  --csv {handoff.csv_path}",
-        "  --timeout 120",
+        "```bash",
+        probe_invocation(handoff),
         "```",
         "",
         "Before the first write the probe refuses a missing variable, an aliased",
-        "low-budget origin, a manifest not bound to the recorded generation and CSV",
+        "low-budget origin, a manifest not bound to the recorded generations and CSV",
         "bytes that are not the manifest's. Before any handoff is staged,",
-        "`probe_preconditions.json` is checked here: distinct origins, one generation,",
-        "the empty primary, the published low-budget target, agreeing retained-data",
-        "fingerprints, differing definition fingerprints and the fixture budget.",
+        "`probe_preconditions.json` is checked here: distinct origins, the three role",
+        "generations, the empty primary, the published low-budget target, agreeing",
+        "retained-data fingerprints, differing definition fingerprints and the budget.",
         "",
     ]
     return "\n".join(lines)
@@ -1595,6 +1838,7 @@ def _preconditions_problems(
         problems.append("the low-budget target must already publish the fixture")
     if not dashboards[ROLE_LOW_BUDGET].get("expect_generation"):
         problems.append("the low-budget target must record its published generation")
+    problems.extend(_role_generation_problems(document))
     retained = document.get("retained_data") or {}
     manifest_fingerprints = manifest.get("fingerprints") or {}
     overridden = (manifest_fingerprints.get("overridden") or [""])[0]
@@ -1640,6 +1884,7 @@ def prepare_presentation_fixture(
     frozen_v1: Path,
     *,
     generation: dict[str, Any] | None = None,
+    role_generations: RoleGenerations | None = None,
     budget_inputs: BudgetInputs | None = None,
 ) -> PresentationHandoff:
     """Stage the frozen V1 resource, the shipped V2 resource and the fixture.
@@ -1653,9 +1898,14 @@ def prepare_presentation_fixture(
     exported from :data:`FROZEN_V1_REVISION` (see :func:`read_frozen_v1`). The
     shipped V2 resource is the packaged ``theiss`` resource of this checkout.
 
-    ``generation`` binds the run: ``published_revision`` (>= 1),
-    ``reset_epoch``, ``definition_revision`` and ``fingerprint``. Omitted, the
-    values of the ``MKOBI_GENERATION`` JSON object are used.
+    ``generation`` binds the primary's expected first publication:
+    ``published_revision`` (>= 1), ``reset_epoch``, ``definition_revision`` and
+    ``fingerprint``. Omitted, the values of the ``MKOBI_GENERATION`` JSON object
+    are used. ``role_generations`` records the three roles separately (primary,
+    retained V1, secondary); when supplied it replaces the derived roles. An empty
+    V1 dashboard, a V2 fingerprint in the V1 role, a republished V1 binding or an
+    aliased secondary is refused with :class:`ValueError` before the fixture is
+    written (task 078).
 
     ``budget_inputs`` is the captured answer read from the published secondary
     fixture, together with a client that rechecks it through the probe's own
@@ -1690,8 +1940,13 @@ def prepare_presentation_fixture(
     if v1.definition_fingerprint == v2.definition_fingerprint:
         raise ValueError("The V1 and V2 presentation definitions are identical")
 
-    binding = _dashboard_binding(_normalize_generation(generation))
-    budget = _calibrated_interval(budget_inputs, binding.generation)
+    roles = _resolve_role_generations(
+        generation, role_generations,
+        v1_definition_fingerprint=v1.definition_fingerprint,
+        explicit=role_generations is not None,
+    )
+    binding = _dashboard_binding(roles)
+    budget = _calibrated_interval(budget_inputs, roles.secondary.as_payload())
 
     live = generate_live_fixture(owned / "fixture", budget=budget)
     if definition_fingerprints(_overridden_definition(live.overrides_dir))[0] != (
@@ -1705,7 +1960,12 @@ def prepare_presentation_fixture(
     published_manifest = owned / PUBLISHED_MANIFEST_NAME
     published_manifest.write_bytes(live.manifest_bytes)
     probe_manifest = owned / PROBE_MANIFEST_NAME
-    probe_manifest.write_bytes(bind_generation(live.manifest_bytes, binding.generation))
+    probe_manifest.write_bytes(bind_generation(
+        live.manifest_bytes,
+        roles.primary.as_payload(),
+        secondary_generation=roles.secondary.as_payload(),
+        v1_generation=roles.v1.as_payload(),
+    ))
 
     handoff_path = owned / "handoff.json"
     handoff_bytes = _serialize_manifest(_handoff_document(
@@ -1802,4 +2062,3 @@ def _main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":  # pragma: no cover - the operator's entry point
     raise SystemExit(_main())
-

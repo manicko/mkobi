@@ -1,0 +1,26 @@
+id: "078"
+title: "Bind the presentation handoff to actual V1 and V2 roles"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+priority: high
+depends_on:
+  - "077"
+blocked_by:
+  - "077"
+source_reference: .ai/plans/36-theiss-runtime-evidence-closure.md
+source_section: Next batch
+description: "The staged V1 role is declared empty and carries the V2 fingerprint. The low-budget role uses the primary generation, and the V1 probe can accept an empty response."
+files:
+  - path: tests/dashboard_packages/theiss_v2_live_fixture.py
+  - path: tests/dashboard_packages/theiss_v2_live_checks.py
+  - path: tests/dashboard_packages/test_theiss_v2_live_fixture.py
+  - path: tests/dashboard_packages/test_theiss_v2_live_checks.py
+  - path: docs/06-backend/testing.md
+changes:
+  - "Record separately the observed retained published V1 generation, the primary's empty precondition and expected first publication, and the secondary's observed published V2 generation. Validate the frozen V1 definition identity against the already pinned V1 resource and require usable V1 chart results without V2-only fields."
+  - "Use the secondary's own expected generation for calibration and low-budget requests. Keep public API parity and refuse aliased roles, a republished V1 binding or mismatched generation before fixture writes. Render an executable, shell-quoted probe invocation from the accepted handoff."
+acceptance_criteria:
+  - "Tests reject an empty V1 dashboard and a V2 fingerprint in the V1 role. Distinct primary and secondary publication revisions are handled correctly. The normal primary batch still follows the current public flow."
+tests_to_run:
+  - "Run the fixture and live-probe tests in the Linux project test environment."
