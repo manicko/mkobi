@@ -744,11 +744,49 @@ Every variable above is **required**; the recipe fails closed without it:
 | `HARD_TIMEOUT` | `timeout --signal=KILL` | **derived from the manifest**, see below |
 | `PINNED_WORKER_IMAGE` | the candidate worker image, by digest | the approved candidate |
 
-`--envelope-bound` makes the CLI itself fail closed: it refuses before any
-preparation when the manifest's wall deadline is not a positive, explicit bound
-(`refusal: envelope_incomplete`, exit `2`). The compressed ceiling is not checked
-here because `ManagedBatchSettings` already declares it `gt=0`, so it can never
-reach that check.
+`--envelope-bound` makes the CLI itself fail closed, and it checks far more than
+the wall deadline. The manifest's **`envelope`** section is a closed model that
+binds every outer bound of a real run:
+
+| Field | Container flag | Observed as |
+|---|---|---|
+| `worker_image_digest` | the `docker run` image | must equal the manifest's `worker_image_digest` |
+| `cpu_quota` | `--cpus` | `cpu.max` (`quota period`) as a processor count |
+| `memory_bytes` | `--memory` | `memory.max` |
+| `swap_bytes` | `--memory-swap` **minus** `--memory` | `memory.swap.max` |
+| `scratch_bytes` | `--tmpfs /scratch:size=` | `statvfs` capacity of the scratch root |
+
+`swap_bytes` is the **swap allowance**, not the `--memory-swap` total, because
+that is what the cgroup exposes. On engine 29.9.2 `--memory-swap` is memory plus
+swap, so `--memory-swap` equal to `--memory` reports `memory.swap.max == 0`
+(swap off) and `swap_bytes: 0`; `--memory 2g --memory-swap 3g` reports 1 GiB and
+`swap_bytes: 1073741824`.
+
+With the flag, an incomplete envelope is refused as `envelope_incomplete`, exit
+`2`, naming every missing bound (`worker_image`, `cpu_quota`, `memory_bytes`,
+`swap_bytes`, `scratch_bytes`). A complete one is then **verified against the
+running container before a single source byte is hashed**: the CLI reads the
+process's own cgroup v2 files and the scratch mount and refuses
+
+- `envelope_unknown` (exit `2`) when a bound cannot be observed at all — a
+  missing file or `max` is not a pass;
+- `envelope_bound_exceeded` (exit `2`) when an observed bound is **looser** than
+  approved; naming the offending fields in `error`. Tighter bounds are accepted;
+- `envelope_scratch_backing` (exit `2`) when the scratch mount is not the
+  quota-bounded tmpfs the recipe requires.
+
+The approved and observed values are both written to `sizing-evidence.json` under
+`envelope.approved` / `envelope.observed`, and `scratch_backing` records
+`tmpfs` or `disk` so a memory-backed scratch (whose pages count toward RSS) is
+never confused with a disk-backed one. A synthetic invocation omits the section
+and writes `envelope: null` — it is explicitly not a real run. The compressed
+ceiling is not checked here because `ManagedBatchSettings` already declares it
+`gt=0`.
+
+`operator_command(manifest, manifest_path=..., work=...)` prints the complete
+`docker run` argv above, with the CPU, memory, swap and scratch values read from
+the approved envelope and the hard `timeout` derived from the manifest, so no
+operator types a bound that disagrees with the approval.
 
 **The wall deadline is enforced twice, on purpose.** The manifest's
 `max_elapsed_seconds` is a *cooperative* ceiling: the CLI passes a hook to the
@@ -897,6 +935,26 @@ adapter's counters (2 members, 56 eligible rows) and a recomputable
 returned **docker exit code `1`** with `state: stopped`, `approved: false` and
 `stop_reason: resource_exhausted` — a typed resource stop, not an unexplained
 in-process failure. The disk bound is therefore demonstrably enforced.
+
+**Observed envelope, on the same host.** The same synthetic inventory was re-run
+with an approved `envelope` (`cpu_quota: 2`, `memory_bytes: 2147483648`,
+`swap_bytes: 0`, `scratch_bytes: 1073741824`) and `--envelope-bound`:
+
+- matching container (`--cpus 2 --memory 2g --memory-swap 2g
+  --tmpfs /scratch:size=1g`): **docker exit code `0`**, `state: complete`, and
+  `envelope.observed` = `cpu_quota 2.0`, `memory_bytes 2147483648`,
+  `swap_bytes 0`, `scratch_bytes 1073741824`, `scratch_backing tmpfs`;
+- looser container (`--cpus 4 --memory 4g --memory-swap 4g
+  --tmpfs /scratch:size=2g`): **docker exit code `2`**,
+  `refusal: envelope_bound_exceeded`, `error` naming `cpu_quota`,
+  `memory_bytes`, `scratch_bytes`;
+- no `envelope` section: **docker exit code `2`**, `refusal:
+  envelope_incomplete` naming every bound — before any source byte is hashed;
+- the 64 KiB scratch command above: `stop_reason: resource_exhausted` with
+  `envelope.observed.scratch_bytes 65536`, `scratch_backing tmpfs`.
+
+The tightest matching bound wins: a container with `--cpus 1 --memory 512m`
+against the same 2 CPU / 2 GiB approval completes, because tighter is not looser.
 
 The earlier hard-kill demonstration (`timeout --signal=KILL` below the run's
 duration) remains valid: it returned docker exit code **`137`** and left only

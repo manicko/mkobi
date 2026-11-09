@@ -47,6 +47,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import re
 import secrets
 import time
@@ -54,7 +55,7 @@ from collections.abc import Callable, Mapping, Sequence
 from enum import StrEnum
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from mkobi.config import ManagedBatchSettings
 
@@ -117,6 +118,12 @@ class Refusal(StrEnum):
     RUN_DIRECTORY_OCCUPIED = "run_directory_occupied"
     # A real run's approved isolation envelope is incomplete.
     ENVELOPE_INCOMPLETE = "envelope_incomplete"
+    # The container is not bounded by one approved limit.
+    ENVELOPE_UNKNOWN = "envelope_unknown"
+    # The container's observed limit is looser than the approved one.
+    ENVELOPE_BOUND_EXCEEDED = "envelope_bound_exceeded"
+    # The observed scratch mount is not the quota-bounded kind the recipe requires.
+    ENVELOPE_SCRATCH_BACKING = "envelope_scratch_backing"
 
 
 class SizingError(RuntimeError):
@@ -152,6 +159,69 @@ class ManifestInput(BaseModel):
         return value
 
 
+class ContainerEnvelope(BaseModel):
+    """The approved outer bounds a real run's container must supply.
+
+    Docker semantics were measured on this host (engine 29.9.2): ``--cpus`` is
+    the fractional CPU quota; ``--memory`` is the hard memory cap; and
+    ``--memory-swap`` is the memory **plus** swap total, so the container's
+    actual swap allowance is ``--memory-swap - --memory``. ``--memory-swap``
+    equal to ``--memory`` therefore means ``memory.swap.max == 0`` (swap off),
+    which is what ``swap_bytes: 0`` records. The dedicated scratch tmpfs
+    (``--tmpfs /scratch:size=``) is the disk quota. ``swap_bytes`` is the swap
+    allowance, never the ``--memory-swap`` total, so the observed cgroup value is
+    compared directly.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    worker_image_digest: str = Field(pattern=IMAGE_DIGEST_PATTERN)
+    cpu_quota: float = Field(gt=0)
+    memory_bytes: int = Field(gt=0)
+    # The swap allowance, i.e. --memory-swap minus --memory; 0 means swap is off.
+    swap_bytes: int = Field(ge=0)
+    scratch_bytes: int = Field(gt=0)
+
+    @field_validator("cpu_quota")
+    @classmethod
+    def finite_cpu(cls, value: float) -> float:
+        if value != value or value in (float("inf"), float("-inf")):
+            raise ValueError("cpu_quota must be finite")
+        return value
+
+    @property
+    def memory_swap_total(self) -> int:
+        """The ``--memory-swap`` value that realises this allowance."""
+        return self.memory_bytes + self.swap_bytes
+
+
+class ScratchBacking(StrEnum):
+    """What kind of storage a scratch mount is backed by."""
+
+    # A RAM-backed ``--tmpfs``: the measurement includes the scratch pages in RAM.
+    TMPFS = "tmpfs"
+    # A disk-backed volume or overlay: the scratch does not compete for memory.
+    DISK = "disk"
+
+
+class ObservedEnvelope(BaseModel):
+    """What the running container actually reports for each approved bound.
+
+    Every field is the *observed* value, independent of the manifest. ``None``
+    means the bound could not be observed at all, which is an unknown envelope and
+    never a pass. ``scratch_backing`` records whether the scratch mount is
+    memory-backed, because a memory-backed scratch inflates the measured RSS.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    cpu_quota: float | None = None
+    memory_bytes: int | None = None
+    swap_bytes: int | None = None
+    scratch_bytes: int | None = None
+    scratch_backing: ScratchBacking
+
+
 class SizingRunManifest(BaseModel):
     """The closed versioned manifest a sizing run is authorized by."""
 
@@ -165,6 +235,9 @@ class SizingRunManifest(BaseModel):
     settings: ManagedBatchSettings
     max_elapsed_seconds: float = Field(gt=0)
     max_member_bytes: int = Field(gt=0)
+    # The outer container bounds a real run must state; a synthetic proof run
+    # leaves it off and is explicitly not a real run.
+    envelope: ContainerEnvelope | None = None
 
     @field_validator("max_elapsed_seconds")
     @classmethod
@@ -180,6 +253,13 @@ class SizingRunManifest(BaseModel):
         if len(set(paths)) != len(paths):
             raise ValueError("manifest input paths must be unique")
         return value
+
+    @model_validator(mode="after")
+    def envelope_names_the_candidate(self) -> SizingRunManifest:
+        """The envelope must run the same image the candidate names."""
+        if self.envelope is not None and self.envelope.worker_image_digest != self.worker_image_digest:
+            raise ValueError("the envelope must name the manifest's worker image")
+        return self
 
 
 # --- Preflight ---------------------------------------------------------------
@@ -443,11 +523,17 @@ def _started_evidence(manifest: SizingRunManifest) -> dict[str, object]:
         "stop_reason": None,
         "candidate": _candidate(manifest),
         "inventory_sha256": _ordered_digest(manifest),
+        "envelope": None,
         "adapter": None,
     }
 
 
-def _refused_evidence(manifest: SizingRunManifest | None, error: SizingError) -> dict[str, object]:
+def _refused_evidence(
+    manifest: SizingRunManifest | None,
+    error: SizingError,
+    observed: ObservedEnvelope | None = None,
+) -> dict[str, object]:
+    approved = manifest.envelope if manifest is not None else None
     return {
         "schema_version": SCHEMA_VERSION,
         "state": "refused",
@@ -458,6 +544,11 @@ def _refused_evidence(manifest: SizingRunManifest | None, error: SizingError) ->
         "error": error.detail,
         "candidate": _candidate(manifest) if manifest is not None else None,
         "inventory_sha256": _ordered_digest(manifest) if manifest is not None else None,
+        "envelope": (
+            None
+            if approved is None or observed is None
+            else _envelope_evidence(approved, observed)
+        ),
         "adapter": None,
     }
 
@@ -467,8 +558,10 @@ def _run_evidence(
     report: CapacityReport,
     stop_reason: StopReason | None,
     elapsed: float,
+    observed: ObservedEnvelope | None = None,
 ) -> dict[str, object]:
     complete = report.state is CapacityState.COMPLETE
+    approved = manifest.envelope
     return {
         "schema_version": SCHEMA_VERSION,
         "state": report.state.value,
@@ -480,6 +573,9 @@ def _run_evidence(
         "stop_reason": None if stop_reason is None else stop_reason.value,
         "candidate": _candidate(manifest),
         "inventory_sha256": _ordered_digest(manifest),
+        "envelope": (
+            None if approved is None or observed is None else _envelope_evidence(approved, observed)
+        ),
         "elapsed_seconds": round(elapsed, 6),
         "adapter": report.as_report(),
     }
@@ -568,12 +664,219 @@ def _envelope_problems(manifest: SizingRunManifest) -> list[str]:
     compressed ceiling is deliberately *not* checked here — ``ManagedBatchSettings``
     already declares it ``gt=0``, so a non-positive value can never reach this
     point and a branch for it would be dead code. CPU, memory-plus-swap and the
-    scratch quota are outer container flags, which the documented recipe requires.
+    dedicated scratch quota are named one by one: a real run must state each of
+    them, and an absent section names every bound at once rather than stopping at
+    the first.
     """
-    missing: list[str] = []
+    problems: list[str] = []
     if not manifest.max_elapsed_seconds > 0:
-        missing.append("wall_deadline")
-    return missing
+        problems.append("wall_deadline")
+    envelope = manifest.envelope
+    if envelope is None:
+        # Without the section, none of the outer bounds is approved at all. The
+        # image is part of it, so it is named with the resource bounds.
+        return problems + [
+            "worker_image",
+            "cpu_quota",
+            "memory_bytes",
+            "swap_bytes",
+            "scratch_bytes",
+        ]
+    if envelope.worker_image_digest != manifest.worker_image_digest:
+        problems.append("worker_image")
+    for name in ("cpu_quota", "memory_bytes", "scratch_bytes"):
+        if not getattr(envelope, name) > 0:
+            problems.append(name)
+    # A zero swap allowance is the documented swap-off state, so it is complete;
+    # a negative one would mean the section was built outside its own validation.
+    if envelope.swap_bytes < 0:
+        problems.append("swap_bytes")
+    return problems
+
+
+def format_cpu_quota(cpu_quota: float) -> str:
+    """The ``--cpus`` argument for an approved quota (integral values stay bare)."""
+    return str(int(cpu_quota)) if cpu_quota.is_integer() else f"{cpu_quota:g}"
+
+
+def _observed_problems(
+    envelope: ContainerEnvelope, observed: ObservedEnvelope
+) -> list[tuple[Refusal, str]]:
+    """Compare the observed container to the approved envelope, tightest first.
+
+    An unobservable bound is refused as ``ENVELOPE_UNKNOWN``: a limit the tool
+    cannot see is not a limit it can trust. An observable bound looser than the
+    approved one is refused as ``ENVELOPE_BOUND_EXCEEDED``. A scratch mount that
+    is neither the approved tmpfs nor a bounded disk volume is refused as
+    ``ENVELOPE_SCRATCH_BACKING``, because a memory-backed scratch changes what the
+    RSS measurement means.
+    """
+    pairs: tuple[tuple[str, float | int | None, float | int], ...] = (
+        ("cpu_quota", observed.cpu_quota, envelope.cpu_quota),
+        ("memory_bytes", observed.memory_bytes, envelope.memory_bytes),
+        ("swap_bytes", observed.swap_bytes, envelope.swap_bytes),
+        ("scratch_bytes", observed.scratch_bytes, envelope.scratch_bytes),
+    )
+    problems: list[tuple[Refusal, str]] = []
+    for name, seen, approved in pairs:
+        if seen is None:
+            problems.append((Refusal.ENVELOPE_UNKNOWN, name))
+        elif seen > approved:
+            problems.append((Refusal.ENVELOPE_BOUND_EXCEEDED, name))
+    if observed.scratch_backing is not ScratchBacking.TMPFS:
+        problems.append((Refusal.ENVELOPE_SCRATCH_BACKING, "scratch_backing"))
+    return problems
+
+
+def _read_text(path: Path) -> str | None:
+    """Read one small control file, or ``None`` when it is absent or unreadable."""
+    try:
+        return path.read_text(encoding="ascii").strip()
+    except OSError:
+        return None
+
+
+def _cgroup_file(name: str) -> str | None:
+    """Read one file from the process's own cgroup v2 directory."""
+    listing = _read_text(Path("/proc/self/cgroup"))
+    if listing is None:
+        return None
+    for line in listing.splitlines():
+        # cgroup v2 is the single ``0::<path>`` line; v1 lines carry subsystems.
+        parts = line.split(":", 2)
+        if len(parts) == 3 and parts[0] == "0" and parts[1] == "":
+            return _read_text(Path("/sys/fs/cgroup", parts[2].lstrip("/"), name))
+    return None
+
+
+def _cpu_quota() -> float | None:
+    """The ``cpu.max`` quota as a processor count; ``max`` (uncapped) is unknown."""
+    raw = _cgroup_file("cpu.max")
+    if raw is None:
+        return None
+    quota, _, period = raw.partition(" ")
+    if quota == "max" or not period.strip().isdigit():
+        return None
+    try:
+        return int(quota) / int(period)
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def _byte_cap(name: str) -> int | None:
+    """A ``memory*.max`` byte cap; a missing file or ``max`` (uncapped) is unknown."""
+    raw = _cgroup_file(name)
+    if raw is None or raw == "max" or not raw.isdigit():
+        return None
+    return int(raw)
+
+
+def _filesystem_kind(mount_point: Path) -> ScratchBacking | None:
+    """The filesystem type mounted at ``mount_point``, or ``None`` if unreadable."""
+    try:
+        target = str(mount_point.resolve())
+        best = ""
+        kind = ""
+        for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8").splitlines():
+            fields = line.split()
+            # mountinfo: id parent major:minor root mountpoint options ... - fstype ...
+            separator = fields.index("-")
+            entry_point = fields[4]
+            if target == entry_point or target.startswith(entry_point.rstrip("/") + "/"):
+                if len(entry_point) >= len(best):
+                    best, kind = entry_point, fields[separator + 1]
+    except (OSError, ValueError, IndexError):
+        return None
+    if kind == "tmpfs":
+        return ScratchBacking.TMPFS
+    return ScratchBacking.DISK if kind else None
+
+
+def observe_container(scratch_root: Path | None = None) -> ObservedEnvelope:
+    """Read the running container's real CPU, memory, swap and scratch bounds.
+
+    This is the single place that touches the host. cgroup v2 publishes the CPU
+    quota as ``cpu.max`` (``quota period``) and the memory caps as
+    ``memory.max``/``memory.swap.max``; a missing or ``max`` value is an unknown
+    bound, never a pass. The scratch mount's capacity comes from ``statvfs`` and
+    its backing type from ``/proc/self/mountinfo``, so a memory-backed scratch is
+    recorded as ``tmpfs`` and a volume or overlay as ``disk``. Anything not
+    observable returns ``None``, which the caller refuses rather than trusts.
+    """
+    scratch_root = scratch_root or Path("/scratch")
+    scratch_bytes: int | None = None
+    try:
+        # ``os.statvfs`` is POSIX-only and absent from the Windows type stubs.
+        stats = os.statvfs(scratch_root)  # type: ignore[attr-defined]
+        scratch_bytes = stats.f_blocks * stats.f_frsize
+    except OSError:
+        scratch_bytes = None
+    return ObservedEnvelope(
+        cpu_quota=_cpu_quota(),
+        memory_bytes=_byte_cap("memory.max"),
+        swap_bytes=_byte_cap("memory.swap.max"),
+        scratch_bytes=scratch_bytes,
+        scratch_backing=_filesystem_kind(scratch_root) or ScratchBacking.DISK,
+    )
+
+
+def _envelope_evidence(
+    envelope: ContainerEnvelope, observed: ObservedEnvelope
+) -> dict[str, object]:
+    """The approved and observed bounds, sanitized for the evidence document."""
+    return {
+        "approved": envelope.model_dump(mode="json"),
+        "observed": observed.model_dump(mode="json"),
+    }
+
+
+def operator_command(
+    manifest: SizingRunManifest,
+    *,
+    manifest_path: Path,
+    work: Path,
+) -> list[str]:
+    """One runnable ``docker run`` argv that supplies the approved envelope.
+
+    It mounts only the operator's four authorized locations — the read-only
+    inputs, the read-only probe copy, the writable evidence directory and the
+    approved manifest — turns networking off, makes the root filesystem
+    read-only, and derives the hard ``timeout`` from the manifest rather than
+    accepting a hand-typed value. The scratch quota, CPU quota and memory/swap
+    caps all come from the approved envelope, so the command and the manifest
+    cannot disagree. The scratch tmpfs is ``exec`` because the loader stages
+    executable-adjacent work there, matching the documented recipe.
+    """
+    envelope = manifest.envelope
+    if envelope is None:
+        raise SizingError(Refusal.ENVELOPE_INCOMPLETE, "the manifest states no container envelope")
+    scratch = f"/scratch:size={envelope.scratch_bytes},exec"
+    inner = (
+        f"PATH=/app/.venv/bin:$PATH; timeout --signal=KILL {outer_hard_timeout(manifest)} "
+        "python -m tests.dashboard_packages.theiss_sizing_cli "
+        "--manifest /manifest.json "
+        "--source-root /inputs --scratch-root /scratch --output-dir /report --envelope-bound"
+    )
+    return [
+        "docker", "run", "--rm",
+        "--network", "none",
+        "--read-only",
+        "--cpus", format_cpu_quota(envelope.cpu_quota),
+        "--memory", str(envelope.memory_bytes),
+        "--memory-swap", str(envelope.memory_swap_total),
+        "--pids-limit", "256",
+        "--ulimit", "nofile=4096",
+        "--tmpfs", "/tmp:size=1g,exec",
+        "--tmpfs", scratch,
+        "-v", f"{work / 'inputs'}:/inputs:ro",
+        "-v", f"{work / 'probe'}:/probe:ro",
+        "-v", f"{work / 'evidence'}:/report",
+        "-v", f"{manifest_path}:/manifest.json:ro",
+        "-e", "PYTHONPATH=/probe",
+        "-w", "/tmp",
+        envelope.worker_image_digest,
+        "bash", "-lc", inner,
+    ]
 
 
 def main(
@@ -581,6 +884,7 @@ def main(
     *,
     invoke: Callable[..., CapacityReport] = prepare_capacity,
     check_cancelled: Callable[[], None] | None = None,
+    observe: Callable[[Path], ObservedEnvelope] | None = None,
 ) -> int:
     """Run one bounded sizing attempt and return its process exit code.
 
@@ -589,10 +893,17 @@ def main(
     final document replaces it whenever this function returns. The manifest's
     ``max_elapsed_seconds`` is enforced cooperatively through the same hook the
     adapter already consults, in preflight and in the production callback.
+
+    With ``--envelope-bound`` the approved container envelope must be complete
+    and the container must actually observe no looser bounds; both checks run
+    before a single source byte is hashed. ``observe`` is the one place that
+    reads the host, so a synthetic invocation can supply it explicitly and stays
+    explicit about what it did and did not prove.
     """
     arguments = _parser().parse_args(argv)
     manifest: SizingRunManifest | None = None
     output: Path | None = None
+    observed: ObservedEnvelope | None = None
     started = time.perf_counter()
     # Roots first: containment and overlap are checked on resolved paths before
     # the manifest is even read, so a malformed manifest cannot reach a check
@@ -612,8 +923,6 @@ def main(
         # accepted, so it bounds path checks, the whole input verification and
         # the envelope checks -- not only the preparation that follows them.
         guarded = _bounded_cancellation(manifest, check_cancelled, started)
-        paths = resolve_inputs(manifest, arguments.source_root, guarded)
-        verify_inputs(manifest, paths, guarded)
         if arguments.envelope_bound:
             guarded()
             missing = _envelope_problems(manifest)
@@ -622,13 +931,28 @@ def main(
                     Refusal.ENVELOPE_INCOMPLETE,
                     "the approved envelope is missing: " + ", ".join(missing),
                 )
+            # The manifest is complete, so the container must now demonstrate it.
+            # This runs before any input is resolved or hashed: a container that
+            # is not bounded as approved must never touch a source byte.
+            assert manifest.envelope is not None
+            observer = observe or observe_container
+            observed = observer(arguments.scratch_root)
+            problems = _observed_problems(manifest.envelope, observed)
+            if problems:
+                raise SizingError(
+                    problems[0][0],
+                    "the observed container envelope disagrees at: "
+                    + ", ".join(name for _, name in problems),
+                )
+        paths = resolve_inputs(manifest, arguments.source_root, guarded)
+        verify_inputs(manifest, paths, guarded)
     except CapacityCancelled as stopped:
         # An early cancellation owns its private directory but nothing has been
         # prepared, so it records a typed stopped document and never a refusal.
         # The deadline only exists once the manifest is accepted, so both are set.
         logger.info("sizing run cancelled during preflight: %s", stopped)
         if manifest is not None and output is not None:
-            _atomic_write(_runner_evidence(manifest, StopReason.CANCELLED, started), output)
+            _atomic_write(_runner_evidence(manifest, StopReason.CANCELLED, started, observed), output)
         return EXIT_STOPPED
     except SizingError as refusal:
         logger.warning("sizing run refused: %s", refusal.refusal.value)
@@ -639,7 +963,7 @@ def main(
             if refusal.refusal is Refusal.RUN_DIRECTORY_OCCUPIED:
                 logger.error("sizing run could not reserve its own evidence directory")
             return EXIT_REFUSED
-        _atomic_write(_refused_evidence(manifest, refusal), output)
+        _atomic_write(_refused_evidence(manifest, refusal, observed), output)
         return EXIT_REFUSED
 
     _atomic_write(_started_evidence(manifest), output, STARTED_EVIDENCE_FILENAME)
@@ -656,7 +980,7 @@ def main(
         )
     except CapacityCancelled as stopped:
         logger.info("sizing run cancelled: %s", stopped)
-        _atomic_write(_runner_evidence(manifest, StopReason.CANCELLED, started), output)
+        _atomic_write(_runner_evidence(manifest, StopReason.CANCELLED, started, observed), output)
         (output / STARTED_EVIDENCE_FILENAME).unlink(missing_ok=True)
         return EXIT_STOPPED
     except (KeyboardInterrupt, SystemExit):
@@ -667,7 +991,7 @@ def main(
         # than lumped in with an unexplained in-process failure.
         reason = StopReason.RESOURCE_EXHAUSTED if _is_disk_exhaustion(stopped) else StopReason.RUNNER_STOP
         logger.warning("sizing run stopped in process: %s", type(stopped).__name__)
-        _atomic_write(_runner_evidence(manifest, reason, started), output)
+        _atomic_write(_runner_evidence(manifest, reason, started, observed), output)
         (output / STARTED_EVIDENCE_FILENAME).unlink(missing_ok=True)
         return EXIT_STOPPED
 
@@ -695,7 +1019,10 @@ def main(
         stop_reason = StopReason.CONTENTS_MISMATCH
     else:
         stop_reason = StopReason.PRODUCTION_REFUSAL
-    _atomic_write(_run_evidence(manifest, report, stop_reason, time.perf_counter() - started), output)
+    _atomic_write(
+        _run_evidence(manifest, report, stop_reason, time.perf_counter() - started, observed),
+        output,
+    )
     # The final document supersedes the started one: a complete run's report
     # directory holds exactly one evidence file again.
     (output / STARTED_EVIDENCE_FILENAME).unlink(missing_ok=True)
@@ -707,7 +1034,9 @@ def _runner_evidence(
     manifest: SizingRunManifest,
     reason: StopReason,
     started: float,
+    observed: ObservedEnvelope | None = None,
 ) -> dict[str, object]:
+    approved = manifest.envelope
     return {
         "schema_version": SCHEMA_VERSION,
         "state": "stopped",
@@ -719,6 +1048,9 @@ def _runner_evidence(
         "stop_reason": reason.value,
         "candidate": _candidate(manifest),
         "inventory_sha256": _ordered_digest(manifest),
+        "envelope": (
+            None if approved is None or observed is None else _envelope_evidence(approved, observed)
+        ),
         "elapsed_seconds": round(time.perf_counter() - started, 6),
         "adapter": None,
     }

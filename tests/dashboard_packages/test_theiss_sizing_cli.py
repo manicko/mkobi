@@ -887,7 +887,9 @@ def test_the_envelope_problems_name_each_missing_bound(tmp_path: Path) -> None:
     that the wall deadline is the single reachable bound.
     """
     paths = build_sources(tmp_path / "sources")
-    valid = cli.SizingRunManifest.model_validate(manifest_for(paths))
+    valid = cli.SizingRunManifest.model_validate(
+        manifest_with_envelope(paths, dict(APPROVED_ENVELOPE))
+    )
     assert cli._envelope_problems(valid) == []
     # A constructed model that violates the field bounds still names the bound.
     unbounded = valid.model_copy(update={"max_elapsed_seconds": 0.0})
@@ -897,10 +899,13 @@ def test_the_envelope_problems_name_each_missing_bound(tmp_path: Path) -> None:
 def test_a_complete_envelope_lets_a_real_run_proceed(tmp_path: Path) -> None:
     """A manifest with every bound present passes the envelope preflight."""
     paths = build_sources(tmp_path / "sources")
-    manifest = manifest_for(paths)
+    manifest = manifest_with_envelope(paths, dict(APPROVED_ENVELOPE))
     assert cli._envelope_problems(cli.SizingRunManifest.model_validate(manifest)) == []
     parent = tmp_path / "evidence"
-    code = cli.main(_run_arguments(tmp_path, manifest, parent) + ["--envelope-bound"])
+    code = cli.main(
+        _run_arguments(tmp_path, manifest, parent) + ["--envelope-bound"],
+        observe=lambda scratch: observed(),
+    )
     assert code == EXIT_COMPLETE
     assert read_evidence(reserved_run(parent))["state"] == "complete"
 
@@ -1206,3 +1211,249 @@ def test_a_wrapped_parquet_disk_error_is_also_a_resource_stop() -> None:
     )
     assert cli._is_disk_exhaustion(wrapped) is True
     assert cli._is_disk_exhaustion(ValueError("something else")) is False
+
+# --- The real-run container envelope (073) ----------------------------------
+
+APPROVED_ENVELOPE: dict[str, object] = {
+    "worker_image_digest": "sha256:" + "a" * 64,
+    "cpu_quota": 2.0,
+    "memory_bytes": 2 * 1024 * 1024 * 1024,
+    # The swap *allowance*: --memory-swap equal to --memory disables swap.
+    "swap_bytes": 0,
+    "scratch_bytes": 1024 * 1024 * 1024,
+}
+
+
+def manifest_with_envelope(paths: list[Path], envelope: object = None, **overrides: object) -> dict[str, object]:
+    """A manifest that also binds the approved container envelope."""
+    values = manifest_for(paths, **overrides)
+    if envelope is not None:
+        values["envelope"] = envelope
+    return values
+
+
+def observed(**overrides: object) -> object:
+    """The limits a container that matches ``APPROVED_ENVELOPE`` would report."""
+    values: dict[str, object] = {
+        "cpu_quota": 2.0,
+        "memory_bytes": 2 * 1024 * 1024 * 1024,
+        "swap_bytes": 0,
+        "scratch_bytes": 1024 * 1024 * 1024,
+        "scratch_backing": cli.ScratchBacking.TMPFS,
+    }
+    values.update(overrides)
+    return cli.ObservedEnvelope(**values)
+
+
+def test_the_envelope_is_a_closed_typed_manifest_section() -> None:
+    """Every real-run bound has a home in the manifest, and none is optional."""
+    valid = dict(APPROVED_ENVELOPE)
+    parsed = cli.ContainerEnvelope.model_validate(valid)
+    assert parsed.cpu_quota == 2.0
+    # The section is closed: an unknown bound is a manifest refusal, not a shrug.
+    with pytest.raises(ValidationError):
+        cli.ContainerEnvelope.model_validate(valid | {"gpu_count": 1})
+    # Every bound is mandatory; all but the swap allowance must be positive.
+    for key in ("cpu_quota", "memory_bytes", "swap_bytes", "scratch_bytes"):
+        partial = dict(valid)
+        del partial[key]
+        with pytest.raises(ValidationError):
+            cli.ContainerEnvelope.model_validate(partial)
+    for key in ("cpu_quota", "memory_bytes", "scratch_bytes"):
+        with pytest.raises(ValidationError):
+            cli.ContainerEnvelope.model_validate(valid | {key: 0})
+    # A zero swap allowance is the documented "swap off" state, not an error.
+    assert cli.ContainerEnvelope.model_validate(valid | {"swap_bytes": 0}).swap_bytes == 0
+    # --memory-swap is the memory-plus-swap total the allowance implies.
+    assert (
+        cli.ContainerEnvelope.model_validate(valid).memory_swap_total
+        == 2 * 1024 * 1024 * 1024
+    )
+
+
+@pytest.mark.parametrize("missing", ["cpu_quota", "memory_bytes", "swap_bytes", "scratch_bytes"])
+def test_omitting_an_envelope_bound_refuses_before_any_hash(tmp_path: Path, missing: str) -> None:
+    """A real run that states no CPU, memory/sway or scratch bound fails closed."""
+    paths = build_sources(tmp_path / "sources")
+    incomplete = dict(APPROVED_ENVELOPE)
+    del incomplete[missing]
+    recorder = Recorder()
+    parent = tmp_path / "evidence"
+    hashed: list[Path] = []
+    original_digest = cli._digest
+
+    def watching_digest(path: Path, limit: int, check: object = None) -> str:
+        hashed.append(path)
+        return original_digest(path, limit, check)  # type: ignore[arg-type]
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(cli, "_digest", watching_digest)
+        code = cli.main(
+            _run_arguments(tmp_path, manifest_with_envelope(paths, incomplete), parent)
+            + ["--envelope-bound"],
+            invoke=recorder,
+        )
+
+    assert code == EXIT_REFUSED
+    assert recorder.calls == []
+    assert hashed == [], "the envelope must be checked before any source byte is hashed"
+    assert runs_under(parent) == (), "a manifest that fails validation owns no run directory"
+
+
+@pytest.mark.parametrize(
+    ("bound", "value"),
+    [
+        pytest.param("cpu_quota", 4.0, id="cpu"),
+        pytest.param("memory_bytes", 4 * 1024 * 1024 * 1024, id="memory"),
+        pytest.param("swap_bytes", 1024 * 1024 * 1024, id="swap"),
+        pytest.param("scratch_bytes", 2 * 1024 * 1024 * 1024, id="scratch"),
+    ],
+)
+def test_an_observed_bound_larger_than_approved_is_refused(
+    tmp_path: Path, bound: str, value: object
+) -> None:
+    """The observed container must not exceed any approved bound."""
+    paths = build_sources(tmp_path / "sources")
+    recorder = Recorder()
+    parent = tmp_path / "evidence"
+    observed_values = observed()
+
+    code = cli.main(
+        _run_arguments(tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent)
+        + ["--envelope-bound"],
+        invoke=recorder,
+        observe=lambda scratch: observed(**{bound: value}),
+    )
+
+    assert code == EXIT_REFUSED
+    assert recorder.calls == []
+    evidence = read_evidence(reserved_run(parent))
+    assert evidence["refusal"] == cli.Refusal.ENVELOPE_BOUND_EXCEEDED.value
+    assert bound in str(evidence["error"])
+    assert observed_values is not None
+
+
+def test_an_unknown_bound_is_refused_rather_than_trusted(tmp_path: Path) -> None:
+    """An unobservable bound cannot be proven, so a real run refuses it."""
+    paths = build_sources(tmp_path / "sources")
+    recorder = Recorder()
+    parent = tmp_path / "evidence"
+
+    code = cli.main(
+        _run_arguments(tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent)
+        + ["--envelope-bound"],
+        invoke=recorder,
+        observe=lambda scratch: observed(cpu_quota=None),
+    )
+
+    assert code == EXIT_REFUSED
+    assert recorder.calls == []
+    evidence = read_evidence(reserved_run(parent))
+    assert evidence["refusal"] == cli.Refusal.ENVELOPE_UNKNOWN.value
+
+
+def test_observed_bounds_are_empty_when_the_run_is_synthetic(tmp_path: Path) -> None:
+    """A synthetic proof run states no bounds and must not pretend to observe any."""
+    paths = build_sources(tmp_path / "sources")
+    recorder = Recorder()
+    parent = tmp_path / "evidence"
+    code = cli.main(_run_arguments(tmp_path, manifest_with_envelope(paths), parent), invoke=recorder)
+
+    assert code == EXIT_COMPLETE
+    evidence = read_evidence(reserved_run(parent))
+    assert evidence["envelope"] is None
+
+
+def test_a_passing_envelope_is_bound_into_the_evidence(tmp_path: Path) -> None:
+    """The approved bounds and the observed bounds both reach the evidence."""
+    paths = build_sources(tmp_path / "sources")
+    parent = tmp_path / "evidence"
+    code = cli.main(
+        _run_arguments(tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent)
+        + ["--envelope-bound"],
+        observe=lambda scratch: observed(),
+    )
+
+    assert code == EXIT_COMPLETE
+    evidence = read_evidence(reserved_run(parent))
+    envelope = evidence["envelope"]
+    assert isinstance(envelope, dict)
+    assert envelope["approved"]["cpu_quota"] == 2.0
+    assert envelope["approved"]["memory_bytes"] == 2 * 1024 * 1024 * 1024
+    assert envelope["approved"]["swap_bytes"] == 0
+    assert envelope["approved"]["scratch_bytes"] == 1024 * 1024 * 1024
+    assert envelope["approved"]["worker_image_digest"] == "sha256:" + "a" * 64
+    assert envelope["observed"]["cpu_quota"] == 2.0
+    assert envelope["observed"]["scratch_backing"] == cli.ScratchBacking.TMPFS.value
+    assert evidence["report_sha256"] == cli.evidence_digest(evidence)
+
+
+def test_the_worker_image_must_match_the_manifest(tmp_path: Path) -> None:
+    """An envelope naming a different image than the candidate is refused."""
+    paths = build_sources(tmp_path / "sources")
+    recorder = Recorder()
+    parent = tmp_path / "evidence"
+    mismatched = dict(APPROVED_ENVELOPE) | {"worker_image_digest": "sha256:" + "c" * 64}
+
+    code = cli.main(
+        _run_arguments(tmp_path, manifest_with_envelope(paths, mismatched), parent)
+        + ["--envelope-bound"],
+        invoke=recorder,
+        observe=lambda scratch: observed(),
+    )
+
+    assert code == EXIT_REFUSED
+    assert recorder.calls == []
+
+
+def test_the_envelope_problems_name_every_missing_bound(tmp_path: Path) -> None:
+    """The fail-closed check covers CPU, memory, swap and scratch, not only wall."""
+    paths = build_sources(tmp_path / "sources", names=("a.csv.gz",))
+    complete = cli.SizingRunManifest.model_validate(
+        manifest_with_envelope(paths, dict(APPROVED_ENVELOPE))
+    )
+    assert cli._envelope_problems(complete) == []
+    bare = complete.model_copy(update={"envelope": None, "max_elapsed_seconds": 0.0})
+    problems = cli._envelope_problems(bare)
+    assert "wall_deadline" in problems
+    assert "cpu_quota" in problems
+    assert "memory_bytes" in problems
+    assert "swap_bytes" in problems
+    assert "scratch_bytes" in problems
+    assert "worker_image" in problems
+
+
+def test_the_operator_command_mounts_only_authorized_paths(tmp_path: Path) -> None:
+    """One runnable entry point: no network, read-only root, derived hard timeout."""
+    manifest = cli.SizingRunManifest.model_validate(
+        manifest_with_envelope(
+            build_sources(tmp_path / "sources", names=("a.csv.gz",)), dict(APPROVED_ENVELOPE)
+        )
+    )
+    command = cli.operator_command(
+        manifest,
+        manifest_path=Path("/approved/manifest.json"),
+        work=Path("/work"),
+    )
+    text = " ".join(command)
+    assert "--network none" in text
+    assert "--read-only" in text
+    assert f"--cpus {cli.format_cpu_quota(manifest.envelope.cpu_quota)}" in text
+    assert f"--memory {manifest.envelope.memory_bytes}" in text
+    assert f"--memory-swap {manifest.envelope.memory_swap_total}" in text
+    assert f"size={manifest.envelope.scratch_bytes}" in text
+    assert cli.outer_hard_timeout(manifest) in text
+    assert "--envelope-bound" in text
+    # Only the authorized inputs, probe, evidence and manifest are mounted.
+    mounts = sorted(
+        command[index + 1]
+        for index, part in enumerate(command[:-1])
+        if part == "-v"
+    )
+    assert mounts == [
+        "/approved/manifest.json:/manifest.json:ro",
+        "/work/evidence:/report",
+        "/work/inputs:/inputs:ro",
+        "/work/probe:/probe:ro",
+    ]
+    assert str(tmp_path) not in text

@@ -1,0 +1,24 @@
+id: "073"
+title: "Verify the actual container envelope before real sizing"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: blocked
+priority: high
+depends_on:
+  - "072"
+blocked_by:
+  - "072"
+source_reference: .ai/plans/34-theiss-candidate-verification-readiness.md
+source_section: Next implementation batch
+description: "The current --envelope-bound check validates only a positive wall value already required by the manifest. Real-run CPU, memory and scratch limits exist only as recipe flags."
+files:
+  - path: tests/dashboard_packages/theiss_sizing_cli.py
+  - path: tests/dashboard_packages/test_theiss_sizing_cli.py
+  - path: docs/06-backend/testing.md
+changes:
+  - "Bind the approved worker image, CPU quota, memory/swap cap and dedicated scratch quota to the real-run manifest and evidence. Verify observed Linux cgroup and filesystem bounds before hashing sources. Refuse unknown or larger bounds. Keep synthetic invocations explicit."
+  - "Document or provide one runnable operator entry point that mounts only the authorized input and probe files, disables networking and uses the derived hard timeout. Verify a quota-bounded scratch mount and record its backing type so memory-backed and disk-backed measurements can be interpreted correctly."
+acceptance_criteria:
+  - "Omitting CPU, memory or scratch bounds or exceeding approved values refuses before preparation. A disposable Linux synthetic run demonstrates real observed bounds and a typed resource stop. No real source run is required."
+tests_to_run:
+  - "Run the focused envelope unit checks and the documented bounded synthetic Linux command."
