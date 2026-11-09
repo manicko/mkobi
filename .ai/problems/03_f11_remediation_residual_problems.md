@@ -134,6 +134,13 @@ installed contract is not yet proven with a real candidate. Recommended action: 
 045 under `G-B07`, using an operator-supplied lock-verified wheelhouse; record the
 artifact identity and keep `G-INSTALLED` blocked until it passes.
 
+**Status 2026-11-09:** the harness is now gate-ready. 065 (`8dbec3c2`) emits the
+versioned `mkobi.installed-release-evidence/v1` document; 066 (`382714aa`) proves the
+cross-role staging handshake; 067 (`9bbf5fff`, `5eb1af66`) refuses an incomplete or
+mismatched candidate before Docker and routes credentials through a `0600` env file.
+The green run itself still requires the Codex-authorized `G-B07` candidate, wheelhouse
+and pinned images (tasks 045/046).
+
 ### P-05 · The `httpx.RequestError` adapter clause is not mutation-proven — S3 — **RESOLVED**
 
 **Resolved** by 056 (`e0f48886`): the new test drives `_HttpxTransport.fetch` directly
@@ -245,6 +252,12 @@ commit.
 These are external authorizations owned by Codex. No implementation can substitute for
 them, and inventing values would create an unapproved deployment identity. The
 implementable part of the sizing workstream is 042 → 043 → 044.
+
+**Status 2026-11-09:** the internal prerequisites are delivered — 042–044 (sizing
+harness), 061–064 (manifest binding, evidence ownership, cleanup gating, wall/scratch
+envelope) and 065–067 (JSON wheel evidence, cross-role staging, candidate parity
+command). What remains for each gate is only the external authorization and the real
+candidate/inventory inputs listed above.
 
 ## Problems the sizing workstream exists to fix
 
