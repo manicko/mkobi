@@ -1516,3 +1516,310 @@ def test_the_operator_command_mounts_only_authorized_paths(tmp_path: Path) -> No
         "/work/probe:/probe:ro",
     ]
     assert str(tmp_path) not in text
+
+
+# --- Container high-water (task 080) -------------------------------------------
+
+GIB = 1024 * 1024 * 1024
+
+
+class HighWater:
+    """A stand-in for the post-run read, counting how many times it was reached."""
+
+    def __init__(self, value: object = None) -> None:
+        self.calls = 0
+        self.value = value or cli.CgroupHighWater(
+            memory_peak=cli.CgroupPeak.measured(cli.CgroupCounter.MEMORY_PEAK, 512 * 1024 * 1024),
+            swap_peak=cli.CgroupPeak.absent(
+                cli.CgroupCounter.SWAP_PEAK, cli.UnavailableReason.CGROUP_V1
+            ),
+        )
+
+    def __call__(self) -> object:
+        self.calls += 1
+        return self.value
+
+
+def _fake_cgroup(monkeypatch: pytest.MonkeyPatch, hierarchy: dict[str, str]) -> None:
+    """Address a fake cgroup v2 tree instead of the host's ``/sys/fs/cgroup``."""
+    # ``_read_text`` strips what it reads, so the double must too, or every value
+    # would arrive with its trailing newline and read as unparseable.
+    def read(path: object) -> str | None:
+        value = hierarchy.get(str(path))
+        return None if value is None else value.strip()
+    monkeypatch.setattr(cli, "_read_text", read)
+
+
+def test_the_container_high_water_is_distinct_from_rss_and_scratch(tmp_path: Path) -> None:
+    """The cgroup peak is its own field, never a copy of the process or scratch charge."""
+    paths = build_sources(tmp_path / "sources")
+    parent = tmp_path / "evidence"
+    peak = cli.CgroupHighWater(
+        memory_peak=cli.CgroupPeak.measured(cli.CgroupCounter.MEMORY_PEAK, 700 * 1024 * 1024),
+        swap_peak=cli.CgroupPeak.measured(cli.CgroupCounter.SWAP_PEAK, 3 * 1024 * 1024),
+    )
+    recorder = HighWater(peak)
+    code = cli.main(
+        _run_arguments(tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent)
+        + ["--envelope-bound"],
+        observe=lambda scratch: observed(),
+        observe_after=recorder,
+    )
+
+    assert code == EXIT_COMPLETE
+    assert recorder.calls == 1, "the post-run read happens exactly once, at completion"
+    evidence = read_evidence(reserved_run(parent))
+    cgroup = evidence["cgroup"]
+    assert isinstance(cgroup, dict)
+    assert cgroup["memory_peak"] == {
+        "counter": "memory.peak",
+        "value_bytes": 700 * 1024 * 1024,
+        "unavailable": None,
+    }
+    assert cgroup["swap_peak"] == {
+        "counter": "memory.swap.peak",
+        "value_bytes": 3 * 1024 * 1024,
+        "unavailable": None,
+    }
+    # The process RSS peak and the scratch tree high-water stay where they were:
+    # inside the adapter report, at their own values. The cgroup peak is a third,
+    # independent number and must not overwrite either of them.
+    report = evidence["adapter"]
+    assert isinstance(report, dict)
+    resource = report["resource"]
+    assert isinstance(resource, dict)
+    assert set(resource) == {
+        "scratch_high_water_bytes",
+        "rss_peak_bytes",
+        "cpu_seconds",
+        "elapsed_seconds",
+    }
+    # The observed caps are a fourth, distinct set: the peak is not a cap.
+    envelope = evidence["envelope"]
+    assert isinstance(envelope, dict)
+    envelope_memory_cap = envelope["observed"]["memory_bytes"]
+    assert cgroup["memory_peak"]["value_bytes"] < envelope_memory_cap
+    # Each charge is its own recorded number, never one value copied into another
+    # field: the RSS peak, the scratch high-water and the cgroup peak are three
+    # different quantities, and a conflation makes at least two of them equal.
+    charges = {
+        "rss": resource["rss_peak_bytes"],
+        "scratch": resource["scratch_high_water_bytes"],
+        "cgroup": cgroup["memory_peak"]["value_bytes"],
+    }
+    assert len(set(charges.values())) == len(charges), charges
+    assert evidence["approved"] is False
+    assert evidence["report_sha256"] == cli.evidence_digest(evidence)
+
+
+def test_an_unavailable_peak_is_typed_and_never_becomes_a_value(tmp_path: Path) -> None:
+    """A counter the kernel does not publish is recorded absent, and the run still decides on bounds."""
+    paths = build_sources(tmp_path / "sources")
+    parent = tmp_path / "evidence"
+    peak = cli.CgroupHighWater(
+        memory_peak=cli.CgroupPeak.absent(
+            cli.CgroupCounter.MEMORY_PEAK, cli.UnavailableReason.CGROUP_V1
+        ),
+        swap_peak=cli.CgroupPeak.absent(
+            cli.CgroupCounter.SWAP_PEAK, cli.UnavailableReason.FILE_MISSING
+        ),
+    )
+
+    code = cli.main(
+        _run_arguments(tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent)
+        + ["--envelope-bound"],
+        observe=lambda scratch: observed(),
+        observe_after=lambda: peak,
+    )
+
+    # An absent peak is evidence, not a bound: it never refuses and never approves.
+    assert code == EXIT_COMPLETE
+    evidence = read_evidence(reserved_run(parent))
+    cgroup = evidence["cgroup"]
+    assert isinstance(cgroup, dict)
+    assert cgroup["memory_peak"] == {
+        "counter": "memory.peak",
+        "value_bytes": None,
+        "unavailable": "cgroup_v1",
+    }
+    assert cgroup["swap_peak"] == {
+        "counter": "memory.swap.peak",
+        "value_bytes": None,
+        "unavailable": "file_missing",
+    }
+    assert evidence["approved"] is False
+
+
+def test_a_peak_cannot_mask_a_failed_envelope_or_a_stop(tmp_path: Path) -> None:
+    """Recording a generous peak must not rescue an exit the bounds already decided."""
+    paths = build_sources(tmp_path / "sources")
+    parent = tmp_path / "evidence"
+    generous = cli.CgroupHighWater(
+        memory_peak=cli.CgroupPeak.measured(cli.CgroupCounter.MEMORY_PEAK, 1024),
+        swap_peak=cli.CgroupPeak.measured(cli.CgroupCounter.SWAP_PEAK, 0),
+    )
+    recorder = Recorder()
+
+    refused = cli.main(
+        _run_arguments(tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), parent)
+        + ["--envelope-bound"],
+        invoke=recorder,
+        observe=lambda scratch: observed(memory_bytes=4 * GIB),
+        observe_after=lambda: generous,
+    )
+    assert refused == EXIT_REFUSED
+    assert recorder.calls == []
+    evidence = read_evidence(reserved_run(parent))
+    assert evidence["refusal"] == cli.Refusal.ENVELOPE_BOUND_EXCEEDED.value
+    # A preflight refusal never reached preparation, so it has no post-run peak.
+    assert evidence["cgroup"] is None
+    assert evidence["approved"] is False
+
+    def refusing_invoke(paths: object, **kwargs: object) -> object:
+        raise RuntimeError("worker tripped")
+
+    stopped_parent = tmp_path / "stopped"
+    stopped = cli.main(
+        _run_arguments(tmp_path, manifest_with_envelope(paths, dict(APPROVED_ENVELOPE)), stopped_parent)
+        + ["--envelope-bound"],
+        invoke=refusing_invoke,
+        observe=lambda scratch: observed(),
+        observe_after=lambda: generous,
+    )
+    assert stopped == EXIT_STOPPED
+    stopped_evidence = read_evidence(reserved_run(stopped_parent))
+    assert stopped_evidence["stop_reason"] == cli.StopReason.RUNNER_STOP.value
+    assert stopped_evidence["approved"] is False
+    assert isinstance(stopped_evidence["cgroup"], dict)
+
+
+def test_a_cgroup_v1_host_reports_typed_absence_not_a_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no ``0::`` hierarchy there is no peak: both counters are ``cgroup_v1``."""
+    _fake_cgroup(
+        monkeypatch,
+        {"/proc/self/cgroup": "12:memory:/docker/abc\n11:cpu:/docker/abc\n"},
+    )
+
+    high_water = cli.observe_cgroup_high_water()
+
+    for peak in (high_water.memory_peak, high_water.swap_peak):
+        assert peak.value_bytes is None
+        assert peak.unavailable is cli.UnavailableReason.CGROUP_V1
+
+
+def test_a_missing_counter_file_is_distinguished_from_cgroup_v1(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The hierarchy exists but the counter does not: ``file_missing``, never ``0``."""
+    _fake_cgroup(
+        monkeypatch,
+        {
+            "/proc/self/cgroup": "0::/system.slice/docker-abc.scope\n",
+            # Only the swap peak is published on this kernel.
+            "/sys/fs/cgroup/system.slice/docker-abc.scope/memory.swap.peak": "4096\n",
+        },
+    )
+
+    high_water = cli.observe_cgroup_high_water()
+
+    assert high_water.memory_peak.unavailable is cli.UnavailableReason.FILE_MISSING
+    assert high_water.memory_peak.value_bytes is None
+    assert high_water.swap_peak.value_bytes == 4096
+
+
+def test_a_published_peak_is_read_from_the_owned_cgroup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both counters, read from the process's own ``0::`` directory after the run."""
+    _fake_cgroup(
+        monkeypatch,
+        {
+            "/proc/self/cgroup": "0::/system.slice/docker-abc.scope\n",
+            "/sys/fs/cgroup/system.slice/docker-abc.scope/memory.peak": "734003200\n",
+            "/sys/fs/cgroup/system.slice/docker-abc.scope/memory.swap.peak": "0\n",
+            # A cap sitting in the same directory must not be mistaken for a peak.
+            "/sys/fs/cgroup/system.slice/docker-abc.scope/memory.max": "2147483648\n",
+        },
+    )
+
+    high_water = cli.observe_cgroup_high_water()
+
+    assert high_water.memory_peak.value_bytes == 734003200
+    assert high_water.memory_peak.value_bytes != 2147483648
+    assert high_water.swap_peak.value_bytes == 0
+
+
+def test_a_non_numeric_peak_is_unparseable_not_a_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``max`` is the cap sentinel; a peak file carrying it is absence, not ``0``."""
+    _fake_cgroup(
+        monkeypatch,
+        {
+            "/proc/self/cgroup": "0::/\n",
+            "/sys/fs/cgroup/memory.peak": "max\n",
+            "/sys/fs/cgroup/memory.swap.peak": "-1\n",
+        },
+    )
+
+    high_water = cli.observe_cgroup_high_water()
+
+    assert high_water.memory_peak.unavailable is cli.UnavailableReason.UNPARSEABLE
+    assert high_water.swap_peak.unavailable is cli.UnavailableReason.UNPARSEABLE
+
+
+def test_a_counter_states_exactly_one_of_a_value_or_an_absence() -> None:
+    """The model cannot represent a peak that is simultaneously measured and absent."""
+    with pytest.raises(ValidationError):
+        cli.CgroupPeak(counter=cli.CgroupCounter.MEMORY_PEAK)
+    with pytest.raises(ValidationError):
+        cli.CgroupPeak(
+            counter=cli.CgroupCounter.MEMORY_PEAK,
+            value_bytes=1,
+            unavailable=cli.UnavailableReason.FILE_MISSING,
+        )
+    with pytest.raises(ValidationError):
+        cli.CgroupPeak(counter=cli.CgroupCounter.MEMORY_PEAK, value_bytes=-1)
+    with pytest.raises(ValidationError):
+        cli.CgroupPeak.model_validate(
+            {
+                "counter": "memory.peak",
+                "value_bytes": 1,
+                "unavailable": None,
+                "extra": "no",
+            }
+        )
+
+
+def test_a_started_document_never_carries_a_high_water(tmp_path: Path) -> None:
+    """A started artefact is pre-run: it has no peak and no result to read."""
+    paths = build_sources(tmp_path / "sources")
+    manifest = cli.SizingRunManifest.model_validate(manifest_for(paths))
+    started = cli._started_evidence(manifest)
+    assert started["cgroup"] is None
+    assert started["approved"] is False
+
+
+
+@pytest.mark.skipif(
+    not Path("/proc/self/cgroup").exists(),
+    reason="this host has no /proc/self/cgroup",
+)
+def test_the_real_host_reads_its_own_cgroup_peak() -> None:
+    """On a cgroup v2 host with the counter, the read returns a number, not absence.
+
+    The demonstrated synthetic container run in ``docs/06-backend/testing.md`` is
+    what records a *container's* peak; this proves the reader itself against the
+    running interpreter's own hierarchy, so a reader that only ever returned
+    ``None`` cannot pass unnoticed.
+    """
+    high_water = cli.observe_cgroup_high_water()
+    assert high_water.memory_peak.unavailable is None
+    assert isinstance(high_water.memory_peak.value_bytes, int)
+    assert high_water.memory_peak.value_bytes > 0
+    # A swap peak may legitimately be absent even when the memory peak is published.
+    assert (high_water.swap_peak.value_bytes is not None) != (
+        high_water.swap_peak.unavailable is not None
+    )

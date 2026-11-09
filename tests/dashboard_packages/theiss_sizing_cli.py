@@ -259,6 +259,79 @@ class ObservedEnvelope(BaseModel):
     scratch_backing: ScratchBacking
 
 
+class CgroupCounter(StrEnum):
+    """A cgroup v2 counter the sizing evidence reads after the run."""
+
+    MEMORY_PEAK = "memory.peak"
+    SWAP_PEAK = "memory.swap.peak"
+
+
+class UnavailableReason(StrEnum):
+    """Why a cgroup counter carries no value; absence is typed, never a number."""
+
+    # cgroup v1 (or no ``/proc/self/cgroup``): the single ``0::`` hierarchy the
+    # reader needs does not exist, so no file can be addressed at all.
+    CGROUP_V1 = "cgroup_v1"
+    # The hierarchy exists but this counter's file is absent (kernel or engine
+    # without the counter).
+    FILE_MISSING = "file_missing"
+    # The file exists but is not an unsigned integer (e.g. ``max``).
+    UNPARSEABLE = "unparseable"
+
+
+class CgroupPeak(BaseModel):
+    """One post-run cgroup counter: its value, or why there is none.
+
+    ``value_bytes`` is the peak the kernel charged to **this container's own**
+    cgroup while the run was in progress; it is a different quantity from the
+    worker process's RSS peak and from the scratch tree's high-water, because a
+    memory-backed (tmpfs) scratch is charged here and not to the process. It is
+    never an approved bound (``memory.max``), so it is recorded beside the caps,
+    not in their place, and it never approves a run.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    counter: CgroupCounter
+    value_bytes: int | None = None
+    unavailable: UnavailableReason | None = None
+
+    @model_validator(mode="after")
+    def exactly_one_of_value_or_absence(self) -> CgroupPeak:
+        """A counter is either measured or typed as absent -- never both, never neither."""
+        absent = self.unavailable is not None
+        if absent == (self.value_bytes is not None):
+            raise ValueError("a cgroup counter states exactly one of value or unavailable")
+        if self.value_bytes is not None and self.value_bytes < 0:
+            raise ValueError("a cgroup counter value cannot be negative")
+        return self
+
+    @classmethod
+    def measured(cls, counter: CgroupCounter, value: int) -> CgroupPeak:
+        return cls(counter=counter, value_bytes=value)
+
+    @classmethod
+    def absent(cls, counter: CgroupCounter, reason: UnavailableReason) -> CgroupPeak:
+        return cls(counter=counter, unavailable=reason)
+
+
+class CgroupHighWater(BaseModel):
+    """The container's own memory high-water, read after the run.
+
+    The read happens at completion, i.e. **after** preparation, while the caps in
+    ``ObservedEnvelope`` were read **before** any source byte was hashed. Both
+    peaks are recorded independently: ``memory_peak`` is the container's
+    whole-usage charge (anonymous plus tmpfs scratch pages), ``swap_peak`` is what
+    spilled out of it. A counter the kernel does not publish is typed as
+    unavailable instead of being reported as ``0``.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    memory_peak: CgroupPeak
+    swap_peak: CgroupPeak
+
+
 class SizingRunManifest(BaseModel):
     """The closed versioned manifest a sizing run is authorized by."""
 
@@ -561,6 +634,9 @@ def _started_evidence(manifest: SizingRunManifest) -> dict[str, object]:
         "candidate": _candidate(manifest),
         "inventory_sha256": _ordered_digest(manifest),
         "envelope": None,
+        # The container high-water exists only after preparation; a started
+        # document is not a result and carries none.
+        "cgroup": None,
         "adapter": None,
     }
 
@@ -569,6 +645,7 @@ def _refused_evidence(
     manifest: SizingRunManifest | None,
     error: SizingError,
     observed: ObservedEnvelope | None = None,
+    cgroup: CgroupHighWater | None = None,
 ) -> dict[str, object]:
     approved = manifest.envelope if manifest is not None else None
     return {
@@ -586,6 +663,9 @@ def _refused_evidence(
             if approved is None or observed is None
             else _envelope_evidence(approved, observed)
         ),
+        # A post-run read reached this document (a late cancellation), so the
+        # peak is recorded; a preflight refusal never got that far.
+        "cgroup": None if cgroup is None else cgroup.model_dump(mode="json"),
         "adapter": None,
     }
 
@@ -596,6 +676,7 @@ def _run_evidence(
     stop_reason: StopReason | None,
     elapsed: float,
     observed: ObservedEnvelope | None = None,
+    cgroup: CgroupHighWater | None = None,
 ) -> dict[str, object]:
     complete = report.state is CapacityState.COMPLETE
     approved = manifest.envelope
@@ -613,6 +694,10 @@ def _run_evidence(
         "envelope": (
             None if approved is None or observed is None else _envelope_evidence(approved, observed)
         ),
+        # Distinct from every other charge recorded here: ``adapter.resource``
+        # carries the process RSS peak and the scratch tree high-water, while
+        # these two are what the container cgroup itself peaked at.
+        "cgroup": None if cgroup is None else cgroup.model_dump(mode="json"),
         "elapsed_seconds": round(elapsed, 6),
         "adapter": report.as_report(),
     }
@@ -776,8 +861,8 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
-def _cgroup_file(name: str) -> str | None:
-    """Read one file from the process's own cgroup v2 directory."""
+def _cgroup_directory() -> Path | None:
+    """The process's own cgroup v2 directory, or ``None`` on a cgroup v1 host."""
     listing = _read_text(Path("/proc/self/cgroup"))
     if listing is None:
         return None
@@ -785,8 +870,48 @@ def _cgroup_file(name: str) -> str | None:
         # cgroup v2 is the single ``0::<path>`` line; v1 lines carry subsystems.
         parts = line.split(":", 2)
         if len(parts) == 3 and parts[0] == "0" and parts[1] == "":
-            return _read_text(Path("/sys/fs/cgroup", parts[2].lstrip("/"), name))
+            return Path("/sys/fs/cgroup", parts[2].lstrip("/"))
     return None
+
+
+def _cgroup_file(name: str) -> str | None:
+    """Read one file from the process's own cgroup v2 directory."""
+    directory = _cgroup_directory()
+    return None if directory is None else _read_text(directory / name)
+
+
+def _cgroup_peak(counter: CgroupCounter) -> CgroupPeak:
+    """One counter's post-run value, with the exact reason when there is none.
+
+    cgroup v1 has no ``memory.peak`` at all and the reader addresses only the
+    single v2 hierarchy, so that case is named apart from a missing file: the
+    caller must be able to tell "this kernel does not publish the counter" from
+    "this container was never measured". ``max`` is not a peak either -- it is the
+    uncapped sentinel the neighbouring cap files use, so it is unparseable here.
+    """
+    if _cgroup_directory() is None:
+        return CgroupPeak.absent(counter, UnavailableReason.CGROUP_V1)
+    raw = _cgroup_file(counter.value)
+    if raw is None:
+        return CgroupPeak.absent(counter, UnavailableReason.FILE_MISSING)
+    if not raw.isdigit():
+        return CgroupPeak.absent(counter, UnavailableReason.UNPARSEABLE)
+    return CgroupPeak.measured(counter, int(raw))
+
+
+def observe_cgroup_high_water() -> CgroupHighWater:
+    """Read the owned container's memory and swap peaks **after** the run.
+
+    This is deliberately a second host read, distinct from the pre-run
+    ``observe_container`` caps: the peak only exists once preparation has run, and
+    it is the value Codex reconciles against the approved ``memory_bytes`` cap. It
+    never participates in ``_observed_problems``: a peak is a measurement, not a
+    bound, so it can neither approve nor refuse a run.
+    """
+    return CgroupHighWater(
+        memory_peak=_cgroup_peak(CgroupCounter.MEMORY_PEAK),
+        swap_peak=_cgroup_peak(CgroupCounter.SWAP_PEAK),
+    )
 
 
 def _cpu_quota() -> float | None:
@@ -938,6 +1063,7 @@ def main(
     invoke: Callable[..., CapacityReport] = prepare_capacity,
     check_cancelled: Callable[[], None] | None = None,
     observe: Callable[[Path], ObservedEnvelope] | None = None,
+    observe_after: Callable[[], CgroupHighWater] | None = None,
 ) -> int:
     """Run one bounded sizing attempt and return its process exit code.
 
@@ -949,14 +1075,18 @@ def main(
 
     With ``--envelope-bound`` the approved container envelope must be complete
     and the container must actually observe no looser bounds; both checks run
-    before a single source byte is hashed. ``observe`` is the one place that
-    reads the host, so a synthetic invocation can supply it explicitly and stays
-    explicit about what it did and did not prove.
+    before a single source byte is hashed. ``observe`` is the one pre-run read of
+    the host caps, so a synthetic invocation can supply it explicitly and stays
+    explicit about what it did and did not prove. ``observe_after`` is the
+    separate **post-run** read of the container's own memory high-water; it is a
+    measurement, never a bound, so it is recorded but never changes the exit code.
     """
     arguments = _parser().parse_args(argv)
     manifest: SizingRunManifest | None = None
     output: Path | None = None
     observed: ObservedEnvelope | None = None
+    high_water: CgroupHighWater | None = None
+    footer = observe_after or observe_cgroup_high_water
     started = time.perf_counter()
     # Roots first: containment and overlap are checked on resolved paths before
     # the manifest is even read, so a malformed manifest cannot reach a check
@@ -1005,7 +1135,11 @@ def main(
         # The deadline only exists once the manifest is accepted, so both are set.
         logger.info("sizing run cancelled during preflight: %s", stopped)
         if manifest is not None and output is not None:
-            _atomic_write(_runner_evidence(manifest, StopReason.CANCELLED, started, observed), output)
+            high_water = footer()
+            _atomic_write(
+                _runner_evidence(manifest, StopReason.CANCELLED, started, observed, high_water),
+                output,
+            )
         return EXIT_STOPPED
     except SizingError as refusal:
         logger.warning("sizing run refused: %s", refusal.refusal.value)
@@ -1033,7 +1167,10 @@ def main(
         )
     except CapacityCancelled as stopped:
         logger.info("sizing run cancelled: %s", stopped)
-        _atomic_write(_runner_evidence(manifest, StopReason.CANCELLED, started, observed), output)
+        high_water = footer()
+        _atomic_write(
+            _runner_evidence(manifest, StopReason.CANCELLED, started, observed, high_water), output
+        )
         (output / STARTED_EVIDENCE_FILENAME).unlink(missing_ok=True)
         return EXIT_STOPPED
     except (KeyboardInterrupt, SystemExit):
@@ -1044,7 +1181,8 @@ def main(
         # than lumped in with an unexplained in-process failure.
         reason = StopReason.RESOURCE_EXHAUSTED if _is_disk_exhaustion(stopped) else StopReason.RUNNER_STOP
         logger.warning("sizing run stopped in process: %s", type(stopped).__name__)
-        _atomic_write(_runner_evidence(manifest, reason, started, observed), output)
+        high_water = footer()
+        _atomic_write(_runner_evidence(manifest, reason, started, observed, high_water), output)
         (output / STARTED_EVIDENCE_FILENAME).unlink(missing_ok=True)
         return EXIT_STOPPED
 
@@ -1072,8 +1210,15 @@ def main(
         stop_reason = StopReason.CONTENTS_MISMATCH
     else:
         stop_reason = StopReason.PRODUCTION_REFUSAL
+    # The run is over, so the container's own peak is final: this second, post-run
+    # read is what Codex reconciles against the approved caps. It is recorded for
+    # every outcome -- a stop used as much memory as a complete run -- and it is
+    # never consulted for approval, so it cannot turn exit 1 into a pass.
+    high_water = footer()
     _atomic_write(
-        _run_evidence(manifest, report, stop_reason, time.perf_counter() - started, observed),
+        _run_evidence(
+            manifest, report, stop_reason, time.perf_counter() - started, observed, high_water
+        ),
         output,
     )
     # The final document supersedes the started one: a complete run's report
@@ -1088,6 +1233,7 @@ def _runner_evidence(
     reason: StopReason,
     started: float,
     observed: ObservedEnvelope | None = None,
+    cgroup: CgroupHighWater | None = None,
 ) -> dict[str, object]:
     approved = manifest.envelope
     return {
@@ -1104,6 +1250,7 @@ def _runner_evidence(
         "envelope": (
             None if approved is None or observed is None else _envelope_evidence(approved, observed)
         ),
+        "cgroup": None if cgroup is None else cgroup.model_dump(mode="json"),
         "elapsed_seconds": round(time.perf_counter() - started, 6),
         "adapter": None,
     }
@@ -1120,14 +1267,19 @@ __all__ = [
     "EXIT_STOPPED",
     "SCHEMA_VERSION",
     "STARTED_EVIDENCE_FILENAME",
+    "CgroupCounter",
+    "CgroupHighWater",
+    "CgroupPeak",
     "ManifestInput",
     "Refusal",
     "SizingError",
     "SizingRunManifest",
     "StopReason",
+    "UnavailableReason",
     "ensure_owned_roots",
     "load_manifest",
     "main",
+    "observe_cgroup_high_water",
     "resolve_inputs",
     "verify_inputs",
 ]

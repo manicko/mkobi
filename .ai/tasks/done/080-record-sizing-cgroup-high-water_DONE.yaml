@@ -1,0 +1,22 @@
+id: "080"
+title: "Record container memory high-water with sizing evidence"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on:
+  - "073"
+source_reference: .ai/plans/36-theiss-runtime-evidence-closure.md
+source_section: Next batch
+description: "The observed envelope records memory limits but omits memory.peak. With tmpfs scratch, the worker process RSS alone omits storage charged to the same cgroup."
+files:
+  - path: tests/dashboard_packages/theiss_sizing_cli.py
+  - path: tests/dashboard_packages/test_theiss_sizing_cli.py
+  - path: docs/06-backend/testing.md
+changes:
+  - "Read the owned process cgroup's memory.peak and available swap peak at completion. Keep the process RSS, scratch high-water, scratch backing and cgroup counters as distinct fields. Record typed absence for unsupported counters and preserve non-approval state."
+  - "Document how Codex uses the observed cgroup high-water and the recorded scratch backing for headroom. Preserve the existing envelope, cleanup and hard-kill refusal semantics."
+acceptance_criteria:
+  - "Focused tests show the container high-water is retained independently of process RSS and scratch size. A disposable cgroup-v2 synthetic run records a real peak or an explicit unavailable result."
+tests_to_run:
+  - "Run focused sizing evidence tests and the existing bounded synthetic Linux invocation."

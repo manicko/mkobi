@@ -875,6 +875,79 @@ and writes `envelope: null` — it is explicitly not a real run. The compressed
 ceiling is not checked here because `ManagedBatchSettings` already declares it
 `gt=0`.
 
+#### The container's own high-water, read after the run
+
+The observed envelope above is the **caps** read, and it happens **before** any
+source byte is hashed. The run also records what the container actually reached:
+a second, **post-run** read of the owned process cgroup's `memory.peak` and
+`memory.swap.peak`, written to `sizing-evidence.json` under **`cgroup`**:
+
+```json
+"cgroup": {
+  "memory_peak": {"counter": "memory.peak",      "value_bytes": 71032832, "unavailable": null},
+  "swap_peak":   {"counter": "memory.swap.peak", "value_bytes": 0,        "unavailable": null}
+}
+```
+
+`cgroup` is a **fourth, independent** number, not a rename of an existing one.
+The evidence carries each charge in its own place, and they must not be
+conflated:
+
+| Charge | Where it is recorded | What it measures |
+|---|---|---|
+| process RSS peak | `adapter.resource.rss_peak_bytes` | the worker **process's** resident set |
+| scratch tree high-water | `adapter.resource.scratch_high_water_bytes` | the largest scratch tree the adapter wrote |
+| container memory peak | `cgroup.memory_peak` | everything charged to the **container's cgroup**, including tmpfs scratch pages that never enter the process RSS |
+| approved/observed caps | `envelope.approved` / `envelope.observed` | the **limits**, not a measurement |
+
+The distinction matters because `scratch_backing` is `tmpfs` in a real run: those
+pages are charged to the cgroup while the Python process's RSS never sees them,
+so `rss_peak_bytes` alone under-reports the real footprint. On the demonstrated
+run below the three numbers were `71,032,832` (cgroup), `33,316,864` (RSS) and
+`133,814` (scratch) — each different, and only the first bounds total memory.
+
+**Absence is typed, never a number.** A counter the kernel does not publish is
+recorded as `value_bytes: null` plus an `unavailable` reason, and the reason is
+part of the contract:
+
+| `unavailable` | Meaning |
+|---|---|
+| `cgroup_v1` | no `0::` cgroup v2 hierarchy line (`/proc/self/cgroup`), so no v2 file can be addressed |
+| `file_missing` | the hierarchy exists but this container's counter file is absent |
+| `unparseable` | the file exists but is not an unsigned integer (e.g. the `max` cap sentinel) |
+
+The model guarantees exactly one of `value_bytes` or `unavailable`. A missing
+counter is **not** `0` and is **not** a pass: it says the run could not be
+measured, not that it was cheap. The started document (`sizing-started.json`)
+carries `cgroup: null`, because a peak only exists once preparation has run.
+
+**The high-water never approves anything.** It is recorded for every outcome — a
+stopped or resource-exhausted run peaked just as much as a complete one — and it
+never enters `_observed_problems()`. `approved` is always `false`; the exit code
+and `envelope.observed` alone decide whether the container was within its
+approved bounds. A generous peak cannot rescue a failed envelope check, and an
+absent peak cannot fail a passing one.
+
+**How Codex uses it for headroom.** Reading one `sizing-evidence.json`:
+
+1. take `cgroup.memory_peak.value_bytes` as the container's real peak memory and
+   `envelope.observed.memory_bytes` (`memory.max`) as the cap it ran under;
+2. headroom is `memory_bytes - memory_peak`; a peak at or near the cap (or a run
+   whose `envelope.observed.scratch_backing` is `tmpfs` and whose
+   `rss_peak_bytes` is far below `cgroup.memory_peak`) means the tmpfs scratch is
+   competing for the same charge, so the RSS figure alone would have under-sized
+   the container;
+3. size the approved `memory_bytes` from `cgroup.memory_peak`, **not** from
+   `rss_peak_bytes`, and add the swap headroom from `cgroup.swap_peak` when the
+   envelope grants `swap_bytes > 0`;
+4. if `cgroup.memory_peak.unavailable` is set, treat the run as **unmeasured**
+   for memory sizing — the caps were still verified, but no peak exists to
+   reconcile, so re-run on a cgroup v2 host (or record the absence explicitly)
+   rather than inferring a size from RSS.
+
+The disposable proof below recorded a real peak; the cgroup v1 case is what the
+typed `cgroup_v1` reason is for.
+
 `operator_command(manifest, manifest_path=..., work=...)` returns the same
 `docker run` argv as a list, with the CPU, memory, swap, scratch and image values
 read from the approved envelope and the hard `timeout` derived from the manifest,
@@ -1064,6 +1137,30 @@ below; a non-zero allowance would set `--memory-swap` to
 
 The tightest matching bound wins: a container with `--cpus 1 --memory 512m`
 against the same 2 CPU / 2 GiB approval completes, because tighter is not looser.
+
+**Container high-water, on the same host (cgroup v2, engine 29.9.2).** The
+matching synthetic inventory was run once more with the documented recipe and
+`--envelope-bound`. The run completed and `sizing-evidence.json` recorded
+`state: complete`, `approved: false`, and:
+
+| Field | Value |
+|---|---|
+| `cgroup.memory_peak` | `{"counter": "memory.peak", "value_bytes": 71032832, "unavailable": null}` |
+| `cgroup.swap_peak` | `{"counter": "memory.swap.peak", "value_bytes": 0, "unavailable": null}` (swap off) |
+| `adapter.resource.rss_peak_bytes` | `33316864` |
+| `adapter.resource.scratch_high_water_bytes` | `133814` |
+| `envelope.observed` | `memory_bytes 2147483648`, `scratch_bytes 1073741824`, `scratch_backing tmpfs` |
+
+The cgroup peak (`71,032,832`) is more than twice the process RSS
+(`33,316,864`) and unrelated to the scratch high-water (`133,814`): with a
+`tmpfs` scratch, the pages the adapter writes are charged to the container's
+cgroup and never appear in the process RSS, which is exactly why the peak is
+recorded as its own field. `memory.peak` is present for a container cgroup on
+this engine and resets per container, so the value is this run's own high-water.
+A disposable container on the same host that simulates a cgroup v1 process (no
+`0::` line in `/proc/self/cgroup`) records `{"counter": "memory.peak",
+"value_bytes": null, "unavailable": "cgroup_v1"}` for both counters instead of
+a number — typed absence, never `0` and never a pass.
 
 The earlier hard-kill demonstration (`timeout --signal=KILL` below the run's
 duration) remains valid: it returned docker exit code **`137`** and left only
