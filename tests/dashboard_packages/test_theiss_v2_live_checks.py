@@ -616,7 +616,9 @@ def test_options_only_request_carries_the_v2_scope_without_charts(tmp_path: Path
     requires entity_scope without legacy entity fields`` for an
     ``entity_scope_v2`` package (measured on a live binding): the mark requires
     ``entity_scope`` on every request, options discovery included. Options stay
-    options-only: ``chart_ids`` is empty, no chart payload and no audience.
+    options-only: ``chart_ids`` is empty, no chart payload and no audience. The
+    scope is the *paging* category the options fixture describes, not the market
+    category.
     """
     _, client = _run(tmp_path)
     discovery = [r for r in client.requests_to("POST", DASHBOARD_QUERY_PATH) if r.json.get("options")]
@@ -626,10 +628,37 @@ def test_options_only_request_carries_the_v2_scope_without_charts(tmp_path: Path
         assert "audience" not in recorded.json
         assert recorded.json["entity_scope"] == {
             "dimension_mode": "brand",
-            "category_ids": [fixture.WIDE_CATEGORY],
+            "category_ids": [fixture.PAGING_CATEGORY],
             "entity_ids": [],
         }
         assert "charts" not in recorded.json
+
+
+def test_options_discovery_is_scoped_to_the_paging_category(tmp_path: Path) -> None:
+    """Discovery uses the manifest's paging category, never the market category.
+
+    The options/paging fixture describes ``Cat Paging`` (201 candidates); scoping
+    the same request to the market category ``Cat Wide`` returns a different, six
+    item relation. The standard fixture keeps the three categories distinct, so the
+    assertion is not vacuous: the paging scope differs from the market one.
+    """
+    _, client = _run(tmp_path)
+    discovery = [r for r in client.requests_to("POST", DASHBOARD_QUERY_PATH) if r.json.get("options")]
+    assert discovery
+    assert fixture.PAGING_CATEGORY != fixture.WIDE_CATEGORY
+    for recorded in discovery:
+        scoped = recorded.json["entity_scope"]["category_ids"]
+        assert scoped == [fixture.PAGING_CATEGORY]
+        assert scoped != [fixture.WIDE_CATEGORY]
+    # The chart reads keep their own scopes: market stays on the market category.
+    market = [
+        r for r in client.requests_to("POST", DASHBOARD_QUERY_PATH)
+        if r.json.get("chart_ids") == list(checks.MARKET_CHART_IDS)
+    ]
+    assert market
+    assert all(
+        r.json["entity_scope"]["category_ids"] == [fixture.WIDE_CATEGORY] for r in market
+    )
 
 
 def test_the_v2_options_body_scopes_and_the_v1_body_does_not(tmp_path: Path) -> None:
