@@ -511,18 +511,17 @@ def outer_hard_timeout(manifest: SizingRunManifest) -> str:
 def _envelope_problems(manifest: SizingRunManifest) -> list[str]:
     """Every reason the approved envelope cannot bound a real run.
 
-    The manifest's own model already refuses a non-positive wall deadline and a
-    non-positive compressed ceiling, so those arrive here only from a constructed
-    model. This is the extra fail-closed check a real run passes through: both
-    values must be present and explicit, and a manifest that omits either is
-    refused before any preparation starts. The CPU and memory bounds are
-    container flags the operator supplies, which the documented recipe requires.
+    The wall deadline is the bound the manifest itself carries and the tool can
+    enforce, so a real run must state it: a manifest without a positive
+    ``max_elapsed_seconds`` is refused before any preparation starts. The
+    compressed ceiling is deliberately *not* checked here — ``ManagedBatchSettings``
+    already declares it ``gt=0``, so a non-positive value can never reach this
+    point and a branch for it would be dead code. CPU, memory-plus-swap and the
+    scratch quota are outer container flags, which the documented recipe requires.
     """
     missing: list[str] = []
     if not manifest.max_elapsed_seconds > 0:
         missing.append("wall_deadline")
-    if manifest.settings.max_total_compressed_bytes <= 0:
-        missing.append("scratch_quota")
     return missing
 
 

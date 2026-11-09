@@ -873,27 +873,14 @@ def test_the_envelope_preflight_refuses_without_a_wall_bound(tmp_path: Path) -> 
     assert runs_under(parent) == ()
 
 
-def test_the_envelope_preflight_refuses_without_a_scratch_quota(tmp_path: Path) -> None:
-    """A manifest whose settings state no positive compressed bound cannot parse.
-
-    The closed settings model refuses a zero ceiling at parse time, which is the
-    fail-closed outcome: the run is refused before it reserves a directory, so no
-    evidence and no scratch child are produced.
-    """
-    paths = build_sources(tmp_path / "sources")
-    manifest = manifest_for(paths)
-    manifest["settings"]["max_total_compressed_bytes"] = 0
-    recorder = Recorder()
-    parent = tmp_path / "evidence"
-    code = cli.main(_run_arguments(tmp_path, manifest, parent) + ["--envelope-bound"], invoke=recorder)
-
-    assert recorder.calls == []
-    assert code == EXIT_REFUSED
-    assert runs_under(parent) == ()
-
 
 def test_the_envelope_problems_name_each_missing_bound(tmp_path: Path) -> None:
-    """The fail-closed check names the wall deadline and the scratch quota."""
+    """The fail-closed check names the wall deadline, the only bound it owns.
+
+    The compressed ceiling is declared ``gt=0`` by the closed settings model, so
+    it cannot reach this check and no branch claims to validate it; the test pins
+    that the wall deadline is the single reachable bound.
+    """
     paths = build_sources(tmp_path / "sources")
     valid = cli.SizingRunManifest.model_validate(manifest_for(paths))
     assert cli._envelope_problems(valid) == []

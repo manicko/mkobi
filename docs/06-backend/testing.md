@@ -720,8 +720,10 @@ Every variable above is **required**; the recipe fails closed without it:
 | `PINNED_WORKER_IMAGE` | the candidate worker image, by digest | the approved candidate |
 
 `--envelope-bound` makes the CLI itself fail closed: it refuses before any
-preparation when the manifest's wall deadline or compressed ceiling is not a
-positive, explicit bound (`refusal: envelope_incomplete`, exit `2`).
+preparation when the manifest's wall deadline is not a positive, explicit bound
+(`refusal: envelope_incomplete`, exit `2`). The compressed ceiling is not checked
+here because `ManagedBatchSettings` already declares it `gt=0`, so it can never
+reach that check.
 
 **The wall deadline is enforced twice, on purpose.** The manifest's
 `max_elapsed_seconds` is a *cooperative* ceiling: the CLI passes a hook to the
