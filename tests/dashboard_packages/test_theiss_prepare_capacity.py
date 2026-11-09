@@ -558,3 +558,63 @@ def test_a_cleanup_failure_never_rewrites_caller_owned_paths(
     assert report.state is adapter.CapacityState.STOPPED
     assert caller_file.read_text(encoding="utf-8") == "keep me"
     assert {path: path.read_bytes() for path in paths} == original
+
+
+
+def test_a_partial_staged_file_is_unlinked_before_scratch_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``_stage`` unlinks the partial member itself, before cleanup runs.
+
+    ``_remove_scratch`` is patched to snapshot the staging tree **at the moment it
+    is entered** and then refuse deletion, so the snapshot is the state ``_stage``
+    left behind. The first member is fully staged; the second is interrupted
+    mid-copy and its partial target must already be gone. Without the per-target
+    ``unlink``, the snapshot still holds the partial file and this test fails.
+    """
+    payloads = (shared_key_payload("100"), shared_key_payload("101"))
+    paths = write_inventory(tmp_path / "inventory", payloads)
+    scratch_parent = tmp_path / "scratch"
+    snapshots: list[dict[str, str]] = []
+
+    class Boom(RuntimeError):
+        pass
+
+    def snapshot_then_refuse(scratch: Path) -> adapter.CleanupState:
+        snapshots.append({
+            str(path.relative_to(scratch)): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in scratch.rglob("*")
+            if path.is_file()
+        })
+        return adapter.CleanupState.FAILED
+
+    def fail_during_second_member() -> None:
+        staging_root = next(scratch_parent.glob("mkobi-measure-*"), None)
+        if staging_root is None:
+            return
+        # ``_stage`` opens the next member's target *before* its first chunk, so
+        # two existing files means the second copy has begun. Failing here leaves
+        # the first member complete and the second partial, which is the state the
+        # snapshot must show without the partial file.
+        if sum(1 for path in staging_root.rglob("*") if path.is_file()) >= 2:
+            raise Boom("injected mid-copy failure")
+
+    monkeypatch.setattr(adapter, "_remove_scratch", snapshot_then_refuse)
+    # An unexpected failure propagates after the cleanup lifetime has run.
+    with pytest.raises(Boom):
+        adapter.prepare_capacity(
+            paths,
+            settings=settings(),
+            scratch_parent=scratch_parent,
+            check_cancelled=fail_during_second_member,
+        )
+
+    assert snapshots, "cleanup must have been entered"
+    before_cleanup = snapshots[0]
+    # Exactly one staged file survives to cleanup time, and it is the **complete**
+    # first member: the interrupted second member left no partial file behind.
+    assert len(before_cleanup) == 1, before_cleanup
+    (digest,) = before_cleanup.values()
+    assert digest == hashlib.sha256(payloads[0]).hexdigest(), (
+        "the surviving copy must be the first member's complete bytes"
+    )
