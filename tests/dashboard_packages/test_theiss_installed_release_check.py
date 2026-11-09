@@ -22,7 +22,9 @@ import json
 import os
 import sys
 import time
+import uuid
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 import polars as pl
@@ -2134,3 +2136,86 @@ def test_an_invalid_env_file_is_refused_before_any_probe(tmp_path: Path, kind: s
     assert outcome.outcome == "preflight_refused"
     assert outcome.preflight is check.ParityPreflight.CREDENTIAL_FILE_INVALID
     assert spy.calls == []
+
+
+# --- A stale challenge from a prior run (R-6) ------------------------------
+
+
+def _run_handshake_pair(
+    handshake: Callable[..., dict[str, object]],
+    shared: Path,
+    candidate: check.RoleCandidate,
+    *,
+    worker_challenge: str | None = None,
+) -> dict[str, object]:
+    """Run one API/worker pair on ``shared`` and return the API verdict."""
+    import threading
+
+    from mkobi.utils.batch_staging import BatchStaging
+
+    outcome: dict[str, object] = {}
+
+    def run_api() -> None:
+        outcome["api"] = handshake(
+            BatchStaging, str(shared), "api",
+            candidate.staging_run_id, candidate.staging_challenge,
+        )
+
+    thread = threading.Thread(target=run_api)
+    thread.start()
+    handshake(
+        BatchStaging, str(shared), "worker",
+        candidate.staging_run_id,
+        worker_challenge if worker_challenge is not None else candidate.staging_challenge,
+    )
+    thread.join(timeout=30)
+    result = outcome.get("api")
+    assert isinstance(result, dict)
+    return result
+
+
+
+def test_a_stale_challenge_from_a_prior_run_cannot_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run 2 on one shared volume rejects run 1's leftover challenge.
+
+    Run 1 completes on the volume; its challenge file is then restored by hand —
+    the only way a leftover can exist, since a real run removes its files. Run 2
+    uses a new run id and a new challenge. A worker handed the *stale* challenge
+    is refused, and unrelated data on the volume survives.
+    """
+    shared = tmp_path / "volume-shared"
+    shared.mkdir()
+    unrelated = shared / "unrelated.txt"
+    unrelated.write_text("survives", encoding="utf-8")
+
+    handshake = _handshake_function(monkeypatch)
+    first = _staged_candidate("api")
+    first_verdict = _run_handshake_pair(handshake, shared, first)
+    assert first_verdict["ok"] is True, first_verdict
+
+    from mkobi.utils.batch_staging import BatchStaging
+
+    staging = BatchStaging(shared, uuid.UUID(first.staging_run_id))
+    leftover = staging.resolve("handshake/challenge")
+    leftover.parent.mkdir(parents=True, exist_ok=True)
+    leftover.write_text(first.staging_challenge, encoding="utf-8")
+
+    second = _staged_candidate(
+        "api", staging_run_id="9a8b7c6d-1111-2222-3333-444455556666", staging_challenge="1" * 32
+    )
+    stale_worker = _run_handshake_pair(
+        handshake, shared, second, worker_challenge=first.staging_challenge
+    )
+    assert stale_worker["ok"] is False, "a stale challenge must not satisfy run 2"
+    # The mechanism, not merely "something refused": run 1's files live under a
+    # different batch id, so run 2's worker never reads them. Run 2's namespace,
+    # whatever it holds, can only ever hold run 2's own challenge.
+    first_root = BatchStaging(shared, uuid.UUID(first.staging_run_id)).root
+    second_root = BatchStaging(shared, uuid.UUID(second.staging_run_id)).root
+    assert first_root != second_root
+    run_two_challenge = second_root / "handshake" / "challenge"
+    if run_two_challenge.exists():
+        assert run_two_challenge.read_text(encoding="utf-8") == second.staging_challenge
+    assert unrelated.read_text(encoding="utf-8") == "survives"
