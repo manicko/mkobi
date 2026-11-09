@@ -6,8 +6,11 @@
     invocation against an explicit project name. Run `.\Makefile.ps1 help`
     for the target list.
 
-    Relative paths (`--env-file .env`, `-f docker/...`) are resolved against
-    the current working directory, so run this script from the repo root.
+    The compose file paths and `--env-file` are resolved against the directory
+    that holds this script ($PSScriptRoot), not the process working directory,
+    so the script behaves the same whether it is launched from the repo root, an
+    IDE task, or a shell rooted elsewhere. Relative paths inside the compose
+    files resolve against each file's own directory.
 #>
 
 param()
@@ -30,10 +33,15 @@ $Rest   = @(if ($args.Count -gt 1) { [string[]]$args[1..($args.Count - 1)] } els
 
 $DevProject  = 'mkobi'
 $TestProject = 'mkobi-test'
-$DevCompose  = @('-p', $DevProject,  '--env-file', '.env',
-                 '-f', 'docker/docker-compose.yml',
-                 '-f', 'docker/docker-compose.override.yml')
-$TestCompose = @('-p', $TestProject, '-f', 'docker/docker-compose.test.yml')
+# Paths are resolved against the directory that holds this script, not the
+# process working directory. The script reads its own .env in Assert-DevEnv via
+# $PSScriptRoot, so the compose invocation must resolve the same file, or the
+# guard can pass on the repo's .env while compose reads a different (or absent)
+# .env from wherever the process happens to be rooted.
+$DevCompose  = @('-p', $DevProject,  '--env-file', (Join-Path $PSScriptRoot '.env'),
+                 '-f', (Join-Path $PSScriptRoot 'docker/docker-compose.yml'),
+                 '-f', (Join-Path $PSScriptRoot 'docker/docker-compose.override.yml'))
+$TestCompose = @('-p', $TestProject, '-f', (Join-Path $PSScriptRoot 'docker/docker-compose.test.yml'))
 $BackupDir   = 'backups'
 $UpTimeout   = 180
 $TestDbName  = 'bidb_test'
@@ -458,8 +466,21 @@ function Assert-DevEnv {
         [string[]] $Required = $RequiredDevEnv
     )
 
-    if (-not (Test-Path -LiteralPath $EnvFile)) {
-        Write-Host "Pre-flight failed: $EnvFile does not exist." -ForegroundColor Red
+    # Resolve a relative path against the repository root (the directory that
+    # holds this script), not against the caller's process CWD. The __ReadOnly
+    # .NET call below resolves relative paths against the *process* working
+    # directory, which is not necessarily the shell's location (an IDE task or a
+    # `cd` elsewhere leaves the process rooted at C:\WINDOWS\System32), so a bare
+    # '.env' would otherwise be read from the wrong directory and throw. Test-Path
+    # and the read must agree on one resolved path.
+    $resolvedEnv = if ([System.IO.Path]::IsPathRooted($EnvFile)) {
+        $EnvFile
+    } else {
+        Join-Path $PSScriptRoot $EnvFile
+    }
+
+    if (-not (Test-Path -LiteralPath $resolvedEnv)) {
+        Write-Host "Pre-flight failed: $EnvFile does not exist (looked in $resolvedEnv)." -ForegroundColor Red
         Write-Host "Create it from the template, e.g. 'Copy-Item .env.example $EnvFile', then fill in the required values." -ForegroundColor Red
         return $false
     }
@@ -469,7 +490,14 @@ function Assert-DevEnv {
     # of surrounding single or double quotes so a quoted value is judged by its
     # content. A key is never quoted, so only the value is normalised.
     $values = @{}
-    foreach ($line in [System.IO.File]::ReadAllLines($EnvFile)) {
+    $lines = try {
+        [System.IO.File]::ReadAllLines($resolvedEnv)
+    }
+    catch {
+        Write-Host "Pre-flight failed: could not read ${resolvedEnv}: $($_.Exception.Message)" -ForegroundColor Red
+        return $false
+    }
+    foreach ($line in $lines) {
         $trimmed = $line.Trim()
         if ($trimmed.Length -eq 0 -or $trimmed.StartsWith('#')) { continue }
         $eq = $trimmed.IndexOf('=')

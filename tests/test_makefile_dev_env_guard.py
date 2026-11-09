@@ -98,6 +98,38 @@ def _write_env(path: Path, pairs: dict[str, str]) -> None:
     )
 
 
+def test_assert_dev_env_resolves_relative_env_against_script_dir(
+    tmp_path: Path,
+) -> None:
+    """A relative ``-EnvFile`` resolves against the script directory, not the CWD.
+
+    Regression: ``[System.IO.File]::ReadAllLines`` resolves a relative path
+    against the *process* working directory, which for an IDE task or a stray
+    ``cd`` is not the repository root. A bare ``.env`` was then read from the
+    wrong directory and threw ``Could not find file ...System32\\.env``. The
+    helper must resolve the same file the script sibling holds, whatever the CWD.
+    """
+    repo_dir = tmp_path / "repo"
+    elsewhere = tmp_path / "elsewhere"
+    repo_dir.mkdir()
+    elsewhere.mkdir()
+    _write_env(repo_dir / ".env", _COMPLETE_ENV)
+
+    # Written as a real .ps1 file so pwsh populates $PSScriptRoot with repo_dir;
+    # the process CWD when it runs is ``elsewhere``, which has no .env.
+    harness = repo_dir / "check.ps1"
+    harness.write_text(
+        _assert_dev_env_harness()
+        + "\n$r = Assert-DevEnv -EnvFile '.env'\n"
+        + 'Write-Output "RESULT=$r"\n',
+        encoding="utf-8",
+    )
+    result = _run_pwsh(f"& '{harness.as_posix()}'", elsewhere)
+    combined = result.stdout + result.stderr
+    assert "RESULT=True" in result.stdout, combined
+    assert "Could not find file" not in combined, combined
+
+
 _COMPLETE_ENV = {
     "DATABASE__PASSWORD": "dev-db-pass",
     "MKOBI_APP_PASSWORD": "dev-app-pass",

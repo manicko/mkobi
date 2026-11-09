@@ -14,8 +14,11 @@ dev, `-p mkobi-test` for the test stack) — the script never mutates
 `$env:COMPOSE_PROJECT_NAME`. There is no GNU `Makefile` and no `make` wrapper in
 this repo.
 
-Run the script from the repo root: relative paths (`--env-file .env`,
-`-f docker/...`) resolve against the current working directory.
+The compose file paths and `--env-file` are resolved against the directory that
+holds the script (`$PSScriptRoot`), not the current working directory, so the
+script behaves the same from the repo root or a shell rooted elsewhere. Run it
+from the repo root by convention (`.\Makefile.ps1 <target>`); `$BackupDir` and
+`frontend` npm targets still use paths relative to the working directory.
 
 ## Quick start
 

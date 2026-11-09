@@ -13,8 +13,10 @@ invocation drives Compose against an explicit project name (`-p mkobi` for dev,
 `$env:COMPOSE_PROJECT_NAME`. There is no GNU `Makefile` and no `make` wrapper in
 this repo.
 
-Run the script from the repo root (`C:\py_dev\mkobi`): relative paths (the `.env`
-file, the files under `docker/`) resolve against the current working directory.
+The `.env` file and the files under `docker/` are resolved against the directory
+that holds the script (`$PSScriptRoot`), not the current working directory, so the
+script behaves the same from the repo root (`C:\py_dev\mkobi`) or a shell rooted
+elsewhere. Run it from the repo root by convention.
 
 ---
 
