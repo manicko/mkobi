@@ -641,6 +641,28 @@ command that wires an accepted 045 capture into the 046 parity check:
    including when a probe overran the deadline — a late probe clears this run's
    pair once more when it finally returns, so no stale handshake is left behind.
 
+**Owned role containers are stopped at the deadline.** A `docker run` client
+timeout kills the *client*, not the container it created, and `--rm` removes a
+container only when the daemon itself sees it stop — so a probe killed at its
+bound can leave its container running. Both role commands therefore carry a
+unique, run-scoped `--name` (`mkobi-role-probe-<run-uuid>-<role>`) and ownership
+`--label`s (`mkobi.probe.ownership`, `mkobi.probe.run` = the validated run UUID,
+`mkobi.probe.role`), all derived from the request's validated staging run UUID.
+Once the shared deadline is reached, `ContainerLifecycle.settle` inspects each of
+the run's own containers, proves ownership from those labels, stops **only** the
+ones it proved (`docker stop -t 5`), and polls `docker inspect` until each is
+terminal or the finite `cleanup_timeout_s` allowance (15 s) runs out. Its verdict
+per role is recorded in the comparison document as `container_cleanup`
+(`not_present`, `terminal`, `stopped` or `unproved`). A container that is absent
+was already removed by its own probe; a same-named container without this run's
+labels is **never** stopped, and any container whose state cannot be proved is
+`unproved`. An unproved cleanup adds the `container_cleanup_unproved` reason and
+forces `parity_failed` (or keeps a timed-out pair a `parity_timeout`), so failed
+cleanup can never yield `parity_ok`. The credential snapshot is removed only
+after both probes *and* their owned containers have settled. A probe that returns
+after the deadline keeps its `probe_timeout` verdict: its late client error is not
+reinterpreted as a refusal.
+
 **Credentials never appear in argv.** A database password is *not* forwarded as a
 `--env` pair, which is visible in `ps`. The operator instead supplies an
 `--env-file`: `ParityRequest.env_file` names it, and the command validates that
@@ -669,8 +691,9 @@ the same bytes and a later edit of the operator's file cannot change what a prob
 reads. The snapshot is written by re-reading and re-validating the operator's file
 once more, so the bytes Docker consumes are bytes that passed the same parse;
 because it is a copy, an operator edit made after the preflight has no effect on
-the run. It is removed once both probes have settled, on success and on every
-failure path; only its own directory is deleted, never the operator's file.
+the run. It is removed once both probes and their owned containers have settled,
+on success and on every failure path; only its own directory is deleted, never
+the operator's file.
 
 Candidate provisioning and authorization remain with Codex; this command
 verifies only what an operator supplies.

@@ -80,7 +80,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Final, TextIO
+from typing import Final, Protocol, TextIO
 
 from mkobi.models.enums import ErrorCode
 from mkobi.utils.exceptions import AppException
@@ -141,7 +141,25 @@ ROLES: tuple[str, ...] = (API_ROLE, WORKER_ROLE)
 
 # Role evidence is a read-only probe, so its bound is short and hard.
 ROLE_TIMEOUT_S = 120.0
+# How long a stopped role container may take to reach a terminal state before
+# the run reports that its cleanup could not be proved. It is deliberately far
+# below ``ROLE_TIMEOUT_S``: the allowance covers one ``docker stop`` and a
+# bounded ``docker inspect`` poll, not another probe.
+CLEANUP_TIMEOUT_S = 15.0
+# The grace period a stop gives the container's own process before it is killed.
+STOP_GRACE_S = 5
 ROLE_MARKER = "@@ROLE_EVIDENCE@@"
+
+# Every role container this module starts proves which run owns it. The name is
+# unique per run and role, so a container whose ``docker run`` client was killed
+# can be found again; the labels carry the same run UUID, so a container that is
+# not this run's is never stopped. Both are derived from the validated run UUID,
+# never from a caller's free text.
+CONTAINER_NAME_PREFIX = "mkobi-role-probe-"
+CONTAINER_OWNER_LABEL = "mkobi.probe.ownership"
+CONTAINER_OWNER_VALUE = "mkobi-role-probe"
+CONTAINER_RUN_LABEL = "mkobi.probe.run"
+CONTAINER_ROLE_LABEL = "mkobi.probe.role"
 
 # The interpreter a role's entrypoint uses: the image venv. The probe runs under
 # it with ``-I`` so the working directory is not an import root, while the
@@ -217,6 +235,8 @@ class RoleParityFailure(StrEnum):
     # A role probe returned no verdict: it refused, or it outlived the run bound.
     PROBE_REFUSED = "probe_refused"
     PROBE_TIMEOUT = "probe_timeout"
+    # An owned role container could not be proved stopped or absent.
+    CONTAINER_CLEANUP_UNPROVED = "container_cleanup_unproved"
 
 
 # The exact verdict each role reports only after taking part in the shared
@@ -358,6 +378,11 @@ class RoleCandidate:
     # digest, passed as environment rather than baked into the image.
     artifact_id: str = ""
     artifact_sha256: str = ""
+    # The run-scoped identity of the container this role's probe runs in. It is
+    # set by the operator command from the validated run UUID, so the command can
+    # stop only the container it proved it owns; a probe run on its own carries
+    # none and starts no ownership-tracked container.
+    container: ContainerOwnership | None = None
 
 
 @dataclass(frozen=True)
@@ -367,6 +392,8 @@ class RoleTransport:
     docker: str = "docker"
     network: str = "none"
     timeout_s: float = ROLE_TIMEOUT_S
+    # The finite allowance for settling an owned container after the deadline.
+    cleanup_timeout_s: float = CLEANUP_TIMEOUT_S
 
 
 @dataclass(frozen=True)
@@ -386,6 +413,78 @@ class SubprocessResult:
         if self.timed_out:
             return f"timed out: {sanitize_text(self.stderr)[-ERROR_TAIL_CHARS:]}"
         return sanitize_text(self.stderr)[-ERROR_TAIL_CHARS:] or "command failed"
+
+
+class ContainerCleanup(StrEnum):
+    """How one owned role container ended, as the run can prove it."""
+
+    # The daemon reports no such container: its own probe removed it, or it was
+    # never started.
+    NOT_PRESENT = "not_present"
+    # The container was already terminal when it was inspected: its own process
+    # finished, so the run had nothing to stop.
+    TERMINAL = "terminal"
+    # The container was running and the daemon reports it terminal after the
+    # run stopped it.
+    STOPPED = "stopped"
+    # The daemon could not be asked, or did not report a terminal state within
+    # the cleanup allowance. The run must refuse rather than assume absence.
+    UNPROVED = "unproved"
+
+
+@dataclass(frozen=True)
+class ContainerOwnership:
+    """The run-scoped identity of one role's container.
+
+    The name embeds the run UUID so a container can be found after its client
+    died, and the labels name the same UUID and role so a container found by
+    name can still be proved to belong to this run before it is stopped.
+    """
+
+    name: str
+    run_id: str
+    role: str
+
+    @classmethod
+    def for_run(cls, run_id: str, role: str) -> ContainerOwnership:
+        """The identity of one role container for a validated run UUID."""
+        return cls(name=role_container_name(run_id, role), run_id=_canonical_run_id(run_id), role=role)
+
+    def labels(self) -> dict[str, str]:
+        """The ownership labels every command for this container states."""
+        return {
+            CONTAINER_OWNER_LABEL: CONTAINER_OWNER_VALUE,
+            CONTAINER_RUN_LABEL: self.run_id,
+            CONTAINER_ROLE_LABEL: self.role,
+        }
+
+
+def _canonical_run_id(run_id: str) -> str:
+    """The lower-case form of a run UUID, or a typed refusal.
+
+    Only a real UUID names a per-run staging namespace, so only a real UUID can
+    name and label a role container; anything else is refused before it could
+    become an argv token.
+    """
+    try:
+        parsed = uuid.UUID(run_id)
+    except (ValueError, AttributeError, TypeError) as error:
+        raise ReleaseCheckError("the run identifier must be a UUID") from error
+    return str(parsed).lower()
+
+
+def role_container_name(run_id: str, role: str) -> str:
+    """The unique, run-scoped container name of one role.
+
+    It starts with a fixed prefix, embeds the whole run UUID and ends with the
+    role, so two roles of one run never collide and a container can be found
+    from the run identity alone.
+    """
+    if role not in ROLES:
+        raise ReleaseCheckError(
+            f"unknown role: {role!r}; expected one of {', '.join(ROLES)}"
+        )
+    return f"{CONTAINER_NAME_PREFIX}{_canonical_run_id(run_id).replace('-', '')}-{role}"
 
 
 # --- Pure helpers ------------------------------------------------------------
@@ -944,6 +1043,10 @@ def role_run_command(
     image entrypoint so the API and the worker are probed by the same code, and
     the role and the image reference are validated before either becomes an argv
     token.
+
+    A candidate that carries a ``container`` identity gets ``--name`` and the
+    ownership ``--label`` pairs, so the container this command starts can be
+    found, proved owned and stopped after a client timeout.
     """
     surface = transport if transport is not None else RoleTransport()
     image = candidate.image if candidate is not None else f"mkobi-{role}"
@@ -953,6 +1056,14 @@ def role_run_command(
         raise ReleaseCheckError(f"not a container image reference: {image!r}")
     if surface.timeout_s <= 0:
         raise ReleaseCheckError("the role probe needs a positive timeout")
+    ownership = candidate.container if candidate is not None else None
+    if ownership is not None and ownership.role != role:
+        raise ReleaseCheckError("the container ownership names another role")
+    identity: list[str] = []
+    if ownership is not None:
+        identity = ["--name", ownership.name]
+        for key, value in ownership.labels().items():
+            identity.extend(("--label", f"{key}={value}"))
     checkout = candidate.checkout if candidate is not None else ""
     staging_root = candidate.staging_root if candidate is not None else PINNED_STAGING_ROOT
     staging_source = candidate.staging_source if candidate is not None else ""
@@ -973,6 +1084,7 @@ def role_run_command(
         surface.docker,
         "run",
         "--rm",
+        *identity,
         "--network",
         surface.network,
         *mount,
@@ -1790,6 +1902,167 @@ def _as_text(value: str | bytes | None) -> str:
     return value.decode("utf-8", "replace") if isinstance(value, bytes) else value
 
 
+# --- Owned container lifecycle -----------------------------------------------
+#
+# ``subprocess.run(timeout=...)`` bounds the ``docker run`` *client*, not the
+# container it created: killing the client leaves the container running, and
+# ``--rm`` removes a container only when the daemon itself sees it stop. The only
+# reliable way back is to address the container by the identity this run gave it.
+# Every lifecycle call is bounded, every container is proved owned before it is
+# touched, and "cannot be proved" is an explicit verdict — never an assumed
+# absence.
+
+# The exact ``docker inspect`` formats this module relies on. The state line is
+# ``" <id>|<name>|<status>|<running>|<exit code>"``; the leading space keeps a
+# missing value visible instead of shifting the fields.
+LABELS_FORMAT = "{{json .Config.Labels}}"
+STATE_FORMAT = " {{.Id}}|{{.Name}}|{{.State.Status}}|{{.State.Running}}|{{.State.ExitCode}}"
+# A container poll interval while waiting for a terminal state.
+CLEANUP_POLL_S = 0.1
+# The statuses Docker reports for a container that is not doing work any more.
+TERMINAL_CONTAINER_STATUSES: Final[frozenset[str]] = frozenset({"exited", "dead"})
+
+
+class ContainerLifecycleLike(Protocol):
+    """What the operator command needs from a container lifecycle.
+
+    The default implementation talks to Docker; a test supplies its own and
+    records the containers the command asked it to settle.
+    """
+
+    def settle(
+        self, containers: Sequence[ContainerOwnership]
+    ) -> Mapping[str, ContainerCleanup]: ...
+
+
+class ContainerLifecycle:
+    """Settles the running containers a role pair proved it owns.
+
+    ``settle`` stops only containers whose ownership labels name this run and
+    role, and then polls ``docker inspect`` until each is terminal (an absent
+    container is terminal) or the allowance runs out. A container it cannot
+    inspect, or one that stays running, is reported :data:`ContainerCleanup.UNPROVED`
+    — the caller must refuse rather than report a pass. It never touches a
+    container it did not prove owned, and it never removes a volume.
+
+    Every call it makes is a bounded ``docker`` invocation; ``execute`` is the
+    same ``runner`` seam the probes use, so the lifecycle can be exercised
+    without a daemon.
+    """
+
+    def __init__(
+        self,
+        transport: RoleTransport | None = None,
+        execute: Callable[..., SubprocessResult] | None = None,
+    ) -> None:
+        self.transport = transport if transport is not None else RoleTransport()
+        self.execute = execute if execute is not None else run_subprocess
+
+    def settle(
+        self, containers: Sequence[ContainerOwnership]
+    ) -> dict[str, ContainerCleanup]:
+        """Stop and verify each owned container under one finite allowance."""
+        results: dict[str, ContainerCleanup] = {}
+        deadline = time.monotonic() + self.transport.cleanup_timeout_s
+        to_stop: list[ContainerOwnership] = []
+        for container in containers:
+            state = self._state(container)
+            if state is None:
+                # The daemon could not answer: absence cannot be proved.
+                results[container.role] = ContainerCleanup.UNPROVED
+            elif state == "absent":
+                results[container.role] = ContainerCleanup.NOT_PRESENT
+            elif state == "foreign":
+                # A container with this name but without this run's labels is not
+                # ours: it is never stopped. Its presence cannot prove this run's
+                # container gone either, so the verdict is a refusal.
+                results[container.role] = ContainerCleanup.UNPROVED
+            elif state == "terminal":
+                results[container.role] = ContainerCleanup.TERMINAL
+            else:
+                to_stop.append(container)
+        if to_stop:
+            self._stop([container.name for container in to_stop])
+            for container in to_stop:
+                results[container.role] = self._await_terminal(container, deadline)
+        return results
+
+    def _call(self, parts: Sequence[str]) -> SubprocessResult:
+        return self.execute(
+            list(parts),
+            timeout_s=self.transport.cleanup_timeout_s,
+            environment=guard_environment({}),
+            cwd=Path.cwd(),
+        )
+
+    def _state(self, container: ContainerOwnership) -> str | None:
+        """``absent``/``terminal``/``running``/``foreign``, or ``None`` if unknown."""
+        labels_result = self._call(
+            [self.transport.docker, "inspect", "--format", LABELS_FORMAT, container.name]
+        )
+        if not labels_result.ok:
+            return "absent" if _container_absent(labels_result) else None
+        try:
+            parsed: object = json.loads(labels_result.stdout)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(parsed, dict):
+            return None
+        labels = {str(key): str(value) for key, value in parsed.items()}
+        if labels != container.labels():
+            return "foreign"
+        state_result = self._call(
+            [self.transport.docker, "inspect", "--format", STATE_FORMAT, container.name]
+        )
+        if not state_result.ok:
+            return "absent" if _container_absent(state_result) else None
+        status = _container_status(state_result.stdout)
+        if status is None:
+            return None
+        return "terminal" if status in TERMINAL_CONTAINER_STATUSES else "running"
+
+    def _stop(self, names: Sequence[str]) -> None:
+        # Only the run's own, already-proved names reach this call. The grace
+        # period gives a container's own handler a chance before it is killed.
+        result = self._call([self.transport.docker, "stop", "-t", str(STOP_GRACE_S), *names])
+        if not result.ok and not _container_absent(result):
+            logger.warning("the docker stop of the owned role containers did not succeed")
+
+    def _await_terminal(
+        self, container: ContainerOwnership, deadline: float
+    ) -> ContainerCleanup:
+        """Poll until the stopped container is terminal, within the allowance."""
+        while True:
+            state = self._state(container)
+            if state == "absent":
+                return ContainerCleanup.NOT_PRESENT
+            if state == "terminal":
+                return ContainerCleanup.STOPPED
+            if time.monotonic() >= deadline:
+                logger.warning(
+                    "the %s role container did not reach a terminal state", container.role
+                )
+                return ContainerCleanup.UNPROVED
+            time.sleep(CLEANUP_POLL_S)
+
+
+def _container_absent(result: SubprocessResult) -> bool:
+    """True when the daemon's own error says the container does not exist."""
+    return "no such object" in result.stderr or "no such container" in result.stderr
+
+
+def _container_status(stdout: str) -> str | None:
+    """The ``<status>`` field of one :data:`STATE_FORMAT` line, or ``None``."""
+    line = stdout.strip()
+    if not line:
+        return None
+    fields = line.split("|")
+    if len(fields) != 5:
+        return None
+    return fields[2].strip()
+
+
+
 # --- MIME fixtures -----------------------------------------------------------
 
 
@@ -2446,7 +2719,17 @@ __all__ = [
     "check_installed_release",
     "collect_role_evidence",
     "compare_role_reports",
+    "CONTAINER_NAME_PREFIX",
+    "CONTAINER_OWNER_LABEL",
+    "CONTAINER_OWNER_VALUE",
+    "CONTAINER_ROLE_LABEL",
+    "CONTAINER_RUN_LABEL",
+    "ContainerCleanup",
+    "ContainerLifecycle",
+    "ContainerLifecycleLike",
+    "ContainerOwnership",
     "credential_snapshot",
+    "CLEANUP_TIMEOUT_S",
     "EDITABLE_IMAGE_MODE",
     "environment_line",
     "error_name",
@@ -2502,6 +2785,8 @@ __all__ = [
     "ParityRun",
     "parity_preflight",
     "parity_role_candidates",
+    "parity_transport",
+    "role_container_name",
     "run_role_parity",
     "ROLE_MARKER",
     "ROLE_PARITY_FIELDS",
@@ -2767,7 +3052,12 @@ def _manifest_digest(resources: Mapping[str, object]) -> str:
 
 
 def parity_role_candidates(request: ParityRequest, manifest: Mapping[str, object]) -> dict[str, RoleCandidate]:
-    """One candidate per role: the same validated evidence contract for both."""
+    """One candidate per role: the same validated evidence contract for both.
+
+    Each candidate also carries the run-scoped container identity derived from
+    the validated staging run UUID, so both role commands name and label the
+    container they start and the run can settle exactly those containers.
+    """
     return {
         role: RoleCandidate(
             role=role,
@@ -2779,9 +3069,15 @@ def parity_role_candidates(request: ParityRequest, manifest: Mapping[str, object
             database_environment=dict(request.database_environment),
             artifact_id=str(manifest["artifact_id"]),
             artifact_sha256=str(manifest["sha256"]),
+            container=ContainerOwnership.for_run(request.staging_run_id, role),
         )
         for role in ROLES
     }
+
+
+def parity_transport(request: ParityRequest) -> RoleTransport:
+    """The bounded surface both role probes run through, from the request only."""
+    return RoleTransport(network=request.network, timeout_s=request.timeout_s)
 
 
 def _handshake_references() -> tuple[str, str]:
@@ -2833,6 +3129,11 @@ def _probe_pair(
     only until the one shared ``deadline``; a probe still running then is
     reported as timed out rather than allowed to hold the command open.
 
+    A probe that settles only *after* the command gave up on it must not rewrite
+    the verdict it already recorded: it was timed out at the deadline, and a late
+    client error is not a refusal. Only a role that was still awaited may record
+    a refusal.
+
     Returns the settled reports by role, the role-labelled failure of each probe
     that did not produce a report (``refused`` or ``timeout``), and the roles
     whose probe could not be settled in time.
@@ -2840,7 +3141,14 @@ def _probe_pair(
     reports: dict[str, dict[str, object]] = {}
     failures: dict[str, str] = {}
     late = threading.Event()
+    timed_out: set[str] = set()
     guard = threading.Lock()
+
+    def record(role: str, failure: str) -> None:
+        """Record a probe's failure unless the deadline already settled it."""
+        with guard:
+            if role not in timed_out:
+                failures[role] = failure
 
     def run_role(role: str, candidate: RoleCandidate) -> None:
         try:
@@ -2856,8 +3164,7 @@ def _probe_pair(
                 reports[role] = report
             _settle_handshake_after_late_probe(late, staging_source, staging_run_id)
             return
-        with guard:
-            failures[role] = failure
+        record(role, failure)
         _settle_handshake_after_late_probe(late, staging_source, staging_run_id)
 
     threads: dict[str, threading.Thread] = {}
@@ -2878,6 +3185,7 @@ def _probe_pair(
         if thread.is_alive():
             unsettled.append(role)
             with guard:
+                timed_out.add(role)
                 failures[role] = RoleParityFailure.PROBE_TIMEOUT.value
     # From here on, a probe that is still running may write its half of the
     # handshake after the command has already cleaned up. Mark the run late so
@@ -2935,10 +3243,56 @@ def _pair_failure_comparison(
     return comparison
 
 
+def _reason_codes(comparison: Mapping[str, object]) -> list[str]:
+    """The stable reason codes a comparison document carries."""
+    reasons = comparison.get("reasons")
+    if not isinstance(reasons, list):
+        return []
+    return [str(reason) for reason in reasons]
+
+
+def _cleanup_comparison(
+    comparison: Mapping[str, object], cleanup: Mapping[str, ContainerCleanup]
+) -> dict[str, object]:
+    """Attach the per-role container verdict and refuse an unproved cleanup."""
+    document = dict(comparison)
+    document["container_cleanup"] = {
+        role: verdict.value for role, verdict in sorted(cleanup.items())
+    }
+    unproved = sorted(
+        role for role, verdict in cleanup.items() if verdict is ContainerCleanup.UNPROVED
+    )
+    if unproved:
+        document["cleanup_unproved_roles"] = unproved
+        existing = document.get("reasons")
+        reasons = [str(reason) for reason in existing] if isinstance(existing, list) else []
+        if RoleParityFailure.CONTAINER_CLEANUP_UNPROVED.value not in reasons:
+            reasons.append(RoleParityFailure.CONTAINER_CLEANUP_UNPROVED.value)
+        document["reasons"] = reasons
+        document["ok"] = False
+    return document
+
+
+def _container_verdicts(
+    lifecycle: ContainerLifecycleLike,
+    candidates: Mapping[str, RoleCandidate],
+) -> dict[str, ContainerCleanup] | None:
+    """Settle every owned role container, or report that it could not be proved."""
+    owned = [candidate.container for candidate in candidates.values() if candidate.container]
+    if not owned:
+        return None
+    try:
+        return dict(lifecycle.settle(owned))
+    except Exception as error:  # noqa: BLE001 - every lifecycle failure is a refusal
+        logger.warning("the owned role containers could not be settled: %s", type(error).__name__)
+        return {container.role: ContainerCleanup.UNPROVED for container in owned}
+
+
 def run_role_parity(
     request: ParityRequest,
     *,
     collect: Callable[[RoleCandidate, RoleTransport, Path | None], dict[str, object]] | None = None,
+    lifecycle: ContainerLifecycleLike | None = None,
 ) -> ParityOutcome:
     """The one operator command: preflight, then two concurrent probes, then the verdict.
 
@@ -2954,18 +3308,26 @@ def run_role_parity(
     both probes, and the run always settles them, removes only this run's own
     handshake pair once both have settled, and reports a role-labelled,
     sanitized verdict.
+
+    Once the deadline has passed, every role container this run named is settled
+    by ``lifecycle`` under its own finite allowance. An injected collector owns
+    its own containers, so the default lifecycle runs only for the real collector;
+    a caller that injects one opts into the container lifecycle explicitly. A
+    cleanup that cannot be proved turns the verdict into a refusal.
     """
     refusal = parity_preflight(request)
     if refusal is not None:
         return ParityOutcome(outcome=ParityRun.PREFLIGHT_REFUSED, preflight=refusal[0])
     manifest = parity_manifest(request)
     candidates = parity_role_candidates(request, manifest)
-    transport = RoleTransport(network=request.network, timeout_s=request.timeout_s)
+    transport = parity_transport(request)
     collector = collect or (
         lambda candidate, surface, secret_file: collect_role_evidence(
             candidate, transport=surface, env_file=secret_file
         )
     )
+    if lifecycle is None and collect is None:
+        lifecycle = ContainerLifecycle(transport)
     snapshot: Path | None = None
     if request.env_file is not None:
         try:
@@ -2996,9 +3358,14 @@ def run_role_parity(
             staging_run_id=request.staging_run_id,
         )
     finally:
+        # An owned container is stopped before anything else is cleaned: until
+        # it is terminal, a killed client may still be writing this run's half of
+        # the handshake, so the credential snapshot must outlive it too.
+        cleanup = _container_verdicts(lifecycle, candidates) if lifecycle is not None else None
         # Success or failure, the private credential snapshot is removed once
-        # both probes have settled, and only this run's own handshake pair is
-        # cleared; its per-run namespace and unrelated staging data survive.
+        # both probes (and any container they own) have settled, and only this
+        # run's own handshake pair is cleared; its per-run namespace and
+        # unrelated staging data survive.
         if snapshot is not None:
             remove_credential_snapshot(snapshot)
         _remove_current_handshake(request.staging_source, request.staging_run_id)
@@ -3006,14 +3373,19 @@ def run_role_parity(
         timed_out_only = all(
             failure == RoleParityFailure.PROBE_TIMEOUT.value for failure in failures.values()
         )
+        comparison = _pair_failure_comparison(failures, unsettled, manifest)
+        if cleanup is not None:
+            comparison = _cleanup_comparison(comparison, cleanup)
+            if RoleParityFailure.CONTAINER_CLEANUP_UNPROVED.value in _reason_codes(comparison):
+                timed_out_only = False
         return ParityOutcome(
             outcome=ParityRun.PARITY_TIMEOUT if timed_out_only else ParityRun.PARITY_FAILED,
-            comparison=_pair_failure_comparison(failures, unsettled, manifest),
+            comparison=comparison,
         )
     comparison = compare_role_reports(reports.get(API_ROLE), reports.get(WORKER_ROLE), manifest)
+    if cleanup is not None:
+        comparison = _cleanup_comparison(comparison, cleanup)
     return ParityOutcome(
         outcome=ParityRun.PARITY_OK if comparison["ok"] else ParityRun.PARITY_FAILED,
         comparison=comparison,
     )
-
-

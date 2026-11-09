@@ -1,0 +1,22 @@
+id: "075"
+title: "Stop and verify owned role containers at the run deadline"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: critical
+depends_on:
+  - "069"
+source_reference: .ai/plans/36-theiss-runtime-evidence-closure.md
+source_section: Next batch
+description: "A Docker CLI timeout can leave its container running. The role verifier currently starts unnamed containers and returns while a daemon collector may still be active."
+files:
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+changes:
+  - "Give each role container a unique run-scoped name and ownership labels derived from the validated run UUID. Keep the paired launch and one shared deadline. On refusal or timeout explicitly stop only the proven owned role containers and verify their terminal state within a finite cleanup allowance."
+  - "Keep the credential snapshot until both Docker consumers have settled. Do not treat a client process timeout or --rm as container exit. Return a typed sanitized outcome if ownership or cleanup cannot be proved."
+acceptance_criteria:
+  - "Run the actual operator path with disposable containers. A deliberately blocked role is stopped at the bound, neither owned container remains active, and an unrelated sentinel container is untouched."
+  - "The normal paired handshake still passes, and failed cleanup cannot yield parity_ok."
+tests_to_run:
+  - "Run focused installed-verifier tests and the disposable Docker success and timeout proof."

@@ -26,7 +26,7 @@ import threading
 import time
 import uuid
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import polars as pl
@@ -3021,6 +3021,429 @@ def test_a_late_writer_cannot_resurrect_the_handshake_after_return(
         "a timed-out run must not leave its challenge in the staging root"
     )
 
+# --- Owned role containers are stopped at the run deadline (075) -------------
+#
+# A Docker CLI timeout kills the ``docker run`` *client*, never the container it
+# created, and ``--rm`` removes a container only when the daemon itself sees it
+# stop. Every role container therefore carries a unique, run-scoped name and
+# ownership labels derived from the validated run UUID, and the operator command
+# settles the containers it proved it owns under a finite allowance. The tests
+# below inject a lifecycle that records what the command asks of the daemon, so
+# the assertions are about the containers requested, never about call counts.
 
 
+def _container_id(name: str) -> str:
+    """A stable 64-hex container id, unique to a container name."""
+    return hashlib.sha256(name.encode("utf-8")).hexdigest()
 
+
+def _owned_names(request: check.ParityRequest) -> dict[str, str]:
+    """The run-scoped container name of each role for one request."""
+    return {
+        role: check.role_container_name(request.staging_run_id, role) for role in check.ROLES
+    }
+
+
+class RecordingLifecycle:
+    """A lifecycle that records the containers it is asked to settle.
+
+    ``verdicts`` is what the daemon reports for each role's own container; a
+    role missing from it is reported as absent, which is what a container its
+    own probe already removed looks like.
+    """
+
+    def __init__(self, verdicts: dict[str, check.ContainerCleanup] | None = None) -> None:
+        self.calls: list[list[check.ContainerOwnership]] = []
+        self._verdicts = verdicts or {}
+
+    def settle(
+        self, containers: Sequence[check.ContainerOwnership]
+    ) -> dict[str, check.ContainerCleanup]:
+        self.calls.append(list(containers))
+        return {
+            container.role: self._verdicts.get(container.role, check.ContainerCleanup.NOT_PRESENT)
+            for container in containers
+        }
+
+    def names(self) -> list[str]:
+        return [container.name for call in self.calls for container in call]
+
+
+def test_role_containers_are_named_and_labelled_from_the_validated_run_uuid() -> None:
+    """Each role command proves which run owns its container, by name and label."""
+    run_id = _parity_request().staging_run_id
+    api_image = "mkobi-api@sha256:" + "a" * 64
+    worker_image = "mkobi-worker@sha256:" + "b" * 64
+    for role, image in ((check.API_ROLE, api_image), (check.WORKER_ROLE, worker_image)):
+        command = check.role_run_command(
+            role,
+            candidate=check.RoleCandidate(
+                role=role, image=image, container=check.ContainerOwnership.for_run(run_id, role)
+            ),
+        )
+        name = command[command.index("--name") + 1]
+        labels = {
+            command[index + 1].split("=", 1)[0]: command[index + 1].split("=", 1)[1]
+            for index, token in enumerate(command)
+            if token == "--label"
+        }
+        assert name == check.role_container_name(run_id, role)
+        assert name.startswith(check.CONTAINER_NAME_PREFIX)
+        assert run_id.replace("-", "") in name
+        assert labels == {
+            check.CONTAINER_OWNER_LABEL: check.CONTAINER_OWNER_VALUE,
+            check.CONTAINER_RUN_LABEL: run_id.lower(),
+            check.CONTAINER_ROLE_LABEL: role,
+        }
+        # The ownership is argv only: the digest-pinned image is still what runs.
+        assert image in command
+    assert check.role_container_name(run_id, check.API_ROLE) != check.role_container_name(
+        run_id, check.WORKER_ROLE
+    )
+    # A role cannot be named from anything but a validated run identifier.
+    for invalid in ("", "not-a-uuid", "../../etc/passwd"):
+        with pytest.raises(check.ReleaseCheckError, match="run identifier"):
+            check.role_container_name(invalid, check.API_ROLE)
+
+
+def test_the_bound_operator_commands_pin_the_run_scoped_container_identity() -> None:
+    """The operator's own commands carry the ownership, and nothing else moves."""
+    request = _parity_request()
+    manifest = check.parity_manifest(request)
+    candidates = check.parity_role_candidates(request, manifest)
+    commands = check.role_commands(manifest, candidates)
+    names = _owned_names(request)
+
+    assert sorted(command[command.index("--name") + 1] for command in commands.values()) == sorted(
+        names.values()
+    )
+    for role, command in commands.items():
+        assert f"{check.CONTAINER_RUN_LABEL}={request.staging_run_id.lower()}" in command
+        assert f"{check.CONTAINER_ROLE_LABEL}={role}" in command
+        # The 067/071 contract still holds: one shared staging mount, the pinned
+        # network, the role interpreter, no checkout mount, the base control last.
+        mounts = [command[index + 1] for index, token in enumerate(command) if token == "--mount"]
+        assert mounts == [
+            f"type=volume,source={request.staging_source},target={check.PINNED_STAGING_ROOT}"
+        ]
+        assert command[command.index("--network") + 1] == manifest["network"]
+        assert command[command.index("--entrypoint") + 1] == check.ROLE_INTERPRETER
+        assert command[-1] == check.BASE_INTERPRETER
+        # The only mount is the owned staging source: no checkout or source tree.
+        assert all(
+            str(REPOSITORY_ROOT / part) not in token for token in command for part in CHECKOUT_PARTS
+        )
+
+
+def test_the_lifecycle_allowance_is_finite_and_bound_to_the_transport() -> None:
+    """The cleanup allowance is a finite property of the command surface."""
+    surface = check.RoleTransport()
+    assert surface.cleanup_timeout_s > 0
+    assert surface.timeout_s > surface.cleanup_timeout_s
+    request = _parity_request(timeout_s=45.0)
+    transport = check.parity_transport(request)
+    assert transport.timeout_s == 45.0
+    assert transport.cleanup_timeout_s == surface.cleanup_timeout_s
+    assert transport.network == request.network
+
+
+def test_a_blocked_role_is_stopped_at_the_deadline_and_no_owned_container_survives() -> None:
+    """The blocked role's container is settled under the pair's own deadline.
+
+    The API probe outlives the shared deadline, so its container is the one that
+    must be stopped. The worker's own container is already gone. The run reports
+    ``parity_timeout``, and its document names the cleanup of both roles.
+    """
+    request = _parity_request(timeout_s=0.2)
+    lifecycle = RecordingLifecycle(
+        {check.API_ROLE: check.ContainerCleanup.STOPPED, check.WORKER_ROLE: check.ContainerCleanup.NOT_PRESENT}
+    )
+    seen: list[str] = []
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        seen.append(candidate.role)
+        if candidate.role == check.API_ROLE:
+            time.sleep(2.0)
+        return _role_evidence(role=candidate.role)
+
+    started = time.monotonic()
+    outcome = check.run_role_parity(request, collect=collect, lifecycle=lifecycle)
+    elapsed = time.monotonic() - started
+
+    assert outcome.outcome == check.ParityRun.PARITY_TIMEOUT, outcome.comparison
+    assert outcome.comparison["timed_out_roles"] == [check.API_ROLE]
+    assert elapsed < 2.0, f"the command waited {elapsed:.1f}s for a blocked probe"
+    # Every owned container of this run is settled, and only those.
+    assert sorted(lifecycle.names()) == sorted(_owned_names(request).values())
+    assert outcome.comparison["container_cleanup"] == {
+        check.API_ROLE: check.ContainerCleanup.STOPPED.value,
+        check.WORKER_ROLE: check.ContainerCleanup.NOT_PRESENT.value,
+    }
+    assert sorted(seen) == sorted(check.ROLES)
+
+
+def test_no_container_outside_the_run_is_ever_settled() -> None:
+    """The lifecycle is asked about this run's two names and nothing else."""
+    lifecycle = RecordingLifecycle({check.API_ROLE: check.ContainerCleanup.STOPPED})
+    request = _parity_request(timeout_s=0.2)
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        if candidate.role == check.API_ROLE:
+            time.sleep(2.0)
+        return _role_evidence(role=candidate.role)
+
+    check.run_role_parity(request, collect=collect, lifecycle=lifecycle)
+
+    assert lifecycle.calls, "a timed-out pair must settle its owned containers"
+    settled = set(lifecycle.names())
+    assert settled == set(_owned_names(request).values())
+    assert not any("sentinel" in name or "unrelated" in name for name in settled)
+
+
+def test_the_normal_pair_passes_and_stops_nothing() -> None:
+    """A healthy pair settles both roles as absent and still reports ``parity_ok``."""
+    lifecycle = RecordingLifecycle()
+    reports = {
+        check.API_ROLE: _role_evidence(role="api"),
+        check.WORKER_ROLE: _role_evidence(role="worker"),
+    }
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        return reports[candidate.role]
+
+    outcome = check.run_role_parity(_parity_request(), collect=collect, lifecycle=lifecycle)
+
+    assert outcome.outcome == check.ParityRun.PARITY_OK, outcome.comparison
+    assert set(outcome.comparison["container_cleanup"].values()) == {
+        check.ContainerCleanup.NOT_PRESENT.value
+    }
+
+
+def test_an_unproved_cleanup_can_never_yield_parity_ok() -> None:
+    """A pair whose containers cannot be proved settled is refused, not passed.
+
+    Both probes reported a passing verdict, but the daemon cannot prove one
+    container is gone and the command must not treat that as a pass.
+    """
+    lifecycle = RecordingLifecycle({check.API_ROLE: check.ContainerCleanup.UNPROVED})
+    reports = {
+        check.API_ROLE: _role_evidence(role="api"),
+        check.WORKER_ROLE: _role_evidence(role="worker"),
+    }
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        return reports[candidate.role]
+
+    outcome = check.run_role_parity(_parity_request(), collect=collect, lifecycle=lifecycle)
+
+    assert outcome.outcome == check.ParityRun.PARITY_FAILED
+    assert outcome.comparison["ok"] is False
+    assert check.RoleParityFailure.CONTAINER_CLEANUP_UNPROVED.value in outcome.comparison["reasons"]
+    assert outcome.comparison["container_cleanup"][check.API_ROLE] == (
+        check.ContainerCleanup.UNPROVED.value
+    )
+
+
+def test_a_proved_cleanup_cannot_rescue_a_refused_pair() -> None:
+    """Containers that are provably gone do not make a refused pair a pass."""
+    lifecycle = RecordingLifecycle(
+        {
+            check.API_ROLE: check.ContainerCleanup.STOPPED,
+            check.WORKER_ROLE: check.ContainerCleanup.STOPPED,
+        }
+    )
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        if candidate.role == check.WORKER_ROLE:
+            raise check.ReleaseCheckError("the worker refused the challenge")
+        return _role_evidence(role=candidate.role)
+
+    outcome = check.run_role_parity(_parity_request(), collect=collect, lifecycle=lifecycle)
+
+    assert outcome.outcome == check.ParityRun.PARITY_FAILED
+    assert outcome.comparison["ok"] is False
+    assert set(outcome.comparison["container_cleanup"].values()) == {
+        check.ContainerCleanup.STOPPED.value
+    }
+
+class DaemonStub:
+    """A daemon that answers the lifecycle's own ``inspect``/``stop`` calls.
+
+    ``labels`` maps a container name to the labels the daemon reports, and
+    ``running`` holds the names it calls running. A name in ``stopped`` turns
+    terminal on stop; a name in ``stubborn`` stays running; a name in ``unreached``
+    makes the daemon answer with a connectivity error (not "no such object").
+    """
+
+    def __init__(self) -> None:
+        self.labels: dict[str, dict[str, str]] = {}
+        self.running: set[str] = set()
+        self.stubborn: set[str] = set()
+        self.unreached: set[str] = set()
+        self.calls: list[list[str]] = []
+
+    def __call__(
+        self, parts: list[str], *, timeout_s: float, environment: object, cwd: Path
+    ) -> check.SubprocessResult:
+        call = list(parts)
+        self.calls.append(call)
+        kind, name = call[1], call[-1]
+        if kind == "stop":
+            for target in call[2:]:
+                if target.startswith("-"):
+                    continue
+                if target not in self.stubborn:
+                    self.running.discard(target)
+            return check.SubprocessResult(0, "", "", timed_out=False)
+        if name in self.unreached:
+            return check.SubprocessResult(
+                1, "", "Cannot connect to the Docker daemon", timed_out=False
+            )
+        if name not in self.labels:
+            return check.SubprocessResult(
+                1, "", f"error: no such object: {name}", timed_out=False
+            )
+        if kind != "inspect":
+            return check.SubprocessResult(1, "", f"unsupported call: {kind}", timed_out=False)
+        template = " ".join(call[call.index("--format") + 1 : -1])
+        if template == check.LABELS_FORMAT:
+            return check.SubprocessResult(0, json.dumps(self.labels[name]), "", timed_out=False)
+        status = "running" if name in self.running else "exited"
+        return check.SubprocessResult(
+            0,
+            f" {_container_id(name)}|/{name}|{status}|{'true' if name in self.running else 'false'}|0",
+            "",
+            timed_out=False,
+        )
+
+
+def test_the_lifecycle_stops_only_a_proved_owned_running_container() -> None:
+    """A running container with this run's labels is stopped and verified terminal."""
+    ownership = check.ContainerOwnership.for_run(_parity_request().staging_run_id, check.API_ROLE)
+    daemon = DaemonStub()
+    daemon.labels[ownership.name] = ownership.labels()
+    daemon.running.add(ownership.name)
+    lifecycle = check.ContainerLifecycle(execute=daemon)
+
+    verdict = lifecycle.settle([ownership])
+
+    assert verdict == {check.API_ROLE: check.ContainerCleanup.STOPPED}
+    stops = [call for call in daemon.calls if call[1] == "stop"]
+    assert len(stops) == 1
+    assert stops[0][2:4] == ["-t", str(check.STOP_GRACE_S)]
+    assert stops[0][4:] == [ownership.name]
+    assert ownership.name not in daemon.running
+
+
+def test_the_lifecycle_never_stops_a_container_it_cannot_prove_owned() -> None:
+    """A same-named container with other labels is reported unproved, never stopped."""
+    ownership = check.ContainerOwnership.for_run(_parity_request().staging_run_id, check.WORKER_ROLE)
+    daemon = DaemonStub()
+    daemon.labels[ownership.name] = {"someone": "else"}
+    daemon.running.add(ownership.name)
+    lifecycle = check.ContainerLifecycle(execute=daemon)
+
+    verdict = lifecycle.settle([ownership])
+
+    assert verdict == {check.WORKER_ROLE: check.ContainerCleanup.UNPROVED}
+    assert [call for call in daemon.calls if call[1] == "stop"] == []
+    assert ownership.name in daemon.running, "a foreign container must be untouched"
+
+
+def test_the_lifecycle_reports_unproved_when_the_daemon_cannot_be_reached() -> None:
+    """A daemon connectivity error is not an absent container."""
+    ownership = check.ContainerOwnership.for_run(_parity_request().staging_run_id, check.API_ROLE)
+    daemon = DaemonStub()
+    daemon.unreached.add(ownership.name)
+    daemon.running.add(ownership.name)
+    lifecycle = check.ContainerLifecycle(execute=daemon)
+
+    assert lifecycle.settle([ownership]) == {check.API_ROLE: check.ContainerCleanup.UNPROVED}
+    assert [call for call in daemon.calls if call[1] == "stop"] == []
+
+
+def test_the_lifecycle_treats_an_absent_container_as_clean_and_reports_a_stubborn_one() -> None:
+    """A container the probe already removed is clean; one that outlives its stop is not."""
+    request = _parity_request()
+    api = check.ContainerOwnership.for_run(request.staging_run_id, check.API_ROLE)
+    worker = check.ContainerOwnership.for_run(request.staging_run_id, check.WORKER_ROLE)
+    daemon = DaemonStub()
+    daemon.labels[worker.name] = worker.labels()
+    daemon.running.add(worker.name)
+    daemon.stubborn.add(worker.name)
+    lifecycle = check.ContainerLifecycle(
+        execute=daemon,
+        transport=check.RoleTransport(cleanup_timeout_s=0.3),
+    )
+
+    started = time.monotonic()
+    verdict = lifecycle.settle([api, worker])
+    elapsed = time.monotonic() - started
+
+    assert verdict[check.API_ROLE] == check.ContainerCleanup.NOT_PRESENT
+    assert verdict[check.WORKER_ROLE] == check.ContainerCleanup.UNPROVED
+    assert elapsed < 1.5, f"a stubborn container must not hold the allowance open: {elapsed:.1f}s"
+    assert worker.name in daemon.running
+
+def test_a_late_probe_keeps_its_timeout_verdict_instead_of_a_refusal() -> None:
+    """A probe that errors after the deadline was timed out, not refused.
+
+    The API race is the real one: a ``docker run`` client killed at the probe
+    bound surfaces as a client error moments after the pair deadline. That late
+    error must not rewrite ``probe_timeout``; the operator is told the pair did
+    not settle in time, which is what happened.
+    """
+    seen: list[str] = []
+
+    def collect(
+        candidate: check.RoleCandidate,
+        transport: check.RoleTransport,
+        env_file: Path | None = None,
+    ) -> dict[str, object]:
+        seen.append(candidate.role)
+        if candidate.role == check.API_ROLE:
+            time.sleep(0.4)
+            raise check.ReleaseCheckError("the docker run client was killed")
+        return _role_evidence(role=candidate.role)
+
+    outcome = check.run_role_parity(
+        _parity_request(timeout_s=0.1), collect=collect, lifecycle=RecordingLifecycle()
+    )
+
+    assert outcome.outcome == check.ParityRun.PARITY_TIMEOUT, outcome.comparison
+    assert outcome.comparison["reasons"] == [check.RoleParityFailure.PROBE_TIMEOUT.value]
+    assert outcome.comparison["timed_out_roles"] == [check.API_ROLE]
+    assert "refused_roles" not in outcome.comparison
+    assert sorted(seen) == sorted(check.ROLES)
+
+def test_the_lifecycle_reports_an_already_terminal_container_without_stopping_it() -> None:
+    """A container whose process finished on its own is terminal, never "stopped"."""
+    ownership = check.ContainerOwnership.for_run(_parity_request().staging_run_id, check.API_ROLE)
+    daemon = DaemonStub()
+    daemon.labels[ownership.name] = ownership.labels()
+    lifecycle = check.ContainerLifecycle(execute=daemon)
+
+    verdict = lifecycle.settle([ownership])
+
+    assert verdict == {check.API_ROLE: check.ContainerCleanup.TERMINAL}
+    assert [call for call in daemon.calls if call[1] == "stop"] == []
