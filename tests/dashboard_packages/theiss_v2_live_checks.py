@@ -1122,7 +1122,13 @@ def _probe_options(run: _Run) -> None:
     must answer its expected ordered candidates. A green discovery therefore
     proves pagination neither repeats nor loses candidates.
     """
-    base: dict[str, Any] = {"chart_ids": []}
+    # Options-only discovery still needs the V2 mark's ``entity_scope``: the server
+    # requires it on every request for an entity-scoped package, including an
+    # options page (``chart_ids`` stays empty and no chart payload is sent).
+    base: dict[str, Any] = {
+        "chart_ids": [],
+        "entity_scope": _scope(run, run.manifest.category),
+    }
     expected = run.manifest.expected_option_values
     page_limit = run.manifest.paging_page_limit
     paged: list[str] = []

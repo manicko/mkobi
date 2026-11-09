@@ -608,14 +608,39 @@ def test_structure_scope_requests_exactly_g05_g11(tmp_path: Path) -> None:
     assert structure.json["entity_scope"]["category_ids"] == [fixture.GEOMETRY_CATEGORY]
 
 
-def test_options_only_request_omits_audience_and_charts(tmp_path: Path) -> None:
-    """Discovery is an options-only request: no charts and no audience."""
+def test_options_only_request_carries_the_v2_scope_without_charts(tmp_path: Path) -> None:
+    """Discovery stays options-only but must carry the V2 mark's ``entity_scope``.
+
+    Supersedes the previous assertion that an options page omits ``entity_scope``.
+    That shape is what the server rejects with ``VALIDATION_ERROR: This package
+    requires entity_scope without legacy entity fields`` for an
+    ``entity_scope_v2`` package (measured on a live binding): the mark requires
+    ``entity_scope`` on every request, options discovery included. Options stay
+    options-only: ``chart_ids`` is empty, no chart payload and no audience.
+    """
     _, client = _run(tmp_path)
     discovery = [r for r in client.requests_to("POST", DASHBOARD_QUERY_PATH) if r.json.get("options")]
     assert discovery, "the probe must discover options"
     for recorded in discovery:
         assert recorded.json["chart_ids"] == []
         assert "audience" not in recorded.json
+        assert recorded.json["entity_scope"] == {
+            "dimension_mode": "brand",
+            "category_ids": [fixture.WIDE_CATEGORY],
+            "entity_ids": [],
+        }
+        assert "charts" not in recorded.json
+
+
+def test_the_v2_options_body_scopes_and_the_v1_body_does_not(tmp_path: Path) -> None:
+    """The V2 options request carries ``entity_scope``; the V1 read never does."""
+    _, client = _run(tmp_path)
+    discovery = [r for r in client.requests_to("POST", DASHBOARD_QUERY_PATH) if r.json.get("options")]
+    assert discovery and all("entity_scope" in r.json for r in discovery)
+    v1 = client.requests_to("POST", V1_QUERY_PATH)
+    assert len(v1) == 1
+    assert "entity_scope" not in v1[0].json
+    assert "category" in v1[0].json
 
 
 def test_literal_search_and_page_bounds_are_sent_verbatim(tmp_path: Path) -> None:
