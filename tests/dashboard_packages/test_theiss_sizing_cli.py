@@ -23,7 +23,7 @@ import sys
 import threading
 import textwrap
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -253,12 +253,12 @@ class Recorder:
     ],
 )
 def test_a_content_mismatch_is_refused_inside_the_owned_run_directory(
-    tmp_path: Path, mutate: object
+    tmp_path: Path, mutate: Callable[[dict[str, object]], None]
 ) -> None:
     """A manifest that parses owns a private directory, and only it is written to."""
     paths = build_sources(tmp_path / "sources")
     manifest = manifest_for(paths)
-    mutate(manifest)  # type: ignore[operator]
+    mutate(manifest)
     recorder = Recorder()
 
     code, output = run(tmp_path, manifest, invoke=recorder)
@@ -281,7 +281,7 @@ def test_a_content_mismatch_is_refused_inside_the_owned_run_directory(
     ],
 )
 def test_an_unparseable_manifest_is_refused_before_any_run_directory(
-    tmp_path: Path, mutate: object
+    tmp_path: Path, mutate: Callable[[dict[str, object]], None]
 ) -> None:
     """A manifest that fails validation never reserves a run directory.
 
@@ -291,7 +291,7 @@ def test_an_unparseable_manifest_is_refused_before_any_run_directory(
     """
     paths = build_sources(tmp_path / "sources")
     manifest = manifest_for(paths)
-    mutate(manifest)  # type: ignore[operator]
+    mutate(manifest)
     recorder = Recorder()
     parent = tmp_path / "evidence"
 
