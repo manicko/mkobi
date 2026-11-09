@@ -1,0 +1,14 @@
+{
+  "default": "RtgPerSum",
+  "measures": [
+    {"id": "RtgPerSum", "label": "TVR", "field": "RtgPerSum", "family": "ordinary", "standardized": false, "reduction": "sum"},
+    {"id": "StandRtgPerSum", "label": "TVR 20 seconds", "field": "StandRtgPerSum", "family": "ordinary", "standardized": true, "reduction": "sum"},
+    {"id": "SalesRtgPerSum", "label": "Sales TVR", "field": "SalesRtgPerSum", "family": "sales", "standardized": false, "reduction": "sum"},
+    {"id": "StandSalesRtgPerSum", "label": "Sales TVR 20 seconds", "field": "StandSalesRtgPerSum", "family": "sales", "standardized": true, "reduction": "sum"}
+  ],
+  "duration_scale_seconds": 20.0,
+  "duration_families": [
+    {"family": "ordinary", "raw_measure": "RtgPerSum", "standard_measure": "StandRtgPerSum"},
+    {"family": "sales", "raw_measure": "SalesRtgPerSum", "standard_measure": "StandSalesRtgPerSum"}
+  ]
+}

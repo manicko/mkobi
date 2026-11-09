@@ -1002,6 +1002,40 @@ against the manifest SHA-256 before authentication, and option pages are validat
 against the packaged fixture. The real two-origin run is operator-owned; the
 default suite covers the request construction and the refusal paths.
 
+**Re-staging the fixture handoff.** That two-origin run needs four prepared
+surfaces — a retained published V1 binding, an **empty** V2 primary target, and
+a published V2 low-budget target on the second origin — and the older browser
+recipe predates them. `theiss_v2_live_fixture.prepare_presentation_fixture`
+stages all of it offline in an operator-owned workspace and writes nothing
+outside it:
+
+```powershell
+$env:MKOBI_GENERATION = '{"published_revision":1,"reset_epoch":0,"definition_revision":1,"fingerprint":"<64 hex>"}'
+python -m tests.dashboard_packages.theiss_v2_live_fixture `
+  --workspace /abs/owned/workspace --frozen-v1 /abs/frozen-v1.zip
+```
+
+The workspace then holds `v1_resource/` (the frozen V1 resource at
+`95a1152d`, exported by `git archive 95a1152d src/mkobi/dashboard_packages/theiss`
+or the committed `tests/dashboard_packages/fixtures/theiss_frozen_v1/`),
+`v2_resource/` (the shipped packaged resource), `fixture/` (the 002 fixture),
+`probe.manifest.json` (the fixture bound to the recorded generation),
+`probe_preconditions.json` (the before-write checks), `handoff.json` (the
+repeatable manifest) and `RUNBOOK.md`. Preparation fails closed unless the V1
+and V2 **retained-data** fingerprints agree and their **definition** fingerprints
+differ; `probe_preconditions.json` records the two distinct origins, the three
+role environments, the generation and the row-budget interval read from the
+fixture manifest (`DATA__MAX_ROWS_TOTAL` / `DATA__MAX_ROWS_PER_GRAPH`), so the
+low-budget origin is configured from that interval instead of a guessed cap. The
+secondary publishes before the probe; the primary stays empty for the probe's
+own publication. Credentials stay in the environment (the handoff names the
+`MKOBI_DV2_*` variables, never values), and live browser acceptance is Codex's.
+
+The harness tests run on the host and inside the container; the disposable
+Compose check renders a project named `mkobi-handoff-*` and only consumes
+`docker compose config`, so the running `mkobi` / `mkobi-test` stacks and their
+volumes are never touched.
+
 ## Cross-References
 
 - [Backend Architecture](architecture.md) — System architecture and layer responsibilities

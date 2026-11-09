@@ -1,0 +1,24 @@
+id: "074"
+title: "Make the V1 and V2 presentation fixture setup reproducible"
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on:
+  - "057"
+source_reference: .ai/plans/34-theiss-candidate-verification-readiness.md
+source_section: Next implementation batch
+description: "The shipped V2 probe requires an existing empty V2 target, a retained V1 target and a separately seeded low-budget origin. The older browser recipe predates that setup."
+files:
+  - path: tests/dashboard_packages/theiss_v2_live_fixture.py
+  - path: tests/dashboard_packages/test_theiss_v2_live_fixture.py
+  - path: docs/06-backend/testing.md
+changes:
+  - "Reuse the existing trusted fixture generator and public routes. Add the smallest offline preparation or runbook support needed to stage the frozen V1 resource from 95a1152d and the shipped V2 files in an operator-owned workspace. Verify the V1 and V2 retained-data fingerprints agree and the definition fingerprints differ."
+  - "Specify exact isolated setup and handoff steps for a retained published V1 binding, the empty V2 primary, and a published V2 low-budget target. Record independent origin and generation values and verify the row-budget interval from the fixture rather than guessing a cap."
+  - "Keep credential and storage ownership explicit. Produce a repeatable manifest and probe invocation for Codex to run before actual browser checks."
+acceptance_criteria:
+  - "Using only synthetic inputs, demonstrate that the handoff binds two distinct origins and the three expected dashboard roles. The secondary publishes before the probe and the primary remains empty for the probe's public publication."
+  - "The exact candidate and owned targets can be verified before writes. The deliverable leaves live browser acceptance to Codex."
+tests_to_run:
+  - "Run the fixture and probe tests, then verify the handoff in a disposable synthetic Compose project."

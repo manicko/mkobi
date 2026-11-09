@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any, cast
 
 import polars as pl
 import pytest
 
+from mkobi.config import DataSettings
 from mkobi.dashboard_packages.models import DashboardPackageDefinition
 from mkobi.dashboard_packages.registry import load_dashboard_package
 from mkobi.models.dashboard_package import definition_fingerprints
@@ -444,3 +446,411 @@ def test_manifest_records_the_fixed_dates_and_deterministic_seed(tmp_path: Path)
         assert manifest[key]
     assert manifest["date_from"] < manifest["date_to"]
     assert all(field in manifest for field in ("audiences", "categories", "measures"))
+
+# --- Presentation handoff (task 074) ----------------------------------------
+
+# A synthetic generation an operator would record from a target it owns. None of
+# these values is a guess about production: the handoff only binds and echoes
+# them, and the probe refuses a stale one.
+SYNTHETIC_GENERATION: dict[str, object] = {
+    "published_revision": 1,
+    "reset_epoch": 0,
+    "definition_revision": 1,
+    "fingerprint": "0f" * 32,
+}
+
+
+def _host_git_archive(destination: Path) -> Path:
+    """The committed frozen V1 resource, copied to ``destination`` as a zip.
+
+    ``tests/dashboard_packages/fixtures/theiss_frozen_v1`` is a byte-exact export
+    of ``src/mkobi/dashboard_packages/theiss`` at
+    :data:`fixture.FROZEN_V1_REVISION` (verified by git blob hash when authored),
+    so the handoff test needs neither git nor the network.
+    """
+    import zipfile
+
+    resource = Path(__file__).parent / "fixtures" / "theiss_frozen_v1"
+    with zipfile.ZipFile(destination, "w") as archive:
+        for name in fixture.RESOURCE_FILENAMES:
+            archive.writestr(f"{fixture.V1_RESOURCE_DIR}/{name}", (resource / name).read_bytes())
+    return destination
+
+
+@pytest.fixture(scope="module")
+def frozen_v1_zip(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The operator-supplied frozen V1 artifact, staged once per module."""
+    destination = tmp_path_factory.mktemp("frozen-v1") / "frozen-v1.zip"
+    return _host_git_archive(destination)
+
+
+def test_the_committed_frozen_v1_fixture_is_v1_and_shares_retained_data() -> None:
+    """The committed export is the V1 definition, not a copy of the shipped V2 one."""
+    resource = Path(__file__).parent / "fixtures" / "theiss_frozen_v1"
+    definition = fixture._resource_definition(resource)
+    assert definition_fingerprints(definition) == V1_THEISS_FINGERPRINTS
+    packaged = definition_fingerprints(load_dashboard_package("theiss"))
+    assert definition_fingerprints(definition)[1] == packaged[1]
+    assert definition_fingerprints(definition)[0] != packaged[0]
+
+
+
+
+def _handoff(tmp_path: Path, frozen_v1: Path) -> fixture.PresentationHandoff:
+    return fixture.prepare_presentation_fixture(
+        tmp_path / "workspace",
+        frozen_v1,
+        generation=dict(SYNTHETIC_GENERATION),
+    )
+
+
+def test_handoff_binds_two_distinct_origins_and_the_three_dashboard_roles(tmp_path: Path, frozen_v1_zip: Path) -> None:
+    """The handoff names both origins and exactly the three probe roles."""
+    handoff = _handoff(tmp_path, frozen_v1_zip)
+    binding = handoff.binding
+    assert binding.origin_env != binding.low_budget_origin_env
+    assert set(binding.dashboards) == {"primary", "v1_retained", "low_budget"}
+    primary = binding.dashboards[fixture.ROLE_PRIMARY]
+    v1 = binding.dashboards[fixture.ROLE_V1]
+    low = binding.dashboards[fixture.ROLE_LOW_BUDGET]
+    # The primary and the retained V1 binding live on the primary origin; the
+    # low-budget target lives on its own, separately configured origin.
+    assert primary.base_url_env == v1.base_url_env == binding.origin_env
+    assert low.base_url_env == binding.low_budget_origin_env != binding.origin_env
+    # The secondary publishes before the probe; the primary stays empty.
+    assert low.publishes_fixture is True
+    assert low.generation == SYNTHETIC_GENERATION
+    assert primary.publishes_fixture is False
+    assert primary.generation is not None
+    assert primary.generation["published_revision"] is None
+    # Credentials never cross origins: each role names its own variables.
+    assert (primary.username_env, primary.password_env) == (
+        "MKOBI_DV2_USERNAME", "MKOBI_DV2_PASSWORD")
+    assert (low.username_env, low.password_env) == (
+        "MKOBI_DV2_LOW_BUDGET_USERNAME", "MKOBI_DV2_LOW_BUDGET_PASSWORD")
+    assert primary.dashboard_id_env == "MKOBI_DV2_DASHBOARD_ID"
+    assert v1.dashboard_id_env == "MKOBI_DV2_V1_DASHBOARD_ID"
+    assert low.dashboard_id_env == "MKOBI_DV2_LOW_BUDGET_DASHBOARD_ID"
+
+
+def test_probe_preconditions_are_verifiable_before_any_write(tmp_path: Path, frozen_v1_zip: Path) -> None:
+    """The declared handoff passes every pre-write check and records the identities."""
+    handoff = _handoff(tmp_path, frozen_v1_zip)
+    document = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))
+    manifest = json.loads(handoff.published_manifest_path.read_text(encoding="utf-8"))
+    assert fixture._preconditions_problems(document, manifest) == []
+    assert document["distinct_origins"] is True
+    assert document["definition_revision"] == SYNTHETIC_GENERATION["definition_revision"]
+    assert document["dashboards"]["primary"]["expect_empty"] is True
+    assert document["dashboards"]["low_budget"]["expect_publishes_fixture"] is True
+    assert document["retained_data"]["agree"] is True
+    assert document["retained_data"]["differ"] is True
+    assert not list(tmp_path.glob("**/*.password"))
+    # No credential value reaches any staged text document.
+    for path in handoff.root.rglob("*"):
+        if path.is_file() and path.suffix in {".json", ".md"}:
+            text = path.read_text(encoding="utf-8")
+            assert "MKOBI_DV2_PASSWORD:" not in text
+            assert "test-password" not in text
+
+
+def test_preconditions_refuse_an_aliased_origin(tmp_path: Path, frozen_v1_zip: Path) -> None:
+    """A single-origin handoff is refused before the probe could write."""
+    handoff = _handoff(tmp_path, frozen_v1_zip)
+    document = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))
+    manifest = json.loads(handoff.published_manifest_path.read_text(encoding="utf-8"))
+    document["distinct_origins"] = False
+    problems = fixture._preconditions_problems(document, manifest)
+    assert any("distinct" in problem for problem in problems)
+    del document["dashboards"]["v1_retained"]
+    assert any("three dashboard roles" in problem
+               for problem in fixture._preconditions_problems(document, manifest))
+
+
+def test_preconditions_refuse_a_guessed_budget_and_a_swapped_contract(tmp_path: Path, frozen_v1_zip: Path) -> None:
+    """A budget not read from the fixture and a wrong fingerprint contract fail."""
+    handoff = _handoff(tmp_path, frozen_v1_zip)
+    document = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))
+    manifest = json.loads(handoff.published_manifest_path.read_text(encoding="utf-8"))
+    document["budget"]["max_rows_total"] = 99
+    document["retained_data"]["agree"] = False
+    document["retained_data"]["differ"] = False
+    problems = fixture._preconditions_problems(document, manifest)
+    assert any("max_rows_total must come from the fixture manifest" in p for p in problems)
+    assert any("retained-data fingerprints must agree" in p for p in problems)
+    assert any("definition fingerprints must differ" in p for p in problems)
+
+
+def test_retained_data_fingerprints_agree_and_definition_fingerprints_differ(
+    tmp_path: Path, frozen_v1_zip: Path,
+) -> None:
+    """V1 and V2 share the retained-data contract but not the definition."""
+    handoff = _handoff(tmp_path, frozen_v1_zip)
+    assert handoff.fingerprints_agree is True
+    assert handoff.definition_fingerprints_differ is True
+    assert handoff.v1.data_fingerprint == V1_THEISS_FINGERPRINTS[1]
+    assert handoff.v2.data_fingerprint == V1_THEISS_FINGERPRINTS[1]
+    assert handoff.v1.definition_fingerprint == V1_THEISS_FINGERPRINTS[0]
+    assert handoff.v2.definition_fingerprint == definition_fingerprints(
+        load_theiss_design_v2())[0]
+    assert handoff.v2.definition_fingerprint != V1_THEISS_FINGERPRINTS[0]
+
+
+def test_fixture_row_budget_is_read_from_the_manifest_not_guessed(tmp_path: Path, frozen_v1_zip: Path) -> None:
+    """The budget interval comes from the fixture manifest's own chart rows."""
+    live = _generated(tmp_path)
+    budget = live.manifest["budget"]
+    assert budget["max_rows_total"] == DataSettings().max_rows_total
+    assert budget["max_rows_per_graph"] == DataSettings().max_rows_per_graph
+    assert budget["chart_rows"]["paging"] == fixture.PAGING_LABEL_COUNT
+    assert max(budget["chart_rows"].values()) <= budget["max_rows_per_graph"]
+    assert budget["bulk_chart_count"] == 11
+    assert budget["bulk_read_exceeds_total"] is True
+    handoff = _handoff(tmp_path, frozen_v1_zip)
+    assert handoff.budget.max_rows_total == budget["max_rows_total"]
+    assert handoff.budget.chart_counts == budget["chart_rows"]
+    assert "DATA__MAX_ROWS_TOTAL" in handoff.runbook_path.read_text(encoding="utf-8")
+
+
+def test_handoff_writes_only_inside_the_owned_workspace(tmp_path: Path, frozen_v1_zip: Path) -> None:
+    """Every staged artifact lives under the workspace; the source archive is untouched."""
+    workspace = tmp_path / "owned-workspace"
+    source = frozen_v1_zip
+    before = source.read_bytes()
+    handoff = fixture.prepare_presentation_fixture(
+        workspace, source, generation=dict(SYNTHETIC_GENERATION),
+    )
+    produced = {path.resolve() for path in workspace.rglob("*") if path.is_file()}
+    for path in (
+        handoff.handoff_path, handoff.probe_preconditions, handoff.runbook_path,
+        handoff.manifest_path, handoff.csv_path, handoff.published_manifest_path,
+    ):
+        assert path.resolve() in produced
+        assert path.resolve().is_relative_to(workspace.resolve())
+    staged = {path for stage in (handoff.v1, handoff.v2) for path in stage.files}
+    assert staged <= produced
+    assert source.read_bytes() == before
+    assert not list(tmp_path.glob("*.json"))
+
+
+def test_handoff_refuses_the_shipped_resource_as_the_frozen_source(tmp_path: Path, frozen_v1_zip: Path) -> None:
+    """The packaged V2 tree can never stand in for the frozen V1 resource."""
+    shipped = Path(fixture.__file__).resolve().parents[2] / fixture.V1_RESOURCE_DIR
+    with pytest.raises(ValueError, match="must not be the shipped packaged resource"):
+        fixture.prepare_presentation_fixture(
+            tmp_path / "workspace", shipped, generation=dict(SYNTHETIC_GENERATION),
+        )
+
+
+def test_a_frozen_source_that_is_not_v1_is_refused(tmp_path: Path) -> None:
+    """A source that carries the V2 files as its V1 half fails closed."""
+    source = tmp_path / "wrong-v1"
+    source.mkdir()
+    shipped = Path(fixture.__file__).resolve().parents[2] / fixture.V1_RESOURCE_DIR
+    for name in fixture.RESOURCE_FILENAMES:
+        (source / name).write_bytes((shipped / name).read_bytes())
+    with pytest.raises(ValueError, match="identical"):
+        fixture.prepare_presentation_fixture(
+            tmp_path / "workspace", source, generation=dict(SYNTHETIC_GENERATION),
+        )
+    empty = tmp_path / "empty-v1"
+    empty.mkdir()
+    with pytest.raises(ValueError, match="does not carry the frozen V1 resource"):
+        fixture.read_frozen_v1(empty)
+
+
+def test_generation_binding_is_required_and_validated(tmp_path: Path, frozen_v1_zip: Path, monkeypatch) -> None:
+    """An unbound, stale or malformed generation is refused before staging."""
+    source = frozen_v1_zip
+    monkeypatch.delenv(fixture.GENERATION_ENV, raising=False)
+    with pytest.raises(ValueError, match=fixture.GENERATION_ENV):
+        fixture.prepare_presentation_fixture(tmp_path / "w0", source)
+    with pytest.raises(ValueError, match="published revision"):
+        fixture.prepare_presentation_fixture(
+            tmp_path / "w1", source,
+            generation={**SYNTHETIC_GENERATION, "published_revision": 0},
+        )
+    with pytest.raises(ValueError, match="64-character hex"):
+        fixture.prepare_presentation_fixture(
+            tmp_path / "w2", source,
+            generation={**SYNTHETIC_GENERATION, "fingerprint": "nope"},
+        )
+    monkeypatch.setenv(fixture.GENERATION_ENV, json.dumps(SYNTHETIC_GENERATION))
+    handoff = fixture.prepare_presentation_fixture(tmp_path / "w3", source)
+    assert handoff.binding.generation == SYNTHETIC_GENERATION
+
+
+def test_probe_manifest_is_bound_and_the_published_copy_stays_the_002_manifest(
+    tmp_path: Path, frozen_v1_zip: Path,
+) -> None:
+    """The probe runs the constrained copy; the published copy keeps its fingerprints."""
+    handoff = _handoff(tmp_path, frozen_v1_zip)
+    published = json.loads(handoff.published_manifest_path.read_text(encoding="utf-8"))
+    probe = json.loads(handoff.manifest_path.read_text(encoding="utf-8"))
+    assert "generation" not in published
+    assert published["fingerprints"]["data_preserved"] is True
+    assert probe["generation"] == SYNTHETIC_GENERATION
+    assert probe["fingerprints"] == published["fingerprints"]
+    assert fixture.bind_generation(handoff.published_manifest_path.read_bytes(),
+                                   SYNTHETIC_GENERATION) == handoff.manifest_path.read_bytes()
+    # Nothing that is not the fixture and the generation differs between the two.
+    published.pop("generation", None)
+    probe.pop("generation")
+    assert probe == published
+
+
+def test_the_handoff_is_repeatable(tmp_path: Path, frozen_v1_zip: Path) -> None:
+    """Two preparations from the same inputs produce identical identities and bytes."""
+    source = frozen_v1_zip
+    first = fixture.prepare_presentation_fixture(
+        tmp_path / "first", source, generation=dict(SYNTHETIC_GENERATION))
+    second = fixture.prepare_presentation_fixture(
+        tmp_path / "second", source, generation=dict(SYNTHETIC_GENERATION))
+    assert first.csv_sha256 == second.csv_sha256
+    assert first.manifest_path.read_bytes() == second.manifest_path.read_bytes()
+    assert first.published_manifest_path.read_bytes() == (
+        second.published_manifest_path.read_bytes())
+    assert first.runbook_path.read_text(encoding="utf-8").replace(
+        str(tmp_path / "first"), "<root>") == second.runbook_path.read_text(
+        encoding="utf-8").replace(str(tmp_path / "second"), "<root>")
+
+    def identities(handoff: fixture.PresentationHandoff) -> dict[str, object]:
+        return {
+            "resources": {
+                "v1": (handoff.v1.definition_fingerprint, handoff.v1.data_fingerprint,
+                       [path.name for path in handoff.v1.files]),
+                "v2": (handoff.v2.definition_fingerprint, handoff.v2.data_fingerprint,
+                       [path.name for path in handoff.v2.files]),
+            },
+            "generation": handoff.binding.generation,
+            "budget": (handoff.budget.max_rows_total, handoff.budget.max_rows_per_graph,
+                       handoff.budget.chart_counts),
+            "roles": sorted(handoff.binding.dashboards),
+        }
+
+    assert identities(first) == identities(second)
+    # The workspace path is the only thing that may differ between the manifests.
+    first_doc = json.loads(first.handoff_path.read_text(encoding="utf-8"))
+    second_doc = json.loads(second.handoff_path.read_text(encoding="utf-8"))
+    assert first_doc != second_doc
+    for document, root, other in (
+        (first_doc, str(tmp_path / "first"), str(tmp_path / "second")),
+        (second_doc, str(tmp_path / "second"), str(tmp_path / "first")),
+    ):
+        document["workspace"] = document["workspace"].replace(root, "<root>")
+        document["fixture"]["manifest"] = document["fixture"]["manifest"].replace(root, "<root>")
+        document["fixture"]["csv"] = document["fixture"]["csv"].replace(root, "<root>")
+        for stage in ("v1", "v2"):
+            document["resources"][stage]["directory"] = document["resources"][stage][
+                "directory"].replace(root, "<root>")
+        assert other not in json.dumps(document)
+    assert first_doc == second_doc
+
+
+# --- Disposable synthetic Compose verification ------------------------------
+
+
+def _disposable_compose_project(tmp_path: Path, frozen_v1: Path) -> Path:
+    """A two-origin Compose project in an isolated project name.
+
+    Both services are rendered from the identical app image and configured from
+    the staged preconditions, so ``docker compose -p <disposable> config`` proves
+    the handoff binds two origins and two different row budgets before any
+    container is run. The project name is derived from ``tmp_path`` so it never
+    collides with ``mkobi`` or ``mkobi-test``.
+    """
+    handoff = _handoff(tmp_path, frozen_v1)
+    document = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))
+    budget = document["budget"]
+    primary_port, secondary_port = 18081, 18082
+    compose = {
+        "name": f"mkobi-handoff-{abs(hash(str(tmp_path))) & 0xFFFFFF:06x}",
+        "services": {
+            "primary": {
+                "image": "mkobi/app:local",
+                "ports": [f"127.0.0.1:{primary_port}:8000"],
+                "environment": {
+                    "ENV": "test",
+                    "DATA__MAX_ROWS_TOTAL": str(budget["max_rows_total"]),
+                    "DATA__MAX_ROWS_PER_GRAPH": str(budget["max_rows_per_graph"]),
+                },
+            },
+            "low-budget": {
+                "image": "mkobi/app:local",
+                "ports": [f"127.0.0.1:{secondary_port}:8000"],
+                "environment": {
+                    "ENV": "test",
+                    "DATA__MAX_ROWS_TOTAL": str(
+                        budget["max_rows_total"] - max(budget["chart_rows"].values())
+                    ),
+                    "DATA__MAX_ROWS_PER_GRAPH": str(budget["max_rows_per_graph"]),
+                },
+            },
+        },
+    }
+    path = tmp_path / "docker-compose.handoff.yml"
+    path.write_text(json.dumps(compose, indent=2), encoding="utf-8")
+    return path
+
+def _compose_config(project: Path) -> dict[str, Any] | None:
+    """Render the disposable project; ``None`` when this environment has no docker CLI."""
+    import shutil
+    import subprocess
+
+    executable = shutil.which("docker")
+    if executable is None:  # pragma: no cover - the container image has no docker binary
+        return None
+    completed = subprocess.run(
+        [executable, "compose", "-f", str(project), "config", "--format", "json"],
+        check=False, capture_output=True,
+    )
+    if completed.returncode != 0:
+        pytest.fail(f"docker compose config failed: {completed.stderr.decode(errors='replace')}")
+    return cast(dict[str, Any], json.loads(completed.stdout))
+
+
+def test_disposable_compose_project_binds_two_origins_and_two_budgets(
+    tmp_path: Path, frozen_v1_zip: Path,
+) -> None:
+    """The disposable project declares two isolated origins and two row budgets."""
+    handoff = _handoff(tmp_path, frozen_v1_zip)
+    project = _disposable_compose_project(tmp_path, frozen_v1_zip)
+    rendered = json.loads(project.read_text(encoding="utf-8"))
+    budget = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))["budget"]
+    assert rendered["name"].startswith("mkobi-handoff-")
+    assert rendered["name"] not in {"mkobi", "mkobi-test"}
+    services = rendered["services"]
+    assert set(services) == {"primary", "low-budget"}
+    origins = {service["ports"][0].split(":")[0] for service in services.values()}
+    ports = {service["ports"][0].split(":")[1] for service in services.values()}
+    assert origins == {"127.0.0.1"}
+    assert len(ports) == 2
+    primary_total = int(services["primary"]["environment"]["DATA__MAX_ROWS_TOTAL"])
+    low_total = int(services["low-budget"]["environment"]["DATA__MAX_ROWS_TOTAL"])
+    assert primary_total == budget["max_rows_total"] == handoff.budget.max_rows_total
+    assert low_total < primary_total
+    assert low_total >= max(budget["chart_rows"].values())
+    assert services["primary"]["environment"]["DATA__MAX_ROWS_PER_GRAPH"] == (
+        str(budget["max_rows_per_graph"]))
+
+
+def test_docker_compose_config_accepts_the_disposable_project(
+    tmp_path: Path, frozen_v1_zip: Path,
+) -> None:
+    """Where a docker CLI exists, `docker compose -p <disposable> config` resolves it."""
+    handoff = _handoff(tmp_path, frozen_v1_zip)
+    project = _disposable_compose_project(tmp_path, frozen_v1_zip)
+    config = _compose_config(project)
+    if config is None:  # pragma: no cover - exercised on the operator host
+        pytest.skip("docker CLI is unavailable; the rendered project is asserted separately")
+    assert config is not None
+    assert config["name"] == json.loads(project.read_text(encoding="utf-8"))["name"]
+    services = config["services"]
+    published = {
+        name: service["ports"][0]["published"] for name, service in services.items()
+    }
+    assert len(set(published.values())) == 2
+    primary_total = int(services["primary"]["environment"]["DATA__MAX_ROWS_TOTAL"])
+    low_total = int(services["low-budget"]["environment"]["DATA__MAX_ROWS_TOTAL"])
+    assert primary_total == handoff.budget.max_rows_total
+    assert low_total < primary_total

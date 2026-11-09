@@ -1624,12 +1624,12 @@ def mark_probe_generation(manifest_bytes: bytes, generation: ExpectedGeneration)
     """Return manifest bytes bound to ``generation`` (used before the first probe).
 
     The 002 manifest describes the data; the generation is a property of the
-    target that published it, so it is bound here rather than guessed.
+    target that published it, so it is bound here rather than guessed. The
+    binding format is owned by the fixture module, so the handoff writes the
+    same bytes this wrapper produces.
     """
-    document = json.loads(manifest_bytes)
-    document["generation"] = generation.request_payload()
-    text = json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True)
-    return (text + "\n").encode("utf-8")
+    return fixture.bind_generation(manifest_bytes, generation.request_payload())
+
 
 
 if __name__ == "__main__":  # pragma: no cover - the operator's entry point
