@@ -1,0 +1,60 @@
+id: '079'
+title: Verify the full synthetic presentation handoff on owned services
+type: verification
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: ['074', '078']
+blocked_by: []
+verifies: ['074', '077', '078']
+source_reference: .ai/plans/36-theiss-runtime-evidence-closure.md
+source_section: Next batch
+verification_steps:
+  - Use an explicitly owned disposable Compose project, pinned candidate, distinct local origins, distinct PostgreSQL and Redis namespaces, and bounded worker and staging settings. Verify those identities before synthetic fixture writes.
+  - Follow the repaired handoff. Publish the frozen V1 fixture and retain its binding, seed and calibrate the secondary, then leave the primary empty for the probe's own public publication. Run the generated probe command with synthetic credentials kept out of evidence.
+  - Record the sanitized verdict, exact candidate, role fingerprints, generations, scoped and combined rows, and cleanup. Return the first failed stage if any precondition is refused. Leave actual browser acceptance to Codex.
+pass_criteria:
+  - The public HTTP probe passes across the two origins, with a usable retained V1 response, a real primary publication and the calibrated secondary row-limit behavior.
+  - Only the disposable project's owned resources are cleaned up. Other databases, services and volumes are preserved.
+failure_action: Preserve sanitized failed-stage evidence and keep G-PRESENTATION open.
+evidence:
+  verdict: completed
+  probe_verdict: completed
+  probe_steps: 16 ok / 0 failed
+  candidate:
+    image: mkobi/app:local (repo images resolved by the dev stack, src/ and tests/ mounted from the working tree at 7d12d6df)
+    tests_sha256_prefix: 23d1ab11f3d5ac04
+    db_image: postgres:18-bookworm@sha256:3725f4e2
+    redis_image: redis:7.4-alpine@sha256:858f009f
+    worker_image: mkobi/rq-worker:local (single queue, read-only root, cap_drop ALL)
+  role_fingerprints:
+    packaged_v2: 70493eade6f713797b0cdcac10e455558f307da87660c4edd0fd6c6bedf6e570
+    frozen_v1: dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57
+  generations:
+    primary: {expect_first_publication: 1, reset_epoch: 0, definition_revision: 1}
+    retained_v1: {published_revision: 1, reset_epoch: 0, definition_revision: 1}
+    secondary: {published_revision: 2, reset_epoch: 0, definition_revision: 1}
+  scoped_rows:
+    market: [8, 8, 8, 15]
+    structure: [6, 6, 6, 6, 6, 6, 6]
+  combined:
+    output_limit_reached: true
+    total_returned_rows: 45
+  calibrated_budget:
+    max_rows_total: 42
+    max_rows_per_graph: 15
+    observed_scoped_totals: {market: 39, structure: 42}
+  options_paging:
+    total_count: 201
+    categories: 3
+  probe_observations:
+    primary_publication: revision 1 through the probe's own public batch route
+    v1_response: 4 charts, 4 usable rows, no V2 fields
+    stale_generation: 409 DASHBOARD_PACKAGE_GENERATION_CONFLICT
+    independent_budgets: both scoped requests complete, the combined request is output-limited
+    g11_centres: {x_center: 7.5, y_center: 86.66666666666667}
+  cleanup:
+    owned_project: removed with down -v; no leftover containers, volumes or networks
+    untouched: mkobi and mkobi-test stacks, their volumes and published ports (8010, 5173, 15434, 6381)
+    credentials: synthetic only, never recorded; the owned workspace was deleted
+  responsible_fixes: ['81d5c3df', '9f709440', '751b5604', '7d12d6df']
