@@ -46,3 +46,43 @@ evidence:
     mypy: "uv run mypy tests/dashboard_packages/theiss_v2_browser_stage.py tests/dashboard_packages/test_theiss_v2_browser_stage.py => Success"
   change: tests/dashboard_packages/theiss_v2_browser_stage.py + tests/dashboard_packages/test_theiss_v2_browser_stage.py; no src/mkobi/** change; no change to 081's row-budget code
 
+
+# Attributed follow-up fix (implementor, 2026-11-10). The record above is the
+# delivered 082 outcome and is unchanged; this block records the ordering defect
+# found during task 083 and how it was fixed.
+follow_up_fix:
+  defect: >-
+    The module-scoped loopback uvicorn server ran the application lifespan, whose
+    first act is DatabaseStarter.startup(). startup() recreates the database when
+    env == TEST or recreate_test_db, and under pytest the first disjunct always
+    holds, so RECREATE_TEST_DB=false could not prevent it. From the server thread
+    it recreated the suite's live database on a second event loop; run after any
+    DB-using module, pytest died with "RuntimeError: ... attached to a different
+    loop" -> "Startup failed after teardown".
+  chosen_option: >-
+    Keep the real loopback socket and serve an application whose lifespan is
+    disabled (uvicorn lifespan="off"). The smallest compliant option: every 082
+    acceptance property is an HTTP request against the stage, so the routes,
+    middleware, SPA bundle mount and the database dependency override all remain
+    real. Driving the API by ASGITransport instead would have removed the socket
+    that the 082 handoff documents as the browser origin.
+  why_not_the_alternative: >-
+    Forcing the lifespan never to reach recreate_test_database would require
+    patching DatabaseStarter under the test tier, which hides the behaviour in
+    production-shaped code paths the stage is meant to exercise.
+  regression_tests:
+    - test_the_stage_origin_does_not_run_the_application_lifespan
+    - test_starting_the_application_lifespan_would_recreate_the_database
+  ordering_evidence:
+    before: "pytest -k 'agent_parity or theiss_v2_browser_stage' => process terminated (Startup failed after teardown)"
+    after: "pytest -k 'agent_parity or theiss_v2_browser_stage' => 12 passed, 1 skipped"
+    full_selection: "pytest -k 'theiss_v2 or managed_batch' (file INCLUDED, no --ignore) => 283 passed, 3 skipped"
+    whole_directory: "pytest tests/dashboard_packages => 1083 passed, 3 skipped"
+  acceptance_preserved:
+    ownership_before_write: unchanged
+    five_routes_opening: unchanged
+    g11_centres_viewports: unchanged
+    reproducible_start_teardown: unchanged
+    absent_network_proof: unchanged
+  boundaries:
+    src_changed: false

@@ -23,7 +23,9 @@ already proven by ``test_batch_transport``.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+import asyncio
+
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 from uuid import UUID
 
@@ -78,19 +80,57 @@ async def rehearsal_admin(async_session_maker: Any) -> tuple[str, str]:
     return email, REHEARSAL_PASSWORD
 
 
+def _unpooled_sessions() -> tuple[Any, Any]:
+    """A session factory over a ``NullPool`` engine bound to the test database.
+
+    The suite's factory binds a pooled engine whose connections belong to the loop
+    that opened them. A pooled connection handed to a second loop fails with
+    ``attached to a different loop`` -- and which loop runs first depends on test
+    ordering, so it passes alone and fails later in a full suite. ``NullPool`` makes
+    every session open its own connection on the loop that uses it, so no
+    connection outlives a session and ordering cannot matter.
+    """
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from tests.conftest import TEST_ASYNC_DB_URL
+
+    engine = create_async_engine(TEST_ASYNC_DB_URL, poolclass=NullPool, pool_pre_ping=True)
+    maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    return engine, maker
+
+
 @pytest.fixture
-async def rehearsal_client(
-    async_session_maker: Any, rehearsal_admin: tuple[str, str],
-) -> AsyncIterator[AsyncClient]:
-    """The real application over ASGI, with the suite's sessions and no lifespan."""
+def rehearsal_db() -> Iterator[Any]:
+    """The rehearsal's session factory; its engine is disposed with the fixture."""
+    engine, maker = _unpooled_sessions()
+    try:
+        yield maker
+    finally:
+        asyncio.run(engine.dispose())
+
+
+@pytest.fixture
+async def rehearsal_client(rehearsal_db: Any) -> AsyncIterator[AsyncClient]:
+    """The real application over ASGI, with no connection escaping its session.
+
+    Two entry points reach the database: the request-scoped ``get_db_dependency``
+    and the managed query's snapshot session, which the service opens from the
+    application's own module-level session factory. Both are pointed at the same
+    unpooled factory, and the module-level cache is cleared afterwards, so no
+    connection or factory outlives this fixture on any event loop.
+    """
     from mkobi.api.deps import get_db_dependency
+    from mkobi.db import session as session_module
     from mkobi.main import app
 
     async def session() -> AsyncIterator[Any]:
-        async with async_session_maker() as db:
+        async with rehearsal_db() as db:
             yield db
 
     app.dependency_overrides[get_db_dependency] = session
+    previous_sessionlocal = session_module._SessionLocal
+    session_module._SessionLocal = rehearsal_db
     try:
         async with AsyncClient(
             transport=ASGITransport(app=app),
@@ -98,6 +138,7 @@ async def rehearsal_client(
         ) as client:
             yield client
     finally:
+        session_module._SessionLocal = previous_sessionlocal
         app.dependency_overrides.pop(get_db_dependency, None)
 
 
@@ -105,29 +146,33 @@ async def rehearsal_client(
 async def rehearsed(
     rehearsal_client: AsyncClient,
     rehearsal_admin: tuple[str, str],
-    async_session_maker: Any,
 ) -> rehearsal.Rehearsal:
     """Run the whole rehearsal once and return every observation it made.
 
     After each submit the worker is driven exactly once, on the test's own loop,
     so the poll that follows reads a settled database rather than racing a
-    background consumer.
+    background consumer. The worker gets its own unpooled factory: its coroutine
+    runs on this loop, and a pooled connection from another loop would fail.
     """
     from mkobi.config import get_config
     from mkobi.workers.ingestion_batch_worker import run_ingestion_batch
 
+    engine, maker = _unpooled_sessions()
+
     async def drive(batch_id: str, generation: int) -> None:
         await run_ingestion_batch(
-            UUID(batch_id), generation,
-            maker=async_session_maker, config=get_config(),
+            UUID(batch_id), generation, maker=maker, config=get_config(),
         )
 
-    return await rehearsal.rehearse(
-        rehearsal_client,
-        username=rehearsal_admin[0], password=rehearsal_admin[1],
-        budgets=FAST_BUDGETS, deliver=drive,
-        own_name=f"{rehearsal.OWNED_DASHBOARD_NAME} {rehearsal_admin[0]}",
-    )
+    try:
+        return await rehearsal.rehearse(
+            rehearsal_client,
+            username=rehearsal_admin[0], password=rehearsal_admin[1],
+            budgets=FAST_BUDGETS, deliver=drive,
+            own_name=f"{rehearsal.OWNED_DASHBOARD_NAME} {rehearsal_admin[0]}",
+        )
+    finally:
+        await engine.dispose()
 
 
 # --- The four movements ------------------------------------------------------
