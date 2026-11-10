@@ -1,0 +1,48 @@
+id: '082'
+title: Stage the owned presentation target for browser acceptance
+roadmap_milestone: DV2-3-VERIFY
+type: verification
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: ['079']
+verifies: ['079']
+source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
+source_section: Ready batch
+verification_steps:
+  - Recreate the successful 079 synthetic handoff in an explicitly named disposable Compose project with independent PostgreSQL, Redis, staging and free loopback ports. Use the existing fixture generator and public routes, and record a reproducible start and teardown command.
+  - Serve the exact candidate's built frontend at the isolated API origin. Verify the owned dashboard routes and the synthetic G11 centres, plus the retained V1 and unmanaged route entry points. Verify ownership before fixture writes.
+  - Return the exact revision and synthetic dashboard URLs for Codex, the expected centres and viewport checks, and a bounded lifetime or owned cleanup command. Keep credentials in the run environment.
+pass_criteria:
+  - The browser target is usable on the pinned candidate and the real route can be opened. The visual setup does not depend on resolving the secondary's row-limit evidence in 081.
+  - The handoff is reproducible and cleanup touches only the disposable project's resources.
+failure_action: Record the first failed stage and provide the exact owned cleanup command. Keep browser acceptance open.
+evidence:
+  verdict: completed
+  candidate:
+    revision: fc1a1cae (working tree at HEAD, no 081 change reverted)
+    app_image: mkobi/app:local (locally built tag; db/redis pinned by the dev stack digests)
+    frontend_bundle: npm --prefix frontend run build, copied into the owned workspace
+    bundle_sha256: fc7fd822cf6c8a743ae34ea8b86974e51bc8acdfef6133ef98eb69298c3bf29b
+    bundle_files: 25
+  browser_target:
+    project: mkobi-082-stage
+    origin: http://127.0.0.1:18100
+    owned_dashboard: b0ba44ab-1b08-4b00-90eb-162936b95726
+    retained_v1_dashboard: 67afe9d2-9ff3-4f3b-8131-61fc149c5772
+    unmanaged_dashboard: aa3f66f1-60c9-4b23-b5e8-cf421f1b9d30
+    routes_checked: {login: 200, dashboards: 200, owned: 200, retained_v1: 200, unmanaged: 200}
+    g11_centres: {x_center: 7.5, y_center: 86.66666666666667}
+    authentication: browser.credentials in browser-handoff.json (artifact) and browsers login at /login
+  handoff_artifact: .ai/tmp/082-live/browser-handoff.json (schema mkobi.theiss.v2.presentation-handoff/v1)
+  cleanup:
+    teardown: docker compose -p mkobi-082-stage -f <workspace>/docker-compose.stage.yml down -v --remove-orphans
+    absent_network_proof: PASS (docker network ls -p mkobi-082-stage filtered empty; also empty volumes and containers)
+    untouched: mkobi and mkobi-test stacks and their volumes/ports
+  checks:
+    tests: "pytest -k theiss_v2_live => 190 passed, 1 skipped (same as baseline)"
+    full_theiss_v2: "pytest -k theiss_v2 => 228 passed, 2 skipped"
+    ruff: "uv run ruff check tests/dashboard_packages => All checks passed"
+    mypy: "uv run mypy tests/dashboard_packages/theiss_v2_browser_stage.py tests/dashboard_packages/test_theiss_v2_browser_stage.py => Success"
+  change: tests/dashboard_packages/theiss_v2_browser_stage.py + tests/dashboard_packages/test_theiss_v2_browser_stage.py; no src/mkobi/** change; no change to 081's row-budget code
+
