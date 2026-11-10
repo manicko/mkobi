@@ -1,0 +1,299 @@
+/**
+ * The independent PNG export inspector (task 084).
+ *
+ * One callable reads an exported chart PNG and its expected snapshot from disk
+ * and reports whether the file is a well-formed managed export: valid framing,
+ * a single uncompressed `iTXt` under the application key, the exact expected
+ * snapshot bytes and the expected chart id.
+ *
+ * It is the oracle of the writer, not a wrapper around it:
+ *
+ * - `pngChunks.ts` is the only decoder, written from the PNG specification, and
+ *   no production module is imported here (the twin asserts the allow-list).
+ * - The evidence it emits is sanitized — file digest, byte count, image
+ *   dimensions and booleans. Label text, the snapshot body and every
+ *   `queryIdentity` value stay out of the report by construction.
+ * - Every filesystem operation arrives through {@link PngInspectionFiles}, so
+ *   the only Node import of the module is the SHA-256 primitive.
+ *
+ * The two constants below restate the export contract the writer addresses the
+ * artifact by. They are declared here, not imported, for the same reason the
+ * CRC table is: a shared constant would let a symmetric defect pass unnoticed.
+ */
+
+import { createHash } from 'node:crypto'
+
+import {
+  decodeChunks,
+  decodeHeader,
+  decodeItxt,
+  type DecodedChunk,
+} from './pngChunks.ts'
+import {
+  PNG_INSPECTION_REFUSAL_MESSAGES,
+  PngInspectionOutcomes,
+  pngInspectionEvidence,
+  type PngInspectionArtifact,
+  type PngInspectionMetadataFacts,
+  type PngInspectionRefusalReason,
+  type PngInspectionReport,
+  type PngInspectionSnapshotFacts,
+} from './inspectionEvidence.ts'
+
+export type { PngInspectionReport }
+
+/** The keyword both artifact writers address the snapshot by (`mkobi.export.snapshot.v1`). */
+export const INSPECTED_SNAPSHOT_KEY = 'mkobi.export.snapshot.v1' as const
+
+/** The metadata ceiling of the shared export contract (plan 26). */
+export const INSPECTED_MAX_METADATA_BYTES = 256 * 1024
+
+/** The keyword-carrying chunk types the writer refuses to duplicate. */
+const APPLICATION_CHUNK_TYPES: ReadonlySet<string> = new Set(['iTXt', 'tEXt', 'zTXt'])
+
+/** What a caller must supply; both paths are files on disk. */
+export interface PngInspectionInput {
+  /** The exported PNG to inspect. */
+  pngPath: string
+  /** The file holding the exact expected `snapshot.serialized` text. */
+  expectedSnapshotPath: string
+  /** The chart id the artifact must claim. */
+  expectedChartId: string
+  /** Where to write the evidence record; omitted means no file is written. */
+  evidencePath?: string
+}
+
+/**
+ * The only file access the inspection performs.
+ *
+ * Both implementations (the Node entry and the vitest twin) satisfy it with
+ * `node:fs`, so the inspector itself never imports a filesystem module and a
+ * test can feed bytes straight from memory when a path would only add noise.
+ */
+export interface PngInspectionFiles {
+  read: (path: string) => Uint8Array | null
+  writeText: (path: string, text: string) => void
+}
+
+/** The chart id the embedded snapshot claims, or `null` when it claims none. */
+export type EmbeddedChartId = string | null
+
+function sha256(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+function emptyArtifact(path: string): PngInspectionArtifact {
+  return {
+    path,
+    fileSha256: null,
+    fileBytes: null,
+    widthPx: null,
+    heightPx: null,
+    bitDepth: null,
+    colourType: null,
+    chunkTypes: [],
+  }
+}
+
+function emptyMetadata(): PngInspectionMetadataFacts {
+  return {
+    keywordOk: false,
+    occurrences: 0,
+    keywordOccurrences: 0,
+    payloadBytes: null,
+    compressionFlag: null,
+    compressionMethod: null,
+  }
+}
+
+function emptySnapshot(): PngInspectionSnapshotFacts {
+  return {
+    sha256: null,
+    bytes: null,
+    expectedSha256: null,
+    expectedBytes: null,
+    matchesExpected: false,
+  }
+}
+
+function refusal(
+  reason: PngInspectionRefusalReason,
+  parts: Partial<Pick<PngInspectionReport, 'artifact' | 'metadata' | 'snapshot' | 'chartId'>>,
+): PngInspectionReport {
+  return {
+    kind: 'png',
+    outcome: PngInspectionOutcomes.Refusal,
+    reason,
+    message: PNG_INSPECTION_REFUSAL_MESSAGES[reason],
+    artifact: parts.artifact ?? emptyArtifact(''),
+    metadata: parts.metadata ?? emptyMetadata(),
+    snapshot: parts.snapshot ?? emptySnapshot(),
+    chartId: parts.chartId ?? { matchesExpected: false },
+  }
+}
+
+/**
+ * The chart id a well-formed `iTXt` payload claims.
+ *
+ * The projection serializes its metadata object itself, so `chart_id` sits at
+ * the document root (a single-chart PNG carries no per-chart label block). Both
+ * that shape and a snapshot that nests it under `metadata` (or, for another
+ * writer generation, under `metadata.labels.charts[0]`) are read here. The id
+ * is compared, never emitted.
+ */
+export function embeddedChartId(text: string): EmbeddedChartId {
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (parsed === null || typeof parsed !== 'object') return null
+    const root = parsed as { chart_id?: unknown; metadata?: unknown }
+    if (typeof root.chart_id === 'string') return root.chart_id
+    if (root.metadata === null || typeof root.metadata !== 'object') return null
+    const metadata = root.metadata as { chart_id?: unknown; labels?: unknown }
+    if (typeof metadata.chart_id === 'string') return metadata.chart_id
+    const labels = metadata.labels
+    if (labels === null || typeof labels !== 'object') return null
+    const charts = (labels as { charts?: unknown }).charts
+    if (!Array.isArray(charts)) return null
+    const first: unknown = charts[0]
+    if (first === null || typeof first !== 'object') return null
+    const chartId = (first as { chart_id?: unknown }).chart_id
+    return typeof chartId === 'string' ? chartId : null
+  } catch {
+    return null
+  }
+}
+
+/** Whether every stored CRC matches its recomputed value. */
+function crcDefect(chunks: readonly DecodedChunk[]): DecodedChunk | null {
+  return chunks.find((chunk) => chunk.storedCrc !== chunk.computedCrc) ?? null
+}
+
+/** Whether the chunk order is the one the writer can produce. */
+function chunkOrderDefect(chunkTypes: readonly string[]): boolean {
+  const first = chunkTypes[0]
+  const last = chunkTypes[chunkTypes.length - 1]
+  if (first !== 'IHDR' || last !== 'IEND') return true
+  if (chunkTypes.filter((type) => type === 'IHDR').length !== 1) return true
+  return chunkTypes.filter((type) => type === 'IEND').length !== 1
+}
+
+/** The keyword field of a `tEXt`/`zTXt`/`iTXt` payload, or `null` when it has none. */
+function keywordOf(chunk: DecodedChunk): string | null {
+  if (!APPLICATION_CHUNK_TYPES.has(chunk.type)) return null
+  const end = chunk.data.indexOf(0)
+  if (end <= 0) return null
+  return new TextDecoder('iso-8859-1').decode(chunk.data.slice(0, end))
+}
+
+/** The bytes of the file, or `null` when it cannot be read. */
+function readBytes(files: PngInspectionFiles, path: string): Uint8Array | null {
+  try {
+    return files.read(path)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Inspect one exported chart PNG against its expected snapshot and chart id.
+ *
+ * Never throws for an artifact defect: an unreadable file, a broken chunk table,
+ * a bad CRC, a duplicate or malformed metadata chunk, and a snapshot or chart-id
+ * mismatch are all typed refusals. Only a failure of the process itself (an
+ * invalid argument, an unwritable evidence path) raises.
+ */
+export function inspectManagedChartPng(
+  input: PngInspectionInput,
+  files: PngInspectionFiles,
+): PngInspectionReport {
+  const report = classify(input, files)
+  if (input.evidencePath !== undefined) {
+    files.writeText(input.evidencePath, `${JSON.stringify(pngInspectionEvidence(report), null, 2)}\n`)
+  }
+  return report
+}
+
+/** Build the report without writing it. */
+function classify(input: PngInspectionInput, files: PngInspectionFiles): PngInspectionReport {
+  const png = readBytes(files, input.pngPath)
+  if (png === null) return refusal('unreadable_png', {})
+  const expected = readBytes(files, input.expectedSnapshotPath)
+  if (expected === null) {
+    return refusal('unreadable_expected_snapshot', {
+      artifact: { ...emptyArtifact(input.pngPath), fileSha256: sha256(png), fileBytes: png.length },
+      snapshot: { ...emptySnapshot() },
+    })
+  }
+
+  const artifact: PngInspectionArtifact = {
+    ...emptyArtifact(input.pngPath),
+    fileSha256: sha256(png),
+    fileBytes: png.length,
+  }
+  const snapshot: PngInspectionSnapshotFacts = { ...emptySnapshot(), expectedSha256: sha256(expected), expectedBytes: expected.length }
+  const withArtifact = { artifact, snapshot }
+
+  const table = decodeChunks(png)
+  if (!table.ok) return refusal(table.reason, withArtifact)
+  const { chunks } = table
+  artifact.chunkTypes = chunks.map((chunk) => chunk.type)
+
+  const header = chunks[0]?.type === 'IHDR' ? decodeHeader(chunks[0].data) : null
+  if (header !== null) {
+    artifact.widthPx = header.widthPx
+    artifact.heightPx = header.heightPx
+    artifact.bitDepth = header.bitDepth
+    artifact.colourType = header.colourType
+  }
+
+  if (chunkOrderDefect(artifact.chunkTypes)) return refusal('chunk_order', withArtifact)
+  const terminal = chunks[chunks.length - 1]
+  if (terminal.end !== png.length) return refusal('chunk_after_iend', withArtifact)
+  if (crcDefect(chunks) !== null) return refusal('bad_crc', withArtifact)
+  if (header === null) return refusal('chunk_order', withArtifact)
+
+  const applicationChunks = chunks.filter((chunk) => keywordOf(chunk) === INSPECTED_SNAPSHOT_KEY)
+  const metadata = emptyMetadata()
+  if (applicationChunks.length === 0) return refusal('missing_metadata', { ...withArtifact, metadata })
+  if (applicationChunks.length > 1) {
+    return refusal('duplicate_metadata', {
+      ...withArtifact,
+      metadata: { ...metadata, keywordOccurrences: applicationChunks.length },
+    })
+  }
+
+  const [metadataChunk] = applicationChunks
+  metadata.keywordOccurrences = 1
+  metadata.payloadBytes = metadataChunk.data.length
+  if (metadataChunk.data.length > INSPECTED_MAX_METADATA_BYTES) return refusal('metadata_limit', { ...withArtifact, metadata })
+  if (metadataChunk.type !== 'iTXt') return refusal('metadata_encoding', { ...withArtifact, metadata })
+
+  const decoded = decodeItxt(metadataChunk.data)
+  if (!decoded.ok) return refusal('malformed_metadata', { ...withArtifact, metadata })
+  const { itxt } = decoded
+  metadata.compressionFlag = itxt.compressionFlag
+  metadata.compressionMethod = itxt.compressionMethod
+  metadata.keywordOk = true
+  metadata.occurrences = 1
+  if (itxt.compressionFlag !== 0 || itxt.compressionMethod !== 0 || itxt.languageTag !== '' || itxt.translatedKeyword !== '') {
+    return refusal('metadata_encoding', { ...withArtifact, metadata })
+  }
+
+  const text = new TextEncoder().encode(itxt.text)
+  snapshot.sha256 = sha256(text)
+  snapshot.bytes = text.length
+  snapshot.matchesExpected = text.length === expected.length && text.every((byte, index) => byte === expected[index])
+  const chartId = { matchesExpected: embeddedChartId(itxt.text) === input.expectedChartId }
+
+  if (!snapshot.matchesExpected) return refusal('snapshot_mismatch', { ...withArtifact, metadata })
+  if (!chartId.matchesExpected) return refusal('chart_id_mismatch', { ...withArtifact, metadata })
+
+  return {
+    kind: 'png',
+    outcome: PngInspectionOutcomes.Pass,
+    artifact,
+    metadata,
+    snapshot,
+    chartId,
+  }
+}

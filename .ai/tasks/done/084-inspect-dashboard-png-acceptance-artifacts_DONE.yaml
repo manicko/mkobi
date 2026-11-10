@@ -1,0 +1,70 @@
+id: "084"
+title: "Inspect real dashboard PNG export artifacts headlessly"
+roadmap_milestone: DV2-4
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: done
+priority: normal
+depends_on:
+  - "008"
+  - "038"
+source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
+source_section: Ready batch
+description: "Prepare the independent PNG file check for G-EXPORT using the existing test decoder."
+files:
+  - path: frontend/src/features/dashboards/model/managedPngMetadata.test.ts
+changes:
+  - "Reuse or extract the smallest standalone inspection entry point from the independent decoder. Read an explicit bounded PNG and expected snapshot file. Verify signature, dimensions, iTXt keyword uniqueness and CRC, exact snapshot bytes and expected chart ID."
+  - "Emit sanitized pass/refusal facts usable by the browser verifier. Keep inspection separate from production export and its serializer."
+acceptance_criteria:
+  - "An actual synthetic exported PNG can be checked without opening a browser during inspection. Corrupt CRC, duplicate metadata and incorrect snapshot or chart ID each fail."
+  - "The evidence names the file digest and dimensions and does not echo dashboard labels or credentials."
+tests_to_run:
+  - "Run the PNG metadata and relevant export tests and exercise the independent file inspection command."
+
+# ---------------------------------------------------------------------------
+# Completion record (implementor, 2026-11-10)
+# ---------------------------------------------------------------------------
+completion:
+  status: done
+  home: "frontend/src/features/dashboards/inspection/png/ (implementation); frontend/scripts/inspect-managed-chart-png.mjs (CLI entry, npm run inspect:png)"
+  files_added:
+    - "frontend/src/features/dashboards/inspection/png/pngChunks.ts"
+    - "frontend/src/features/dashboards/inspection/png/inspectionEvidence.ts"
+    - "frontend/src/features/dashboards/inspection/png/inspectManagedChartPng.ts"
+    - "frontend/src/features/dashboards/inspection/png/inspectManagedChartPng.test.ts"
+    - "frontend/src/features/dashboards/inspection/nodeBuiltins.d.ts"
+    - "frontend/scripts/inspect-managed-chart-png.mjs"
+  files_changed:
+    - "frontend/src/features/dashboards/model/managedPngMetadata.test.ts (decoder extracted; imports the shared inspection codec so the repository keeps one decoder)"
+    - "frontend/package.json (scripts.inspect:png)"
+    - "frontend/eslint.config.js (scripts/**/*.mjs node group)"
+    - "docs/99-reference/api-capability-inventory.md (capability row)"
+  production_untouched: "frontend/src/features/dashboards/model/managedPngMetadata.ts is byte-identical; the inspector's import allow-list is asserted (node:crypto, ./inspectionEvidence.ts, ./pngChunks.ts) and the writer's single import is asserted."
+  extraction:
+    - "Moved: DecodedChunk, CRC_TABLE (module-private), fixtureCrc32 -> pngCrc32, readU32, SIGNATURE -> PNG_SIGNATURE, decodeChunks, DecodedItxt, decodeItxt, utf8. The two embedded expect() calls became typed bails ('not_png' / 'malformed'), and decodeChunks gained the length/offset guards (+0x7fffffff bound, declared-range bound). Added chunkCrc/writeU32/hasPngSignature/decodeHeader for chunk surgery."
+    - "Stayed in the writer test: pngChunk, buildPng, IHDR_DATA/IDAT_DATA, imageChunks, snapshotOf, data-URL helpers, SERIALIZED."
+  evidence_record: "kind, outcome, reason?, file_sha256, file_bytes, width_px, height_px, bit_depth, colour_type, chunk_types, itxt{keyword_ok, occurrences, keyword_occurrences, payload_bytes, compression_flag, compression_method}, snapshot{sha256, bytes, expected_sha256, expected_bytes, matches_expected}, chart_id{matches_expected}. No label text, snapshot body, queryIdentity value or file path is emitted."
+  e2e_sample:
+    fixture: ".ai/tmp/084/e2e/mkobi-g01.png (16x16 RGB, written by insertManagedPngSnapshotMetadata over a real render)"
+    pass: "outcome=pass sha256=8cdc4be9d00112294414930f6135c1547a19aeab9c951fed03091d472ab7d8f6 bytes=1277 size=16x16 bit_depth=8 colour_type=2 snapshot_sha256=26d617842150d512f47276c2ad18979bc49435180af8e537ee90636a9d8e4c12 (matches) chart_id_matches=true · exit 0"
+    refusals:
+      - "bad_crc (one flipped iTXt data byte): exit 1, sha256=205661d4ffc803c0c851272db9ecdc13a00e51d1025de3268fd0e57559820f65"
+      - "duplicate_metadata (second iTXt under the key): exit 1, sha256=e6ad8f7f41e40f9e1364c8502b76e117fe697b4910e634cb6fca0493bc9218eb"
+      - "duplicate_metadata (tEXt under the key): exit 1, sha256=4a2edb6dca6bbc669b3858e0c015f470e270d0eb03d1c617969f1e822c15b7c9"
+      - "snapshot_mismatch (expected file '{\"version\":1}'): exit 1"
+      - "chart_id_mismatch (--chart-id chart-H2-9.9): exit 1"
+  test_results:
+    baseline: "npm --prefix frontend run test -- --coverage.enabled=false --maxWorkers=1 · 71 files / 1088 tests passed"
+    inspector_twin: "21 passed (includes the four defect classes and a real CLI run of the committed .mjs)"
+    writer_twin: "25 passed"
+    dashboards_suite: "npm --prefix frontend run test -- src/features/dashboards --coverage.enabled=false --maxWorkers=1 · 31 files / 617 tests passed"
+    lint: "npm --prefix frontend run lint · exit 0, no findings"
+    build: "npm --prefix frontend run build (tsc -b + vite build) · exit 0"
+  defects_found_by_the_tests:
+    - "decodeChunks walked past IEND into trailing bytes, reporting 'truncated' instead of 'chunk_after_iend'."
+    - "The projection serializes its metadata object itself, so chart_id is at the document root; the first reader looked only under a 'metadata' key and refused every real artifact with chart_id_mismatch."
+    - "Node's type stripping resolves relative specifiers verbatim: the inspector's own imports need the .ts suffix."
+  notes:
+    - "The .mjs entry parses arguments and maps the report to an exit code; it imports node builtins and lazily imports the TypeScript inspector through a file:// URL exactly once (bare specifiers are unavailable outside the bundler)."
+    - "One ambient declaration (node:crypto createHash) is the only Node import of the inspection module outside its tests; file access arrives through the typed PngInspectionFiles port."

@@ -9,6 +9,7 @@
     "lint": "eslint .",
     "test": "vitest run --coverage",
     "test:watch": "vitest",
+    "inspect:png": "node scripts/inspect-managed-chart-png.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

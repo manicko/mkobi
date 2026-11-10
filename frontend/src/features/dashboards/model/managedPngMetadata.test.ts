@@ -19,113 +19,48 @@ import {
   MANAGED_EXPORT_SNAPSHOT_VERSION,
   type ManagedExportSnapshotV1,
 } from './managedDashboardExportSnapshot'
+import {
+  PNG_SIGNATURE,
+  chunkCrc,
+  decodeChunks,
+  decodeItxt,
+  utf8,
+  type DecodedChunk,
+  type DecodedItxt,
+} from '../inspection/png/pngChunks'
 
 // ---------------------------------------------------------------------------
 // Independent PNG fixture reader.
 //
-// Deliberately NOT the production parser: it walks the chunk table from first
-// principles with its own CRC32 table, so a shared bug cannot make both sides
-// agree on broken bytes. No production helper is imported here.
+// The decoder is the shared inspection codec (`features/dashboards/inspection/
+// png`), deliberately NOT the production parser: it walks the chunk table from
+// first principles with its own CRC32 table, so a shared bug cannot make both
+// sides agree on broken bytes. No production helper is imported here.
 // ---------------------------------------------------------------------------
-
-interface DecodedChunk {
-  type: string
-  data: Uint8Array
-  /** The CRC field as stored in the file. */
-  storedCrc: number
-  /** The CRC recomputed from type + data. */
-  computedCrc: number
-  start: number
-  end: number
-}
-
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256)
-  for (let n = 0; n < 256; n += 1) {
-    let c = n
-    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
-    table[n] = c >>> 0
-  }
-  return table
-})()
-
-function fixtureCrc32(bytes: Uint8Array): number {
-  let crc = 0xffffffff
-  for (const byte of bytes) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8)
-  return (crc ^ 0xffffffff) >>> 0
-}
-
-function readU32(bytes: Uint8Array, offset: number): number {
-  return ((bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3]) >>> 0
-}
-
-const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
-
-function decodeChunks(bytes: Uint8Array): DecodedChunk[] {
-  expect([...bytes.slice(0, 8)]).toEqual(SIGNATURE)
-  const chunks: DecodedChunk[] = []
-  let offset = 8
-  while (offset < bytes.length) {
-    const length = readU32(bytes, offset)
-    const typeBytes = bytes.slice(offset + 4, offset + 8)
-    const type = String.fromCharCode(...typeBytes)
-    const data = bytes.slice(offset + 8, offset + 8 + length)
-    const crcBytes = bytes.slice(offset + 8 + length, offset + 12 + length)
-    const body = new Uint8Array([...typeBytes, ...data])
-    chunks.push({
-      type,
-      data,
-      storedCrc: readU32(crcBytes, 0),
-      computedCrc: fixtureCrc32(body),
-      start: offset,
-      end: offset + 12 + length,
-    })
-    offset += 12 + length
-  }
-  return chunks
-}
-
-interface DecodedItxt {
-  keyword: string
-  compressionFlag: number
-  compressionMethod: number
-  languageTag: string
-  translatedKeyword: string
-  text: string
-}
-
-/** Split an iTXt payload at its five NUL delimiters, exactly as the spec says. */
-function decodeItxt(data: Uint8Array): DecodedItxt {
-  const separator = (from: number): number => {
-    const index = data.indexOf(0, from)
-    expect(index).toBeGreaterThanOrEqual(0)
-    return index
-  }
-  const keywordEnd = separator(0)
-  const keyword = new TextDecoder('latin1').decode(data.slice(0, keywordEnd))
-  const compressionFlag = data[keywordEnd + 1]
-  const compressionMethod = data[keywordEnd + 2]
-  const languageStart = keywordEnd + 3
-  const languageEnd = separator(languageStart)
-  const languageTag = new TextDecoder('utf-8').decode(data.slice(languageStart, languageEnd))
-  const translatedStart = languageEnd + 1
-  const translatedEnd = separator(translatedStart)
-  const translatedKeyword = new TextDecoder('utf-8').decode(data.slice(translatedStart, translatedEnd))
-  const text = new TextDecoder('utf-8', { fatal: true }).decode(data.slice(translatedEnd + 1))
-  return { keyword, compressionFlag, compressionMethod, languageTag, translatedKeyword, text }
-}
-
-function utf8(value: string): Uint8Array {
-  return new TextEncoder().encode(value)
-}
 
 // ---------------------------------------------------------------------------
 // PNG fixture builders (independent of the production writer).
 // ---------------------------------------------------------------------------
 
+/** The chunks of one fixture; a fixture is always well formed, so a bail throws here. */
+function chunksOf(bytes: Uint8Array): DecodedChunk[] {
+  const table = decodeChunks(bytes)
+  if (!table.ok) throw new Error(`fixture is not a PNG: ${table.reason}`)
+  return table.chunks
+}
+
+/** The decompressed text of the fixture's single iTXt chunk. */
+function itxtOf(bytes: Uint8Array): DecodedItxt {
+  const chunk = chunksOf(bytes).find((entry) => entry.type === 'iTXt')
+  if (chunk === undefined) throw new Error('fixture has no iTXt chunk')
+  const decoded = decodeItxt(chunk.data)
+  if (!decoded.ok) throw new Error('fixture iTXt chunk is malformed')
+  return decoded.itxt
+}
+
 function pngChunk(type: string, data: Uint8Array, crcOverride?: number): number[] {
   const typeBytes = [...type].map((character) => character.charCodeAt(0))
-  const crc = crcOverride ?? fixtureCrc32(new Uint8Array([...typeBytes, ...data]))
+  const crc = crcOverride ?? chunkCrc(type, data)
   return [
     (data.length >>> 24) & 0xff, (data.length >>> 16) & 0xff, (data.length >>> 8) & 0xff, data.length & 0xff,
     ...typeBytes,
@@ -147,7 +82,7 @@ const IDAT_DATA = new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 0, 9, 10, 11, 12, 13, 
 
 function buildPng(extra: readonly number[] = [], options: { trailing?: readonly number[] } = {}): Uint8Array {
   return new Uint8Array([
-    ...SIGNATURE,
+    ...PNG_SIGNATURE,
     ...pngChunk('IHDR', IHDR_DATA),
     ...pngChunk('IDAT', IDAT_DATA),
     ...extra,
@@ -158,7 +93,7 @@ function buildPng(extra: readonly number[] = [], options: { trailing?: readonly 
 
 /** Every non-application chunk of `bytes`, as `[type, data]` pairs, IEND excluded. */
 function imageChunks(bytes: Uint8Array): [string, number[]][] {
-  return decodeChunks(bytes)
+  return chunksOf(bytes)
     .filter((chunk) => chunk.type !== 'IEND' && chunk.type !== 'iTXt')
     .map((chunk) => [chunk.type, [...chunk.data]] as [string, number[]])
 }
@@ -228,11 +163,11 @@ describe('insertManagedPngSnapshotMetadata', () => {
     const result = insertManagedPngSnapshotMetadata(asDataUrl(source), snapshotOf(SERIALIZED))
     const bytes = bytesOf(result)
 
-    const chunks = decodeChunks(bytes)
+    const chunks = chunksOf(bytes)
     expect(chunks.map((chunk) => chunk.type)).toEqual(['IHDR', 'IDAT', 'iTXt', 'IEND'])
     for (const chunk of chunks) expect(chunk.storedCrc).toBe(chunk.computedCrc)
 
-    const itxt = decodeItxt(chunks[2].data)
+    const itxt = itxtOf(bytes)
     expect(itxt.keyword).toBe(MANAGED_EXPORT_SNAPSHOT_KEY)
     expect(itxt.keyword).toBe('mkobi.export.snapshot.v1')
     expect(itxt.compressionFlag).toBe(0)
@@ -246,7 +181,7 @@ describe('insertManagedPngSnapshotMetadata', () => {
   it('round-trips Cyrillic metadata byte-identically through an independent UTF-8 reader', () => {
     const source = buildPng()
     const bytes = bytesOf(insertManagedPngSnapshotMetadata(asDataUrl(source), snapshotOf(SERIALIZED)))
-    const itxt = decodeItxt(decodeChunks(bytes).find((chunk) => chunk.type === 'iTXt')!.data)
+    const itxt = itxtOf(bytes)
 
     expect(itxt.text).toContain('Палитра D · Синяя')
     expect(itxt.text).toContain('Динамика объемов')
@@ -263,14 +198,14 @@ describe('insertManagedPngSnapshotMetadata', () => {
     // The inserted chunk is the only difference before IEND.
     const sourceTail = [...source.slice(source.length - 12)]
     expect([...bytes.slice(bytes.length - 12)]).toEqual(sourceTail)
-    const idat = decodeChunks(bytes).find((chunk) => chunk.type === 'IDAT')!
+    const idat = chunksOf(bytes).find((chunk) => chunk.type === 'IDAT')!
     expect([...idat.data]).toEqual([...IDAT_DATA])
   })
 
   it('inserts after the last image chunk and before the terminal IEND', () => {
     const source = buildPng()
     const bytes = bytesOf(insertManagedPngSnapshotMetadata(asDataUrl(source), snapshotOf(SERIALIZED)))
-    const chunks = decodeChunks(bytes)
+    const chunks = chunksOf(bytes)
     const iend = chunks[chunks.length - 1]
     expect(iend.type).toBe('IEND')
     expect(iend.end).toBe(bytes.length)
@@ -290,7 +225,7 @@ describe('insertManagedPngSnapshotMetadata', () => {
 
     const accepted = insertManagedPngSnapshotMetadata(asDataUrl(buildPng()), snapshotOf(exactly))
     expect(accepted.ok).toBe(true)
-    const itxt = decodeItxt(decodeChunks(bytesOf(accepted)).find((chunk) => chunk.type === 'iTXt')!.data)
+    const itxt = itxtOf(bytesOf(accepted))
     expect(itxt.text.length + overhead).toBe(MANAGED_PNG_MAX_METADATA_BYTES)
 
     expect(refusalReason(insertManagedPngSnapshotMetadata(asDataUrl(buildPng()), snapshotOf(tooLarge))))
@@ -327,7 +262,7 @@ describe('insertManagedPngSnapshotMetadata refusals', () => {
   it('refuses a corrupted input CRC', () => {
     const broken = new Uint8Array(buildPng())
     // Flip one IDAT payload byte without fixing its CRC.
-    const idat = decodeChunks(broken).find((chunk) => chunk.type === 'IDAT')!
+    const idat = chunksOf(broken).find((chunk) => chunk.type === 'IDAT')!
     broken[idat.start + 8] ^= 0xff
     expect(refusalReason(insertManagedPngSnapshotMetadata(asDataUrl(broken), snapshot))).toBe('bad_crc')
   })
@@ -340,7 +275,7 @@ describe('insertManagedPngSnapshotMetadata refusals', () => {
 
   it('refuses a corrupted chunk type that leaves the length field intact', () => {
     const broken = new Uint8Array(buildPng())
-    const idat = decodeChunks(broken).find((chunk) => chunk.type === 'IDAT')!
+    const idat = chunksOf(broken).find((chunk) => chunk.type === 'IDAT')!
     // Corrupt the IDAT type without fixing its CRC.
     broken[idat.start + 4] = 0x00
     expect(refusalReason(insertManagedPngSnapshotMetadata(asDataUrl(broken), snapshot))).toBe('bad_crc')

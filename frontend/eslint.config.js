@@ -35,4 +35,11 @@ export default defineConfig([
       globals: globals.node,
     },
   },
+  {
+    // Node entry scripts import node builtins only and are outside the type
+    // projects on purpose, so they are linted without type-aware rules.
+    files: ['scripts/**/*.mjs'],
+    extends: [js.configs.recommended],
+    languageOptions: { globals: globals.node },
+  },
 ])
