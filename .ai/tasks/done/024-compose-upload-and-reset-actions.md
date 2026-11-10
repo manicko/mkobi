@@ -3,10 +3,9 @@ id: "024"
 title: "Compose upload and reset actions"
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
 priority: high
 depends_on: ["021","022","023"]
-blocked_by: ["021","022","023"]
 source_reference: ../plans/23-theiss-dashboard-implementation-execution.md
 source_section: "B06-C"
 ---
@@ -30,4 +29,11 @@ Mount one controller per current actor/dashboard outside the modal. Render EDIT/
 Test EDIT/ADMIN/VIEW, no request on dismiss, one explicit DELETE, reset busy exclusion, safe incompatible recovery actions, lost clear read-only path, history after reload and late result suppression.
 
 Record exact changed paths, commands, and outcomes for Codex review. Follow the [queue contracts and gate register](../plans/26-theiss-dashboard-design-v2-execution.md#numbered-implementation-queue).
+
+## Correction note
+
+Header corrected by the 083 implementor on 2026-11-10: the frontmatter printed
+`status: blocked` with a `blocked_by` list even though this record already lives in
+`.ai/tasks/done/` and the body below is the delivered outcome. Only the header was
+changed (`status` -> `done`, stale `blocked_by` removed); the body was not rewritten.
 
