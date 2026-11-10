@@ -3902,3 +3902,326 @@ def test_an_unsettleable_cleanup_container_is_a_refusal_not_an_assumption() -> N
     )
 
     assert cleaner.remove_handshake(NAMED_VOLUME, run_id, "/app/data/tmp_uploads") is False
+
+
+# --- The runnable offline bootstrap (task 086) --------------------------------
+#
+# The documented invocation must reach the typed wheelhouse preflight inside the
+# pinned tools image, not die at import or at ``uv`` startup. These tests pin the
+# command shape the doc prints and the dry run it exposes, and they prove the dry
+# run refuses, accepts and reports exactly like the release preflight does:
+# machine-readable, credential-free, and with no acquisition step.
+
+BOOTSTRAP_IMAGE = (
+    "python:3.12-slim-bookworm@sha256:"
+    "54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3"
+)
+BOOTSTRAP_ENTRY = "/usr/local/bin/python"
+
+
+def _mount_pairs(command: Sequence[str]) -> list[dict[str, str]]:
+    """Every ``--mount`` triple of a command, as its parsed key/value pairs."""
+    pairs: list[dict[str, str]] = []
+    tokens = list(command)
+    for index, token in enumerate(tokens):
+        if token != "--mount":
+            continue
+        pairs.append(
+            dict(
+                part.split("=", 1)
+                for part in tokens[index + 1].split(",")
+                if "=" in part
+            )
+        )
+    return pairs
+
+
+def test_bootstrap_command_is_the_documented_offline_invocation() -> None:
+    """The argv the doc prints is exact, pinned and unreachable from the network."""
+    checkout = Path("/srv/mkobi")
+    wheelhouse = Path("/srv/wheelhouse")
+    evidence = Path("/srv/evidence")
+    command = check.bootstrap_command(
+        image=BOOTSTRAP_IMAGE,
+        checkout=checkout,
+        wheelhouse=wheelhouse,
+        evidence=evidence,
+        artifact_id="mkobi-1.0.8-abc1234",
+        uid=1000,
+        gid=1000,
+        dry_run=True,
+    )
+    argv = list(command)
+    assert argv[:3] == ["docker", "run", "--rm"]
+    assert argv.count("--network") == 1
+    assert argv[argv.index("--network") + 1] == "none"
+    assert argv[argv.index("--read-only") + 0] == "--read-only"
+    assert argv[argv.index("--tmpfs") + 1] == f"{check.BOOTSTRAP_TMPFS_DIR}:rw"
+    assert BOOTSTRAP_IMAGE in argv
+    # Bounded timeout, explicit workdir, and the image interpreter as the entry.
+    assert argv[argv.index("--stop-timeout") + 1] == str(int(check.BOOTSTRAP_TIMEOUT_S))
+    assert argv[argv.index("--workdir") + 1] == check.BOOTSTRAP_WORKDIR
+    assert argv[argv.index("--user") + 1] == "1000:1000"
+    entry = argv.index("--entrypoint")
+    assert (argv[entry], argv[entry + 1]) == ("--entrypoint", check.BOOTSTRAP_ENTRY)
+    mounts = {entry["target"]: entry for entry in _mount_pairs(argv)}
+    source = mounts[check.BOOTSTRAP_WORKDIR]
+    assert (source["type"], source["source"]) == (
+        check.BOOTSTRAP_BIND_MOUNT,
+        str(checkout),
+    )
+    assert "readonly" in source, "the source mount must be read-only"
+    assert source["readonly"] == "true"
+    house = mounts[check.BOOTSTRAP_WHEELHOUSE_TARGET]
+    assert house["source"] == str(wheelhouse) and house["readonly"] == "true"
+    writable = mounts[check.BOOTSTRAP_EVIDENCE_TARGET]
+    assert (writable["source"], writable.get("readonly")) == (str(evidence), None)
+    # The module is the entry: the runner names it, and the checkout is its path.
+    assert check.BOOTSTRAP_RUNNER in argv
+    assert "tests.dashboard_packages.theiss_installed_release_check" in check.BOOTSTRAP_RUNNER
+    assert "--dry-run" in argv and "--json" in argv
+    assert argv[argv.index("--artifact-id") + 1] == "mkobi-1.0.8-abc1234"
+    # No credential is ever placed on the command line.
+    assert not any("PASSWORD" in token for token in argv)
+
+
+def test_bootstrap_command_runs_the_full_check_without_dry_run() -> None:
+    command = check.bootstrap_command(
+        image=BOOTSTRAP_IMAGE,
+        checkout=Path("/srv/mkobi"),
+        wheelhouse=Path("/srv/wheelhouse"),
+        evidence=Path("/srv/evidence"),
+        artifact_id="mkobi-1.0.8-abc1234",
+        uid=1000,
+        gid=1000,
+    )
+    assert "--dry-run" not in command
+    assert "--json" in command
+
+
+def test_bootstrap_command_refuses_a_mutable_or_unusable_image() -> None:
+    """The documented image identity must be a whole digest, never a tag."""
+    for image in ("python:3.12-bookworm", "", "python@sha256:" + "a" * 63):
+        with pytest.raises(check.ReleaseCheckError, match="image"):
+            check.bootstrap_command(
+                image=image,
+                checkout=Path("/srv/mkobi"),
+                wheelhouse=Path("/srv/wheelhouse"),
+                evidence=Path("/srv/evidence"),
+                artifact_id="mkobi-1.0.8-abc1234",
+                uid=1000,
+                gid=1000,
+                dry_run=True,
+            )
+
+
+def test_bootstrap_command_refuses_a_non_positive_timeout() -> None:
+    with pytest.raises(check.ReleaseCheckError, match="timeout"):
+        check.bootstrap_command(
+            image=BOOTSTRAP_IMAGE,
+            checkout=Path("/srv/mkobi"),
+            wheelhouse=Path("/srv/wheelhouse"),
+            evidence=Path("/srv/evidence"),
+            artifact_id="mkobi-1.0.8-abc1234",
+            uid=1000,
+            gid=1000,
+            dry_run=True,
+            timeout_s=0.0,
+        )
+
+
+def _dry_run_environment(wheelhouse: Path, **overrides: str) -> dict[str, str]:
+    environment = {
+        check.RELEASE_WHEELHOUSE_ENV: str(wheelhouse),
+        check.RELEASE_ARTIFACT_ID_ENV: "mkobi-1.0.8-dryrun",
+    }
+    environment.update(overrides)
+    return environment
+
+
+def _dry_run_print(tmp_path: Path, wheelhouse: Path, lock: Path, **overrides: str) -> tuple[int, dict[str, object], str]:
+    """Run the dry run in-process and parse the one JSON document it prints."""
+    stream = io.StringIO()
+    verdict = check.run_dry_run(
+        repository_root=REPOSITORY_ROOT,
+        stream=stream,
+        environment=_dry_run_environment(wheelhouse, **overrides),
+        lock_file=lock,
+    )
+    return verdict, json.loads(stream.getvalue()), stream.getvalue()
+
+
+def test_dry_run_reports_a_missing_wheelhouse_as_a_typed_refusal(tmp_path: Path) -> None:
+    lock = _write_lock(tmp_path / "uv.lock", _locked_member("alpha_dependency"))
+    verdict, document, _ = _dry_run_print(tmp_path, tmp_path / "absent", lock)
+    assert verdict == 2
+    assert document["schema_version"] == check.DRY_RUN_SCHEMA_VERSION
+    assert document["verdict"] == "refused"
+    assert document["passing"] is False
+    assert document["identity"] is None
+    assert document["stage"] == "wheelhouse"
+    assert document["ok"] is False
+    assert document["codes"] == [check.DryRunPreflight.WHEELHOUSE_ABSENT.value]
+    assert document["artifact_id"] == "mkobi-1.0.8-dryrun"
+
+
+def test_dry_run_names_every_missing_wheel_it_refuses(tmp_path: Path) -> None:
+    lock = _write_lock(
+        tmp_path / "uv.lock",
+        _locked_member("beta_dependency", version="2.0"),
+        _locked_member("alpha_dependency", version="1.0"),
+    )
+    # A *matching* wheel, so the only gap the preflight can report is the absent
+    # one: a stub byte would be reported as a digest mismatch instead.
+    wheelhouse = _write_matching_wheelhouse(tmp_path / "wheelhouse")
+    verdict, document, _ = _dry_run_print(tmp_path, wheelhouse, lock)
+    assert verdict == 2
+    assert document["codes"] == [check.DryRunPreflight.WHEELS_MISSING.value]
+    assert document["missing_wheels"] == ["beta_dependency-2.0-py3-none-any.whl"]
+    assert document["mismatched_wheels"] == []
+    assert document["artifact_id"] == "mkobi-1.0.8-dryrun"
+
+
+def test_dry_run_refuses_a_tampered_wheel_and_names_the_artifact(tmp_path: Path) -> None:
+    lock = _write_lock(tmp_path / "uv.lock", _locked_member("alpha_dependency"))
+    wheelhouse = _write_matching_wheelhouse(tmp_path / "wheelhouse")
+    (wheelhouse / "alpha_dependency-1.0-py3-none-any.whl").write_bytes(b"not-the-locked-wheel")
+    verdict, document, text = _dry_run_print(tmp_path, wheelhouse, lock)
+    assert verdict == 2
+    assert document["verdict"] == "refused"
+    assert document["passing"] is False
+    assert document["codes"] == [check.DryRunPreflight.WHEELS_MISMATCHED.value]
+    # The artifact is named by file name only: no local path enters the document.
+    assert document["mismatched_wheels"] == ["alpha_dependency-1.0-py3-none-any.whl"]
+    assert str(tmp_path) not in text
+
+
+def test_dry_run_accepts_a_complete_matching_wheelhouse(tmp_path: Path) -> None:
+    lock = _write_lock(tmp_path / "uv.lock", _locked_member("alpha_dependency"))
+    wheelhouse = _write_matching_wheelhouse(tmp_path / "wheelhouse")
+    verdict, document, text = _dry_run_print(tmp_path, wheelhouse, lock)
+    assert verdict == 0
+    assert document["verdict"] == "ok"
+    assert document["ok"] is True
+    assert document["passing"] is False
+    assert document["codes"] == []
+    assert document["missing_wheels"] == [] and document["mismatched_wheels"] == []
+    assert document["locked_wheels"] == 1
+    assert document["wheelhouse"] == check.RELEASE_WHEELHOUSE_MARKER
+    assert document["sanitized"] is True
+    assert document["build"] == "not_attempted"
+    assert str(tmp_path) not in text
+
+
+def test_dry_run_refuses_without_a_wheelhouse_variable(tmp_path: Path) -> None:
+    stream = io.StringIO()
+    verdict = check.run_dry_run(
+        repository_root=REPOSITORY_ROOT,
+        stream=stream,
+        environment={},
+        lock_file=_write_lock(tmp_path / "uv.lock", _locked_member("alpha_dependency")),
+    )
+    document = json.loads(stream.getvalue())
+    assert verdict == 2
+    assert document["codes"] == [check.DryRunPreflight.WHEELHOUSE_UNSET.value]
+
+
+def test_dry_run_never_echoes_a_credential(tmp_path: Path) -> None:
+    """An inherited secret is neither read into nor echoed from the evidence."""
+    wheelhouse = _write_matching_wheelhouse(tmp_path / "wheelhouse")
+    lock = _write_lock(tmp_path / "uv.lock", _locked_member("alpha_dependency"))
+    stream = io.StringIO()
+    verdict = check.run_dry_run(
+        repository_root=REPOSITORY_ROOT,
+        stream=stream,
+        environment=_dry_run_environment(
+            wheelhouse,
+            DATABASE__PASSWORD=REPORT_SECRET_MARKER,
+            MKOBI_APP_PASSWORD=REPORT_SECRET_MARKER,
+        ),
+        lock_file=lock,
+    )
+    assert verdict == 0
+    assert REPORT_SECRET_MARKER not in stream.getvalue()
+
+
+def _acquiring_runner(*_args: object, **_kwargs: object) -> check.SubprocessResult:
+    raise AssertionError("the dry run must not run any command")
+
+
+def test_dry_run_performs_no_acquisition_and_no_command(tmp_path: Path) -> None:
+    """The dry run is a preflight: no build, no install, no subprocess at all."""
+    wheelhouse = _write_matching_wheelhouse(tmp_path / "wheelhouse")
+    lock = _write_lock(tmp_path / "uv.lock", _locked_member("alpha_dependency"))
+    stream = io.StringIO()
+    verdict = check.run_dry_run(
+        repository_root=REPOSITORY_ROOT,
+        stream=stream,
+        environment=_dry_run_environment(wheelhouse),
+        lock_file=lock,
+        runner=_acquiring_runner,
+    )
+    document = json.loads(stream.getvalue())
+    assert verdict == 0
+    assert document["build"] == "not_attempted"
+    assert document["network"] == "none"
+    assert not (tmp_path / "candidate").exists()
+
+
+def test_dispatcher_options_distinguish_dry_run_and_full_check() -> None:
+    dry = check.dispatcher_options(
+        ["--dry-run", "--json", "--artifact-id", "mkobi-1.0.8-abc1234"]
+    )
+    assert dry.dry_run is True
+    assert dry.json_output is True
+    assert dry.artifact_id == "mkobi-1.0.8-abc1234"
+    assert dry.command == check.ReleaseCommand.DRY_RUN
+    full = check.dispatcher_options(["--json"])
+    assert full.dry_run is False
+    assert full.json_output is True
+    assert full.artifact_id == ""
+    assert full.command == check.ReleaseCommand.FULL_CHECK
+
+
+DOCUMENTED_INVOCATION = REPOSITORY_ROOT / "docs" / "06-backend" / "testing.md"
+
+
+def test_the_documented_bootstrap_matches_the_command_builder() -> None:
+    """The doc's invocation is the builder's argv, not a hand-kept copy.
+
+    The defect 086 fixes was a documented command that could not run: an
+    un-pinned image, no working directory and no importable entry. The doc must
+    keep every part of the fix — pinned digest, interpreter, workdir, read-only
+    source and wheelhouse, writable evidence, no network and a bound.
+    """
+    section = DOCUMENTED_INVOCATION.read_text(encoding="utf-8")
+    assert check.BOOTSTRAP_IMAGE in section
+    assert "python:3.12-bookworm \\" not in section.replace("slim-bookworm", "")
+    for token in (
+        "--network none",
+        "--read-only",
+        f"--workdir {check.BOOTSTRAP_WORKDIR}",
+        "--stop-timeout",
+        f"--entrypoint {check.BOOTSTRAP_ENTRY}",
+        ":/opt/mkobi:ro",
+        ":/opt/wheelhouse:ro",
+        ":/opt/evidence",
+        "PYTHONPATH=/opt/mkobi",
+        "tests.dashboard_packages.theiss_installed_release_check",
+        "--dry-run",
+    ):
+        assert token in section, token
+    # The builder states the same shape, so the doc cannot drift from the code.
+    command = check.bootstrap_command(
+        image=check.BOOTSTRAP_IMAGE,
+        checkout=Path("/opt/mkobi"),
+        wheelhouse=Path("/opt/wheelhouse"),
+        evidence=Path("/opt/evidence"),
+        artifact_id="mkobi-1.0.8-abc1234",
+        uid=1000,
+        gid=1000,
+        dry_run=True,
+    )
+    assert command[command.index("--network") + 1] == "none"
+    assert command[command.index("--workdir") + 1] == check.BOOTSTRAP_WORKDIR
+    assert command[command.index("--entrypoint") + 1] == check.BOOTSTRAP_ENTRY

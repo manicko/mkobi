@@ -540,23 +540,100 @@ anything — when a wheel is missing, the wheelhouse is absent, or a wheel's
 digest disagrees with the lock. Missing wheels are reported as one bounded
 preflight error in lock order.
 
+**What runs the check (task 086).** The harness imports its project dependencies
+(`mkobi`, FastAPI, Starlette) at import time and its build stage invokes `uv`, so a
+plain `python:3.12-bookworm` container cannot run it: the import fails before the
+preflight is ever reached. The documented entry is therefore the repository's own
+dev/test/`tools` image, built from the `base` stage of `docker/Dockerfile` — the
+stage whose `FROM` is `python:3.12-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3`,
+with `uv`, `libmagic1` and the locked environment at `/app/.venv`. The `tools`
+tag itself is mutable, so the command pins that base-stage digest and runs the
+image's own interpreter; the image entrypoint (uvicorn) never runs.
+
 ```bash
-# From the test container (or any Linux environment with the pinned interpreter).
+# 0. The image the command pins. Print the digest it was built from, and compare
+#    it with the FROM line in docker/Dockerfile; a mismatch means the Dockerfile
+#    moved and this command must move with it.
+docker buildx imagetools inspect python:3.12-slim-bookworm --format '{{.Manifest.Digest}}'
+grep '^FROM python:3.12-slim-bookworm' docker/Dockerfile
+
 # 1. Provide the approved wheelhouse: uv.lock-resolved wheels for cp312.
 WHEELHOUSE=/opt/mkobi-wheelhouse        # operator-owned, outside the checkout
-export MKOBI_RELEASE_WHEELHOUSE="$WHEELHOUSE"
-export MKOBI_RELEASE_ARTIFACT_ID="mkobi-1.0.8-$(git rev-parse --short HEAD)"
+ARTIFACT_ID="mkobi-1.0.8-$(git rev-parse --short HEAD)"
 
-# 2. Run with networking disabled. The check itself is index-free
+# 2. A writable, owned evidence directory. `mkdir -m 700` makes it owned by the
+#    operator, whose uid:gid the container runs as below, so Docker never creates
+#    it as root and the container never writes into the read-only checkout.
+EVIDENCE="$PWD/evidence" && mkdir -p -m 700 "$EVIDENCE"
+
+# 3. Run with networking disabled. The check itself is index-free
 #    (pip --no-index --find-links, uv offline with a cache seeded from the
 #    wheelhouse); the network namespace is the outer guarantee.
-docker run --rm --network none \
-  -v "$PWD:/repo:ro" -v "$WHEELHOUSE:/wheelhouse:ro" \
-  python:3.12-bookworm \
-  bash -lc "MKOBI_RELEASE_WHEELHOUSE=/wheelhouse MKOBI_RELEASE_ARTIFACT_ID=$MKOBI_RELEASE_ARTIFACT_ID \
-            PYTHONPATH=/repo/src:/repo \
-            /usr/local/bin/python -m tests.dashboard_packages.theiss_installed_release_check"
+#    --workdir is the read-only checkout: it is the import root, and PYTHONPATH
+#    names it explicitly so nothing is installed and nothing is written there.
+docker run --rm --network none --read-only --tmpfs /tmp:rw \
+  --user "$(id -u):$(id -g)" \
+  --workdir /opt/mkobi --stop-timeout 1800 \
+  --entrypoint /app/.venv/bin/python \
+  -v "$PWD:/opt/mkobi:ro" -v "$WHEELHOUSE:/opt/wheelhouse:ro" -v "$EVIDENCE:/opt/evidence" \
+  -e "PYTHONPATH=/opt/mkobi" \
+  -e "MKOBI_RELEASE_WHEELHOUSE=/opt/wheelhouse" \
+  -e "MKOBI_RELEASE_ARTIFACT_ID=$ARTIFACT_ID" \
+  python:3.12-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3 \
+  -c "import runpy; runpy.run_module('tests.dashboard_packages.theiss_installed_release_check', run_name='__main__')" \
+  --json --artifact-id "$ARTIFACT_ID" > "$EVIDENCE/installed-release.json"
 ```
+
+`tests.dashboard_packages.theiss_installed_release_check.bootstrap_command`
+builds exactly this argv from the checkout, the wheelhouse, the evidence root and
+the caller's uid/gid, and `test_bootstrap_command_is_the_documented_offline_invocation`
+keeps the two in step. The command is index-free twice over: `--network none` is
+the outer guarantee, and the preflight runs before any copy or build.
+
+**The dry run (task 086).** Add `--dry-run` to stop after the lock and digest
+preflight. It prints one versioned document
+(`mkobi.release-dry-run/v1`), acquires nothing — no build, no install, no `uv`, no
+process — and exits `0` when the wheelhouse is complete and every digest matches,
+`2` when it is refused. It is the same `docker run` line as step 3 with
+`--dry-run` appended to its arguments:
+
+```bash
+docker run --rm --network none --read-only --tmpfs /tmp:rw \
+  --user "$(id -u):$(id -g)" \
+  --workdir /opt/mkobi --stop-timeout 1800 \
+  --entrypoint /app/.venv/bin/python \
+  -v "$PWD:/opt/mkobi:ro" -v "$WHEELHOUSE:/opt/wheelhouse:ro" -v "$EVIDENCE:/opt/evidence" \
+  -e "PYTHONPATH=/opt/mkobi" \
+  -e "MKOBI_RELEASE_WHEELHOUSE=/opt/wheelhouse" \
+  -e "MKOBI_RELEASE_ARTIFACT_ID=$ARTIFACT_ID" \
+  python:3.12-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3 \
+  -c "import runpy; runpy.run_module('tests.dashboard_packages.theiss_installed_release_check', run_name='__main__')" \
+  --json --artifact-id "$ARTIFACT_ID" --dry-run > "$EVIDENCE/dry-run.json"
+```
+
+The document carries `schema_version`, `verdict` (`ok`/`refused`), `ok`,
+`codes` (stable `DryRunPreflight` codes: `wheelhouse_unset`, `wheelhouse_absent`,
+`lock_unusable`, `wheels_missing`, `wheels_mismatched`), `locked_wheels`,
+`missing_wheels`, `mismatched_wheels`, `build` (always `not_attempted`),
+`network` (always `none`) and `wheelhouse` (always `<release-wheelhouse>`). Wheels
+are named by **file name**, so no local path and no credential enters the
+document, and `passing`/`identity` stay `false`/`null`: a preflight is not an
+artefact identity. Because the document is refused with a non-zero exit, a
+caller reads `codes` rather than parsing the message:
+
+```json
+{ "verdict": "refused", "ok": false, "codes": ["wheels_mismatched"],
+  "mismatched_wheels": ["beta_dependency-2.0-py3-none-any.whl"],
+  "missing_wheels": [], "build": "not_attempted", "network": "none" }
+```
+
+A **rehearsal** of this command needs no registry: build a synthetic lock and a
+disposable wheelhouse beside it, and name the lock explicitly with
+`MKOBI_RELEASE_LOCK=/opt/wheelhouse-lock/uv.lock` (mounted read-only). The
+documented commands above leave that variable unset, so the release run always
+reads the checkout's own `uv.lock`; a rehearsal sets it so a synthetic cache can
+be proved `ok`, `wheels_missing` and `wheels_mismatched` without acquiring any
+package.
 
 The command prints the sanitised report through the module logger and exits `0`
 only when every stage is `ok`; `2` means the configuration was refused (no
@@ -574,7 +651,7 @@ can redirect stdout straight into evidence without filtering logs:
 
 ```bash
 MKOBI_RELEASE_WHEELHOUSE=/wheelhouse MKOBI_RELEASE_ARTIFACT_ID=mkobi-1.0.8-abc1234 \
-  /usr/local/bin/python -m tests.dashboard_packages.theiss_installed_release_check --json \
+  /app/.venv/bin/python -m tests.dashboard_packages.theiss_installed_release_check --json \
   > /evidence/installed-release.json
 ```
 

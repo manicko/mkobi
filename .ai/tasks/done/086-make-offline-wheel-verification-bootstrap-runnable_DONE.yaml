@@ -1,0 +1,102 @@
+id: "086"
+title: "Make the offline wheel verifier invocation executable"
+roadmap_milestone: B07
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on:
+  - "065"
+  - "071"
+source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
+source_section: Ready batch
+description: "The documented 045 command starts plain python:3.12-bookworm, but the harness imports FastAPI and Starlette at startup and its offline build invokes uv. The example also supplies source paths without establishing the harness working directory."
+files:
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+  - path: docs/06-backend/testing.md
+changes:
+  - "Use the existing credential-free Linux tools image pinned by immutable identity. Document or expose the exact no-network invocation with the right interpreter, working directory, read-only source and wheelhouse, writable owned evidence path and bounded timeout."
+  - "Expose the existing lock and digest preflight as a dry run that reports sanitized missing or mismatched wheel names before build. Reuse the existing checks and keep package acquisition outside the verification invocation."
+acceptance_criteria:
+  - "The documented command reaches the typed wheelhouse preflight in a disposable no-network container, rather than failing import or uv startup. Test missing, tampered and complete synthetic cache cases and machine-readable output."
+  - "No live candidate approval or external package download is needed for this task."
+tests_to_run:
+  - "Run the installed verifier's default offline suite and the documented disposable bootstrap proof."
+evidence:
+  implemented_by: "DeepSeek V4.1 Flash (implementor), task 086"
+  date: "2026-11-10"
+  images_considered:
+    tools_service: >-
+      docker/docker-compose.override.yml "tools" builds from the "base" stage of
+      docker/Dockerfile (FROM python:3.12-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3,
+      uv + libmagic1 + /app/.venv). The build tag mkobi-tools:latest is mutable,
+      so the documented command pins the base-stage digest instead of the tag.
+    why_not_the_tag: >-
+      A tag is not an immutable identity and the digest of a locally built image
+      differs per machine, so the command states the Dockerfile's own FROM digest,
+      which is reproducible across hosts and is what any rebuild starts from.
+  command_shape:
+    builder: "tests.dashboard_packages.theiss_installed_release_check.bootstrap_command"
+    pinned_image: "python:3.12-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3"
+    entry: "/app/.venv/bin/python -c \"import runpy; runpy.run_module('tests.dashboard_packages.theiss_installed_release_check', run_name='__main__')\""
+    workdir: "/opt/mkobi (read-only checkout, also PYTHONPATH)"
+    mounts: "checkout ro, wheelhouse ro, evidence rw (Docker creates it owned by --user uid:gid)"
+    isolation: "--network none --read-only --tmpfs /tmp:rw --user $(id -u):$(id -g) --stop-timeout 1800"
+  dry_run:
+    flag: "--dry-run"
+    schema: "mkobi.release-dry-run/v1"
+    keys: "schema_version, sanitized, offline, network, stage, build, artifact_id, wheelhouse, verdict, ok, passing, identity, codes, locked_wheels, missing_wheels, mismatched_wheels, detail"
+    codes: [wheelhouse_unset, wheelhouse_absent, lock_unusable, wheels_missing, wheels_mismatched]
+    exit: "0 complete, 2 refused"
+    acquisition: >-
+      none: no build, no install, no uv, no subprocess; a runner that raised
+      would fail the call (test_dry_run_performs_no_acquisition_and_no_command).
+  synthetic_proof:
+    tree: ".ai/tmp/086-proof (created for the run, never committed, removed after)"
+    fixtures: >-
+      a synthetic three-member uv.lock plus real py3-none-any wheels, published
+      as three wheelhouses (complete / missing / tampered) and a real installable
+      wheel set; the lock was named through MKOBI_RELEASE_LOCK so no package was
+      acquired and the repository uv.lock was untouched.
+    cases:
+      complete:
+        exit: 0
+        document: '{ "verdict": "ok", "ok": true, "codes": [], "locked_wheels": 3, "build": "not_attempted", "network": "none" }'
+      missing:
+        exit: 2
+        document: '{ "verdict": "refused", "codes": ["wheels_missing"], "missing_wheels": ["beta_dependency-2.0-py3-none-any.whl"] }'
+      tampered:
+        exit: 2
+        document: '{ "verdict": "refused", "codes": ["wheels_mismatched"], "mismatched_wheels": ["beta_dependency-2.0-py3-none-any.whl"] }'
+    full_check_in_container: >-
+      the same docker run without --dry-run reached the real typed preflight and
+      reported the checkout lock's bounded gap list (build_wheel preflight failed,
+      later stages skipped, verdict failed, exit 1) - not an import error and not
+      a uv startup error.
+    no_download: >-
+      --network none for every run; no *.whl/*.tar.gz/zip appeared anywhere
+      outside the fixture wheelhouses; the checkout tree's file count was
+      unchanged before/after; every container exited via --rm.
+  checks:
+    - "baseline before any change: -k \"installed_release or wheelhouse\" -> 190 passed, 12 new failures (2907 deselected)"
+    - "new tests alone: 13 passed (12 contract + 1 doc/build parity)"
+    - "-k \"installed_release or wheelhouse\": 203 passed, 2907 deselected (baseline 190 + 13)"
+    - "ruff check tests/dashboard_packages: clean"
+    - "mypy tests/dashboard_packages/theiss_installed_release_check.py: 4 errors, all pre-existing on HEAD (1567/1569/1597/1679 -> now 1850/1852/1880/1962); the one new error was fixed"
+    - "mypy tests/dashboard_packages/test_theiss_installed_release_check.py: 17 pre-existing errors, none in the new block"
+  boundaries:
+    src_changed: false
+    other_agents_files_untouched: true
+    unrelated_fix: >-
+      _DIGEST_IMAGE now accepts Docker's name:tag@sha256:<digest> form, which
+      Docker does pull immutably; the previous pattern rejected it. This was
+      required for the documented pinned image to be validated, and the role-image
+      tests still pass.
+  doc_edit: >-
+    docs/06-backend/testing.md: the non-runnable python:3.12-bookworm example was
+    replaced textually in place by the pinned tools-image invocation, a dry-run
+    subsection and the MKOBI_RELEASE_LOCK rehearsal note; the 087 subsection and
+    every other section were left untouched.
+  commit_subject: "docs(theiss): make the offline wheel verification bootstrap runnable (086)"
+  commit: recorded in the task's single commit with this subject

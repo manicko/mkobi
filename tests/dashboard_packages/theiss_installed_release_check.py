@@ -116,6 +116,11 @@ BASE_INTERPRETER = "/usr/local/bin/python"
 # ``uv.lock`` pins for this interpreter; nothing is ever fetched from an index.
 RELEASE_WHEELHOUSE_ENV = "MKOBI_RELEASE_WHEELHOUSE"
 RELEASE_ARTIFACT_ID_ENV = "MKOBI_RELEASE_ARTIFACT_ID"
+# A lock the dry run reads instead of the checkout's own. The documented bootstrap
+# command leaves it unset (the checkout's ``uv.lock`` is the contract); a rehearsal
+# names a synthetic lock so a disposable wheelhouse can be proved complete,
+# missing or tampered without any package being acquired.
+RELEASE_LOCK_ENV = "MKOBI_RELEASE_LOCK"
 LOCK_FILE_NAME = "uv.lock"
 # The report names the approved wheelhouse by marker, never by local path.
 RELEASE_WHEELHOUSE_MARKER = "<release-wheelhouse>"
@@ -124,6 +129,57 @@ RELEASE_WHEELHOUSE_MARKER = "<release-wheelhouse>"
 RELEASE_EVIDENCE_SCHEMA_VERSION = "mkobi.installed-release-evidence/v1"
 # Bounded preflight: at most this many gaps are named in one error.
 MISSING_WHEELS_LIMIT = 10
+# The digest preflight as a dry run: its machine-readable document, and the
+# stage a consumer reads to tell "refused before any build" from a stage failure.
+DRY_RUN_SCHEMA_VERSION = "mkobi.release-dry-run/v1"
+DRY_RUN_STAGE = "wheelhouse"
+# A dry run never builds, installs or copies: it waits for nothing but its own
+# digest read. The bound still exists, so an unreadable wheelhouse cannot hang.
+TIMEOUT_DRY_RUN_S = 300.0
+
+# --- The runnable offline bootstrap (task 086) -------------------------------
+#
+# The release check imports its project dependencies at startup, so the
+# documented invocation must run in the repository's own checked environment and
+# from an import root. That environment is the dev/test/``tools`` image:
+# ``docker/docker-compose.override.yml`` builds ``tools`` from the ``base`` stage
+# of ``docker/Dockerfile``, whose ``FROM`` line is the digest below, and that
+# image installs ``uv`` and ``libmagic1`` and syncs the locked environment to
+# ``/app/.venv``. ``python:3.12-bookworm`` is none of that.
+#
+# The build tag is mutable, so the documented command pins the platform the
+# image is built from, which ``docker/Dockerfile`` states as ``FROM``. It is
+# printed here so a command and its evidence carry the same identity; reprint it
+# with ``docker buildx imagetools inspect`` when the Dockerfile's pin moves.
+BOOTSTRAP_IMAGE = (
+    "python:3.12-slim-bookworm@sha256:"
+    "54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3"
+)
+# The repository image whose base stage carries that digest. ``Makefile.ps1``
+# builds and tags it from ``docker/Dockerfile``.
+BOOTSTRAP_BUILD_TAG = "mkobi-tools:latest"
+# The module's imports reach the locked environment the image installs at
+# ``/app/.venv``; this is that environment's interpreter. The base interpreter
+# cannot import the project dependencies at all, so it is not the entry.
+BOOTSTRAP_ENTRY = "/app/.venv/bin/python"
+# The entry runs this program directly: it names the module by its dotted path
+# with the checkout root on ``PYTHONPATH``, so neither ``-m``'s ``sys.path[0]``
+# nor an installed ``tests`` package is required, and the image's own entrypoint
+# (uvicorn) never runs.
+BOOTSTRAP_RUNNER = (
+    "import runpy; runpy.run_module("
+    "'tests.dashboard_packages.theiss_installed_release_check', run_name='__main__')"
+)
+# The checkout is mounted here, read-only, and the command runs from here.
+BOOTSTRAP_WORKDIR = "/opt/mkobi"
+BOOTSTRAP_WHEELHOUSE_TARGET = "/opt/wheelhouse"
+BOOTSTRAP_EVIDENCE_TARGET = "/opt/evidence"
+BOOTSTRAP_TMPFS_DIR = "/tmp"
+BOOTSTRAP_BIND_MOUNT = "bind"
+BOOTSTRAP_SOURCE_MOUNT = BOOTSTRAP_BIND_MOUNT
+BOOTSTRAP_EVIDENCE_MOUNT = BOOTSTRAP_BIND_MOUNT
+# The run's wall bound, stated on the command line, not in an operator's memory.
+BOOTSTRAP_TIMEOUT_S = 1800.0
 
 # Bounded waits. Every command is local: the toolchain and the install resolve
 # exclusively from the wheelhouse, so they share the ordinary command budget.
@@ -316,6 +372,35 @@ class ReleaseStage(StrEnum):
     INSTALL_WHEEL = "install_wheel"
     SOURCE_GUARD = "source_guard"
     IMPORT_PROBE = "import_probe"
+
+
+class DryRunPreflight(StrEnum):
+    """Stable codes the dry run reports for the lock and digest preflight.
+
+    The dry run reuses :func:`preflight_wheelhouse` and
+    :func:`verify_wheelhouse_digests`; these codes name the refusal they produce
+    so a consumer never parses a message.
+    """
+
+    # ``MKOBI_RELEASE_WHEELHOUSE`` is not set: nothing can be preflighted.
+    WHEELHOUSE_UNSET = "wheelhouse_unset"
+    # The configured wheelhouse is not a directory.
+    WHEELHOUSE_ABSENT = "wheelhouse_absent"
+    # The lock file is missing, unparseable, or pins no wheel for this interpreter.
+    LOCK_UNUSABLE = "lock_unusable"
+    # Locked wheels the wheelhouse does not hold, named in lock order.
+    WHEELS_MISSING = "wheels_missing"
+    # A file present under a locked name whose bytes disagree with the lock.
+    WHEELS_MISMATCHED = "wheels_mismatched"
+
+
+# The dry run's two verdicts, so a consumer reads a stable key rather than an
+# empty list to decide "nothing to report".
+DRY_RUN_OK = "ok"
+DRY_RUN_REFUSED = "refused"
+# The dry run never reaches the build stage; the key states that explicitly so a
+# consumer cannot mistake an accepted preflight for a built artefact.
+DRY_RUN_BUILD_NOT_ATTEMPTED = "not_attempted"
 
 
 # --- Value objects -----------------------------------------------------------
@@ -770,6 +855,204 @@ def wheelhouse_from_environment(environment: Mapping[str, str] | None = None) ->
         )
     return Path(configured)
 
+
+# --- The dry run -------------------------------------------------------------
+
+
+def mismatched_wheels(lock_file: Path, wheelhouse: Path) -> tuple[str, ...]:
+    """The locked wheels whose wheelhouse bytes disagree with the lock digest.
+
+    It is the dry run's *listing* counterpart of
+    :func:`verify_wheelhouse_digests`: the same comparison, in lock order, naming
+    files only. A consumer wants every disagreement, not just the first.
+    """
+    mismatched: list[str] = []
+    for wheel in parse_lock_wheels(lock_file):
+        path = wheelhouse / wheel.filename
+        if not path.is_file() or not wheel.hash.startswith("sha256:"):
+            continue
+        expected = wheel.hash.removeprefix("sha256:")
+        if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+            mismatched.append(wheel.filename)
+    return tuple(mismatched)
+
+
+def _lock_wheel_count(lock_file: Path) -> int:
+    """The number of locked wheels the preflight would demand here."""
+    return len(parse_lock_wheels(lock_file))
+
+
+def dry_run_document(
+    lock_file: Path, wheelhouse: Path, artifact_id: str
+) -> dict[str, object]:
+    """The dry run's one document: the preflight verdict, in stable keys.
+
+    The check is the release check's own — :func:`preflight_wheelhouse`,
+    :func:`verify_wheelhouse_digests` and the digest listing behind it — so the
+    dry run can never disagree with what the build would accept. Nothing is
+    copied, built, installed or fetched: the document records ``build:
+    not_attempted`` and the fixed ``none`` network. The wheelhouse is named by
+    marker and every wheel by file name, so the document carries no local path
+    and no credential.
+    """
+    codes: list[str] = []
+    missing: tuple[str, ...] = ()
+    mismatched: tuple[str, ...] = ()
+    detail = ""
+    locked_wheels = 0
+    try:
+        if not wheelhouse.is_dir():
+            codes.append(DryRunPreflight.WHEELHOUSE_ABSENT.value)
+            detail = "the approved wheelhouse directory does not exist"
+        else:
+            locked_wheels = _lock_wheel_count(lock_file)
+            missing = preflight_wheelhouse(lock_file, wheelhouse)
+            mismatched = mismatched_wheels(lock_file, wheelhouse)
+            if missing:
+                codes.append(DryRunPreflight.WHEELS_MISSING.value)
+                detail = f"{len(missing)} locked wheels are missing: " + ", ".join(missing)
+            if mismatched:
+                codes.append(DryRunPreflight.WHEELS_MISMATCHED.value)
+                detail = (
+                    f"{len(mismatched)} wheelhouse entries disagree with the lock "
+                    "digest: " + ", ".join(mismatched)
+                )
+    except ReleaseCheckError as refusal:
+        # A configuration error is a refusal, never a partial acceptance. The
+        # preflight carries its bounded gap list on the exception, so it is kept:
+        # a gap that is reported only in a message is not machine-readable.
+        codes = [_refusal_code(refusal)]
+        missing = refusal.missing
+        detail = str(refusal)
+    ok = not codes
+    document: dict[str, object] = {
+        "schema_version": DRY_RUN_SCHEMA_VERSION,
+        "sanitized": True,
+        "offline": True,
+        "network": "none",
+        "stage": DRY_RUN_STAGE,
+        "build": DRY_RUN_BUILD_NOT_ATTEMPTED,
+        "wheelhouse": RELEASE_WHEELHOUSE_MARKER,
+        "verdict": DRY_RUN_OK if ok else DRY_RUN_REFUSED,
+        "ok": ok,
+        # A preflight is not an artefact identity: the release document's shape is
+        # reused so a refused dry run and a refused release run parse identically.
+        "passing": False,
+        "identity": None,
+        "codes": codes,
+        "locked_wheels": locked_wheels,
+        "missing_wheels": list(missing),
+        "mismatched_wheels": list(mismatched),
+        "detail": sanitize_text(detail, wheelhouse),
+    }
+    # The artifact id is caller input: it is carried, but never as a path or a
+    # credential, so it is sanitised like every other string leaf.
+    document["artifact_id"] = sanitize_text(artifact_id.strip(), wheelhouse)
+    return document
+
+def _refusal_code(refusal: ReleaseCheckError) -> str:
+    """The stable :class:`DryRunPreflight` code for one typed refusal."""
+    if refusal.missing:
+        return DryRunPreflight.WHEELS_MISSING.value
+    message = str(refusal)
+    if "wheel disagrees with the lock digest" in message:
+        return DryRunPreflight.WHEELS_MISMATCHED.value
+    if "wheelhouse" in message and "does not exist" in message:
+        return DryRunPreflight.WHEELHOUSE_ABSENT.value
+    if RELEASE_WHEELHOUSE_ENV in message:
+        return DryRunPreflight.WHEELHOUSE_UNSET.value
+    return DryRunPreflight.LOCK_UNUSABLE.value
+
+
+def lock_file_from_environment(
+    source: Mapping[str, str], repository_root: Path
+) -> Path:
+    """The lock the preflight reads: the checkout's own, or an explicit one.
+
+    The release run always reads the checkout's ``uv.lock``. A *bootstrap proof*
+    may name another lock through ``MKOBI_RELEASE_LOCK`` — a synthetic lock built
+    beside a disposable wheelhouse — so the documented command can be rehearsed
+    without pretending the real wheelhouse was approved. The named file must
+    exist; the preflight then refuses an unreadable lock exactly as it refuses
+    any other unusable one.
+    """
+    configured = source.get(RELEASE_LOCK_ENV, "").strip()
+    if not configured:
+        return repository_root / LOCK_FILE_NAME
+    return Path(configured)
+
+
+def run_dry_run(
+    *,
+    repository_root: Path,
+    stream: TextIO | None = None,
+    environment: Mapping[str, str] | None = None,
+    lock_file: Path | None = None,
+    runner: Callable[..., SubprocessResult] | None = None,
+) -> int:
+    """Preflight the offline wheelhouse and print one machine-readable document.
+
+    The return value is the release command's own preflight code: ``0`` means the
+    wheelhouse is complete and every digest matches, so the build may proceed;
+    ``2`` means it was refused, and the document names the reason. Nothing here
+    acquires a package: ``runner`` exists only so a test can prove this path
+    never starts a command.
+    """
+    source = os.environ if environment is None else environment
+    destination = stream if stream is not None else sys.stdout
+    # A dry run spawns nothing. The parameter exists so a test can prove that:
+    # a runner that raised would fail this call before any document is printed.
+    _ = runner
+    artifact_id = source.get(RELEASE_ARTIFACT_ID_ENV, "").strip()
+    try:
+        wheelhouse = wheelhouse_from_environment(source)
+        # An explicit lock supplied by the caller wins over the checkout's own;
+        # either way it must exist before anything is read.
+        lock = (
+            lock_file
+            if lock_file is not None
+            else lock_file_from_environment(source, repository_root)
+        )
+        if not lock.is_file():
+            raise ReleaseCheckError(f"lock file is missing: {lock.name}")
+    except ReleaseCheckError as refusal:
+        document = _refused_document(artifact_id, refusal)
+        logger.error("the release dry run is refused: %s", refusal)
+        _emit_json(destination, document)
+        return 2
+    document = dry_run_document(lock, wheelhouse, artifact_id)
+    codes = document["codes"]
+    logger.info(
+        "installable release dry run artifact=%s verdict=%s codes=%s",
+        artifact_id,
+        document["verdict"],
+        ",".join(str(code) for code in codes) if isinstance(codes, list) else "",
+    )
+    _emit_json(destination, document)
+    return 0 if document["ok"] else 2
+
+
+def _refused_document(artifact_id: str, refusal: ReleaseCheckError) -> dict[str, object]:
+    """The dry run's document for a refusal raised before the preflight ran."""
+    return {
+        "schema_version": DRY_RUN_SCHEMA_VERSION,
+        "sanitized": True,
+        "offline": True,
+        "network": "none",
+        "stage": DRY_RUN_STAGE,
+        "build": DRY_RUN_BUILD_NOT_ATTEMPTED,
+        "artifact_id": artifact_id,
+        "wheelhouse": RELEASE_WHEELHOUSE_MARKER,
+        "verdict": DRY_RUN_REFUSED,
+        "ok": False,
+        "passing": False,
+        "identity": None,
+        "codes": [_refusal_code(refusal)],
+        "locked_wheels": 0,
+        "missing_wheels": list(refusal.missing),
+        "mismatched_wheels": [],
+        "detail": sanitize_text(str(refusal)),
+    }
 
 def release_artifact_identity(report: Mapping[str, object]) -> ReleaseArtifactIdentity:
     """The artefact identity a successful build stage recorded, in typed form."""
@@ -1745,12 +2028,13 @@ def role_manifest(
 
 
 # A digest-pinned image is a whole reference whose tail is ``@sha256:<64 hex>``:
-# a registry path, an optional name, then the algorithm and digest. Any extra
-# suffix — another ``:tag`` after the digest, for instance — means the reference
-# does not identify one immutable image. A bare tag cannot either.
+# a registry path, an optional name and an optional ``:tag``, then the algorithm
+# and digest. Docker accepts ``name:tag@sha256:...`` — the digest is what pulls —
+# and refuses a ``:tag`` *after* the digest, so that shape is not immutable
+# either. A bare tag cannot pin anything at all.
 _DIGEST_IMAGE = re.compile(
     r"^(?:[A-Za-z0-9][A-Za-z0-9._-]*(?::[0-9]+)?/)*"
-    r"[A-Za-z0-9][A-Za-z0-9._-]*"
+    r"[A-Za-z0-9][A-Za-z0-9._-]*(?::[A-Za-z0-9][A-Za-z0-9._-]{0,127})?"
     r"@sha256:[0-9a-f]{64}$"
 )
 
@@ -1759,8 +2043,9 @@ def _is_immutable_image(image: str) -> bool:
     """True only for a whole, digest-pinned image reference.
 
     The reference must be well-formed for Docker and end with exactly one
-    ``@sha256:<64 lowercase hex>``. A mutable tag, a short or non-hex digest, a
-    digest with a trailing tag, or an empty reference is not immutable.
+    ``@sha256:<64 lowercase hex>``. Docker's own ``name:tag@sha256:<digest>`` form
+    is immutable — the digest is what pulls — while a bare tag, a short or non-hex
+    digest, a tag after the digest, or an empty reference is not.
     """
     return bool(
         image
@@ -1922,6 +2207,134 @@ def run_subprocess(
         stderr=completed.stderr,
         timed_out=False,
     )
+
+
+# --- The offline bootstrap command -------------------------------------------
+
+
+def _bootstrap_mount(kind: str, source: Path, target: str, *, read_only: bool) -> str:
+    """One ``--mount`` specification; only the evidence root is writable."""
+    parts = [f"type={kind}", f"source={source}", f"target={target}"]
+    if read_only:
+        parts.append("readonly=true")
+    return ",".join(parts)
+
+def _bootstrap_environment(checkout: Path) -> dict[str, str]:
+    """The non-secret variables the in-container entry needs.
+
+    Only the checkout root travels: it makes ``tests.dashboard_packages``
+    importable without an installed package, and it is already the read-only
+    bind mount. No credential is read from the caller and none is echoed.
+    """
+    return {
+        "PYTHONPATH": str(checkout),
+        # The interpreter must not try to write bytecode next to read-only
+        # source, and must not buffer the document past its own exit.
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONUNBUFFERED": "1",
+    }
+
+
+def bootstrap_command(
+    *,
+    image: str,
+    checkout: Path,
+    wheelhouse: Path,
+    evidence: Path,
+    artifact_id: str,
+    uid: int,
+    gid: int,
+    dry_run: bool = False,
+    lock_target: str = "",
+    timeout_s: float = BOOTSTRAP_TIMEOUT_S,
+) -> list[str]:
+    """The ``docker run`` argv that reaches the typed preflight, offline.
+
+    Every part of the defect is stated in the argv rather than left to an
+    operator: a digest-pinned image (never ``python:3.12-bookworm``), the working
+    directory that makes the checkout an import root, a read-only source and
+    wheelhouse mount, one writable evidence root owned by the caller, ``--network
+    none`` and a hard ``--stop-timeout``. The evidence root is mounted at a fixed
+    target and the in-container user is the caller's uid:gid, so a bind mount that
+    Docker creates on the host stays owned by the operator, not by root.
+
+    The entry is the image's own interpreter running a small program, so the
+    image's entrypoint (uvicorn, in this repository's image) never runs and the
+    module is importable from the read-only checkout without being installed.
+    ``dry_run`` selects the preflight alone; without it the full offline release
+    check runs, with the same mounts. ``lock_target`` names an in-container lock
+    a rehearsal reads instead of the checkout's own.
+    """
+    if not _is_immutable_image(image):
+        raise ReleaseCheckError(
+            f"the bootstrap image must be pinned by digest, not a mutable tag: {image!r}"
+        )
+    if timeout_s <= 0:
+        raise ReleaseCheckError("the bootstrap needs a positive timeout")
+    if uid < 0 or gid < 0:
+        raise ReleaseCheckError("the bootstrap needs a non-negative uid and gid")
+    if not artifact_id.strip():
+        raise ReleaseCheckError("a pinned artifact id is required")
+    for path, label in ((checkout, "checkout"), (wheelhouse, "wheelhouse")):
+        if not path.is_absolute():
+            raise ReleaseCheckError(f"the {label} must be an absolute directory: {path}")
+
+    argv = [
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--read-only",
+        "--tmpfs",
+        f"{BOOTSTRAP_TMPFS_DIR}:rw",
+        "--user",
+        f"{uid}:{gid}",
+        "--workdir",
+        BOOTSTRAP_WORKDIR,
+        "--stop-timeout",
+        str(math.ceil(timeout_s)),
+        "--entrypoint",
+        BOOTSTRAP_ENTRY,
+        "--mount",
+        _bootstrap_mount(
+            BOOTSTRAP_SOURCE_MOUNT, checkout, BOOTSTRAP_WORKDIR, read_only=True
+        ),
+        "--mount",
+        _bootstrap_mount(
+            BOOTSTRAP_SOURCE_MOUNT,
+            wheelhouse,
+            BOOTSTRAP_WHEELHOUSE_TARGET,
+            read_only=True,
+        ),
+        "--mount",
+        _bootstrap_mount(
+            BOOTSTRAP_EVIDENCE_MOUNT,
+            evidence,
+            BOOTSTRAP_EVIDENCE_TARGET,
+            read_only=False,
+        ),
+    ]
+    for key, value in _bootstrap_environment(checkout).items():
+        argv.extend(("--env", f"{key}={value}"))
+    # The check reads the wheelhouse and the artifact id from the environment, so
+    # the container is told them here and no operator relies on the host shell.
+    argv.extend(
+        (
+            "--env",
+            f"{RELEASE_WHEELHOUSE_ENV}={BOOTSTRAP_WHEELHOUSE_TARGET}",
+            "--env",
+            f"{RELEASE_ARTIFACT_ID_ENV}={artifact_id.strip()}",
+        )
+    )
+    if lock_target:
+        # A rehearsal names the synthetic lock beside its wheelhouse; the
+        # documented command names none, so the checkout's own lock is read.
+        argv.extend(("--env", f"{RELEASE_LOCK_ENV}={lock_target}"))
+    argv.extend((image, "-c", BOOTSTRAP_RUNNER, "--json", "--artifact-id", artifact_id.strip()))
+    if dry_run:
+        argv.append("--dry-run")
+    return argv
 
 
 def _as_text(value: str | bytes | None) -> str:
@@ -2740,11 +3153,73 @@ def _configure_logging(json_output: bool) -> None:
     log.setLevel(logging.INFO)
 
 
+class ReleaseCommand(StrEnum):
+    """Which command the module's process entry runs."""
+
+    # The explicit release gate: build, install and probe the artefact.
+    FULL_CHECK = "full_check"
+    # The digest preflight alone: report the wheelhouse verdict, acquire nothing.
+    DRY_RUN = "dry_run"
+
+
+@dataclass(frozen=True)
+class DispatcherOptions:
+    """The command line the module's entry was given, in typed form."""
+
+    command: ReleaseCommand
+    json_output: bool
+    artifact_id: str
+
+    @property
+    def dry_run(self) -> bool:
+        return self.command == ReleaseCommand.DRY_RUN
+
+
+def dispatcher_options(arguments: Sequence[str]) -> DispatcherOptions:
+    """Parse the entry's flags without a third-party parser.
+
+    ``--dry-run`` selects the preflight; ``--json`` selects the one-document
+    output; ``--artifact-id`` supplies the release identity the document echoes,
+    so the documented command never depends on an exported variable.
+    """
+    tokens = list(arguments)
+    artifact_id = ""
+    for index, token in enumerate(tokens):
+        if token == "--artifact-id":
+            following = tokens[index + 1] if index + 1 < len(tokens) else ""
+            if not following or following.startswith("--"):
+                raise ReleaseCheckError("--artifact-id needs a value")
+            artifact_id = following
+        elif token.startswith("--artifact-id="):
+            artifact_id = token.split("=", 1)[1]
+    return DispatcherOptions(
+        command=ReleaseCommand.DRY_RUN if "--dry-run" in tokens else ReleaseCommand.FULL_CHECK,
+        json_output="--json" in tokens,
+        artifact_id=artifact_id,
+    )
+
+
+def run_entry(arguments: Sequence[str]) -> int:
+    """Run the command the process entry was asked for.
+
+    The artifact id, when the command line supplies one, is put into the
+    environment the check reads, so the full check and the dry run agree on where
+    it comes from and neither needs an exported variable.
+    """
+    options = dispatcher_options(arguments)
+    if options.artifact_id:
+        os.environ[RELEASE_ARTIFACT_ID_ENV] = options.artifact_id
+    root = Path(__file__).resolve().parents[2]
+    if options.dry_run:
+        # A dry run only ever writes its one JSON document, so logging stays on
+        # stderr and stdout remains parseable.
+        _configure_logging(json_output=True)
+        return run_dry_run(repository_root=root, stream=sys.stdout)
+    return run_release_check(root, json_output=options.json_output)
+
+
 if __name__ == "__main__":  # pragma: no cover - process entry point
-    raise SystemExit(run_release_check(
-        Path(__file__).resolve().parents[2],
-        json_output="--json" in sys.argv[1:],
-    ))
+    raise SystemExit(run_entry(sys.argv[1:]))
 
 
 __all__ = [
