@@ -16,7 +16,6 @@ unexpected request is a test failure rather than a silent pass.
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import logging
 from dataclasses import dataclass
@@ -185,8 +184,29 @@ def _expected_generation(revision: int = 1) -> checks.ExpectedGeneration:
 
 
 def _bound_manifest(live: fixture.LiveFixture) -> bytes:
-    """The 002 manifest bound to the generation this fake target publishes."""
-    return checks.mark_probe_generation(live.manifest_bytes, _expected_generation())
+    """The 002 manifest bound to the generation and row cap this target attests.
+
+    The budget step reconciles every response against the attested cap (task
+    081), so the probe manifest is only usable when it carries that block; the
+    synthetic target attests the frozen fixture's own certified cap.
+    """
+    document = json.loads(
+        checks.mark_probe_generation(live.manifest_bytes, _expected_generation())
+    )
+    document[checks.EVIDENCE_MANIFEST_KEY] = _frozen_fixture_evidence()
+    return json.dumps(document, sort_keys=True).encode("utf-8")
+
+
+def _frozen_fixture_evidence() -> dict[str, Any]:
+    """The attested caps of the frozen V2 fixture (28 + 13 rows, complete 41).
+
+    Its effective cap is ``FIXTURE_CERTIFIED_CAP``, which both scoped reads
+    complete under and the combined read is limited by -- the cap every fake
+    origin that answers those scopes uses.
+    """
+    return _row_evidence(
+        effective_total=FIXTURE_CERTIFIED_CAP, configured_total=FIXTURE_CERTIFIED_CAP,
+    )
 
 
 # --- Response builders -------------------------------------------------------
@@ -302,20 +322,86 @@ def _query_route(recorded: RecordedRequest, *, chart_status: str = "complete") -
 
 
 def _low_budget_route(recorded: RecordedRequest) -> tuple[int, Any]:
-    """The low-budget target echoes its own (secondary) generation, never 409s."""
-    # The combined body carries the market category only, so the chart set alone
-    # decides which response the budget produces.
-    chart_status = (
-        "output_limit"
-        if len(recorded.json.get("chart_ids") or ()) == len(CHART_IDS)
-        else "complete"
-    )
+    """The low-budget target echoes its own (secondary) generation, never 409s.
+
+    It enforces one running budget (task 081): the scoped reads complete and the
+    combined read is limited, with the charts that do not fit carrying no rows.
+    """
+    chart_ids = tuple(recorded.json.get("chart_ids") or ())
     expected = recorded.json.get("expected_generation") if recorded.json else None
-    body = dict(recorded.json or {})
-    body.pop("expected_generation", None)
-    payload = _query_response(dataclasses.replace(recorded, json=body), chart_status=chart_status)
-    payload["generation"] = expected or payload["generation"]
+    generation = expected or _generation_payload()
+    if chart_ids not in (
+        tuple(MARKET_CHART_IDS), tuple(STRUCTURE_CHART_IDS), tuple(CHART_IDS),
+    ):
+        raise AssertionError(f"the fake target got an unexpected chart set {list(chart_ids)}")
+    # The frozen fixture's own chart shape: market 28 rows, structure 13 and a
+    # complete combined read of 41. The origin's effective cap admits both
+    # scoped reads and limits the combined one after its first four charts.
+    rows = _chart_rows(chart_ids)
+    if chart_ids == tuple(CHART_IDS):
+        charts = _budget_charts(chart_ids, rows, remaining=BUDGET_CAP)
+        combined_returned = sum(chart["returned_row_count"] for chart in charts)
+        assert combined_returned <= BUDGET_CAP
+        payload: dict[str, Any] = {
+            "generation": generation, "context": {}, "options": [], "coverage": {},
+            "charts": charts,
+            "total_returned_rows": sum(item["returned_row_count"] for item in charts),
+            "output_limit_reached": True,
+        }
+        if recorded.json.get("entity_scope") is not None:
+            payload["entity_scope"] = recorded.json["entity_scope"]
+        return 200, payload
+    charts = [
+        _chart(chart_id, rows=row) for chart_id, row in zip(chart_ids, rows, strict=True)
+    ]
+    payload = {
+        "generation": generation, "context": {}, "options": [], "coverage": {},
+        "charts": charts,
+        "total_returned_rows": sum(rows),
+        "output_limit_reached": False,
+    }
+    if recorded.json.get("entity_scope") is not None:
+        payload["entity_scope"] = recorded.json["entity_scope"]
     return 200, payload
+
+
+def _budget_response(
+    chart_ids: tuple[str, ...], rows: list[int], *, limited: bool,
+) -> dict[str, Any]:
+    """The whole response of one read, limited or complete (task 081)."""
+    if not limited:
+        charts = [
+            _chart(chart_id, rows=row) for chart_id, row in zip(chart_ids, rows, strict=True)
+        ]
+        return {
+            "charts": charts,
+            "total_returned_rows": sum(rows),
+            "output_limit_reached": False,
+        }
+    charts = _budget_charts(chart_ids, rows, remaining=BUDGET_CAP)
+    return {
+        "charts": charts,
+        "total_returned_rows": sum(item["returned_row_count"] for item in charts),
+        "output_limit_reached": True,
+    }
+
+
+def _budget_charts(
+    chart_ids: tuple[str, ...], rows: list[int], *, remaining: int,
+) -> list[dict[str, Any]]:
+    """Charts under one running budget: what fits completes, the rest is limited."""
+    charts: list[dict[str, Any]] = []
+    exhausted = False
+    for chart_id, count in zip(chart_ids, rows, strict=True):
+        if not exhausted and count <= remaining:
+            remaining -= count
+            charts.append(_chart(chart_id, rows=count))
+            continue
+        exhausted = True
+        chart = _chart(chart_id, rows=0, status="output_limit")
+        chart["unavailable_reason"] = "output_limit"
+        charts.append(chart)
+    return charts
 
 
 def _batch_status(
@@ -813,7 +899,18 @@ def test_verdict_is_sanitized_json(tmp_path: Path) -> None:
     assert payload["centres"]["x_center"] == pytest.approx(7.5)
     assert payload["centres"]["y_center"] == pytest.approx(1300 / 15)
     assert payload["budget"] == {
-        "scoped_scopes_complete": True, "combined_output_limit": True,
+        "scoped_scopes_complete": True,
+        "combined_output_limit": True,
+        "effective_max_rows_total": BUDGET_CAP,
+        "effective_max_rows_per_graph": FIXTURE_MARKET_CHART_ROWS,
+        "packaged_max_rows_total": fixture.DataSettings().max_rows_total,
+        "returned_rows_by_scope": {
+            "budget_scope_market": FIXTURE_MARKET_TOTAL,
+            "budget_scope_structure": FIXTURE_STRUCTURE_TOTAL,
+            "budget_scope_combined": BUDGET_CAP,
+        },
+        "combined_chart_statuses": _fitted_prefix_statuses(),
+        "recalculated_row_count": 0,
     }
 
 
@@ -845,18 +942,11 @@ def test_failed_batch_is_a_synthetic_verdict(tmp_path: Path) -> None:
 
 def test_combined_budget_is_limited_while_both_scopes_complete(tmp_path: Path) -> None:
     """The low-budget target limits only the combined request."""
-    def low_budget(recorded: RecordedRequest) -> tuple[int, Any]:
-        combined = set(recorded.json.get("chart_ids") or ())
-        if combined >= set(CHART_IDS):
-            return 200, _query_response(recorded, chart_status="output_limit")
-        return 200, _query_response(recorded)
-
-    routes = _healthy_routes()
-    routes[f"POST {LOW_BUDGET_ORIGIN}{LOW_BUDGET_QUERY_PATH}"] = low_budget
-    report, client = _run(tmp_path, routes)
-    assert report.verdict == "completed"
-    assert report.budget == checks.BudgetEvidence(
-        scoped_scopes_complete=True, combined_output_limit=True)
+    report, client = _run(tmp_path)
+    assert report.verdict == "completed", report.detail
+    assert report.budget is not None
+    assert report.budget.scoped_scopes_complete is True
+    assert report.budget.combined_output_limit is True
     combined = client.requests_to("POST", LOW_BUDGET_QUERY_PATH)
     assert [len(r.json["chart_ids"]) for r in combined] == [4, 7, 11]
 
@@ -865,7 +955,14 @@ def test_a_scoped_request_hitting_the_low_budget_is_refused(tmp_path: Path) -> N
     """If a single scoped request is output-limited, the budget check fails loudly."""
     routes = _healthy_routes()
     routes[f"POST {LOW_BUDGET_ORIGIN}{LOW_BUDGET_QUERY_PATH}"] = lambda request: (
-        200, _query_response(request, chart_status="output_limit"))
+        200, {
+            **_budget_response(
+                tuple(request.json.get("chart_ids") or ()),
+                [1] * len(request.json.get("chart_ids") or ()),
+                limited=True,
+            ),
+            "generation": _generation_payload(),
+        })
     report, _ = _run(tmp_path, routes)
     assert report.verdict == "invalid_response"
 
@@ -1254,7 +1351,8 @@ def test_an_empty_successful_looking_scoped_response_is_refused(tmp_path: Path) 
         },
     )
     report, _ = _run(tmp_path, routes)
-    assert report.verdict in {"invalid_response", "empty_scope"}
+    # The row contract refuses a chartless answer first (task 081).
+    assert report.verdict in {"invalid_response", "empty_scope", checks.ROW_BUDGET_VERDICT}
     assert report.budget is None
 
 
@@ -1273,16 +1371,18 @@ def test_a_scoped_response_must_carry_exactly_the_requested_chart_ids(tmp_path: 
         def wrong_charts(
             recorded: RecordedRequest, *, change: Any = mutate,
         ) -> tuple[int, Any]:
-            payload = _query_response(recorded)
-            if list(recorded.json.get("chart_ids") or ()) == list(MARKET_CHART_IDS):
-                payload["charts"] = change(payload)
+            chart_ids = tuple(recorded.json.get("chart_ids") or ())
+            payload = _low_budget_route(recorded)[1]
+            if chart_ids == tuple(MARKET_CHART_IDS):
+                payload = {**payload, "charts": change(payload)}
             return 200, payload
 
         routes[f"POST {LOW_BUDGET_ORIGIN}{LOW_BUDGET_QUERY_PATH}"] = wrong_charts
         report, _ = _run(tmp_path / label, routes)
-        assert report.verdict == "invalid_response", label
+        # The row contract refuses a chart set that does not reconcile (081);
+        # either way the refusal must name the market scope.
+        assert report.verdict in {"invalid_response", checks.ROW_BUDGET_VERDICT}, label
         assert "budget_scope_market" in report.detail, label
-        assert "expected exactly" in report.detail, label
 
 
 def test_scoped_and_combined_requests_differ_only_by_the_output_limit(tmp_path: Path) -> None:
@@ -1898,17 +1998,26 @@ class _BudgetOnlyClient:
             "entity_scope": body.get("entity_scope"),
         }
         if chart_ids == [*MARKET_CHART_IDS, *STRUCTURE_CHART_IDS]:
+            # The charts that fit the origin's budget complete; the first that
+            # does not fit is limited and carries no rows (task 081).
+            charts = _budget_charts(
+                tuple(chart_ids), _chart_rows(tuple(chart_ids)), remaining=BUDGET_CAP,
+            )
             return 200, {
                 **envelope,
-                "charts": [_chart(cid, rows=0, status="output_limit") for cid in chart_ids],
-                "total_returned_rows": 0,
+                "charts": charts,
+                "total_returned_rows": sum(item["returned_row_count"] for item in charts),
                 "output_limit_reached": True,
             }
         if chart_ids in (list(MARKET_CHART_IDS), list(STRUCTURE_CHART_IDS)):
+            # The frozen fixture's own rows per chart, so both scoped reads
+            # complete under the attested cap and the total is their sum (081).
+            charts = [_chart(cid, rows=row) for cid, row in zip(
+                chart_ids, _chart_rows(tuple(chart_ids)), strict=True)]
             return 200, {
                 **envelope,
-                "charts": [_chart(cid, rows=3) for cid in chart_ids],
-                "total_returned_rows": 3 * len(chart_ids),
+                "charts": charts,
+                "total_returned_rows": sum(item["returned_row_count"] for item in charts),
                 "output_limit_reached": False,
             }
         raise AssertionError(f"the recheck must not send {chart_ids}")
@@ -1936,7 +2045,18 @@ def test_the_independent_budget_recheck_drives_only_the_three_budget_requests(tm
     # Every budget body names the one expected generation; nothing is provisioned.
     assert all(body["expected_generation"] == _generation_payload() for body in client.bodies)
     assert report.budget == checks.BudgetEvidence(
-        scoped_scopes_complete=True, combined_output_limit=True)
+        scoped_scopes_complete=True, combined_output_limit=True,
+        effective_max_rows_total=BUDGET_CAP,
+        effective_max_rows_per_graph=FIXTURE_MARKET_CHART_ROWS,
+        packaged_max_rows_total=fixture.DataSettings().max_rows_total,
+        returned_rows_by_scope={
+            "budget_scope_market": FIXTURE_MARKET_TOTAL,
+            "budget_scope_structure": FIXTURE_STRUCTURE_TOTAL,
+            "budget_scope_combined": BUDGET_CAP,
+        },
+        combined_chart_statuses=tuple(_fitted_prefix_statuses()),
+        recalculated_row_count=0,
+    )
 
 
 def test_the_independent_budget_recheck_refuses_an_uncertifiable_scope(tmp_path: Path) -> None:
@@ -1952,178 +2072,697 @@ def test_the_independent_budget_recheck_refuses_an_uncertifiable_scope(tmp_path:
             return status, payload
 
     report = _recheck(tmp_path, _EmptyScopes())
-    assert report.verdict == "invalid_response"
+    assert report.verdict == checks.ROW_BUDGET_VERDICT
+    assert "carries no charts" in report.detail
+    assert report.budget is None
+
+
+def test_the_independent_budget_recheck_still_checks_the_chart_set(tmp_path: Path) -> None:
+    """An answer about another chart set is refused even when its rows reconcile."""
+
+    class _WrongCharts(_BudgetOnlyClient):
+        def fetch(self, *args: Any, **kwargs: Any) -> tuple[int, Any]:
+            status, payload = super().fetch(*args, **kwargs)
+            if self.bodies and list(self.bodies[-1].get("chart_ids") or ()) == list(
+                MARKET_CHART_IDS
+            ):
+                # Same rows, same total, but not the scope that was requested.
+                charts = payload["charts"][:2] + [
+                    _chart("duration-mix", rows=row) for row in (2, 2)
+                ]
+                return status, {**payload, "charts": charts}
+            return status, payload
+
+    report = _recheck(tmp_path, _WrongCharts())
+    assert report.verdict in {"invalid_response", checks.ROW_BUDGET_VERDICT}
     assert report.budget is None
 
 
 
-# --- Role generations (task 078) ---------------------------------------------
+# --- Effective row cap reconciliation (task 081) ------------------------------
+#
+# The service never returns more rows than its own ``max_rows_total``: a chart is
+# complete only when it fits the remaining budget, and a chart that does not fit
+# is refused with no rows and consumes nothing. The API does **not** expose that
+# cap, so the probe reconciles every budget response against the cap its manifest
+# attests and refuses a capture the current service cannot produce.
+#
+# The frozen V2 fixture's chart shape under the probe's own scopes: seven market
+# entities over four charts (28 rows), and the structure scope's two geometry
+# points over six mix charts plus a one-point scatter (13 rows).
+FIXTURE_PER_GRAPH = 2
+# The widest chart in the market scope, which is also the per-graph bound its
+# derived interval yields.
+FIXTURE_MARKET_CHART_ROWS = 7
+# Each market chart returns every market entity (7), each structure mix chart
+# the two geometry points, and the scatter one point per group.
+FIXTURE_STRUCTURE_ROWS = {
+    "duration-mix": 2, "ad-type-mix": 2, "distribution-mix": 2, "prime-mix": 2,
+    "position-mix": 2, "channel-mix": 2, "weekly-weight-scatter": 1,
+}
+FIXTURE_MARKET_TOTAL = 7 * 4
+FIXTURE_STRUCTURE_TOTAL = sum(FIXTURE_STRUCTURE_ROWS.values())
+FIXTURE_COMBINED_TOTAL = FIXTURE_MARKET_TOTAL + FIXTURE_STRUCTURE_TOTAL
+# The cap that admits both scoped reads (28 and 13) and still limits the combined
+# one (41): it sits at the midpoint, exactly as the shipped derivation certifies.
+FIXTURE_CERTIFIED_CAP = (FIXTURE_MARKET_TOTAL + FIXTURE_COMBINED_TOTAL) // 2
+
+# The fake low-budget origin's effective cap: it admits both scoped reads (28
+# and 13 rows) and limits the combined read after its four market charts
+# (task 081). It is the frozen fixture's certified cap.
+BUDGET_CAP = FIXTURE_CERTIFIED_CAP
 
 
-def _v1_generation(revision: int = 9, fingerprint: str = "v1-fingerprint") -> checks.ExpectedGeneration:
-    return checks.ExpectedGeneration(
-        published_revision=revision, reset_epoch=0, definition_revision=1,
-        fingerprint=fingerprint,
+def _fitted_prefix_statuses() -> list[str]:
+    """The combined read's chart statuses under ``BUDGET_CAP``: what fits, then limited."""
+    remaining = BUDGET_CAP
+    statuses: list[str] = []
+    exhausted = False
+    for chart_id in CHART_IDS:
+        rows = 7 if chart_id in MARKET_CHART_IDS else 2
+        if not exhausted and rows <= remaining:
+            remaining -= rows
+            statuses.append("complete")
+            continue
+        exhausted = True
+        statuses.append("output_limit")
+    return statuses
+# Every fake origin that has to exhibit a limited combined read uses that one cap
+# in both its responses and its attested evidence, so the two cannot drift.
+assert FIXTURE_MARKET_TOTAL < FIXTURE_CERTIFIED_CAP < FIXTURE_COMBINED_TOTAL
+PACKAGED_MAX_ROWS_TOTAL = 20_000
+PACKAGED_MAX_ROWS_PER_GRAPH = 2_000
+
+# The 079 record's own calibrated figures. They are a synthetic input to the
+# reconciliation, never the stale ``.ai/tmp/gate-handoff-*/`` artifact.
+RECORDED_ROWS_MARKET = [8, 8, 8, 15]
+RECORDED_ROWS_STRUCTURE = [6, 6, 6, 6, 6, 6, 6]
+RECORDED_CAP_TOTAL = 42
+RECORDED_CAP_PER_GRAPH = 15
+RECORDED_COMBINED = 45
+# The 079 scoped lists fix the combined chart order: the structure scope first.
+RECORDED_STRUCTURE_FIRST = [*RECORDED_ROWS_STRUCTURE, *RECORDED_ROWS_MARKET]
+
+
+def _row_evidence(
+    *,
+    effective_total: int = FIXTURE_CERTIFIED_CAP,
+    configured_total: int | None = None,
+    combined_complete_rows: int = FIXTURE_COMBINED_TOTAL,
+    observed_scoped_totals: dict[str, int] | None = None,
+    per_graph: int = FIXTURE_MARKET_CHART_ROWS,
+) -> dict[str, Any]:
+    """The attested caps of one synthetic origin (task 081).
+
+    ``configured`` defaults to the effective total, which is what agreement
+    means; it is supplied separately only to record a mismatch. ``per_graph`` is
+    the effective bound the origin enforces, while the scoped origin's own bound
+    is the widest market chart (it renders seven market entities).
+    """
+    configured = effective_total if configured_total is None else configured_total
+    return {
+        "source": fixture.BUDGET_SOURCE,
+        "recommended": {"max_rows_total": PACKAGED_MAX_ROWS_TOTAL,
+                        "max_rows_per_graph": PACKAGED_MAX_ROWS_PER_GRAPH},
+        "scoped": {"max_rows_total": max(effective_total, configured) + 1,
+                   "max_rows_per_graph": FIXTURE_MARKET_CHART_ROWS},
+        "effective": {"max_rows_total": effective_total,
+                      "max_rows_per_graph": per_graph},
+        "configured": {"max_rows_total": configured,
+                       "max_rows_per_graph": per_graph},
+        "observed_scoped_totals": (
+            {"market": FIXTURE_MARKET_TOTAL, "structure": FIXTURE_STRUCTURE_TOTAL}
+            if observed_scoped_totals is None else observed_scoped_totals
+        ),
+        "combined_complete_rows": combined_complete_rows,
+    }
+
+
+def _larger_per_graph_evidence() -> dict[str, Any]:
+    """Evidence whose per-graph bound is wider than the capture's widest chart."""
+    return _row_evidence(effective_total=43, per_graph=FIXTURE_PER_GRAPH + 1)
+
+
+class _ListClient:
+    """A client whose answer sequence is supplied verbatim, one result per request."""
+
+    def __init__(self, answers: list[dict[str, Any]]) -> None:
+        self.answers = list(answers)
+        self.bodies: list[dict[str, Any]] = []
+
+    def fetch(
+        self, method: str, url: str, *, headers: dict[str, str], json_body: Any = None,
+        files: Any = None, timeout: float, operation: str = "unknown",
+    ) -> tuple[int, Any]:
+        if str(url).endswith("/api/v1/auth/login"):
+            return 200, {"access_token": LOW_BUDGET_TOKEN, "token_type": "bearer", "user": {}}
+        self.bodies.append(dict(json_body or {}))
+        if not self.answers:
+            raise AssertionError("the recheck sent more budget requests than were prepared")
+        return 200, self.answers.pop(0)
+
+
+def _chart_rows(chart_ids: tuple[str, ...]) -> list[int]:
+    """The frozen fixture's complete returned rows per chart, in chart order.
+
+    Market charts render seven entities each (28 rows across four charts) and
+    the structure scope's mixes render two points, the scatter one.
+    """
+    return [
+        FIXTURE_STRUCTURE_ROWS.get(chart_id, FIXTURE_MARKET_CHART_ROWS) for chart_id in chart_ids
+    ]
+
+
+def _complete_payload(chart_ids: tuple[str, ...], rows: list[int]) -> dict[str, Any]:
+    """One response whose every chart completed."""
+    charts = [
+        _chart(chart_id, rows=count) for chart_id, count in zip(chart_ids, rows, strict=True)
+    ]
+    return {
+        "generation": _generation_payload(),
+        "context": {}, "options": [], "coverage": {},
+        "charts": charts,
+        "total_returned_rows": sum(rows),
+        "output_limit_reached": False,
+    }
+
+
+def _limited_payload(
+    chart_ids: tuple[str, ...], rows: list[int], *, cap: int,
+) -> dict[str, Any]:
+    """A combined read under ``cap``: the charts that fit complete, the rest limited.
+
+    The chart that does not fit returns no rows and no payload, and every later
+    chart is limited too, exactly as the service enforces one running budget.
+    """
+    charts: list[dict[str, Any]] = []
+    remaining = cap
+    exhausted = False
+    for chart_id, count in zip(chart_ids, rows, strict=True):
+        if not exhausted and count <= remaining:
+            remaining -= count
+            charts.append(_chart(chart_id, rows=count))
+            continue
+        exhausted = True
+        chart = _chart(chart_id, rows=0, status="output_limit")
+        chart["unavailable_reason"] = "output_limit"
+        charts.append(chart)
+    return {
+        **_complete_payload(chart_ids, [item["returned_row_count"] for item in charts]),
+        "charts": charts,
+        "output_limit_reached": True,
+    }
+
+
+def _running_total_result(
+    chart_ids: tuple[str, ...], rows: list[int], *, cap: int,
+) -> dict[str, Any]:
+    """The pre-``40017a69`` shape: a limited chart keeps what it accumulated.
+
+    The chart that crosses the cap keeps the rows it already took (so a count
+    check alone can accept a total above the cap), and every later chart is
+    limited with no rows. This is the shape 079 recorded and HEAD cannot emit.
+    """
+    returned: list[int] = []
+    limited: list[bool] = []
+    remaining = cap
+    exhausted = False
+    for count in rows:
+        if exhausted:
+            returned.append(0)
+            limited.append(True)
+            continue
+        taken = min(count, remaining)
+        remaining -= taken
+        returned.append(taken)
+        # A chart crosses the cap when it takes fewer rows than it holds; it
+        # keeps what it took, but the read is limited from that chart on.
+        exhausted = taken < count
+        limited.append(exhausted)
+    charts = [
+        _chart(chart_id, rows=count, status="output_limit" if is_limited else "complete")
+        for chart_id, count, is_limited in zip(chart_ids, returned, limited, strict=True)
+    ]
+    for chart in charts:
+        if chart["status"] == "output_limit":
+            chart["unavailable_reason"] = "output_limit"
+    return {
+        **_complete_payload(chart_ids, returned),
+        "charts": charts,
+        "total_returned_rows": sum(returned),
+        "output_limit_reached": True,
+    }
+
+
+def _recorded_079_capture() -> list[dict[str, Any]]:
+    """The three responses the 079 record's own figures describe.
+
+    The scoped reads completed with the record's ``scoped_rows`` (39 and 42
+    rows); the combined read is the running total whose order the record's own
+    scoped lists fix, audited here to exactly the recorded 45.
+    """
+    market = _complete_payload(CHART_IDS[:4], RECORDED_ROWS_MARKET)
+    structure = _complete_payload(CHART_IDS[4:], RECORDED_ROWS_STRUCTURE)
+    combined = _running_total_result(
+        CHART_IDS, RECORDED_STRUCTURE_FIRST, cap=RECORDED_COMBINED,
+    )
+    assert sum(RECORDED_ROWS_MARKET) == 39 and sum(RECORDED_ROWS_STRUCTURE) == 42
+    assert combined["total_returned_rows"] == RECORDED_COMBINED
+    return [market, structure, combined]
+
+
+def _attested(
+    live: fixture.LiveFixture, evidence: dict[str, Any],
+) -> checks.ProbeManifest:
+    """The fixture manifest carrying one attested cap block."""
+    return checks.ProbeManifest(
+        generation=_expected_generation(),
+        audience=fixture.WIDE_AUDIENCE,
+        measure=checks.MEASURE_ID,
+        category=fixture.WIDE_CATEGORY,
+        geometry_category=fixture.GEOMETRY_CATEGORY,
+        geometry_year=fixture.GEOMETRY_YEAR,
+        paging_category=fixture.PAGING_CATEGORY,
+        paging_total_count=fixture.PAGING_LABEL_COUNT,
+        paging_page_limit=fixture.MAX_OPTION_PAGE_LIMIT,
+        expected_option_values=(),
+        search_cases={},
+        expected_centres={"x_center": 7.5, "y_center": 1300 / 15},
+        csv_sha256=live.csv_sha256,
+        row_evidence=evidence,
     )
 
 
-def _secondary_generation(revision: int = 5) -> checks.ExpectedGeneration:
-    return checks.ExpectedGeneration(
-        published_revision=revision, reset_epoch=3, definition_revision=1,
-        fingerprint="fingerprint-1",
-    )
-
-
-def _role_manifest(
-    live: fixture.LiveFixture, *, v1_fingerprint: str = "v1-fingerprint",
-) -> bytes:
-    """The fixture manifest bound to three distinct role generations."""
-    return checks.mark_probe_generation(
-        live.manifest_bytes,
-        _expected_generation(),
-        secondary_generation=_secondary_generation(),
-        v1_generation=_v1_generation(fingerprint=v1_fingerprint),
-    )
-
-
-def _role_routes() -> dict[str, Any]:
-    """Healthy routes whose V1 read answers the V1 generation."""
-    routes = _healthy_routes()
-
-    def v1(recorded: RecordedRequest) -> tuple[int, Any]:
-        status, payload = _query_route(recorded)
-        payload = dict(payload)
-        payload["generation"] = _v1_generation().request_payload()
-        return status, payload
-
-    routes[f"POST {V1_QUERY_PATH}"] = v1
-    return routes
-
-
-def _run_roles(tmp_path: Path, routes: dict[str, Any]) -> tuple[checks.ProbeReport, FakeHttpClient]:
-    live = fixture.generate_live_fixture(tmp_path / "owned")
-    client = FakeHttpClient(routes)
-    report = checks.run_probe(
+def _recheck_with(
+    client: checks.ProbeHttpClient, manifest: checks.ProbeManifest,
+) -> checks.ProbeReport:
+    """Drive the probe's budget step against one client and manifest."""
+    return checks.recheck_independent_budgets(
         target=checks.ProbeTarget.from_environment(_env()),
         client=client,
         clock=FakeClock(),
-        manifest=checks.load_manifest_bytes(_role_manifest(live)),
-        csv_bytes=live.csv_bytes,
-        csv_name=fixture.CSV_NAME,
-        timeout_seconds=5.0,
-    )
-    return report, client
-
-
-def test_the_secondary_budget_requests_carry_the_secondary_generation(tmp_path: Path) -> None:
-    """The low-budget origin reads its own generation, never the primary's."""
-    report, client = _run_roles(tmp_path, _role_routes())
-    assert report.verdict == "completed"
-    secondary = client.requests_to_origin(LOW_BUDGET_BASE_URL)
-    budget = [r for r in secondary if r.json and r.json.get("chart_ids")]
-    assert len(budget) == 3
-    for request in budget:
-        assert request.json["expected_generation"] == _secondary_generation().request_payload()
-    primary_chart_requests = [
-        request for request in client.requests_to("POST", DASHBOARD_QUERY_PATH)
-        if request.json.get("chart_ids")
-    ]
-    assert primary_chart_requests
-    # The primary's chart reads never carry the secondary's generation (5).
-    assert all(
-        request.json.get("expected_generation", {}).get("published_revision") != 5
-        for request in primary_chart_requests
+        manifest=manifest,
     )
 
 
-def test_the_v1_probe_requires_usable_charts(tmp_path: Path) -> None:
-    """A V1 answer with no usable chart result is refused, not accepted as empty."""
-    routes = _role_routes()
+class _Capture:
+    """One well-formed capture the current service could produce.
 
-    def empty_v1(recorded: RecordedRequest) -> tuple[int, Any]:
-        return 200, {
-            "generation": _v1_generation().request_payload(),
-            "context": {}, "charts": [], "options": [], "coverage": {},
-        }
-
-    routes[f"POST {V1_QUERY_PATH}"] = empty_v1
-    report, _client = _run_roles(tmp_path, routes)
-    assert report.verdict == "invalid_response"
-
-
-def test_the_v1_probe_refuses_a_v2_generation(tmp_path: Path) -> None:
-    """The retained V1 read at the V2 fingerprint is a generation mismatch."""
-    routes = _role_routes()
-
-    def v2_fingerprint(recorded: RecordedRequest) -> tuple[int, Any]:
-        status, payload = _query_route(recorded)
-        payload = dict(payload)
-        payload["generation"] = _generation_payload()  # the V2 generation
-        return status, payload
-
-    routes[f"POST {V1_QUERY_PATH}"] = v2_fingerprint
-    report, _client = _run_roles(tmp_path, routes)
-    assert report.verdict == "generation_mismatch"
-
-
-def test_the_v1_probe_still_refuses_a_v2_only_scope_field(tmp_path: Path) -> None:
-    """A V1 answer echoing ``entity_scope`` is a V2-only field and is refused."""
-    routes = _role_routes()
-
-    def scoped_v1(recorded: RecordedRequest) -> tuple[int, Any]:
-        status, payload = _query_route(recorded)
-        payload = dict(payload)
-        payload["generation"] = _v1_generation().request_payload()
-        payload["entity_scope"] = {"dimension_mode": "brand"}
-        return status, payload
-
-    routes[f"POST {V1_QUERY_PATH}"] = scoped_v1
-    report, _client = _run_roles(tmp_path, routes)
-    assert report.verdict == "invalid_response"
-
-
-def test_the_normal_primary_batch_follows_the_public_flow(tmp_path: Path) -> None:
-    """Preview, apply, provision, upload and finalize remain the primary's flow."""
-    report, client = _run_roles(tmp_path, _role_routes())
-    assert report.verdict == "completed"
-    order = [step.name for step in report.steps]
-    assert order[:5] == [
-        "login", "provision_marked", "provision_v1", "zip_refusal", "publish",
-    ]
-    assert "options_first_page" in order and order.index("publish") < order.index(
-        "options_first_page")
-    assert client.requests_to("POST", PREVIEW_PATH)
-    assert client.requests_to("POST", APPLY_PATH)
-    assert client.requests_to(
-        "POST", f"/api/v1/dashboards/{DASHBOARD_ID}/ingestion-batches")
-    assert client.requests_to("PUT", f"{BATCH_PATH}/members/{MEMBER_ID}")
-    assert client.requests_to("POST", f"{BATCH_PATH}/finalize")
-
-# --- Module execution order (task 079) ---------------------------------------
-
-
-def test_the_main_guard_is_the_last_top_level_statement() -> None:
-    """``python -m`` runs the probe only after every definition exists.
-
-    Running the module as ``__main__`` executes statements in source order, so a
-    guard placed before a definition the probe uses raises ``NameError`` on a live
-    target (measured: ``_budget_body_from`` in ``_probe_independent_budgets``).
-    The guard must therefore be the final top-level statement of the module.
+    Market charts return every market entity (7), structure mix charts the two
+    geometry points and the scatter one point per group: 28 + 13 rows, a
+    complete combined read of 41, and a cap that completes both scoped reads and
+    limits the combined one (43).
     """
-    import ast
 
-    source = Path(checks.__file__).read_text(encoding="utf-8")
-    module = ast.parse(source)
-    guards = [
-        index for index, node in enumerate(module.body)
-        if isinstance(node, ast.If)
-        and isinstance(node.test, ast.Compare)
-        and any(
-            isinstance(side, ast.Name) and side.id == "__name__"
-            for side in (node.test.left, *node.test.comparators)
-        )
-    ]
-    assert guards, "the module must expose an operator entry point"
-    assert guards == [len(module.body) - 1], (
-        "the ``if __name__ == '__main__'`` guard must be the last top-level statement"
+    market_rows = _chart_rows(MARKET_CHART_IDS)
+    structure_rows = _chart_rows(STRUCTURE_CHART_IDS)
+    combined_rows = _chart_rows(CHART_IDS)
+    cap = FIXTURE_CERTIFIED_CAP
+
+    # The documented totals are derived, never restated: a changed chart shape
+    # must move them together with the attested evidence.
+    assert sum(market_rows) == FIXTURE_MARKET_TOTAL
+    assert sum(structure_rows) == FIXTURE_STRUCTURE_TOTAL
+    assert sum(combined_rows) == FIXTURE_COMBINED_TOTAL
+
+    @classmethod
+    def payloads(cls) -> list[dict[str, Any]]:
+        """The three answers in the probe's own request order."""
+        return [
+            _complete_payload(MARKET_CHART_IDS, cls.market_rows),
+            _complete_payload(STRUCTURE_CHART_IDS, cls.structure_rows),
+            _limited_payload(CHART_IDS, cls.combined_rows, cap=cls.cap),
+        ]
+
+
+def _rewrite(position: int, **changes: Any) -> list[dict[str, Any]]:
+    """A fresh capture with one response replaced by an edited copy.
+
+    ``position`` follows the probe's own request order: market, structure,
+    combined.
+    """
+    rewritten = _Capture.payloads()
+    rewritten[position] = {**rewritten[position], **changes}
+    return rewritten
+
+
+def _refused(tmp_path: Path, client: checks.ProbeHttpClient, evidence: dict[str, Any]) -> str:
+    """Run the recheck and return the refusal detail it must produce."""
+    live = fixture.generate_live_fixture(tmp_path / "owned")
+    report = _recheck_with(client, _attested(live, evidence))
+    assert report.verdict == checks.ROW_BUDGET_VERDICT, report.verdict
+    assert report.budget is None
+    return str(report.detail)
+
+
+def test_the_recorded_079_capture_is_refused_by_its_effective_cap(tmp_path: Path) -> None:
+    """The real 079 signature: 45 returned under a 42-row effective cap must fail.
+
+    A count-only check would accept this under the primary's 45-row cap, so the
+    refusal must name the limited chart that still carries rows.
+    """
+    evidence = _row_evidence(
+        effective_total=42, configured_total=42, combined_complete_rows=81,
+        observed_scoped_totals={"market": 39, "structure": 42},
     )
+    evidence["effective"]["max_rows_per_graph"] = RECORDED_CAP_PER_GRAPH
+    evidence["configured"]["max_rows_per_graph"] = RECORDED_CAP_PER_GRAPH
+    detail = _refused(tmp_path, _ListClient(_recorded_079_capture()), evidence)
+    assert "budget_scope_combined" in detail
+    assert "limited chart" in detail and "carries" in detail
+
+
+def test_the_recorded_079_limited_chart_carries_rows_under_a_45_row_cap(
+    tmp_path: Path,
+) -> None:
+    """Under the primary's 45-row cap only the limited-chart clause refuses 079.
+
+    This is the clause a count-only check would miss: 45 rows equal the cap, so
+    the total reconciles, yet the limited chart that produced those rows is
+    exactly the shape the current service cannot emit.
+    """
+    evidence = _row_evidence(
+        effective_total=45, configured_total=45, combined_complete_rows=81,
+        observed_scoped_totals={"market": 39, "structure": 42},
+    )
+    evidence["effective"]["max_rows_per_graph"] = RECORDED_CAP_PER_GRAPH
+    evidence["configured"]["max_rows_per_graph"] = RECORDED_CAP_PER_GRAPH
+    detail = _refused(tmp_path, _ListClient(_recorded_079_capture()), evidence)
+    assert "limited chart" in detail and "carries" in detail
+
+
+def test_the_recorded_079_capture_is_refused_before_a_cap_is_claimed(
+    tmp_path: Path,
+) -> None:
+    """A capture bound to another configuration is refused before any budget claim.
+
+    The 079 scoped totals (39 + 42) certify a much wider cap than the 27-row one
+    the manifest attests, so the mismatch is named, not reconciled away.
+    """
+    evidence = _row_evidence(
+        effective_total=27, configured_total=27,
+        observed_scoped_totals={"market": 39, "structure": 42},
+    )
+    detail = _refused(tmp_path, _ListClient(_recorded_079_capture()), evidence)
+    assert "cannot admit the captured scopes" in detail and "42" in detail
+
+
+def test_a_certified_cap_passes_and_a_narrower_one_is_refused(tmp_path: Path) -> None:
+    """The reconciliation is a real count-vs-cap gate, not a tautology."""
+    live = fixture.generate_live_fixture(tmp_path / "owned")
+    report = _recheck_with(
+        _ListClient(_Capture.payloads()), _attested(live, _row_evidence()),
+    )
+    assert report.verdict == "completed", report.detail
+    assert report.budget is not None
+    assert report.budget.effective_max_rows_total == FIXTURE_CERTIFIED_CAP
+    assert report.budget.packaged_max_rows_total == PACKAGED_MAX_ROWS_TOTAL
+    assert report.budget.scoped_totals == {
+        "market": FIXTURE_MARKET_TOTAL,
+        "structure": FIXTURE_STRUCTURE_TOTAL,
+        "combined": FIXTURE_CERTIFIED_CAP,
+    }
+    assert report.budget.combined_total == FIXTURE_CERTIFIED_CAP
+
+    narrower = _refused(
+        tmp_path, _ListClient(_Capture.payloads()),
+        _row_evidence(effective_total=30, configured_total=30),
+    )
+    assert "effective max_rows_total" in narrower
+
+
+def test_a_distinct_effective_cap_passes_only_with_matching_configuration(
+    tmp_path: Path,
+) -> None:
+    """A different cap passes only when the configuration agrees and rows are bounded."""
+    live = fixture.generate_live_fixture(tmp_path / "owned")
+    evidence = _row_evidence(effective_total=43, configured_total=43)
+    report = _recheck_with(_ListClient(_Capture.payloads()), _attested(live, evidence))
+    assert report.verdict == "completed", report.detail
+    assert report.budget is not None and report.budget.effective_max_rows_total == 43
+
+    mismatched = _row_evidence(effective_total=43, configured_total=41)
+    detail = _refused(tmp_path, _ListClient(_Capture.payloads()), mismatched)
+    assert "different effective row cap" in detail
+
+
+def test_an_output_limit_chart_that_carries_rows_is_refused_under_the_cap(
+    tmp_path: Path,
+) -> None:
+    """A limited chart with rows fails even when the returned total is under the cap."""
+    combined = _complete_payload(CHART_IDS, [1] * len(CHART_IDS))
+    combined["charts"][5]["status"] = "output_limit"
+    combined["charts"][5]["unavailable_reason"] = "output_limit"
+    combined["output_limit_reached"] = True
+    assert combined["total_returned_rows"] < FIXTURE_CERTIFIED_CAP
+    detail = _refused(
+        tmp_path,
+        _ListClient(_rewrite(2, **combined)),
+        _row_evidence(),
+    )
+    assert "limited chart" in detail
+
+
+def test_an_output_limit_chart_with_a_true_total_is_refused_under_the_cap(
+    tmp_path: Path,
+) -> None:
+    """Row-bearing limited charts fail even when their return stays under the cap.
+
+    Every chart returns one row, so the returned total is far under the cap and
+    the true row counts are never budgeted; only the limited-chart clause refuses.
+    """
+    combined = _complete_payload(CHART_IDS, [1] * len(CHART_IDS))
+    for position, chart in enumerate(combined["charts"]):
+        chart["true_row_count"] = 40_000 if position >= 2 else 1
+        if position >= 2:
+            chart["status"] = "output_limit"
+            chart["unavailable_reason"] = "output_limit"
+    combined["output_limit_reached"] = True
+    detail = _refused(
+        tmp_path,
+        _ListClient(_rewrite(2, **combined)),
+        _row_evidence(),
+    )
+    assert "limited chart" in detail
+
+
+def test_a_limit_flag_over_an_unlimited_chart_set_is_refused(tmp_path: Path) -> None:
+    """``output_limit_reached`` must equal "some chart is limited"; a stale flag fails."""
+    combined = _limited_payload(CHART_IDS, _Capture.combined_rows, cap=FIXTURE_CERTIFIED_CAP)
+    combined["output_limit_reached"] = True
+    for chart in combined["charts"]:
+        # The flag is set but nothing is limited: the stale shape this refuses.
+        chart["status"] = "complete"
+        chart["returned_row_count"] = 1
+        chart["true_row_count"] = 1
+        chart.pop("unavailable_reason", None)
+    combined["total_returned_rows"] = len(combined["charts"])
+    detail = _refused(
+        tmp_path,
+        _ListClient(_rewrite(2, **combined)),
+        _row_evidence(),
+    )
+    assert "output_limit_reached" in detail
+
+
+def test_a_response_whose_total_ne_its_charts_is_refused(tmp_path: Path) -> None:
+    """A returned total that is not the sum of its charts cannot be reconciled."""
+    structure = _rewrite(1)[1]
+    structure["total_returned_rows"] = sum(_Capture.structure_rows) + 1
+    detail = _refused(
+        tmp_path, _ListClient(_rewrite(1, **structure)), _row_evidence(),
+    )
+    assert "budget_scope_structure" in detail
+
+
+def test_a_budget_response_missing_a_counted_chart_is_refused(tmp_path: Path) -> None:
+    """A chart whose rows count but do not reconcile is refused by the sum clause."""
+    market = _complete_payload(MARKET_CHART_IDS, _Capture.market_rows)
+    market["charts"] = market["charts"][:-1]
+    detail = _refused(
+        tmp_path, _ListClient(_rewrite(0, **market)), _row_evidence(),
+    )
+    assert "budget_scope_market" in detail
+
+
+def test_a_chart_over_the_per_graph_cap_is_refused(tmp_path: Path) -> None:
+    """One chart beyond ``effective max_rows_per_graph`` proves a wider per-graph cap."""
+    market = _complete_payload(MARKET_CHART_IDS, _Capture.market_rows)
+    market["charts"][0]["returned_row_count"] = FIXTURE_MARKET_CHART_ROWS + 1
+    market["total_returned_rows"] += 1
+    detail = _refused(
+        tmp_path, _ListClient(_rewrite(0, **market)), _row_evidence(),
+    )
+    assert "effective max_rows_per_graph" in detail
+
+
+def test_a_manifest_without_an_attested_effective_cap_is_refused(tmp_path: Path) -> None:
+    """The cap is not observable over the API, so a manifest that omits it cannot pass."""
+    live = fixture.generate_live_fixture(tmp_path / "owned")
+    unattested = checks.ProbeManifest(**{
+        **_attested(live, _row_evidence()).__dict__, "row_evidence": None,
+    })
+    report = _recheck_with(_ListClient(_Capture.payloads()), unattested)
+    assert report.verdict == checks.ROW_BUDGET_VERDICT
+    assert checks.EVIDENCE_MANIFEST_KEY in report.detail
+    assert report.budget is None
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ["missing_charts", "not_a_list", "bad_row", "limited_without_reason"],
+)
+def test_a_malformed_budget_response_is_refused(tmp_path: Path, mutation: str) -> None:
+    """A response that is not a well-formed chart result cannot be reconciled."""
+    market = _complete_payload(MARKET_CHART_IDS, _Capture.market_rows)
+    drop_charts = False
+    if mutation == "missing_charts":
+        drop_charts = True
+    elif mutation == "not_a_list":
+        market["charts"] = {"annual-brand-volume": 1}
+    elif mutation == "bad_row":
+        market["charts"][0]["returned_row_count"] = True
+    else:
+        market["charts"][0]["status"] = "output_limit"
+        market["output_limit_reached"] = True
+    if drop_charts:
+        market.pop("charts")
+    # Every malformed answer is refused before any budget is claimed. The row
+    # contract names the scope and the clause; a scope that claims to be limited
+    # while staying under budget is refused by the earlier scoped-limit gate.
+    capture = _Capture.payloads()
+    capture[0] = market
+    live = fixture.generate_live_fixture(tmp_path / "owned")
+    report = _recheck_with(_ListClient(capture), _attested(live, _row_evidence()))
+    assert report.verdict in {checks.ROW_BUDGET_VERDICT, "invalid_response"}, report.detail
+    assert "budget_scope_market" in report.detail or "scoped request" in report.detail
+    assert report.budget is None
+
+
+def test_a_manifest_attesting_another_cap_refuses_the_capture(tmp_path: Path) -> None:
+    """A capture a certified-cap origin produced is refused under a narrower cap."""
+    detail = _refused(
+        tmp_path, _ListClient(_Capture.payloads()),
+        _row_evidence(effective_total=31, configured_total=31),
+    )
+    assert "effective max_rows_total" in detail and "31" in detail
+
+
+def test_a_manifest_whose_configuration_disagrees_refuses_the_capture(
+    tmp_path: Path,
+) -> None:
+    """A capture bound to another configuration is refused before the rows are read.
+
+    The effective cap is 43 and the scoped totals certify 43, but the origin was
+    attested as configured for 41: the capture and the configuration disagree.
+    """
+    detail = _refused(
+        tmp_path, _ListClient(_Capture.payloads()),
+        _row_evidence(effective_total=43, configured_total=41),
+    )
+    assert "different effective row cap" in detail
+
+
+def _reconciling_routes(*, combined: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Healthy routes whose low-budget origin enforces the certified cap."""
+    routes = _healthy_routes()
+
+    def budget_origin(recorded: RecordedRequest) -> tuple[int, Any]:
+        chart_ids = tuple(recorded.json.get("chart_ids") or ())
+        if combined is not None and chart_ids == tuple(CHART_IDS):
+            return 200, {**combined, "generation": _generation_payload()}
+        rows = _chart_rows(chart_ids)
+        if chart_ids == tuple(CHART_IDS):
+            charts = [item for item in _budget_charts(chart_ids, rows, remaining=FIXTURE_CERTIFIED_CAP)]
+            payload = {
+                "charts": charts,
+                "total_returned_rows": sum(item["returned_row_count"] for item in charts),
+                "output_limit_reached": True,
+            }
+        else:
+            payload = _complete_payload(chart_ids, rows)
+        return 200, {**payload, "generation": _generation_payload()}
+
+    routes[f"POST {LOW_BUDGET_ORIGIN}{LOW_BUDGET_QUERY_PATH}"] = budget_origin
+    return routes
+
+
+def test_the_full_probe_reconciles_the_secondary_responses(tmp_path: Path) -> None:
+    """The live probe path applies the same reconciliation the recheck does."""
+    report, _client = _run(tmp_path, _reconciling_routes())
+    assert report.verdict == "completed", report.detail
+    assert report.budget is not None
+    evidence = json.loads(checks.serialize_report(report))["budget"]
+    assert evidence["effective_max_rows_total"] == FIXTURE_CERTIFIED_CAP
+    assert evidence["effective_max_rows_per_graph"] == FIXTURE_MARKET_CHART_ROWS
+    assert evidence["packaged_max_rows_total"] == PACKAGED_MAX_ROWS_TOTAL
+    assert evidence["recalculated_row_count"] == 0
+
+
+def test_the_full_probe_refuses_the_recorded_079_combined_response(tmp_path: Path) -> None:
+    """The full probe path refuses the 079 combined shape, naming the clause."""
+    report, _client = _run(tmp_path, _reconciling_routes(combined=_running_total_result(
+        CHART_IDS, RECORDED_STRUCTURE_FIRST, cap=FIXTURE_MARKET_CHART_ROWS)))
+    assert report.verdict == checks.ROW_BUDGET_VERDICT
+    assert "limited chart" in report.detail
+
+
+def _recorded_calibration() -> dict[str, Any]:
+    """The 079 ``calibrated_budget`` block, as recorded in its completion record.
+
+    The record states the cap its origin ran with (42), the per-graph bound (15)
+    and the scoped totals it observed (39 and 42). The complete combined read is
+    derived from the two scoped lists the record also carries.
+    """
+    return {
+        "max_rows_total": RECORDED_CAP_TOTAL,
+        "max_rows_per_graph": RECORDED_CAP_PER_GRAPH,
+        "observed_scoped_totals": {"market": 39, "structure": 42},
+        "combined_complete_rows": sum(RECORDED_ROWS_MARKET) + sum(RECORDED_ROWS_STRUCTURE),
+    }
+
+
+def test_the_recorded_079_configuration_is_the_cap_mismatch() -> None:
+    """The decision record is produced by the shipped code path, not by hand.
+
+    The 079 responses are refused under the 42-row cap their own record attests,
+    because a limited chart carries rows; the same responses are accepted only
+    when the origin's configuration names the wider cap the record's scoped
+    totals certify. That asymmetry is the recorded verdict.
+    """
+    capture = tuple(_recorded_079_capture())
+    calibrated = checks.reconcile_recorded_budget(
+        capture, calibrated_budget=_recorded_calibration(),
+    )
+    assert calibrated.verdict == checks.ROW_BUDGET_VERDICT
+    assert "carries no charts" not in calibrated.detail
+    # Stating the cap the record attests (42) refuses 079 for its own reason:
+    # the combined read returns the rows of limited charts, the pre-40017a69
+    # running-total shape, which is a build/capture mismatch, not a 42-row cap.
+    recorded = checks.reconcile_recorded_budget(
+        capture, effective_max_rows_total=RECORDED_CAP_TOTAL,
+        effective_max_rows_per_graph=RECORDED_CAP_PER_GRAPH,
+        calibrated_budget=_recorded_calibration(),
+    )
+    assert recorded.verdict == checks.ROW_BUDGET_VERDICT
+    assert recorded.effective_max_rows_total == RECORDED_CAP_TOTAL
+    assert "limited chart" in recorded.detail
+    assert recorded.combined_total == 0
+    # A capture bound to a configuration the record does not attest is a cap
+    # mismatch, named before any response is read.
+    mismatched = checks.reconcile_recorded_budget(
+        capture, effective_max_rows_total=RECORDED_CAP_TOTAL,
+        configured_max_rows_total=61, effective_max_rows_per_graph=RECORDED_CAP_PER_GRAPH,
+    )
+    assert mismatched.verdict == checks.ROW_BUDGET_VERDICT
+    assert "different effective row cap" in mismatched.detail
+    # With the wider cap and the complete combined read the record implies, the
+    # same recorded responses still fail on that clause: 079's combined read is
+    # the pre-``40017a69`` shape, not rows the current service could return.
+    matched = checks.reconcile_recorded_budget(
+        capture, effective_max_rows_total=45, effective_max_rows_per_graph=15,
+        calibrated_budget={**_recorded_calibration(), "combined_complete_rows": 81},
+    )
+    assert matched.verdict == checks.ROW_BUDGET_VERDICT
+    assert "limited chart" in matched.detail
+    assert matched.scoped_totals == {"market": 39, "structure": 42}

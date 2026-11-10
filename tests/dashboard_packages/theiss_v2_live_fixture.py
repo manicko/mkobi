@@ -40,6 +40,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from mkobi.config import DataSettings
 from mkobi.dashboard_packages.models import DashboardPackageDefinition
 from mkobi.dashboard_packages.registry import load_dashboard_package
 from mkobi.models.dashboard_package import definition_fingerprints
@@ -945,15 +946,16 @@ def _scoped_counts(scope: BudgetScope, raw: Any, chart_ids: tuple[str, ...]) -> 
         for position, (chart_id, value) in enumerate(zip(chart_ids, raw, strict=True))
     }
 
-
 def _combined_result(raw: Any, complete_combined: int) -> None:
     """Require the combined read to be a real, properly-limited prefix.
 
-    The server enforces the row budget as a running total across charts, so a
-    combined read that trips the limit after some charts still returns the rows it
-    accumulated before the limit (``0 <= returned < complete``). Requiring zero
-    rows would be unattainable on a live server. A read that returns the complete
-    set (``returned >= complete``) never tripped the limit and cannot certify it.
+    Since ``40017a69`` a chart that does not fit the remaining budget is refused
+    with no rows and consumes nothing, so a limited chart never carries rows: the
+    charts that fit stay complete and every later chart is limited with zero rows
+    (``0 <= returned < complete``). A read that returns the complete set
+    (``returned >= complete``) never tripped the limit and cannot certify it, and
+    a limited chart that carries rows is the pre-``40017a69`` running-total shape
+    the current service cannot emit.
     """
     if not isinstance(raw, dict):
         raise RowBudgetRefused(f"{BudgetScope.COMBINED.value} result is missing")
@@ -969,6 +971,18 @@ def _combined_result(raw: Any, complete_combined: int) -> None:
             f"{BudgetScope.COMBINED.value} returned {returned} rows of a complete "
             f"{complete_combined}-row set; the read was not limited"
         )
+    charts = raw.get("charts")
+    if isinstance(charts, list):
+        for chart in charts:
+            if not isinstance(chart, dict) or chart.get("status") != "output_limit":
+                continue
+            rows = chart.get("returned_row_count")
+            if rows:
+                raise RowBudgetRefused(
+                    f"{BudgetScope.COMBINED.value} limited chart {chart.get('chart_id')} "
+                    f"carries {rows} rows; a chart the service refuses with output_limit "
+                    "returns no rows and consumes nothing"
+                )
 
 
 
@@ -1015,6 +1029,132 @@ def _probe_chart_sets() -> dict[BudgetScope, tuple[str, ...]]:
 
     return {BudgetScope.MARKET: probe.MARKET_CHART_IDS,
             BudgetScope.STRUCTURE: probe.STRUCTURE_CHART_IDS}
+
+
+# The manifest key that attests the cap the probe reconciles every budget
+# response against (task 081). The response model exposes no cap, so the probe
+# reads it here and refuses a manifest that does not carry it.
+DASHBOARD_ROW_EVIDENCE = "dashboard_row_evidence"
+
+# The probe budget requests are read on the low-budget origin, whose total is one
+# below the primary origin's; the remaining headroom budget proves the limit is
+# reached by the combined read, not by an unexpectedly wide scoped one.
+BUDGET_CONFIGURED_SLACK = 20
+
+
+def dashboard_row_evidence(budget: RowBudget) -> dict[str, Any]:
+    """The recommended, scoped and effective caps of one calibrated interval.
+
+    The API never reports its own cap, so preparation records it here:
+
+    * ``recommended`` -- the packaged ``DataSettings`` defaults, never a proof;
+    * ``scoped`` -- the primary origin's total (one row above the effective one)
+      and the observed per-graph bound;
+    * ``effective`` -- the cap the probe's own budget requests are read under,
+      which is the certified cap of :func:`configured_max_rows_total`;
+    * ``configured`` -- the same certified cap, derived independently from the
+      observed scoped totals; it must equal ``effective`` or the capture and the
+      configuration disagree and the probe refuses it.
+    * ``combined_complete_rows`` -- what every chart would return, so the
+      combined read must stay below it to prove it was limited.
+    """
+    configured_total = configured_max_rows_total(budget)
+    # The budget requests are read on the low-budget origin, so the certified cap
+    # is that origin's effective cap; a scoped cap one row higher is what the
+    # same primary would be configured with, measured only against the raw rows.
+    effective_total = configured_total
+    return {
+        "source": budget.source,
+        "recommended": {
+            "max_rows_total": DataSettings().max_rows_total,
+            "max_rows_per_graph": DataSettings().max_rows_per_graph,
+        },
+        "scoped": {
+            "max_rows_total": effective_total + 1,
+            "max_rows_per_graph": budget.max_rows_per_graph,
+        },
+        "effective": {
+            "max_rows_total": effective_total,
+            "max_rows_per_graph": budget.max_rows_per_graph,
+        },
+        "configured": {
+            "max_rows_total": configured_total,
+            "max_rows_per_graph": budget.max_rows_per_graph,
+        },
+        "observed_scoped_totals": dict(budget.observed_scoped_totals),
+        "combined_complete_rows": budget.combined_total,
+    }
+
+
+def configured_max_rows_total(budget: RowBudget) -> int:
+    """The cap a capture certifies: enough for every scoped read, below the combined one.
+
+    The midpoint of the certified interval, so the cap sits above the larger
+    scoped total and keeps the remaining headroom below the combined total. The
+    first chart of the smaller scope must also fit into that headroom, or the
+    combined read would never reach the smaller scope at all: a capture that
+    cannot do both is refused rather than projected onto a cap it cannot prove.
+    """
+    totals = budget.observed_scoped_totals
+    if not totals or max(totals.values()) <= 0:
+        raise RowBudgetRefused("the interval records no observed scoped totals")
+    larger = max(totals.values())
+    combined = budget.combined_total
+    cap = (larger + combined) // 2
+    headroom = combined - cap
+    # The headroom must fit at least one chart of the smaller scope, or the
+    # combined read would never reach it and the limit would prove nothing.
+    smallest_chart = min(budget.chart_counts.values() or [budget.max_rows_per_graph])
+    if headroom < min(BUDGET_CONFIGURED_SLACK, smallest_chart):
+        raise RowBudgetRefused(
+            f"the larger scoped total ({larger}) leaves only {headroom} rows below the "
+            f"complete combined total ({combined}); no cap can limit the combined read "
+            "there"
+        )
+    return cap
+
+
+def dashboard_row_evidence_from_record(record: dict[str, Any]) -> dict[str, Any]:
+    """The same evidence read back from a recorded calibration (for reconciliation).
+
+    ``record`` is the sanitized ``calibrated_budget`` block a capture recorded
+    (``max_rows_total``, ``max_rows_per_graph`` and ``observed_scoped_totals``).
+    It is read, validated and projected; it is never a live measurement here.
+    """
+    if not isinstance(record, dict):
+        raise RowBudgetRefused("the recorded calibration is not an object")
+    for key in ("max_rows_total", "max_rows_per_graph"):
+        value = record.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise RowBudgetRefused(f"the recorded calibration carries no usable {key}")
+    totals = record.get("observed_scoped_totals")
+    if not isinstance(totals, dict) or not totals:
+        raise RowBudgetRefused("the recorded calibration carries no observed scoped totals")
+    observed = {}
+    for name, value in totals.items():
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise RowBudgetRefused(f"the recorded scoped total {name!r} is not a positive row count")
+        observed[str(name)] = value
+    interval = RowBudget(
+        max_rows_total=record["max_rows_total"],
+        max_rows_per_graph=record["max_rows_per_graph"],
+        chart_counts={},
+        source=BUDGET_SOURCE,
+        observed_scoped_totals=observed,
+    )
+    evidence = dashboard_row_evidence(interval)
+    # A record states what its origin was configured for, not what a new
+    # derivation would certify: all three attested caps are the recorded one, so
+    # the capture is reconciled against exactly the configuration it recorded
+    # and a later derivation cannot silently widen or narrow it.
+    recorded = {
+        "max_rows_total": record["max_rows_total"],
+        "max_rows_per_graph": record["max_rows_per_graph"],
+    }
+    evidence["scoped"] = dict(recorded)
+    evidence["effective"] = dict(recorded)
+    evidence["configured"] = dict(recorded)
+    return evidence
 
 
 def _per_graph_minimum(counts: list[int]) -> int:
@@ -1433,9 +1573,19 @@ def _handoff_document(
 
 
 def _budget_document(budget: RowBudget) -> dict[str, Any]:
-    """The measured interval and its provenance, as every handoff document records it."""
+    """The measured interval and its provenance, as every handoff document records it.
+
+    The recommended packaged defaults and the scoped/effective caps are recorded
+    separately: only the effective pair is attested and reconciled, and the
+    preconditions refuse the document when the two disagree (task 081).
+    """
+    evidence = dashboard_row_evidence(budget)
     return {
         **_budget_bounds(budget),
+        "recommended": evidence["recommended"],
+        "scoped": evidence["scoped"],
+        "effective": evidence["effective"],
+        "configured": evidence["configured"],
         "env": {"max_rows_total": "DATA__MAX_ROWS_TOTAL",
                 "max_rows_per_graph": "DATA__MAX_ROWS_PER_GRAPH"},
     }
@@ -1895,6 +2045,33 @@ def _preconditions_problems(
             )
     if fixture_budget.get("source") != BUDGET_SOURCE:
         problems.append("the fixture budget must record its observed source")
+    declared_effective = declared_budget.get("effective") or {}
+    declared_scoped = declared_budget.get("scoped") or {}
+    declared_configured = declared_budget.get("configured") or {}
+    if declared_effective.get("max_rows_total") != (
+        declared_configured.get("max_rows_total")
+    ):
+        problems.append(
+            "the effective row cap must be the cap the observed scoped totals certify"
+        )
+    if declared_effective != {
+        "max_rows_total": declared_effective.get("max_rows_total"),
+        "max_rows_per_graph": declared_effective.get("max_rows_per_graph"),
+    } or set(declared_effective) != {"max_rows_total", "max_rows_per_graph"}:
+        problems.append("the effective row cap must name exactly its total and per-graph bound")
+    if declared_scoped.get("max_rows_total") != (
+        declared_effective.get("max_rows_total", 0) + 1
+    ):
+        problems.append("the scoped row cap must be one row above the effective one")
+    if declared_configured != declared_effective:
+        problems.append(
+            "the capture is bound to a different effective row cap than the configuration; "
+            "the probe would refuse every budget response"
+        )
+    if (declared_budget.get("recommended") or {}) == declared_effective:
+        problems.append(
+            "the recommended packaged defaults cannot stand in for the effective row cap"
+        )
     return problems
 
 def prepare_presentation_fixture(
@@ -1978,12 +2155,16 @@ def prepare_presentation_fixture(
     published_manifest = owned / PUBLISHED_MANIFEST_NAME
     published_manifest.write_bytes(live.manifest_bytes)
     probe_manifest = owned / PROBE_MANIFEST_NAME
-    probe_manifest.write_bytes(bind_generation(
+    # The API exposes no row cap, so the probe manifest attests it: the probe
+    # refuses to reconcile budget responses against a missing one (task 081).
+    probe_document = json.loads(bind_generation(
         live.manifest_bytes,
         roles.primary.as_payload(),
         secondary_generation=roles.secondary.as_payload(),
         v1_generation=roles.v1.as_payload(),
     ))
+    probe_document[DASHBOARD_ROW_EVIDENCE] = dashboard_row_evidence(budget)
+    probe_manifest.write_bytes(_serialize_manifest(probe_document))
 
     handoff_path = owned / "handoff.json"
     handoff_bytes = _serialize_manifest(_handoff_document(

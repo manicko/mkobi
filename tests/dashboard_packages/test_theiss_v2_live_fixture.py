@@ -676,6 +676,9 @@ class _CaptureClient:
         self.rows = rows
         self.bodies: list[dict[str, Any]] = []
         self.last_combined: dict[str, Any] = {}
+        # The finite cap this client serves under, from the same evidence the
+        # manifest attests (task 081); every chart consumes from one budget.
+        self.max_rows_total = _capture_row_evidence(rows)["configured"]["max_rows_total"]
 
     def fetch(
         self, method: str, url: str, *, headers: dict[str, str], json_body: Any = None,
@@ -706,43 +709,63 @@ class _CaptureClient:
         }
 
     def _complete(self, chart_ids: list[str], rows: dict[str, int]) -> dict[str, Any]:
-        charts = [
-            {"chart_id": chart_id, "status": "complete", "returned_row_count": rows[chart_id]}
-            for chart_id in chart_ids
-        ]
-        return {
-            **self._envelope(self.bodies[-1]),
-            "charts": charts,
-            "total_returned_rows": sum(item["returned_row_count"] for item in charts),
-            "output_limit_reached": False,
-        }
-
-    def _limited(self, chart_ids: list[str], returned_total: int | None = None) -> dict[str, Any]:
-        """A combined read that trips the row budget as a running total.
-
-        The server keeps accumulating rows per chart until the total is exceeded,
-        so the returned charts are a prefix: the first charts are complete and the
-        rest carry zero rows. ``returned_total`` defaults to half the complete set,
-        a proper prefix of the captured rows.
-        """
-        if returned_total is None:
-            complete = sum(sum(counts.values()) for counts in self.rows.values())
-            returned_total = max(complete // 2, 1)
-        remaining = returned_total
+        """One read under the finite cap: a chart that does not fit returns nothing."""
         charts: list[dict[str, Any]] = []
+        remaining = self.max_rows_total
         for chart_id in chart_ids:
-            rows = min(remaining, 15)
-            remaining -= rows
+            wanted = rows[chart_id]
+            if wanted <= remaining:
+                remaining -= wanted
+                charts.append({
+                    "chart_id": chart_id, "status": "complete",
+                    "returned_row_count": wanted, "true_row_count": wanted,
+                })
+                continue
             charts.append({
-                "chart_id": chart_id,
-                "status": "output_limit" if rows else "skipped",
-                "returned_row_count": rows,
-                "true_row_count": 40_000,
+                "chart_id": chart_id, "status": "output_limit",
+                "returned_row_count": 0, "true_row_count": wanted,
+                "unavailable_reason": "output_limit",
             })
         return {
             **self._envelope(self.bodies[-1]),
             "charts": charts,
-            "total_returned_rows": returned_total,
+            "total_returned_rows": sum(item["returned_row_count"] for item in charts),
+            "output_limit_reached": any(
+                item["status"] == "output_limit" for item in charts),
+        }
+
+    def _limited(self, chart_ids: list[str]) -> dict[str, Any]:
+        """A combined read the current service can return: one running budget.
+
+        Since ``40017a69`` each chart consumes its rows from one running budget
+        and a chart that does not fit is refused with no rows *and no payload*,
+        so the charts that fit stay complete, the first that does not fit is
+        limited, and every later chart is limited too with zero rows.
+        """
+        rows_by_id = {chart_id: count for counts in self.rows.values()
+                      for chart_id, count in counts.items()}
+        charts: list[dict[str, Any]] = []
+        remaining = self.max_rows_total
+        exhausted = False
+        for chart_id in chart_ids:
+            wanted = rows_by_id[chart_id]
+            if not exhausted and wanted <= remaining:
+                remaining -= wanted
+                charts.append({
+                    "chart_id": chart_id, "status": "complete",
+                    "returned_row_count": wanted, "true_row_count": wanted,
+                })
+                continue
+            exhausted = True
+            charts.append({
+                "chart_id": chart_id, "status": "output_limit",
+                "returned_row_count": 0, "true_row_count": wanted,
+                "unavailable_reason": "output_limit",
+            })
+        return {
+            **self._envelope(self.bodies[-1]),
+            "charts": charts,
+            "total_returned_rows": sum(item["returned_row_count"] for item in charts),
             "output_limit_reached": True,
         }
 
@@ -768,7 +791,45 @@ def _capture_manifest(generation: dict[str, object]) -> probe.ProbeManifest:
         search_cases={},
         expected_centres={"x_center": 7.5, "y_center": 1300 / 15},
         csv_sha256="",
+        # The API exposes no cap, so the synthetic capture is bound to the cap
+        # the operator would have configured (task 081).
+        row_evidence=_capture_row_evidence(),
     )
+
+
+def _capture_row_evidence(
+    rows: dict[str, dict[str, int]] | None = None,
+) -> dict[str, Any]:
+    """The attested cap of the synthetic capture, derived like the real handoff.
+
+    The capture rows are the *observed* scoped rows. They are turned into the
+    interval the shipped derivation would produce (larger scoped total as the
+    scoped cap, the observed largest chart as the per-graph bound) and projected
+    through :func:`fixture.dashboard_row_evidence`, so the synthetic capture is
+    bound to exactly what preparation would write.
+    """
+    captured = rows or {"market": dict(CAPTURE_ROWS_MARKET),
+                        "structure": dict(CAPTURE_ROWS_STRUCTURE)}
+    chart_counts = {chart_id: count for counts in captured.values() for chart_id, count in counts.items()}
+    totals = {name: sum(counts.values()) for name, counts in captured.items()}
+    interval = fixture.RowBudget(
+        max_rows_total=max(totals.values()),
+        max_rows_per_graph=fixture._per_graph_minimum(list(chart_counts.values())),
+        chart_counts=chart_counts,
+        source=fixture.BUDGET_SOURCE,
+        observed_scoped_totals=totals,
+    )
+    evidence = fixture.dashboard_row_evidence(interval)
+    # The synthetic client serves every budget body under one finite cap, which
+    # is the effective cap this capture was read under: those two must agree or
+    # the capture is bound to a configuration it was not read under.
+    effective = evidence["configured"]
+    evidence["effective"] = dict(effective)
+    evidence["scoped"] = {
+        "max_rows_total": effective["max_rows_total"] + 1,
+        "max_rows_per_graph": effective["max_rows_per_graph"],
+    }
+    return evidence
 
 
 def _capture(
@@ -839,21 +900,25 @@ def test_the_interval_derivation_is_independent_of_the_packaged_defaults() -> No
     """A small capture derives a small interval: no packaged default leaks in."""
     rows = {
         "market": {chart_id: 5 for chart_id in probe.MARKET_CHART_IDS},
-        "structure": {chart_id: 9 for chart_id in probe.STRUCTURE_CHART_IDS},
+        "structure": {chart_id: 4 for chart_id in probe.STRUCTURE_CHART_IDS},
     }
     results, _client, _manifest = _capture(rows=rows)
     interval = fixture.derive_row_budget(results)
-    assert interval.max_rows_per_graph == 9
-    # Structure (7 x 9 = 63) is the larger scope, still below the combined 83 rows.
-    assert interval.max_rows_total == 63
-    assert 63 <= interval.max_rows_total < 20 + 63
+    assert interval.max_rows_per_graph == 5
+    # Structure (7 x 4 = 28) is the larger scope and stays below the combined 48 rows.
+    assert interval.max_rows_total == 28
+    assert interval.combined_total == 48
+    assert interval.max_rows_total < interval.combined_total
     # The packaged default would be "genuinely" below the combined total too, so
     # the proof is that the interval tracks the capture.
     smaller_results, _client2, _manifest2 = _capture(rows={
         "market": {chart_id: 3 for chart_id in probe.MARKET_CHART_IDS},
-        "structure": {chart_id: 4 for chart_id in probe.STRUCTURE_CHART_IDS},
+        "structure": {chart_id: 2 for chart_id in probe.STRUCTURE_CHART_IDS},
     })
-    assert fixture.derive_row_budget(smaller_results).max_rows_total < interval.max_rows_total
+    smaller = fixture.derive_row_budget(smaller_results)
+    assert smaller.max_rows_per_graph == 3
+    assert smaller.max_rows_total == 14
+    assert smaller.max_rows_total < interval.max_rows_total
 
 
 @pytest.mark.parametrize(
@@ -919,12 +984,14 @@ def test_a_bad_capture_cannot_certify_a_budget(mutation: str, reason: str | None
         fixture.derive_row_budget(results, expected_generation=CAPTURE_GENERATION)
 
 
-def test_a_running_total_combined_read_is_accepted() -> None:
-    """A limited combined read that returns the rows it accumulated still certifies.
+def test_a_running_total_combined_read_is_refused() -> None:
+    """A limited combined read that returns accumulated rows cannot certify (task 081).
 
-    The server accumulates rows per chart until the budget trips, so the combined
-    read returns a proper prefix (rows ``8, 8, 8, 15, 6, 0, ...`` — 45 of 101 200),
-    never zero. Requiring zero would refuse what a live server actually produces.
+    ``40017a69`` made a chart that does not fit the remaining budget return zero
+    rows *and* consume nothing, so a limited chart never carries rows. The
+    running-total prefix (``8, 8, 8, 15, 6, 0, ...`` — 45) is the semantics of the
+    build before that commit; accepting it would certify a capture the current
+    service cannot produce and would pass the exact 45-under-42 shape 079 recorded.
     """
     results, _client, manifest = _capture()
     running_total = [8, 8, 8, 15, 6, 0, 0, 0, 0, 0, 0]
@@ -937,19 +1004,51 @@ def test_a_running_total_combined_read_is_accepted() -> None:
             for chart_id, rows in zip(probe.MARKETS_PLUS_STRUCTURE, running_total, strict=True)
         ],
     }
-    interval = fixture.derive_row_budget(results, expected_generation=CAPTURE_GENERATION)
     complete = sum(CAPTURE_ROWS_MARKET.values()) + sum(CAPTURE_ROWS_STRUCTURE.values())
     assert sum(running_total) == 45 < complete
-    assert max(interval.observed_scoped_totals.values()) <= interval.max_rows_total < complete
-    # The same capture still calibrates through the probe's own recheck.
-    calibrated = fixture.calibrate_row_budget(
-        target=_capture_target(), client=_CaptureClient({
+    with pytest.raises(fixture.RowBudgetRefused, match="limited chart"):
+        fixture.derive_row_budget(results, expected_generation=CAPTURE_GENERATION)
+    # The probe's own recheck refuses the same shape before any interval is derived.
+    refused = probe.recheck_independent_budgets(
+        target=_capture_target(), client=_RunningTotalCombined({
             "market": dict(CAPTURE_ROWS_MARKET),
             "structure": dict(CAPTURE_ROWS_STRUCTURE),
         }),
-        clock=_FrozenClock(), manifest=manifest, results=results,
+        clock=_FrozenClock(), manifest=manifest,
     )
-    assert calibrated.recheck.verdict == "completed"
+    assert refused.verdict == probe.ROW_BUDGET_VERDICT
+    assert "limited chart" in refused.detail
+    with pytest.raises(fixture.RowBudgetRefused, match="recheck"):
+        fixture.calibrate_row_budget(
+            target=_capture_target(), client=_RunningTotalCombined({
+                "market": dict(CAPTURE_ROWS_MARKET),
+                "structure": dict(CAPTURE_ROWS_STRUCTURE),
+            }),
+            clock=_FrozenClock(), manifest=manifest, results=results,
+        )
+
+
+class _RunningTotalCombined(_CaptureClient):
+    """A capture client whose combined read keeps the rows of limited charts."""
+
+    def _limited(self, chart_ids: list[str], returned_total: int | None = None) -> dict[str, Any]:
+        if returned_total is None:
+            returned_total = 45
+        remaining = returned_total
+        charts: list[dict[str, Any]] = []
+        for chart_id in chart_ids:
+            rows = min(remaining, 15)
+            remaining -= rows
+            charts.append({
+                "chart_id": chart_id, "status": "output_limit",
+                "returned_row_count": rows, "true_row_count": 40_000,
+            })
+        return {
+            **self._envelope(self.bodies[-1]),
+            "charts": charts,
+            "total_returned_rows": returned_total,
+            "output_limit_reached": True,
+        }
 
 
 def test_a_combined_read_that_returns_the_full_set_is_refused() -> None:
@@ -1272,17 +1371,116 @@ def test_probe_manifest_is_bound_and_the_published_copy_stays_the_002_manifest(
     assert probe["secondary_generation"] == SYNTHETIC_GENERATION
     assert probe["v1_generation"]["fingerprint"] == V1_THEISS_FINGERPRINTS[0]
     assert probe["fingerprints"] == published["fingerprints"]
+    # The probe manifest also attests the effective row cap (task 081); the
+    # published copy stays the 002 manifest and carries no such block.
+    assert "dashboard_row_evidence" in probe
+    assert "dashboard_row_evidence" not in published
     assert fixture.bind_generation(
         handoff.published_manifest_path.read_bytes(),
         SYNTHETIC_GENERATION,
         secondary_generation=handoff.binding.roles.secondary.as_payload(),
         v1_generation=handoff.binding.roles.v1.as_payload(),
-    ) == handoff.manifest_path.read_bytes()
+    ) == json.dumps(
+        {
+            key: value for key, value in probe.items()
+            if key != "dashboard_row_evidence"
+        },
+        indent=2, sort_keys=True,
+    ).encode("utf-8") + b"\n"
     # Nothing that is not the fixture and the role generations differs.
     published.pop("generation", None)
     for key in ("generation", "secondary_generation", "v1_generation"):
         probe.pop(key)
+    probe.pop("dashboard_row_evidence", None)
     assert probe == published
+
+
+def test_dashboard_row_evidence_separates_recommended_from_effective() -> None:
+    """The recommended defaults never stand in for the effective cap (task 081).
+
+    The effective cap is not observable over the API, so the fixture records it
+    and the manifest attests it, kept apart from the packaged defaults:
+
+    * ``recommended`` -- the packaged ``DataSettings`` defaults, never a proof;
+    * ``effective`` -- the cap every probe budget request is read under, which is
+      the cap the observed scoped totals certify (``configured_max_rows_total``);
+    * ``scoped`` -- the same cap one row higher, as the primary origin would be
+      configured; and ``configured`` -- the same certified cap, derived again.
+    """
+    budget = fixture.derive_row_budget(_capture()[0])
+    evidence = fixture.dashboard_row_evidence(budget)
+    certified = fixture.configured_max_rows_total(budget)
+    assert evidence["recommended"] == {
+        "max_rows_total": DataSettings().max_rows_total,
+        "max_rows_per_graph": DataSettings().max_rows_per_graph,
+    }
+    assert evidence["effective"] == {
+        "max_rows_total": certified,
+        "max_rows_per_graph": budget.max_rows_per_graph,
+    }
+    assert evidence["configured"] == evidence["effective"]
+    assert evidence["scoped"] == {
+        "max_rows_total": certified + 1,
+        "max_rows_per_graph": budget.max_rows_per_graph,
+    }
+    assert budget.max_rows_total <= certified < budget.combined_total
+    assert evidence["effective"] != evidence["recommended"]
+
+
+def test_the_effective_cap_derives_from_the_recorded_079_calibration() -> None:
+    """The 079 ``calibrated_budget`` block yields the recorded effective 42/15 pair.
+
+    Recorded figures only: this is a synthetic input to the task-081
+    reconciliation, not a live capture.
+    """
+    evidence = fixture.dashboard_row_evidence_from_record(
+        {"max_rows_total": 42, "max_rows_per_graph": 15,
+         "observed_scoped_totals": {"market": 39, "structure": 42}},
+    )
+    assert evidence["scoped"] == {"max_rows_total": 42, "max_rows_per_graph": 15}
+    assert evidence["configured"] == {"max_rows_total": 42, "max_rows_per_graph": 15}
+    assert evidence["effective"] == {"max_rows_total": 42, "max_rows_per_graph": 15}
+
+
+def test_the_effective_cap_projection_refuses_a_broken_calibration() -> None:
+    """A record without a bounded interval cannot attest an effective cap."""
+    for broken in (
+        {},
+        {"max_rows_total": 0, "max_rows_per_graph": 15},
+        {"max_rows_total": 15, "max_rows_per_graph": 15},
+        {"max_rows_total": 42},
+        {"max_rows_total": 42, "max_rows_per_graph": 15,
+         "observed_scoped_totals": {"market": 50}},
+        {"max_rows_total": "42", "max_rows_per_graph": 15},
+    ):
+        with pytest.raises(fixture.RowBudgetRefused):
+            fixture.dashboard_row_evidence_from_record(broken)
+
+
+def test_the_probe_manifest_attests_the_effective_cap(tmp_path: Path, frozen_v1_zip: Path) -> None:
+    """The probe manifest carries the separation; the published copy stays the 002 one."""
+    handoff = _calibrated_handoff(tmp_path, frozen_v1_zip)
+    probe = json.loads(handoff.manifest_path.read_text(encoding="utf-8"))
+    published = json.loads(handoff.published_manifest_path.read_text(encoding="utf-8"))
+    evidence = probe["dashboard_row_evidence"]
+    certified = fixture.configured_max_rows_total(handoff.budget)
+    assert evidence["effective"]["max_rows_total"] == certified
+    assert evidence["configured"]["max_rows_total"] == certified
+    assert evidence["scoped"]["max_rows_total"] == certified + 1
+    assert evidence["recommended"] == {
+        "max_rows_total": DataSettings().max_rows_total,
+        "max_rows_per_graph": DataSettings().max_rows_per_graph,
+    }
+    assert "dashboard_row_evidence" not in published
+    # The separated limits are also recorded on the handoff and its preconditions.
+    for path in (handoff.handoff_path, handoff.probe_preconditions):
+        document = json.loads(path.read_text(encoding="utf-8"))
+        assert document["budget"]["effective"] == evidence["effective"]
+        assert document["budget"]["recommended"] == evidence["recommended"]
+    # Running preparation twice still produces identical evidence.
+    again = _calibrated_handoff(tmp_path / "second", frozen_v1_zip)
+    assert json.loads(again.manifest_path.read_text(encoding="utf-8"))[
+        "dashboard_row_evidence"] == evidence
 
 
 def test_the_handoff_is_repeatable(tmp_path: Path, frozen_v1_zip: Path) -> None:
