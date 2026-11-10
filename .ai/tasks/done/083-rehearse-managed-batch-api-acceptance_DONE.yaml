@@ -84,15 +84,41 @@ implementation:
     - "ruff check tests/dashboard_packages: clean"
     - "mypy on the four changed modules: clean"
   known_issue:
-    scope: pre-existing, not introduced by 083
+    scope: FIXED (corrected 2026-11-10 by the implementor, finding D-1)
     detail: >-
-      test_theiss_v2_browser_stage starts a loopback uvicorn server whose lifespan
-      runs against the suite's global engine on a second event loop, so running it
-      after a module that has used the database terminates the pytest process
-      ("Startup failed after teardown"). It passes when run alone or first. The
-      selection above excludes it by filename; the defect belongs to task 082's
-      fixture and needs its own scoped fix.
+      The original wording here said the TestReconcilerLoop failures were
+      "pre-existing and unrelated to this batch". That claim was FALSE and is
+      withdrawn. The batch validator proved it: at the batch parent 3204e0d5,
+      tests/dashboard_packages followed by tests/test_data_worker.py leaves the
+      worker module fully green; at this commit it produced five failures. The
+      trigger is THIS module. Each rehearsal batch is terminal when a run ends,
+      and a terminal batch whose cleanup_status is not completed is a
+      cleanup_candidates row for every later reconciler tick in the process. The
+      periodic loop in tests/test_data_worker.py runs a real tick inside a ~1s
+      wall-clock budget; four leftover rehearsal batches made it spend that whole
+      budget cleaning them, so five of its tests expired.
+    fix: >-
+      The rehearsed fixture now retires its own batches through the production
+      IngestionBatchReconciler.cleanup before the module ends, and asserts none
+      remain a cleanup candidate. Two regression tests pin it
+      (test_the_rehearsal_retires_its_own_batches and
+      test_a_later_reconciler_tick_is_not_slowed_by_the_rehearsal); both fail on
+      the pre-fix fixture (4 candidates, real tick 7.795s) and pass after it
+      (0 candidates, real tick <1s). Minimal reproduction after the fix:
+      "pytest test_theiss_v2_managed_batch_rehearsal.py test_data_worker.py" =>
+      69 passed (previously 5 failed, 64 passed).
+    final_ordering_evidence:
+      minimal_repro: "pytest test_theiss_v2_managed_batch_rehearsal.py test_data_worker.py => 71 passed (before the fix: 5 failed, 64 passed)"
+      whole_session: "pytest tests/dashboard_packages tests/test_data_worker.py => 1235 passed, 3 skipped"
+      batch_selection: "pytest -k 'theiss_v2 or managed_batch or package or sizing or installed_release or wheelhouse' => 1206 passed, 3 skipped (validator baseline 1204; +2 new regression tests)"
+      theiss_selection: "pytest -k theiss => 681 passed, 3 skipped"
   boundaries:
     src_changed: false
     owned_dashboard: "a separate per-run owned synthetic dashboard; 082's browser target untouched"
     other_fixtures_preserved: true
+
+codex_review:
+  reviewed_candidate: 8d82917b plus recorded working-tree corrections
+  verdict: validation_in_progress
+  evidence_reference: .ai/plans/codex/39-theiss-batch-081-088-review.md
+  scope: API and worker rehearsal only. The independent worker-ordering rerun is pending.

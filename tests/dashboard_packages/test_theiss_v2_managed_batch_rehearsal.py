@@ -153,6 +153,15 @@ async def rehearsed(
     so the poll that follows reads a settled database rather than racing a
     background consumer. The worker gets its own unpooled factory: its coroutine
     runs on this loop, and a pooled connection from another loop would fail.
+
+    On the way out the batches this rehearsal created are **retired through the
+    real reconciler cleanup**. Every rehearsal batch is terminal when the run
+    ends, and a terminal batch with ``cleanup_status != completed`` is a
+    ``cleanup_candidates`` row for *every* later reconciler tick in this process
+    -- including the periodic loop in ``tests/test_data_worker.py``, whose real
+    tick then fetches and cleans each one inside a ~1s wall-clock budget it was
+    never sized for. Four leftover batches were enough to make five of its tests
+    fail. Leaving none behind keeps this module independent of what runs after it.
     """
     from mkobi.config import get_config
     from mkobi.workers.ingestion_batch_worker import run_ingestion_batch
@@ -165,14 +174,166 @@ async def rehearsed(
         )
 
     try:
-        return await rehearsal.rehearse(
+        result = await rehearsal.rehearse(
             rehearsal_client,
             username=rehearsal_admin[0], password=rehearsal_admin[1],
             budgets=FAST_BUDGETS, deliver=drive,
             own_name=f"{rehearsal.OWNED_DASHBOARD_NAME} {rehearsal_admin[0]}",
         )
+        await _retire_batches(result, maker)
+        return result
     finally:
         await engine.dispose()
+
+
+async def _retire_batches(result: rehearsal.Rehearsal, maker: Any) -> None:
+    """Drive the real cleanup for this rehearsal's own batches until they finish.
+
+    The reconciler's ``cleanup`` is the production path a periodic tick uses; the
+    rehearsal calls it directly for the batches it created instead of leaving them
+    for whichever module runs next.
+
+    One pass is not a guarantee: ``cleanup`` answers ``False`` and leaves the row
+    ``pending`` when a batch's staging namespace lock is still held, which is the
+    production "retry on the next tick" path. This retries a bounded number of
+    times and then fails with the ids that would have stayed behind, so a real
+    leak is reported here instead of as timeouts in another module.
+    """
+    from sqlalchemy import func, select
+
+    from mkobi.config import get_config
+    from mkobi.db.models.ingestion_batch import IngestionBatch
+    from mkobi.models.enums import IngestionCleanupStatus, IngestionBatchStatus
+    from mkobi.services.ingestion_batch_reconciliation import IngestionBatchReconciler
+
+    batch_ids = {
+        UUID(result.first.batch_id),
+        UUID(result.cancelled.batch_id),
+        UUID(result.loaded.batch_id),
+    }
+    config = get_config()
+    reconciler = IngestionBatchReconciler(config)
+    terminal = (
+        IngestionBatchStatus.COMPLETED,
+        IngestionBatchStatus.FAILED,
+        IngestionBatchStatus.CANCELLED,
+        IngestionBatchStatus.EXPIRED,
+    )
+
+    async def unfinished() -> list[UUID]:
+        async with maker() as db:
+            rows = list(await db.scalars(
+                select(IngestionBatch.id).where(
+                    IngestionBatch.id.in_(batch_ids),
+                    IngestionBatch.status.in_(terminal),
+                    IngestionBatch.cleanup_status != IngestionCleanupStatus.COMPLETED,
+                )
+            ))
+        return rows
+
+    for _attempt in range(5):
+        pending = await unfinished()
+        if not pending:
+            break
+        async with maker() as db:
+            own = list(await db.scalars(
+                select(IngestionBatch).where(IngestionBatch.id.in_(pending))
+            ))
+        for candidate in own:
+            await reconciler.cleanup(candidate, maker)
+        await asyncio.sleep(0)
+
+    remaining = await unfinished()
+    async with maker() as db:
+        total = await db.scalar(
+            select(func.count()).select_from(IngestionBatch).where(
+                IngestionBatch.id.in_(batch_ids)
+            )
+        )
+    assert int(total or 0) == len(batch_ids), "every rehearsal batch must still exist"
+    assert not remaining, (
+        f"rehearsal batches {remaining} would stay cleanup candidates and slow every "
+        "later reconciler tick in this process"
+    )
+
+
+# --- The rehearsal leaves nothing for a later reconciler tick ----------------
+
+
+async def test_the_rehearsal_retires_its_own_batches(
+    rehearsed: rehearsal.Rehearsal, rehearsal_db: Any,
+) -> None:
+    """No rehearsal batch stays a cleanup candidate after the module finishes.
+
+    A terminal batch whose ``cleanup_status`` is not ``completed`` is a
+    ``cleanup_candidates`` row for every reconciler tick in this process. The
+    periodic loop in ``tests/test_data_worker.py`` runs a **real** tick inside a
+    ~1s wall-clock budget; four leftover rehearsal batches made it spend that
+    entire budget cleaning them, so five of its tests timed out. This asserts the
+    rehearsal leaves the sweep empty, which is what makes it inert for whatever
+    runs next -- and it is the regression that would have caught the defect.
+    """
+    from sqlalchemy import func, select
+
+    from mkobi.db.models.ingestion_batch import IngestionBatch
+    from mkobi.models.enums import IngestionCleanupStatus, IngestionBatchStatus
+
+    batch_ids = {
+        UUID(rehearsed.first.batch_id),
+        UUID(rehearsed.cancelled.batch_id),
+        UUID(rehearsed.loaded.batch_id),
+    }
+    async with rehearsal_db() as db:
+        unfinished = list(await db.scalars(
+            select(IngestionBatch.id).where(
+                IngestionBatch.id.in_(batch_ids),
+                IngestionBatch.status.in_((
+                    IngestionBatchStatus.COMPLETED,
+                    IngestionBatchStatus.FAILED,
+                    IngestionBatchStatus.CANCELLED,
+                    IngestionBatchStatus.EXPIRED,
+                )),
+                IngestionBatch.cleanup_status != IngestionCleanupStatus.COMPLETED,
+            )
+        ))
+        total = await db.scalar(
+            select(func.count()).select_from(IngestionBatch).where(
+                IngestionBatch.id.in_(batch_ids)
+            )
+        )
+    assert int(total or 0) == len(batch_ids), "every rehearsal batch must still exist to inspect"
+    assert unfinished == [], (
+        "terminal rehearsal batches left as cleanup candidates; a later reconciler "
+        "tick will spend its budget cleaning them"
+    )
+
+
+async def test_a_later_reconciler_tick_is_not_slowed_by_the_rehearsal(
+    rehearsed: rehearsal.Rehearsal, rehearsal_db: Any,
+) -> None:
+    """The real tick stays far inside the worker loop's wall-clock budget.
+
+    ``tests/test_data_worker.py`` measures progress with ~200 x 5 ms yields (about
+    one second). A real tick that has candidates to clean takes seconds; with none
+    it returns immediately. This measures the production tick the periodic loop
+    actually calls, so a regression shows up here rather than as five timeouts in
+    another module.
+    """
+    import time
+
+    from mkobi.config import get_config
+    from mkobi.services.ingestion_batch_reconciliation import IngestionBatchReconciler
+
+    assert rehearsed.dashboard_id
+    started = time.monotonic()
+    recovered, cleaned = await IngestionBatchReconciler(get_config()).tick(
+        maker=rehearsal_db,
+    )
+    elapsed = time.monotonic() - started
+    assert (recovered, cleaned) == (0, 0), (
+        "the rehearsal dashboard's batches must already be retired"
+    )
+    assert elapsed < 1.0, f"one real reconciler tick took {elapsed:.3f}s"
 
 
 # --- The four movements ------------------------------------------------------

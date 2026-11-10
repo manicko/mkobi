@@ -68,3 +68,35 @@ completion:
   notes:
     - "The .mjs entry parses arguments and maps the report to an exit code; it imports node builtins and lazily imports the TypeScript inspector through a file:// URL exactly once (bare specifiers are unavailable outside the bundler)."
     - "One ambient declaration (node:crypto createHash) is the only Node import of the inspection module outside its tests; file access arrives through the typed PngInspectionFiles port."
+# Attributed correction (implementor, 2026-11-10, from the 081-088 batch
+# validation, finding D-2). The body above is the delivered 084 outcome and is
+# unchanged; this block corrects one example that did not reproduce as written.
+correction_d2:
+  what_was_wrong: >-
+    The e2e sample's pass line quoted neither the invocation nor a chart id, but
+    the batch record circulated it as "--chart-id chart-G01". "G01" is the chart
+    *code*; the artifact stores the runtime *id* "chart-H2-1.0"
+    (mkobi-g01.expected.json). With chart-G01 the CLI correctly answers
+    outcome=refusal reason=chart_id_mismatch, exit 1. The inspector is correct;
+    only the quoted example was wrong.
+  reproduced_refusal: >-
+    npm --prefix frontend run inspect:png -- --png .ai/tmp/084/e2e/mkobi-g01.png
+    --expect-snapshot .ai/tmp/084/e2e/mkobi-g01.expected.json --chart-id chart-G01
+    -> outcome=refusal reason=chart_id_mismatch ... chart_id_matches=false (exit 1)
+  corrected_command: >-
+    npm --prefix frontend run inspect:png -- --png .ai/tmp/084/e2e/mkobi-g01.png
+    --expect-snapshot .ai/tmp/084/e2e/mkobi-g01.expected.json --chart-id chart-H2-1.0
+  corrected_output: >-
+    outcome=pass sha256=8cdc4be9d00112294414930f6135c1547a19aeab9c951fed03091d472ab7d8f6
+    bytes=1277 size=16x16 bit_depth=8 colour_type=2 chunks=IHDR,IDAT,iTXt,IEND
+    itxt_occurrences=1 metadata_bytes=810
+    snapshot_sha256=26d617842150d512f47276c2ad18979bc49435180af8e537ee90636a9d8e4c12
+    snapshot_matches=true chart_id_matches=true (exit 0)
+  verified_on: 2026-11-10, this host; output matches mkobi-g01.inspection.json
+
+codex_review:
+  reviewed_candidate: 8d82917b plus recorded working-tree corrections
+  verdict: accepted_preparation_with_followups
+  evidence_reference: .ai/plans/codex/39-theiss-batch-081-088-review.md
+  scope: Independent decoder and CLI preparation. Tasks 090 and 091 fix bounded reads and evidence path
+    aliases. Browser export remains open.
