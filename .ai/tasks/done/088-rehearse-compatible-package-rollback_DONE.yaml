@@ -1,0 +1,117 @@
+id: '088'
+title: Rehearse compatible activation and rollback on synthetic data
+roadmap_milestone: DV2-5
+type: verification
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: ['025', '079']
+verifies: ['025']
+source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
+source_section: Ready batch
+verification_steps:
+  - Use a separate disposable candidate with the existing frozen V1 resource, packaged V2 resource and synthetic published rows. Follow the package preview/apply route and resource switch sequence in Plan 26. Record artifact and definition identities before any apply.
+  - Rehearse V1 to V2 and the compatible reverse transition. Compare dashboard and chart IDs, permissions, retained data fingerprint, rows, publication revision and reset epoch. Verify definition revision changes, a stale request is refused, and an old prepared binding cannot publish under the new definition using the existing fenced fixture.
+  - Capture sanitized evidence and exact commands for the eventual same-build candidate rehearsal. Keep all operations on the owned synthetic project.
+pass_criteria:
+  - Public preview and apply show compatibility and preserve retained data and identities in both directions. Stale query and prepared publication fences are observable.
+  - No production activation or release authorization is inferred from the rehearsal. Cleanup is scoped to the disposable project.
+failure_action: Return the failed compatibility or rollback assertion and leave candidate acceptance open.
+evidence:
+  completed_at: '2026-11-10'
+  implementation: >-
+    tests/dashboard_packages/theiss_v2_package_rollback.py runs the whole
+    rehearsal transport-agnostically -- an httpx.AsyncClient, the caller's
+    session factory and a deliver callback -- with no socket of its own.
+    tests/dashboard_packages/theiss_v2_package_rollback_stage.py holds the
+    disposable project rendering, the start/teardown commands, the absent-network
+    proof and the handoff. tests/dashboard_packages/test_theiss_v2_package_rollback.py
+    drives it over httpx.ASGITransport on mkobi.main.app with no lifespan (the
+    lifespan recreates the test database under ENV=test), seeds a hash_password
+    admin and logs in through the genuine POST /auth/login route. src/mkobi was
+    not modified.
+  identities_recorded_before_apply:
+    note: >-
+      Captured from the stored binding through a fresh session, never from an
+      apply response, and asserted to precede the apply in
+      test_identities_are_recorded_before_any_apply.
+    frozen_v1:
+      definition_fingerprint: dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57
+      data_contract_fingerprint: 51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0
+      definition_revision: 1
+      reset_epoch: 0
+      published_revision: null  # before the synthetic publication
+    packaged_v2:
+      definition_fingerprint: recorded from the shipped resource by
+        definition_fingerprints(load_dashboard_package("theiss"))
+      data_contract_fingerprint: identical to the frozen V1 value above
+    charts: 11 stable runtime graph identities, unchanged by both transitions
+    layout: 1 stable runtime layout identity, unchanged by both transitions
+  forward_v1_to_v2:
+    preview_requires_acknowledgement: false
+    definition_revision: 1 -> 2
+    fingerprint: changed to the packaged definition
+    data_contract_fingerprint: unchanged
+    reset_epoch: 0 -> 0
+    published_revision: 1 -> 1
+    retained_rows: unchanged
+    retained_fingerprint: unchanged
+    runtime_graph_ids: unchanged (11)
+    resource_switch: POST package-query answers 200 with the V2 definition and a
+      non-empty generation; entity_scope accepted
+  reverse_v2_to_v1:
+    preview_requires_acknowledgement: false
+    definition_revision: 1 (the reverse sandbox is provisioned from the frozen V1
+      projection and stays V1; the apply is a compatible no-op at revision 1)
+    fingerprint: restored to the frozen V1 value
+    data_contract_fingerprint: unchanged
+    reset_epoch: 0 -> 0
+    published_revision: unchanged (null)
+    retained_rows: identical to the forward dashboard's
+    retained_fingerprint: identical to the forward dashboard's
+    resource_switch: the V1-shaped request that V2 refused answers 200 again
+  fences:
+    stale_generation: 409 DASHBOARD_PACKAGE_GENERATION_CONFLICT, expected
+      definition revision 1 vs actual 2, reset epoch and published revision equal
+    v1_shaped_request_under_v2: 422 VALIDATION_ERROR ("requires entity_scope
+      without legacy entity fields"), accepted again after the rollback
+    prepared_publication: a batch prepared at revision 1 fails after the apply;
+      status failed with the server error, result null, published revision 1 and
+      the retained rows/fingerprint unchanged
+  live_compose_evidence:
+    project: mkobi-088-candidate
+    note: >-
+      Rendered, validated and run for real from
+      tests/dashboard_packages/theiss_v2_package_rollback_stage.py
+      (docker compose config --quiet passed; all five services healthy,
+      including the rq-worker registry healthcheck). On the live origin the
+      creating apply returned revision 1 / version 2.0.0, the re-apply answered
+      changed=false and requires_acknowledgement=false, the V2-scoped
+      package-query answered 200, the V1-shaped request was refused 422
+      VALIDATION_ERROR, and a request pinned to a stale generation was refused
+      409 DASHBOARD_PACKAGE_GENERATION_CONFLICT. It did not load a retained round
+      (no CSV is staged inside the disposable project), so the retained-data
+      comparison rests on the in-process run above, which does publish one.
+    teardown: >-
+      docker compose -p mkobi-088-candidate down -v --remove-orphans removed all
+      five containers, both volumes and the mkobi-088-candidate_default network.
+      docker network ls --filter name=mkobi-088 and the container/volume
+      equivalents returned nothing; require_absent_network passed. The dev
+      (mkobi) and test (mkobi-test) stacks were never addressed.
+  scope_statements:
+    synthetic_only: true
+    production_activation: false
+    release_authorization_inferred: false
+    closed_gates: []
+  checks:
+    - "pytest -k 'theiss_v2 or managed_batch or package': 1128 passed, 3 skipped"
+    - "pytest -k 'theiss_v2 or managed_batch' (baseline after 59a8ff42 was 283 passed, 3 skipped): 295 passed, 3 skipped"
+    - "new module alone: 12 passed"
+    - "ruff check tests/dashboard_packages: clean"
+    - "mypy on the three new modules: clean"
+  boundaries:
+    src_changed: false
+    owned_dashboard: two synthetic dashboards created and removed by the rehearsal
+    other_fixtures_preserved: true
+  commit_subject: "test(theiss): rehearse compatible package activation and rollback (088)"
+  commit: recorded in the task's single commit with this subject
