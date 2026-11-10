@@ -10,6 +10,8 @@
     "test": "vitest run --coverage",
     "test:watch": "vitest",
     "inspect:png": "node scripts/inspect-managed-chart-png.mjs",
+    "inspect:pdf": "node scripts/inspect-managed-dashboard-pdf.mjs",
+    "fixture:pdf": "node scripts/generate-managed-pdf-fixture.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

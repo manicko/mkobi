@@ -577,6 +577,33 @@ npm --prefix frontend run test -- src/features/dashboards/model/managedDashboard
   There is no server-side export call to make: a recipe that "exports via the
   API" does not exist and would be wrong.
 
+**Export artifact inspection (084 PNG, 085 PDF).** The artifacts are checked by
+two independent host-native inspectors with their own parsers; they import no
+production export module, so a symmetric defect in the writer cannot be imported
+with the checker. Evidence is digest/count/boolean only — no labels, no snapshot
+body, no `queryIdentity`.
+
+```powershell
+# PNG (084) — pass / refusal; exit 0 pass, 1 refusal, 3 usage/IO
+npm --prefix frontend run inspect:png -- --png <file.png> --expect-snapshot <snapshot.json> --chart-id <id> [--evidence <out.json>]
+
+# PDF (085) — build a real synthetic A3-landscape fixture with the production writer, then inspect it with Poppler
+npm --prefix frontend run fixture:pdf -- --out .ai/tmp/export/dashboard.pdf --expect .ai/tmp/export/dashboard.expect.json
+npm --prefix frontend run inspect:pdf -- --pdf .ai/tmp/export/dashboard.pdf --expect .ai/tmp/export/dashboard.expect.json --evidence .ai/tmp/export/dashboard.inspection.json
+#   exit 0 pass · 1 artifact defect · 2 typed unavailable (names the missing tool) · 3 usage/IO
+```
+
+**Poppler is absent from this host and from every image the repository builds.**
+`poppler-utils` is deliberately not added to any `Dockerfile` (every `FROM` is
+digest-pinned). On such a host `inspect:pdf` returns the typed `unavailable`
+verdict naming the first tool it could not run (`pdfinfo`), marks the checks that
+needed it `skipped`, and exits `2` — it never passes and never crashes. For a
+real check, the operator installs Poppler on `PATH` (or points
+`MKOBI_POPPLER_BIN` at a bin directory) and records `pdfinfo -v`, `pdffonts -v`
+and `pdftotext -v` as evidence. The twin proves the four defect classes
+(wrong page count, missing embedded font, clipped/missing label, mismatched
+snapshot) against recorded tool output, so `fe-test` stays green without Poppler.
+
 **Managed batch — what to assert.**
 
 - `createManagedBatchController` yields one owner per
@@ -593,7 +620,9 @@ npm --prefix frontend run test -- src/features/dashboards/model/managedDashboard
 **Twin tests.**
 `frontend/src/features/dashboards/model/managedDashboardExport.test.ts`,
 `frontend/src/features/dashboards/ui/managed/useManagedDashboardPdfAction.test.tsx`,
-`frontend/src/features/upload/model/__tests__/useManagedBatchController.test.ts`.
+`frontend/src/features/upload/model/__tests__/useManagedBatchController.test.ts`,
+`frontend/src/features/dashboards/inspection/png/inspectManagedChartPng.test.ts`,
+`frontend/src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.test.ts`.
 
 ---
 

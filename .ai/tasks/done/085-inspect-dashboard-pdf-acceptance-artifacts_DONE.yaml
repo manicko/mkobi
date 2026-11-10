@@ -1,0 +1,89 @@
+id: "085"
+title: "Inspect dashboard PDF acceptance artifacts headlessly"
+roadmap_milestone: DV2-4
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: done
+priority: normal
+depends_on:
+  - "031"
+  - "032"
+  - "038"
+source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
+source_section: Ready batch
+description: "Prepare the independent PDF checks before actual browser export is accepted."
+files:
+  - path: frontend/src/features/dashboards/ui/managed/managedDashboardPdf.test.ts
+changes:
+  - "Use the existing real pdfmake fixture and independent Poppler inspection tools. Provide a callable or exact bounded command recipe that checks PDF page count and A3 geometry, expected text and chart positions, embedded fonts and the snapshot metadata."
+  - "Check physical content bounds and the measured type floor using the artifact or its captured placement geometry. Keep a typed unavailable result for missing tools. Reuse the existing planner and writer only to generate fixtures, never as the independent oracle."
+acceptance_criteria:
+  - "A real synthetic PDF passes, and a wrong page count, missing font, clipped or missing label, or mismatched snapshot fails an applicable check."
+  - "The evidence separates artifact metrics, font measurements and expected layout inputs and can be reused for Vite dev and production downloads."
+tests_to_run:
+  - "Run the existing real PDF fixture tests and the documented independent inspection against their output."
+
+# ---------------------------------------------------------------------------
+# Completion record (implementor, 2026-11-10)
+# ---------------------------------------------------------------------------
+completion:
+  status: done
+  home: "frontend/src/features/dashboards/inspection/pdf/ (implementation); frontend/scripts/inspect-managed-dashboard-pdf.mjs (CLI entry, npm run inspect:pdf); frontend/scripts/generate-managed-pdf-fixture.mjs (fixture generator, npm run fixture:pdf)"
+  files_added:
+    - "frontend/src/features/dashboards/inspection/pdf/pdfInspectionEvidence.ts"
+    - "frontend/src/features/dashboards/inspection/pdf/pdfPopplerOutput.ts"
+    - "frontend/src/features/dashboards/inspection/pdf/pdfInlineInfo.ts"
+    - "frontend/src/features/dashboards/inspection/pdf/pdfToolchain.ts"
+    - "frontend/src/features/dashboards/inspection/pdf/pdfExpectation.ts"
+    - "frontend/src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.ts"
+    - "frontend/src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.test.ts"
+    - "frontend/scripts/inspect-managed-dashboard-pdf.mjs"
+    - "frontend/scripts/generate-managed-pdf-fixture.mjs"
+  files_changed:
+    - "frontend/src/features/dashboards/inspection/nodeBuiltins.d.ts (adds the node:path surface the availability probe reports; node:zlib remains an injected port so it cannot shadow @types/node)"
+    - "frontend/package.json (scripts.inspect:pdf, scripts.fixture:pdf)"
+    - "docs/99-reference/api-capability-inventory.md (two capability rows)"
+    - "docs/99-reference/agent-verification-playbook.md (Recipe 13 inspection commands + typed-unavailable note)"
+  production_untouched: "managedDashboardPdfPlan.ts and managedDashboardPdf.ts are unchanged. The planner/writer are used by `fixture:pdf` and by the twin's fixture builder only; the twin asserts every checker module (inspectManagedDashboardPdf, pdfPopplerOutput, pdfInlineInfo, pdfInspectionEvidence, pdfToolchain) imports nothing from managedDashboard*, and only the fixture-side pdfExpectation may read the plan."
+  oracle: "Poppler-derived facts only: `pdfinfo` (Pages, Page size, Info block), `pdffonts` (rows, emb/sub/uni), `pdftotext -raw` (content digest + label presence) and `pdftotext -bbox-layout` (per-word boxes for clipping). The snapshot is read from pdfinfo's Info block; when a build does not print the dotted key the inspector reads the PDF object graph directly (pdfInlineInfo.ts: literal/hex/indirect/stream/object-stream), which is a PDF-standard structure, not a pdfmake assumption."
+  typed_unavailable:
+    design: "Poppler is absent on this host and from every image the repository builds. `resolvePdfTools` is a pure probe (MKOBI_POPPLER_BIN, then PATH); the CLI demotes an override whose executable is absent to tool_missing. A missing/unusable tool yields outcome=unavailable with the tool name and reason, marks every dependent check `skipped`, and never produces a pass or a refusal."
+    demonstrated_on_this_host:
+      command: "node frontend/scripts/inspect-managed-dashboard-pdf.mjs --pdf .ai/tmp/pdf-probe/fix.pdf --expect .ai/tmp/pdf-probe/fix.expect.json --evidence .ai/tmp/pdf-probe/fix.inspection.json"
+      stdout: "outcome=unavailable tool=pdfinfo cause=tool_missing sha256=d780257b9da929b0a527318f19e23c77f419929f9a2b35e91b770f469c4b9bb6 bytes=21403 pdf_version=1.3 pages=null checks=3"
+      exit_code: 2
+      evidence: ".ai/tmp/pdf-probe/fix.inspection.json → {kind: pdf, outcome: unavailable, unavailable: {reason: tool_missing, tool: pdfinfo}}, checks [page_count, page_geometry, snapshot] all `skipped`"
+      stale_override: "MKOBI_POPPLER_BIN=C:\\nonexistent\\poppler → same typed tool_missing, exit 2"
+  four_defect_cases:
+    note: "Each case is proven against recorded tool output (the twin feeds the parsers stdout shaped exactly like the tools print it), so fe-test is green without Poppler while the oracle stays real. A real 4-page A3 PDF from the production writer is the artifact in every case."
+    wrong_page_count: "page_count check fails → reason page_count_mismatch {actual, expected=plan.pageCount}"
+    missing_embedded_font: "fonts_embedded fails → font_not_embedded (emb=no row). A one-weight document also fails fonts_declared → font_missing (roboto-medium missing)"
+    clipped_label: "a word with xMin<24 fails clipping → reason clipping {clipped_words>0}"
+    missing_label: "a planned caption line absent from the extraction fails labels → label_missing; the whole-content digest also fails text → text_mismatch"
+    mismatched_snapshot: "the file's bytes carry a different generation → snapshot_mismatch {sha256 != expected_sha256}, source=pdfinfo; a document with no snapshot key → snapshot_missing (source=inline)"
+  evidence_separation:
+    artifact: "file_sha256, file_bytes, pdf_version, page_count, page_size_pt, tool_versions — what the file IS"
+    fonts: "rows[{name,type,encoding,embedded,subset,unicode}], embedded_families, missing_families, unembedded — what pdffonts MEASURED"
+    layout_expected: "page_count, page_size_pt, tolerance_pt, expected_fonts, expected_text_sha256, blocks[{page,kind,text_sha256,label_pt}], expected_labels[{chart_id,label_pt,label_sha256}], snapshot_sha256, snapshot_bytes — what the plan INTENDED (the planned post-fit label size lives here, never as a measurement)"
+    reuse: "both commands take a path and assume no blob:/origin, so the same bytes a Vite dev download or a production download produces are inspected identically"
+    sanitizer: "no label text, snapshot body, queryIdentity value or file path appears in the evidence; the twin asserts the absence of Динамика/Структура/Аудитория/actor-085/dash-085/Палитра and of the temp directory"
+  fixture_generation:
+    command: "node frontend/scripts/generate-managed-pdf-fixture.mjs --out .ai/tmp/pdf-probe/fix.pdf --expect .ai/tmp/pdf-probe/fix.expect.json"
+    output: "fixture=…\\fix.pdf bytes=21403 pages=4 / expect=…\\fix.expect.json labels=4"
+    fonts: "the real bundled pdfmake TTFs (Roboto-Regular + Roboto-Medium) from node_modules via createRequire"
+    resolver_note: "the generator registers a minimal module hook (node:module registerHooks) that appends .ts/.tsx, adds type:json for .json specifiers and prefixes a development import.meta.env onto the production modules it drives — the same resolution vite performs. The inspector needs none of this (its own imports carry .ts)."
+  test_results:
+    baseline: "npm --prefix frontend run test -- src/features/dashboards --coverage.enabled=false --maxWorkers=1 · 31 files / 617 tests passed (5840c67d state)"
+    focused_twin: "npm --prefix frontend run test -- src/features/dashboards/inspection --coverage.enabled=false --maxWorkers=1 · 2 files / 50 tests passed (29 new PDF + 21 existing PNG)"
+    dashboards_suite: "npm --prefix frontend run test -- src/features/dashboards --coverage.enabled=false --maxWorkers=1 · 32 files / 646 tests passed"
+    lint: "npm --prefix frontend run lint · exit 0, no findings"
+    build: "npm --prefix frontend run build (tsc -b + vite build) · exit 0; the inspector modules are absent from dist (grep tool_missing)"
+    typecheck: "npx tsc -b frontend · exit 0"
+  defects_found_by_the_tests:
+    - "The Info-block parser stopped at a key name that also appears at the top level (Creator/Producer), losing the dotted snapshot key — fixed to terminate the block on a blank line only."
+    - "The inline fallback matched a longer key that merely started with the application key (…snapshot.v inside …snapshot.vx) — fixed with a token boundary."
+    - "The checker reached the fixture-side expectation module just to share a digest helper — the digest now lives in the checker, so the oracle has no path to the planner at all."
+    - "A load hook only rewrote modules the framework labelled `module`, not `module-typescript` — the fixture generator's env shim."
+  notes:
+    - "poppler-utils was NOT added to any Dockerfile (every FROM is digest-pinned). The operator installs Poppler on PATH or sets MKOBI_POPPLER_BIN and records pdfinfo/pdffonts/pdftotext -v as evidence; the version lines are captured into artifact.tool_versions when the tools run."
+    - "pdftoppm is intentionally not required: pdfinfo + pdffonts + pdftotext cover all four defect classes."
