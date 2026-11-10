@@ -54,6 +54,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from enum import StrEnum
 from pathlib import Path
+from typing import cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
@@ -89,6 +90,9 @@ EXIT_STOPPED = 1
 EXIT_REFUSED = 2
 
 HASH_CHUNK_BYTES = 1 << 20
+# The manifest's own member position bound: one place, shared by the model and
+# the private inventory generator.
+MAX_MANIFEST_INPUTS = 64
 # The hard outer kill sits this far past the cooperative wall deadline, so a
 # run that honours its own hook always stops cleanly first.
 HARD_TIMEOUT_GRACE_SECONDS = 60.0
@@ -132,10 +136,54 @@ class Refusal(StrEnum):
     ENVELOPE_SCRATCH_BACKING = "envelope_scratch_backing"
 
 
-class SizingError(RuntimeError):
-    """The preflight refused the run before any preparation was attempted."""
+class InventoryRefusal(StrEnum):
+    """Stable refusal types of the private inventory generator.
 
-    def __init__(self, refusal: Refusal, detail: str) -> None:
+    These are separate from ``Refusal`` because the generator runs **before** an
+    approved manifest exists: it describes the ordered inputs of a draft, so it
+    must not reuse the vocabulary of a preflight against an approved manifest.
+    The detail never names a host path either way.
+    """
+
+    # A bound is absent, non-positive or not finite; there is no unlimited default.
+    INVALID_BOUND = "invalid_bound"
+    # The inventory is empty or names an entry that cannot be an inventory member.
+    INVALID_MANIFEST = "invalid_manifest"
+    # A relative path is not a regular file beneath the owned root.
+    UNSUPPORTED_PATH = "unsupported_path"
+    # A relative path is absolute, dotted, backslashed, or a link out of the root.
+    PATH_ESCAPE = "path_escape"
+    # Two positions resolve to the same file.
+    DUPLICATE_INPUT = "duplicate_input"
+    # One member is larger than the generator's per-member ceiling.
+    MEMBER_CEILING = "member_ceiling"
+    # The inventory is larger than the generator's total ceiling.
+    TOTAL_CEILING = "total_ceiling"
+    # One member is larger than the production per-member compressed charge.
+    PRODUCTION_MEMBER_CEILING = "production_member_ceiling"
+    # The inventory is larger than the production total compressed charge.
+    PRODUCTION_TOTAL_CEILING = "production_total_ceiling"
+    # The cooperative deadline elapsed before the inventory was described.
+    DEADLINE = "deadline"
+    # The private draft destination is inside the source tree.
+    ROOT_INSIDE_SOURCES = "root_inside_sources"
+    # The draft destination already exists; a new draft never replaces one.
+    DRAFT_OCCUPIED = "draft_occupied"
+    # The draft does not reproduce its own recorded digests.
+    DRAFT_REPLACED = "draft_replaced"
+    # The manifest's effort could not verify the bytes the draft names.
+    DRAFT_ENVELOPE = "draft_envelope"
+
+
+class SizingError(RuntimeError):
+    """A preflight or inventory generation refused the run before preparation.
+
+    ``refusal`` is either a manifest preflight ``Refusal`` or an
+    ``InventoryRefusal`` from the private inventory generator; both are stable
+    enum members, and neither detail ever names a host path.
+    """
+
+    def __init__(self, refusal: Refusal | InventoryRefusal, detail: str) -> None:
         super().__init__(detail)
         self.refusal = refusal
         self.detail = detail
@@ -341,7 +389,7 @@ class SizingRunManifest(BaseModel):
     artifact_id: str = Field(min_length=1, max_length=200)
     worker_image_digest: str = Field(pattern=IMAGE_DIGEST_PATTERN)
     wheel_sha256: str = Field(pattern=DIGEST_PATTERN)
-    inputs: tuple[ManifestInput, ...] = Field(min_length=1, max_length=64)
+    inputs: tuple[ManifestInput, ...] = Field(min_length=1, max_length=MAX_MANIFEST_INPUTS)
     settings: ManagedBatchSettings
     max_elapsed_seconds: float = Field(gt=0)
     max_member_bytes: int = Field(gt=0)
@@ -536,7 +584,614 @@ def verify_inputs(
             raise SizingError(Refusal.DIGEST_MISMATCH, "an input digest disagrees with the manifest")
 
 
+# --- The private inventory generator -----------------------------------------
+#
+# The generator describes the **ordered input portion** of a sizing manifest
+# before any approved candidate exists. It is deliberately narrow: it takes the
+# caller's explicit ordered relative paths, holds them to the same containment
+# rules ``resolve_inputs`` applies to an approved manifest, hashes them with the
+# same bounded stream logic, and emits the existing ``ManifestInput`` shape plus
+# the two ordered digests. Candidate identity, final settings and approval stay
+# with the manifest assembly -- ``build_manifest`` only fills the fields the
+# caller already owns.
+
+
+def _bound(value: int | float, name: str) -> float:
+    """Refuse an absent, non-positive or non-finite bound before any file is read.
+
+    There is no ``None``-means-unlimited default: a bound the operator did not
+    state is not a bound, so it is refused rather than widened.
+    """
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        raise SizingError(InventoryRefusal.INVALID_BOUND, f"{name} must be a number, not a default")
+    if value != value or value == float("inf") or value == float("-inf"):
+        raise SizingError(InventoryRefusal.INVALID_BOUND, f"{name} must be finite")
+    if value <= 0:
+        raise SizingError(InventoryRefusal.INVALID_BOUND, f"{name} must be positive")
+    return value
+
+
+def _bounds(
+    max_member_bytes: int, max_total_bytes: int, max_elapsed_seconds: float
+) -> InventoryBounds:
+    """Build the bounds, refusing a bad one with this module's own typed error.
+
+    The model is closed and validates again; this step exists so a ``0``, a
+    negative or a non-finite value surfaces as ``InventoryRefusal.INVALID_BOUND``
+    rather than as a bare Pydantic error the command would not classify.
+    """
+    _bound(max_member_bytes, "max_member_bytes")
+    _bound(max_total_bytes, "max_total_bytes")
+    _bound(max_elapsed_seconds, "max_elapsed_seconds")
+    return InventoryBounds(
+        max_member_bytes=int(max_member_bytes),
+        max_total_bytes=int(max_total_bytes),
+        max_elapsed_seconds=float(max_elapsed_seconds),
+    )
+
+
+class InventoryBounds(BaseModel):
+    """The private draft's own finite ceilings and cooperative deadline.
+
+    A private draft is produced before approval, so it cannot inherit the
+    approved manifest's bounds; it carries its own. Every bound is required and
+    must be finite and positive: a missing bound is a refusal, never "unlimited".
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    max_member_bytes: int = Field(gt=0)
+    max_total_bytes: int = Field(gt=0)
+    max_elapsed_seconds: float = Field(gt=0)
+
+    @field_validator("max_elapsed_seconds")
+    @classmethod
+    def finite_deadline(cls, value: float) -> float:
+        if value != value or value in (float("inf"), float("-inf")):
+            raise ValueError("max_elapsed_seconds must be finite")
+        return value
+
+    def charged(self) -> InventoryBounds:
+        """Recharge every bound, including one smuggled past model construction."""
+        _bound(self.max_member_bytes, "max_member_bytes")
+        _bound(self.max_total_bytes, "max_total_bytes")
+        _bound(self.max_elapsed_seconds, "max_elapsed_seconds")
+        return self
+
+
+def _relative_parts(relative: str) -> tuple[str, ...]:
+    """The path's parts, refusing anything that is not a plain relative POSIX path."""
+    if not relative:
+        raise SizingError(InventoryRefusal.UNSUPPORTED_PATH, "an input path is empty")
+    if relative.startswith(("/", "\\")) or ":" in relative or "\\" in relative:
+        raise SizingError(InventoryRefusal.PATH_ESCAPE, "an input path is not a relative POSIX path")
+    parts = relative.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise SizingError(
+            InventoryRefusal.PATH_ESCAPE, "an input path contains '.', '..' or an empty part"
+        )
+    return tuple(parts)
+
+
+def resolve_relative_inputs(
+    source_root: Path,
+    relative: Sequence[str],
+    check_cancelled: Callable[[], None] | None = None,
+) -> tuple[Path, ...]:
+    """Resolve the caller's ordered relative paths inside the owned root.
+
+    The containment predicate and the escape rules are the ones an approved
+    manifest already goes through: the root is resolved once, every candidate is
+    resolved (so a symlink is judged by where it points, not by its text), a
+    candidate that is the root or outside it is an escape, and two positions that
+    resolve to one file are a duplicate. No path is ever expanded as a pattern.
+    """
+    root = source_root.resolve()
+    if check_cancelled is not None:
+        check_cancelled()
+    if not root.is_dir():
+        raise SizingError(InventoryRefusal.PATH_ESCAPE, "the owned source root is not a directory")
+    resolved: list[Path] = []
+    seen: set[Path] = set()
+    for relative_entry in relative:
+        if check_cancelled is not None:
+            check_cancelled()
+        candidate = (root / "/".join(_relative_parts(relative_entry))).resolve()
+        if candidate == root or not _contains(root, candidate):
+            raise SizingError(
+                InventoryRefusal.PATH_ESCAPE, "an input path escapes the owned source root"
+            )
+        if not candidate.is_file():
+            raise SizingError(
+                InventoryRefusal.UNSUPPORTED_PATH, "an input path is not a regular file"
+            )
+        if candidate in seen:
+            raise SizingError(
+                InventoryRefusal.DUPLICATE_INPUT, "two inputs resolve to the same file"
+            )
+        seen.add(candidate)
+        resolved.append(candidate)
+    return tuple(resolved)
+
+
+def effective_ceilings(
+    bounds: InventoryBounds, settings: ManagedBatchSettings | None
+) -> tuple[int, int]:
+    """The member and total bytes a draft will actually hold itself to.
+
+    The private ceiling the operator stated and, when settings were supplied, the
+    production compressed charge: the tighter of each pair wins. A draft that
+    recorded the looser number would overstate what it verified.
+    """
+    member = int(bounds.max_member_bytes)
+    total = int(bounds.max_total_bytes)
+    if settings is not None:
+        member = min(member, settings.max_member_compressed_bytes)
+        total = min(total, settings.max_total_compressed_bytes)
+    return member, total
+
+
+def describe_inputs(
+    paths: Sequence[Path],
+    relative: Sequence[str],
+    bounds: InventoryBounds,
+    settings: ManagedBatchSettings | None,
+    check_cancelled: Callable[[], None] | None = None,
+) -> tuple[ManifestInput, ...]:
+    """Measure each resolved member into the existing ``ManifestInput`` shape.
+
+    Every size is charged against the private member ceiling **and**, when the
+    caller supplied settings, against the production compressed charge -- so a
+    draft cannot name bytes the production stage would later refuse. The total is
+    charged as it is accumulated. Hashing reuses ``_digest`` with the member's
+    ceiling, which stops at the first block that would cross it.
+    """
+    bounds.charged()
+    if check_cancelled is not None:
+        check_cancelled()
+    member_ceiling, _ = effective_ceilings(bounds, settings)
+    entries: list[ManifestInput] = []
+    total = 0
+    for path, relative_entry in zip(paths, relative, strict=True):
+        try:
+            size = path.stat().st_size
+        except OSError as unreadable:
+            raise SizingError(
+                InventoryRefusal.UNSUPPORTED_PATH, "an input path is not readable"
+            ) from unreadable
+        if size > bounds.max_member_bytes:
+            raise SizingError(
+                InventoryRefusal.MEMBER_CEILING, "an input exceeds the draft member ceiling"
+            )
+        if settings is not None and size > settings.max_member_compressed_bytes:
+            raise SizingError(
+                InventoryRefusal.PRODUCTION_MEMBER_CEILING,
+                "an input exceeds the production member charge",
+            )
+        if total + size > bounds.max_total_bytes:
+            raise SizingError(
+                InventoryRefusal.TOTAL_CEILING, "the inventory exceeds the draft total ceiling"
+            )
+        if settings is not None and total + size > settings.max_total_compressed_bytes:
+            raise SizingError(
+                InventoryRefusal.PRODUCTION_TOTAL_CEILING,
+                "the inventory exceeds the production total charge",
+            )
+        # The hash is charged before every block, so a source that grows after it
+        # was measured can never be read past the bound it was checked against.
+        sha256 = _digest(path, min(size, member_ceiling), check_cancelled)
+        entries.append(
+            ManifestInput(path=relative_entry, compressed_bytes=size, sha256=sha256)
+        )
+        total += size
+    return tuple(entries)
+
+
+def _draft_document(payload: Mapping[str, object]) -> str:
+    """Serialize one document exactly as ``_atomic_write`` folds it."""
+    return json.dumps(payload, indent=2, sort_keys=True)
+
+
+def _ordered_inputs_digest(entries: Sequence[ManifestInput]) -> str:
+    """The authorization digest of a draft: ordered size, SHA-256 and path.
+
+    It folds the same representation as ``_ordered_digest`` over an approved
+    manifest, so an approval that signs the draft signs the same value.
+    """
+    digest = hashlib.sha256()
+    for entry in entries:
+        digest.update(f"{entry.compressed_bytes}:{entry.sha256}:{entry.path}\n".encode())
+    return digest.hexdigest()
+
+
+class InventoryDraft(BaseModel):
+    """The private draft: the ordered inputs, their digests, and the effort.
+
+    ``entries`` are ``ManifestInput`` values, so a draft that parses is already a
+    valid portion of ``SizingRunManifest``. The document is self-verifying:
+    ``inputs_sha256`` folds the entries and ``report_sha256`` folds the whole
+    document, so a draft edited by hand is refused by ``build_manifest`` rather
+    than silently accepted. ``member_count`` and ``total_compressed_bytes`` are
+    the only member facts that ever leave the private tree.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: int = Field(default=SCHEMA_VERSION, ge=1)
+    state: str = Field(default="draft", min_length=1)
+    approved: bool = False
+    sanitized: bool = True
+    entries: tuple[ManifestInput, ...] = Field(min_length=1, max_length=MAX_MANIFEST_INPUTS)
+    ordered_contents_sha256: str = Field(pattern=DIGEST_PATTERN)
+    ordered_inputs_sha256: str = Field(pattern=DIGEST_PATTERN)
+    member_count: int = Field(gt=0)
+    total_compressed_bytes: int = Field(gt=0)
+    max_member_bytes: int = Field(gt=0)
+    max_total_bytes: int = Field(gt=0)
+    max_elapsed_seconds: float = Field(gt=0)
+    elapsed_seconds: float = Field(ge=0)
+    production_member_bytes: int | None = Field(default=None, gt=0)
+    production_total_bytes: int | None = Field(default=None, gt=0)
+    report_sha256: str = Field(pattern=DIGEST_PATTERN)
+
+    @field_validator("approved")
+    @classmethod
+    def never_approved(cls, value: bool) -> bool:
+        """A draft is an input inventory, never an approval."""
+        if value:
+            raise ValueError("a private draft is never approved")
+        return value
+
+    @field_validator("max_elapsed_seconds")
+    @classmethod
+    def finite_deadline(cls, value: float) -> float:
+        if value != value or value in (float("inf"), float("-inf")):
+            raise ValueError("max_elapsed_seconds must be finite")
+        return value
+
+    @model_validator(mode="after")
+    def counts_and_digests_agree_with_the_entries(self) -> InventoryDraft:
+        """The document's own claims must fold from its ordered entries."""
+        if self.member_count != len(self.entries):
+            raise ValueError("member_count must equal the entry count")
+        if self.total_compressed_bytes != sum(entry.compressed_bytes for entry in self.entries):
+            raise ValueError("total_compressed_bytes must equal the entry total")
+        if self.ordered_contents_sha256 != ordered_contents_digest(self.entries):
+            raise ValueError("ordered_contents_sha256 must fold from the entries")
+        if self.ordered_inputs_sha256 != _ordered_inputs_digest(self.entries):
+            raise ValueError("ordered_inputs_sha256 must fold from the entries")
+        if self.report_sha256 != self.folded_digest():
+            raise ValueError("report_sha256 must fold from the document")
+        return self
+
+    def payload(self) -> dict[str, object]:
+        """The document without its own digest, in ``_atomic_write`` form."""
+        body = self.model_dump(mode="json", exclude={"report_sha256"})
+        return cast(dict[str, object], body)
+
+    def folded_digest(self) -> str:
+        """The digest a verifier recomputes over the document body."""
+        return hashlib.sha256(_draft_document(self.payload()).encode("utf-8")).hexdigest()
+
+    def document(self) -> dict[str, object]:
+        """The complete document, including its own digest."""
+        return dict(self.payload()) | {"report_sha256": self.folded_digest()}
+
+    def shared_brief(self) -> dict[str, object]:
+        """Counts and digests only: the copy that may leave the private tree.
+
+        It deliberately omits every entry path, the candidate identity and every
+        production setting, because those belong to the private draft and the
+        approval respectively. ``max_elapsed_seconds`` is a published bound, not a
+        path, so a reader can tell how much time the draft was allowed.
+        """
+        return {
+            "schema_version": self.schema_version,
+            "sanitized": True,
+            "approved": False,
+            "member_count": self.member_count,
+            "total_compressed_bytes": self.total_compressed_bytes,
+            "max_elapsed_seconds": self.max_elapsed_seconds,
+            "ordered_contents_sha256": self.ordered_contents_sha256,
+            "ordered_inputs_sha256": self.ordered_inputs_sha256,
+            "draft_sha256": self.report_sha256,
+        }
+
+
+INVENTORY_DRAFT_FILENAME = "sizing-inventory-draft.json"
+INVENTORY_BRIEF_FILENAME = "sizing-inventory-brief.json"
+# The complete key set of the shared brief; a test asserts the brief is exactly
+# this and nothing more, so a path or a setting cannot be added unnoticed.
+INVENTORY_BRIEF_KEYS = (
+    "approved",
+    "draft_sha256",
+    "max_elapsed_seconds",
+    "member_count",
+    "ordered_contents_sha256",
+    "ordered_inputs_sha256",
+    "sanitized",
+    "schema_version",
+    "total_compressed_bytes",
+)
+
+
+def _elapsed_deadline(started: float, max_elapsed_seconds: float) -> Callable[[], None]:
+    """A hook that raises ``CapacityCancelled`` once the draft's deadline passed."""
+    deadline = started + max_elapsed_seconds
+
+    def bounded() -> None:
+        if time.perf_counter() >= deadline:
+            raise CapacityCancelled(f"the draft deadline of {max_elapsed_seconds:g}s elapsed")
+
+    return bounded
+
+
+def _composed(
+    requested: Callable[[], None] | None, elapsed: Callable[[], None]
+) -> Callable[[], None]:
+    """The caller's own stop hook plus the draft's deadline, both consulted."""
+
+    def bounded() -> None:
+        elapsed()
+        if requested is not None:
+            requested()
+
+    return bounded
+
+
+def generate_inventory(
+    source_root: Path,
+    relative: Sequence[str],
+    *,
+    max_member_bytes: int,
+    max_total_bytes: int,
+    max_elapsed_seconds: float,
+    check_cancelled: Callable[[], None] | None = None,
+    manifest: SizingRunManifest | ManagedBatchSettings | None = None,
+) -> InventoryDraft:
+    """Describe the caller's ordered inventory as a private draft.
+
+    ``relative`` is the caller's explicit order and is never re-sorted, expanded
+    or discovered. ``manifest`` is optional and supplies the production charges
+    only: its settings are enforced, so the draft cannot name a member the
+    production stage would refuse. A caller that has only its settings yet -- the
+    usual case before an approved candidate exists -- may pass those instead.
+    Identity, settings and approval are never produced here.
+
+    Raises ``SizingError`` with an ``InventoryRefusal`` for every refusal, and
+    never writes a source byte, decompresses a stream, or creates a file.
+    """
+    started = time.perf_counter()
+    bounds = _bounds(max_member_bytes, max_total_bytes, max_elapsed_seconds).charged()
+    if not len(relative):
+        raise SizingError(
+            InventoryRefusal.INVALID_MANIFEST, "an inventory must name at least one member"
+        )
+    if len(relative) > MAX_MANIFEST_INPUTS:
+        raise SizingError(
+            InventoryRefusal.INVALID_MANIFEST,
+            f"an inventory has at most {MAX_MANIFEST_INPUTS} members",
+        )
+    ordered = tuple(str(entry) for entry in relative)
+    charges = _production_settings(manifest)
+    elapsed = _elapsed_deadline(started, bounds.max_elapsed_seconds)
+    guarded = _composed(check_cancelled, elapsed)
+    try:
+        guarded()
+        paths = resolve_relative_inputs(source_root, ordered, guarded)
+        entries = describe_inputs(paths, ordered, bounds, charges, guarded)
+        elapsed()
+    except CapacityCancelled as expired:
+        raise SizingError(InventoryRefusal.DEADLINE, "the draft deadline elapsed") from expired
+    effective_member, effective_total = effective_ceilings(bounds, charges)
+    body: dict[str, object] = {
+        "schema_version": SCHEMA_VERSION,
+        "state": "draft",
+        "approved": False,
+        "sanitized": True,
+        "entries": [entry.model_dump(mode="json") for entry in entries],
+        "ordered_contents_sha256": ordered_contents_digest(entries),
+        "ordered_inputs_sha256": _ordered_inputs_digest(entries),
+        "member_count": len(entries),
+        "total_compressed_bytes": sum(entry.compressed_bytes for entry in entries),
+        "max_member_bytes": effective_member,
+        "max_total_bytes": effective_total,
+        "max_elapsed_seconds": float(bounds.max_elapsed_seconds),
+        "elapsed_seconds": round(time.perf_counter() - started, 6),
+        "production_member_bytes": (
+            None if charges is None else charges.max_member_compressed_bytes
+        ),
+        "production_total_bytes": (
+            None if charges is None else charges.max_total_compressed_bytes
+        ),
+    }
+    body["report_sha256"] = hashlib.sha256(_draft_document(body).encode("utf-8")).hexdigest()
+    try:
+        draft: InventoryDraft = InventoryDraft.model_validate(body)
+    except ValidationError as invalid:
+        raise SizingError(
+            InventoryRefusal.INVALID_MANIFEST, "the generated draft failed validation"
+        ) from invalid
+    return draft
+
+
+def _production_settings(
+    manifest: SizingRunManifest | ManagedBatchSettings | None,
+) -> ManagedBatchSettings | None:
+    """The production charges to enforce, whether a manifest or settings were given."""
+    if manifest is None:
+        return None
+    return manifest.settings if isinstance(manifest, SizingRunManifest) else manifest
+
+
+def _owned_directory(destination: Path, source_root: Path) -> Path:
+    """The resolved parent of ``destination``, refused inside the source tree.
+
+    The destination is resolved *before* anything is created, so a symlinked
+    ancestor cannot redirect the write into the very tree the draft describes.
+    A missing ancestor is not created: the caller states an owned directory.
+    """
+    root = source_root.resolve()
+    parent = destination.parent.resolve()
+    if parent == root or _contains(root, parent) or _contains(parent, root):
+        raise SizingError(
+            InventoryRefusal.ROOT_INSIDE_SOURCES,
+            "the draft destination must be outside the owned source root",
+        )
+    return parent
+
+
+def write_private_draft(destination: Path, draft: InventoryDraft, *, source_root: Path) -> Path:
+    """Write the private draft to a caller-owned path, never replacing one.
+
+    ``open("x")`` is the reservation: the filesystem decides, so a second draft
+    for the same destination is refused instead of overwriting the first one's
+    evidence. The document is written, flushed and only then left in place; a
+    failed write leaves no partial file behind. ``source_root`` is the tree the
+    draft's paths are relative to, so the destination can be held outside it.
+    """
+    parent = _owned_directory(destination, source_root)
+    parent.mkdir(parents=True, exist_ok=True)
+    target = parent / destination.name
+    try:
+        with target.open("x", encoding="utf-8") as stream:
+            stream.write(_draft_document(draft.document()) + "\n")
+    except FileExistsError as occupied:
+        raise SizingError(
+            InventoryRefusal.DRAFT_OCCUPIED, "the private draft destination already exists"
+        ) from occupied
+    return target
+
+
+def build_manifest(
+    draft: InventoryDraft,
+    draft_path: Path,
+    assembly: Mapping[str, object] | SizingRunManifest,
+) -> SizingRunManifest:
+    """Fill the approved manifest's input portion from a verified private draft.
+
+    This is the seam to the existing assembly: the caller supplies its own
+    identity and settings (as a parsed ``SizingRunManifest`` or the raw document
+    it would write), and only ``inputs`` comes from the draft. The draft must
+    reproduce its own recorded digests -- an edited document is not a draft --
+    and the caller's effort must be able to verify the drafted bytes, so a
+    deadline or a ceiling too tight for the inventory is refused, never approved.
+    ``draft_path`` is the document the caller read, so the reading is named.
+    """
+    if draft.report_sha256 != draft.folded_digest():
+        logger.warning("a private draft does not reproduce its own digest")
+        raise SizingError(InventoryRefusal.DRAFT_REPLACED, "the private draft was modified")
+    document: dict[str, object] = (
+        assembly.model_dump(mode="json")
+        if isinstance(assembly, SizingRunManifest)
+        else dict(assembly)
+    )
+    document["inputs"] = [entry.model_dump(mode="json") for entry in draft.entries]
+    # A non-finite effort is an unusable approval, not a malformed document, so it
+    # is named as such before the model re-states it as a shape error.
+    deadline = document.get("max_elapsed_seconds")
+    if not isinstance(deadline, (int, float)) or not math.isfinite(float(deadline)):
+        raise SizingError(InventoryRefusal.DRAFT_ENVELOPE, "the approved deadline must be finite")
+    try:
+        manifest: SizingRunManifest = SizingRunManifest.model_validate(document)
+    except ValidationError as invalid:
+        raise SizingError(
+            InventoryRefusal.INVALID_MANIFEST, "the assembled manifest failed validation"
+        ) from invalid
+    if manifest.schema_version != SCHEMA_VERSION:
+        raise SizingError(Refusal.SCHEMA_VERSION, "unsupported manifest schema version")
+    logger.info("assembled manifest from the private draft at %s", draft_path.name)
+    _verify_draft_effort(draft, manifest)
+    return manifest
+
+
+def _verify_draft_effort(draft: InventoryDraft, manifest: SizingRunManifest) -> None:
+    """Refuse an effort that could not verify the bytes the draft describes."""
+    if manifest.max_elapsed_seconds < draft.elapsed_seconds:
+        raise SizingError(
+            InventoryRefusal.DRAFT_ENVELOPE,
+            "the approved deadline is shorter than the inventory draft took",
+        )
+    if manifest.max_member_bytes < max(entry.compressed_bytes for entry in draft.entries):
+        raise SizingError(
+            InventoryRefusal.DRAFT_ENVELOPE,
+            "the approved member ceiling is below a drafted member",
+        )
+    if any(
+        entry.compressed_bytes > manifest.settings.max_member_compressed_bytes
+        for entry in draft.entries
+    ):
+        raise SizingError(
+            InventoryRefusal.DRAFT_ENVELOPE,
+            "a drafted member exceeds the approved production member charge",
+        )
+    if sum(entry.compressed_bytes for entry in draft.entries) > (
+        manifest.settings.max_total_compressed_bytes
+    ):
+        raise SizingError(
+            InventoryRefusal.DRAFT_ENVELOPE,
+            "the drafted inventory exceeds the approved production total charge",
+        )
+
+
+# --- The inventory command ----------------------------------------------------
+
+
+def _inventory_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Describe an explicit ordered inventory as a private sizing draft."
+    )
+    parser.add_argument("--source-root", required=True, type=Path)
+    parser.add_argument("--draft", required=True, type=Path)
+    parser.add_argument("--brief", required=True, type=Path)
+    parser.add_argument("--max-member-bytes", required=True, type=int)
+    parser.add_argument("--max-total-bytes", required=True, type=int)
+    parser.add_argument("--max-elapsed-seconds", required=True, type=float)
+    # ``append`` keeps the caller's order; no argument means an empty inventory,
+    # which is refused rather than read from a default or a directory listing.
+    parser.add_argument("--input", action="append", default=[], dest="inputs")
+    return parser
+
+
+def inventory_main(argv: Sequence[str] | None = None) -> int:
+    """Generate the private draft and the shared brief; return the exit code.
+
+    Exit ``0`` -- both documents were written. Exit ``2`` -- the generator
+    refused, and **neither** document exists: the draft is written first and the
+    brief only after it, so the two can never disagree. No log line names a path.
+    """
+    arguments = _inventory_parser().parse_args(argv)
+    try:
+        draft = generate_inventory(
+            arguments.source_root,
+            arguments.inputs,
+            max_member_bytes=arguments.max_member_bytes,
+            max_total_bytes=arguments.max_total_bytes,
+            max_elapsed_seconds=arguments.max_elapsed_seconds,
+        )
+        write_private_draft(arguments.draft, draft, source_root=arguments.source_root)
+    except SizingError as refusal:
+        logger.warning("inventory generation refused: %s", refusal.refusal.value)
+        return EXIT_REFUSED
+    _write_brief(arguments.brief, draft)
+    logger.info(
+        "inventory draft written: members=%d bytes=%d",
+        draft.member_count,
+        draft.total_compressed_bytes,
+    )
+    return EXIT_COMPLETE
+
+
+def _write_brief(destination: Path, draft: InventoryDraft) -> Path:
+    """Write the shared brief; it carries counts and digests only."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    target = destination.parent / destination.name
+    target.write_text(_draft_document(draft.shared_brief()) + "\n", encoding="utf-8")
+    return target
+
+
 # --- Evidence ----------------------------------------------------------------
+
 
 
 def _atomic_write(
@@ -1265,21 +1920,34 @@ __all__ = [
     "EXIT_COMPLETE",
     "EXIT_REFUSED",
     "EXIT_STOPPED",
+    "INVENTORY_BRIEF_FILENAME",
+    "INVENTORY_BRIEF_KEYS",
+    "INVENTORY_DRAFT_FILENAME",
     "SCHEMA_VERSION",
     "STARTED_EVIDENCE_FILENAME",
     "CgroupCounter",
     "CgroupHighWater",
     "CgroupPeak",
+    "InventoryBounds",
+    "InventoryDraft",
+    "InventoryRefusal",
     "ManifestInput",
     "Refusal",
     "SizingError",
     "SizingRunManifest",
     "StopReason",
     "UnavailableReason",
+    "build_manifest",
+    "describe_inputs",
+    "effective_ceilings",
     "ensure_owned_roots",
+    "generate_inventory",
+    "inventory_main",
     "load_manifest",
     "main",
     "observe_cgroup_high_water",
     "resolve_inputs",
+    "resolve_relative_inputs",
     "verify_inputs",
+    "write_private_draft",
 ]

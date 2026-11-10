@@ -1,0 +1,113 @@
+id: "087"
+title: "Generate the private sizing input inventory"
+roadmap_milestone: B07
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: done
+priority: normal
+depends_on:
+  - "073"
+  - "080"
+source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
+source_section: Ready batch
+description: "Prepare the ordered input portion of the sizing manifest before an approved candidate is available."
+files:
+  - path: tests/dashboard_packages/theiss_sizing_cli.py
+  - path: tests/dashboard_packages/test_theiss_sizing_cli.py
+  - path: tests/dashboard_packages/test_theiss_sizing_inventory.py
+  - path: docs/06-backend/testing.md
+changes:
+  - "Provide a read-only callable and command that takes an explicit ordered relative-path list beneath an owned source root, validates existing containment rules and hashes files using the existing bounded stream logic. Return the existing ManifestInput shape and ordered digest."
+  - "Require finite member and total byte ceilings and deadline. Keep paths in the private draft. Emit only counts and digests in shared output. Leave candidate identity, final settings and approval to the existing manifest assembly."
+acceptance_criteria:
+  - "Synthetic tests cover ordering, duplicates, path escapes, replacement, byte ceilings and deadline. No files are discovered by wildcard and no source bytes are written or decompressed."
+  - "The generated entries round-trip through existing manifest validation and staged-byte verification."
+tests_to_run:
+  - "Run focused sizing CLI and preparation tests using synthetic sources."
+evidence:
+  completed_at: '2026-11-10'
+  implementation: >-
+    tests/dashboard_packages/theiss_sizing_cli.py gained the private inventory
+    generator: InventoryRefusal (a refusal vocabulary separate from the
+    manifest preflight Refusal), InventoryBounds (closed, finite, positive, with
+    no None-means-unlimited default), resolve_relative_inputs (reuses the shared
+    contains() predicate and the same escape/duplicate rules as resolve_inputs),
+    describe_inputs (reuses the bounded _digest stream), InventoryDraft (a
+    self-verifying document whose entries are ManifestInput values),
+    generate_inventory (the read-only callable), write_private_draft
+    (exclusive-create, outside the owned root), build_manifest (fills only the
+    assembly's inputs and refuses a replaced draft or an effort too tight to
+    verify it), inventory_main (the command) and shared_brief (counts and
+    digests only). SizingError.refusal now accepts Refusal | InventoryRefusal;
+    MAX_MANIFEST_INPUTS is the single member bound shared by the model and the
+    generator. New behaviour tests live in the new module
+    tests/dashboard_packages/test_theiss_sizing_inventory.py. src/mkobi was not
+    modified.
+  round_trip_proof:
+    manifest_validation: >-
+      test_the_draft_round_trips_through_the_existing_manifest_validation:
+      build_manifest(draft, path, assembly) yields manifest.inputs ==
+      draft.entries in the caller's order, ordered_contents_digest(inputs) ==
+      draft.ordered_contents_sha256, _ordered_digest(manifest) ==
+      draft.ordered_inputs_sha256, the document revalidates through
+      SizingRunManifest.model_validate, and expected_members() maps 1:1.
+    staged_bytes: >-
+      test_the_draft_round_trips_through_staged_byte_verification: the existing
+      verify_inputs accepts the resolved paths, and a same-size replacement is
+      then refused with Refusal.DIGEST_MISMATCH.
+    end_to_end: >-
+      test_an_approved_draft_drives_the_real_preparation_path: the assembled
+      manifest's paths and expected members reach the real
+      theiss_prepare_capacity.prepare_capacity adapter, which returns
+      CapacityState.COMPLETE with content_digest ==
+      draft.ordered_contents_sha256.
+  refusal_cases_exercised:
+    ordering: >-
+      explicit order preserved; a different order yields a different
+      ordered_contents_sha256; the path-aware digest also tracks order; a
+      caller's later list mutation cannot change the draft.
+    duplicates: repeated relative path and a symlink alias both refused as
+      duplicate_input; an empty inventory refused as invalid_manifest.
+    path_escapes: >-
+      .., nested ../../, absolute, drive-letter, backslash, "." and doubled-slash
+      paths refused as path_escape; a symlink out of the root, a missing root and
+      a root that is not a directory also refused; a directory or missing file
+      refused as unsupported_path; no wildcard is ever expanded.
+    replacement: >-
+      a same-size edit between draft and verification is a DIGEST_MISMATCH; a
+      draft whose entries were rewritten or whose report digest no longer folds
+      is refused as draft_replaced; the drafted digest covers stored (compressed)
+      bytes, not the decompressed stream.
+    byte_ceilings: >-
+      member_ceiling and total_ceiling each have their own type and are exact
+      boundaries; production_member_ceiling and production_total_ceiling are
+      separate; the draft records the tighter of the private and production
+      ceilings; zero, negative, inf and nan bounds are invalid_bound, including a
+      model_construct bypass.
+    deadline: >-
+      a past deadline refuses as deadline (callable and command); a hook that
+      expires between members also stops with deadline.
+    no_discovery_no_mutation: >-
+      every source open is "rb"; Path.glob/rglob/iterdir raise if consulted;
+      original bytes are unchanged after a run.
+    shared_output: >-
+      the brief key set is exactly INVENTORY_BRIEF_KEYS: no path, no production
+      setting; a sensitive export name never appears; a refused command writes
+      neither the draft nor the brief.
+  checks:
+    - "baseline before any change: -k sizing -> 64 passed, 2972 deselected"
+    - "new module alone: 61 passed"
+    - "-k sizing: 125 passed, 2972 deselected (baseline 64 + 61 new); unchanged old tests"
+    - "-k theiss: 666 passed, 3 skipped (docker CLI unavailable skips unchanged)"
+    - "docs meta-test tests/test_agent_entry_documentation.py: 2 passed"
+    - "ruff check on both changed test modules: clean"
+    - "mypy on both changed test modules: clean"
+  boundaries:
+    src_changed: false
+    other_agents_files_untouched: true
+  doc_edit: >-
+    docs/06-backend/testing.md gained one additive subsection
+    ("Generating the private inventory draft") inside the existing sizing
+    section; no existing line of that document was reworded.
+  commit_subject: "feat(theiss): add private sizing inventory generator (087)"
+  commit: recorded in the task's single commit with this subject

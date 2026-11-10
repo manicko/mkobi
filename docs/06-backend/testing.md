@@ -1176,6 +1176,48 @@ The synthetic inventory was produced under the git-ignored `.ai/tmp/` tree by a
 throw-away fixture script that reuses the repository's own synthetic source row;
 neither it nor its work directory is part of the project.
 
+#### Generating the private inventory draft
+
+The manifest's **ordered input portion** can be produced before an approved
+candidate exists. `python -m tests.dashboard_packages.theiss_sizing_cli` is the
+sizing run; the inventory generator is `inventory_main` in the same module, and
+it is purely read-only:
+
+```bash
+python -m tests.dashboard_packages.theiss_sizing_cli.inventory_main \
+  --source-root /authorized/inventory \
+  --draft  ./private/sizing-inventory-draft.json \
+  --brief  ./shared/sizing-inventory-brief.json \
+  --max-member-bytes "$MEMBER_CEILING" --max-total-bytes "$TOTAL_CEILING" \
+  --max-elapsed-seconds "$DEADLINE" \
+  --input first.csv.gz --input second.csv.gz
+```
+
+Each `--input` is a relative path under `--source-root`; `--input` order **is**
+the inventory order and is never sorted or expanded. The generator refuses an
+empty list, an absolute/dotted/backslashed path, a path that resolves outside the
+root (including through a symlink), two paths that resolve to one file, a member
+over the member ceiling and an inventory over the total ceiling. All three bounds
+are **required, finite and positive** — there is no "unlimited" default — and an
+expired deadline refuses the run. It reads each source once, in bounded chunks,
+and never writes or decompresses a source byte.
+
+Two documents result, and only one may leave the private tree:
+
+| Document | Contents | Sharing |
+|---|---|---|
+| `--draft` | the ordered `ManifestInput` entries (paths, sizes, SHA-256) plus both ordered digests and the effort | **private** — never shared |
+| `--brief` | `member_count`, `total_compressed_bytes`, the ordered digests and the deadline — no path, no setting | safe to share |
+
+Exit `0` means both documents were written; exit `2` means the run was refused
+and **neither** exists. Candidate identity, the final `settings` and approval are
+**not** produced here: `build_manifest(draft, draft_path, assembly)` fills only
+the `inputs` of the assembly the caller already owns, refuses a draft that does
+not reproduce its own digests, and refuses an approved deadline or ceiling too
+tight for the drafted bytes. The result validates as a normal `SizingRunManifest`
+and is verified by the existing `verify_inputs`, so the draft round-trips through
+the same staged-byte check the sizing run uses.
+
 **Why it was masked.** The development and test images install the project
 **editable** (the `uv`/`pyproject.toml` source layout puts `src/` on the import
 path), so `import mkobi` succeeds from the working tree and the container never
