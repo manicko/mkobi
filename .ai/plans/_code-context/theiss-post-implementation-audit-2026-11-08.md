@@ -1,10 +1,10 @@
 # Theiss V2 post-implementation audit
 
-Reviewed `d3eebfe8` against the accepted real-data and design V2 specifications and the task baseline at `0d58eab1`. The implementation batch touched 127 files and added about 35,500 lines. The original batch ledger records 28 delivered items and one gated item. This audit reopens acceptance where the delivered source or artifacts fail the contract. [Design decisions](../../problems/02_theiss_dashboard_design_v2_spec.md), [original goal](../../problems/01_theiss_real_data_dashboard_spec.md), [batch ledger](../27-theiss-dv2-task-batch-roadmap.md).
+Reviewed `d3eebfe8` against the accepted real-data and design V2 specifications and the task baseline at `0d58eab1`. The implementation batch touched 127 files and added about 35,500 lines. The original batch ledger records 28 delivered items and one gated item. Read it with `git show f66292a9:.ai/plans/27-theiss-dv2-task-batch-roadmap.md`. This audit reopens acceptance where the delivered source or artifacts fail the contract. [Design decisions](../../problems/02_theiss_dashboard_design_v2_spec.md), [original goal](../../problems/01_theiss_real_data_dashboard_spec.md).
 
 ## Acceptance decision
 
-Keep the architecture and landed work. Hold release. The current wheel contains metadata only, and the installed PDF writer rejects the document shape. The live fixture probe disagrees with public batch publication and target ownership, leaving the real-browser matrix without its required setup evidence. The code implements the major flows. An operational result still requires an isolated installed wheel, matched API and worker images without checkout mounts, browser and API acceptance, measured bounds, representative and full real import, and independent final review. [Roadmap and gate register](../26-theiss-dashboard-design-v2-execution.md).
+Keep the architecture and landed work. Hold release. The current wheel contains metadata only, and the installed PDF writer rejects the document shape. The live fixture probe disagrees with public batch publication and target ownership, leaving the real-browser matrix without its required setup evidence. The code implements the major flows. An operational result still requires an isolated installed wheel, matched API and worker images without checkout mounts, browser and API acceptance, measured bounds, representative and full real import, and independent final review. [Roadmap and gate register](../codex/26-theiss-dashboard-design-v2-execution.md).
 
 ## Findings and decisions
 

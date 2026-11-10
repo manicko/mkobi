@@ -1,0 +1,25 @@
+id: "081"
+title: "Reconcile the secondary's effective row cap"
+roadmap_milestone: DV2-3-VERIFY
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: critical
+depends_on:
+  - "079"
+source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
+source_section: Ready batch
+description: "The 079 evidence reports a 42-row calibrated cap and a 45-row combined response. Production subtracts each emitted chart from the remaining budget, and the probe currently checks only the limit flag and generation."
+files:
+  - path: tests/dashboard_packages/theiss_v2_live_checks.py
+  - path: tests/dashboard_packages/test_theiss_v2_live_checks.py
+  - path: tests/dashboard_packages/theiss_v2_live_fixture.py
+  - path: tests/dashboard_packages/test_theiss_v2_live_fixture.py
+changes:
+  - "Bind the probe manifest to the secondary's actual resolved per-request and per-graph settings from the owned runtime. Record recommended and effective limits separately."
+  - "Verify exact scoped and combined chart identities, count reconciliation, typed limited chart statuses and no rows for refused charts. Require total returned rows no greater than the observed effective cap. Refuse mismatched capture or configuration before claiming independent budgets."
+acceptance_criteria:
+  - "The 45-returned/42-effective case fails. A distinct effective cap of 45 can pass only with matching captured configuration and bounded complete scoped results."
+  - "Run the existing two-origin synthetic proof and report the actual resolved cap, scoped totals and combined totals. If the service genuinely exceeds its effective cap, return the minimal reproduction for Codex to scope."
+tests_to_run:
+  - "Run the fixture and live-probe modules and the owned synthetic HTTP proof."

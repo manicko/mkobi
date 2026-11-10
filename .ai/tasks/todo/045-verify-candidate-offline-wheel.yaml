@@ -1,19 +1,20 @@
 id: '045'
 title: Verify the pinned B07 wheel in an offline environment
+roadmap_milestone: B07
 type: verification
 executor: DeepSeek V4.1 Flash
 status: blocked
 blocked_by: [G-B07]
 priority: high
-depends_on: ['030', '035', G-B07]
+depends_on: ['030', '035', G-B07, '065']
 verifies: ['030', '035']
-source_reference: .ai/plans/29-theiss-b07-sizing-gate.md
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
 source_section: Dispatch and ownership
 description: Produce the installed-wheel half of G-INSTALLED evidence.
 verification_steps:
   - Obtain the authorized candidate ID and platform from Codex. Prepare the operator-owned wheelhouse from the approved package source or artifact cache for the candidate lock and interpreter. Keep downloads within the approved access and the subsequent check offline.
   - Run the existing theiss_installed_release_check module with the wheelhouse mounted read-only, a pinned interpreter, a finite timeout, and network disabled. Use the existing lock and digest checks. Pin the candidate source revision used by the wheel build.
-  - Save the sanitized release report to the owned B07 evidence directory. Include the artifact ID, wheel SHA-256, distribution and resource digests for 046. Record a typed refusal if an approved input is unavailable.
+  - Save the structured sanitized release report from 065 to the owned B07 evidence directory. Include the artifact ID, wheel SHA-256, distribution and resource digests for 046. Record a typed refusal if an approved input is unavailable.
 pass_criteria:
   - The isolated install exits successfully. All package resource, processor, MIME and source-shadowing checks pass for the pinned candidate.
   - The report identifies the tested artifact and can be consumed by the existing role comparator.

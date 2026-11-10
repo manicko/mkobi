@@ -35,15 +35,18 @@ C:\PY_DEV\MKOBI
 |   |       docker-compose.yaml
 |   |       
 |   +---plans
-|   |       23-theiss-dashboard-implementation-execution.md
-|   |       24-b03-c-review-fixes-execution.md
-|   |       25-agent-first-api-parity-execution.md
-|   |       agent-first-api-parity-migration.md
-|   |       agent-first-api-parity-validation.md
+|   |       38-theiss-acceptance-preparation-batch-081-088.md
 |   |       THEISS-B05-GATE-decisions.md
 |   |       
 |   |   +---_code-context
+|   |   +---codex
+|   |   |       23-theiss-dashboard-implementation-execution.md
+|   |   |       26-theiss-dashboard-design-v2-execution.md
+|   |   |       29-theiss-b07-sizing-gate.md
+|   |   |       37-theiss-parallel-acceptance-preparation.md
+|   |   |       theiss-roadmap.md
 |   |   +---decisions
+|   |   +---design
 |   |   \---problems
 |   +---problems
 |   |       01_theiss_real_data_dashboard_spec.md

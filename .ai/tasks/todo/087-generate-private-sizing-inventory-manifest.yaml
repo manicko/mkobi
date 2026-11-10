@@ -1,0 +1,24 @@
+id: "087"
+title: "Generate the private sizing input inventory"
+roadmap_milestone: B07
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: normal
+depends_on:
+  - "073"
+  - "080"
+source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
+source_section: Ready batch
+description: "Prepare the ordered input portion of the sizing manifest before an approved candidate is available."
+files:
+  - path: tests/dashboard_packages/theiss_sizing_cli.py
+  - path: tests/dashboard_packages/test_theiss_sizing_cli.py
+changes:
+  - "Provide a read-only callable and command that takes an explicit ordered relative-path list beneath an owned source root, validates existing containment rules and hashes files using the existing bounded stream logic. Return the existing ManifestInput shape and ordered digest."
+  - "Require finite member and total byte ceilings and deadline. Keep paths in the private draft. Emit only counts and digests in shared output. Leave candidate identity, final settings and approval to the existing manifest assembly."
+acceptance_criteria:
+  - "Synthetic tests cover ordering, duplicates, path escapes, replacement, byte ceilings and deadline. No files are discovered by wildcard and no source bytes are written or decompressed."
+  - "The generated entries round-trip through existing manifest validation and staged-byte verification."
+tests_to_run:
+  - "Run focused sizing CLI and preparation tests using synthetic sources."

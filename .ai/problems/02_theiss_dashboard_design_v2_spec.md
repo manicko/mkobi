@@ -5,14 +5,14 @@ tags: [theiss, managed-dashboard, design-v2, agent-first]
 related:
   - 01_theiss_real_data_dashboard_spec.md
   - ../plans/design/MKOBI_REQUIREMENTS_V2.md
-  - ../plans/26-theiss-dashboard-design-v2-execution.md
+  - ../plans/codex/26-theiss-dashboard-design-v2-execution.md
 ---
 
 # Theiss dashboard design v2 specification
 
 ## Purpose
 
-Record the product decisions made on 2026-11-05 and reconcile them with the [design packet](../plans/design/MKOBI_REQUIREMENTS_V2.md) and [original Theiss specification](01_theiss_real_data_dashboard_spec.md). This record takes precedence where it resolves the supplied packet. The packet retains authority for the confirmed layout, chart types and styling. The [execution plan](../plans/26-theiss-dashboard-design-v2-execution.md) owns sequencing, source targets and tests.
+Record the product decisions made on 2026-11-05 and reconcile them with the [design packet](../plans/design/MKOBI_REQUIREMENTS_V2.md) and [original Theiss specification](01_theiss_real_data_dashboard_spec.md). This record takes precedence where it resolves the supplied packet. The packet retains authority for the confirmed layout, chart types and styling. The [execution plan](../plans/codex/26-theiss-dashboard-design-v2-execution.md) owns sequencing, source targets and tests.
 
 ## Confirmed product decisions
 

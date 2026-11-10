@@ -9,7 +9,7 @@ related: [design-v2-presentation-handoff-2026-11-05, design-v2-frontend-review-2
 
 ## Purpose
 
-Choose the implementation seams for DV2-4 after accepted B06-A0 and DV2-3-VERIFY. The deliverables are one PNG per drawable chart and one PDF covering the full dashboard. Keep the active selection and palette, accepted generation, exact declared chart order and chart meanings. [Execution plan](../26-theiss-dashboard-design-v2-execution.md), [confirmed specification](../../problems/02_theiss_dashboard_design_v2_spec.md), [design packet](../design/MKOBI_REQUIREMENTS_V2.md).
+Choose the implementation seams for DV2-4 after accepted B06-A0 and DV2-3-VERIFY. The deliverables are one PNG per drawable chart and one PDF covering the full dashboard. Keep the active selection and palette, accepted generation, exact declared chart order and chart meanings. [Execution plan](../codex/26-theiss-dashboard-design-v2-execution.md), [confirmed specification](../../problems/02_theiss_dashboard_design_v2_spec.md), [design packet](../design/MKOBI_REQUIREMENTS_V2.md).
 
 ## Main concepts
 

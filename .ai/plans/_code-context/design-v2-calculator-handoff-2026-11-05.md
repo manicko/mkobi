@@ -3,8 +3,8 @@ id: theiss-design-v2-calculator-handoff
 domain: planning
 tags: [theiss, design-v2, managed-query, calculations]
 related:
-  - ../26-theiss-dashboard-design-v2-execution.md
-  - ../23-theiss-dashboard-implementation-execution.md
+  - ../codex/26-theiss-dashboard-design-v2-execution.md
+  - ../codex/23-theiss-dashboard-implementation-execution.md
   - ../../problems/02_theiss_dashboard_design_v2_spec.md
 ---
 

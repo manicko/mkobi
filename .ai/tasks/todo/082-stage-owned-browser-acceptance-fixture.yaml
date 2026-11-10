@@ -1,0 +1,19 @@
+id: '082'
+title: Stage the owned presentation target for browser acceptance
+roadmap_milestone: DV2-3-VERIFY
+type: verification
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['079']
+verifies: ['079']
+source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
+source_section: Ready batch
+verification_steps:
+  - Recreate the successful 079 synthetic handoff in an explicitly named disposable Compose project with independent PostgreSQL, Redis, staging and free loopback ports. Use the existing fixture generator and public routes, and record a reproducible start and teardown command.
+  - Serve the exact candidate's built frontend at the isolated API origin. Verify the owned dashboard routes and the synthetic G11 centres, plus the retained V1 and unmanaged route entry points. Verify ownership before fixture writes.
+  - Return the exact revision and synthetic dashboard URLs for Codex, the expected centres and viewport checks, and a bounded lifetime or owned cleanup command. Keep credentials in the run environment.
+pass_criteria:
+  - The browser target is usable on the pinned candidate and the real route can be opened. The visual setup does not depend on resolving the secondary's row-limit evidence in 081.
+  - The handoff is reproducible and cleanup touches only the disposable project's resources.
+failure_action: Record the first failed stage and provide the exact owned cleanup command. Keep browser acceptance open.

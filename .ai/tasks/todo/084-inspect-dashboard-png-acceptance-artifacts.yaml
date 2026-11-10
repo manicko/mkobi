@@ -1,0 +1,23 @@
+id: "084"
+title: "Inspect real dashboard PNG export artifacts headlessly"
+roadmap_milestone: DV2-4
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: normal
+depends_on:
+  - "008"
+  - "038"
+source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
+source_section: Ready batch
+description: "Prepare the independent PNG file check for G-EXPORT using the existing test decoder."
+files:
+  - path: frontend/src/features/dashboards/model/managedPngMetadata.test.ts
+changes:
+  - "Reuse or extract the smallest standalone inspection entry point from the independent decoder. Read an explicit bounded PNG and expected snapshot file. Verify signature, dimensions, iTXt keyword uniqueness and CRC, exact snapshot bytes and expected chart ID."
+  - "Emit sanitized pass/refusal facts usable by the browser verifier. Keep inspection separate from production export and its serializer."
+acceptance_criteria:
+  - "An actual synthetic exported PNG can be checked without opening a browser during inspection. Corrupt CRC, duplicate metadata and incorrect snapshot or chart ID each fail."
+  - "The evidence names the file digest and dimensions and does not echo dashboard labels or credentials."
+tests_to_run:
+  - "Run the PNG metadata and relevant export tests and exercise the independent file inspection command."

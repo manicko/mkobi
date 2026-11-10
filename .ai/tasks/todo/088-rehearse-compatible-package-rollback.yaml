@@ -1,0 +1,19 @@
+id: '088'
+title: Rehearse compatible activation and rollback on synthetic data
+roadmap_milestone: DV2-5
+type: verification
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['025', '079']
+verifies: ['025']
+source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
+source_section: Ready batch
+verification_steps:
+  - Use a separate disposable candidate with the existing frozen V1 resource, packaged V2 resource and synthetic published rows. Follow the package preview/apply route and resource switch sequence in Plan 26. Record artifact and definition identities before any apply.
+  - Rehearse V1 to V2 and the compatible reverse transition. Compare dashboard and chart IDs, permissions, retained data fingerprint, rows, publication revision and reset epoch. Verify definition revision changes, a stale request is refused, and an old prepared binding cannot publish under the new definition using the existing fenced fixture.
+  - Capture sanitized evidence and exact commands for the eventual same-build candidate rehearsal. Keep all operations on the owned synthetic project.
+pass_criteria:
+  - Public preview and apply show compatibility and preserve retained data and identities in both directions. Stale query and prepared publication fences are observable.
+  - No production activation or release authorization is inferred from the rehearsal. Cleanup is scoped to the disposable project.
+failure_action: Return the failed compatibility or rollback assertion and leave candidate acceptance open.

@@ -1,0 +1,20 @@
+id: '059'
+title: Independently verify the recovered quality gates
+roadmap_milestone: D01/V01
+type: verification
+executor: Codex
+status: in_progress
+priority: high
+depends_on: ['048', '049', '050', '051', '052', '053', '054', '055', '056', '057', '068']
+verifies: ['048', '049', '050', '051', '052', '053', '054', '055', '056', '057', '068']
+source_reference: .ai/problems/03_f11_remediation_residual_problems.md
+source_section: Definition of done for this report
+verification_steps:
+  - Pin the repaired candidate revision in an isolated clean checkout. Run the repository typecheck using the Linux tools image and run the existing lint and frontend build checks.
+  - Run the complete default Python suite and complete frontend suite twice on that revision, with the established worker settings and without concurrent checkouts competing for the same resources. Record collected counts, exits, elapsed times and deselections. Keep the opt-in installed-artifact run under 045.
+  - Review the managed ZIP and transport evidence from 056 and 057. Preserve the exact test ID and output of any repeated or new failure and return a scoped finding.
+pass_criteria:
+  - Typecheck is green without a reduction in strictness. Both full suites exit successfully twice with nonzero collection and their expected selections.
+  - The scoped probe and database regressions demonstrate their stated contracts and the recorded gates refer to one candidate.
+failure_action: Keep quality acceptance open and return the failing slice with reproducible evidence.
+execution_record: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md

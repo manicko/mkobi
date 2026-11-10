@@ -458,7 +458,7 @@ branch. It is not fixed by "making the test pass".
 
 | Signal | Where it appears | Status | Tracking |
 |---|---|---|---|
-| Task 028 blocker | no code or test change; `.ai/tasks/todo/028-apply-approved-import-bounds.yaml` stays `status: blocked` | **Blocked on an external input** — the Codex-owned `G-SIZING` sizing manifest does not exist | [Sizing gate](../../.ai/plans/29-theiss-b07-sizing-gate.md); [roadmap](../../.ai/plans/27-theiss-dv2-task-batch-roadmap.md) §2 and §3.2 |
+| Task 028 blocker | no code or test change; `.ai/tasks/todo/028-apply-approved-import-bounds.yaml` stays `status: blocked` | **Blocked on an external input** — the Codex-owned `G-SIZING` sizing manifest does not exist | [Sizing gate](../../.ai/plans/codex/29-theiss-b07-sizing-gate.md), [roadmap](../../.ai/plans/codex/theiss-roadmap.md) |
 
 Consequences for a targeted run:
 

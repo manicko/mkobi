@@ -1,0 +1,25 @@
+id: "086"
+title: "Make the offline wheel verifier invocation executable"
+roadmap_milestone: B07
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on:
+  - "065"
+  - "071"
+source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
+source_section: Ready batch
+description: "The documented 045 command starts plain python:3.12-bookworm, but the harness imports FastAPI and Starlette at startup and its offline build invokes uv. The example also supplies source paths without establishing the harness working directory."
+files:
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+  - path: docs/06-backend/testing.md
+changes:
+  - "Use the existing credential-free Linux tools image pinned by immutable identity. Document or expose the exact no-network invocation with the right interpreter, working directory, read-only source and wheelhouse, writable owned evidence path and bounded timeout."
+  - "Expose the existing lock and digest preflight as a dry run that reports sanitized missing or mismatched wheel names before build. Reuse the existing checks and keep package acquisition outside the verification invocation."
+acceptance_criteria:
+  - "The documented command reaches the typed wheelhouse preflight in a disposable no-network container, rather than failing import or uv startup. Test missing, tampered and complete synthetic cache cases and machine-readable output."
+  - "No live candidate approval or external package download is needed for this task."
+tests_to_run:
+  - "Run the installed verifier's default offline suite and the documented disposable bootstrap proof."

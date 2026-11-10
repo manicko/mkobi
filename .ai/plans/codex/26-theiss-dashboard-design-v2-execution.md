@@ -4,41 +4,18 @@ domain: planning
 tags: [theiss, dashboard, design-v2, agent-first]
 related:
   - 23-theiss-dashboard-implementation-execution.md
-  - design/MKOBI_REQUIREMENTS_V2.md
+  - ../design/MKOBI_REQUIREMENTS_V2.md
 ---
 
 # Theiss dashboard design v2 execution
 
 ## Purpose
 
-Reconcile the supplied design with the managed dashboard already in the repository. This is the design delta to [plan 23](23-theiss-dashboard-implementation-execution.md). The [primary Markdown requirements](design/MKOBI_REQUIREMENTS_V2.md) govern the delta. The prototype and screenshots establish appearance. Their numbers are illustrative. The original PDF establishes the chart families.
-
-**Status on 2026-11-08.** The project has accepted 9 of 16 roadmap milestones (**56.25%**), including figure conversion and palettes at the source milestone. The batch delivered 28 of 29 coding items. The PDF writer and empty wheel block release. The live probe and screen typography need repair before presentation acceptance. No target activation or real-data acceptance has been recorded. [Product decisions](../problems/02_theiss_dashboard_design_v2_spec.md), [implementation ledger](27-theiss-dv2-task-batch-roadmap.md) and [independent audit](_code-context/theiss-post-implementation-audit-2026-11-08.md).
+Reconcile the supplied design with the managed dashboard already in the repository. This is the design delta to [plan 23](23-theiss-dashboard-implementation-execution.md). The [primary Markdown requirements](../design/MKOBI_REQUIREMENTS_V2.md) govern the delta. The prototype and screenshots establish appearance. Their numbers are illustrative. The original PDF establishes the chart families.
 
 ## Project roadmap
 
-Each row counts equally once accepted. The percentage measures milestone acceptance across Plans 23 and 26. **Blocked** means a named gate currently prevents the work from starting or being accepted.
-
-| Milestone | Status | Dependencies and remaining work or evidence |
-| --- | --- | --- |
-| B01–B04 · Resource, provisioning, ingestion and V1 query | Complete | Producer and query contracts independently accepted. [Plan 23](23-theiss-dashboard-implementation-execution.md) |
-| DV2-0 · Confirmed design | Complete | Baseline and user decisions. [Confirmed spec](../problems/02_theiss_dashboard_design_v2_spec.md) |
-| DV2-1 · Entity scope and market rank | Complete | DV2-0. Accepted at `d0f63624` and `22ec1aef`. |
-| DV2-2 · Eleven V2 calculators | Complete | DV2-1. Comparable YTD, structure and scatter accepted. Full package suite 498 passed. |
-| DV2-3A · Callable frontend commands | Complete | DV2-2. Accepted at `5f0d3b65`. |
-| B06-A0 · Shared session safety | Complete | A0 preflight. Accepted at `83ba630e`, with 507 frontend tests and real cookie ordering. [Browser evidence](_code-context/theiss-b06-a0-browser-verification-2026-11-06.md) |
-| DV2-3B · Scoped host and controls | Complete | DV2-3A and A0. Accepted at `a7fafc50`, with 161 focused checks. |
-| DV2-3C · Trusted layout and context | Complete | DV2-3B. Accepted at `8ca501ea`, with 76 backend and 115 frontend checks and the Docker frontend build. |
-| DV2-3D · Figures and palettes | Complete | Source converter, palette and axes landed in `7096e46f` and `3de7bac1`. Focused frontend rerun passed. Live typography regression from the later PDF change belongs to `038` and the presentation gate. |
-| DV2-3-VERIFY · Live V2 browser acceptance | Blocked | `033`, `034`, `038`, `040`, `041` and owned isolated targets. Run public API probe and Plotly matrix. |
-| B05 · V1 and shared browser regression | Pending | Accepted B04 and B05 repairs. Recheck the preserved browser behaviors in an owned isolated environment. |
-| DV2-4 · PNG and full PDF | Blocked | 004–011 delivered. Fix the PDF writer, measured page geometry and typography in `031`, `032`, `038`. Accept real PNG/PDF artifacts after presentation acceptance. |
-| B06 · Batch and reset UI | Blocked | 012–024 delivered. Accept real upload/reset, overlap, authority and cache fencing after B05 and DV2-3-VERIFY. |
-| DV2-5 · Integration and activation | Blocked | 025 packaged the V2 resource. Accept the same-build candidate, compatibility and rollback after DV2-4 and B06. |
-| B07 · Deployment and real-data acceptance | Blocked | DV2-5, installed evidence `045`–`046`, worker sizing `042`–`044` and `047`, then Codex approval and `028`. Run representative and full 35-member UI import and independent data checks. [Sizing plan](29-theiss-b07-sizing-gate.md) |
-| D01/V01 · Documentation and final acceptance | Blocked | Batch documentation landed. Complete release evidence, B07 and D01 before V01. |
-
-**ETA.** The next checkpoints are a nonempty wheel, a real PDF and a corrected live fixture probe. A calendar delivery date requires measured artifact and 35-file verification, an owned environment and an authorized deployment window. No calendar ETA is supported yet.
+See the [Theiss roadmap](theiss-roadmap.md) for current milestones, blockers and task alignment. This execution plan holds the detailed V2 contracts and acceptance procedures.
 
 ### Agent ownership
 
@@ -57,59 +34,23 @@ Each row counts equally once accepted. The percentage measures milestone accepta
 | DeepSeek V4.1 Flash, planned | Implements one YAML repair per coding session. Reports exact paths and artifact/test results for Codex review. |
 | Independent Validator and docs-specialist, planned | V01 reviews final candidate evidence. D01 updates release documentation after B07. |
 
-Earlier records also describe Auditor, Researcher, Planner, Implementor and Validator work by role. Individual agent IDs are unavailable for some of that history. The [handoff assessment](_code-context/theiss-handoff-quality-review-2026-10-28.md) records the evidence and reuse decision.
-
-Update this roadmap at each acceptance or blocker change. Record the commit and observed evidence, refresh dependencies and ownership, and recalculate the percentage before starting the next milestone. Refresh the delivery forecast when the remaining work has measured evidence.
+Earlier records also describe Auditor, Researcher, Planner, Implementor and Validator work by role. Individual agent IDs are unavailable for some of that history. The [handoff assessment](../_code-context/theiss-handoff-quality-review-2026-10-28.md) records the evidence and reuse decision.
 
 ## Numbered implementation queue
 
-DeepSeek V4.1 Flash implements one numbered task per session and reports changed paths and verification. Codex owns architecture, audit, independent acceptance, browser and deployment gates, and roadmap status. Tasks marked Pending have no outstanding queue prerequisite. Blocked tasks wait for every ID listed. A task becomes Complete only after Codex accepts the evidence. Tasks that share source files run in sequence even if their prerequisites permit parallel work. Reuse existing layers, callable operations and public APIs. Check AGENTS.md and run tests from the repository root unless a command names another directory. If a requirement conflicts with the supplied contract or a test exposes work outside the task, return the precise finding to Codex.
-
-Tasks 045–047 are bounded verification assignments. The implementor can execute them after Codex authorizes the candidate, environment, inputs and resource envelope. Codex independently accepts the reports, approves values and updates the gates. [B07 sizing handoff](29-theiss-b07-sizing-gate.md).
-
-The [closed implementation ledger](27-theiss-dv2-task-batch-roadmap.md#2-ordering-table-exact-execution-order) records 001–027 and 029 as delivered. The Markdown files in [the archive](../tasks/done/) retain their original dispatch frontmatter. Use this queue and the audit for current status. The archived 003, 010 and 026 have follow-up repairs before their corresponding gates can pass.
-
-| Task | Implementation | Status | Prerequisites |
-| --- | --- | --- | --- |
-| [028](../tasks/todo/028-apply-approved-import-bounds.yaml) | Apply measured B07 bounds | Blocked | `027`, `G-SIZING` |
-| [030](../tasks/done/030-fix-wheel-package-discovery_DONE.yaml) | Restore wheel modules and resources | Delivered | `026` delivered |
-| [031](../tasks/todo/031-fix-pdfmake-page-node.yaml) | Repair PDF encoding and test the real writer | Pending | `010` delivered |
-| [032](../tasks/todo/032-align-pdf-layout-with-plan.yaml) | Align measured and rendered PDF layout | Blocked | `031` |
-| [033](../tasks/todo/033-fix-probe-target-and-publication.yaml) | Bind the live probe to the owned target and publication | Pending | `003` delivered |
-| [034](../tasks/todo/034-bind-probe-to-low-budget-api.yaml) | Verify independent request budgets | Blocked | `033` |
-| [035](../tasks/done/035-make-installed-release-check-offline_DONE.yaml) | Provide the offline installed verifier | Delivered | `030` |
-| [036](../tasks/todo/036-extract-batch-observation-policy.yaml) | Extract pure batch observation policy | Pending | `024` delivered |
-| [037](../tasks/todo/037-align-managed-api-error-docs.yaml) | Align managed API error documentation | Pending | None |
-| [038](../tasks/todo/038-separate-screen-and-pdf-typography.yaml) | Restore screen typography and preserve the PDF font floor | Blocked | `032` |
-| [039](../tasks/done/039-add-api-worker-artifact-parity-check_DONE.yaml) | Provide the API and worker role verifier | Delivered | `035` |
-| [040](../tasks/todo/040-validate-probe-option-pages.yaml) | Verify live options pagination and search | Blocked | `034` |
-| [041](../tasks/todo/041-normalize-live-probe-transport-failures.yaml) | Bound and sanitize HTTPX probe failures | Blocked | `040` |
-| [042](../tasks/todo/042-isolate-sizing-workspace.yaml) | Fix scratch workspace ownership | Pending | `027` delivered |
-| [043](../tasks/todo/043-measure-worker-batch-preparation.yaml) | Measure exact worker preparation and merge | Blocked | `042` |
-| [044](../tasks/todo/044-add-bounded-sizing-command.yaml) | Add the isolated sizing command and run recipe | Blocked | `043` |
-| [045](../tasks/todo/045-verify-candidate-offline-wheel.yaml) | Run the offline installed-wheel gate check | Blocked | `030`, `035`, `G-B07` |
-| [046](../tasks/todo/046-verify-b07-api-worker-parity.yaml) | Compare the pinned API and worker with the wheel | Blocked | `039`, `045` |
-| [047](../tasks/todo/047-measure-theiss-sizing-inventory.yaml) | Run and reconcile the authorized 35-file measurement | Blocked | `044`, `G-INSTALLED` |
+Use the [active YAML queue](../../tasks/todo/) for task contracts and the [archive](../../tasks/done/) for accepted task evidence. The [roadmap](theiss-roadmap.md) maps open tasks to milestones and controls dispatch priorities. The [batch plan](../38-theiss-acceptance-preparation-batch-081-088.md) records execution order for the shared harness and Docker resources.
 
 ### Codex gate register
 
-| Gate | Status | Prerequisites and acceptance evidence |
-| --- | --- | --- |
-| `G-PRESENTATION` | Blocked | 033, 034, 038, 040 and 041. Run the DV2-3-VERIFY matrix on the actual marked API and Plotly at 1920×1080, 1366×768 and a narrow viewport. Verify real axes, hover, palettes, accessibility and current authority. |
-| `G-B05` | Pending | Accepted B04 and B05 repairs plus isolated V1 evidence. Verify existing browser interactions and managed/unmanaged routing on the same candidate. Use the repaired probe for V1 API parity. |
-| `G-EXPORT` | Blocked | `G-PRESENTATION`, 031, 032 and 038. Verify PNG/PDF in Vite dev and production, exact metadata and fonts with independent decoders, actual geometry, runtime bounds and no download after authority changes. Review current dependency findings before release. |
-| `G-BATCH` | Blocked | Implementation 012–024 landed. Reconcile public signatures, configured limits, status transitions and permission/refusal evidence with the accepted B03 producer, A0, `G-PRESENTATION` and `G-B05` before final batch acceptance. |
-| `G-BATCH-ACCEPT` | Blocked | `G-BATCH` and 024. Verify two-member transfer and authoritative completion, warning Load/Cancel, failures and unknown writes, logout, permissions, reset and stale-read suppression using real API and isolated browser. |
-| `G-CANDIDATE` | Blocked | `G-EXPORT` and `G-BATCH-ACCEPT`. Rehearse same-build integration, preview/apply, old-binding and queued-snapshot compatibility, retention, rollback and stale-generation refusal on the packaged candidate. |
-| `G-DV2-5` | Blocked | 025 and `G-CANDIDATE`. Verify packaged identity, retained-data compatibility and the recorded activation and rollback procedure. Keep target activation under the applicable release authorization. |
-| `G-B07` | Blocked | `G-DV2-5`, accepted B05/B06. Freeze exact artifact IDs, Compose project, owned DB/Redis/staging, authorized target, actual source inventory and finite runtime stop limits. |
-| `G-INSTALLED` | Blocked | `G-B07`, 045 and 046. Wheel discovery and the verification tools have been delivered. Collect passing isolated-wheel and matching API/worker results from the pinned candidate before measuring real inputs. |
-| `G-SIZING` | Blocked | `G-INSTALLED`, 042–044 and 047. The candidate 35-file inventory has been located. Require a complete bounded run through production preparation and merge. Codex approves exact finite settings, measured headroom and the owned Compose override before 028. [Sizing plan](29-theiss-b07-sizing-gate.md) |
-| `G-REAL-DATA` | Blocked | 028, 029 and `G-INSTALLED`. In the authorized environment, check one representative import and then one 35-member logical batch through the real UI. Record input/result reconciliation, query values and all chart/controls evidence. |
-| `G-DOCS` | Blocked | `G-REAL-DATA`. D01 records only accepted behavior in the owning API, upload, query and deployment pages and refreshes the capability inventory and verification playbook. |
-| `G-FINAL` | Blocked | `G-DOCS`. V01 independently traces the final candidate and evidence to both accepted specs. A failed check returns a scoped coding task to the queue. |
+The [roadmap](theiss-roadmap.md) tracks current gate status and blockers. Apply these acceptance checks when each gate is reached.
 
-Historical YAML contracts can be read with `git show 3429f433:.ai/tasks/<filename>` for provenance. The numbered specifications and gates above control new dispatch.
+- **Presentation and V1 (`G-PRESENTATION`, `G-B05`).** Reconcile the observed row budget and verify real Plotly at 1920×1080, 1366×768 and a narrow viewport. These checks can run independently. Verify preserved V1 interactions and managed/unmanaged routing on the same candidate.
+- **Export (`G-EXPORT`).** Verify PNG/PDF in Vite development and production, exact metadata and fonts with independent decoders, geometry, runtime bounds and suppression after authority changes. Review dependency findings before release.
+- **Managed batch (`G-BATCH`, `G-BATCH-ACCEPT`).** Reconcile public signatures, limits, transitions and permissions against the accepted producer and A0. Verify two-member transfer, authoritative completion, Load/Cancel, failures and unknown writes, logout, permission refusal, reset and stale-read suppression using real API and an isolated browser.
+- **Integrated candidate (`G-CANDIDATE`, `G-DV2-5`).** Prove same-build integration, preview/apply, packaged identity, compatibility with old bindings and queued snapshots, retention, rollback and stale-generation refusal. Target activation follows the applicable authorization.
+- **Installed candidate and sizing (`G-B07`, `G-INSTALLED`, `G-SIZING`).** Pin artifacts and the authorized environment, verify installed wheel and paired role staging and settlement, then approve bounds from the complete 35-file measurement. [Sizing runbook](29-theiss-b07-sizing-gate.md).
+- **Real data (`G-REAL-DATA`).** Check one representative import and one 35-member logical batch through the real UI. Reconcile input, results, query values and chart and control evidence.
+- **Documentation and final review (`G-DOCS`, `G-FINAL`).** Update the owning API, upload, query and deployment pages, capability inventory and playbook from accepted behavior. Independently trace the final candidate and evidence to both accepted specs. Scope a new roadmap task for a failed check.
 
 ### Shared export contract
 
@@ -176,7 +117,7 @@ The numbered layout in sections 3 and 10 and both supplied mockups specify pairs
 | DV2-3B · Host and controls | DV2-3A and accepted THEISS-B06-A0 | Wire market, structure and option requests with authority and generation fences, and expose the controls. | HTTP request counts, same-actor revision isolation, single metadata refresh, keyboard and option parity. |
 | DV2-3C · Trusted layout | DV2-3B | Render the declared headings, controls, rows, context and chart cards. | V1 frozen hashes and layout plus exact marked order and section association. |
 | DV2-3D · Figures and palette | DV2-3C | Convert sparse results into pure figures with stable palettes and native scatter axes. | Literal API-shaped results, exact trace/legend/axis semantics and zero requests on palette change. |
-| DV2-3-VERIFY · Accept presentation | DV2-3D | Independently verify real requests, Plotly layout and the B06 integration contract. | Frontend suite, headless API parity and actual browser geometry at the target sizes. |
+| DV2-3-VERIFY · Live V2 browser acceptance | DV2-3D and the browser handoff in the roadmap | Independently verify real requests, Plotly layout and the B06 integration contract. | Frontend suite, headless API parity and actual browser geometry at the target sizes. |
 | DV2-4A · Snapshot and commands | Accepted THEISS-B06-A0 and DV2-3-VERIFY | Admit scoped results, capture immutable export state and expose typed callable commands. | Exact chart sets, shared authority, truthful status cards and no partial output. |
 | DV2-4B · Plotly images and PNG | DV2-4A | Render bounded offscreen figures and wire the managed chart PNG action. | Exact figure/PNG metadata, abort and failure handling, unchanged V1 and unmanaged modebar. |
 | DV2-4C · Full dashboard PDF | DV2-4B | Plan pages from frozen rows and encode them with a lazy PDF/font adapter. | Exact order, pair fallback, embedded labels and metadata, limits and lazy loading. |
@@ -235,7 +176,7 @@ status: complete
 implementation_commit: d0f63624
 priority: high
 depends_on: [DV2-0]
-source_reference: .ai/plans/26-theiss-dashboard-design-v2-execution.md
+source_reference: .ai/plans/codex/26-theiss-dashboard-design-v2-execution.md
 source_section: DV2-0 · Contract freeze and compatibility gate
 description: Extend the existing managed read path while the distributed Theiss definition remains V1.
 goals: [typed entity identity, complete market denominator, contextual discovery, saved V1 compatibility]
@@ -286,7 +227,7 @@ status: complete
 implementation_commit: 22ec1aef
 priority: high
 depends_on: [DV2-1A]
-source_reference: .ai/plans/26-theiss-dashboard-design-v2-execution.md
+source_reference: .ai/plans/codex/26-theiss-dashboard-design-v2-execution.md
 source_section: DV2-1 · Implementation tasks
 description: Expose authoritative ordering for the market stack families from the complete retained scope.
 goals: [shared market rank, stable ties, bounded rank transfer]
@@ -334,7 +275,7 @@ failure_action: Return the failing slice to the implementor before starting DV2-
 
 ## DV2-2 · Calculator tasks
 
-Use [spec 02](../problems/02_theiss_dashboard_design_v2_spec.md) and the [calculator handoff](_code-context/design-v2-calculator-handoff-2026-11-05.md). Each slice requires independent preflight before edits and acceptance before its successor. Keep task records here. Use trusted marked test definitions on `dashboard_queries.package_query_endpoint` with stable chart IDs, order, dimensions, measures and processor. Retain the distributed V1 resource, request fields, route, storage grain and schema. All reductions use one verified graph each inside the existing authorized Repeatable Read snapshot, with the existing deadline and generation checks. Before any option lookup or reduction, reject the whole marked request with `VALIDATION_ERROR` if the resolved chart set includes an unfinished family. This covers mixed requests and omitted or null `chart_ids` resolving to all charts. Keep V1 dispatch unchanged.
+Use [spec 02](../../problems/02_theiss_dashboard_design_v2_spec.md) and the [calculator handoff](../_code-context/design-v2-calculator-handoff-2026-11-05.md). Each slice requires independent preflight before edits and acceptance before its successor. Keep task records here. Use trusted marked test definitions on `dashboard_queries.package_query_endpoint` with stable chart IDs, order, dimensions, measures and processor. Retain the distributed V1 resource, request fields, route, storage grain and schema. All reductions use one verified graph each inside the existing authorized Repeatable Read snapshot, with the existing deadline and generation checks. Before any option lookup or reduction, reject the whole marked request with `VALIDATION_ERROR` if the resolved chart set includes an unfinished family. This covers mixed requests and omitted or null `chart_ids` resolving to all charts. Keep V1 dispatch unchanged.
 
 ### DV2-2A · Comparable YTD
 
@@ -442,7 +383,7 @@ Independent review and run 95769 accepted the eleven-chart marked API, V1 snapsh
 
 ## DV2-3 · Presentation tasks
 
-Use the [presentation handoff](_code-context/design-v2-presentation-handoff-2026-11-05.md), [spec 02](../problems/02_theiss_dashboard_design_v2_spec.md) and the [design packet](design/MKOBI_REQUIREMENTS_V2.md). Require independent preflight before each slice and acceptance before its successor. Use a trusted capability-marked test fixture and the existing package query route. Retain the distributed V1 resource and existing managed and unmanaged paths. Each scoped HTTP request has its own server deadlines and result limits. Two valid scoped responses may together carry more rows than one combined request would accept. Use the same scopes in the headless verification and render server refusals directly. Add no client-side competitor cap.
+Use the [presentation handoff](../_code-context/design-v2-presentation-handoff-2026-11-05.md), [spec 02](../../problems/02_theiss_dashboard_design_v2_spec.md) and the [design packet](../design/MKOBI_REQUIREMENTS_V2.md). Require independent preflight before each slice and acceptance before its successor. Use a trusted capability-marked test fixture and the existing package query route. Retain the distributed V1 resource and existing managed and unmanaged paths. Each scoped HTTP request has its own server deadlines and result limits. Two valid scoped responses may together carry more rows than one combined request would accept. Use the same scopes in the headless verification and render server refusals directly. Add no client-side competitor cap.
 
 ### DV2-3A · Scoped commands
 
@@ -496,8 +437,8 @@ semantic_targets:
 - On a typed `DASHBOARD_PACKAGE_GENERATION_CONFLICT`, synchronously fence the old generation, abort its direct page/search and chart work, and await cancellation of its exact market, structure and option query keys and the exact actor/revision detail key before forcing metadata. Recheck authority after cancellation. Coalesce concurrent conflicts into one `staleTime: 0`, `retry: false` detail fetch for that recovery. Disable default retry and focus/reconnect/manual replay of conflicted V2 keys. A compatible refreshed binding creates fresh requests under fresh keys. A missing, unchanged, incompatible or denied refresh, or a further conflict on the rebound requests, ends that attempt. A terminal authority failure suppresses both chart sets, options and export eligibility. A transient structure failure can retain the current market result.
 - Use one labelled civil-range trigger with the locked Community MUI `DateCalendar` in a popover or dialog. Draft start and end locally, commit once through the callable transition, cancel draft on dismissal and restore focus. An incomplete draft sends no request. Keep category, audience, mode and entity changes on the same transitions used by programmatic calls.
 - Test exact request counts, audience-absent discovery, off-page validity, category pruning before fresh entity/year validity and year-only market preservation. For concurrent 409s use delayed old metadata/chart/option completions and changed binding/control IDs. Assert abort and exact awaited cancellation precede the single forced GET, no stale data or old-key replay, and same-actor relogin isolation. Exercise terminal authority and transient section failures independently. Test keyboard start/end, same day, dismissal, focus restoration and no draft request.
-- Consume the accepted [THEISS-B06-A0 authority](../tasks/THEISS-B06.yaml). Preserve B06's dashboard-prefix matching and current action seam. B06-C owns the awaited post-upload/reset barrier, cache removal, storage epochs and action mounting. DV2-5 verifies both paths together and carries `VAL-B06-02` through the integrated regression.
-- A0 is accepted at `83ba630e`. Its 88 focused cases, 507-case coverage retry, production build, ESLint and real cookie verification passed. [Browser evidence](_code-context/theiss-b06-a0-browser-verification-2026-11-06.md).
+- Consume the accepted [THEISS-B06-A0 authority](../_code-context/theiss-b06-a0-browser-verification-2026-11-06.md). Preserve B06's dashboard-prefix matching and current action seam. B06-C owns the awaited post-upload/reset barrier, cache removal, storage epochs and action mounting. DV2-5 verifies both paths together and carries `VAL-B06-02` through the integrated regression.
+- A0 is accepted at `83ba630e`. Its 88 focused cases, 507-case coverage retry, production build, ESLint and real cookie verification passed. [Browser evidence](../_code-context/theiss-b06-a0-browser-verification-2026-11-06.md).
 - Independent preflight approved DV2-3B. Validate forced metadata inside the query function before it can enter the shared detail cache. Use one actor and revision key for initial detail, V1 refresh and V2 recovery. Keep the last authority-owned header during recovery and block stale chart, option and export admission. Category validity settles before entity or year validity is applied. Keep V2 selections in memory for this slice and leave persistent restoration to B06-C.
 - Reserve the exact detail key through recovery. Check admission before ordinary dispatch and at cache publication so a routine response settling during cancellation cannot replace accepted metadata. B06-C must explicitly supersede a held recovery when an authorized upload or reset advances the dashboard generation. Keep routine refreshes on the accepted reservation path.
 - Accepted in `a7fafc50` after independent source review, 161 focused dashboard and unmanaged regression cases, ESLint and the production build. The rebound tests verify exact changed chart and control IDs, a single validated forced read, and stale ordinary writes rejected at the shared cache boundary.
@@ -559,26 +500,25 @@ semantic_targets:
 - G01/G02/G04 use server trace order bottom-to-top, Others on top, reversed right-hand legend and a separate neutral G04 prior line last. Preserve totals, prior gaps, real zero and exact hover values. Use vertical segment labels with hover fallback on G04. G03 groups by stable entity ID, uses a chronological year legend above the plot and anchors vertical labels inside at the bar start with hover fallback. Report actual observed bounds and missing window ends. Hide Y axis and grid on G01–G04. G05–G09 show descending named rank top-to-bottom with Others last and horizontal wrapping legends above. Keep G05 absolute widths, percentage labels and a right-side Av rail keyed by group ID with known zero and typed unavailability. Preserve G08 Unknown. G10 uses server `segment_order` bottom-to-top, reversed right-side legend with full canonical channel labels and named rank left-to-right. Use supplied shares for share bars and retain exact values in hover.
 - G11 plots exact weeks and AWW in server order with point labels and full hover including total rating. Pad finite linear display ranges to contain both visible points and supplied centres, including degeneracy and zero. Use native X and Y axis lines with `anchor: 'free'`, `showline: true`, `showgrid: false`, `zeroline: false` and `fixedrange: true`. Project the opposite centre to its paper domain using `domainStart + (centre - rangeMin) / (rangeMax - rangeMin) * (domainEnd - domainStart)`. Preserve hover and responsive resize. Distinguish known market centres with no visible points from empty market and unresolved year. Keep legacy scatter isolated.
 - Assign explicit `legendrank` values with G04 `legend.traceorder: 'normal'` so the separately ranked neutral prior line stays last. Keep G10 stack order and legend order independent.
-- Use the five approved palettes from [the palette source](design/implementation/chartPalettes.ts), default D and validated local persistence under `mkobi.dashboard.chart_palette.v2`. Expose a callable palette selection/figure input shared with UI and export. Assign stable slots by typed entity and mode, year or canonical segment ID. Reserve neutral entity colour for the typed pool where entity is encoded by colour, keep segment/year colours on pooled bars, and use deterministic reuse plus distinguishing markers or patterns where supported. Keep labels and full hover. Palette updates change presentation and export state without any analytic request.
+- Use the five approved palettes from [the palette source](../design/implementation/chartPalettes.ts), default D and validated local persistence under `mkobi.dashboard.chart_palette.v2`. Expose a callable palette selection/figure input shared with UI and export. Assign stable slots by typed entity and mode, year or canonical segment ID. Reserve neutral entity colour for the typed pool where entity is encoded by colour, keep segment/year colours on pooled bars, and use deterministic reuse plus distinguishing markers or patterns where supported. Keep labels and full hover. Palette updates change presentation and export state without any analytic request.
 - Use `ManagedDashboardFilters.headerExtra` for the palette selector between the analytical controls and the shared context. Pass the typed marked figure input from the V2 host through the existing card and renderer. Independent preflight approved this path.
 - Test literal API-shaped results, large sparse cardinality, identical labels with different typed IDs, exact trace/legend direction, zero/gap/Unknown/Av, YTD coverage and all palette IDs. Verify stable identity across filtering. For G11 verify the weighted centres, one point, a centre outside visible points, negative rating, zero and all empty states. Assert native axis configuration, projected intersection and no auxiliary axis shapes.
 
 Run `npm --prefix frontend run test -- src/features/dashboards/ui/charts/managedChartConversion.test.ts src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx src/features/dashboards/__tests__/ManagedDashboardView.test.tsx --coverage.enabled=false --maxWorkers=1`.
 
-### DV2-3-VERIFY · Presentation acceptance
+### DV2-3-VERIFY · Live V2 browser acceptance
 
 ```yaml
 id: DV2-3-VERIFY
 title: Verify scoped API parity and actual Plotly presentation
 type: verification
-status: blocked
-depends_on: [DV2-3D, '033', '034', '038', '040', '041']
+depends_on: [DV2-3D]
 verifies: [DV2-3A, DV2-3B, DV2-3C, DV2-3D]
 failure_action: Return the failing slice before starting DV2-4.
 ```
 
 - Run the focused commands above, `npm --prefix frontend run lint`, `npm --prefix frontend run build` and `npm --prefix frontend run test -- --maxWorkers=1`. Verify the touched backend layout model with `uv run --frozen --no-sync ruff check src/mkobi/dashboard_packages/models.py` and `uv run --frozen --no-sync mypy src/mkobi/dashboard_packages/models.py`. Record marked and V1 results separately.
-- Use the isolated fixture and credential/cleanup boundaries in the [browser verification recipe](_code-context/theiss-browser-validation-recipe.md) and [agent verification playbook](../../docs/99-reference/agent-verification-playbook.md). Adapt to a trusted marked fixture. First run the same two scoped POST bodies and options-only commands headlessly. Record exact chart sets, returned generation and status, and each request's independent budget/deadline. Verify the case in which both scoped requests succeed and a combined request hits its total-row budget. Check stale expected-generation refusal and same-binding V1 behavior. Carry the scoped recipe and per-request limit distinction to the existing DV2-5 playbook update.
+- Use the isolated fixture and credential/cleanup boundaries in the [browser verification recipe](../_code-context/theiss-browser-validation-recipe.md) and [agent verification playbook](../../../docs/99-reference/agent-verification-playbook.md). Adapt to a trusted marked fixture. First run the same two scoped POST bodies and options-only commands headlessly. Record exact chart sets, returned generation and status, and each request's independent budget/deadline. Verify the case in which both scoped requests succeed and a combined request hits its total-row budget. Check stale expected-generation refusal and same-binding V1 behavior. Carry the scoped recipe and per-request limit distinction to the existing DV2-5 playbook update.
 - For the marked live fixture, mount only its manifest, charts, filters and layout as read-only overrides in the isolated API and worker. Use the complete marked HTTP test resource with the accepted DV2-3C order, headings, titles and Period control references. Preserve processing and metrics, the chart storage order and retained data hash. Provision a separate V1 dashboard before applying the override and keep its frozen binding for regression checks. Publish synthetic rows through the public managed batch API with an isolated worker and shared staging. Separate a small geometry category with known G11 centres from the large paging and search category. Record both fingerprints, the publication outcome and an unchanged distributed V1 resource, then remove the owned services and data after verification.
 - In real Plotly at 1920×1080, 1366×768 and a narrow viewport, check the three pairs, right and wrapping legends, full labels, range keyboard flow and page width. Assert G11 native axis intersection at the known supplied centres before and after resize. Try zoom/pan and confirm fixed axes, then verify hover. Verify market chart identity across a year change, no HTTP on palette change, authority failure suppression, and managed, V1 and unmanaged navigation. Capture evidence from real API data and actual rendered axes. Activation and rendered export acceptance remain in their later slices.
 
@@ -586,7 +526,7 @@ failure_action: Return the failing slice before starting DV2-4.
 
 ## DV2-4 · Export tasks
 
-Use the [export handoff](_code-context/design-v2-export-handoff-2026-11-05.md) and [spec 02](../problems/02_theiss_dashboard_design_v2_spec.md). Require independent preflight before each slice and acceptance before its successor. The V2 UI and programmatic caller use the same exported commands and the already accepted scoped query results. Test the commands headlessly with injected render and encoding adapters. The production Plotly adapter runs in the existing browser runtime. Keep server query behavior, V1 and unmanaged rendering, and the distributed V1 resource intact. Use trusted capability-marked fixtures through acceptance.
+Use the [export handoff](../_code-context/design-v2-export-handoff-2026-11-05.md) and [spec 02](../../problems/02_theiss_dashboard_design_v2_spec.md). Require independent preflight before each slice and acceptance before its successor. The V2 UI and programmatic caller use the same exported commands and the already accepted scoped query results. Test the commands headlessly with injected render and encoding adapters. The production Plotly adapter runs in the existing browser runtime. Keep server query behavior, V1 and unmanaged rendering, and the distributed V1 resource intact. Use trusted capability-marked fixtures through acceptance.
 
 ### DV2-4A · Snapshot and commands
 
@@ -671,8 +611,7 @@ Run `npm --prefix frontend run test -- src/features/dashboards/model/managedDash
 id: DV2-4
 title: Independently verify callable export and rendered artifacts
 type: verification
-status: blocked
-depends_on: [DV2-3-VERIFY, DV2-4C, '031', '032', '038']
+depends_on: [G-PRESENTATION, DV2-4C, '031', '032', '038']
 verifies: [DV2-4A, DV2-4B, DV2-4C]
 failure_action: Return scoped failures before DV2-5 integration.
 ```
@@ -687,12 +626,11 @@ failure_action: Return scoped failures before DV2-5 integration.
 id: DV2-5
 title: Verify integrated V2 presentation, export and managed batch authority
 type: verification
-status: blocked
 depends_on: [THEISS-B06-A0, DV2-3-VERIFY, DV2-4, G-BATCH-ACCEPT, '025']
 failure_action: Return the scoped failure to its owner before activation or B07 real-data acceptance.
 ```
 
-- Reconcile compatible B05 browser evidence with DV2-3 and retain the accepted C/B03 producer proof. The [B06 batch gate](../tasks/THEISS-B06.yaml) uses that evidence and accepted DV2-3 before its A/B/C slices. This integration gate follows independent B06 acceptance. Exercise same-actor logout/relogin during delayed metadata, chart, option and export work. Retain anonymous current-revision `POST /client-errors` through `VAL-B06-02`. Prove upload/reset's awaited barrier removes only old owned data, suppresses stale completions and refreshes the current authority.
+- Reconcile compatible B05 browser evidence with DV2-3 and retain the accepted C/B03 producer proof for the [B06 batch gate](#codex-gate-register). This integration gate follows independent B06 acceptance. Exercise same-actor logout/relogin during delayed metadata, chart, option and export work. Retain anonymous current-revision `POST /client-errors` through `VAL-B06-02`. Prove upload/reset's awaited barrier removes only old owned data, suppresses stale completions and refreshes the current authority.
 - Verify exact export chart coverage, captured palette and resolved year, labelled empty and unavailable results, refusal on incomplete or limited PDF and no PNG for a nondrawable chart. Recheck authority across deferred rendering. Apply the existing release and rollback steps only after this gate and on authorized compatible preview. Preserve saved V1 and queued publication fences. Hand the accepted candidate and evidence to B07 for installed/deployed and real-data acceptance under [Plan 23](23-theiss-dashboard-implementation-execution.md). Update the API capability inventory and verification playbook for the actual V2 request scopes and per-request limits.
 
 ## Release and activation

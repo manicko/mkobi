@@ -1,18 +1,19 @@
 id: '047'
 title: Execute the authorized 35-member Theiss sizing run
+roadmap_milestone: B07
 type: verification
 executor: DeepSeek V4.1 Flash
 status: blocked
-blocked_by: ['044', G-INSTALLED]
+blocked_by: [G-INSTALLED]
 priority: high
-depends_on: ['044', G-INSTALLED]
+depends_on: ['044', '064', '073', '080', G-INSTALLED]
 verifies: ['043', '044']
-source_reference: .ai/plans/29-theiss-b07-sizing-gate.md
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
 source_section: Acceptance evidence
 description: Produce the measured evidence Codex needs to approve B07 import bounds.
 verification_steps:
   - Read the approved G-B07 run authorization and passing G-INSTALLED evidence. Check the exact candidate, 35 ordered source files, compressed total, content digests, owned report and scratch roots, and finite worker CPU, memory, disk and wall limits. Use the approved inventory even if other gzip files are present.
-  - Run the 044 sizing command in the pinned isolated worker runtime, with read-only inputs and without network or publication. Use the approved measurement settings and quotas. On any cap hit stop and report the phase, bounded counters and cleanup result for Codex review.
+  - Run the 044 sizing command with the accepted 061–064, 072–073 and 080 protections in the pinned isolated worker runtime, with read-only inputs and without network or publication. Record the observed envelope, process RSS, cgroup memory high-water and scratch backing against the approved settings and quotas. On any cap hit stop and report the phase, bounded counters and cleanup result for Codex review.
   - Verify the complete report reconciles all 35 members and the actual cumulative production charges. Save its SHA-256 and an unsigned decision record mapping observed maxima and totals to the limits listed in plan 29. Identify any ingress, staging, worker or timeout constraints and give Codex the evidence required to choose explicit headroom.
 pass_criteria:
   - The run covers all 35 authorized files. Input digests reconcile, production preparation and merge complete within the approved finite envelope, and cleanup succeeds.

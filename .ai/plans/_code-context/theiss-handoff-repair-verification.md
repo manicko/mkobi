@@ -160,4 +160,4 @@ The isolated runtime published a 227-row synthetic batch through the public prov
 
 The six failed ManagedDashboardView cases passed together in an isolated one-worker run without coverage (15000, 35.60 seconds). The full one-worker V8 coverage run (87709) then passed all **455 tests in 44 files**, with 75.88% statements, 71.10% branches, 69.03% functions and 76.52% lines. The JSON report is in ignored `.ai/tmp/theiss-v2-baseline-vitest-20261105.json`. No assertion, timeout or runner configuration changed. The earlier six failures remain an observed two-worker result. This establishes the one-worker baseline and does not identify the exact cause of the earlier failures.
 
-[Design v2](../26-theiss-dashboard-design-v2-execution.md) takes over the changed query and presentation scope. Keep this evidence for the V1 baseline and rebase the active B05 browser gate and B06/B07 integration on the new contract.
+[Design v2](../codex/26-theiss-dashboard-design-v2-execution.md) takes over the changed query and presentation scope. Keep this evidence for the V1 baseline and rebase the active B05 browser gate and B06/B07 integration on the new contract.

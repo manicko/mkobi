@@ -1,15 +1,16 @@
 id: '028'
 title: Apply approved import bounds
+roadmap_milestone: B07
 type: implementation
 executor: DeepSeek V4.1 Flash
 status: blocked
 priority: high
 depends_on: ['027', G-SIZING]
 blocked_by: [G-SIZING]
-source_reference: .ai/plans/23-theiss-dashboard-implementation-execution.md
+source_reference: .ai/plans/codex/23-theiss-dashboard-implementation-execution.md
 source_section: B07-B
 description: Apply only measured and approved capacity overrides to the B07 environment.
-related_plan: .ai/plans/29-theiss-b07-sizing-gate.md
+related_plan: .ai/plans/codex/29-theiss-b07-sizing-gate.md
 files:
   - path_from: G-SIZING approved manifest, owned B07 Compose override
 changes:

@@ -8,8 +8,8 @@ tags:
   - verification
   - residual-risk
 related:
-  - ../plans/28-f11-remediation-batch-execution.md
-  - ../plans/29-theiss-b07-sizing-gate.md
+  - ../plans/codex/theiss-roadmap.md
+  - ../plans/codex/29-theiss-b07-sizing-gate.md
   - ../plans/_code-context/theiss-post-implementation-audit-2026-11-08.md
   - 02_theiss_dashboard_design_v2_spec.md
 ---
@@ -27,8 +27,8 @@ Date: 2026-11-08. Branch `feat/react`. Batch range: `5ea9c771` … `dd933a87`.
 
 Evidence base:
 
-- [Batch roadmap and ledger](../plans/28-f11-remediation-batch-execution.md) (per-wave
-  commits and acceptance evidence).
+- Batch ledger with per-wave commits and acceptance evidence. Read it with
+  `git show f66292a9:.ai/plans/28-f11-remediation-batch-execution.md`.
 - [Independent validation report](../tmp/validation-batch-028-041.md) (read-only
   Validator gate: per-task verdicts, full-suite runs, baseline comparison).
 - [Original audit](../plans/_code-context/theiss-post-implementation-audit-2026-11-08.md)
