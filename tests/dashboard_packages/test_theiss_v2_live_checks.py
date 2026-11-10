@@ -2194,13 +2194,97 @@ def _row_evidence(
             {"market": FIXTURE_MARKET_TOTAL, "structure": FIXTURE_STRUCTURE_TOTAL}
             if observed_scoped_totals is None else observed_scoped_totals
         ),
+        # The per-chart rows the scoped reads returned; the per-graph attestation
+        # is bounded by their maximum (task 081 W-1).
+        "observed_chart_rows": dict(_observed_chart_rows()),
         "combined_complete_rows": combined_complete_rows,
+    }
+
+
+def _observed_chart_rows() -> dict[str, int]:
+    """The per-chart counts the capture's scoped reads actually returned."""
+    return {
+        chart_id: (1 if chart_id == checks.SCATTER_CHART_ID else FIXTURE_MARKET_CHART_ROWS)
+        if chart_id in MARKET_CHART_IDS
+        else FIXTURE_STRUCTURE_ROWS[chart_id]
+        for chart_id in CHART_IDS
     }
 
 
 def _larger_per_graph_evidence() -> dict[str, Any]:
     """Evidence whose per-graph bound is wider than the capture's widest chart."""
     return _row_evidence(effective_total=43, per_graph=FIXTURE_PER_GRAPH + 1)
+
+
+# --- Per-graph and combined-limited attestation (task 081 W-1, W-2) -----------
+#
+# The per-graph cap is attested independently: it must be bounded by the
+# configured pin AND by the largest per-chart count the scoped evidence actually
+# observed (`observed_chart_rows`). The combined-limited proof needs
+# `combined_complete_rows`, so omitting it must refuse rather than degrade to 0.
+
+
+def _per_graph_manifest(
+    live: fixture.LiveFixture, attested: int,
+) -> checks.ProbeManifest:
+    """A manifest whose evidence attests ``attested`` as the per-graph cap.
+
+    The per-graph value is set on all three of ``effective``, ``configured`` and
+    ``scoped`` so the refusal cannot come from the total-cap agreement clause:
+    only the observed per-chart rows can contradict it.
+    """
+    evidence = _row_evidence()
+    for block in ("scoped", "effective", "configured"):
+        evidence[block]["max_rows_per_graph"] = attested
+    evidence["observed_chart_rows"] = _observed_chart_rows()
+    return _attested(live, evidence)
+
+
+def test_an_inflated_per_graph_cap_is_refused_by_the_observed_charts(
+    tmp_path: Path,
+) -> None:
+    """A 90000-row per-graph attestation is refused, naming the per-graph clause.
+
+    The evidence copies the same per-graph value into all three cap blocks, so
+    only the observed per-chart rows (the widest market chart renders seven) can
+    prove the attestation impossible.
+    """
+    live = fixture.generate_live_fixture(tmp_path / "owned")
+    report = _recheck_with(
+        _ListClient(_Capture.payloads()), _per_graph_manifest(live, 90_000),
+    )
+    assert report.verdict == checks.ROW_BUDGET_VERDICT
+    assert report.budget is None
+    assert "max_rows_per_graph" in report.detail
+    assert "90000" in report.detail
+
+
+def test_a_legitimate_per_graph_cap_passes(tmp_path: Path) -> None:
+    """The widest observed chart is a valid per-graph attestation."""
+    live = fixture.generate_live_fixture(tmp_path / "owned")
+    report = _recheck_with(
+        _ListClient(_Capture.payloads()),
+        _per_graph_manifest(live, FIXTURE_MARKET_CHART_ROWS),
+    )
+    assert report.verdict == "completed", report.detail
+    assert report.budget is not None
+    assert report.budget.effective_max_rows_per_graph == FIXTURE_MARKET_CHART_ROWS
+
+
+def test_the_combined_limited_proof_requires_the_complete_combined_read(
+    tmp_path: Path,
+) -> None:
+    """Without ``combined_complete_rows`` the limited proof cannot run: refuse."""
+    evidence = _row_evidence()
+    evidence.pop("combined_complete_rows")
+    evidence["observed_chart_rows"] = _observed_chart_rows()
+    live = fixture.generate_live_fixture(tmp_path / "owned")
+    report = _recheck_with(
+        _ListClient(_Capture.payloads()), _attested(live, evidence),
+    )
+    assert report.verdict == checks.ROW_BUDGET_VERDICT
+    assert report.budget is None
+    assert "combined_complete_rows" in report.detail
 
 
 class _ListClient:
@@ -2425,8 +2509,7 @@ def test_the_recorded_079_capture_is_refused_by_its_effective_cap(tmp_path: Path
         effective_total=42, configured_total=42, combined_complete_rows=81,
         observed_scoped_totals={"market": 39, "structure": 42},
     )
-    evidence["effective"]["max_rows_per_graph"] = RECORDED_CAP_PER_GRAPH
-    evidence["configured"]["max_rows_per_graph"] = RECORDED_CAP_PER_GRAPH
+    _attest_recorded_per_graph(evidence)
     detail = _refused(tmp_path, _ListClient(_recorded_079_capture()), evidence)
     assert "budget_scope_combined" in detail
     assert "limited chart" in detail and "carries" in detail
@@ -2445,10 +2528,24 @@ def test_the_recorded_079_limited_chart_carries_rows_under_a_45_row_cap(
         effective_total=45, configured_total=45, combined_complete_rows=81,
         observed_scoped_totals={"market": 39, "structure": 42},
     )
-    evidence["effective"]["max_rows_per_graph"] = RECORDED_CAP_PER_GRAPH
-    evidence["configured"]["max_rows_per_graph"] = RECORDED_CAP_PER_GRAPH
+    _attest_recorded_per_graph(evidence)
     detail = _refused(tmp_path, _ListClient(_recorded_079_capture()), evidence)
     assert "limited chart" in detail and "carries" in detail
+
+
+def _attest_recorded_per_graph(evidence: dict[str, Any]) -> None:
+    """Attest the 079 record's own per-graph bound (15) and observed chart rows.
+
+    The record's widest scoped chart is 15 rows, so 15 is exactly the bound the
+    scoped evidence demonstrates and no narrower: the per-graph clause passes and
+    the limited-chart clause can be exercised on its own (task 081 W-1).
+    """
+    for block in ("scoped", "effective", "configured"):
+        evidence[block]["max_rows_per_graph"] = RECORDED_CAP_PER_GRAPH
+    evidence["observed_chart_rows"] = {
+        **{f"market[{i}]": rows for i, rows in enumerate(RECORDED_ROWS_MARKET)},
+        **{f"structure[{i}]": rows for i, rows in enumerate(RECORDED_ROWS_STRUCTURE)},
+    }
 
 
 def test_the_recorded_079_capture_is_refused_before_a_cap_is_claimed(
@@ -2718,6 +2815,12 @@ def _recorded_calibration() -> dict[str, Any]:
         "max_rows_total": RECORDED_CAP_TOTAL,
         "max_rows_per_graph": RECORDED_CAP_PER_GRAPH,
         "observed_scoped_totals": {"market": 39, "structure": 42},
+        # The record's own per-chart lists; the widest (15) is the per-graph bound
+        # the scoped evidence demonstrates (task 081 W-1).
+        "scoped_rows": {
+            "market": list(RECORDED_ROWS_MARKET),
+            "structure": list(RECORDED_ROWS_STRUCTURE),
+        },
         "combined_complete_rows": sum(RECORDED_ROWS_MARKET) + sum(RECORDED_ROWS_STRUCTURE),
     }
 

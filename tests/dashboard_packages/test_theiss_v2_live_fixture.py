@@ -594,6 +594,31 @@ def test_preconditions_refuse_a_guessed_budget_and_a_swapped_contract(tmp_path: 
     assert any("definition fingerprints must differ" in p for p in problems)
 
 
+def test_preconditions_refuse_a_per_graph_cap_wider_than_the_observed_charts(
+    tmp_path: Path, frozen_v1_zip: Path,
+) -> None:
+    """The attested per-graph bound is bounded by the widest observed chart.
+
+    The block is self-consistent (all three caps carry the inflated value), so
+    only the observed per-chart rows can refuse it. The configured pin still
+    bounds it as well, but a value under the pin yet over the observed chart is
+    impossible: the scoped reads returned charts that large.
+    """
+    handoff = _handoff(tmp_path, frozen_v1_zip)
+    document = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))
+    manifest = json.loads(handoff.published_manifest_path.read_text(encoding="utf-8"))
+    widest = max(document["budget"]["chart_rows"].values())
+    inflated = widest + 1
+    assert inflated < document["budget"]["max_rows_total"]
+    for block in ("recommended", "scoped", "effective", "configured"):
+        document["budget"][block]["max_rows_per_graph"] = inflated
+    problems = fixture._preconditions_problems(document, manifest)
+    # The observed chart rows — not the attested value — are the bound, so the
+    # inflation is refused even though every block agrees on it.
+    assert any("max_rows_per_graph" in problem for problem in problems)
+    assert max(document["budget"]["chart_rows"].values()) == widest
+
+
 def test_retained_data_fingerprints_agree_and_definition_fingerprints_differ(
     tmp_path: Path, frozen_v1_zip: Path,
 ) -> None:
@@ -1425,6 +1450,10 @@ def test_dashboard_row_evidence_separates_recommended_from_effective() -> None:
     }
     assert budget.max_rows_total <= certified < budget.combined_total
     assert evidence["effective"] != evidence["recommended"]
+    # The observed per-chart rows are recorded so the per-graph attestation can
+    # be bounded independently of the value it attests (task 081 W-1).
+    assert evidence["observed_chart_rows"] == dict(budget.chart_counts)
+    assert max(evidence["observed_chart_rows"].values()) == budget.max_rows_per_graph
 
 
 def test_the_effective_cap_derives_from_the_recorded_079_calibration() -> None:

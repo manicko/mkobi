@@ -1584,8 +1584,20 @@ def _attested_row_cap(manifest: ProbeManifest) -> dict[str, Any]:
     total, and the scoped origin sits one row above it -- otherwise the capture
     was read under a different configuration and is refused rather than
     projected onto a cap it was not read under. The cap must also admit every
-    scoped read and still limit the combined one. The packaged defaults are
-    retained separately and never reconciled.
+    scoped read and still limit the combined one.
+
+    The per-graph bound is attested the same way but checked against *observed*
+    data rather than against itself: an attestation is refused when it exceeds
+    the configured pin or the largest per-chart count the scoped reads actually
+    returned (``observed_chart_rows``). Without that bound a per-graph value
+    could be copied into every block and never contradicted, which is exactly
+    how an inflated attestation would slip through.
+
+    ``combined_complete_rows`` is mandatory: it is the only proof that the
+    combined read was limited, so an attestation that omits it is refused rather
+    than defaulted to zero, which would silently neutralise that proof.
+
+    The packaged defaults are retained separately and never reconciled.
     """
     evidence = manifest.attested_row_cap()
     effective = _row_cap(evidence, "effective")
@@ -1593,7 +1605,6 @@ def _attested_row_cap(manifest: ProbeManifest) -> dict[str, Any]:
     configured = _row_cap(evidence, "configured")
     packaged = _row_cap(evidence, "recommended")
     totals = evidence.get("observed_scoped_totals") or {}
-    complete = evidence.get("combined_complete_rows")
     larger = max((int(value) for value in totals.values()), default=0)
     if configured != effective:
         raise _ProbeRefusal(
@@ -1604,7 +1615,7 @@ def _attested_row_cap(manifest: ProbeManifest) -> dict[str, Any]:
             f"{scoped['max_rows_total']}-row scoped cap, which only a wider origin could "
             f"produce (the larger scoped total is {larger} rows)",
         )
-    complete_rows = complete if isinstance(complete, int) else 0
+    complete_rows = _required_complete_rows(evidence)
     # A cap must admit every scoped read, or the capture could not have completed
     # one; the combined read's own totals are checked after it is read, where the
     # response itself proves how the limit behaved.
@@ -1614,14 +1625,74 @@ def _attested_row_cap(manifest: ProbeManifest) -> dict[str, Any]:
             f"the attested effective cap {effective['max_rows_total']} cannot admit the "
             f"captured scopes: the larger scoped total is {larger}",
         )
+    # The per-graph bound is bounded by the configured pin *and* by what the
+    # scoped reads demonstrated: a chart can never return more rows than the
+    # largest one the capture actually observed.
+    observed_widest = _observed_widest_chart(evidence)
+    for name, cap in (
+        ("effective", effective), ("configured", configured), ("scoped", scoped),
+    ):
+        if cap["max_rows_per_graph"] > observed_widest:
+            raise _ProbeRefusal(
+                ROW_BUDGET_VERDICT,
+                f"the attested {name} max_rows_per_graph {cap['max_rows_per_graph']} exceeds "
+                f"the widest chart the scoped evidence observed ({observed_widest} rows), "
+                "so the per-graph bound that would produce the capture is narrower",
+            )
     return {
         "max_rows_total": effective["max_rows_total"],
         "max_rows_per_graph": effective["max_rows_per_graph"],
         "configured_max_rows_total": configured["max_rows_total"],
         "scoped_max_rows_total": scoped["max_rows_total"],
         "packaged_max_rows_total": packaged["max_rows_total"],
+        "packaged_max_rows_per_graph": packaged["max_rows_per_graph"],
         "combined_complete_rows": complete_rows,
     }
+
+
+def _observed_widest_chart(evidence: Mapping[str, Any]) -> int:
+    """The largest per-chart row count the scoped evidence actually returned.
+
+    ``observed_chart_rows`` records each chart's returned rows from the scoped
+    reads; the maximum is the widest chart the capture demonstrates, so no
+    larger per-graph bound could have produced it. An attestation that omits the
+    observation is refused: without it the per-graph bound cannot be checked
+    against data independent of the value it attests.
+    """
+    rows = evidence.get("observed_chart_rows")
+    if not isinstance(rows, Mapping) or not rows:
+        raise _ProbeRefusal(
+            ROW_BUDGET_VERDICT,
+            "the manifest attests no observed_chart_rows, so the per-graph bound cannot "
+            "be checked against the rows the scoped reads returned",
+        )
+    counts: list[int] = []
+    for chart_id, value in rows.items():
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise _ProbeRefusal(
+                ROW_BUDGET_VERDICT,
+                f"the observed row count for chart {chart_id} is not a row count",
+            )
+        counts.append(value)
+    widest = max(counts)
+    if widest <= 0:
+        raise _ProbeRefusal(
+            ROW_BUDGET_VERDICT,
+            "the scoped evidence observed no returned rows, so no per-graph bound is proven",
+        )
+    return widest
+
+
+def _required_complete_rows(evidence: Mapping[str, Any]) -> int:
+    """The complete combined-row count, refused when absent rather than defaulted."""
+    complete = evidence.get("combined_complete_rows")
+    if isinstance(complete, bool) or not isinstance(complete, int) or complete <= 0:
+        raise _ProbeRefusal(
+            ROW_BUDGET_VERDICT,
+            "the manifest attests no combined_complete_rows, so the proof that the combined "
+            "read was limited cannot run",
+        )
+    return complete
 
 
 def _row_cap(evidence: Mapping[str, Any], name: str) -> dict[str, int]:
@@ -2269,6 +2340,7 @@ def reconcile_recorded_budget(
             "configured": {"max_rows_total": configured,
                            "max_rows_per_graph": per_graph},
             "observed_scoped_totals": recorded.get("observed_scoped_totals") or {},
+            "observed_chart_rows": recorded.get("observed_chart_rows") or {},
             "combined_complete_rows": recorded.get("combined_complete_rows"),
         }
         scoped_totals = dict(recorded_totals)

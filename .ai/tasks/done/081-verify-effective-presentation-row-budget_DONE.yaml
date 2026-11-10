@@ -23,3 +23,46 @@ acceptance_criteria:
   - "Run the existing two-origin synthetic proof and report the actual resolved cap, scoped totals and combined totals. If the service genuinely exceeds its effective cap, return the minimal reproduction for Codex to scope."
 tests_to_run:
   - "Run the fixture and live-probe modules and the owned synthetic HTTP proof."
+
+# --- Addendum (appended by the Implementor after Validator review N2) --------
+# The original fields above are preserved byte-for-byte; nothing was rewritten.
+evidence:
+  ac1:
+    status: satisfied
+    what: >-
+      Acceptance criterion 1 is met by an executed reconciliation: the recorded
+      079 figures (market 39 / structure 42 / combined 45) are refused under the
+      42-row effective cap by the limited-chart clause, and a distinct cap of 45
+      passes only with matching captured configuration and bounded complete
+      scoped results. Produced by the shipped code path
+      (reconcile_recorded_budget / recheck_independent_budgets), covered by
+      tests/dashboard_packages/test_theiss_v2_live_checks.py.
+  ac2:
+    status: not-run
+    reason: >-
+      Acceptance criterion 2 (the two-origin synthetic proof) was not run: the
+      `test-app` container image has no Docker CLI, so a disposable Compose
+      project cannot be created from the test runner. This is a genuine
+      environment limitation, not a skipped decision.
+    input: >-
+      The recorded 079 figures from .ai/tasks/done/079-..._DONE.yaml were used as
+      synthetic input to the reconciliation. No live capture was produced and no
+      live run is claimed.
+    follow_up: >-
+      The fresh two-origin live proof remains for the Codex-owned browser/gate
+      stage; it is not claimed as satisfied here.
+  w1_per_graph:
+    status: must-fix-done
+    note: >-
+      Follow-up W-1: the per-graph attestation is now bounded independently of the
+      value it attests, by the largest per-chart count the scoped evidence
+      returned (observed_chart_rows), and the fixture precondition validator
+      refuses a per-graph above the widest observed chart. A 90000-row
+      attestation is refused with the per-graph clause; a legitimate bound passes.
+  w2_combined_limited:
+    status: must-fix-done
+    note: >-
+      Follow-up W-2: combined_complete_rows is now mandatory on the probe path;
+      an attestation that omits it is refused rather than defaulted to zero, so
+      the "the combined read was actually limited" proof cannot be neutralised
+      by omission.

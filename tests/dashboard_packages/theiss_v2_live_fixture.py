@@ -1055,6 +1055,9 @@ def dashboard_row_evidence(budget: RowBudget) -> dict[str, Any]:
     * ``configured`` -- the same certified cap, derived independently from the
       observed scoped totals; it must equal ``effective`` or the capture and the
       configuration disagree and the probe refuses it.
+    * ``observed_chart_rows`` -- the per-chart row counts the scoped reads
+      actually returned, so the per-graph bound can be checked against what the
+      evidence demonstrates rather than against the value it attests.
     * ``combined_complete_rows`` -- what every chart would return, so the
       combined read must stay below it to prove it was limited.
     """
@@ -1082,6 +1085,7 @@ def dashboard_row_evidence(budget: RowBudget) -> dict[str, Any]:
             "max_rows_per_graph": budget.max_rows_per_graph,
         },
         "observed_scoped_totals": dict(budget.observed_scoped_totals),
+        "observed_chart_rows": dict(budget.chart_counts),
         "combined_complete_rows": budget.combined_total,
     }
 
@@ -1154,6 +1158,24 @@ def dashboard_row_evidence_from_record(record: dict[str, Any]) -> dict[str, Any]
     evidence["scoped"] = dict(recorded)
     evidence["effective"] = dict(recorded)
     evidence["configured"] = dict(recorded)
+    # The record's ``scoped_rows`` are the per-chart counts its scoped reads
+    # returned; recording them lets the per-graph bound be checked against what
+    # the capture demonstrates, not against the value it attests.
+    scoped_rows = record.get("scoped_rows")
+    if isinstance(scoped_rows, dict):
+        chart_rows: dict[str, int] = {}
+        for scope, counts in scoped_rows.items():
+            if not isinstance(counts, list):
+                raise RowBudgetRefused(
+                    f"the recorded {scope} scoped rows are not a row-count list"
+                )
+            for position, value in enumerate(counts):
+                if isinstance(value, bool) or not isinstance(value, int):
+                    raise RowBudgetRefused(
+                        f"the recorded {scope} scoped row {position} is not a row count"
+                    )
+                chart_rows[f"{scope}[{position}]"] = value
+        evidence["observed_chart_rows"] = chart_rows
     return evidence
 
 
@@ -2068,6 +2090,23 @@ def _preconditions_problems(
             "the capture is bound to a different effective row cap than the configuration; "
             "the probe would refuse every budget response"
         )
+    # The per-graph bound is bounded by the widest chart the fixture actually
+    # rendered: a larger attestation in any block allows a chart to return more
+    # rows than the capture observed, so the probe would refuse it (081 W-1).
+    widest_chart = max(chart_rows.values()) if chart_rows else 0
+    if widest_chart:
+        for label, block in (
+            ("recommended", declared_budget.get("recommended") or {}),
+            ("scoped", declared_scoped),
+            ("effective", declared_effective),
+            ("configured", declared_configured),
+        ):
+            attested = block.get("max_rows_per_graph")
+            if isinstance(attested, int) and attested > widest_chart:
+                problems.append(
+                    f"the {label} max_rows_per_graph must not exceed the widest observed "
+                    f"chart ({widest_chart} rows)"
+                )
     if (declared_budget.get("recommended") or {}) == declared_effective:
         problems.append(
             "the recommended packaged defaults cannot stand in for the effective row cap"
