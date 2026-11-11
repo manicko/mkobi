@@ -691,8 +691,11 @@ against the staged data, publishes through the public batch API and the worker, 
 the three shapes over the staged socket, fetches every route, records liveness, and
 writes `browser-handoff.json` (`mkobi.theiss.v2.presentation-handoff/v1`) **only after**
 re-reading every recorded id from the live origin. Its stdout carries the handoff path,
-project, origin, the three dashboard URLs, the bundle digest, the lifetime block and the
-exact teardown command.
+project, origin, the five browser routes (`login`, `dashboards`, `owned`,
+`retained_v1`, `unmanaged`), the bundle digest, the lifetime block and the
+exact teardown command. The artifact's `browser.routes` map adds `shell` (the same
+URL as `owned`) and `api` (the `/api/v1` prefix, which serves no document) to those
+five; see the `routes` list below.
 
 `--teardown` retires the project at the end instead of retaining it; the default is to
 leave it **retained** for the next reader.

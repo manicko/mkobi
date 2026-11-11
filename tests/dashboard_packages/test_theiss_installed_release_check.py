@@ -4394,22 +4394,30 @@ def _documented_bootstrap_statement(
 
 
 def _bootstrap_block(section: str, *, dry_run: bool) -> str:
-    """The one documented ``bash`` block that runs the bootstrap.
+    """The one documented ``bash`` block that runs the builder's ``docker run``.
 
-    The dry run is identified by ``--dry-run``; the full check by the absence of
-    it and the presence of the module runner. Selecting by behaviour, rather than
-    by line number, keeps the test valid when the section is edited as long as
-    exactly one block runs the count.
+    Membership in the contract is the **transport the builder emits**: a block
+    belongs to this test only if it launches ``docker run`` on the module, not
+    merely if it names the module. That excludes the in-image shortcuts the doc
+    also shows (``python -m tests.dashboard_packages.…``, the pytest ``-m
+    release`` line), which are not ``bootstrap_command`` output and so cannot be
+    compared with it.
+
+    Among those blocks, ``--dry-run`` selects the preflight and its absence the
+    full check. The selection is asserted to be exactly one block per form, so a
+    second ``docker run`` invocation added to the doc fails loudly instead of
+    being silently ignored, and a removed one fails too.
     """
-    selected: list[str] = []
+    candidates: list[str] = []
     for block in _fenced_blocks(section, "bash"):
-        runs_bootstrap = "tests.dashboard_packages.theiss_installed_release_check" in block
-        if not runs_bootstrap:
+        runs_module = "tests.dashboard_packages.theiss_installed_release_check" in block
+        runs_docker = "docker run" in block
+        if not (runs_module and runs_docker):
             continue
         if ("--dry-run" in block) == dry_run:
-            selected.append(block)
-    assert len(selected) == 1, f"expected one bootstrap block, found {len(selected)}"
-    return selected[0]
+            candidates.append(block)
+    assert len(candidates) == 1, f"expected one bootstrap block, found {len(candidates)}"
+    return candidates[0]
 
 
 def _join_continuations(source: str) -> str:
@@ -4568,20 +4576,24 @@ def _argv_difference(actual: list[str], expected: list[str]) -> str:
     return "the statements agree token for token"
 
 
-_REDIRECT = re.compile(r"^\s*>\s*\S+")
-
-
 def _drop_redirect(tokens: list[str]) -> list[str]:
-    """Remove the operator's ``> evidence.json`` redirect from a tokenised statement.
+    """Remove the operator's evidence redirect from a tokenised statement.
 
-    ``shlex`` leaves ``>`` and its target as separate tokens. The redirect is a
-    property of *how* an operator saves the document, not of the command: the
-    builder's statement has none, because the builder's caller owns the stream.
+    ``shlex`` leaves ``>`` and its target as separate tokens. Only the redirect
+    that writes the evidence document is dropped — the *last* ``>`` whose target
+    is not a device like ``/dev/null`` — because the redirect is a property of
+    *how* an operator saves the document, not of the command: the builder's
+    statement has none, since the builder's caller owns the stream. The settle's
+    own ``>/dev/null`` (or ``> /dev/null``) is command, and is kept.
     """
     result: list[str] = []
     index = 0
     while index < len(tokens):
-        if tokens[index] == ">" and index + 1 < len(tokens):
+        if (
+            tokens[index] == ">"
+            and index + 1 < len(tokens)
+            and not tokens[index + 1].startswith("/dev/")
+        ):
             index += 2
             continue
         result.append(tokens[index])
@@ -4605,14 +4617,51 @@ def _split_shell_statement(statement: str) -> tuple[list[str], list[str]]:
     return cleaned[:boundary], cleaned[boundary:]
 
 
+def _is_command_resume(tokens: list[str], index: int) -> bool:
+    """Whether ``tokens[index]`` starts a command again after a ``#`` comment.
+
+    A comment runs to the end of its line; after folding, the next command token
+    is ``rc=$?`` or an ``exit`` that takes an argument. A bare word ``exit`` inside
+    the comment prose (``… on a normal --rm exit``) is not a resume.
+    """
+    token = tokens[index]
+    if token == "rc=$?":
+        return True
+    return token == "exit" and index + 1 < len(tokens) and tokens[index + 1].startswith("$")
+
+
 def _strip_shell_punctuation(tokens: list[str]) -> list[str]:
-    """Drop ``;`` and ``||`` connectors and the trailing ``;`` glued to a token."""
+    """Drop shell connectors and normalise redirects so both spellings agree.
+
+    ``;`` and ``||`` are connectors, and a trailing ``;`` glued to a token is
+    punctuation. A redirect is written both ways in practice — the builder emits
+    ``>/dev/null`` as one token, a shell reformat may write ``> /dev/null`` —
+    so a standalone ``>`` is re-joined to its target. The comparison is therefore
+    symmetric: either spelling, on either side, yields the same token.
+    """
     cleaned: list[str] = []
     for token in tokens:
         if token in (";", "||"):
             continue
         cleaned.append(token.rstrip(";") if token.endswith(";") else token)
-    return cleaned
+    normalised: list[str] = []
+    index = 0
+    while index < len(cleaned):
+        # A ``# …`` comment is prose for the operator, not command: the documented
+        # settle annotates its ``docker rm -f`` line, the builder does not. Drop the
+        # comment words and resume at the next command token.
+        if cleaned[index].startswith("#"):
+            index += 1
+            while index < len(cleaned) and not _is_command_resume(cleaned, index):
+                index += 1
+            continue
+        if cleaned[index] == ">" and index + 1 < len(cleaned):
+            normalised.append(f">{cleaned[index + 1]}")
+            index += 2
+            continue
+        normalised.append(cleaned[index])
+        index += 1
+    return normalised
 
 
 DOCUMENTED_INVOCATION = REPOSITORY_ROOT / "docs" / "06-backend" / "testing.md"
@@ -4637,33 +4686,39 @@ def _fenced_blocks(text: str, language: str) -> list[str]:
     return blocks
 
 
-def test_the_documented_bootstrap_matches_the_command_builder() -> None:
-    """The documented statement is the builder's statement, compared structurally.
+_DOCUMENTED_FORMS = pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "full-check"])
+
+
+@_DOCUMENTED_FORMS
+def test_the_documented_bootstrap_matches_the_command_builder(dry_run: bool) -> None:
+    """Each documented invocation is the builder's statement, compared structurally.
+
+    The doc documents **two** invocations of the builder's ``docker run`` — the
+    preflight (``--dry-run``) and the full check — and both are pinned here: each
+    documented block is parsed into a statement and compared token for token with
+    ``bootstrap_shell_command(bootstrap_command(..., dry_run=dry_run))``.
 
     A substring check cannot prove this: it only asks whether a token appears in
     the doc, so a doc that spells the mounts with ``-v`` and a builder that spells
-    them with ``--mount`` both "pass" while describing different commands. This
-    test instead **parses the documented block into a statement and compares it
-    token for token** with ``bootstrap_shell_command(bootstrap_command(...))``.
+    them with ``--mount`` both "pass" while describing different commands.
 
-    Exactly these values are normalised, because the doc cannot know them and the
+    Exactly these values are bound, because the doc cannot know them and the
     builder must be told them:
 
     * the host paths — the checkout (``$PWD``), the wheelhouse (``$WHEELHOUSE``)
-      and the evidence root (``$EVIDENCE``) — are bound to the test's own
-      absolute paths;
-    * the recorded image literal is bound to its own name (``$IMAGE``);
-    * the artifact id (``$ARTIFACT_ID``) and the container name (``$BOOT_NAME``)
-      are bound to the values this test passes to the builder; and
-    * the operator's uid:gid (``$(id -u):$(id -g)``) is bound to the uid/gid the
-      builder is given.
+      and the evidence root (``$EVIDENCE``);
+    * the recorded image literal (``$IMAGE``);
+    * the artifact id (``$ARTIFACT_ID``) and the container name (``$BOOT_NAME``);
+      and
+    * the operator's uid:gid (``$(id -u):$(id -g)``).
 
     Everything else — the ``timeout`` bound, ``docker run`` flags, the
     ``--mount`` specs, ``--env`` values, the entry, the runner and the trailing
     ``rc=$?; docker rm -f …; exit $rc`` settle — must match exactly, so a drift in
-    either direction fails: a ``-v`` reintroduced in the doc no longer converts to
-    the builder's ``--mount`` tokens, and a ``--mount`` removed from the builder
-    leaves the documented mount unmatched.
+    either direction fails: a ``-v`` reintroduced in the doc does not become the
+    builder's ``--mount`` tokens, and a ``--mount`` removed from the builder leaves
+    a documented mount unmatched. The ``--dry-run`` flag itself is part of the
+    comparison, so the two documented forms cannot collapse into one.
     """
     section = DOCUMENTED_INVOCATION.read_text(encoding="utf-8")
     artifact_id = "mkobi-1.0.8-abc1234"
@@ -4676,7 +4731,7 @@ def test_the_documented_bootstrap_matches_the_command_builder() -> None:
         artifact_id=artifact_id,
         uid=uid,
         gid=gid,
-        dry_run=True,
+        dry_run=dry_run,
     )
     command = check.bootstrap_command(
         image=check.BOOTSTRAP_IMAGE,
@@ -4686,17 +4741,18 @@ def test_the_documented_bootstrap_matches_the_command_builder() -> None:
         artifact_id=artifact_id,
         uid=uid,
         gid=gid,
-        dry_run=True,
+        dry_run=dry_run,
     )
     expected = check.bootstrap_shell_command(command)
     documented_argv, documented_tail = _split_shell_statement(documented)
     expected_argv, expected_tail = _split_shell_statement(expected)
     # The bounded docker argv: identical, token for token, including the
-    # ``--mount`` specs and ``--env`` values once the documented values are bound.
+    # ``--mount`` specs, ``--env`` values and the ``--dry-run`` flag.
     assert documented_argv == expected_argv, _argv_difference(documented_argv, expected_argv)
+    assert ("--dry-run" in documented_argv) is dry_run
     # The settle and the exit are part of the contract, not decoration: the doc
     # must remove the builder's owned container name and preserve the bound's code.
-    assert documented_tail == expected_tail, (documented_tail, expected_tail)
+    assert documented_tail == expected_tail, _argv_difference(documented_tail, expected_tail)
     name = check.bootstrap_container_name(artifact_id)
     assert documented_tail[:4] == ["rc=$?", "docker", "rm", "-f"] and documented_tail[4] == name
     assert documented_tail[-2:] == ["exit", "$rc"]
@@ -4704,5 +4760,26 @@ def test_the_documented_bootstrap_matches_the_command_builder() -> None:
     assert any(token == "--mount" for token in command)
     assert "--stop-timeout" not in documented
     assert check.is_recorded_image_identity(check.BOOTSTRAP_IMAGE) is True
+
+
+def test_the_documented_bootstrap_forms_are_both_present_and_distinct() -> None:
+    """The two documented invocations are both pinned, and neither is the other.
+
+    Guards the selector itself: if a future edit left only one ``docker run``
+    block, the parametrised parity test could pass while half the doc went
+    unchecked. The full-check block must not carry ``--dry-run`` and the preflight
+    must, or the two forms were collapsed.
+    """
+    section = DOCUMENTED_INVOCATION.read_text(encoding="utf-8")
+    preflight = _bootstrap_block(section, dry_run=True)
+    full = _bootstrap_block(section, dry_run=False)
+    assert preflight != full
+    assert "--dry-run" in preflight
+    assert "--dry-run" not in full
+
+
+def test_the_documented_bootstrap_never_runs_the_upstream_base() -> None:
+    """No executable block pins the upstream ``python`` image, which has no venv."""
+    section = DOCUMENTED_INVOCATION.read_text(encoding="utf-8")
     for block in _fenced_blocks(section, "bash"):
         assert "python:3.12-slim-bookworm@" not in block, block
