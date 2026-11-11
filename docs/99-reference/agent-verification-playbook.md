@@ -587,20 +587,33 @@ body, no `queryIdentity`.
 # PNG (084) — pass / refusal; exit 0 pass, 1 refusal, 3 usage/IO
 npm --prefix frontend run inspect:png -- --png <file.png> --expect-snapshot <snapshot.json> --chart-id <id> [--evidence <out.json>]
 
-# PDF (085) — build a real synthetic A3-landscape fixture with the production writer, then inspect it with Poppler
-npm --prefix frontend run fixture:pdf -- --out .ai/tmp/export/dashboard.pdf --expect .ai/tmp/export/dashboard.expect.json
-npm --prefix frontend run inspect:pdf -- --pdf .ai/tmp/export/dashboard.pdf --expect .ai/tmp/export/dashboard.expect.json --evidence .ai/tmp/export/dashboard.inspection.json
-#   exit 0 pass · 1 artifact defect · 2 typed unavailable (names the missing tool) · 3 usage/IO
+# PDF (085) — build a real synthetic A3-landscape fixture with the production writer, then inspect it with Poppler.
+# Both paths are relative to frontend/ (npm --prefix runs the script with that as its CWD).
+npm --prefix frontend run fixture:pdf -- --out ../.ai/tmp/export/dashboard.pdf --expect ../.ai/tmp/export/dashboard.expect.json
+npm --prefix frontend run inspect:pdf -- --pdf ../.ai/tmp/export/dashboard.pdf --expect ../.ai/tmp/export/dashboard.expect.json --evidence ../.ai/tmp/export/dashboard.inspection.json
+#   exit 0 pass · 1 artifact defect (or a refused evidence destination that aliases an input) · 2 typed unavailable (names the missing tool) · 3 usage/IO
 ```
 
-**Poppler is absent from this host and from every image the repository builds.**
+Both inspectors refuse an `--evidence` destination that resolves to one of the files
+they read (the artifact or the expectation): the CLI exits `1` with
+`evidence_aliases_input` before any tool runs and before any write, and the inputs are
+left byte-identical. File identity is resolved through the filesystem, so a relative
+spelling, a symbolic link, a hard link and a case-differing spelling are refused as
+well as the identical path.
+
+**Poppler is absent from every image the repository builds.**
 `poppler-utils` is deliberately not added to any `Dockerfile` (every `FROM` is
-digest-pinned). On such a host `inspect:pdf` returns the typed `unavailable`
-verdict naming the first tool it could not run (`pdfinfo`), marks the checks that
-needed it `skipped`, and exits `2` — it never passes and never crashes. For a
-real check, the operator installs Poppler on `PATH` (or points
-`MKOBI_POPPLER_BIN` at a bin directory) and records `pdfinfo -v`, `pdffonts -v`
-and `pdftotext -v` as evidence.
+digest-pinned), so availability depends on the host. `inspect:pdf` needs all three of
+`pdfinfo`, `pdffonts` and `pdftotext`; on a host without them it returns the typed
+`unavailable` verdict naming the first tool it could not run (`pdfinfo`), marks the
+checks that needed it `skipped`, and exits `2` — it never passes and never crashes. A
+host that has only `pdfinfo` resolves that tool and then stops at `pdffonts`, again
+exit `2`. For a real check, the operator installs Poppler on `PATH` (or points
+`MKOBI_POPPLER_BIN` at a bin directory) and records `pdfinfo -v`, `pdffonts -v` and
+`pdftotext -v` as evidence; the real pass recorded for this project ran on Poppler
+26.09.0. The `MKOBI_POPPLER_BIN` directory is a candidate, not a proof: an override
+that points at a missing executable is demoted to the same `tool_missing` verdict a
+`PATH` lookup produces.
 
 The snapshot is read from the real `pdfinfo -custom` interface, which prints the
 dotted application key (`mkobi.export.snapshot.v1`) as a top-level line and no
@@ -614,12 +627,16 @@ the rendered type size as `raster_typography.status: unverified` — its
 measurement belongs to the `G-EXPORT` browser/captured-placement gate.
 
 The inspection test file has three kinds of proof. The **real end-to-end**
-inspection runs the committed CLI against the actual binaries and is gated on all
-three executables; **parser tests** drive the parsers with stdout shaped like the
-tools print it (copied from a real Poppler 26.09.0 run); and **checker tests**
-prove the bounds and defect verdicts from parsed output. The parser and checker
-tests keep `fe-test` green without Poppler, but only the gated real run can
-establish a pass.
+suite (`REAL POPPLER: the fixture passes the actual toolchain`) runs the committed CLI
+against the actual binaries and is gated on all three executables; the typed
+availability cases run on three explicit host shapes — no Poppler, `pdfinfo`-only, and
+the gated complete-toolchain smoke — built through `MKOBI_POPPLER_BIN`, so a host with
+a partial toolchain still passes them; and **parser tests** drive the parsers with
+stdout shaped like the tools print it (copied from a real Poppler 26.09.0 run) while
+**checker tests** prove the bounds and defect verdicts from parsed output. The parser,
+checker and availability cases keep `fe-test` green without Poppler, but only the
+gated real run can establish a pass — a mocked or partial availability never counts as
+one.
 
 **Managed batch — what to assert.**
 
@@ -643,8 +660,108 @@ establish a pass.
 
 ---
 
-## Smoke validation record
+## Recipe 14 — Staged browser acceptance target (populated V2, retained V1, unmanaged)
 
+**Purpose.** Stage one disposable origin that serves the candidate's built frontend
+over a populated set of three dashboards, hand its URLs to a browser reader, and let
+that reader record the handoff as consumed. This is the only recipe that produces a
+*target* rather than a call; the routes it hands over are the ordinary API and SPA
+surfaces already inventoried, and no new backend operation is added.
+
+**Preconditions.** A Docker-capable **host** shell with `npm` and `uv` (the `test-app`
+image has no Docker CLI, so this cannot be driven from the test runner), a free loopback
+port, and the repository at the revision to be looked at. The stage builds the frontend
+itself (`npm --prefix frontend run build`, or `MKOBI_BROWSER_BUNDLE=<dist>` to supply
+one), uses `mkobi/app:local` unless `--app-image` names an identity, and seeds with its
+own synthetic inline admin (`stage-admin@example.com`); it reads nothing from the
+environment that could point it at a real stack.
+
+**Stage, retain, and hand off.** From the repository root, PowerShell 7+:
+
+```powershell
+uv run python -m tests.dashboard_packages.theiss_v2_browser_stage_driver `
+  --workspace .ai/tmp/082-live --port 18100 --lifetime-minutes 240
+```
+
+The run refuses to start while an expired, unconsumed project from a previous stage
+still owns resources, and names the teardown that clears it. It copies the candidate
+bundle and writes `docker-compose.stage.yml` into `--workspace`, starts the project
+(`app`, `db`, `redis`, `rq-worker`; the render waits on health), seeds in-process
+against the staged data, publishes through the public batch API and the worker, proves
+the three shapes over the staged socket, fetches every route, records liveness, and
+writes `browser-handoff.json` (`mkobi.theiss.v2.presentation-handoff/v1`) **only after**
+re-reading every recorded id from the live origin. Its stdout carries the handoff path,
+project, origin, the three dashboard URLs, the bundle digest, the lifetime block and the
+exact teardown command.
+
+`--teardown` retires the project at the end instead of retaining it; the default is to
+leave it **retained** for the next reader.
+
+**The handoff artifact.** `browser` carries:
+
+- `project` (`mkobi-082-stage` by default) and `origin` (`http://127.0.0.1:<port>`);
+- `routes` — the **five** routes a browser opens, each of which answered `200
+  text/html` before the artifact was written: `login` (`/login`), `dashboards`
+  (`/dashboards`), `owned` (`/dashboard/<owned id>`), `retained_v1`
+  (`/dashboard/<retained V1 id>`), `unmanaged` (`/dashboard/<unmanaged id>`) — plus
+  `shell` (the same URL as `owned`) and `api` (the `/api/v1` prefix, which serves no
+  document of its own);
+- `bundle` — the candidate bundle's `sha256`, file count, origin and SPA mount;
+- `lifetime` — `started_at`, `expires_at`, `lifetime_minutes`, `clock: UTC`,
+  `teardown_due` and `project`. `expires_at` is always `started_at + lifetime_minutes`
+  and is refused if it is not;
+- `consumed` and `consumed_sidecar` — the consumption record and the sidecar's path;
+- `liveness` — the last probe (health, per-route status, per-service state), with
+  `retained: true` only when every one of them was healthy.
+
+The populated dashboards, their stored bindings, publication counts, the derived G11
+centres and the V1 shape proof live beside it (`dashboards`, `role_generations`,
+`expected_centres`, the socket `proof`), so the expected centres are read from
+returned data rather than from a constant.
+
+**Bounded lifetime.** The retention rule recorded in the artifact is
+`the stage must be torn down at or before expires_at, or when the handoff is
+consumed`. `--lifetime-minutes` sets it (default 120); the default stage hands over
+240 minutes.
+
+**Consume — write the sidecar.** The reader that takes the handoff records it without
+touching the artifact:
+
+```powershell
+uv run python -m tests.dashboard_packages.theiss_v2_browser_stage_driver `
+  --workspace .ai/tmp/082-live --consume codex `
+  --evidence "the acceptance captures for these three dashboards"
+```
+
+That writes `browser-handoff.consumed.json` next to `browser-handoff.json` with
+`{at, by, evidence}`. The artifact stays byte-stable; a consumed target no longer blocks
+a later stage. To look before consuming, `--verify-only` re-fetches every recorded route,
+prints each service state, the health status and the recorded lifetime, and writes
+nothing.
+
+**Teardown.** Retire the target with its own recorded command, which touches only that
+project; then prove its network is gone. The stage's own check is
+`stage.require_absent_network(project)`.
+
+```powershell
+docker compose -p mkobi-082-stage -f .ai/tmp/082-live/docker-compose.stage.yml down -v --remove-orphans
+docker network ls --filter name=mkobi-082-stage --format '{{.Name}}'   # prints nothing
+```
+
+Nothing in this recipe may be read as release authorization: the target is synthetic
+data on disposable volumes, it closes no gate, and it is not a statement about a tagged
+commit — the handoff records the HEAD and the working-tree dirty state it was built from.
+
+**Twin tests.** `tests/dashboard_packages/test_theiss_v2_browser_stage.py`,
+`tests/dashboard_packages/test_theiss_v2_browser_lifetime.py`,
+`tests/dashboard_packages/test_theiss_v2_browser_targets.py`,
+`tests/dashboard_packages/test_theiss_v2_browser_seeding.py`. The guard, the render and
+the handoff contract are covered in-container; the live stage itself is operator-driven
+because it needs Docker.
+
+---
+
+## Smoke validation record
 Each recipe family above was **live-validated once on 2026-10-30** against the
 test stack (`.\Makefile.ps1 test-up`), inside the `test-app` container, by a
 scratch driver that created its own disposable database

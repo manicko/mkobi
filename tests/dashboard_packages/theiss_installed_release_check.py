@@ -2311,15 +2311,18 @@ def _bootstrap_mount(kind: str, source: Path, target: str, *, read_only: bool) -
         parts.append("readonly=true")
     return ",".join(parts)
 
-def _bootstrap_environment(checkout: Path) -> dict[str, str]:
+def _bootstrap_environment() -> dict[str, str]:
     """The non-secret variables the in-container entry needs.
 
-    Only the checkout root travels: it makes ``tests.dashboard_packages``
-    importable without an installed package, and it is already the read-only
-    bind mount. No credential is read from the caller and none is echoed.
+    Only the checkout's **in-container** target travels: it is where the read-only
+    bind mount puts the tree, so it makes ``tests.dashboard_packages`` importable
+    without an installed package. The host path is never exported — inside the
+    container it does not exist, and setting ``PYTHONPATH`` to it would silently
+    rely on the workdir being the import root for the import to succeed. No
+    credential is read from the caller and none is echoed.
     """
     return {
-        "PYTHONPATH": str(checkout),
+        "PYTHONPATH": BOOTSTRAP_WORKDIR,
         # The interpreter must not try to write bytecode next to read-only
         # source, and must not buffer the document past its own exit.
         "PYTHONDONTWRITEBYTECODE": "1",
@@ -2363,17 +2366,26 @@ def bootstrap_command(
     the mutable ``mkobi-tools:latest`` tag and never the upstream ``python``
     ``FROM`` digest, which carries no ``/app/.venv``), the working directory that
     makes the checkout an import root, a read-only source and wheelhouse mount,
-    one writable evidence root owned by the caller, and ``--network none``. The
-    evidence root is mounted at a fixed target and the in-container user is the
+    one writable evidence root owned by the caller, and ``--network none``.
+
+    The three mounts are emitted in Docker's **long** form —
+    ``--mount type=bind,source=<host path>,target=<container path>[,readonly=true]``
+    — never the ``-v host:target:ro`` short form: a host path containing ``:``
+    cannot be mis-split, and the source/target/read-only fields stay inspectable.
+    The source and wheelhouse are read-only; only the evidence root is writable,
+    and it is mounted at a fixed target while the in-container user is the
     caller's uid:gid, so a bind mount that Docker creates on the host stays owned
     by the operator, not by root.
 
     The entry is the derived image's own interpreter running a small program, so
     the image's entrypoint (uvicorn, in this repository's image) never runs and
     the module is importable from the read-only checkout without being installed.
-    ``dry_run`` selects the preflight alone; without it the full offline release
-    check runs, with the same mounts. ``lock_target`` names an in-container lock
-    a rehearsal reads instead of the checkout's own.
+    ``PYTHONPATH`` is the **in-container** mount target (:data:`BOOTSTRAP_WORKDIR`),
+    not the host path the caller passed: the host path does not exist inside the
+    container, so exporting it would silently rely on the workdir being the import
+    root. ``dry_run`` selects the preflight alone; without it the full offline
+    release check runs, with the same mounts. ``lock_target`` names an in-container
+    lock a rehearsal reads instead of the checkout's own.
 
     The argv itself carries no bound: ``--stop-timeout`` is shutdown grace, not a
     running deadline. The bound is :func:`bootstrap_shell_command`, which wraps
@@ -2435,7 +2447,7 @@ def bootstrap_command(
             read_only=False,
         ),
     ]
-    for key, value in _bootstrap_environment(checkout).items():
+    for key, value in _bootstrap_environment().items():
         argv.extend(("--env", f"{key}={value}"))
     # The check reads the wheelhouse and the artifact id from the environment, so
     # the container is told them here and no operator relies on the host shell.

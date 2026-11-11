@@ -20,6 +20,8 @@ import hashlib
 import io
 import json
 import os
+import re
+import shlex
 import stat
 import sys
 import threading
@@ -3988,6 +3990,12 @@ def test_bootstrap_command_is_the_documented_offline_invocation() -> None:
     assert "tests.dashboard_packages.theiss_installed_release_check" in check.BOOTSTRAP_RUNNER
     assert "--dry-run" in argv and "--json" in argv
     assert argv[argv.index("--artifact-id") + 1] == "mkobi-1.0.8-abc1234"
+    # PYTHONPATH is the *in-container* mount target, never the host path: the host
+    # path does not exist inside the container (the import would then only work
+    # because the workdir happens to be the import root).
+    env = {argv[i + 1] for i, token in enumerate(argv) if token == "--env"}
+    assert f"PYTHONPATH={check.BOOTSTRAP_WORKDIR}" in env
+    assert f"PYTHONPATH={checkout}" not in env
     # No credential is ever placed on the command line.
     assert not any("PASSWORD" in token for token in argv)
 
@@ -4324,6 +4332,289 @@ def test_dispatcher_options_distinguish_dry_run_and_full_check() -> None:
     assert full.command == check.ReleaseCommand.FULL_CHECK
 
 
+def _documented_bootstrap_statement(
+    section: str,
+    *,
+    checkout: Path,
+    wheelhouse: Path,
+    evidence: Path,
+    artifact_id: str,
+    uid: int,
+    gid: int,
+    dry_run: bool,
+) -> str:
+    """Parse the documented bootstrap block into the builder's statement form.
+
+    The doc is a shell script with variables and a ``timeout`` prefix; the builder
+    emits one argv wrapped by
+    :func:`theiss_installed_release_check.bootstrap_shell_command`. This converts
+    the documented block to that form using the exact values the doc cannot know
+    (see the caller), so the two can be compared token for token.
+
+    The return value is the documented statement with every token single-quoted, so
+    it is directly comparable to :func:`bootstrap_shell_command`; the caller splits
+    it back into argv and tail for a structural comparison.
+    """
+    block = _bootstrap_block(section, dry_run=dry_run)
+    # The doc groups its variables (WHEELHOUSE, ARTIFACT_ID, IMAGE, BOOT_NAME, …)
+    # in the step-1 block, separate from the step-3/step-4 statement that uses
+    # them. Collect assignments from every bash block up to and including the
+    # selected one, so ``$VAR`` references resolve the way the operator's shell
+    # would resolve them.
+    variables = _section_variables(section, stop_at=block)
+    source, _ = _shell_variables(block)
+    tokens = shlex.split(_join_continuations(source), posix=True)
+    tokens = _drop_redirect(tokens)
+    bindings = _documented_bindings(
+        variables,
+        checkout=checkout,
+        wheelhouse=wheelhouse,
+        evidence=evidence,
+        artifact_id=artifact_id,
+        uid=uid,
+        gid=gid,
+    )
+    resolved = [_resolve_token(token, bindings) for token in tokens]
+    # The doc spells environment entries with Docker's ``-e K=V``; the builder
+    # emits ``--env K=V``. The two are the same Docker flag, so they are compared
+    # as such. Mounts are deliberately NOT normalised: the doc must use the
+    # builder's ``--mount`` form, so a ``-v`` reintroduced there fails instead of
+    # being quietly accepted as an equivalent spelling.
+    normalised: list[str] = []
+    index = 0
+    while index < len(resolved):
+        token = resolved[index]
+        if token == "-e" and index + 1 < len(resolved):
+            normalised.extend(("--env", resolved[index + 1]))
+            index += 2
+            continue
+        normalised.append(token)
+        index += 1
+    return " ".join(check.shell_quote(token) for token in normalised)
+
+
+def _bootstrap_block(section: str, *, dry_run: bool) -> str:
+    """The one documented ``bash`` block that runs the bootstrap.
+
+    The dry run is identified by ``--dry-run``; the full check by the absence of
+    it and the presence of the module runner. Selecting by behaviour, rather than
+    by line number, keeps the test valid when the section is edited as long as
+    exactly one block runs the count.
+    """
+    selected: list[str] = []
+    for block in _fenced_blocks(section, "bash"):
+        runs_bootstrap = "tests.dashboard_packages.theiss_installed_release_check" in block
+        if not runs_bootstrap:
+            continue
+        if ("--dry-run" in block) == dry_run:
+            selected.append(block)
+    assert len(selected) == 1, f"expected one bootstrap block, found {len(selected)}"
+    return selected[0]
+
+
+def _join_continuations(source: str) -> str:
+    """Fold ``\\``-newline continuations and blank/comment lines into one chain."""
+    lines: list[str] = []
+    pending = ""
+    for raw in source.splitlines():
+        line = raw.rstrip()
+        stripped = line.strip()
+        if pending:
+            line = f"{pending} {stripped}" if stripped else pending
+            pending = ""
+        elif not stripped or stripped.startswith("#"):
+            continue
+        if line.endswith("\\"):
+            pending = line[:-1].rstrip()
+            continue
+        lines.append(line)
+    if pending:
+        lines.append(pending)
+    return "\n".join(lines)
+
+
+_ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=")
+
+
+def _section_variables(section: str, *, stop_at: str) -> dict[str, str]:
+    """Every simple ``NAME=value`` assignment in the bash blocks before ``stop_at``.
+
+    Later assignments win, as they would in a shell script, so a block that
+    redefines a variable is honoured. Only literal assignments are read; an
+    operator-computed ``NAME=$(...)`` is recorded as empty and is bound by the
+    caller instead of being evaluated.
+    """
+    variables: dict[str, str] = {}
+    for block in _fenced_blocks(section, "bash"):
+        _, found = _shell_variables(block)
+        variables.update(found)
+        if block == stop_at:
+            break
+    return variables
+
+
+def _shell_variables(source: str) -> tuple[str, dict[str, str]]:
+    """Split simple ``NAME=value`` assignments out of a documented block.
+
+    Only the assignment lines the doc uses are consumed: a bare assignment assigns
+    a literal, and ``NAME=$(...)``-style assignments carry the operator's runtime
+    value, which the caller binds instead of evaluating. Every other line is the
+    statement the test compares.
+    """
+    variables: dict[str, str] = {}
+    statement: list[str] = []
+    for line in source.splitlines():
+        match = _ASSIGNMENT.match(line)
+        # ``rc=$?`` is the exit-code capture of the settle, not a variable the
+        # statement's argv depends on: leaving it in the statement keeps the
+        # argv/tail boundary visible to the comparison.
+        if match is None or match.group(1) == "rc":
+            statement.append(line)
+            continue
+        name, _, rest = line.partition("=")
+        value = rest.strip()
+        if value.startswith("$((") or value.startswith("$("):
+            # An operator-computed value; the caller binds it.
+            variables[name] = ""
+            continue
+        variables[name] = _unquote_assignment(value)
+    return "\n".join(statement), variables
+
+
+def _unquote_assignment(value: str) -> str:
+    """The literal value of a simple assignment; ``$OTHER`` and ``$PWD`` expand."""
+    if value.startswith('"') and value.endswith('"') and len(value) >= 2:
+        value = value[1:-1]
+    expanded = value
+    for name in re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", value):
+        expanded = expanded.replace(f"${{{name}}}", f"${name}")
+    return expanded
+
+
+def _documented_bindings(
+    variables: dict[str, str],
+    *,
+    checkout: Path,
+    wheelhouse: Path,
+    evidence: Path,
+    artifact_id: str,
+    uid: int,
+    gid: int,
+) -> dict[str, str]:
+    """The values the doc cannot know, bound to the exact strings the builder emits.
+
+    Two classes are bound, and nothing else:
+
+    * **operator-time inputs** the doc expands at run time — ``$PWD`` (the
+      checkout), ``$WHEELHOUSE``, ``$EVIDENCE`` and ``$(id -u):$(id -g)``;
+    * **the doc's own variables** (``$IMAGE``, ``$ARTIFACT_ID``, ``$BOOT_NAME``),
+      bound to the builder's values.
+
+    The doc's literal assignments are *checked* here, not trusted: ``IMAGE`` must
+    equal the recorded identity and ``ARTIFACT_ID`` must equal the id the builder is
+    given, so a stale hard-coded literal fails instead of being substituted away.
+    """
+    assert variables.get("IMAGE") == check.BOOTSTRAP_IMAGE, variables.get("IMAGE")
+    name = check.bootstrap_container_name(artifact_id)
+    # ARTIFACT_ID is operator-time in the doc (``mkobi-<version>-$(git rev-parse …)``):
+    # its stable prefix is checked, and the operator's value is bound below.
+    artifact_literal = variables.get("ARTIFACT_ID", "")
+    assert artifact_literal.startswith("mkobi-") and "$(git rev-parse" in artifact_literal, artifact_literal
+    # BOOT_NAME in the doc is ``mkobi-release-bootstrap-<artifact id>``; with the
+    # operator's id bound its prefix must be the builder's, and the name the
+    # statement uses must equal the slug the builder derives.
+    boot_name = variables.get("BOOT_NAME", "")
+    assert boot_name.startswith(check.BOOTSTRAP_CONTAINER_PREFIX), boot_name
+    # The doc writes ``BOOT_NAME="<prefix>$ARTIFACT_ID"``; bind the operator's id.
+    resolved_name = boot_name.replace("$ARTIFACT_ID", artifact_id)
+    assert resolved_name == name, resolved_name
+    return {
+        "$PWD": str(checkout),
+        "$WHEELHOUSE": str(wheelhouse),
+        "$EVIDENCE": str(evidence),
+        "$IMAGE": check.BOOTSTRAP_IMAGE,
+        "$ARTIFACT_ID": artifact_id,
+        "$BOOT_NAME": name,
+        "$(id -u)": str(uid),
+        "$(id -g)": str(gid),
+        "$(id -u):$(id -g)": f"{uid}:{gid}",
+    }
+
+
+
+
+def _resolve_token(token: str, bindings: dict[str, str]) -> str:
+    """Substitute whole and embedded ``$NAME`` references in one documented token.
+
+    ``bindings`` is keyed by the unexpanded references (``$PWD``, ``$WHEELHOUSE``,
+    ``$(id -u)``, …), so a literal value that happens to contain ``$`` is never
+    re-expanded. A reference with no binding is left in place, which makes the
+    comparison fail loudly rather than silently passing.
+    """
+    resolved = token
+    for reference, value in sorted(bindings.items(), key=lambda pair: -len(pair[0])):
+        resolved = resolved.replace(reference, value)
+    return resolved
+
+
+def _argv_difference(actual: list[str], expected: list[str]) -> str:
+    """The first token that differs, or a length note; never two opaque blobs."""
+    for position, (left, right) in enumerate(zip(actual, expected, strict=False)):
+        if left != right:
+            return f"token {position}: documented {left!r} != builder {right!r}"
+    if len(actual) != len(expected):
+        extra = actual[len(expected):] or expected[len(actual):]
+        return f"length {len(actual)} != {len(expected)}; extra {extra!r}"
+    return "the statements agree token for token"
+
+
+_REDIRECT = re.compile(r"^\s*>\s*\S+")
+
+
+def _drop_redirect(tokens: list[str]) -> list[str]:
+    """Remove the operator's ``> evidence.json`` redirect from a tokenised statement.
+
+    ``shlex`` leaves ``>`` and its target as separate tokens. The redirect is a
+    property of *how* an operator saves the document, not of the command: the
+    builder's statement has none, because the builder's caller owns the stream.
+    """
+    result: list[str] = []
+    index = 0
+    while index < len(tokens):
+        if tokens[index] == ">" and index + 1 < len(tokens):
+            index += 2
+            continue
+        result.append(tokens[index])
+        index += 1
+    return result
+
+
+def _split_shell_statement(statement: str) -> tuple[list[str], list[str]]:
+    """Split a bounded statement into its argv and its ``rc``/settle/exit tail.
+
+    ``bootstrap_shell_command`` writes the tail as ``; rc=$?; docker rm -f …; exit
+    $rc``; the documented block writes the same tail as separate lines. Both are
+    tokenised with the shell punctuation (``;`` and ``||``) removed, so the argv is
+    compared token for token and the tail is compared as its own sequence:
+    ``rc=$?``, the ``docker rm -f <name>`` settle, and ``exit $rc``.
+    """
+    cleaned = _strip_shell_punctuation(shlex.split(statement))
+    if "rc=$?" not in cleaned:
+        return cleaned, []
+    boundary = cleaned.index("rc=$?")
+    return cleaned[:boundary], cleaned[boundary:]
+
+
+def _strip_shell_punctuation(tokens: list[str]) -> list[str]:
+    """Drop ``;`` and ``||`` connectors and the trailing ``;`` glued to a token."""
+    cleaned: list[str] = []
+    for token in tokens:
+        if token in (";", "||"):
+            continue
+        cleaned.append(token.rstrip(";") if token.endswith(";") else token)
+    return cleaned
+
+
 DOCUMENTED_INVOCATION = REPOSITORY_ROOT / "docs" / "06-backend" / "testing.md"
 
 
@@ -4347,60 +4638,71 @@ def _fenced_blocks(text: str, language: str) -> list[str]:
 
 
 def test_the_documented_bootstrap_matches_the_command_builder() -> None:
-    """The doc's invocation is the builder's argv, not a hand-kept copy.
+    """The documented statement is the builder's statement, compared structurally.
 
-    The defect 086 fixes was a documented command that could not run: an
-    un-pinned image, no working directory and no importable entry. A later
-    correction fixed the remaining gap: the *upstream* ``python`` FROM digest
-    identifies an image without ``/app/.venv``, and ``--stop-timeout`` is
-    shutdown grace rather than a running deadline. The doc must keep every part
-    of the fix — the derived image's recorded immutable identity, the derived
-    interpreter, workdir, read-only source and wheelhouse, writable evidence, no
-    network, and a real bound.
+    A substring check cannot prove this: it only asks whether a token appears in
+    the doc, so a doc that spells the mounts with ``-v`` and a builder that spells
+    them with ``--mount`` both "pass" while describing different commands. This
+    test instead **parses the documented block into a statement and compares it
+    token for token** with ``bootstrap_shell_command(bootstrap_command(...))``.
+
+    Exactly these values are normalised, because the doc cannot know them and the
+    builder must be told them:
+
+    * the host paths — the checkout (``$PWD``), the wheelhouse (``$WHEELHOUSE``)
+      and the evidence root (``$EVIDENCE``) — are bound to the test's own
+      absolute paths;
+    * the recorded image literal is bound to its own name (``$IMAGE``);
+    * the artifact id (``$ARTIFACT_ID``) and the container name (``$BOOT_NAME``)
+      are bound to the values this test passes to the builder; and
+    * the operator's uid:gid (``$(id -u):$(id -g)``) is bound to the uid/gid the
+      builder is given.
+
+    Everything else — the ``timeout`` bound, ``docker run`` flags, the
+    ``--mount`` specs, ``--env`` values, the entry, the runner and the trailing
+    ``rc=$?; docker rm -f …; exit $rc`` settle — must match exactly, so a drift in
+    either direction fails: a ``-v`` reintroduced in the doc no longer converts to
+    the builder's ``--mount`` tokens, and a ``--mount`` removed from the builder
+    leaves the documented mount unmatched.
     """
     section = DOCUMENTED_INVOCATION.read_text(encoding="utf-8")
-    assert check.BOOTSTRAP_IMAGE in section
-    assert check.is_recorded_image_identity(check.BOOTSTRAP_IMAGE) is True
-    assert "python:3.12-bookworm \\" not in section.replace("slim-bookworm", "")
-    # The base digest may appear in prose (explaining why it cannot be used); it
-    # must never appear in an executable command block.
-    for block in _fenced_blocks(section, "bash"):
-        assert "python:3.12-slim-bookworm@" not in block, block
-    for token in (
-        "--network none",
-        "--read-only",
-        f"--workdir {check.BOOTSTRAP_WORKDIR}",
-        f"--entrypoint {check.BOOTSTRAP_ENTRY}",
-        "timeout --foreground",
-        ":/opt/mkobi:ro",
-        ":/opt/wheelhouse:ro",
-        ":/opt/evidence",
-        "PYTHONPATH=/opt/mkobi",
-        "tests.dashboard_packages.theiss_installed_release_check",
-        "--dry-run",
-        check.BOOTSTRAP_CONTAINER_PREFIX,
-        "docker rm -f",
-    ):
-        assert token in section, token
-    # ``--stop-timeout`` is shutdown grace, not a running deadline: the doc must
-    # not present it as the bound.
-    assert "--stop-timeout 1800" not in section
-    # The builder states the same shape, so the doc cannot drift from the code.
+    artifact_id = "mkobi-1.0.8-abc1234"
+    uid, gid = 1000, 1000
+    documented = _documented_bootstrap_statement(
+        section,
+        checkout=BOOTSTRAP_CHECKOUT,
+        wheelhouse=BOOTSTRAP_WHEELHOUSE,
+        evidence=BOOTSTRAP_EVIDENCE,
+        artifact_id=artifact_id,
+        uid=uid,
+        gid=gid,
+        dry_run=True,
+    )
     command = check.bootstrap_command(
         image=check.BOOTSTRAP_IMAGE,
         checkout=BOOTSTRAP_CHECKOUT,
         wheelhouse=BOOTSTRAP_WHEELHOUSE,
         evidence=BOOTSTRAP_EVIDENCE,
-        artifact_id="mkobi-1.0.8-abc1234",
-        uid=1000,
-        gid=1000,
+        artifact_id=artifact_id,
+        uid=uid,
+        gid=gid,
         dry_run=True,
     )
-    assert command[command.index("--network") + 1] == "none"
-    assert command[command.index("--workdir") + 1] == check.BOOTSTRAP_WORKDIR
-    assert command[command.index("--entrypoint") + 1] == check.BOOTSTRAP_ENTRY
-    shell = check.bootstrap_shell_command(command)
-    assert shell.startswith(
-        f"timeout --foreground --signal=TERM --kill-after={check.BOOTSTRAP_KILL_AFTER_S}s "
-        f"{int(check.BOOTSTRAP_TIMEOUT_S)}"
-    )
+    expected = check.bootstrap_shell_command(command)
+    documented_argv, documented_tail = _split_shell_statement(documented)
+    expected_argv, expected_tail = _split_shell_statement(expected)
+    # The bounded docker argv: identical, token for token, including the
+    # ``--mount`` specs and ``--env`` values once the documented values are bound.
+    assert documented_argv == expected_argv, _argv_difference(documented_argv, expected_argv)
+    # The settle and the exit are part of the contract, not decoration: the doc
+    # must remove the builder's owned container name and preserve the bound's code.
+    assert documented_tail == expected_tail, (documented_tail, expected_tail)
+    name = check.bootstrap_container_name(artifact_id)
+    assert documented_tail[:4] == ["rc=$?", "docker", "rm", "-f"] and documented_tail[4] == name
+    assert documented_tail[-2:] == ["exit", "$rc"]
+    assert "--mount" in documented and "-v " not in f"{documented} "
+    assert any(token == "--mount" for token in command)
+    assert "--stop-timeout" not in documented
+    assert check.is_recorded_image_identity(check.BOOTSTRAP_IMAGE) is True
+    for block in _fenced_blocks(section, "bash"):
+        assert "python:3.12-slim-bookworm@" not in block, block

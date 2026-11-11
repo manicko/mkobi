@@ -31,14 +31,17 @@ The project uses **pytest** as its testing framework with async support via `pyt
 
 ## Test Structure
 
-The suite holds **128 test modules**: 93 at the root of `tests/`, 33 in
+The suite holds **139 test modules**: 94 at the root of `tests/`, 43 in
 `tests/dashboard_packages/`, one in `tests/api/`, and one in `tests/core/`, plus
 the shared `tests/conftest.py`. `tests/api/` and `tests/core/` group modules that
 mirror the corresponding `src/mkobi/` subpackages. The tree below is the full
 root inventory; `tests/dashboard_packages/` is not expanded here — besides its API,
-service and package suites it carries five headless harness modules
+service and package suites it carries the headless harness and operator modules
 (`theiss_v2_live_fixture.py`, `theiss_v2_live_checks.py`,
 `theiss_installed_release_check.py`, `theiss_measure_sources.py`,
+`theiss_sizing_cli.py`, `theiss_prepare_capacity.py`, the five
+`theiss_v2_browser_*` modules, the two `theiss_v2_managed_batch_rehearsal*`
+modules, the two `theiss_v2_package_rollback*` modules and
 `theiss_v2_value_oracle.py`), catalogued in
 [API capability inventory → Verification harnesses](../99-reference/api-capability-inventory.md#verification-harnesses-without-an-http-client).
 
@@ -594,7 +597,11 @@ docker image inspect --format '{{.Id}}' mkobi-tools:latest                    # 
 WHEELHOUSE=/opt/mkobi-wheelhouse        # operator-owned, outside the checkout
 ARTIFACT_ID="mkobi-1.0.8-$(git rev-parse --short HEAD)"
 IMAGE=mkobi-tools@sha256:b73389d3cdaa2eccdbb0d088b924514f1c5c84b4468525a496648ec624c1be86
-BOOT_NAME="mkobi-release-bootstrap-$ARTIFACT_ID"   # settles a container the run leaves
+# One run-scoped name, derived from the artifact id exactly as the builder derives it:
+# mkobi-release-bootstrap-<artifact id, unsafe characters replaced by '-'>, at most 80
+# characters of slug. --rm cannot remove the container once the client is signalled, so
+# this name is what the settle in step 3 removes.
+BOOT_NAME="mkobi-release-bootstrap-$ARTIFACT_ID"
 # 2. A writable, owned evidence directory. `mkdir -m 700` makes it owned by the
 #    operator, whose uid:gid the container runs as below, so Docker never creates
 #    it as root and the container never writes into the read-only checkout.
@@ -605,6 +612,9 @@ EVIDENCE="$PWD/evidence" && mkdir -p -m 700 "$EVIDENCE"
 #    wheelhouse); the network namespace is the outer guarantee.
 #    --workdir is the read-only checkout: it is the import root, and PYTHONPATH
 #    names it explicitly so nothing is installed and nothing is written there.
+#    PYTHONDONTWRITEBYTECODE keeps the interpreter from writing __pycache__ into
+#    that read-only tree; PYTHONUNBUFFERED keeps the document from being lost past
+#    the process exit.
 #    The bound is TWO steps, because either alone is not a deadline:
 #      (a) `timeout` is the run's own WALL DEADLINE for the docker client: TERM at
 #          1800 s, and --kill-after SIGKILLs a client that ignores it. It exits
@@ -619,8 +629,12 @@ timeout --foreground --signal=TERM --kill-after=30s 1800 \
   docker run --rm --name "$BOOT_NAME" --network none --read-only --tmpfs /tmp:rw \
     --user "$(id -u):$(id -g)" \
     --workdir /opt/mkobi --entrypoint /app/.venv/bin/python \
-    -v "$PWD:/opt/mkobi:ro" -v "$WHEELHOUSE:/opt/wheelhouse:ro" -v "$EVIDENCE:/opt/evidence" \
+    --mount "type=bind,source=$PWD,target=/opt/mkobi,readonly=true" \
+    --mount "type=bind,source=$WHEELHOUSE,target=/opt/wheelhouse,readonly=true" \
+    --mount "type=bind,source=$EVIDENCE,target=/opt/evidence" \
     -e "PYTHONPATH=/opt/mkobi" \
+    -e "PYTHONDONTWRITEBYTECODE=1" \
+    -e "PYTHONUNBUFFERED=1" \
     -e "MKOBI_RELEASE_WHEELHOUSE=/opt/wheelhouse" \
     -e "MKOBI_RELEASE_ARTIFACT_ID=$ARTIFACT_ID" \
     "$IMAGE" \
@@ -634,27 +648,35 @@ exit "$rc"
 `tests.dashboard_packages.theiss_installed_release_check.bootstrap_command`
 builds exactly this `docker run` argv from the checkout, the wheelhouse, the evidence
 root, the caller's uid/gid and the recorded identity; `bootstrap_shell_command` wraps
-it in the bounded `timeout` statement; and
-`test_bootstrap_command_is_the_documented_offline_invocation`,
-`test_bootstrap_command_is_a_bounded_docker_run_with_a_running_deadline` and
-`test_the_documented_bootstrap_matches_the_command_builder` keep the three in step.
-The command is index-free twice over: `--network none` is the outer guarantee, and
-the preflight runs before any copy or build.
+it in the bounded `timeout` statement with the owned container name (the
+`bootstrap_container_name` slug — not the raw artifact id — is what `--name` and the
+settle both use). The three mounts are written in the builder's own `--mount` form
+rather than `-v`, so a host path containing `:` cannot be mis-split. The argv itself
+is asserted by `test_bootstrap_command_is_the_documented_offline_invocation` and
+`test_bootstrap_command_is_a_bounded_docker_run_with_a_running_deadline`; the
+documented block above is checked against it by
+`test_the_documented_bootstrap_matches_the_command_builder`. The command is index-free
+twice over: `--network none` is the outer guarantee, and the preflight runs before any
+copy or build.
 
 **The dry run (task 086).** Add `--dry-run` to stop after the lock and digest
 preflight. It prints one versioned document
 (`mkobi.release-dry-run/v1`), acquires nothing — no build, no install, no `uv`, no
 process — and exits `0` when the wheelhouse is complete and every digest matches,
-`2` when it is refused. It is the same bounded `docker run` line as step 3 with
-`--dry-run` appended to its arguments:
+`2` when it is refused. It is the same bounded `docker run` line as step 3, with
+`--dry-run` appended to its arguments after `--json --artifact-id <id>`:
 
 ```bash
 timeout --foreground --signal=TERM --kill-after=30s 1800 \
   docker run --rm --name "$BOOT_NAME" --network none --read-only --tmpfs /tmp:rw \
     --user "$(id -u):$(id -g)" \
     --workdir /opt/mkobi --entrypoint /app/.venv/bin/python \
-    -v "$PWD:/opt/mkobi:ro" -v "$WHEELHOUSE:/opt/wheelhouse:ro" -v "$EVIDENCE:/opt/evidence" \
+    --mount "type=bind,source=$PWD,target=/opt/mkobi,readonly=true" \
+    --mount "type=bind,source=$WHEELHOUSE,target=/opt/wheelhouse,readonly=true" \
+    --mount "type=bind,source=$EVIDENCE,target=/opt/evidence" \
     -e "PYTHONPATH=/opt/mkobi" \
+    -e "PYTHONDONTWRITEBYTECODE=1" \
+    -e "PYTHONUNBUFFERED=1" \
     -e "MKOBI_RELEASE_WHEELHOUSE=/opt/wheelhouse" \
     -e "MKOBI_RELEASE_ARTIFACT_ID=$ARTIFACT_ID" \
     "$IMAGE" \
@@ -1405,7 +1427,8 @@ The workspace then holds `v1_resource/` (the frozen V1 resource at
 `95a1152d25fef2819058d146630e1d0f428d959e`, exported by
 `git archive 95a1152d src/mkobi/dashboard_packages/theiss` — a directory or a zip
 of one — or copied from the committed
-`tests/dashboard_packages/fixtures/theiss_frozen_v1/`), `v2_resource/` (the
+`tests/dashboard_packages/fixtures/theiss_frozen_v1/`, which is what the stage
+driver uses when no `--frozen-v1` is supplied), `v2_resource/` (the
 shipped packaged resource), `fixture/` (the generated fixture directory: the CSV,
 `expected.json` and the four `overrides/`), `expected.json` (the published copy —
 the 002 fixture manifest byte for byte), `probe.manifest.json` (the same manifest
@@ -1425,6 +1448,17 @@ low-budget origin is configured from that interval instead of a guessed cap. The
 secondary publishes before the probe; the primary stays empty for the probe's
 own publication. Credentials stay in the environment (the handoff names the
 `MKOBI_DV2_*` variables, never values), and live browser acceptance is Codex's.
+
+**The proxy-free browser stage (082).** The two-origin handoff above is for the
+budget probe and stages no browsable origin of its own. A browser target is staged
+separately by `theiss_v2_browser_stage_driver`, which renders one disposable Compose
+project, copies the candidate bundle into it, seeds and publishes the three
+dashboards in-process against the staged data, supports the retained, unmanaged and
+frozen-V1 dashboards, and **retains** the target for a recorded lifetime until a
+reader writes the consumption sidecar. Recipe 14 of the
+[agent verification playbook](../99-reference/agent-verification-playbook.md#recipe-14--staged-browser-acceptance-target-populated-v2-retained-v1-unmanaged)
+carries the commands, the five routes, the lifetime and the teardown. Like the DV2
+probe, it needs a Docker-capable host shell: `test-app` has no Docker CLI.
 
 The harness tests run on the host and inside the container; the disposable
 Compose check renders a project named `mkobi-handoff-*` and only consumes
@@ -1487,5 +1521,5 @@ client, so no live server is contacted.
 - [Configuration](configuration.md) — Test configuration via environment variables
 - [Logging](logging.md) — Log output during test runs
 - [Database Schema](../09-database/schema-core.md) — Test database structure and migrations
-- [API capability inventory](../99-reference/api-capability-inventory.md) — operation → gate → verifying test, plus the client-side capabilities and the five Python harnesses
+- [API capability inventory](../99-reference/api-capability-inventory.md) — operation → gate → verifying test, plus the client-side capabilities and the Python verification harnesses
 - [Deployment → Packaging](../10-deployment/deployment.md) — the wheel/image build the installed-release harness grades
