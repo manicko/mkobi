@@ -6,12 +6,14 @@
  *
  * Two kinds of proof live here, and they are kept apart on purpose:
  *
- * 1. **The positive case and the typed-unavailable case run against this host.**
+ * 1. **The positive case and the typed-unavailable cases.**
  *    A real synthetic A3-landscape PDF is generated from the bundled `pdfmake`
  *    fonts — the production planner and writer are the *fixture generator*, never
  *    the oracle — and the whole inspection is driven with an injected tool runner.
  *    The typed-unavailable probe is exercised for real through the committed
- *    `.mjs` entry, on a host where Poppler genuinely is not installed.
+ *    `.mjs` entry, against three explicit host shapes (no Poppler, `pdfinfo`
+ *    only, the complete toolchain) built through `MKOBI_POPPLER_BIN`, so the
+ *    verdict never depends on what this machine happens to have installed.
  *
  * 2. **The four defect cases are proven against recorded Poppler output.** The
  *    parsers and the checker are pure functions of the tool stdout, so a wrong
@@ -26,7 +28,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -657,19 +659,122 @@ describe('Poppler output parsers', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Typed unavailability, asserted for real on this host
+// Typed unavailability, asserted against three host shapes
+//
+// No test here may infer the toolchain from one executable. The CLI is always
+// spawned with the absolute Node executable and an explicit tool directory, so
+// the verdict depends on the shape under test and never on what this machine
+// happens to have installed — in particular, finding `pdfinfo` must not be read
+// as "the whole toolchain is present".
 // ---------------------------------------------------------------------------
 
 const CLI_ENTRY = join(process.cwd(), 'scripts/inspect-managed-dashboard-pdf.mjs')
 
-function runCli(args: readonly string[]): { code: number; stdout: string; stderr: string } {
-  const result = spawnSync(process.execPath, [CLI_ENTRY, ...args], { encoding: 'utf8' })
+function runCli(
+  args: readonly string[],
+  env: Readonly<Record<string, string>> = {},
+): { code: number; stdout: string; stderr: string } {
+  const result = spawnSync(process.execPath, [CLI_ENTRY, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, ...env },
+  })
   return { code: result.status ?? -1, stdout: result.stdout, stderr: result.stderr }
 }
 
-/** Whether a Poppler tool is actually installed on this host. */
-function popplerInstalled(): boolean {
-  return spawnSync('pdfinfo', ['-v'], { encoding: 'utf8' }).error === undefined
+/** A Poppler executable as the CLI's `MKOBI_POPPLER_BIN` override expects it. */
+function shimName(tool: string): string {
+  return process.platform === 'win32' ? `${tool}.exe` : tool
+}
+
+/**
+ * Build the `pdfinfo`-only shape: a directory that holds a working `pdfinfo`
+ * and no `pdffonts` or `pdftotext`.
+ *
+ * The `pdfinfo` is a real executable, because npm's own child-process hardening
+ * rejects `.cmd`/`.bat` shims spawned without a shell (`EINVAL`), which the CLI
+ * would read as a *failed tool* rather than a present one. On Windows the shim
+ * is compiled from the embedded C# source below with the .NET Framework
+ * compiler every Windows install ships; on a POSIX host it is a `#!/bin/sh`
+ * script. Either way the file answers `-v` with a version line and a bare path
+ * with a minimal `pdfinfo` report, so the CLI parses it and advances to
+ * `pdffonts`, where the absence is the fact under test.
+ */
+function pdfinfoOnlyDirectory(target: string): void {
+  if (process.platform === 'win32') {
+    const compiler = findFrameworkCompiler()
+    if (compiler === null) throw new Error('no .NET Framework C# compiler is available to build the pdfinfo shim')
+    const source = join(target, 'pdfinfo-shim.cs')
+    writeFileSync(source, PDFINFO_SHIM_CS, 'utf8')
+    const built = spawnSync(compiler, ['/nologo', '/target:exe', `/out:${join(target, shimName('pdfinfo'))}`, source], { encoding: 'utf8' })
+    if (built.status !== 0) throw new Error(`pdfinfo shim compilation failed: ${built.stdout}${built.stderr}`)
+    rmSync(source, { force: true })
+    return
+  }
+  writeFileSync(join(target, shimName('pdfinfo')), PDFINFO_SHIM_SH, { mode: 0o755 })
+}
+
+/** The Framework compiler (`csc.exe`) of the most recent installed runtime. */
+function findFrameworkCompiler(): string | null {
+  const root = join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64')
+  let versions: string[]
+  try {
+    versions = readdirSync(root)
+  } catch {
+    return null
+  }
+  const candidates = versions
+    .filter((version) => /^v\d+\.\d+\.\d+$/.test(version))
+    .sort((left, right) => right.localeCompare(left, 'en', { numeric: true }))
+    .map((version) => join(root, version, 'csc.exe'))
+  return candidates.find((candidate) => existsSync(candidate)) ?? null
+}
+
+/** The C# source of the `pdfinfo`-only shim; it answers the two invocations the CLI makes. */
+const PDFINFO_SHIM_CS = [
+  'using System;',
+  'internal static class Shim {',
+  '  private static int Main(string[] args) {',
+  '    if (Array.IndexOf(args, "-v") >= 0) { Console.WriteLine("pdfinfo version 0.0.0-shim"); return 0; }',
+  '    Console.WriteLine("Creator:        shim");',
+  '    Console.WriteLine("Producer:       shim");',
+  '    Console.WriteLine("Pages:          1");',
+  '    Console.WriteLine("Page size:      1190.55 x 841.89 pts (A3)");',
+  '    Console.WriteLine("PDF version:    1.3");',
+  '    return 0;',
+  '  }',
+  '}',
+  '',
+].join('\n')
+
+/** The POSIX twin of {@link PDFINFO_SHIM_CS}. */
+const PDFINFO_SHIM_SH = [
+  '#!/bin/sh',
+  'if [ "$1" = "-v" ]; then echo "pdfinfo version 0.0.0-shim"; exit 0; fi',
+  'echo "Creator:        shim"',
+  'echo "Producer:       shim"',
+  'echo "Pages:          1"',
+  'echo "Page size:      1190.55 x 841.89 pts (A3)"',
+  'echo "PDF version:    1.3"',
+  'exit 0',
+  '',
+].join('\n')
+
+/** Whether a real Poppler toolchain — every required executable — is installed. */
+function completeToolchainInstalled(): boolean {
+  return ['pdfinfo', 'pdffonts', 'pdftotext'].every(
+    (tool) => spawnSync(shimName(tool), ['-v'], { encoding: 'utf8', env: process.env }).error === undefined,
+  )
+}
+
+/** The real PDF and its expectation, so every unavailable shape is asked about a valid artifact. */
+async function unavailableInput(): Promise<{ pdfPath: string; expectPath: string }> {
+  const frozen = snapshot()
+  const accepted = plan(frozen)
+  const pdf = await encodePdf(definition(frozen, accepted))
+  return {
+    pdfPath: writeFile(pdf, '.pdf'),
+    expectPath: writeFile(JSON.stringify(expectationFor(accepted, frozen.serialized)), '.expect.json'),
+  }
 }
 
 describe('typed unavailable', () => {
@@ -682,33 +787,69 @@ describe('typed unavailable', () => {
     expect(missing.every((status) => status.reason === 'tool_missing')).toBe(true)
   })
 
-  it('resolves a missing tool to a typed verdict on the real host through the committed CLI', async () => {
-    // The path is real; the tools are genuinely absent on this host.
-    const frozen = snapshot()
-    const accepted = plan(frozen)
-    const pdf = await encodePdf(definition(frozen, accepted))
-    const pdfPath = writeFile(pdf, '.pdf')
-    const expectPath = writeFile(JSON.stringify(expectationFor(accepted, frozen.serialized)), '.expect.json')
-    const evidencePath = join(directory, 'unavailable.json')
+  it('refuses with exit 2 and names the missing tool when no Poppler tool resolves', async () => {
+    // Shape 1 — no Poppler: an empty tool directory. The probe finds nothing, so
+    // the verdict names the first tool in inspection order and the artifact is
+    // never judged.
+    const emptyDirectory = mkdtempSync(join(tmpdir(), 'mkobi-no-poppler-'))
+    try {
+      const input = await unavailableInput()
+      const evidencePath = join(directory, 'no-poppler.json')
 
-    const result = runCli(['--pdf', pdfPath, '--expect', expectPath, '--evidence', evidencePath])
+      const result = runCli(['--pdf', input.pdfPath, '--expect', input.expectPath, '--evidence', evidencePath], { [POPPLER_BIN_ENV]: emptyDirectory })
 
-    if (popplerInstalled()) {
-      // When Poppler exists the CLI runs the real inspection; we only assert it did
-      // not crash and produced a report.
-      expect([0, 1]).toContain(result.code)
-      return
+      expect(result.code, `${result.stdout}${result.stderr}`).toBe(2)
+      const evidence = JSON.parse(readFileSync(evidencePath, 'utf8')) as Record<string, unknown>
+      expect(evidence).toMatchObject({ outcome: 'unavailable', unavailable: { reason: 'tool_missing', tool: 'pdfinfo' } })
+      expect(result.stdout).toContain('outcome=unavailable')
+      // Never a pass, never a refusal: the artifact was not judged.
+      expect(result.stdout).not.toContain('outcome=pass')
+      expect(result.stdout).not.toContain('outcome=refusal')
+    } finally {
+      rmSync(emptyDirectory, { recursive: true, force: true })
     }
-
-    // Typed unavailable: exit 2, evidence says which tool and why.
-    expect(result.code).toBe(2)
-    const evidence = JSON.parse(readFileSync(evidencePath, 'utf8')) as Record<string, unknown>
-    expect(evidence).toMatchObject({ kind: 'pdf', outcome: 'unavailable', unavailable: { reason: 'tool_missing' } })
-    expect(['pdfinfo', 'pdffonts', 'pdftotext']).toContain((evidence.unavailable as { tool: string }).tool)
-    expect(result.stdout).toContain('outcome=unavailable')
-    // Never a pass, never a refusal: the artifact was not judged.
-    expect(result.stdout).not.toContain('outcome=pass')
   })
+
+  it('stops at the first missing tool when only pdfinfo resolves', async () => {
+    // Shape 2 — `pdfinfo`-only: `pdfinfo` really runs and its output parses, then
+    // `pdffonts` cannot be resolved. Finding one tool must not be read as finding
+    // the toolchain, so the CLI exits 2 naming `pdffonts` instead of judging the
+    // artifact its incomplete tool set cannot judge.
+    const onlyPdfinfoDirectory = mkdtempSync(join(tmpdir(), 'mkobi-pdfinfo-only-'))
+    try {
+      pdfinfoOnlyDirectory(onlyPdfinfoDirectory)
+      const input = await unavailableInput()
+      const evidencePath = join(directory, 'pdfinfo-only.json')
+
+      const result = runCli(['--pdf', input.pdfPath, '--expect', input.expectPath, '--evidence', evidencePath], { [POPPLER_BIN_ENV]: onlyPdfinfoDirectory })
+
+      expect(result.code, `${result.stdout}${result.stderr}`).toBe(2)
+      const evidence = JSON.parse(readFileSync(evidencePath, 'utf8')) as Record<string, unknown>
+      expect(evidence).toMatchObject({ outcome: 'unavailable', unavailable: { reason: 'tool_missing', tool: 'pdffonts' } })
+      expect(result.stdout).toContain('outcome=unavailable')
+      expect(result.stdout).not.toContain('outcome=pass')
+      expect(result.stdout).not.toContain('outcome=refusal')
+    } finally {
+      rmSync(onlyPdfinfoDirectory, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(!completeToolchainInstalled())(
+    'COMPLETE TOOLCHAIN SMOKE: runs the real inspection when all three tools are installed',
+    async () => {
+      // Shape 3 — complete toolchain, gated on all three executables. This is the
+      // only case that runs Poppler end to end; a host that lacks any of them
+      // skips it rather than pretending the artifact was judged.
+      const input = await unavailableInput()
+      const evidencePath = join(directory, 'complete.json')
+
+      const result = runCli(['--pdf', input.pdfPath, '--expect', input.expectPath, '--evidence', evidencePath])
+
+      // 0 is a pass, 1 a refusal: the artifact was judged either way.
+      expect([0, 1], `${result.stdout}${result.stderr}`).toContain(result.code)
+      expect(readFileSync(evidencePath, 'utf8')).not.toContain('"unavailable"')
+    },
+  )
 
   it('marks the dependent checks skipped and names the tool', () => {
     const report = inspectManagedDashboardPdf(

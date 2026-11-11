@@ -1,0 +1,93 @@
+id: '092'
+title: Make PDF tool availability tests independent of the host installation
+roadmap_milestone: DV2-4
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/39-theiss-batch-081-088-review.md
+source_section: Next batch
+description: >-
+  The actual inspection selection fails when this host provides pdfinfo but not
+  pdffonts or pdftotext. The test treats finding one tool as a complete toolchain,
+  then rejects the CLI's correct unavailable exit code 2.
+files:
+  - path: frontend/src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.test.ts
+changes:
+  - Remove the assumption that this host has either every Poppler executable or none. Make the missing-tool CLI assertion deterministic through its existing environment override and absolute Node executable.
+  - Cover a partially available toolchain as a separate unavailable case. Gate any real complete-toolchain smoke check on all required executables and identify it accurately in the test result.
+  - Preserve the production CLI's typed unavailable result and file evidence. Keep the actual artifact pass/refusal proof in reopened task 085.
+acceptance_criteria:
+  - The inspector test passes on hosts with no Poppler, only pdfinfo, and the complete toolchain. A missing required tool still yields exit 2 and sanitized unavailable evidence.
+  - The existing real-host failing test reproduces before the correction and passes after it. Mocked availability never counts as a real artifact acceptance pass.
+tests_to_run:
+  - npm --prefix frontend run test -- src/features/dashboards/inspection src/features/dashboards/model/managedPngMetadata.test.ts --coverage.enabled=false --maxWorkers=1 --pool=threads
+completed_at: '2026-11-11'
+completed_by: DeepSeek V4.1 Flash (implementor)
+
+implementation:
+  changed_files:
+    - frontend/src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.test.ts
+  production_code_changed: false
+  note: >-
+    Only the test module changed. The production CLI
+    (frontend/scripts/inspect-managed-dashboard-pdf.mjs) and the inspector
+    callable were not modified; every case asserts the CLI's actual typed
+    verdict through MKOBI_POPPLER_BIN and the absolute process.execPath.
+
+host_shapes:
+  - shape: "no Poppler"
+    how: "empty MKOBI_POPPLER_BIN directory"
+    observed_exit: 2
+    evidence: >-
+      unavailable { reason: tool_missing, tool: pdfinfo }; stdout carries
+      outcome=unavailable and neither outcome=pass nor outcome=refusal.
+  - shape: "pdfinfo only"
+    how: >-
+      MKOBI_POPPLER_BIN points at a temporary directory holding a single real
+      pdfinfo executable and nothing else. On Windows the shim is compiled at
+      test time from an embedded C# source with the shipped .NET Framework
+      csc.exe into a temp directory; on POSIX it is a #!/bin/sh script. No
+      binary is committed. A .cmd shim is not used: Node's child-process
+      hardening rejects it with EINVAL, which the CLI would read as tool_failed
+      rather than a present tool.
+    observed_exit: 2
+    evidence: >-
+      unavailable { reason: tool_missing, tool: pdffonts }; pdfinfo really ran
+      and its output parsed, so the CLI advanced to pdffonts and stopped there.
+      Proved with a negative control: asserting tool 'pdfinfo' fails with the
+      received value 'pdffonts'.
+  - shape: "complete toolchain"
+    how: "no override; gated by it.skipIf(!completeToolchainInstalled())"
+    observed_exit: "0 or 1 (skipped on this host: Poppler is fully absent)"
+    evidence: >-
+      Labelled "COMPLETE TOOLCHAIN SMOKE" in the test result; asserts the
+      evidence file does not contain "unavailable". Mocked availability is
+      never used for this case.
+
+reproduction:
+  old_assertion: "expect([0, 1]).toContain(result.code) after popplerInstalled() tested only pdfinfo"
+  old_assertion_on_pdfinfo_only_shape: >-
+    FAILED — "AssertionError: expected [ 0, 1 ] to include 2". This is the exact
+    defect Codex reported at 39 L58.
+  corrected_assertion: >-
+    expect(result.code).toBe(2) plus
+    expect(evidence).toMatchObject({ outcome: 'unavailable', unavailable: { reason: 'tool_missing', tool: 'pdffonts' } })
+  corrected_on_pdfinfo_only_shape: PASSED
+
+checks:
+  - "inspection suite before: 50 passed (2 files); defect latent on this host because Poppler is fully absent"
+  - "inspection suite after: 51 passed, 1 skipped (52; 2 files); the skip is the gated complete-toolchain smoke"
+  - "whole dashboards suite: 32 files, 647 passed, 1 skipped (648) in 786.10s"
+  - "npm --prefix frontend run lint: clean"
+  - "npm --prefix frontend run build: clean (tsc -b + vite build, 12882 modules)"
+  - "tsc --noEmit -p tsconfig.app.json: clean"
+
+boundaries:
+  other_agents_files_untouched: true
+  note: >-
+    tests/dashboard_packages/test_theiss_sizing_cli.py (line-ending-only change)
+    was not staged, nor were any .ai/plans files.
+
+commit_subject: "test(dashboard): make PDF tool availability tests host-independent (092)"
