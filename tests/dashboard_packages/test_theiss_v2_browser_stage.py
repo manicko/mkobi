@@ -39,6 +39,7 @@ import pytest
 import uvicorn
 
 from tests.dashboard_packages import theiss_v2_browser_stage as stage
+from tests.dashboard_packages import theiss_v2_live_fixture as fixture
 
 SCHEMA = "mkobi.theiss.v2.presentation-handoff/v1"
 
@@ -382,32 +383,59 @@ def test_the_staged_routes_open_on_the_origin(
 ) -> None:
     """The owned, retained V1 and unmanaged routes all open, with their assets.
 
-    The bundle is supplied through ``MKOBI_BROWSER_BUNDLE`` so the stage resolves
-    it deterministically. ``LiveStageActions.prepare`` creates the retained V1 and
-    unmanaged dashboards and proves ownership of each; ``apply`` applies the
-    package so the owned dashboard is created by the service and its ownership is
-    proven too. Every dashboard route must answer the SPA shell as ``text/html``,
-    and every root asset the entry document references must answer ``200``: a
-    target that builds but does not open fails here.
+    The dashboards are the 082 target's own: the retained V1 one is *genuinely
+    bound* to the frozen V1 resource (seeded through the definition seam) and the
+    owned one is the packaged resource created by the unmodified public apply --
+    the routes are those dashboards', not names on ordinary ones. The bundle is
+    supplied through ``MKOBI_BROWSER_BUNDLE`` so the stage resolves it
+    deterministically. Every dashboard route must answer the SPA shell as
+    ``text/html``, and every root asset the entry document references must answer
+    ``200``: a target that builds but does not open fails here.
     """
+    from tests.dashboard_packages import theiss_v2_browser_targets as targets
+
     _STAGED.update(live_db=live_db_override, user=test_user)
     bundle = _write_bundle(tmp_path / "candidate-dist")
     monkeypatch.setenv("MKOBI_BROWSER_BUNDLE", str(bundle))
     token = _admin_token(test_user)
 
-    actions = stage.LiveStageActions()
-    staged = asyncio.run(actions.prepare(base_url=live_origin, token=token))
-    owned = asyncio.run(actions.apply(base_url=live_origin, token=token))
+    async def _build() -> dict[str, Any]:
+        v1_id = await targets.seed_frozen_v1(
+            base_url=live_origin, token=token, name="DV2 stage retained V1",
+            source=targets.COMMITTED_FROZEN_V1,
+        )
+        v1 = await targets._stage_dashboard(
+            base_url=live_origin, token=token, role=fixture.ROLE_V1,
+            name="DV2 stage retained V1", dashboard_id=v1_id,
+        )
+        owned_id = await targets.apply_package(
+            base_url=live_origin, token=token, name="DV2 stage owned",
+        )
+        owned = await targets._stage_dashboard(
+            base_url=live_origin, token=token, role=fixture.ROLE_PRIMARY,
+            name="DV2 stage owned", dashboard_id=owned_id,
+        )
+        unmanaged_id = await stage.create_dashboard(
+            base_url=live_origin, token=token, name="DV2 stage unmanaged",
+        )
+        unmanaged = await targets._stage_dashboard(
+            base_url=live_origin, token=token, role=stage.UNMANAGED,
+            name="DV2 stage unmanaged", dashboard_id=unmanaged_id,
+        )
+        return {fixture.ROLE_V1: v1, fixture.ROLE_PRIMARY: owned, stage.UNMANAGED: unmanaged}
+
+    staged = asyncio.run(_build())
+    owned = staged[fixture.ROLE_PRIMARY]
     assert owned.dashboard_id not in {
-        staged["v1_retained"].dashboard_id, staged[stage.UNMANAGED].dashboard_id
+        staged[fixture.ROLE_V1].dashboard_id, staged[stage.UNMANAGED].dashboard_id
     }
-    assert owned.owner_verified and staged["v1_retained"].owner_verified
+    assert owned.owner_verified and staged[fixture.ROLE_V1].owner_verified
     checked = asyncio.run(
         stage.require_browser_routes(
             base_url=live_origin, token=token, bundle_dir=bundle,
             dashboard_ids={
                 "owned": owned.dashboard_id,
-                "retained_v1": staged["v1_retained"].dashboard_id,
+                "retained_v1": staged[fixture.ROLE_V1].dashboard_id,
                 "unmanaged": staged[stage.UNMANAGED].dashboard_id,
             },
         )
@@ -418,7 +446,9 @@ def test_the_staged_routes_open_on_the_origin(
     }
     # The check above fetched every referenced asset; an empty list would hide it.
     assert stage.bundle_entry_assets(bundle) == ["/assets/app.js", "/favicon.svg"]
-    _STAGED.update(owned=owned, staged=staged, bundle=bundle, origin=live_origin, token=token)
+    _STAGED.update(
+        owned=owned, staged=staged, bundle=bundle, origin=live_origin, token=token,
+    )
 
 
 def test_a_bundle_asset_the_api_does_not_serve_fails_the_open_check(
@@ -465,33 +495,87 @@ def _docker(*arguments: str) -> Any:
     )
 
 
-def test_the_handoff_publishes_a_reproducible_start_and_teardown(
-    tmp_path: Path,
-) -> None:
-    stage_state: dict[str, Any] = _STAGED
-    owned = stage_state.get("owned")
-    staged = stage_state.get("staged", {})
-    if owned is None or staged is None:  # pragma: no cover - ordered
-        pytest.skip("the handoff is produced by the route test")
-    retained = staged["v1_retained"]
-    unmanaged = staged[stage.UNMANAGED]
-    compose_path = tmp_path / stage.COMPOSE_FILE_NAME
-    artifact = stage.handoff_document(
+def _staged_targets() -> Any:
+    """The three records the route test staged, as the handoff's target record."""
+    from tests.dashboard_packages import theiss_v2_browser_stage as stage_module
+    from tests.dashboard_packages import theiss_v2_browser_targets as targets
+
+    bound_by = {
+        fixture.ROLE_V1: "frozen V1 definition seeded through the definition seam",
+        fixture.ROLE_PRIMARY: "public package apply (unmodified route)",
+        stage_module.UNMANAGED: "ordinary dashboard, no package",
+    }
+
+    origin = str(_STAGED["origin"])
+    staged = _STAGED["staged"]
+    facts = {
+        fixture.ROLE_V1: {
+            "fingerprint": targets.FROZEN_V1_FINGERPRINT[0],
+            "data_contract_fingerprint": targets.FROZEN_V1_FINGERPRINT[1],
+            "version": "1.0.0", "definition_revision": 1,
+            "required_capabilities": (),
+        },
+        fixture.ROLE_PRIMARY: {
+            "fingerprint": targets.PACKAGED_FINGERPRINT[0],
+            "data_contract_fingerprint": targets.PACKAGED_FINGERPRINT[1],
+            "version": "2.0.0", "definition_revision": 1,
+            "required_capabilities": (targets.ENTITY_SCOPE_CAPABILITY,),
+        },
+        stage_module.UNMANAGED: {},
+    }
+    bound = {
+        role: targets._bound(
+            role=role, entry=entry, origin=origin, facts=facts[role],
+            bound_by=bound_by[role], publication=None,
+        )
+        for role, entry in staged.items()
+    }
+    return targets.Targets(
+        owned=bound[fixture.ROLE_PRIMARY], v1=bound[fixture.ROLE_V1],
+        unmanaged=bound[stage_module.UNMANAGED],
+        frozen_v1_revision=fixture.FROZEN_V1_REVISION, frozen_v1_source="committed export",
+        fixture_csv_sha256="0" * 64,
+        expected_centres={"x_center": 7.5, "y_center": 1300 / 15},
+        fixture_root=Path(str(_STAGED["bundle"])).parent,
+    )
+
+
+def _handoff(tmp_path: Path, *, lifetime_minutes: int, started_at: Any) -> dict[str, Any]:
+    """One handoff artifact for the staged dashboards, with all five routes 200."""
+    from tests.dashboard_packages import theiss_v2_browser_lifetime as lifetime
+
+    document: dict[str, Any] = stage.handoff_document(
         project=stage.DEFAULT_PROJECT, base_url=str(_STAGED["origin"]),
         bundle_dir=Path(str(_STAGED["bundle"])), bundle_sha256="0" * 64, bundle_files=3,
         app_image=stage.DEFAULT_APP_IMAGE,
-        owned=owned,
-        v1=retained,
-        unmanaged=unmanaged,
-        lifetime_minutes=stage.DEFAULT_LIFETIME_MINUTES,
-        compose_path=compose_path,
+        targets=_staged_targets(),
+        retention=lifetime.RetentionRecord.begin(
+            project=stage.DEFAULT_PROJECT, lifetime_minutes=lifetime_minutes,
+            started_at=started_at,
+        ),
+        compose_path=tmp_path / stage.COMPOSE_FILE_NAME,
+        routes_checked={"login": 200, "dashboards": 200, "owned": 200,
+                        "retained_v1": 200, "unmanaged": 200},
     )
-    handoff_path = tmp_path / stage.BROWSER_HANDOFF_NAME
-    handoff_path.write_text(json.dumps(artifact), encoding="utf-8")
-    document = cast(dict[str, Any], json.loads(handoff_path.read_text(encoding="utf-8")))
+    return document
+
+
+def test_the_handoff_publishes_a_reproducible_start_and_teardown(
+    tmp_path: Path,
+) -> None:
+    """The artifact names one project's commands and a bounded retention lifetime."""
+    from datetime import UTC, datetime, timedelta
+
+    if "owned" not in _STAGED:  # pragma: no cover - ordered
+        pytest.skip("the handoff is produced by the route test")
+    started = datetime(2026, 11, 11, 12, 0, tzinfo=UTC)
+    artifact = _handoff(
+        tmp_path, lifetime_minutes=stage.DEFAULT_LIFETIME_MINUTES, started_at=started,
+    )
+    document = cast(dict[str, Any], json.loads(json.dumps(artifact)))
     browser = cast(dict[str, Any], document["browser"])
     project = browser["project"]
-    prefix = f"docker compose -p {project} -f {compose_path.as_posix()}"
+    prefix = f"docker compose -p {project} -f {(tmp_path / stage.COMPOSE_FILE_NAME).as_posix()}"
     assert project == stage.DEFAULT_PROJECT
     assert project not in {"mkobi", "mkobi-test"}
     assert browser["start_command"] == f"{prefix} up -d --wait"
@@ -503,6 +587,64 @@ def test_the_handoff_publishes_a_reproducible_start_and_teardown(
         assert f"-p {other} " not in browser["teardown_command"]
     for key in ("owned", "retained_v1", "unmanaged"):
         assert browser["routes"][key].startswith(f"{_STAGED['origin']}/dashboard/")
+
+    # The retained handoff states its own deadline and its consumption record.
+    recorded = browser["lifetime"]
+    assert recorded["started_at"] == "2026-11-11T12:00:00Z"
+    assert recorded["expires_at"] == "2026-11-11T14:00:00Z"
+    assert (
+        datetime.fromisoformat(recorded["expires_at"].replace("Z", "+00:00"))
+        - datetime.fromisoformat(recorded["started_at"].replace("Z", "+00:00"))
+    ) == timedelta(minutes=stage.DEFAULT_LIFETIME_MINUTES)
+    assert recorded["clock"] == "UTC"
+    assert browser["consumed"] == {"at": None, "by": None, "evidence": None}
+    assert browser["consumed_sidecar"].endswith("browser-handoff.consumed.json")
+    assert browser["routes_checked"] == {
+        "login": 200, "dashboards": 200, "owned": 200,
+        "retained_v1": 200, "unmanaged": 200,
+    }
+
+
+def test_the_handoff_states_the_stored_bindings_and_the_derived_centres(
+    tmp_path: Path,
+) -> None:
+    """The artifact distinguishes the seeded V1 binding from the unmodified V2 one."""
+    from datetime import UTC, datetime
+
+    if "owned" not in _STAGED:  # pragma: no cover - ordered
+        pytest.skip("the handoff is produced by the route test")
+    artifact = _handoff(
+        tmp_path, lifetime_minutes=60,
+        started_at=datetime(2026, 11, 11, 12, 0, tzinfo=UTC),
+    )
+    dashboards = {entry["role"]: entry for entry in artifact["dashboards"]}
+    v1 = dashboards["v1_retained"]
+    assert v1["version"] == "1.0.0"
+    assert v1["fingerprint"] != dashboards["primary"]["fingerprint"]
+    assert "entity_scope_v2" not in v1["required_capabilities"]
+    assert "entity_scope_v2" in dashboards["primary"]["required_capabilities"]
+    assert "definition seam" in v1["bound_by"]
+    assert "unmodified route" in dashboards["primary"]["bound_by"]
+    assert dashboards["unmanaged"]["fingerprint"] is None
+    assert artifact["expected"]["owned_centres"] == {
+        "x_center": 7.5, "y_center": 1300 / 15,
+    }
+    assert artifact["target"]["frozen_v1"]["revision"] == fixture.FROZEN_V1_REVISION
+
+
+def test_a_handoff_whose_routes_do_not_open_is_refused(
+    tmp_path: Path,
+) -> None:
+    """A retained target that does not answer is not a retained target."""
+    if "owned" not in _STAGED:  # pragma: no cover - ordered
+        pytest.skip("the handoff is produced by the route test")
+    with pytest.raises(stage.StageRefused, match="do not answer 200"):
+        stage.prepare_browser_stage(
+            tmp_path / "workspace", base_url=str(_STAGED["origin"]),
+            token=str(_STAGED["token"]), targets=_staged_targets(),
+            routes_checked={"login": 200, "dashboards": 200, "owned": 500},
+        )
+    assert not (tmp_path / "workspace" / stage.BROWSER_HANDOFF_NAME).exists()
 
 
 def test_the_disposable_project_owns_no_network_after_teardown(
@@ -541,6 +683,101 @@ def test_network_absence_never_reports_the_repository_stacks() -> None:
 # secondary's row-limit evidence, these numbers would have to appear in the
 # rendered project.
 _INDEPENDENT_TOTALS = {"market": 4, "structure": 7}
+
+
+def test_the_staged_project_runs_the_real_worker(tmp_path: Path) -> None:
+    """Publication needs a consumer: the project carries the deployment's worker.
+
+    The worker is the deployment module, shares the API's broker database and
+    upload directory, and is health-checked on the **registry** -- a live worker
+    heartbeating in ``rq:workers`` -- never on a broker ping, which is green even
+    when no worker consumes.
+    """
+    bundle = _write_bundle(tmp_path / "dist")
+    rendered = stage.render_compose(
+        project=stage.DEFAULT_PROJECT, port=18153, bundle_dir=bundle,
+        app_image=stage.DEFAULT_APP_IMAGE, init_scripts=INIT_SCRIPTS,
+    )
+    services = rendered["services"]
+    assert "rq-worker" in services
+    worker, app = services["rq-worker"], services["app"]
+    assert worker["image"] == stage.DEFAULT_APP_IMAGE
+    assert worker["command"] == ["/app/.venv/bin/python", "-m", stage.WORKER_MODULE]
+    # The worker and the API share the broker database and the upload directory.
+    for variable in ("REDIS__DB", "CORS_ORIGINS", "LOGGING__LEVEL", "UPLOAD__TEMP_DIR",
+                     "DATABASE__HOST", "DATABASE__DBNAME", "ENV"):
+        assert worker["environment"][variable] == app["environment"][variable]
+    assert "app_data:/app/data" in worker["volumes"]
+    assert "app_data:/app/data" in app["volumes"]
+    assert worker["volumes"] == ["app_data:/app/data"]
+    assert any("check_worker_registered" in part for part in worker["healthcheck"]["test"])
+    assert any("redis-cli" not in part for part in worker["healthcheck"]["test"])
+
+
+def test_the_staged_services_run_the_candidate_tree(tmp_path: Path) -> None:
+    """The target executes this revision: the candidate's source is mounted read-only.
+
+    The image supplies the runtime; without the mount the staged API would run
+    whichever commit the image was built from, so a handoff stating the candidate
+    revision would be untrue. Only ``src/`` and ``tests/`` are mounted, never the
+    repository root, which would shadow the image's virtual environment.
+    """
+    bundle = _write_bundle(tmp_path / "dist")
+    repository = tmp_path / "candidate"
+    for name in stage.CANDIDATE_SOURCE_DIRS:
+        (repository / name).mkdir(parents=True)
+    rendered = stage.render_compose(
+        project=stage.DEFAULT_PROJECT, port=18156, bundle_dir=bundle,
+        app_image=stage.DEFAULT_APP_IMAGE, init_scripts=INIT_SCRIPTS,
+        repository=repository,
+    )
+    expected = {
+        f"{(repository / name).as_posix()}:{stage.CONTAINER_REPOSITORY}/{name}:ro"
+        for name in stage.CANDIDATE_SOURCE_DIRS
+    }
+    for service in ("app", "rq-worker"):
+        assert expected <= set(rendered["services"][service]["volumes"])
+        assert f"{repository.as_posix()}:/app:ro" not in rendered["services"][service][
+            "volumes"
+        ]
+    # A tree without the source packages cannot be staged: the mount would be empty.
+    (repository / "src").rmdir()
+    with pytest.raises(stage.StageRefused, match="candidate tree has no src/"):
+        stage.render_compose(
+            project=stage.DEFAULT_PROJECT, port=18157, bundle_dir=bundle,
+            app_image=stage.DEFAULT_APP_IMAGE, init_scripts=INIT_SCRIPTS,
+            repository=repository,
+        )
+
+
+def test_the_staged_project_runs_in_development_mode(tmp_path: Path) -> None:
+    """The real lifespan runs on the disposable volumes without a test-tier reset."""
+    bundle = _write_bundle(tmp_path / "dist")
+    rendered = stage.render_compose(
+        project=stage.DEFAULT_PROJECT, port=18154, bundle_dir=bundle,
+        app_image=stage.DEFAULT_APP_IMAGE, init_scripts=INIT_SCRIPTS,
+    )
+    services = rendered["services"]
+    for name in ("migrate", "app", "rq-worker"):
+        assert services[name]["environment"]["ENV"] == "development"
+    assert services["app"]["environment"]["APP__COOKIE_SECURE"] == "false"
+    assert services["app"]["environment"]["RECREATE_TEST_DB"] == "false"
+    assert services["app"]["environment"]["CORS_ORIGINS"] == json.dumps(
+        ["http://127.0.0.1:18154"],
+    )
+
+
+def test_only_the_api_publishes_a_host_port(tmp_path: Path) -> None:
+    """The database, broker, migrator and worker are unreachable from the host."""
+    bundle = _write_bundle(tmp_path / "dist")
+    rendered = stage.render_compose(
+        project=stage.DEFAULT_PROJECT, port=18155, bundle_dir=bundle,
+        app_image=stage.DEFAULT_APP_IMAGE, init_scripts=INIT_SCRIPTS,
+    )
+    publishing = [
+        name for name, service in rendered["services"].items() if "ports" in service
+    ]
+    assert publishing == ["app"]
 
 
 def test_the_staged_project_sets_no_row_budget(tmp_path: Path) -> None:
@@ -598,7 +835,17 @@ def test_docker_compose_config_accepts_the_rendered_project(
         pytest.fail(f"docker compose config failed: {completed.stderr.decode()}")
     resolved = json.loads(completed.stdout)
     assert resolved["name"] == project
-    assert set(resolved["services"]) == {"db", "redis", "migrate", "app"}
+    assert set(resolved["services"]) == {"db", "redis", "migrate", "app", "rq-worker"}
+
+
+
+
+
+
+
+
+
+
 
 
 

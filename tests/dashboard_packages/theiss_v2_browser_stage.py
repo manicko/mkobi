@@ -35,13 +35,12 @@ import hashlib
 import json
 import logging
 import re
-import os
 import shutil
 import socket
 import subprocess
-import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -50,6 +49,8 @@ from uuid import UUID
 
 import httpx
 
+from tests.dashboard_packages import theiss_v2_browser_lifetime as lifetime
+from tests.dashboard_packages import theiss_v2_browser_targets as targets
 from tests.dashboard_packages import theiss_v2_live_fixture as fixture
 
 logger = logging.getLogger(__name__)
@@ -93,6 +94,17 @@ CONTAINER_API_PORT = 8000
 # than relying on where the process happens to start.
 CONTAINER_BUNDLE_DIR = "/app/frontend/dist"
 
+# The worker module the deployed ``rq-worker`` service runs. The project's own
+# worker is what turns a finalized batch into published rows, so the staged
+# target runs it rather than publishing in-process.
+WORKER_MODULE = "mkobi.rq_worker_wrapper"
+
+# Where the candidate overlay is mounted, read-only. ``src/`` is mounted too even
+# when the image already carries it: the stage must run *this* tree, not whichever
+# commit the image was built from.
+CONTAINER_REPOSITORY = "/app"
+CANDIDATE_SOURCE_DIRS: tuple[str, ...] = ("src", "tests")
+
 # The loopback-band start for the host port (clear of 8010/5173/15434/6381 and of
 # the 18081/18082 the offline Compose test already renders).
 DEFAULT_PORT_BAND = 18100
@@ -120,6 +132,11 @@ UNMANAGED = "unmanaged"
 OWNED_DASHBOARD_NAME = "DV2 browser acceptance owned"
 V1_DASHBOARD_NAME = "DV2 browser acceptance retained V1"
 UNMANAGED_DASHBOARD_NAME = "DV2 browser acceptance unmanaged"
+
+# The five routes Codex opens on the staged origin.
+BROWSER_ROUTE_KEYS: tuple[str, ...] = (
+    "login", "dashboards", "owned", "retained_v1", "unmanaged",
+)
 
 DASHBOARD_PATH = "/dashboards/{dashboard_id}"
 DASHBOARD_ACCESS_PATH = "/dashboards/{dashboard_id}/access"
@@ -153,16 +170,9 @@ class BrowserRoute(StrEnum):
 
 # --- Staged state ------------------------------------------------------------
 
-
-@dataclass(frozen=True)
-class StagedDashboard:
-    """One staged dashboard, its role and the API evidence ownership was proven on."""
-
-    role: str
-    dashboard_id: UUID
-    name: str
-    owner_verified: bool
-    access_entries: int
+#: One staged dashboard, its role and the API evidence ownership was proven on.
+#: The target module creates and records them; the stage reads them back.
+type StagedDashboard = targets.StagedDashboard
 
 
 @dataclass(frozen=True)
@@ -183,6 +193,7 @@ class BrowserStage:
     bundle_files: int
     app_image: str
     lifetime_minutes: int
+    retention: lifetime.RetentionRecord
 
     @property
     def owned_route(self) -> str:
@@ -308,16 +319,47 @@ def _require_project(project: str) -> str:
     return project
 
 
+def _candidate_mounts(repository: Path | None) -> list[str]:
+    """The candidate tree mounted read-only, so the target runs *this* revision.
+
+    The image is the runtime (interpreter, installed dependencies, system
+    libraries); the source and test packages come from the candidate tree. That
+    is what makes the handoff's recorded revision true: the staged API and worker
+    execute the code at that revision, not whichever commit the image carries.
+    Only the source directories are mounted -- never the repository root, which
+    would shadow the image's virtual environment.
+    """
+    if repository is None:
+        return []
+    root = Path(repository)
+    mounts: list[str] = []
+    for name in CANDIDATE_SOURCE_DIRS:
+        source = root / name
+        if not source.is_dir():
+            raise StageRefused(f"the candidate tree has no {name}/ to mount")
+        mounts.append(f"{source.as_posix()}:{CONTAINER_REPOSITORY}/{name}:ro")
+    return mounts
+
+
 def render_compose(
     *, project: str, port: int, bundle_dir: Path, app_image: str,
-    init_scripts: Path,
+    init_scripts: Path, repository: Path | None = None,
 ) -> dict[str, Any]:
-    """The staged Compose project: one origin, its own database, broker and migrator.
+    """The staged Compose project: one origin, its own database, broker, migrator and worker.
 
     The API is the pinned candidate image and mounts the staged bundle read-only
     at ``CONTAINER_BUNDLE_DIR``, so the browser is served by the same origin it
     calls for ``/api``. The database and broker carry no host port: only the API
     is published, on a free loopback port.
+
+    The project runs in **development** mode on its own disposable volumes, so the
+    real application lifespan runs (schema check, admin seed) without any test-tier
+    database reset. ``APP__COOKIE_SECURE`` is off because the origin is plain HTTP
+    and the SPA holds a secure-flagged cookie otherwise.
+
+    The ``rq-worker`` is the deployment's own worker module, and its healthcheck
+    observes the worker **registry**, never the broker: a Redis ping is green even
+    when no worker consumes the queue, while publication needs a live consumer.
     """
     _require_project(project)
     database = {
@@ -328,20 +370,30 @@ def render_compose(
         "POSTGRES_INITDB_ARGS": "--locale-provider=builtin --locale=C.UTF-8",
     }
     shared = {
-        "ENV": "test",
+        "ENV": "development",
         "DATABASE__HOST": "db",
         "DATABASE__PORT": "5432",
         "DATABASE__DBNAME": "bidb",
-        # The API never creates the test database: the staged project is a
-        # throwaway one, and the suite's per-run database belongs to mkobi-test.
+        # Belt and braces: development mode never resets, and this flag would
+        # only matter in the test tier, which the stage never selects.
         "RECREATE_TEST_DB": "false",
         "REDIS__HOST": "redis",
         "REDIS__PORT": "6379",
+        "REDIS__DB": "0",
         "JWT__SECRET_KEY": SYNTHETIC_JWT_SECRET,
         "JWT__ALGORITHM": "HS256",
         "ADMIN_USERNAME": SYNTHETIC_ADMIN_USERNAME,
         "ADMIN_PASSWORD": SYNTHETIC_ADMIN_PASSWORD,
         "UPLOAD__TEMP_DIR": "/app/data/tmp_uploads",
+        "CORS_ORIGINS": json.dumps([_http_base(port)]),
+        "LOGGING__LEVEL": "INFO",
+        "APP__COOKIE_SECURE": "false",
+    }
+    service_credentials = {
+        "DATABASE__USER": "mkobi_app",
+        "DATABASE__PASSWORD": SYNTHETIC_APP_PASSWORD,
+        "DATABASE__ADMIN_USER": "postgres",
+        "DATABASE__ADMIN_PASSWORD": SYNTHETIC_DB_PASSWORD,
     }
     return {
         "name": project,
@@ -391,14 +443,12 @@ def render_compose(
                 ],
                 "environment": {
                     **shared,
-                    "DATABASE__USER": "mkobi_app",
-                    "DATABASE__PASSWORD": SYNTHETIC_APP_PASSWORD,
-                    "DATABASE__ADMIN_USER": "postgres",
-                    "DATABASE__ADMIN_PASSWORD": SYNTHETIC_DB_PASSWORD,
+                    **service_credentials,
                     "FRONTEND__DIST_DIR": CONTAINER_BUNDLE_DIR,
                 },
                 "volumes": [
                     f"{Path(bundle_dir).as_posix()}:{CONTAINER_BUNDLE_DIR}:ro",
+                    *_candidate_mounts(repository),
                     "app_data:/app/data",
                 ],
                 "ports": [f"127.0.0.1:{port}:{CONTAINER_API_PORT}"],
@@ -413,6 +463,26 @@ def render_compose(
                     "timeout": "5s",
                     "retries": "20",
                     "start_period": "20s",
+                },
+            },
+            "rq-worker": {
+                "image": app_image,
+                "command": ["/app/.venv/bin/python", "-m", WORKER_MODULE],
+                "environment": {**shared, **service_credentials},
+                "volumes": [*_candidate_mounts(repository), "app_data:/app/data"],
+                "depends_on": {
+                    "migrate": {"condition": "service_completed_successfully"},
+                    "db": {"condition": "service_healthy"},
+                    "redis": {"condition": "service_healthy"},
+                },
+                "healthcheck": {
+                    "test": [
+                        "CMD", "/app/.venv/bin/python", "-c",
+                        f"from {WORKER_MODULE} import check_worker_registered as ok; "
+                        "raise SystemExit(0 if ok() else 1)",
+                    ],
+                    "interval": "10s", "timeout": "10s", "retries": "3",
+                    "start_period": "60s",
                 },
             },
         },
@@ -602,17 +672,6 @@ async def rename_owned_dashboard(
         raise StageRefused(f"the owned dashboard update answered {response.status_code}")
 
 
-async def _stage_dashboard(
-    *, base_url: str, token: str, role: str, name: str, dashboard_id: UUID,
-) -> StagedDashboard:
-    """Verify ownership, then record the staged dashboard; never the other way round."""
-    entries = await verify_dashboard_ownership(
-        base_url=base_url, token=token, dashboard_id=dashboard_id,
-    )
-    return StagedDashboard(
-        role=role, dashboard_id=dashboard_id, name=name,
-        owner_verified=True, access_entries=entries,
-    )
 
 
 # --- Routes the browser must open --------------------------------------------
@@ -690,7 +749,10 @@ async def require_browser_routes(
 
 # --- Preparation -------------------------------------------------------------
 
-
+# ``prepare_browser_stage`` renders the project and writes the handoff for
+# dashboards that are already proven. The operator entry point lives in
+# ``theiss_v2_browser_stage_driver`` (host only): it builds the bundle, starts the
+# project, populates the dashboards through the public API and then calls this.
 
 
 def _serialize(document: dict[str, Any]) -> bytes:
@@ -703,61 +765,95 @@ def _host_port(base_url: str) -> int:
     return int(urlsplit(base_url).port or CONTAINER_API_PORT)
 
 
-async def prepare_browser_stage(
+def write_compose(
+    root: Path, *, project: str, port: int, bundle_dir: Path, app_image: str,
+    repository: Path | None = None,
+) -> tuple[Path, dict[str, Any]]:
+    """Write the rendered Compose project into ``root`` and return it with its path."""
+    compose_path = Path(root) / COMPOSE_FILE_NAME
+    document = render_compose(
+        project=project, port=port, bundle_dir=bundle_dir, app_image=app_image,
+        init_scripts=Path(__file__).resolve().parents[2] / "docker" / "init-scripts",
+        repository=repository,
+    )
+    compose_path.write_text(
+        json.dumps(document, indent=2) + "\n", encoding="utf-8",
+    )
+    return compose_path, document
+
+
+def prepare_browser_stage(
     workspace: Path,
     *,
     base_url: str,
     token: str,
-    owned: StagedDashboard,
-    v1: StagedDashboard,
-    unmanaged: StagedDashboard,
+    targets: targets.Targets,
     bundle_env: Mapping[str, str] | None = None,
     app_image: str | None = None,
     port: int | None = None,
     lifetime_minutes: int = DEFAULT_LIFETIME_MINUTES,
     project: str = DEFAULT_PROJECT,
+    started_at: datetime | None = None,
+    routes_checked: Mapping[str, int] | None = None,
+    liveness: lifetime.Liveness | None = None,
+    consumed: lifetime.Consumption | None = None,
+    bundle_source: Mapping[str, str] | None = None,
 ) -> BrowserStage:
     """Write the staged Compose project and the handoff for already-proven dashboards.
 
-    Every dashboard passed in has already had :func:`verify_dashboard_ownership`
-    proven on ``base_url`` (``LiveStageActions.prepare`` and ``.apply`` do that),
-    so this function never records a dashboard the run does not own. Nothing else
-    is written before the artifact: the compose file and the handoff are the only
-    outputs, and the credentials live inside the compose file's own services.
+    Every dashboard in ``targets`` has already had ownership proven on ``base_url``
+    by :func:`targets.populate` (and its binding read back), so this function never
+    records a dashboard the run does not own. ``routes_checked`` and ``liveness``
+    are the observations the driver made immediately before handing off; a route
+    that is not ``200`` refuses the handoff, because a retained target that does
+    not open is not a retained target.
 
     ``bundle_env`` is read for ``MKOBI_BROWSER_BUNDLE`` only; the bundle is copied
     into the workspace, so later edits to the working tree cannot change what the
-    browser target serves.
+    browser target serves. ``bundle_source`` records where the bytes came from
+    (candidate ``HEAD``, build command or supplied directory).
     """
     _require_project(project)
-    for entry in (owned, v1, unmanaged):
+    for entry in (targets.owned, targets.v1, targets.unmanaged):
         if not entry.owner_verified:
             raise OwnershipRefused(
                 f"the {entry.role} dashboard was never ownership-verified; refusing to stage it"
             )
+    answered = dict(routes_checked or {})
+    missing = [key for key in BROWSER_ROUTE_KEYS if answered.get(key) != 200]
+    if missing:
+        raise StageRefused(
+            f"the browser routes {', '.join(missing)} do not answer 200; "
+            "refusing to hand off a target that does not open"
+        )
+    if liveness is not None and not liveness.live:
+        raise StageRefused("the staged project is not live; refusing to retain a dead target")
+
     environment = dict(bundle_env or {})
     owned_root = fixture._validate_destination(Path(workspace))
     owned_root.mkdir(parents=True, exist_ok=True)
-    repository = Path(__file__).resolve().parents[2]
 
-    bundle_dir = resolve_bundle(owned_root, environment)
+    bundle_dir = targets.fixture_root.parent / BUNDLE_NAME
+    if not bundle_dir.is_dir():
+        bundle_dir = resolve_bundle(owned_root, environment)
     digest, files = bundle_digest(bundle_dir)
 
     resolved_port = _host_port(base_url) if port is None else port
     image = app_image or environment.get(APP_IMAGE_ENV, DEFAULT_APP_IMAGE)
-    compose_path = owned_root / COMPOSE_FILE_NAME
-    compose_path.write_text(
-        json.dumps(
-            render_compose(
-                project=project, port=resolved_port, bundle_dir=bundle_dir,
-                app_image=image,
-                init_scripts=repository / "docker" / "init-scripts",
-            ),
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    compose_path, _document = write_compose(
+        owned_root, project=project, port=resolved_port, bundle_dir=bundle_dir,
+        app_image=image,
     )
+
+    record = lifetime.RetentionRecord.begin(
+        project=project,
+        lifetime_minutes=lifetime_minutes,
+        started_at=started_at or lifetime.utc_now(),
+    )
+    if liveness is not None:
+        record = record.with_liveness(liveness)
+    if consumed is not None:
+        record = record.with_consumption(consumed)
 
     handoff_path = owned_root / BROWSER_HANDOFF_NAME
     handoff_path.write_bytes(
@@ -765,21 +861,23 @@ async def prepare_browser_stage(
             handoff_document(
                 project=project, base_url=base_url, bundle_dir=bundle_dir,
                 bundle_sha256=digest, bundle_files=files, app_image=image,
-                owned=owned, v1=v1, unmanaged=unmanaged,
-                lifetime_minutes=lifetime_minutes, compose_path=compose_path,
+                targets=targets, retention=record, compose_path=compose_path,
+                routes_checked=answered, bundle_source=bundle_source,
             )
         )
     )
     logger.info(
-        "Staged the DV2 browser target for project %s at %s (bundle %s, %d files)",
-        project, base_url, digest[:12], files,
+        "Staged the DV2 browser target for project %s at %s (bundle %s, %d files, "
+        "retained until %s)",
+        project, base_url, digest[:12], files, record.as_payload()["expires_at"],
     )
     return BrowserStage(
         root=owned_root, project=project, host_port=resolved_port, base_url=base_url,
         compose_path=compose_path, bundle_dir=bundle_dir,
-        handoff_path=handoff_path, owned=owned, v1=v1, unmanaged=unmanaged,
+        handoff_path=handoff_path, owned=targets.staged(fixture.ROLE_PRIMARY),
+        v1=targets.staged(fixture.ROLE_V1), unmanaged=targets.staged(UNMANAGED),
         bundle_sha256=digest, bundle_files=files, app_image=image,
-        lifetime_minutes=lifetime_minutes,
+        lifetime_minutes=lifetime_minutes, retention=record,
     )
 
 
@@ -794,20 +892,22 @@ def handoff_document(
     bundle_sha256: str,
     bundle_files: int,
     app_image: str,
-    owned: StagedDashboard,
-    v1: StagedDashboard,
-    unmanaged: StagedDashboard,
-    lifetime_minutes: int,
+    targets: targets.Targets,
+    retention: lifetime.RetentionRecord,
     compose_path: Path,
+    routes_checked: Mapping[str, int] | None = None,
+    bundle_source: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """The ``mkobi.theiss.v2.presentation-handoff/v1`` artifact for the stage.
 
     The 079 handoff described what to stage; this one describes what *is* staged
-    and names the browser target's own identity (project, origin, bundle,
-    routes, lifetime). Credentials stay in ``stage.env`` and are named, never
-    valued.
+    and names the browser target's own identity: project, origin, bundle, routes,
+    the populated dashboards with their stored bindings and query proofs, the
+    derived G11 centres, and the bounded lifetime the target is retained for.
+    Credentials are the stage's synthetic inline admin and are named here.
     """
     origin = base_url.rstrip("/")
+    answered = dict(routes_checked or {})
     return {
         "schema": fixture.HANDOFF_SCHEMA,
         "workspace": str(Path(bundle_dir).parent),
@@ -817,23 +917,28 @@ def handoff_document(
             "teardown_command": teardown_command(project, compose_path),
             "compose_file": str(compose_path),
             "credentials_inline": True,
-            "lifetime_minutes": lifetime_minutes,
+            "lifetime_minutes": retention.lifetime_minutes,
+            lifetime.LIFETIME_BLOCK: retention.as_payload(),
+            "consumed_sidecar": str(Path(bundle_dir).parent / lifetime.CONSUMED_SIDECAR_NAME),
+            "consumed": retention.consumed.as_payload(),
+            "liveness": None if retention.liveness is None else retention.liveness.as_payload(),
+            "routes_checked": answered,
             "app_image": app_image,
             "bundle": {
                 "directory": str(bundle_dir),
                 "sha256": bundle_sha256,
                 "files": bundle_files,
-                "source": "npm --prefix frontend run build, or MKOBI_BROWSER_BUNDLE",
+                "source": dict(bundle_source or {}),
                 "origin": origin,
                 "spa_mount": CONTAINER_BUNDLE_DIR,
             },
             "routes": {
-                "shell": f"{origin}/dashboard/{owned.dashboard_id}",
+                "shell": f"{origin}/dashboard/{targets.owned.dashboard_id}",
                 "login": f"{origin}{LOGIN_ROUTE}",
                 "dashboards": f"{origin}{DASHBOARDS_ROUTE}",
-                "owned": f"{origin}/dashboard/{owned.dashboard_id}",
-                "retained_v1": f"{origin}/dashboard/{v1.dashboard_id}",
-                "unmanaged": f"{origin}/dashboard/{unmanaged.dashboard_id}",
+                "owned": f"{origin}/dashboard/{targets.owned.dashboard_id}",
+                "retained_v1": f"{origin}/dashboard/{targets.v1.dashboard_id}",
+                "unmanaged": f"{origin}/dashboard/{targets.unmanaged.dashboard_id}",
                 "api": f"{origin}{API_PREFIX}",
             },
             "credentials": {
@@ -846,28 +951,22 @@ def handoff_document(
             },
         },
         "dashboards": [
-            _dashboard_document(entry, origin) for entry in (owned, v1, unmanaged)
+            entry.as_payload() for entry in (targets.owned, targets.v1, targets.unmanaged)
         ],
+        "target": targets.as_payload(),
         "expected": {
-            "owned_centres": {"x_center": 7.5, "y_center": 1300 / 15},
+            "owned_centres": dict(targets.expected_centres),
             "viewport_checks": [
                 "1280x720 desktop: the owned dashboard's eleven charts render without "
                 "horizontal scroll",
                 "390x844 mobile: the same dashboard stacks its charts in one column",
             ],
             "auth": "log in at /login with the browser.credentials admin",
+            "retained_v1_charts": (
+                "the frozen V1 contract scopes the retained dashboard to the market "
+                "charts G01-G04; it has no display scope, so G11 scatter is not read there"
+            ),
         },
-    }
-
-
-def _dashboard_document(entry: StagedDashboard, origin: str) -> dict[str, Any]:
-    return {
-        "role": entry.role,
-        "dashboard_id": str(entry.dashboard_id),
-        "name": entry.name,
-        "owner_verified": entry.owner_verified,
-        "access_entries": entry.access_entries,
-        "route": f"{origin}/dashboard/{entry.dashboard_id}",
     }
 
 
@@ -918,136 +1017,132 @@ def _http_base(port: int) -> str:
     return f"http://127.0.0.1:{port}"
 
 
+# --- Container observations --------------------------------------------------
 
-# --- Live entry point --------------------------------------------------------
 
-
-class LiveStageActions:
-    """The stage actions :func:`main` drives against one already started origin.
-
-    ``prepare`` creates the retained V1 and unmanaged dashboards and proves
-    ownership of each. ``apply`` applies the packaged definition, which creates the
-    **owned** dashboard (the package contract refuses to synchronize a dashboard
-    that does not carry the package), and proves ownership of the one it created.
-    The retained V1 and unmanaged dashboards are deliberately left unapplied and
-    unpublished, so the browser opens one managed route and two entries no package
-    manages.
-    """
-
-    def __init__(self) -> None:
-        self.staged: dict[str, StagedDashboard] = {}
-
-    async def prepare(self, *, base_url: str, token: str) -> dict[str, StagedDashboard]:
-        """Create the retained V1 and unmanaged dashboards; prove both are owned."""
-        for role, name in (
-            (fixture.ROLE_V1, V1_DASHBOARD_NAME),
-            (UNMANAGED, UNMANAGED_DASHBOARD_NAME),
-        ):
-            created = await create_dashboard(base_url=base_url, token=token, name=name)
-            self.staged[role] = await _stage_dashboard(
-                base_url=base_url, token=token, role=role, name=name, dashboard_id=created,
-            )
-        return dict(self.staged)
-
-    async def apply(self, *, base_url: str, token: str) -> StagedDashboard:
-        """Apply the package (creating the owned dashboard) and prove its ownership."""
-        created = await apply_package(
-            base_url=base_url, token=token, name=OWNED_DASHBOARD_NAME,
+def project_services(project: str, *, executable: str | None = None) -> dict[str, str]:
+    """Every running service of this project and its state (empty once torn down)."""
+    executable = executable or shutil.which("docker")
+    if executable is None:
+        raise StageRefused("no docker CLI on PATH; the project liveness cannot be observed")
+    completed = subprocess.run(
+        [
+            executable, "ps", "--filter", f"label=com.docker.compose.project={project}",
+            "--format", '{{.Label "com.docker.compose.service"}}={{.State}}',
+        ],
+        check=False, capture_output=True, timeout=60,
+    )
+    if completed.returncode != 0:
+        raise StageRefused(
+            "docker ps failed: " + completed.stderr.decode(errors="replace")[:400]
         )
-        staged = await _stage_dashboard(
-            base_url=base_url, token=token, role=fixture.ROLE_PRIMARY,
-            name=OWNED_DASHBOARD_NAME, dashboard_id=created,
+    states: dict[str, str] = {}
+    for line in completed.stdout.decode(errors="replace").split():
+        name, _, state = line.partition("=")
+        if name:
+            states[name] = state
+    return states
+
+
+def project_volumes(project: str, *, executable: str | None = None) -> list[str]:
+    """The named volumes this project still owns (empty once teardown is complete)."""
+    executable = executable or shutil.which("docker")
+    if executable is None:
+        raise StageRefused("no docker CLI on PATH; the volume absence cannot be proven")
+    completed = subprocess.run(
+        [
+            executable, "volume", "ls",
+            "--filter", f"label=com.docker.compose.project={project}",
+            "--format", "{{.Name}}",
+        ],
+        check=False, capture_output=True, timeout=60,
+    )
+    if completed.returncode != 0:
+        raise StageRefused(
+            "docker volume ls failed: " + completed.stderr.decode(errors="replace")[:400]
         )
-        self.staged[fixture.ROLE_PRIMARY] = staged
-        return staged
+    return sorted(completed.stdout.decode(errors="replace").split())
 
 
-def _parser() -> Any:
-    import argparse
-
-    parser = argparse.ArgumentParser(
-        description="Stage the owned, disposable DV2 browser acceptance target.",
+async def observe_liveness(
+    *, project: str, base_url: str, dashboard_ids: Mapping[str, UUID],
+) -> lifetime.Liveness:
+    """Probe the retained target immediately before handing it off."""
+    origin = base_url.rstrip("/")
+    async with httpx.AsyncClient(base_url=origin, timeout=30.0) as client:
+        health = await client.get("/health")
+    routes: dict[str, int] = {}
+    for key in BROWSER_ROUTE_KEYS:
+        path = LOGIN_ROUTE if key == "login" else DASHBOARDS_ROUTE
+        if key in dashboard_ids:
+            path = f"{DASHBOARD_ROUTE_PREFIX}/{dashboard_ids[key]}"
+        status, _kind = await route_status(base_url=origin, path=path)
+        routes[key] = status
+    services = project_services(project)
+    return lifetime.Liveness(
+        origin=origin, health_status=health.status_code, routes=routes,
+        services={name: _running(state) for name, state in services.items()},
     )
-    parser.add_argument("--workspace", required=True, type=Path,
-                        help="absolute operator-owned workspace for the stage files")
-    parser.add_argument("--base-url", default=None,
-                        help="the already started staged origin, e.g. http://127.0.0.1:18100")
-    parser.add_argument("--project", default=DEFAULT_PROJECT,
-                        help=f"the disposable Compose project name ({PROJECT_PREFIX}<suffix>)")
-    parser.add_argument("--lifetime-minutes", type=int, default=DEFAULT_LIFETIME_MINUTES)
-    return parser
 
 
-def _resolved_origin(arguments: Any) -> str:
-    """The started origin, or the free loopback port the start command will bind."""
-    if arguments.base_url:
-        return str(arguments.base_url).rstrip("/")
-    return _http_base(choose_port())
+def _running(state: str) -> str:
+    """Normalise ``docker ps`` states: a running service is ``running``."""
+    return "running" if state.lower().startswith("running") else state.lower()
 
 
-async def _stage(arguments: Any) -> BrowserStage:
-    """Run the whole stage against a started origin and print the handoff.
+def build_identity(repository: Path) -> dict[str, str]:
+    """The candidate revision the bundle was built from, when it is knowable."""
+    executable = shutil.which("git")
+    if executable is None:
+        return {"revision": "unknown", "note": "no git CLI on PATH"}
+    completed = subprocess.run(
+        [executable, "-C", repository.as_posix(), "rev-parse", "HEAD"],
+        check=False, capture_output=True, text=True, timeout=60,
+    )
+    head = completed.stdout.strip() if completed.returncode == 0 else "unknown"
+    return {"revision": head}
 
-    Order matters and is the contract: log in, create the unmanaged and retained
-    V1 dashboards (proving ownership of each), apply the package so the owned
-    dashboard exists (proving ownership of the one it created), then check that
-    every route and every asset the bundle references opens. Only after all of
-    that passes are the Compose project and the handoff artifact written.
+
+def bundle_source_identity(
+    bundle_dir: Path, environment: Mapping[str, str], *, repository: Path,
+    app_image: str | None = None, mounts: Sequence[str] = (),
+) -> dict[str, str]:
+    """Where the served bytes and executed code came from, so the artifact self-checks.
+
+    ``revision`` is the candidate ``HEAD``; ``working_tree`` says whether the
+    served ``src/`` and ``tests/`` differ from it; ``image`` and ``mounts`` state
+    what the staged containers actually run, so a reader can tell an image-only
+    target from a candidate-overlay one.
     """
-    origin = _resolved_origin(arguments)
-    bundle_dir = resolve_bundle(Path(arguments.workspace), dict(os.environ))
-    actions = LiveStageActions()
-    token = await login(
-        base_url=origin, username=SYNTHETIC_ADMIN_USERNAME,
-        password=SYNTHETIC_ADMIN_PASSWORD,
+    supplied = environment.get("MKOBI_BROWSER_BUNDLE", "").strip()
+    identity = build_identity(repository)
+    delta = subprocess.run(
+        [shutil.which("git") or "git", "-C", repository.as_posix(), "status", "--porcelain"],
+        check=False, capture_output=True, text=True, timeout=60,
     )
-    staged = await actions.prepare(base_url=origin, token=token)
-    owned = await actions.apply(base_url=origin, token=token)
-    await require_browser_routes(
-        base_url=origin, token=token, bundle_dir=bundle_dir,
-        dashboard_ids={
-            "owned": owned.dashboard_id,
-            "retained_v1": staged[fixture.ROLE_V1].dashboard_id,
-            "unmanaged": staged[UNMANAGED].dashboard_id,
-        },
+    identity["working_tree"] = (
+        "dirty" if delta.stdout.strip() else "clean"
+    ) if delta.returncode == 0 else "unknown"
+    identity["built_from"] = (
+        f"MKOBI_BROWSER_BUNDLE={supplied}" if supplied else "npm --prefix frontend run build"
     )
-    stage = await prepare_browser_stage(
-        Path(arguments.workspace), base_url=origin, token=token,
-        owned=owned, v1=staged[fixture.ROLE_V1], unmanaged=staged[UNMANAGED],
-        project=str(arguments.project), bundle_env=dict(os.environ),
-        lifetime_minutes=int(arguments.lifetime_minutes),
-    )
-    sys.stdout.write(
-        f"handoff: {stage.handoff_path}\n"
-        f"project: {stage.project}\n"
-        f"origin: {stage.base_url}\n"
-        f"owned: {stage.owned_route}\n"
-        f"retained V1: {stage.v1_route}\n"
-        f"unmanaged: {stage.unmanaged_route}\n"
-        f"bundle: {stage.bundle_sha256} ({stage.bundle_files} files)\n"
-    )
-    return stage
+    if app_image is not None:
+        identity["image"] = app_image
+    identity["candidate_mounts"] = ",".join(mounts) if mounts else "none (image only)"
+    return identity
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Stage the browser target from the command line (operator or agent entry)."""
-    import asyncio
-
-    arguments = _parser().parse_args(argv)
-    asyncio.run(_stage(arguments))
-    return 0
-
-
-if __name__ == "__main__":  # pragma: no cover - operator entry point
-    raise SystemExit(main())
-
-
-
-
-
-
-
-
+__all__ = [
+    "BrowserStage", "BrowserRoute", "OWNED_DASHBOARD_NAME", "OwnershipRefused",
+    "StagedDashboard", "StageRefused", "UNMANAGED", "UNMANAGED_DASHBOARD_NAME",
+    "V1_DASHBOARD_NAME", "apply_package", "bundle_digest", "bundle_entry_assets",
+    "bundle_source_identity", "build_identity", "choose_port", "create_dashboard",
+    "handoff_document", "login", "observe_liveness", "prepare_browser_stage",
+    "project_networks", "project_services", "project_volumes", "rename_owned_dashboard",
+    "render_compose", "require_absent_network", "require_browser_routes",
+    "resolve_bundle", "route_status", "start_command", "teardown_command",
+    "verify_dashboard_ownership", "write_compose",
+]
 
 
 
