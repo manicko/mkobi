@@ -63,15 +63,15 @@ Implementor does not follow a false premise:
 
 | # | Task | One-line rationale for this position | Type | Env class | Risk |
 |---|---|---|---|---|---|
-| 1 | [092](../tasks/todo/092-make-pdf-tool-availability-tests-deterministic.yaml) | Frontend-only, low risk; fixes the one currently-failing `fe-test` assertion (39 L58) and must precede 091 on the shared PDF test module. | implementation | host-native (vitest) | Low |
-| 2 | [091](../tasks/todo/091-protect-inspector-inputs-from-evidence-writes.yaml) | Frontend-only; the reproduced input-destruction defect (39 L60); serializes with 092 on the PDF test module and with 090 on the PNG module. | implementation | host-native (vitest + `.mjs`) | Medium |
-| 3 | [090](../tasks/todo/090-bound-png-inspection-inputs.yaml) | Frontend-only PNG; serializes with 091 on the PNG inspector; independent of 085. | implementation | host-native (vitest + `.mjs`) | Medium |
-| 4 | [089](../tasks/todo/089-make-test-startup-reset-explicit.yaml) | The **only** task allowed to touch `src/mkobi/**`; independent of every frontend task and of 082 (39 L49). Run through the Linux/test tier. | implementation | test tier (`.\Makefile.ps1 test-select`) | **High** (production) |
-| 5 | [085](../tasks/todo/085-inspect-dashboard-pdf-acceptance-artifacts.yaml) | Needs real Poppler on the host (§3); serialize with 091/092 on PDF inspection. | implementation | host-native npm + Poppler | Medium |
-| 6 | [086](../tasks/todo/086-make-offline-wheel-verification-bootstrap-runnable.yaml) | Needs the **derived** tools image identity (§3); one throwaway `--network none` container. | implementation | single throwaway container | Medium |
-| 7 | [081](../tasks/todo/081-verify-effective-presentation-row-budget.yaml) | Code complete; run-only. Needs a Docker-capable host (the `test-app` image has **no Docker CLI**); own disposable Compose project. First of the shared-fixture pair. | implementation | disposable project (two-origin proof) | Medium |
+| 1 | [092](../tasks/done/092-make-pdf-tool-availability-tests-deterministic_DONE.yaml) | Frontend-only, low risk; fixes the one currently-failing `fe-test` assertion (39 L58) and must precede 091 on the shared PDF test module. | implementation | host-native (vitest) | Low |
+| 2 | [091](../tasks/done/091-protect-inspector-inputs-from-evidence-writes_DONE.yaml) | Frontend-only; the reproduced input-destruction defect (39 L60); serializes with 092 on the PDF test module and with 090 on the PNG module. | implementation | host-native (vitest + `.mjs`) | Medium |
+| 3 | [090](../tasks/done/090-bound-png-inspection-inputs_DONE.yaml) | Frontend-only PNG; serializes with 091 on the PNG inspector; independent of 085. | implementation | host-native (vitest + `.mjs`) | Medium |
+| 4 | [089](../tasks/done/089-make-test-startup-reset-explicit_DONE.yaml) | The **only** task allowed to touch `src/mkobi/**`; independent of every frontend task and of 082 (39 L49). Run through the Linux/test tier. | implementation | test tier (`.\Makefile.ps1 test-select`) | **High** (production) |
+| 5 | [085](../tasks/done/085-inspect-dashboard-pdf-acceptance-artifacts_DONE.yaml) | Needs real Poppler on the host (§3); serialize with 091/092 on PDF inspection. | implementation | host-native npm + Poppler | Medium |
+| 6 | [086](../tasks/done/086-make-offline-wheel-verification-bootstrap-runnable_DONE.yaml) | Needs the **derived** tools image identity (§3); one throwaway `--network none` container. | implementation | single throwaway container | Medium |
+| 7 | [081](../tasks/done/081-verify-effective-presentation-row-budget_DONE.yaml) | Code complete; run-only. Needs a Docker-capable host (the `test-app` image has **no Docker CLI**); own disposable Compose project. First of the shared-fixture pair. | implementation | disposable project (two-origin proof) | Medium |
 | 8 | [082](../tasks/todo/082-stage-owned-browser-acceptance-fixture.yaml) | Heaviest new work (frozen V1 binding + worker + retained handoff); shares the fixture files with 081 → must land **after** 081. Development mode on its own disposable DB. | verification | disposable project (staged target) | High |
-| 9 | [088](../tasks/todo/088-rehearse-compatible-package-rollback.yaml) | Genuine reverse transition on the upgraded dashboard; last of the Docker-heavy group. | verification | disposable project (candidate) | High |
+| 9 | [088](../tasks/done/088-rehearse-compatible-package-rollback_DONE.yaml) | Genuine reverse transition on the upgraded dashboard; last of the Docker-heavy group. | verification | disposable project (candidate) | High |
 
 **Order rationale (one line):** frontend-only low-risk first (092 → 091 → 090, serialized on the
 shared inspector test modules), then the single production task in the Linux tier (089), then
@@ -669,4 +669,4 @@ All nine tasks delivered. Final verdict: **PASS-WITH-NOTES**. No task closed a r
 | 091 | `7f8b42a2` | Alias matrix refused for both inspectors and both CLIs; inputs byte-identical. |
 | 092 | `35dae2eb` | Three host shapes, host-independent, no mock counts as a pass. |
 
-**Carried forward for Codex:** the 082 target is a **dirty-tree snapshot at `2d1be8eb`**, unconsumed, expiring `2026-11-11T23:01:57Z`. R-1 (graph-row test isolation: `test_admin_role_caller_sees_every_graph`) is pre-existing and should be scheduled before the next full-suite gate is trusted. 088's live reverse remains limited to the in-process definition seam (recorded as `live_reverse_requirement`).
+**Carried forward for Codex.** The 082 target was removed without a consumption record. Its retirement timestamp precedes the stated expiry. The graph-row isolation failure and the deployed reverse rehearsal are tracked in the [Codex acceptance review](codex/41-theiss-batch-2-acceptance.md).

@@ -88,7 +88,7 @@ completion:
     - "poppler-utils was NOT added to any Dockerfile (every FROM is digest-pinned). The operator installs Poppler on PATH or sets MKOBI_POPPLER_BIN and records pdfinfo/pdffonts/pdftotext -v as evidence; the version lines are captured into artifact.tool_versions when the tools run."
     - "pdftoppm is intentionally not required: pdfinfo + pdffonts + pdftotext cover all four defect classes."
 
-codex_review:
+previous_codex_review:
   reviewed_candidate: 8d82917b plus recorded working-tree corrections
   verdict: reopened
   original_source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
@@ -170,3 +170,9 @@ remediation:
   notes:
     - "No production writer/planner import was added to the oracle; the independence test's import allow-list is updated to drop the retired module."
     - "Poppler remains out of every Dockerfile; the version lines above are host evidence, recorded as required by roadmap §3.1."
+
+codex_review:
+  reviewed_candidate: fca8ce11
+  verdict: accepted_preparation
+  evidence_reference: .ai/plans/codex/41-theiss-batch-2-acceptance.md
+  scope: Real Poppler inspection and bounded artifact inputs.

@@ -37,14 +37,14 @@ serializes shared files and Docker capacity. The YAML dependency edges are:
 
 | # | Task | One-line rationale for this position | Type | Docker class | Risk |
 |---|---|---|---|---|---|
-| 1 | [081](../tasks/todo/081-verify-effective-presentation-row-budget.yaml) | Reconcile the row-cap evidence for `G-PRESENTATION`. Shares the probe and fixture with 082, so land first in this batch. | implementation | disposable project (two-origin proof) | high |
+| 1 | [081](../tasks/done/081-verify-effective-presentation-row-budget_DONE.yaml) | Reconcile the row-cap evidence for `G-PRESENTATION`. Shares the probe and fixture with 082, so land first in this batch. | implementation | disposable project (two-origin proof) | high |
 | 2 | [082](../tasks/todo/082-stage-owned-browser-acceptance-fixture.yaml) | Recreates the 079 handoff into a staged browser target; shares the probe+fixture with 081, so it must serialize after 081 to avoid concurrent edits. | verification | disposable project | high |
 | 3 | [083](../tasks/done/083-rehearse-managed-batch-api-acceptance_DONE.yaml) | Independent of 081/082 files (batch API + worker); placed here so B06 evidence lands while 088's candidate prep is still scoped. | verification | disposable project | high |
-| 4 | [088](../tasks/todo/088-rehearse-compatible-package-rollback.yaml) | Package preview/apply + rollback rehearsal; shares no file with 081–083 but needs Docker capacity → keep it last of the Docker-heavy group. | verification | disposable project | high |
+| 4 | [088](../tasks/done/088-rehearse-compatible-package-rollback_DONE.yaml) | Package preview/apply + rollback rehearsal; shares no file with 081–083 but needs Docker capacity → keep it last of the Docker-heavy group. | verification | disposable project | high |
 | 5 | [087](../tasks/done/087-generate-private-sizing-inventory-manifest_DONE.yaml) | Sizing-CLI inventory generator; touches only `theiss_sizing_cli.py` (080 is done); no overlap with the Docker group. De-Dock the host between the two Docker waves. | implementation | host-native (synthetic files) | medium |
-| 6 | [086](../tasks/todo/086-make-offline-wheel-verification-bootstrap-runnable.yaml) | Offline wheel verifier doc + preflight dry run; one throwaway `--network none` container; independent of 087. Doc edit must precede 087 if both touch `docs/06-backend/testing.md`. | implementation | single throwaway container | medium |
+| 6 | [086](../tasks/done/086-make-offline-wheel-verification-bootstrap-runnable_DONE.yaml) | Offline wheel verifier doc + preflight dry run; one throwaway `--network none` container; independent of 087. Doc edit must precede 087 if both touch `docs/06-backend/testing.md`. | implementation | single throwaway container | medium |
 | 7 | [084](../tasks/done/084-inspect-dashboard-png-acceptance-artifacts_DONE.yaml) | Host-native PNG inspection; no Python overlap; lighter than 085. | implementation | host-native (npm/vitest) | medium |
-| 8 | [085](../tasks/todo/085-inspect-dashboard-pdf-acceptance-artifacts.yaml) | Host-native PDF inspection; heaviest research (Poppler invocation on Windows); last so its research can absorb any earlier slippage. | implementation | host-native (npm + optional Poppler) | medium |
+| 8 | [085](../tasks/done/085-inspect-dashboard-pdf-acceptance-artifacts_DONE.yaml) | Host-native PDF inspection; heaviest research (Poppler invocation on Windows); last so its research can absorb any earlier slippage. | implementation | host-native (npm + optional Poppler) | medium |
 
 Order rationale in one line: **the only defect-revealing task first (081), its
 shared-file sibling next (082), the independent Docker rehearsals (083, 088), then

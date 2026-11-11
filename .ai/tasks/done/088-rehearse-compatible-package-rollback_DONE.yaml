@@ -185,7 +185,7 @@ reversal_088:
   release_authorization_inferred: false
 
 
-codex_review:
+previous_codex_review:
   reviewed_candidate: 8d82917b plus recorded working-tree corrections
   verdict: reopened
   original_source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
@@ -205,3 +205,9 @@ revision_instructions:
   live candidate check.
 - Preserve scoped cleanup, correct the existing reverse_v2_to_v1 revision-1 no-op claim, and report
   a real incompatibility for Codex review instead of substituting a different dashboard.
+
+codex_review:
+  reviewed_candidate: fca8ce11
+  verdict: accepted_rehearsal
+  evidence_reference: .ai/plans/codex/41-theiss-batch-2-acceptance.md
+  scope: Same-dashboard application rehearsal. Task 096 owns the deployed HTTP rehearsal.

@@ -4,9 +4,9 @@ roadmap_milestone: D01/V01
 type: verification
 executor: Codex
 status: blocked
-blocked_by: ['081', '082', '085', '086', '088', '089', '090', '091', '092']
+blocked_by: ['093', '094', '095']
 priority: high
-depends_on: ['048', '049', '050', '051', '052', '053', '054', '055', '056', '057', '068', '081', '082', '085', '086', '088', '089', '090', '091', '092']
+depends_on: ['048', '049', '050', '051', '052', '053', '054', '055', '056', '057', '068', '081', '085', '086', '088', '089', '090', '091', '092', '093', '094', '095']
 verifies: ['048', '049', '050', '051', '052', '053', '054', '055', '056', '057', '068']
 source_reference: .ai/problems/03_f11_remediation_residual_problems.md
 source_section: Definition of done for this report
@@ -18,4 +18,4 @@ pass_criteria:
   - Typecheck is green without a reduction in strictness. Both full suites exit successfully twice with nonzero collection and their expected selections.
   - The scoped probe and database regressions demonstrate their stated contracts and the recorded gates refer to one candidate.
 failure_action: Keep quality acceptance open and return the failing slice with reproducible evidence.
-execution_record: .ai/plans/codex/39-theiss-batch-081-088-review.md
+execution_record: .ai/plans/codex/41-theiss-batch-2-acceptance.md

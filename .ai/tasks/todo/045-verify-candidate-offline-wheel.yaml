@@ -4,9 +4,9 @@ roadmap_milestone: B07
 type: verification
 executor: DeepSeek V4.1 Flash
 status: blocked
-blocked_by: [G-B07, '086']
+blocked_by: [G-B07, '095']
 priority: high
-depends_on: ['030', '035', G-B07, '065', '086']
+depends_on: ['030', '035', G-B07, '065', '086', '095']
 verifies: ['030', '035']
 source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
 source_section: Dispatch and ownership

@@ -1,0 +1,20 @@
+id: '094'
+title: Stabilize the late-writer handshake regression
+roadmap_milestone: D01/V01
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: normal
+depends_on: ['075']
+source_reference: .ai/plans/codex/41-theiss-batch-2-acceptance.md
+source_section: Ready tasks
+files:
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+changes:
+  - Replace the 100 ms startup assumption and fixed post-run sleep in test_a_probe_still_writing_after_the_deadline_leaves_no_handshake with bounded coordination of probe startup and late writes.
+  - Use the existing collector seam and synchronization primitives. Keep the actual parity timeout and handshake removal assertions.
+acceptance_criteria:
+  - The test demonstrates that the collector ran and attempted its late write before asserting absence. It fails if cleanup or late-write protection is disabled.
+  - Repeated focused runs pass without depending on an exact scheduling interval. Preserve production deadlines and cleanup.
+tests_to_run:
+  - Repeat the corrected test and adjacent late-writer and cleanup tests in the existing Linux test environment.

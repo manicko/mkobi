@@ -1,0 +1,18 @@
+id: '096'
+title: Rehearse same-dashboard rollback through the deployed HTTP path
+roadmap_milestone: DV2-5
+type: verification
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['088']
+source_reference: .ai/plans/codex/41-theiss-batch-2-acceptance.md
+source_section: Ready tasks
+verification_steps:
+  - Reuse the 088 disposable project and frozen V1 and packaged V2 resources. Use one application build, one owned database and one synthetic dashboard with published data. Serve each trusted resource through the ordinary package registry.
+  - Switch the served resource and call public preview and apply over HTTP for V1 to V2 to V1. Reuse existing rehearsal assertions. Record actual build and resource identity and the exact switching commands.
+  - Verify same-dashboard identity, retained rows, access, publication revision, reset epoch, restored V1 query and stale-generation refusal. Exercise prepared-batch fences through the existing rehearsal where the live fixture supports them and identify the evidence level.
+pass_criteria:
+  - Both definition transitions change the same binding through normal HTTP without in-process definition substitution. The reverse preserves the required identities and data.
+  - Record scoped cleanup and exact evidence. The synthetic rehearsal contributes to integrated candidate acceptance.
+failure_action: Record the first observed incompatibility or missing fixture prerequisite with its reproduction.

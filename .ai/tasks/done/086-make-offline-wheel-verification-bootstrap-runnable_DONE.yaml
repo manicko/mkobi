@@ -101,7 +101,7 @@ evidence:
   commit_subject: "docs(theiss): make the offline wheel verification bootstrap runnable (086)"
   commit: recorded in the task's single commit with this subject
 
-codex_review:
+previous_codex_review:
   reviewed_candidate: 8d82917b plus recorded working-tree corrections
   verdict: reopened
   original_source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
@@ -258,3 +258,8 @@ correction_2026_11_11:
   commit: "1d387990"
   commit_original_record: "recorded in the task's single commit with this subject"
 
+codex_review:
+  reviewed_candidate: fca8ce11
+  verdict: accepted_preparation_with_followup
+  evidence_reference: .ai/plans/codex/41-theiss-batch-2-acceptance.md
+  scope: Derived-image offline bootstrap. Task 095 owns cleanup ownership before 045.

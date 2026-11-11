@@ -1,5 +1,7 @@
 # Theiss batch 081–088 review and next batch
 
+Historical review of the first delivery. The [batch 2 acceptance review](41-theiss-batch-2-acceptance.md) records which findings were resolved and what remains.
+
 Reviewed candidate `8d82917b` and the correction subsequently committed as `e76ae9a2` on 2026-11-10. The [roadmap](theiss-roadmap.md) owns milestone status. This record explains acceptance decisions and the next task scopes.
 
 ## Findings and acceptance
@@ -36,15 +38,15 @@ All entries below can start against existing source and synthetic inputs. Reopen
 
 | Task | Roadmap milestone | Scoped outcome |
 | --- | --- | --- |
-| [081](../../tasks/todo/081-verify-effective-presentation-row-budget.yaml) | DV2-3-VERIFY | Run the missing fresh two-origin proof and record actual effective caps and returned totals. |
+| [081](../../tasks/done/081-verify-effective-presentation-row-budget_DONE.yaml) | DV2-3-VERIFY | Run the missing fresh two-origin proof and record actual effective caps and returned totals. |
 | [082](../../tasks/todo/082-stage-owned-browser-acceptance-fixture.yaml) | DV2-3-VERIFY | Repair and stage a populated V2, genuinely retained V1 and unmanaged browser target. |
-| [085](../../tasks/todo/085-inspect-dashboard-pdf-acceptance-artifacts.yaml) | DV2-4 | Validate the inspector against actual Poppler output and simplify snapshot extraction. |
-| [086](../../tasks/todo/086-make-offline-wheel-verification-bootstrap-runnable.yaml) | B07 | Use a real derived tools image identity and reproduce the offline bootstrap. |
-| [088](../../tasks/todo/088-rehearse-compatible-package-rollback.yaml) | DV2-5 | Rehearse a real reverse transition on the upgraded dashboard. |
-| [089](../../tasks/todo/089-make-test-startup-reset-explicit.yaml) | B07 | Make test reset explicit and preserve the seeded admin after an intentional reset. |
-| [090](../../tasks/todo/090-bound-png-inspection-inputs.yaml) | DV2-4 | Bound PNG and snapshot reads and enforce the export pixel ceiling. |
-| [091](../../tasks/todo/091-protect-inspector-inputs-from-evidence-writes.yaml) | DV2-4 | Refuse evidence destinations that alias input artifacts or expectation files. |
-| [092](../../tasks/todo/092-make-pdf-tool-availability-tests-deterministic.yaml) | DV2-4 | Fix the availability test that assumes finding pdfinfo means every Poppler tool is installed. |
+| [085](../../tasks/done/085-inspect-dashboard-pdf-acceptance-artifacts_DONE.yaml) | DV2-4 | Validate the inspector against actual Poppler output and simplify snapshot extraction. |
+| [086](../../tasks/done/086-make-offline-wheel-verification-bootstrap-runnable_DONE.yaml) | B07 | Use a real derived tools image identity and reproduce the offline bootstrap. |
+| [088](../../tasks/done/088-rehearse-compatible-package-rollback_DONE.yaml) | DV2-5 | Rehearse a real reverse transition on the upgraded dashboard. |
+| [089](../../tasks/done/089-make-test-startup-reset-explicit_DONE.yaml) | B07 | Make test reset explicit and preserve the seeded admin after an intentional reset. |
+| [090](../../tasks/done/090-bound-png-inspection-inputs_DONE.yaml) | DV2-4 | Bound PNG and snapshot reads and enforce the export pixel ceiling. |
+| [091](../../tasks/done/091-protect-inspector-inputs-from-evidence-writes_DONE.yaml) | DV2-4 | Refuse evidence destinations that alias input artifacts or expectation files. |
+| [092](../../tasks/done/092-make-pdf-tool-availability-tests-deterministic_DONE.yaml) | DV2-4 | Fix the availability test that assumes finding pdfinfo means every Poppler tool is installed. |
 
 Use one implementor at a time. Serialize 081 and 082 on the fixture files, 085, 091 and 092 on PDF inspection, and 090 and 091 on PNG inspection. Task 082 uses development mode on its own disposable database, so it can stage independently of 089. Codex owns browser acceptance, sizing decisions and the independent quality reruns in 059.
 

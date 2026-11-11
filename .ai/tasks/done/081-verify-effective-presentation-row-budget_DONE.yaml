@@ -3,7 +3,7 @@ title: "Reconcile the secondary's effective row cap"
 roadmap_milestone: DV2-3-VERIFY
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: critical
 depends_on:
   - "079"
@@ -376,3 +376,9 @@ live_findings_status:
         pre-existing limitation owned by 082. It was resolved there in commits
         a3542cd5 and ebfa0c06, and the V1 shape is now proven over the socket by
         the 082 stage-owned browser acceptance fixture.
+
+codex_review:
+  reviewed_candidate: fca8ce11
+  verdict: accepted
+  evidence_reference: .ai/plans/codex/41-theiss-batch-2-acceptance.md
+  scope: Fresh two-origin row-budget evidence.

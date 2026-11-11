@@ -1,0 +1,24 @@
+id: '095'
+title: Verify offline bootstrap container ownership before cleanup
+roadmap_milestone: B07
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['086']
+source_reference: .ai/plans/codex/41-theiss-batch-2-acceptance.md
+source_section: Ready tasks
+files:
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+  - path: docs/06-backend/testing.md
+changes:
+  - Identify each bootstrap invocation independently and reuse the existing owned-container lifecycle where applicable. Verify identity or an invocation-specific ownership label before stopping or removing a container.
+  - Bound cleanup and verify absence. Report cleanup failure explicitly even when the offline command succeeded. Keep derived image identity and wheelhouse isolation.
+  - Update both documented invocations and keep their structural parity checks.
+acceptance_criteria:
+  - A name conflict leaves the pre-existing container untouched. Parallel invocations for the same artifact cannot settle each other's containers.
+  - A timed-out run settles only its own container within a finite bound. A failed removal or unknown absence cannot produce a passing result.
+  - Successful and refused offline preflights still produce their existing sanitized reports.
+tests_to_run:
+  - Run focused bootstrap, timeout and ownership tests and the two command-parity tests. Use a disposable sentinel for any real Docker collision proof.

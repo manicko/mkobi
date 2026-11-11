@@ -3,12 +3,12 @@ title: Stage the owned presentation target for browser acceptance
 roadmap_milestone: DV2-3-VERIFY
 type: verification
 executor: DeepSeek V4.1 Flash
-status: done
+status: pending
 priority: high
 depends_on: ['079']
 verifies: ['079']
-source_reference: .ai/plans/codex/39-theiss-batch-081-088-review.md
-source_section: Next batch
+source_reference: .ai/plans/codex/41-theiss-batch-2-acceptance.md
+source_section: Ready tasks
 verification_steps:
   - Recreate the successful 079 synthetic handoff in an explicitly named disposable Compose project with independent PostgreSQL, Redis, staging and free loopback ports. Use the existing fixture generator and public routes, and record a reproducible start and teardown command.
   - Serve the exact candidate's built frontend at the isolated API origin. Verify the owned dashboard routes and the synthetic G11 centres, plus the retained V1 and unmanaged route entry points. Verify ownership before fixture writes.
@@ -330,4 +330,15 @@ retirement:
     command: "uv run python -m tests.dashboard_packages.theiss_v2_browser_stage_driver --workspace .ai/tmp/082-live-final --lifetime-minutes 240"
     options: [--workspace, --project (default mkobi-082-stage), --port, --app-image, --frozen-v1, --lifetime-minutes, --teardown, --consume, --verify-only]
     teardown_after_reproduce: "docker compose -p mkobi-082-stage -f C:/py_dev/mkobi/.ai/tmp/082-live-final/docker-compose.stage.yml down -v --remove-orphans"
+
+handoff_recheck:
+  candidate: fca8ce11
+  status: pending
+  accepted_evidence: Frozen V1 binding, V2 worker publication and socket query checks.
+  outstanding: The target is absent. The unconsumed retirement record lists 21:37Z removal against 23:01:57Z expiry.
+  next_steps:
+    - Coordinate the live browser run window with Codex, then stage using the existing driver in a new owned workspace.
+    - Record the actual mounted source and built bundle identities. Verify health and populated V1 and V2 query results at the exact handoff origin.
+    - Supply the sanitized handoff and teardown command. Use the same UTC clock for start, expiry and retirement. Keep the stage until recorded consumption or expiry.
+  acceptance: A usable, attributable handoff survives until consumption or its recorded expiry. Browser acceptance remains Codex-owned.
 

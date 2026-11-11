@@ -1,0 +1,22 @@
+id: '093'
+title: Fix admin graph access verification under suite ordering
+roadmap_milestone: D01/V01
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/41-theiss-batch-2-acceptance.md
+source_section: Ready tasks
+description: The admin graph test expects its two graphs on the first page of a collection capped at 100 by default. The batch validator reproduces failure after the dashboard package tests.
+files:
+  - path: tests/test_accessible_dashboard_filter.py
+  - path: tests/dashboard_packages/conftest.py
+changes:
+  - Assert the two created graph IDs through the public paginated collection using bounded traversal or a fixture with a deliberately controlled graph population.
+  - If reproduction identifies leaked rows, correct teardown in the owning fixture and scope deletion to its own data. Dashboard deletion already cascades to its graphs. Preserve non-admin filtering assertions and production pagination.
+acceptance_criteria:
+  - The admin assertion passes in isolation and after the reproducing dashboard package prefix, including a population larger than one page.
+  - Missing access to either fixture graph still fails the assertion. The fix adds no broad deletion or production workaround.
+tests_to_run:
+  - Run tests/test_accessible_dashboard_filter.py alone and after the smallest reproducing dashboard package selection in the same pytest process.

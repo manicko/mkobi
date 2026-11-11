@@ -15,7 +15,7 @@ Use the [Theiss roadmap](theiss-roadmap.md) for current B07 status and blockers.
 | [042](../../tasks/done/042-isolate-sizing-workspace_DONE.yaml) | Implementor | Delivered | Private scratch ownership, regression tests and finite stop checks |
 | [043](../../tasks/done/043-measure-worker-batch-preparation_DONE.yaml) | Implementor | Delivered | Callable worker-equivalent preparation report, tested with synthetic overlapping members |
 | [044](../../tasks/done/044-add-bounded-sizing-command_DONE.yaml) | Implementor | Delivered | Manifest-based CLI and Linux isolation recipe with synthetic proof. Real-run follow-ups are 061–064. |
-| [045](../../tasks/todo/045-verify-candidate-offline-wheel.yaml) | Implementor executes the approved verification | `G-B07`, accepted 086 bootstrap repair and delivered 065 | Passing structured isolated-wheel report or bounded failure evidence |
+| [045](../../tasks/todo/045-verify-candidate-offline-wheel.yaml) | Implementor executes the approved verification | `G-B07` and accepted 095 ownership repair on the delivered 086 bootstrap | Passing structured isolated-wheel report or bounded failure evidence |
 | [046](../../tasks/todo/046-verify-b07-api-worker-parity.yaml) | Implementor executes the approved verification | 045 accepted, 076 delivered | Passing pinned role comparison, paired cross-role staging evidence and verified container settlement |
 | [047](../../tasks/todo/047-measure-theiss-sizing-inventory.yaml) | Implementor executes the approved verification | `G-INSTALLED` passed, 080 delivered | Full sanitized sizing report, or typed stop evidence, and an unsigned decision record |
 | `G-SIZING` | Codex | 047 delivered a complete run | Approved bounds manifest with exact settings, measured headroom and an owned override path |
@@ -23,7 +23,7 @@ Use the [Theiss roadmap](theiss-roadmap.md) for current B07 status and blockers.
 
 Tasks 042–044 use synthetic data. Under `G-B07`, Codex records the approved candidate commit, artifact ID, pinned API and worker images, lock and platform, wheelhouse source, owned Compose project and staging, authorized read-only inventory, and a finite resource envelope. Tasks 045–047 can then run within that authorization. Codex reviews the installed reports and opens `G-INSTALLED` before real sizing. Codex owns all setting decisions and changes to run ceilings.
 
-The 087 inventory helper is delivered for synthetic private manifest preparation. Task 086 is reopened because its documented base image lacks the named interpreter. Task 089 repairs automatic test-tier recreation and admin seeding order. These findings supply no approval for real inventory execution or new bounds. [Batch review](39-theiss-batch-081-088-review.md).
+086 delivers the derived tools image and offline bootstrap. 095 addresses cleanup ownership before 045 uses that path. 087 provides private inventory preparation and 089 corrects test startup. Real inventory execution and bounds still require candidate approval and measurement. [Batch 2 acceptance](41-theiss-batch-2-acceptance.md).
 
 ## Acceptance evidence
 
