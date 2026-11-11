@@ -647,3 +647,26 @@ self.recreate_test_database()`; `ensure_admin_user()` runs at `:265`, **before**
 - 2026-11-11 — 082 `6291f3a9` (in-container seam failed: the running server never enters `_load_definition`), then `a3542cd5` corrected it to the 083 pattern — in-process seeding against the staged DB, served over the socket. Retained target at `:18100` until `2026-11-11T21:14:34Z` — [Implementor]
 - 2026-11-11 — 088 `2d1be8eb`: genuine reverse on the same dashboard, revision 2→3, exact-id preservation, both stale-generation fences 409, both prepared-batch fences — [Implementor]
 - 2026-11-11 — all nine delivered; batch Validator gate next — [Tech Lead]
+- 2026-11-11 — batch Validator: all nine PASS on completeness; 082 handoff defects (stale id, RW mounts, envelope drift, EI-2 absent) and record hygiene found — [Validator]
+- 2026-11-11 — 082 `ebfa0c06`: handoff now refused unless the live origin serves every recorded id; atomic replace; mounts read-only; envelope at `2d1be8eb` dirty with 20 paths; EI-2 asserted. Fresh target `:18100` until `23:01:57Z` — [Implementor]
+- 2026-11-11 — records `a90080d2`: 081 live findings resolved, 086/088/089 hashes filled, 083 count reconciled to 71, 084 corrected command — [Implementor]
+- 2026-11-11 — final gates: full suite 1 failed / 3152 passed / 13 skipped (the failure is pre-existing graph-row test isolation, deterministic under the `dashboard_packages` prefix, passes in isolation); ordering unit 1256/3; frontend 690 passed, lint+build clean; ruff clean; declared mypy gate 144 files success — [Validator]
+- 2026-11-11 — docs `830ce19d` + `5fc18b0a`: bootstrap doc aligned to the builder, structural parity for **both** documented invocations, and a real `PYTHONPATH` bug exposed and fixed — [docs-specialist] + [Implementor]
+
+## 9. Batch outcome
+
+All nine tasks delivered. Final verdict: **PASS-WITH-NOTES**. No task closed a release gate (EI-2).
+
+| Task | Commits | Outcome |
+|---|---|---|
+| 081 | `95e11260`, `c64a9bbf` | Fresh live two-origin capture: market 39 / structure 42 / combined 57 under effective 61/15; recommended cap kept out of the observed bound. |
+| 082 | `6291f3a9`, `a3542cd5`, `ebfa0c06` | Retained target with a genuine frozen-V1 binding, real worker publication, socket-proven V1/V2 shapes, atomic verified handoff, read-only mounts, EI-2. |
+| 085 | `33f35d4e` | First genuine Poppler pass; two real parser defects fixed; `pdfInlineInfo` retired; 64 MiB / 256 KiB bounds. |
+| 086 | `1d387990`, `830ce19d`, `5fc18b0a` | Derived image identity, real deadline, both documented invocations structurally parity-pinned, `PYTHONPATH` bug fixed. |
+| 088 | `2d1be8eb` | Genuine reverse on the same dashboard 2→3, exact-id preservation, both fences. |
+| 089 | `bee751b0` | `recreate_test_db` is the sole startup reset; admin survives it; the only `src/` change. |
+| 090 | `37fa7d81` | 12 MiB / 256 KiB / 16,777,216 px, refused before read. |
+| 091 | `7f8b42a2` | Alias matrix refused for both inspectors and both CLIs; inputs byte-identical. |
+| 092 | `35dae2eb` | Three host shapes, host-independent, no mock counts as a pass. |
+
+**Carried forward for Codex:** the 082 target is a **dirty-tree snapshot at `2d1be8eb`**, unconsumed, expiring `2026-11-11T23:01:57Z`. R-1 (graph-row test isolation: `test_admin_role_caller_sees_every_graph`) is pre-existing and should be scheduled before the next full-suite gate is trusted. 088's live reverse remains limited to the in-process definition seam (recorded as `live_reverse_requirement`).
