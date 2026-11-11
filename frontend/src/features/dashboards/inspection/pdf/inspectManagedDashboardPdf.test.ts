@@ -4,27 +4,32 @@
  * Behaviour contract for the independent dashboard PDF export inspector
  * (task 085, plan 38 §4.8).
  *
- * Two kinds of proof live here, and they are kept apart on purpose:
+ * Three kinds of proof live here, and they are kept apart on purpose:
  *
- * 1. **The positive case and the typed-unavailable cases.**
- *    A real synthetic A3-landscape PDF is generated from the bundled `pdfmake`
- *    fonts — the production planner and writer are the *fixture generator*, never
- *    the oracle — and the whole inspection is driven with an injected tool runner.
- *    The typed-unavailable probe is exercised for real through the committed
- *    `.mjs` entry, against three explicit host shapes (no Poppler, `pdfinfo`
- *    only, the complete toolchain) built through `MKOBI_POPPLER_BIN`, so the
- *    verdict never depends on what this machine happens to have installed.
+ * 1. **The real end-to-end inspection (task 085).** A real synthetic
+ *    A3-landscape PDF is generated from the bundled `pdfmake` fonts — the
+ *    production planner and writer are the *fixture generator*, never the oracle —
+ *    and the whole inspection runs through the committed `.mjs` entry against the
+ *    *actual* `pdfinfo`/`pdffonts`/`pdftotext` executables. It is the only case
+ *    that can accept an artifact with real measurement, and it is gated on all
+ *    three executables being installed, exactly as the complete-toolchain smoke
+ *    of the typed-unavailable matrix is.
  *
- * 2. **The four defect cases are proven against recorded Poppler output.** The
- *    parsers and the checker are pure functions of the tool stdout, so a wrong
- *    page count, a missing embedded font, a clipped/missing label and a
- *    mismatched snapshot are synthesised by editing *recorded output* of a real
- *    `pdfinfo`/`pdffonts`/`pdftotext` run. That keeps `fe-test` green on a bare
- *    host while the oracle stays real: the shapes fed in are exactly what the
- *    tools print.
+ * 2. **Parser tests.** The parsers are pure functions of tool stdout, so their
+ *    cases drive them with stdout *shaped* like the tools print it — the shapes
+ *    below are copied from a real Poppler 26.09.0 run, not invented. Parser tests
+ *    prove the parser reads a shape; they never stand in for a real inspection,
+ *    and they are labelled as parser tests for exactly that reason.
  *
- * The alternative — requiring Poppler for the test run — would make the suite
- * unrunnable on the only host that exists today and would hide the typed path.
+ * 3. **Checker tests on the callable.** The bounds, the snapshot source, the
+ *    measured/planned separation and the typed-unavailable verdicts are decided by
+ *    the callable, before or beside any tool run, so they are asserted through it
+ *    with an in-memory port.
+ *
+ * The typed-unavailable probe is exercised for real through the committed `.mjs`
+ * entry, against three explicit host shapes (no Poppler, `pdfinfo` only, the
+ * complete toolchain) built through `MKOBI_POPPLER_BIN`, so the verdict never
+ * depends on what this machine happens to have installed.
  */
 
 import { spawnSync } from 'node:child_process'
@@ -33,7 +38,6 @@ import { existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, realpathS
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
-import { inflateSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { evidenceAliasError, InspectionInputRoles, type InspectionInput } from '../inspectionInputs'
 import type {
@@ -54,21 +58,24 @@ import {
   type ManagedPdfDocDefinition,
 } from '../../ui/managed/managedDashboardPdf'
 import {
+  INSPECTED_PDF_MAX_BYTES,
+  INSPECTED_PDF_MAX_EXPECTATION_BYTES,
   inspectManagedDashboardPdf,
   parsePdfExpectation,
-  pdfHeaderVersion,
   type PdfInspectionEngine,
   type PdfInspectionInput,
   type PdfToolRun,
 } from './inspectManagedDashboardPdf'
 import {
+  PDF_INSPECTION_CHECKS,
   PDF_INSPECTION_REFUSALS,
   PDF_INSPECTION_REFUSAL_MESSAGES,
   PDF_INSPECTION_UNAVAILABLE_MESSAGES,
+  PdfInspectionOutcomes,
   pdfInspectionEvidence,
 } from './pdfInspectionEvidence'
 import { pdfExpectationFromPlan, pdfExpectationJson, pdfTextDigest } from './pdfExpectation'
-import { fontFamily, parsePdfBbox, parsePdfFonts, parsePdfInfo } from './pdfPopplerOutput'
+import { fontFamily, parsePdfBbox, parsePdfFonts, parsePdfInfo, splitExtractedLines } from './pdfPopplerOutput'
 import { POPPLER_BIN_ENV, missingPdfTools, resolvePdfTools } from './pdfToolchain'
 
 // ---------------------------------------------------------------------------
@@ -253,13 +260,13 @@ function writeFile(bytes: Uint8Array | string, extension: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Recorded Poppler output
+// Poppler stdout, shaped like the real tools print it
 //
-// The shapes below are verbatim from the tools' documented output: `pdfinfo`'s
-// `Key: value` lines and indented `Info:` block, `pdffonts`' fixed header and
-// one row per font, `pdftotext -bbox-layout`'s XHTML page/word tags and the
-// `-raw` extraction. The fixture encodes these facts *from the real plan* so a
-// negative case only changes the one fact it is proving.
+// The shapes below are copied from a real Poppler 26.09.0 run over the fixture
+// this file encodes: `pdfinfo`'s top-level `Key:` lines, `pdfinfo -custom`'s
+// dotted key as a top-level line, `pdffonts`' variable-width columns and
+// `pdftotext`'s form-feed page separator. They feed the *parser* tests only; a
+// shape proves a parser reads that shape, never that an artifact passed.
 // ---------------------------------------------------------------------------
 
 /** The lines the production plan draws, in render order. */
@@ -275,51 +282,96 @@ function plannedLines(accepted: ManagedPdfPagePlan): string[] {
   )
 }
 
-/** The `pdfinfo` stdout a correct file would produce, formatted as the tool does. */
+/** The `pdfinfo` stdout a correct file produces, formatted as the tool does. */
 function recordedPdfInfo(
   accepted: ManagedPdfPagePlan,
-  serialized: string,
+  _serialized: string,
   options: { pages?: number; width?: number; height?: number } = {},
 ): string {
   const pages = options.pages ?? accepted.pageCount
   const width = options.width ?? MANAGED_PDF_PAGE.widthPt
   const height = options.height ?? MANAGED_PDF_PAGE.heightPt
   return [
-    'Creator:        pdfmake',
-    'Producer:       pdfmake',
-    'CreationDate:   Tue Nov 10 18:00:00 2026 UTC',
-    `Pages:          ${pages}`,
-    `Page size:      ${width} x ${height} pts (A3)`,
-    'Page rot:       0',
-    'File size:      13464 bytes',
-    'Optimized:      no',
-    'PDF version:    1.3',
-    'Info:',
-    'Creator:        pdfmake',
-    'Producer:       pdfmake',
-    'CreationDate:   D:20261110180000Z',
-    `mkobi.export.snapshot.v1: ${serialized}`,
+    'Creator:         pdfmake',
+    'Producer:        pdfmake',
+    'CreationDate:    Tue Nov 10 18:00:00 2026 UTC',
+    'Custom Metadata: yes',
+    'Metadata Stream: no',
+    'Tagged:          no',
+    'UserProperties:  no',
+    'Suspects:        no',
+    'Form:            none',
+    'JavaScript:      no',
+    `Pages:           ${pages}`,
+    'Encrypted:       no',
+    `Page size:       ${width} x ${height} pts (A3)`,
+    'Page rot:        0',
+    'File size:       21403 bytes',
+    'Optimized:       no',
+    'PDF version:     1.3',
     '',
   ].join('\n')
 }
 
-/** The `pdffonts` stdout a correct file would produce (two embedded weights). */
+/**
+ * The `pdfinfo -custom` stdout a correct file produces.
+ *
+ * `-custom` replaces the report above and prints the document-information
+ * entries as top-level `Key: value` lines — there is no `Info:` header — so the
+ * dotted application key arrives as `mkobi.export.snapshot.v1:{"…"}` with no
+ * separator space after the colon. The snapshot value is echoed verbatim, which
+ * is what the real tool does.
+ */
+function recordedCustomInfo(serialized: string, options: { withSnapshot?: boolean } = {}): string {
+  const lines = [
+    'Creator:         pdfmake',
+    'Producer:        pdfmake',
+    'Title:           Recorded title',
+  ]
+  if (options.withSnapshot !== false) lines.push(`mkobi.export.snapshot.v1:${serialized}`)
+  return [...lines, ''].join('\n')
+}
+
+/**
+ * The `pdffonts` stdout a correct file produces (two embedded weights).
+ *
+ * The columns are aligned but not fixed-width: a cell wider than its rule pushes
+ * the rest of the row right, so the spacing changes with the font names. The
+ * rows below are copied from a real Poppler 26.09.0 run of the bundled weights,
+ * and a case only rewrites the one field it proves.
+ */
 function recordedPdfFonts(options: { unembedded?: boolean; families?: readonly string[]; type?: string } = {}): string {
   const families = options.families ?? ['Roboto-Medium', 'Roboto-Regular']
-  const rows = families.map(
-    (family, index) => `${'ABCDEF'[index] ?? 'A'}ZZZZZ+${family}   ${options.type ?? 'CID TrueType'}  Identity-H  ${options.unembedded && index === 0 ? 'no ' : 'yes'}  yes  yes  11 ${index} 0`,
-  )
+  const prefixes = ['BZZZZZ', 'CZZZZZ', 'DZZZZZ', 'EZZZZZ']
+  const rules = ['------------------------------------', '-----------------', '----------------', '---', '---', '---', '---------']
+  /** One row in the real column layout; `cells` are the last three numbers. */
+  const row = (name: string, type: string, encoding: string, embedded: string, object: number, index: number): string =>
+    `${name.padEnd(37)}${type.padEnd(18)}${encoding.padEnd(17)}${embedded} yes yes${String(object).padStart(6)}${String(index).padStart(3)}`
+  const rows = families.map((family, index) => {
+    const name = `${prefixes[index] ?? 'FZZZZZ'}+${family}`
+    return row(name, options.type ?? 'CID TrueType', 'Identity-H', options.unembedded === true && index === 0 ? 'no ' : 'yes', 17 + index, 0)
+  })
   return [
-    'name                                 type              encoding         emb sub uni object ID',
-    '------------------------------------ ----------------- ---------------- --- --- --- ---------',
+    `${'name'.padEnd(37)}${'type'.padEnd(18)}${'encoding'.padEnd(17)}emb sub uni object ID`,
+    `${rules[0]} ${rules[1]} ${rules[2]} ${rules[3]} ${rules[4]} ${rules[5]} ${rules[6]}`,
     ...rows,
     '',
   ].join('\n')
 }
 
-/** The `pdftotext -raw` stdout: one line per planned line, as extraction orders it. */
-function recordedRawText(lines: readonly string[]): string {
-  return [...lines, ''].join('\n')
+/**
+ * The `pdftotext -raw` stdout: one line per planned line, with a form feed
+ * between pages.
+ *
+ * Poppler does not append a newline before it starts a new page, so a form feed
+ * is the *only* separator between the last line of one page and the first line
+ * of the next: `…Динамика объёмов\f01 ·…`. Every real extraction separates pages
+ * this way, which is why the splitter must treat `\f` as a line break.
+ */
+function recordedRawText(accepted: ManagedPdfPagePlan): string {
+  return `${accepted.pages
+    .map((page) => plannedLines({ ...accepted, pages: [page], pageCount: 1 }).join('\n'))
+    .join('\f')}\f`
 }
 
 /** The `pdftotext -bbox-layout` stdout: one word box per line, inside the content box. */
@@ -346,9 +398,10 @@ function recordedBbox(accepted: ManagedPdfPagePlan, options: { clipFirst?: boole
   return ['<?xml version="1.0" encoding="UTF-8"?>', '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">', '<html xmlns="http://www.w3.org/1999/xhtml">', '<body>', ...pages, '</body>', '</html>', ''].join('\n')
 }
 
-/** The recorded output of one correct run, over the plan. */
+/** The stdout of one correct run, over the plan. */
 interface Recorded {
   info: string
+  custom: string
   fonts: string
   text: string
   bbox: string
@@ -357,21 +410,31 @@ interface Recorded {
 function recorded(accepted: ManagedPdfPagePlan = plan(), serialized: string = snapshot().serialized): Recorded {
   return {
     info: recordedPdfInfo(accepted, serialized),
+    custom: recordedCustomInfo(serialized),
     fonts: recordedPdfFonts(),
-    text: recordedRawText(plannedLines(accepted)),
+    text: recordedRawText(accepted),
     bbox: recordedBbox(accepted),
   }
 }
 
-/** A tool runner that answers with recorded output; no process runs. */
+/**
+ * A tool runner that answers with recorded stdout; no process runs.
+ *
+ * `pdfinfo` is answered by mode: the plain invocation gets the geometric report,
+ * and the `-custom` invocation gets the metadata report — exactly the two shapes
+ * the real binary prints for the two argument lists. `pdftotext` is told apart by
+ * its flag, as the real command is.
+ */
 function recordedRunner(output: Recorded, overrides: Partial<Record<'pdfinfo' | 'pdffonts' | 'pdftotext', PdfToolRun>> = {}): PdfInspectionEngine['tools'] {
   return {
     run: (tool, args) => {
       const override = overrides[tool]
       if (override !== undefined) return override
-      if (tool === 'pdfinfo') return { ok: true, stdout: output.info }
+      if (tool === 'pdfinfo') {
+        // `-custom` replaces the report with the document-information entries.
+        return { ok: true, stdout: args.includes('-custom') ? output.custom : output.info }
+      }
       if (tool === 'pdffonts') return { ok: true, stdout: output.fonts }
-      // The bbox extraction is told apart by its flag, exactly as the real command is.
       return { ok: true, stdout: args.includes('-bbox-layout') ? output.bbox : output.text }
     },
   }
@@ -425,7 +488,7 @@ const NODE_FILES: PdfInspectionEngine['files'] = Object.freeze({
 })
 
 function engineWith(tools: PdfInspectionEngine['tools']): PdfInspectionEngine {
-  return { tools, files: NODE_FILES, inflate: (bytes) => inflateSync(bytes), versions: {} }
+  return { tools, files: NODE_FILES, versions: {} }
 }
 
 /** Inspection input over a real PDF file plus a real expectation file. */
@@ -441,65 +504,215 @@ function expectationFor(accepted: ManagedPdfPagePlan = plan(), serialized: strin
 }
 
 // ---------------------------------------------------------------------------
-// The positive case: a real synthetic PDF from the bundled fonts passes
+// The real end-to-end inspection: actual Poppler binaries over the real fixture
+//
+// This is the task's headline deliverable (Codex 085 revision instruction 1 and
+// roadmap 40 §2.5). Nothing is recorded here: the fixture is written to disk and
+// the committed CLI runs `pdfinfo -custom`, `pdffonts`, `pdftotext -raw` and
+// `pdftotext -bbox-layout` from the host's own Poppler. The cases are gated on
+// all three executables, so a host without the toolchain skips them instead of
+// claiming a pass it never made.
 // ---------------------------------------------------------------------------
 
-describe('inspectManagedDashboardPdf on a real synthetic PDF', () => {
-  it('passes the A3-landscape artifact the production writer encodes', async () => {
-    const frozen = snapshot()
-    const accepted = plan(frozen)
-    const pdf = await encodePdf(definition(frozen, accepted))
-    expect(pdfHeaderVersion(pdf)).toBe('1.3')
-    // The encoded artifact really is the planned A3 landscape page.
-    const latin = Buffer.from(pdf).toString('latin1')
-    expect(latin).toMatch(/\/MediaBox\s*\[\s*0\s+0\s+1190\.55\s+841\.89\s*\]/)
+/** A real fixture on disk: the PDF, its expectation and their paths. */
+interface RealFixture {
+  pdfPath: string
+  expectPath: string
+  accepted: ManagedPdfPagePlan
+  serialized: string
+}
 
-    const report = inspectManagedDashboardPdf(inputOver(pdf, expectationFor(accepted, frozen.serialized)), engineWith(recordedRunner(recorded(accepted, frozen.serialized))))
+async function writeRealFixture(frozen: ManagedExportSnapshotV1 = snapshot()): Promise<RealFixture> {
+  const accepted = plan(frozen)
+  const pdf = await encodePdf(definition(frozen, accepted))
+  const pdfPath = writeFile(pdf, '.pdf')
+  const expectPath = writeFile(JSON.stringify(expectationFor(accepted, frozen.serialized)), '.expect.json')
+  return { pdfPath, expectPath, accepted, serialized: frozen.serialized }
+}
 
-    expect(report.outcome, JSON.stringify(pdfInspectionEvidence(report)).slice(0, 400)).toBe('pass')
-    expect(report.reason).toBeUndefined()
-    // The report separates artifact metrics, font measurements and layout inputs.
-    expect(report.artifact).toMatchObject({ fileBytes: pdf.length, pageCount: accepted.pageCount, pdfVersion: '1.3' })
-    expect(report.artifact.pageSizePt).toEqual({ width: 1190.55, height: 841.89 })
-    expect([...report.fonts.embeddedFamilies].sort()).toEqual(['roboto-medium', 'roboto-regular'])
-    expect(report.fonts.unembedded).toEqual([])
-    expect(report.layoutExpected).toMatchObject({ pageCount: accepted.pageCount, expectedFonts: ['Roboto-Regular', 'Roboto-Medium'] })
-    expect(report.layoutExpected.expectedLabels.length).toBeGreaterThan(0)
-    expect(report.checks.map((check) => check.status)).toEqual(Array(report.checks.length).fill('pass'))
+/** The parsed evidence a CLI run wrote, and the stdout line it printed. */
+function cliEvidence(args: readonly string[], env: Readonly<Record<string, string>> = {}): {
+  code: number
+  stdout: string
+  stderr: string
+  evidence: Record<string, unknown>
+} {
+  const evidencePath = join(directory, `evidence-${++serial}.json`)
+  const result = runCli([...args, '--evidence', evidencePath], env)
+  const evidence = existsSync(evidencePath)
+    ? (JSON.parse(readFileSync(evidencePath, 'utf8')) as Record<string, unknown>)
+    : {}
+  return { ...result, evidence }
+}
+
+interface RealEvidenceJson {
+  outcome: string
+  artifact: {
+    file_bytes: number
+    pdf_version: string
+    page_count: number
+    page_size_pt: { width: number; height: number }
+    tool_versions: Record<string, string>
+  }
+  measured: { geometry: { page_count: number; page_size_pt: { width: number; height: number }; landscape: boolean } }
+  fonts: { rows: { name: string; type: string; embedded: boolean; subset: boolean }[]; embedded_families: string[]; unembedded: string[] }
+  layout_expected: { page_count: number; page_size_pt: { width: number; height: number }; expected_fonts: string[]; expected_labels: { label_pt: number | null }[] }
+  raster_typography: { status: string; measured_font_floor_pt: number | null }
+  checks: { name: string; status: string; reason?: string }[]
+}
+
+describe.skipIf(!completeToolchainInstalled())('REAL POPPLER: the fixture passes the actual toolchain', () => {
+  it('accepts the real A3 fixture with a full pass and records the tool versions', async () => {
+    const fixture = await writeRealFixture()
+    const { code, stdout, stderr, evidence } = cliEvidence(['--pdf', fixture.pdfPath, '--expect', fixture.expectPath])
+    const transcript = `${stdout}${stderr}`
+    expect(code, transcript).toBe(0)
+
+    const real = evidence as unknown as RealEvidenceJson
+    expect(real.outcome).toBe('pass')
+    // Every check passed against measured output, not a recorded shape.
+    expect(real.checks.map((check) => check.name)).toEqual([...PDF_INSPECTION_CHECKS])
+    expect(real.checks.every((check) => check.status === 'pass'), transcript).toBe(true)
+    // The three tools really ran and reported their version lines.
+    expect(Object.keys(real.artifact.tool_versions).sort()).toEqual(['pdffonts', 'pdfinfo', 'pdftotext'])
+    for (const version of Object.values(real.artifact.tool_versions)) expect(version).toMatch(/version \d+\.\d+/)
   })
 
-  it('accepts A3 geometry within the documented 1.5pt tolerance', async () => {
-    const frozen = snapshot()
-    const accepted = plan(frozen)
-    const pdf = await encodePdf(definition(frozen, accepted))
-    const rerounded = { ...recorded(accepted, frozen.serialized), info: recordedPdfInfo(accepted, frozen.serialized, { width: 1191, height: 842 }) }
-    const report = inspectManagedDashboardPdf(inputOver(pdf, expectationFor(accepted, frozen.serialized)), engineWith(recordedRunner(rerounded)))
-    expect(report.outcome).toBe('pass')
+  it('separates measured geometry from the planned layout in the evidence', async () => {
+    const fixture = await writeRealFixture()
+    const { evidence } = cliEvidence(['--pdf', fixture.pdfPath, '--expect', fixture.expectPath])
+    const real = evidence as unknown as RealEvidenceJson
+    // Measured: what Poppler read out of the file.
+    expect(real.measured.geometry.page_count).toBe(fixture.accepted.pageCount)
+    expect(real.measured.geometry.page_size_pt).toEqual({ width: 1190.55, height: 841.89 })
+    expect(real.measured.geometry.landscape).toBe(true)
+    expect(real.fonts.rows.map((row) => row.name).sort()).toEqual(expect.arrayContaining([expect.stringMatching(/Roboto-Medium$/), expect.stringMatching(/Roboto-Regular$/)]))
+    expect(real.fonts.unembedded).toEqual([])
+    // Planned: what the dashboard intended, kept apart from the measurement.
+    expect(real.layout_expected.page_size_pt).toEqual({ width: 1190.55, height: 841.89 })
+    expect(real.layout_expected.expected_fonts).toEqual(['Roboto-Regular', 'Roboto-Medium'])
+    // The planned label size is a layout input, never reported as a measurement.
+    expect(real.layout_expected.expected_labels.length).toBeGreaterThan(0)
+    expect(real.layout_expected.expected_labels.every((label) => typeof label.label_pt === 'number')).toBe(true)
+    expect(real.raster_typography).toMatchObject({ status: 'unverified', measured_font_floor_pt: null })
   })
 
-  it('writes sanitized evidence that carries no label, no snapshot and no query identity', async () => {
-    const frozen = snapshot()
-    const accepted = plan(frozen)
-    const pdf = await encodePdf(definition(frozen, accepted))
-    const input = inputOver(pdf, expectationFor(accepted, frozen.serialized))
-    const evidencePath = join(directory, 'evidence.json')
-    inspectManagedDashboardPdf({ ...input, evidencePath }, engineWith(recordedRunner(recorded(accepted, frozen.serialized))))
-    const raw = readFileSync(evidencePath, 'utf8')
-    const evidence = JSON.parse(raw) as Record<string, unknown>
-    expect(evidence).toMatchObject({ kind: 'pdf', outcome: 'pass' })
-    for (const secret of ['Динамика', 'Структура', 'Аудитория', 'Бренд', 'actor-085', 'dash-085', 'Палитра']) {
-      expect(raw).not.toContain(secret)
-    }
-    // The file path is not echoed in the evidence either.
-    expect(raw).not.toContain(directory)
+  it('reads the snapshot from the real pdfinfo -custom output, with no inline fallback', async () => {
+    const fixture = await writeRealFixture()
+    const { evidence } = cliEvidence(['--pdf', fixture.pdfPath, '--expect', fixture.expectPath])
+    const checks = (evidence as { checks?: { name: string; status: string; detail: Record<string, unknown> }[] }).checks ?? []
+    const snapshot = checks.find((check) => check.name === 'snapshot')
+    expect(snapshot?.status).toBe('pass')
+    // The real interface prints the dotted key as a top-level line of `-custom`.
+    expect(snapshot?.detail.source).toBe('pdfinfo_custom')
+  })
+
+  it('fails a real artifact whose page count the plan did not declare', async () => {
+    const fixture = await writeRealFixture()
+    // The same bytes, but the expectation declares one page fewer: the
+    // *measured* page count from `pdfinfo` is what fails the check.
+    const expectation = JSON.parse(readFileSync(fixture.expectPath, 'utf8')) as Record<string, unknown>
+    expectation.page_count = (expectation.page_count as number) - 1
+    const wrongExpect = writeFile(JSON.stringify(expectation), '.expect.json')
+    const { code, evidence } = cliEvidence(['--pdf', fixture.pdfPath, '--expect', wrongExpect])
+    expect(code).toBe(1)
+    expect(evidence).toMatchObject({ outcome: 'refusal', reason: 'page_count_mismatch' })
+  })
+
+  it('fails a real artifact whose snapshot differs from the expected one', async () => {
+    const fixture = await writeRealFixture()
+    const other = await writeRealFixture(snapshot(JSON.stringify({ frozen: false, generation: 2 })))
+    // A real PDF carrying a different generation, inspected against the first
+    // artifact's expectation: only the measured snapshot metadata can tell them apart.
+    const { code, evidence } = cliEvidence(['--pdf', other.pdfPath, '--expect', fixture.expectPath])
+    expect(code).toBe(1)
+    expect(evidence).toMatchObject({ outcome: 'refusal', reason: 'snapshot_mismatch' })
   })
 })
 
 // ---------------------------------------------------------------------------
-// The four defect classes, proven against recorded output
+// Parser tests: pure functions of tool stdout, over shapes the tools print
 // ---------------------------------------------------------------------------
 
-describe('inspectManagedDashboardPdf defect cases', () => {
+describe('PARSER TESTS: Poppler output parsers', () => {
+  it('reads pages, the page box and the PDF version from a pdfinfo report', () => {
+    const info = parsePdfInfo(recordedPdfInfo(plan(), '{"frozen":true}'))
+    expect(info?.pages).toBe(plan().pageCount)
+    expect(info?.pageSizePt).toEqual({ width: 1190.55, height: 841.89 })
+    expect(info?.pdfVersion).toBe('1.3')
+  })
+
+  it('reads the dotted custom key as a top-level line of pdfinfo -custom', () => {
+    const info = parsePdfInfo(recordedCustomInfo('{"frozen":true}'))
+    // The real `-custom` output has no `Info:` header and no space after the colon.
+    expect(info?.info['mkobi.export.snapshot.v1']).toBe('{"frozen":true}')
+  })
+
+  it('reads a dotted custom key whose value carries colons and no separator space', () => {
+    const serialized = '{"a":1,"b":"12:30","c":[true,false]}'
+    const info = parsePdfInfo(recordedCustomInfo(serialized))
+    expect(info?.info['mkobi.export.snapshot.v1']).toBe(serialized)
+  })
+
+  it('returns null for output that is not pdfinfo at all', () => {
+    expect(parsePdfInfo('garbage')).toBeNull()
+    expect(parsePdfInfo('')).toBeNull()
+  })
+
+  it('reads one row per font from the variable-width pdffonts columns', () => {
+    const rows = parsePdfFonts(recordedPdfFonts())
+    expect(rows).toHaveLength(2)
+    expect(rows?.map((row) => row.embedded)).toEqual([true, true])
+    expect(rows?.map((row) => fontFamily(row.name))).toEqual(['roboto-medium', 'roboto-regular'])
+    expect(rows?.map((row) => row.type)).toEqual(['CID TrueType', 'CID TrueType'])
+    expect(rows?.map((row) => row.encoding)).toEqual(['Identity-H', 'Identity-H'])
+    expect(parsePdfFonts('nope')).toBeNull()
+  })
+
+  it('keeps a type that carries a space, and a row whose type cell is wider than its rule', () => {
+    // `TrueType (CID)` is wider than the header cell, so it pushes the rest of
+    // the row right — the case a split on runs of spaces reads as extra columns.
+    const rows = parsePdfFonts(recordedPdfFonts({ type: 'TrueType (CID)' }))
+    expect(rows?.[0].type).toBe('TrueType (CID)')
+    expect(rows?.[0].encoding).toBe('Identity-H')
+    expect(rows?.[0].name).toMatch(/Roboto-Medium$/)
+    expect(rows?.[0].embedded).toBe(true)
+    expect(rows).toHaveLength(2)
+  })
+
+  it('reads the emb flag of an unembedded row', () => {
+    const rows = parsePdfFonts(recordedPdfFonts({ unembedded: true }))
+    expect(rows?.[0].embedded).toBe(false)
+  })
+
+  it('splits pages on the form feed pdftotext writes between them', () => {
+    const lines = splitExtractedLines(recordedRawText(plan()))
+    const expected = plannedLines(plan())
+    expect(lines).toEqual(expected)
+    expect(lines.join('\n')).not.toContain('\f')
+    expect(lines.some((line) => line.includes('\f'))).toBe(false)
+  })
+
+  it('reads page boxes and word geometry from bbox output', () => {
+    const accepted = plan()
+    const document = parsePdfBbox(recordedBbox(accepted))
+    expect(document?.pages).toHaveLength(accepted.pageCount)
+    expect(document?.pages[0].widthPt).toBe(MANAGED_PDF_PAGE.widthPt)
+    expect(document?.pages[0].words[0]).toMatchObject({ xMin: 24 })
+    expect(parsePdfBbox('<html></html>')).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Checker tests: each defect class, decided from parsed tool output
+//
+// These drive the callable with shaped stdout, so they prove the *checker*
+// turns a measured difference into the right refusal. They are not a substitute
+// for the real inspection above, and the real defects that changed the
+// production code were found by that inspection.
+// ---------------------------------------------------------------------------
+
+describe('inspectManagedDashboardPdf defect cases (checker tests)', () => {
   it('fails a wrong page count', async () => {
     const frozen = snapshot()
     const accepted = plan(frozen)
@@ -556,10 +769,9 @@ describe('inspectManagedDashboardPdf defect cases', () => {
     const frozen = snapshot()
     const accepted = plan(frozen)
     const pdf = await encodePdf(definition(frozen, accepted))
-    const lines = plannedLines(accepted)
     const wrong = recorded(accepted, frozen.serialized)
     // Drop one planned caption line from what the tool extracted.
-    wrong.text = recordedRawText(lines.filter((line) => line !== ROW_TITLES[2]))
+    wrong.text = recordedRawText(accepted).split('\n').filter((line) => !line.startsWith(ROW_TITLES[2])).join('\n')
 
     const report = inspectManagedDashboardPdf(inputOver(pdf, expectationFor(accepted, frozen.serialized)), engineWith(recordedRunner(wrong)))
     expect(report.outcome).toBe('refusal')
@@ -574,7 +786,7 @@ describe('inspectManagedDashboardPdf defect cases', () => {
     // and of the same shape, so only the metadata digest can tell them apart.
     const other = JSON.stringify({ frozen: false, generation: 2 })
     const pdf = await encodePdf(definition(snapshot(other), accepted))
-    const wrong = recorded(accepted, other)
+    const wrong = { ...recorded(accepted, frozen.serialized), custom: recordedCustomInfo(other) }
 
     const report = inspectManagedDashboardPdf(inputOver(pdf, expectationFor(accepted, frozen.serialized)), engineWith(recordedRunner(wrong)))
     expect(report.outcome).toBe('refusal')
@@ -585,30 +797,19 @@ describe('inspectManagedDashboardPdf defect cases', () => {
     expect(JSON.stringify(pdfInspectionEvidence(report))).not.toContain('frozen')
   })
 
-  it('fails a snapshot that is missing entirely', async () => {
+  it('fails a snapshot that pdfinfo -custom does not print at all', async () => {
     const frozen = snapshot()
     const accepted = plan(frozen)
     const pdf = await encodePdf(definition(frozen, accepted))
-    // Two independent facts must hold for a real "no snapshot": the printed
-    // info block does not carry the key (a Poppler build that does not render
-    // the custom field), and the raw bytes do not carry it either. Both are
-    // produced below — the bytes by renaming the key in place, the output by
-    // recording a document whose info block has no snapshot line.
-    const stripped = Buffer.from(pdf)
-    const marker = Buffer.from('/mkobi.export.snapshot.v1 ')
-    const at = stripped.indexOf(marker)
-    expect(at).toBeGreaterThan(0)
-    Buffer.from('/mkobi.export.snapshot.vx ').copy(stripped, at)
-    const infoWithoutSnapshot = recordedPdfInfo(accepted, frozen.serialized)
-      .split('\n')
-      .filter((line) => !line.startsWith('mkobi.export.snapshot'))
-      .join('\n')
-    const wrong = { ...recorded(accepted, frozen.serialized), info: infoWithoutSnapshot }
+    // The file really carries the key, but the tool prints no line for it. The
+    // inspector does not read the object graph itself any more (task 085 retired
+    // that fallback), so the honest verdict is "no snapshot": never a pass.
+    const wrong = { ...recorded(accepted, frozen.serialized), custom: recordedCustomInfo(frozen.serialized, { withSnapshot: false }) }
 
-    const report = inspectManagedDashboardPdf(inputOver(new Uint8Array(stripped), expectationFor(accepted, frozen.serialized)), engineWith(recordedRunner(wrong)))
+    const report = inspectManagedDashboardPdf(inputOver(pdf, expectationFor(accepted, frozen.serialized)), engineWith(recordedRunner(wrong)))
     expect(report.outcome).toBe('refusal')
     expect(report.reason).toBe('snapshot_missing')
-    expect(report.checks.find((check) => check.name === 'snapshot')?.detail.source).toBe('inline')
+    expect(report.checks.find((check) => check.name === 'snapshot')?.detail.source).toBe('pdfinfo_custom')
   })
 
   it('refuses an unsupported file, a malformed expectation and a missing file', () => {
@@ -632,6 +833,171 @@ describe('inspectManagedDashboardPdf defect cases', () => {
       expect(PDF_INSPECTION_REFUSAL_MESSAGES[reason]).toMatch(/\.$/)
       expect(PDF_INSPECTION_REFUSAL_MESSAGES[reason].length).toBeGreaterThan(20)
     }
+  })
+
+  it('writes sanitized evidence that carries no label, no snapshot and no query identity', async () => {
+    const frozen = snapshot()
+    const accepted = plan(frozen)
+    const pdf = await encodePdf(definition(frozen, accepted))
+    const input = inputOver(pdf, expectationFor(accepted, frozen.serialized))
+    const evidencePath = join(directory, 'evidence.json')
+    inspectManagedDashboardPdf({ ...input, evidencePath }, engineWith(recordedRunner(recorded(accepted, frozen.serialized))))
+    const raw = readFileSync(evidencePath, 'utf8')
+    const evidence = JSON.parse(raw) as Record<string, unknown>
+    expect(evidence).toMatchObject({ kind: 'pdf', outcome: 'pass' })
+    for (const secret of ['Динамика', 'Структура', 'Аудитория', 'Бренд', 'actor-085', 'dash-085', 'Палитра']) {
+      expect(raw).not.toContain(secret)
+    }
+    // The file path is not echoed in the evidence either.
+    expect(raw).not.toContain(directory)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The input bounds (task 085)
+//
+// The export contract caps a PDF at 64 MiB and its embedded metadata at
+// 256 KiB. The inspector restates both rather than importing them — it is the
+// writer's independent oracle — and refuses an oversized input *before* reading
+// more than one byte past the ceiling, so a hostile file cannot be buffered just
+// to discover it is too large.
+// ---------------------------------------------------------------------------
+
+/**
+ * A file surface that serves one large input and one small one, recording how
+ * many bytes each read asked for.
+ *
+ * `large` is served with the bounded-read contract (at most one byte past the
+ * ceiling); everything else gets `small`, so the second input of a bounds case is
+ * never the reason the case fails.
+ */
+function countingFiles(
+  large: Uint8Array | string,
+  small: Uint8Array | string = '%PDF-1.3\n',
+): { files: PdfInspectionEngine['files']; reads: { path: string; bytes: number }[] } {
+  const largeBytes = typeof large === 'string' ? new TextEncoder().encode(large) : large
+  const smallBytes = typeof small === 'string' ? new TextEncoder().encode(small) : small
+  const reads: { path: string; bytes: number }[] = []
+  return {
+    reads,
+    files: {
+      read: (path: string, maxBytes: number) => {
+        // A bounded read returns at most one byte past the ceiling, exactly as the
+        // committed CLI's `readBounded` does.
+        const source = path === 'largest' ? largeBytes : smallBytes
+        const wanted = Math.min(source.length, maxBytes + 1)
+        reads.push({ path, bytes: wanted })
+        return source.subarray(0, wanted)
+      },
+      writeText: () => {
+        // The bounds cases never write evidence.
+      },
+    },
+  }
+}
+
+/** A minimal PDF that is `total` bytes long, with a valid header and enough body to be a PDF. */
+function sizedPdf(total: number): Uint8Array {
+  const bytes = new Uint8Array(total)
+  const header = new TextEncoder().encode('%PDF-1.3\n')
+  bytes.set(header)
+  const tail = new TextEncoder().encode('\n%%EOF\n')
+  bytes.set(tail, total - tail.length)
+  return bytes
+}
+
+describe('inspectManagedDashboardPdf input bounds', () => {
+  it('declares the export contract ceilings it restates', () => {
+    // 64 MiB and 256 KiB, restated from the export contract, not imported.
+    expect(INSPECTED_PDF_MAX_BYTES).toBe(64 * 1024 * 1024)
+    expect(INSPECTED_PDF_MAX_EXPECTATION_BYTES).toBe(256 * 1024)
+  })
+
+  it('refuses a PDF of 64 MiB + 1 byte before reading more than the ceiling', () => {
+    const ceiling = INSPECTED_PDF_MAX_BYTES
+    const { files, reads } = countingFiles(sizedPdf(ceiling + 1))
+    const report = inspectManagedDashboardPdf(
+      { pdfPath: 'largest', expectationPath: 'small.expect.json' },
+      { tools: { run: () => { throw new Error('no tool may run for an oversized PDF') } }, files, versions: {} },
+    )
+    expect(report.outcome).toBe(PdfInspectionOutcomes.Refusal)
+    expect(report.reason).toBe('pdf_too_large')
+    // The PDF is read first, and the read asked for exactly one byte past the ceiling.
+    expect(reads[0]).toEqual({ path: 'largest', bytes: ceiling + 1 })
+    expect(report.artifact.fileBytes).toBe(ceiling + 1)
+  })
+
+  it('accepts a PDF of exactly 64 MiB, so the bound is inclusive', () => {
+    const ceiling = INSPECTED_PDF_MAX_BYTES
+    const { files, reads } = countingFiles(sizedPdf(ceiling))
+    const report = inspectManagedDashboardPdf(
+      { pdfPath: 'largest', expectationPath: 'small.expect.json' },
+      { tools: { run: () => { throw new Error('the synthetic file is not a real PDF, so no tool may run') } }, files, versions: {} },
+    )
+    // Not refused for its size: the bytes are parsed, and the synthetic file is
+    // refused for what it actually is (a header and no valid body), never truncated.
+    expect(report.reason).not.toBe('pdf_too_large')
+    expect(report.outcome).toBe(PdfInspectionOutcomes.Refusal)
+    expect(report.artifact.fileBytes).toBe(ceiling)
+    expect(reads[0]).toEqual({ path: 'largest', bytes: ceiling })
+  })
+
+  it('refuses an expectation larger than the metadata ceiling', () => {
+    const expectation = JSON.stringify({ format: 1, page_count: 1, page_size_pt: { width: 1, height: 1 }, snapshot_sha256: 'x'.repeat(INSPECTED_PDF_MAX_EXPECTATION_BYTES) })
+    expect(expectation.length).toBeGreaterThan(INSPECTED_PDF_MAX_EXPECTATION_BYTES)
+    const report = inspectManagedDashboardPdf(
+      { pdfPath: 'small.pdf', expectationPath: 'oversized.expect.json' },
+      {
+        tools: { run: () => ({ ok: false, reason: 'tool_missing' }) },
+        files: {
+          read: (path: string, maxBytes: number) => (path === 'small.pdf' ? new TextEncoder().encode('%PDF-1.3\n') : new TextEncoder().encode(expectation)).subarray(0, maxBytes + 1),
+          writeText: () => {
+            // The bounds cases never write evidence.
+          },
+        },
+        versions: {},
+      },
+    )
+    expect(report.outcome).toBe(PdfInspectionOutcomes.Refusal)
+    expect(report.reason).toBe('expectation_too_large')
+  })
+
+  it('accepts an expectation of exactly the metadata ceiling', () => {
+    const base = JSON.stringify({ format: 1, page_count: 1, page_size_pt: { width: 1, height: 1 }, snapshot_sha256: '' })
+    // Pad to exactly the ceiling with a filler field; the doc stays valid JSON.
+    const padding = INSPECTED_PDF_MAX_EXPECTATION_BYTES - base.length - ',"pad":""'.length
+    const expectation = `${base.slice(0, -1)},"pad":"${'x'.repeat(padding)}"}`
+    expect(expectation.length).toBe(INSPECTED_PDF_MAX_EXPECTATION_BYTES)
+    const report = inspectManagedDashboardPdf(
+      { pdfPath: 'small.pdf', expectationPath: 'at-ceiling.expect.json' },
+      {
+        tools: { run: () => ({ ok: false, reason: 'tool_missing' }) },
+        files: {
+          read: (path: string, maxBytes: number) => (path === 'small.pdf' ? new TextEncoder().encode('%PDF-1.3\n') : new TextEncoder().encode(expectation)).subarray(0, maxBytes + 1),
+          writeText: () => {
+            // The bounds cases never write evidence.
+          },
+        },
+        versions: {},
+      },
+    )
+    // Not refused for its size: the run reaches the typed-unavailable verdict.
+    expect(report.reason).not.toBe('expectation_too_large')
+    expect(report.outcome).toBe(PdfInspectionOutcomes.Unavailable)
+  })
+
+  it('refuses an oversized PDF and an oversized expectation through the committed CLI', () => {
+    const oversized = writeFile(sizedPdf(INSPECTED_PDF_MAX_BYTES + 1), '.pdf')
+    const expectFile = writeFile(JSON.stringify(expectationFor()), '.expect.json')
+    const viaPdf = cliEvidence(['--pdf', oversized, '--expect', expectFile])
+    expect(viaPdf.code, `${viaPdf.stdout}${viaPdf.stderr}`).toBe(1)
+    expect(viaPdf.evidence).toMatchObject({ outcome: 'refusal', reason: 'pdf_too_large' })
+
+    const small = writeFile('%PDF-1.3\n', '.pdf')
+    const oversizedExpect = writeFile(`{"format":1,"page_count":1,"page_size_pt":{"width":1,"height":1},"snapshot_sha256":"${'x'.repeat(INSPECTED_PDF_MAX_EXPECTATION_BYTES)}"}`, '.expect.json')
+    const viaExpect = cliEvidence(['--pdf', small, '--expect', oversizedExpect])
+    expect(viaExpect.code, `${viaExpect.stdout}${viaExpect.stderr}`).toBe(1)
+    expect(viaExpect.evidence).toMatchObject({ outcome: 'refusal', reason: 'expectation_too_large' })
   })
 })
 
@@ -657,48 +1023,6 @@ describe('pdfExpectation', () => {
     expect(pdfTextDigest(['a', 'b'])).not.toBe(pdfTextDigest(['a']))
     expect(parsePdfExpectation(JSON.stringify({ format: 2 }))).toBeNull()
     expect(parsePdfExpectation('not json')).toBeNull()
-  })
-})
-
-// ---------------------------------------------------------------------------
-// Parsers: pure functions of tool stdout
-// ---------------------------------------------------------------------------
-
-describe('Poppler output parsers', () => {
-  it('reads pages, the page box and the dotted info key from pdfinfo output', () => {
-    const info = parsePdfInfo(recordedPdfInfo(plan(), '{"frozen":true}'))
-    expect(info?.pages).toBe(plan().pageCount)
-    expect(info?.pageSizePt).toEqual({ width: 1190.55, height: 841.89 })
-    expect(info?.pdfVersion).toBe('1.3')
-    expect(info?.info['mkobi.export.snapshot.v1']).toBe('{"frozen":true}')
-  })
-
-  it('returns null for output that is not pdfinfo at all', () => {
-    expect(parsePdfInfo('garbage')).toBeNull()
-    expect(parsePdfInfo('')).toBeNull()
-  })
-
-  it('reads one row per font with its embedding flags', () => {
-    const rows = parsePdfFonts(recordedPdfFonts())
-    expect(rows).toHaveLength(2)
-    expect(rows?.map((row) => row.embedded)).toEqual([true, true])
-    expect(rows?.map((row) => fontFamily(row.name))).toEqual(['roboto-medium', 'roboto-regular'])
-    expect(parsePdfFonts('nope')).toBeNull()
-  })
-
-  it('reads the types of a font row that carry a space', () => {
-    const rows = parsePdfFonts(recordedPdfFonts({ type: 'Type 1' }))
-    expect(rows?.[0].type).toBe('Type 1')
-    expect(rows?.[0].name).toMatch(/Roboto-Medium$/)
-  })
-
-  it('reads page boxes and word geometry from bbox output', () => {
-    const accepted = plan()
-    const document = parsePdfBbox(recordedBbox(accepted))
-    expect(document?.pages).toHaveLength(accepted.pageCount)
-    expect(document?.pages[0].widthPt).toBe(MANAGED_PDF_PAGE.widthPt)
-    expect(document?.pages[0].words[0]).toMatchObject({ xMin: 24 })
-    expect(parsePdfBbox('<html></html>')).toBeNull()
   })
 })
 
@@ -979,9 +1303,11 @@ describe('independent oracle', () => {
 
   it('imports only its own files and the one node builtin it needs', () => {
     // `inspectionInputs.ts` is the inspection surface's own alias vocabulary
-    // (task 091): it has no production import either.
-    const allowed = new Set(['node:crypto', './pdfInspectionEvidence.ts', './pdfInlineInfo.ts', './pdfPopplerOutput.ts', './pdfExpectation.ts', '../inspectionInputs.ts'])
-    for (const file of ['pdfInspectionEvidence.ts', 'pdfPopplerOutput.ts', 'pdfInlineInfo.ts', 'pdfToolchain.ts', 'inspectManagedDashboardPdf.ts', '../inspectionInputs.ts']) {
+    // (task 091): it has no production import either. `pdfInlineInfo.ts` is
+    // deliberately absent: task 085 retired it when `pdfinfo -custom` became the
+    // supported route to the snapshot.
+    const allowed = new Set(['node:crypto', './pdfInspectionEvidence.ts', './pdfPopplerOutput.ts', './pdfExpectation.ts', '../inspectionInputs.ts'])
+    for (const file of ['pdfInspectionEvidence.ts', 'pdfPopplerOutput.ts', 'pdfToolchain.ts', 'inspectManagedDashboardPdf.ts', '../inspectionInputs.ts']) {
       for (const specifier of importSpecifiers(read(file))) expect(allowed.has(specifier)).toBe(true)
     }
   })
@@ -989,12 +1315,18 @@ describe('independent oracle', () => {
   it('never imports the export writer or planner from the checker', () => {
     // `pdfExpectation.ts` is the fixture-side projection and MAY read the plan;
     // every other inspection module must be free of the export path.
-    for (const file of ['inspectManagedDashboardPdf.ts', 'pdfPopplerOutput.ts', 'pdfInlineInfo.ts', 'pdfInspectionEvidence.ts', 'pdfToolchain.ts']) {
+    for (const file of ['inspectManagedDashboardPdf.ts', 'pdfPopplerOutput.ts', 'pdfInspectionEvidence.ts', 'pdfToolchain.ts']) {
       expect(importSpecifiers(read(file)).some((specifier) => /managedDashboard/.test(specifier))).toBe(false)
     }
     // The expectation projection is the only bridge, and it imports the plan only.
     const expectation = [...new Set(importSpecifiers(read('pdfExpectation.ts')))]
     expect(expectation.filter((specifier) => /managedDashboard/.test(specifier))).toEqual(['../../model/managedDashboardPdfPlan'])
+  })
+
+  it('has no handwritten PDF object-graph reader left in the tree', () => {
+    // `pdfinfo -custom` prints the dotted key, so the object/stream parser that
+    // used to stand in for it is retired rather than left as dead code.
+    expect(existsSync(join(process.cwd(), 'src/features/dashboards/inspection/pdf/pdfInlineInfo.ts'))).toBe(false)
   })
 })
 

@@ -3,14 +3,20 @@
  * (task 085).
  *
  * An inspection report is machine-readable evidence for an acceptance record, so
- * it is deliberately split into three blocks that never mix (plan 38 §4.8 AC3):
+ * it is deliberately split into blocks that never mix (plan 38 §4.8 AC3, task 085
+ * revision instruction 5):
  *
  * - {@link PdfInspectionArtifactFacts} — what the *file* is: digest, byte count,
  *   the PDF version and the page box the tool chain reports.
+ * - {@link PdfInspectionMeasuredFacts} — what Poppler **measured**: the page count
+ *   and box it read out of the file, and whether that page is landscape.
  * - {@link PdfInspectionFontFacts} — what `pdffonts` *measured*: one row per
  *   embedded font, its type, its encoding and its embedding flag.
  * - {@link PdfInspectionLayoutFacts} — what the caller *expected*: the planned
  *   page count, box, line digests and the planned label sizes.
+ * - {@link PdfInspectionRasterTypographyFacts} — what is **not** measured here: the
+ *   raster type size needs a rendering/captured-placement gate, so the planned
+ *   `label_pt` is never reported as a measured font floor.
  *
  * Nothing here ever carries a dashboard label, a caption text, a snapshot body
  * or a `queryIdentity` value: text is digested and counted, never echoed. The
@@ -69,9 +75,16 @@ export const PDF_INSPECTION_UNAVAILABLE_MESSAGES: Readonly<Record<PdfInspectionU
  * `evidence_aliases_input` (task 091) is the first: an inspection must never
  * overwrite what it inspects, so a destination that resolves to one of its own
  * inputs is refused before any tool runs and before any write.
+ *
+ * `pdf_too_large` and `expectation_too_large` (task 085) are the input bounds:
+ * the export contract caps a PDF at 64 MiB and its embedded metadata at 256 KiB,
+ * and the inspector refuses an input past either ceiling before reading more than
+ * the ceiling plus one byte.
  */
 export const PDF_INSPECTION_REFUSALS = [
   'evidence_aliases_input',
+  'pdf_too_large',
+  'expectation_too_large',
   'unreadable_pdf',
   'unreadable_expectation',
   'malformed_expectation',
@@ -93,6 +106,8 @@ export type PdfInspectionRefusalReason = (typeof PDF_INSPECTION_REFUSALS)[number
 /** The human-readable form of each refusal; none quotes artifact content. */
 export const PDF_INSPECTION_REFUSAL_MESSAGES: Readonly<Record<PdfInspectionRefusalReason, string>> = Object.freeze({
   evidence_aliases_input: 'The evidence destination is an inspected input file, so the evidence was not written.',
+  pdf_too_large: 'The inspected PDF is larger than the 64 MiB export ceiling, so it was not parsed.',
+  expectation_too_large: 'The layout expectation is larger than the 256 KiB export ceiling, so it was not parsed.',
   unreadable_pdf: 'The inspected PDF file could not be read.',
   unreadable_expectation: 'The layout expectation file could not be read.',
   malformed_expectation: 'The layout expectation file is not a valid expectation document.',
@@ -118,12 +133,49 @@ export interface PdfInspectionArtifactFacts {
   fileBytes: number | null
   /** The `%PDF-1.x` header version, or `null` when the file is not a PDF. */
   pdfVersion: string | null
-  /** The published page count, as `pdfinfo` reports it. */
-  pageCount: number | null
-  /** The first page box in points, as `pdfinfo` reports it. */
-  pageSizePt: { width: number; height: number } | null
   /** The version lines of the tools that ran, keyed by tool name. */
   toolVersions: Readonly<Record<string, string>>
+}
+
+/**
+ * What Poppler measured about the page.
+ *
+ * Kept apart from {@link PdfInspectionLayoutFacts} on purpose: these values were
+ * read out of the file by `pdfinfo`, whereas the layout block is what the plan
+ * intended. A report that printed both in one block could not tell a measurement
+ * from an expectation, and the two only look alike when the artifact is right.
+ */
+export interface PdfInspectionMeasuredFacts {
+  /** `Pages:` as `pdfinfo` measured it; `null` when no tool ran. */
+  pageCount: number | null
+  /** The first page box in points; `null` when no tool ran or the tool reported none. */
+  pageSizePt: { width: number; height: number } | null
+  /** Whether the measured box is wider than it is tall. */
+  landscape: boolean | null
+}
+
+/**
+ * What this inspection does NOT measure: the rendered type size.
+ *
+ * The planner's `label_pt` is a layout input. The size a reader actually sees
+ * depends on rasterisation and placement, which needs the browser/captured
+ * placement gate at `G-EXPORT`; the inspector records that the fact is unverified
+ * instead of reporting the planned value as a measured font floor.
+ */
+export const PdfRasterTypographyStatuses = {
+  /** The raster type size was not measured by this inspection. */
+  Unverified: 'unverified',
+} as const
+
+export type PdfRasterTypographyStatus = (typeof PdfRasterTypographyStatuses)[keyof typeof PdfRasterTypographyStatuses]
+
+/** The explicit "not measured here" record for the raster type size. */
+export interface PdfInspectionRasterTypographyFacts {
+  status: PdfRasterTypographyStatus
+  /** Always `null`: this inspection never measures a font floor. */
+  measuredFontFloorPt: number | null
+  /** Where the required measurement lives. */
+  requiredGate: 'G-EXPORT'
 }
 
 /** One `pdffonts` row: what the file actually embeds. */
@@ -243,8 +295,11 @@ export interface PdfInspectionReport {
   /** Set only for the `unavailable` outcome. */
   unavailable?: PdfInspectionUnavailable
   artifact: PdfInspectionArtifactFacts
+  /** What Poppler measured about the page; `null` fields when no tool ran. */
+  measured: PdfInspectionMeasuredFacts
   fonts: PdfInspectionFontFacts
   layoutExpected: PdfInspectionLayoutFacts
+  rasterTypography: PdfInspectionRasterTypographyFacts
   checks: readonly PdfInspectionCheck[]
 }
 
@@ -268,9 +323,15 @@ export interface PdfInspectionEvidenceJson {
     file_sha256: string | null
     file_bytes: number | null
     pdf_version: string | null
-    page_count: number | null
-    page_size_pt: { width: number; height: number } | null
     tool_versions: Readonly<Record<string, string>>
+  }
+  /** What Poppler measured; never mixed with `layout_expected`. */
+  measured: {
+    geometry: {
+      page_count: number | null
+      page_size_pt: { width: number; height: number } | null
+      landscape: boolean | null
+    }
   }
   fonts: {
     rows: readonly {
@@ -305,6 +366,12 @@ export interface PdfInspectionEvidenceJson {
     snapshot_sha256: string
     snapshot_bytes: number
   }
+  /** What this inspection does not measure: the rendered type size. */
+  raster_typography: {
+    status: PdfRasterTypographyStatus
+    measured_font_floor_pt: number | null
+    required_gate: 'G-EXPORT'
+  }
   checks: readonly {
     name: PdfInspectionCheckName
     status: PdfInspectionCheckStatus
@@ -334,9 +401,14 @@ export function pdfInspectionEvidence(report: PdfInspectionReport): PdfInspectio
       file_sha256: report.artifact.fileSha256,
       file_bytes: report.artifact.fileBytes,
       pdf_version: report.artifact.pdfVersion,
-      page_count: report.artifact.pageCount,
-      page_size_pt: report.artifact.pageSizePt,
       tool_versions: report.artifact.toolVersions,
+    },
+    measured: {
+      geometry: {
+        page_count: report.measured.pageCount,
+        page_size_pt: report.measured.pageSizePt,
+        landscape: report.measured.landscape,
+      },
     },
     fonts: {
       rows: report.fonts.rows.map((row) => ({
@@ -370,6 +442,11 @@ export function pdfInspectionEvidence(report: PdfInspectionReport): PdfInspectio
       })),
       snapshot_sha256: report.layoutExpected.snapshotSha256,
       snapshot_bytes: report.layoutExpected.snapshotBytes,
+    },
+    raster_typography: {
+      status: report.rasterTypography.status,
+      measured_font_floor_pt: report.rasterTypography.measuredFontFloorPt,
+      required_gate: report.rasterTypography.requiredGate,
     },
     checks: report.checks.map((check) => ({
       name: check.name,

@@ -600,9 +600,26 @@ verdict naming the first tool it could not run (`pdfinfo`), marks the checks tha
 needed it `skipped`, and exits `2` — it never passes and never crashes. For a
 real check, the operator installs Poppler on `PATH` (or points
 `MKOBI_POPPLER_BIN` at a bin directory) and records `pdfinfo -v`, `pdffonts -v`
-and `pdftotext -v` as evidence. The twin proves the four defect classes
-(wrong page count, missing embedded font, clipped/missing label, mismatched
-snapshot) against recorded tool output, so `fe-test` stays green without Poppler.
+and `pdftotext -v` as evidence.
+
+The snapshot is read from the real `pdfinfo -custom` interface, which prints the
+dotted application key (`mkobi.export.snapshot.v1`) as a top-level line and no
+`Info:` header; the older handwritten object-graph fallback was retired once
+`-custom` removed its last use. A PDF past the 64 MiB export ceiling and an
+expectation past the 256 KiB metadata ceiling are refused (`pdf_too_large`,
+`expectation_too_large`) before more than one byte past the ceiling is read. The
+evidence keeps what Poppler **measured** (`measured.geometry`, `fonts`) apart from
+what the plan **intended** (`layout_expected`, including `label_pt`), and records
+the rendered type size as `raster_typography.status: unverified` — its
+measurement belongs to the `G-EXPORT` browser/captured-placement gate.
+
+The inspection test file has three kinds of proof. The **real end-to-end**
+inspection runs the committed CLI against the actual binaries and is gated on all
+three executables; **parser tests** drive the parsers with stdout shaped like the
+tools print it (copied from a real Poppler 26.09.0 run); and **checker tests**
+prove the bounds and defect verdicts from parsed output. The parser and checker
+tests keep `fe-test` green without Poppler, but only the gated real run can
+establish a pass.
 
 **Managed batch — what to assert.**
 

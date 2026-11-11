@@ -26,11 +26,10 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { inflateSync } from 'node:zlib'
 
 const EXIT_PASS = 0
 const EXIT_REFUSAL = 1
@@ -39,6 +38,15 @@ const EXIT_USAGE = 3
 
 /** The timeout a single tool run is allowed; the twin's recipes finish in well under it. */
 const TOOL_TIMEOUT_MS = 60_000
+
+/**
+ * The most bytes one tool may print before the run is treated as unreadable.
+ *
+ * The bbox extraction of a dense A3 page is the largest output and stays well
+ * under 16 MiB; a tool that prints more than this is not describing the artifact
+ * under inspection, so its output is refused rather than buffered without a bound.
+ */
+const TOOL_MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 
 const SRC = [fileURLToPath(new URL('.', import.meta.url)), '..', 'src', 'features', 'dashboards', 'inspection', 'pdf']
 const INSPECTOR = join(...SRC, 'inspectManagedDashboardPdf.ts')
@@ -90,14 +98,41 @@ function sameFile(left, right) {
 }
 
 /**
+ * Read at most `maxBytes + 1` bytes of `path`.
+ *
+ * The ceiling is handed to the port so an oversized input is refused after one
+ * byte past it, never after the whole file is buffered. The extra byte is what
+ * lets the callable tell "exactly at the ceiling" from "one byte over"; anything
+ * larger is reported at `maxBytes + 1`, which is all the refusal needs.
+ */
+function readBounded(path, maxBytes) {
+  const size = statSync(path).size
+  const wanted = Math.min(size, maxBytes + 1)
+  const buffer = Buffer.alloc(wanted)
+  const handle = openSync(path, 'r')
+  try {
+    let read = 0
+    while (read < wanted) {
+      const count = readSync(handle, buffer, read, wanted - read, read)
+      if (count === 0) break
+      read += count
+    }
+    return buffer.subarray(0, read)
+  } finally {
+    closeSync(handle)
+  }
+}
+
+/**
  * The Node file port: the inspector performs no filesystem access of its own.
  *
- * `writeText` resolves the destination and every input the report is about to
- * their filesystem identity and refuses a write to an existing input (task
- * 091), so no caller of the callable can turn an evidence path into an input
- * overwrite. The inspector already refuses the exact alias; this is the layer
- * that also recognises relative, symbolic-link, hard-link and case-differing
- * spellings.
+ * `read` stops one byte past the ceiling the callable passes, so an oversized
+ * input is never loaded whole (task 085). `writeText` resolves the destination
+ * and every input the report is about to their filesystem identity and refuses a
+ * write to an existing input (task 091), so no caller of the callable can turn an
+ * evidence path into an input overwrite. The inspector already refuses the exact
+ * alias; this is the layer that also recognises relative, symbolic-link,
+ * hard-link and case-differing spellings.
  *
  * The refusal is the shared typed error (`aliasError`), so the callable returns
  * its typed refusal instead of raising, and the entry's pre-check prints the
@@ -105,7 +140,7 @@ function sameFile(left, right) {
  */
 function nodeFiles(aliasError) {
   return Object.freeze({
-    read: (path) => readFileSync(path),
+    read: (path, maxBytes) => readBounded(path, maxBytes),
     writeText: (path, text, inputs = []) => {
       const destination = pathIdentities(path)
       const aliased = inputs.find((input) => sameFile(pathIdentities(input.path), destination))
@@ -142,7 +177,9 @@ function makeRunner(resolved) {
     run: (tool, args) => {
       const status = resolved[tool]
       if (status === undefined || !status.ok) return { ok: false, reason: 'tool_missing' }
-      const result = spawnSync(status.command, args, { encoding: 'utf8', timeout: TOOL_TIMEOUT_MS, windowsHide: true })
+      // Both the wall-clock time and the printed size are finite: a tool that hangs
+      // or floods stdout is a failed run, never unbounded memory.
+      const result = spawnSync(status.command, args, { encoding: 'utf8', timeout: TOOL_TIMEOUT_MS, maxBuffer: TOOL_MAX_OUTPUT_BYTES, windowsHide: true })
       if (result.error !== undefined) {
         const code = result.error.code
         if (code === 'ETIMEDOUT') return { ok: false, reason: 'tool_timeout' }
@@ -150,7 +187,9 @@ function makeRunner(resolved) {
         return { ok: false, reason: 'tool_failed' }
       }
       if (result.status !== 0) return { ok: false, reason: 'tool_failed', exitCode: result.status ?? -1 }
-      return { ok: true, stdout: result.stdout }
+      const stdout = result.stdout ?? ''
+      if (Buffer.byteLength(stdout, 'utf8') > TOOL_MAX_OUTPUT_BYTES) return { ok: false, reason: 'output_unparseable' }
+      return { ok: true, stdout }
     },
   }
 }
@@ -223,6 +262,7 @@ function refusedEvidence(options, aliasedInput, evidenceAliasMessage, roles) {
 /** One evidence line: numbers, digests and verdicts only, never label text. */
 function evidenceLine(evidence) {
   const artifact = evidence.artifact
+  const geometry = evidence.measured?.geometry
   const failed = evidence.checks === undefined ? [] : evidence.checks.filter((check) => check.status === 'fail')
   return [
     `outcome=${evidence.outcome}`,
@@ -232,8 +272,9 @@ function evidenceLine(evidence) {
     `sha256=${artifact.file_sha256}`,
     `bytes=${artifact.file_bytes}`,
     `pdf_version=${artifact.pdf_version}`,
-    `pages=${artifact.page_count}`,
-    artifact.page_size_pt === null ? null : `box=${artifact.page_size_pt.width}x${artifact.page_size_pt.height}`,
+    // The page count and box are measurements, named as such.
+    geometry === undefined ? null : `measured_pages=${geometry.page_count}`,
+    geometry === undefined || geometry.page_size_pt === null ? null : `measured_box=${geometry.page_size_pt.width}x${geometry.page_size_pt.height}`,
     `checks=${evidence.checks === undefined ? 0 : evidence.checks.length}`,
     failed.length === 0 ? null : `failed=${failed.map((check) => check.name).join(',')}`,
   ]
@@ -285,7 +326,6 @@ async function main(argv) {
   const engine = {
     tools: makeRunner(resolved),
     files: nodeFiles(evidenceAliasError),
-    inflate: (bytes) => inflateSync(bytes),
     versions,
   }
 

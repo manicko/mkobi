@@ -7,19 +7,28 @@
  *
  * Independence (plan 38 §4.8 (c)). Nothing from the export path is imported
  * here: every fact comes from Poppler's own output, parsed by
- * `pdfPopplerOutput.ts`, with a raw-bytes fallback (`pdfInlineInfo.ts`) for the
- * snapshot value when Poppler does not print the custom info key. The planner and
- * the encoder are used by the *fixture generator* only.
+ * `pdfPopplerOutput.ts`. The snapshot is read from the real `pdfinfo -custom`
+ * interface, which prints the dotted application key as a top-level line; there
+ * is no handwritten object-graph fallback any more (task 085 retired it once
+ * `-custom` removed its last use). The planner and the encoder are used by the
+ * *fixture generator* only.
  *
- * Typed unavailability (plan 38 §6). Poppler is absent from this host and from
- * every image the repository builds, so a missing tool is the ordinary case: the
- * report says `unavailable`, names the tool and the reason, marks the checks that
- * needed it `skipped` and never claims a pass.
+ * Input bounds (task 085). The export contract caps a PDF at 64 MiB and its
+ * embedded metadata at 256 KiB. Both ceilings are restated here — not imported —
+ * and an input past either ceiling is refused before more than the ceiling plus
+ * one byte is read, so a hostile file is never buffered just to discover it is
+ * too large.
  *
- * Sanitized evidence. The report carries digests, byte counts, the page box, the
- * font rows and per-check verdicts. It never carries a dashboard label, a caption,
- * a snapshot body or a `queryIdentity` value. The evidence record is never
- * written over an input: a destination that resolves to the PDF or the
+ * Typed unavailability (plan 38 §6). Poppler is not installed on every host, so a
+ * missing tool is an ordinary case: the report says `unavailable`, names the tool
+ * and the reason, marks the checks that needed it `skipped` and never claims a
+ * pass.
+ *
+ * Sanitized evidence. The report carries digests, byte counts, the measured page
+ * box, the font rows, the planned layout and per-check verdicts — and keeps the
+ * measured facts apart from the planned ones. It never carries a dashboard label,
+ * a caption, a snapshot body or a `queryIdentity` value. The evidence record is
+ * never written over an input: a destination that resolves to the PDF or the
  * expectation is refused before any write (task 091).
  *
  * Text and positions come from two different Poppler modes, because neither mode
@@ -46,6 +55,7 @@ import {
   PDF_INSPECTION_UNAVAILABLE_MESSAGES,
   PdfInspectionCheckStatuses,
   PdfInspectionOutcomes,
+  PdfRasterTypographyStatuses,
   pdfInspectionEvidence,
   type PdfInspectionArtifactFacts,
   type PdfInspectionCheck,
@@ -53,18 +63,20 @@ import {
   type PdfInspectionFontFacts,
   type PdfInspectionFontRow,
   type PdfInspectionLayoutFacts,
+  type PdfInspectionMeasuredFacts,
+  type PdfInspectionRasterTypographyFacts,
   type PdfInspectionRefusalReason,
   type PdfInspectionReport,
   type PdfInspectionTool,
   type PdfInspectionUnavailable,
   type PdfInspectionUnavailableReason,
 } from './pdfInspectionEvidence.ts'
-import { readInlineInfoValue, type Inflate } from './pdfInlineInfo.ts'
 import {
   fontFamily,
   parsePdfBbox,
   parsePdfFonts,
   parsePdfInfo,
+  splitExtractedLines,
   type PdfBboxPage,
   type PdfInfoFacts,
 } from './pdfPopplerOutput.ts'
@@ -77,6 +89,23 @@ export const INSPECTED_PDF_SNAPSHOT_KEY = 'mkobi.export.snapshot.v1' as const
 /** The content margin of the A3 landscape page, from the export contract. */
 export const INSPECTED_PDF_MARGIN_PT = 24 as const
 
+/**
+ * The largest PDF the export writer can produce: 64 MiB.
+ *
+ * Restated from the export contract (`maxPdfBytes`) rather than imported, for the
+ * same reason the margins are: the inspector is the writer's independent oracle,
+ * and a shared constant would let a symmetric ceiling defect pass unnoticed.
+ */
+export const INSPECTED_PDF_MAX_BYTES = 64 * 1024 * 1024
+
+/**
+ * The largest serialized snapshot the export writer can embed: 256 KiB.
+ *
+ * Restated from the export contract (`maxMetadataBytes`); the expectation that
+ * carries the planned metadata is held to the same ceiling.
+ */
+export const INSPECTED_PDF_MAX_EXPECTATION_BYTES = 256 * 1024
+
 /** What one tool run produced, or why it could not run. */
 export type PdfToolRun =
   | { ok: true; stdout: string }
@@ -88,9 +117,15 @@ export interface PdfInspectionToolRunner {
   run: (tool: PdfInspectionTool, args: readonly string[]) => PdfToolRun
 }
 
-/** The file surface the inspector reads and writes. */
+/**
+ * The file surface the inspector reads and writes.
+ *
+ * `read` is handed the ceiling for the file it is asked to read and must return at
+ * most one byte past it — never the whole file — so an oversized input cannot be
+ * buffered before it is refused.
+ */
 export interface PdfInspectionFiles {
-  read: (path: string) => Uint8Array | null
+  read: (path: string, maxBytes: number) => Uint8Array | null
   /**
    * Write the evidence record. The inputs the report is about are passed along
    * so a port can refuse a destination that resolves to one of them (task 091);
@@ -113,8 +148,6 @@ export interface PdfInspectionInput {
 export interface PdfInspectionEngine {
   tools: PdfInspectionToolRunner
   files: PdfInspectionFiles
-  /** Decompress a `FlateDecode` stream; `node:zlib` at the entry point. */
-  inflate: Inflate
   /** The version line of each tool; empty when it could not be read. */
   versions: Readonly<Partial<Record<PdfInspectionTool, string>>>
 }
@@ -127,10 +160,8 @@ export interface PdfInspectionCaptured {
   pages: readonly PdfBboxPage[]
   /** The `-raw` text, in reading order. */
   text: string
-  /** The decoded snapshot the artifact carries, or `null` when it carries none. */
+  /** The snapshot `pdfinfo -custom` printed, or `null` when it printed none. */
   snapshot: string | null
-  /** Which read produced the snapshot value. */
-  metadataSource: 'pdfinfo' | 'inline'
 }
 
 function sha256Bytes(bytes: Uint8Array): string {
@@ -156,11 +187,18 @@ export function pdfHeaderVersion(bytes: Uint8Array): string | null {
 
 /** The Poppler arguments one tool is always invoked with. */
 const TOOL_ARGS: Readonly<Record<PdfInspectionTool | 'pdftotext_bbox', (path: string) => readonly string[]>> = Object.freeze({
+  // `-custom` replaces the report with the document-information entries, where
+  // the dotted application key is a top-level line — the real interface for the
+  // snapshot. A plain `pdfinfo` run has no page count or page box, so both modes
+  // are read and merged: the report supplies the geometry, `-custom` the metadata.
   pdfinfo: (path) => [path],
   pdffonts: (path) => [path],
   pdftotext: (path) => ['-raw', path, '-'],
   pdftotext_bbox: (path) => ['-bbox-layout', path, '-'],
 })
+
+/** The `pdfinfo -custom` invocation; shares the `pdfinfo` tool slot. */
+const CUSTOM_INFO_ARGS = (path: string): readonly string[] => ['-custom', path]
 
 /**
  * Collect the raw tool output for one PDF and its parsed form.
@@ -169,7 +207,6 @@ const TOOL_ARGS: Readonly<Record<PdfInspectionTool | 'pdftotext_bbox', (path: st
  * built from two of three tools would be indistinguishable from a pass.
  */
 function capture(
-  pdf: Uint8Array,
   pdfPath: string,
   engine: PdfInspectionEngine,
 ): PdfInspectionCaptured | PdfInspectionUnavailable {
@@ -191,6 +228,13 @@ function capture(
   const info = parsePdfInfo(infoOutput)
   if (info === null) return unparseable('pdfinfo')
 
+  // The metadata lives in `-custom` output, which carries no geometry; parse it
+  // separately and keep the report's geometry facts from the plain run.
+  const customOutput = run('pdfinfo', CUSTOM_INFO_ARGS(pdfPath))
+  if (typeof customOutput !== 'string') return customOutput
+  const custom = parsePdfInfo(customOutput)
+  if (custom === null) return unparseable('pdfinfo')
+
   const fontsOutput = run('pdffonts', TOOL_ARGS.pdffonts(pdfPath))
   if (typeof fontsOutput !== 'string') return fontsOutput
   const fonts = parsePdfFonts(fontsOutput)
@@ -204,15 +248,12 @@ function capture(
   const bbox = parsePdfBbox(bboxOutput)
   if (bbox === null) return unparseable('pdftotext')
 
-  const printed = info.info[INSPECTED_PDF_SNAPSHOT_KEY]
-  const snapshot = printed ?? readInlineInfoValue(pdf, INSPECTED_PDF_SNAPSHOT_KEY, engine.inflate)
   return {
-    info,
+    info: { ...info, info: custom.info },
     fonts,
     pages: bbox.pages,
     text,
-    snapshot,
-    metadataSource: printed === undefined ? 'inline' : 'pdfinfo',
+    snapshot: custom.info[INSPECTED_PDF_SNAPSHOT_KEY] ?? null,
   }
 }
 
@@ -277,7 +318,6 @@ export function clippedWordCount(page: PdfBboxPage, widthPt: number, heightPt: n
  */
 export function evaluatePdfChecks(
   captured: PdfInspectionCaptured,
-  artifact: PdfInspectionArtifactFacts,
   layout: PdfInspectionLayoutFacts,
 ): PdfInspectionCheck[] {
   const { info, fonts, pages } = captured
@@ -294,13 +334,15 @@ export function evaluatePdfChecks(
     Math.abs(info.pageSizePt.width - expected.width) <= layout.tolerancePt &&
     Math.abs(info.pageSizePt.height - expected.height) <= layout.tolerancePt
   const landscape = info.pageSizePt !== null && info.pageSizePt.width > info.pageSizePt.height
+  // The measured values and the planned values are named apart in the detail, so
+  // a reader can tell what Poppler read from what the plan intended.
   const geometryDetail = {
-    width_pt: info.pageSizePt?.width ?? null,
-    height_pt: info.pageSizePt?.height ?? null,
-    expected_width_pt: expected.width,
-    expected_height_pt: expected.height,
+    measured_width_pt: info.pageSizePt?.width ?? null,
+    measured_height_pt: info.pageSizePt?.height ?? null,
+    measured_landscape: landscape,
+    planned_width_pt: expected.width,
+    planned_height_pt: expected.height,
     tolerance_pt: layout.tolerancePt,
-    landscape,
   }
   checks.push(
     withinSize && landscape
@@ -328,7 +370,7 @@ export function evaluatePdfChecks(
       : failed('fonts_set', 'font_set_mismatch', { undeclared_families: undeclared.join(',') }),
   )
 
-  const lines = captured.text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0)
+  const lines = splitExtractedLines(captured.text)
   const digest = extractedTextDigest(lines)
   checks.push(
     digest === layout.expectedTextSha256
@@ -358,7 +400,9 @@ export function evaluatePdfChecks(
   )
 
   const snapshotSha = captured.snapshot === null ? null : sha256Bytes(new TextEncoder().encode(captured.snapshot))
-  const snapshotDetail = { source: captured.metadataSource, bytes: captured.snapshot === null ? null : new TextEncoder().encode(captured.snapshot).length, sha256: snapshotSha }
+  // The snapshot always comes from `pdfinfo -custom` now that the object-graph
+  // fallback is retired (task 085), so the source is the real interface.
+  const snapshotDetail = { source: 'pdfinfo_custom', bytes: captured.snapshot === null ? null : new TextEncoder().encode(captured.snapshot).length, sha256: snapshotSha }
   checks.push(
     snapshotSha === null
       ? failed('snapshot', 'snapshot_missing', snapshotDetail)
@@ -367,9 +411,6 @@ export function evaluatePdfChecks(
         : failed('snapshot', 'snapshot_mismatch', { ...snapshotDetail, expected_sha256: layout.snapshotSha256 }),
   )
 
-  // The artifact facts are carried in the report's own block; the parameter is
-  // accepted so callers cannot forget to measure the file before checking it.
-  void artifact
   return checks
 }
 
@@ -381,8 +422,20 @@ function emptyArtifact(
   path: string,
   versions: PdfInspectionArtifactFacts['toolVersions'] = {},
 ): PdfInspectionArtifactFacts {
-  return { path, fileSha256: null, fileBytes: null, pdfVersion: null, pageCount: null, pageSizePt: null, toolVersions: versions }
+  return { path, fileSha256: null, fileBytes: null, pdfVersion: null, toolVersions: versions }
 }
+
+/** No measurement yet: every measured field is `null` until a tool reports it. */
+function emptyMeasured(): PdfInspectionMeasuredFacts {
+  return { pageCount: null, pageSizePt: null, landscape: null }
+}
+
+/** The fixed record that the raster type size is not measured by this inspection. */
+const UNMEASURED_RASTER_TYPOGRAPHY: PdfInspectionRasterTypographyFacts = Object.freeze({
+  status: PdfRasterTypographyStatuses.Unverified,
+  measuredFontFloorPt: null,
+  requiredGate: 'G-EXPORT',
+})
 
 function emptyLayout(): PdfInspectionLayoutFacts {
   return {
@@ -476,6 +529,7 @@ function refusal(
   reason: PdfInspectionRefusalReason,
   artifact: PdfInspectionArtifactFacts,
   layout: PdfInspectionLayoutFacts,
+  measured: PdfInspectionMeasuredFacts = emptyMeasured(),
 ): PdfInspectionReport {
   return {
     kind: 'pdf',
@@ -483,8 +537,10 @@ function refusal(
     reason,
     message: PDF_INSPECTION_REFUSAL_MESSAGES[reason],
     artifact,
+    measured,
     fonts: emptyFonts(),
     layoutExpected: layout,
+    rasterTypography: UNMEASURED_RASTER_TYPOGRAPHY,
     checks: [],
   }
 }
@@ -498,12 +554,40 @@ function aliasRefusal(role: InspectionInputRole, artifact: PdfInspectionArtifact
 }
 
 /**
+ * Read one input under its ceiling.
+ *
+ * The port is told the ceiling, so it can stop at the ceiling plus one byte
+ * instead of loading a hostile file. A read that returns more than one byte past
+ * the ceiling is a port contract violation and is treated as oversized, never
+ * truncated into a silent pass. The reported byte count is the truncated length,
+ * which is the only size this module ever sees for an oversized file.
+ */
+function readBounded(
+  files: PdfInspectionFiles,
+  path: string,
+  ceiling: number,
+  tooLarge: PdfInspectionRefusalReason,
+  unreadable: PdfInspectionRefusalReason,
+): { ok: true; bytes: Uint8Array } | { ok: false; reason: PdfInspectionRefusalReason; bytes: number | null } {
+  let bytes: Uint8Array | null
+  try {
+    bytes = files.read(path, ceiling)
+  } catch {
+    return { ok: false, reason: unreadable, bytes: null }
+  }
+  if (bytes === null) return { ok: false, reason: unreadable, bytes: null }
+  // Refuse before the bytes are parsed: one byte past the ceiling is already too large.
+  if (bytes.length > ceiling) return { ok: false, reason: tooLarge, bytes: bytes.length }
+  return { ok: true, bytes }
+}
+
+/**
  * Inspect one exported dashboard PDF against its plan's expectation.
  *
  * Never throws for an artifact defect and never throws for a missing tool: an
- * unreadable file, a malformed expectation, a wrong page count, a non-embedded
- * font, clipped or missing text and a snapshot mismatch are typed outcomes. Only
- * an unwritable evidence path raises.
+ * unreadable file, an oversized file, a malformed or oversized expectation, a
+ * wrong page count, a non-embedded font, clipped or missing text and a snapshot
+ * mismatch are typed outcomes. Only an unwritable evidence path raises.
  *
  * An evidence destination that resolves to the PDF or the expectation is refused
  * before any tool runs and before any write, so neither an unavailable verdict
@@ -538,49 +622,52 @@ function inspectionInputs(input: PdfInspectionInput): readonly InspectionInput[]
 }
 
 function classify(input: PdfInspectionInput, engine: PdfInspectionEngine): PdfInspectionReport {
-  const pdf = (() => {
-    try {
-      return engine.files.read(input.pdfPath)
-    } catch {
-      return null
-    }
-  })()
-  if (pdf === null) return refusal('unreadable_pdf', emptyArtifact(input.pdfPath, engine.versions), emptyLayout())
-
   const artifact = emptyArtifact(input.pdfPath, engine.versions)
-  artifact.fileSha256 = sha256Bytes(pdf)
-  artifact.fileBytes = pdf.length
-  artifact.pdfVersion = pdfHeaderVersion(pdf)
+  const pdf = readBounded(engine.files, input.pdfPath, INSPECTED_PDF_MAX_BYTES, 'pdf_too_large', 'unreadable_pdf')
+  if (!pdf.ok) {
+    // An oversized PDF still records the truncated size the port returned, so the
+    // refusal is evidence rather than a bare error.
+    if (pdf.reason === 'pdf_too_large') artifact.fileBytes = pdf.bytes
+    return refusal(pdf.reason, artifact, emptyLayout())
+  }
+  artifact.fileSha256 = sha256Bytes(pdf.bytes)
+  artifact.fileBytes = pdf.bytes.length
+  artifact.pdfVersion = pdfHeaderVersion(pdf.bytes)
   if (artifact.pdfVersion === null) return refusal('not_pdf', artifact, emptyLayout())
 
-  const expectationText = (() => {
-    try {
-      return engine.files.read(input.expectationPath)
-    } catch {
-      return null
-    }
-  })()
-  if (expectationText === null) return refusal('unreadable_expectation', artifact, emptyLayout())
-  const layout = parsePdfExpectation(new TextDecoder().decode(expectationText))
+  const expectation = readBounded(
+    engine.files,
+    input.expectationPath,
+    INSPECTED_PDF_MAX_EXPECTATION_BYTES,
+    'expectation_too_large',
+    'unreadable_expectation',
+  )
+  if (!expectation.ok) return refusal(expectation.reason, artifact, emptyLayout())
+  const layout = parsePdfExpectation(new TextDecoder().decode(expectation.bytes))
   if (layout === null) return refusal('malformed_expectation', artifact, emptyLayout())
 
-  const captured = capture(pdf, input.pdfPath, engine)
+  const captured = capture(input.pdfPath, engine)
   if (!('text' in captured)) {
     return {
       kind: 'pdf',
       outcome: PdfInspectionOutcomes.Unavailable,
       unavailable: captured,
       artifact,
+      measured: emptyMeasured(),
       fonts: emptyFonts(),
       layoutExpected: layout,
+      rasterTypography: UNMEASURED_RASTER_TYPOGRAPHY,
       checks: skippedChecks([captured]),
     }
   }
 
-  artifact.pageCount = captured.info.pages
-  artifact.pageSizePt = captured.info.pageSizePt
+  const measured: PdfInspectionMeasuredFacts = {
+    pageCount: captured.info.pages,
+    pageSizePt: captured.info.pageSizePt,
+    landscape: captured.info.pageSizePt === null ? null : captured.info.pageSizePt.width > captured.info.pageSizePt.height,
+  }
   if (captured.info.pdfVersion !== null) artifact.pdfVersion = captured.info.pdfVersion
-  const checks = evaluatePdfChecks(captured, artifact, layout)
+  const checks = evaluatePdfChecks(captured, layout)
   const firstFailure = checks.find((entry) => entry.status === PdfInspectionCheckStatuses.Fail)
   const outcome = firstFailure === undefined ? PdfInspectionOutcomes.Pass : PdfInspectionOutcomes.Refusal
   return {
@@ -590,8 +677,10 @@ function classify(input: PdfInspectionInput, engine: PdfInspectionEngine): PdfIn
       ? {}
       : { reason: firstFailure.reason, message: PDF_INSPECTION_REFUSAL_MESSAGES[firstFailure.reason] }),
     artifact,
+    measured,
     fonts: fontFacts(captured.fonts, layout.expectedFonts),
     layoutExpected: layout,
+    rasterTypography: UNMEASURED_RASTER_TYPOGRAPHY,
     checks,
   }
 }

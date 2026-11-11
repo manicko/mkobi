@@ -9,8 +9,8 @@ depends_on:
   - "031"
   - "032"
   - "038"
-source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
-source_section: Ready batch
+source_reference: .ai/plans/codex/39-theiss-batch-081-088-review.md
+source_section: Next batch
 description: "Prepare the independent PDF checks before actual browser export is accepted."
 files:
   - path: frontend/src/features/dashboards/ui/managed/managedDashboardPdf.test.ts
@@ -87,3 +87,86 @@ completion:
   notes:
     - "poppler-utils was NOT added to any Dockerfile (every FROM is digest-pinned). The operator installs Poppler on PATH or sets MKOBI_POPPLER_BIN and records pdfinfo/pdffonts/pdftotext -v as evidence; the version lines are captured into artifact.tool_versions when the tools run."
     - "pdftoppm is intentionally not required: pdfinfo + pdffonts + pdftotext cover all four defect classes."
+
+codex_review:
+  reviewed_candidate: 8d82917b plus recorded working-tree corrections
+  verdict: reopened
+  original_source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
+  evidence_reference: .ai/plans/codex/39-theiss-batch-081-088-review.md
+  reason: No actual complete Poppler inspection passed; parser tests use shaped output.
+revision_instructions:
+- Run the real pdfmake fixture against actual pdfinfo, pdffonts and pdftotext binaries. Record their
+  versions and tool source or artifact identity in sanitized evidence. Use an operator tools directory
+  or transient verification environment without changing production images.
+- Use pdfinfo -custom for the real metadata layout. On this host it prints mkobi.export.snapshot.v1
+  as a top-level key without an Info header. Match the parser to captured real stdout and retire the
+  handwritten pdfInlineInfo object/stream parser if it has no remaining supported use.
+- Require an actual passing inspection of the real fixture, then real defect fixtures or captures for
+  wrong page count, font refusal, clipped or missing labels and mismatched snapshot. Keep shaped-output
+  unit tests as parser tests and label them accurately.
+- Keep file input and expectation reads bounded to the established export contracts. Refuse an oversized
+  PDF before reading more than 64 MiB plus one byte and an oversized metadata expectation before unbounded
+  parsing. Keep Poppler execution timeout and output limits finite.
+- Separate measured artifact geometry and font facts from planned raster text size. Record any unverified
+  raster typography explicitly for the final browser/captured-placement gate. Do not label expected
+  label_pt as a measured font floor.
+
+# ---------------------------------------------------------------------------
+# Codex-review remediation record (implementor, 2026-11-11)
+# Attribution: DeepSeek V4.1 Flash, extending the 8d82917b baseline.
+# ---------------------------------------------------------------------------
+remediation:
+  attribution: "DeepSeek V4.1 Flash (implementor), 2026-11-11, extending 8d82917b"
+  addresses: ".ai/plans/codex/39-theiss-batch-081-088-review.md L13/L41/L54; roadmap 40 §2.5 and §3.1"
+  environment:
+    install: "scoop install poppler (user-scoped, no system-wide change); package poppler 26.09.0-0"
+    version_lines:
+      pdfinfo: "pdfinfo version 26.09.0"
+      pdffonts: "pdffonts version 26.09.0"
+      pdftotext: "pdftotext version 26.09.0"
+    tool_source: "C:\\Users\\Om\\scoop\\shims\\pdfinfo.exe (PATH; MKOBI_POPPLER_BIN unset)"
+  real_end_to_end:
+    fixture_command: "node frontend/scripts/generate-managed-pdf-fixture.mjs --out .ai/tmp/pdf-probe-085/fix.pdf --expect .ai/tmp/pdf-probe-085/fix.expect.json"
+    fixture: "bytes=21403 pages=4 labels=4 (real bundled Roboto-Regular + Roboto-Medium from pdfmake)"
+    inspect_command: "node frontend/scripts/inspect-managed-dashboard-pdf.mjs --pdf .ai/tmp/pdf-probe-085/fix.pdf --expect .ai/tmp/pdf-probe-085/fix.expect.json --evidence .ai/tmp/pdf-probe-085/fix.inspection.json"
+    stdout: "outcome=pass sha256=09ef6de9bbd17a69961d6d0ee5c43db8edbe9f94c5f02b7418fb42f296fa8382 bytes=21403 pdf_version=1.3 measured_pages=4 measured_box=1190.55x841.89 checks=9"
+    exit_code: 0
+    checks: "page_count, page_geometry, fonts_embedded, fonts_declared, fonts_set, text, labels, clipping, snapshot — all pass"
+    snapshot_source: "pdfinfo_custom (no inline fallback)"
+    measured_fonts: "BZZZZZ+Roboto-Medium emb=yes sub=yes; CZZZZZ+Roboto-Regular emb=yes sub=yes"
+    before_fix: "The same run on 8d82917b exited 1 with font_not_embedded, fonts_declared, text and labels failing — proof the recorded-shape twin had never exercised real output."
+  defects_found_by_the_real_run:
+    - "pdfPopplerOutput.parsePdfFonts split rows on runs of two-or-more spaces; a real row is 'CZZZZZ+Roboto-Regular ... CID TrueType  Identity-H  yes ...' where the single space inside 'CID TrueType' and variable-width columns collapsed the emb/sub/uni columns, so zero font rows parsed. Rewritten to read each cell at the header's own column offset."
+    - "The extracted-text splitter only split on CR/LF, but pdftotext separates pages with a form feed and writes no newline before it, so two drawn lines merged and both the document digest and the label search failed. splitExtractedLines now treats \f as a line break."
+    - "Snapshot extraction relied on an 'Info:' block; the real pdfinfo -custom prints the dotted key as a top-level line with no header (Codex 39 L54). The parser now reads top-level dotted keys; pdfInlineInfo.ts was retired because -custom removed its last use."
+  input_bounds:
+    style: "Typed constants mirroring the export-contract ceilings, restated (not imported): INSPECTED_PDF_MAX_BYTES = 64 MiB, INSPECTED_PDF_MAX_EXPECTATION_BYTES = 256 KiB (mirrors 090's inspectionLimits.ts style)."
+    pdf_ceiling:
+      limit_bytes: 67108864
+      boundary_over: "67108865 (64 MiB + 1): refused pdf_too_large, exit 1, evidence bytes=67108865; the port read asked for exactly ceiling+1 bytes (unit test asserts the read size)"
+      boundary_at: "67108864 (exactly 64 MiB): not refused for size — parsed, then unavailable (synthetic zero-filled body is not a real PDF); the inclusive bound holds"
+    expectation_ceiling:
+      limit_bytes: 262144
+      boundary_over: "262230 bytes: refused expectation_too_large, exit 1"
+      boundary_at: "exactly 262144 bytes: accepted for size (unit test)"
+    poppler_limits: "per-run 60 s timeout retained; stdout capped at 16 MiB (TOOL_MAX_OUTPUT_BYTES); an over-cap stdout is output_unparseable, never buffered unbounded"
+  measured_vs_planned:
+    measured: "report.measured.geometry {page_count, page_size_pt, landscape} and report.fonts — what Poppler read"
+    planned: "report.layoutExpected {page_count, page_size_pt, tolerance_pt, expected_fonts, blocks[].label_pt, expected_labels[].label_pt} — what the plan intended"
+    raster: "report.rasterTypography {status: unverified, measured_font_floor_pt: null, required_gate: G-EXPORT} — the planned label_pt (9.9973125) is never reported as a measured font floor"
+  parser_test_relabelling:
+    policy: "The shaped-stdout cases are now grouped under 'PARSER TESTS: Poppler output parsers' and documented as parser tests; the positive case was removed from them and replaced by the gated real run 'REAL POPPLER: the fixture passes the actual toolchain'."
+    real_gated: "4 real cases, skipped unless pdfinfo+pdffonts+pdftotext all resolve"
+    checker_cases: "defect cases kept as 'checker tests' (bounds, verdicts, sanitizer) driven by the callable"
+  preserved:
+    - "091 alias refusal: all six evidence-destination tests still pass; the exact-path guard and port identity check are unchanged."
+    - "092 availability matrix: no-Poppler (exit 2, pdfinfo), pdfinfo-only shim (exit 2, pdffonts), complete-toolchain smoke — all unchanged; the smoke now exercises the real pass."
+  test_results:
+    inspection_baseline_before: "2 files / 80 tests passed on bee751b0"
+    inspection_after: "2 files / 94 tests passed (52 PDF, 42 PNG)"
+    dashboards_suite: "32 files / 690 tests passed (1150 s; the 19 pre-existing .tsx component tests dominate import time — unchanged by this task)"
+    lint: "npm --prefix frontend run lint · exit 0, no findings"
+    build: "npm --prefix frontend run build (tsc -b + vite build) · exit 0"
+  notes:
+    - "No production writer/planner import was added to the oracle; the independence test's import allow-list is updated to drop the retired module."
+    - "Poppler remains out of every Dockerfile; the version lines above are host evidence, recorded as required by roadmap §3.1."
