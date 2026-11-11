@@ -15,6 +15,10 @@
  *   `queryIdentity` value stay out of the report by construction.
  * - Every filesystem operation arrives through {@link PngInspectionFiles}, so
  *   the only Node import of the module is the SHA-256 primitive.
+ * - The inputs are bounded by the export contract's own ceilings — one encoded
+ *   PNG at 12 MiB, one expected snapshot at 256 KiB, one image at 16,777,216
+ *   pixels — and each is refused before the bytes are hashed or decoded
+ *   (`inspectionLimits.ts`, task 090).
  * - The evidence record is never written over an input: an evidence
  *   destination that resolves to the PNG or the expected snapshot is refused
  *   before any write (task 091, vocabulary in `inspectionInputs.ts`).
@@ -22,7 +26,17 @@
  * The two constants below restate the export contract the writer addresses the
  * artifact by. They are declared here, not imported, for the same reason the
  * CRC table is: a shared constant would let a symmetric defect pass unnoticed.
+ *
+ * The three input ceilings of task 090 live in `inspectionLimits.ts` for the
+ * same independence reason; they are re-exported here because callers reach the
+ * contract through this module.
  */
+
+export {
+  INSPECTED_MAX_DECODED_PIXELS,
+  INSPECTED_MAX_ENCODED_BYTES,
+  INSPECTED_MAX_SNAPSHOT_BYTES,
+} from './inspectionLimits.ts'
 
 import { createHash } from 'node:crypto'
 
@@ -40,6 +54,11 @@ import {
   decodeItxt,
   type DecodedChunk,
 } from './pngChunks.ts'
+import {
+  INSPECTED_MAX_DECODED_PIXELS,
+  INSPECTED_MAX_ENCODED_BYTES,
+  INSPECTED_MAX_SNAPSHOT_BYTES,
+} from './inspectionLimits.ts'
 import {
   PNG_INSPECTION_REFUSAL_MESSAGES,
   PngInspectionOutcomes,
@@ -80,6 +99,11 @@ export interface PngInspectionInput {
  * Both implementations (the Node entry and the vitest twin) satisfy it with
  * `node:fs`, so the inspector itself never imports a filesystem module and a
  * test can feed bytes straight from memory when a path would only add noise.
+ *
+ * A real port reads at most `boundedReadBytes(ceiling)` bytes, so a file that
+ * grows after its size check cannot turn into an unbounded allocation. The
+ * callable does not trust the port: it refuses a buffer over the ceiling itself,
+ * before hashing it or walking its chunk table (task 090).
  *
  * `writeText` also receives the inputs the report is about, so a port can refuse
  * a destination that resolves to one of them (task 091). The inspector refuses
@@ -213,13 +237,61 @@ function keywordOf(chunk: DecodedChunk): string | null {
   return new TextDecoder('iso-8859-1').decode(chunk.data.slice(0, end))
 }
 
-/** The bytes of the file, or `null` when it cannot be read. */
-function readBytes(files: PngInspectionFiles, path: string): Uint8Array | null {
+/** One read of an inspected input. */
+type InputRead =
+  | { ok: true; bytes: Uint8Array }
+  | { ok: false; refusal: PngInspectionRefusalReason }
+
+/**
+ * Read one inspected input at its own ceiling.
+ *
+ * A port that bounds the read reports an oversize with a typed error, which is
+ * the ceiling's refusal here. Any other failure is the unreadable-input
+ * refusal. A port that hands back more than the ceiling is refused below, in
+ * `classify`, before its digest or chunk table is ever touched.
+ */
+function readInput(
+  files: PngInspectionFiles,
+  path: string,
+  ceiling: number,
+  unreadable: PngInspectionRefusalReason,
+  oversize: PngInspectionRefusalReason,
+): InputRead {
+  let bytes: Uint8Array | null
   try {
-    return files.read(path)
-  } catch {
-    return null
+    bytes = files.read(path)
+  } catch (error) {
+    return { ok: false, refusal: isOversize(error) ? oversize : unreadable }
   }
+  if (bytes === null) return { ok: false, refusal: unreadable }
+  if (bytes.length > ceiling) return { ok: false, refusal: oversize }
+  return { ok: true, bytes }
+}
+
+/**
+ * Whether a port reported that a read was bounded and the input is over it.
+ *
+ * The callable never relies on this flag alone — it also compares the length it
+ * received — but a port that refuses to read the body at all must still produce
+ * the ceiling's typed refusal rather than an unreadable-file one.
+ */
+function isOversize(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'inspection_input_too_large'
+}
+
+/**
+ * Whether `width` × `height` stays inside the decoded-pixel ceiling.
+ *
+ * The comparison divides instead of multiplying, so no intermediate product
+ * exists that could overflow or lose precision: `height` is bounded by
+ * `floor(ceiling / width)`. A zero dimension is invalid per the PNG
+ * specification, and it would also divide by zero, so it fails closed here.
+ */
+function pixelsWithinCeiling(width: number, height: number): boolean {
+  if (!Number.isInteger(width) || !Number.isInteger(height)) return false
+  if (width <= 0 || height <= 0) return false
+  if (width > INSPECTED_MAX_DECODED_PIXELS) return false
+  return height <= Math.floor(INSPECTED_MAX_DECODED_PIXELS / width)
 }
 
 /**
@@ -265,17 +337,28 @@ function inspectionInputs(input: PngInspectionInput): readonly InspectionInput[]
   ]
 }
 
-/** Build the report without writing it. */
+/**
+ * Build the report without writing it.
+ *
+ * The three input ceilings of task 090 are decided cheapest first: each input's
+ * byte size as it is read, then — after the chunk table is framed but before
+ * the metadata is decoded — the pixel count the header declares. An oversized
+ * buffer is refused before its digest is computed, so no bound is ever spent on
+ * it, whichever half of the port produced it.
+ */
 function classify(input: PngInspectionInput, files: PngInspectionFiles): PngInspectionReport {
-  const png = readBytes(files, input.pngPath)
-  if (png === null) return refusal('unreadable_png', {})
-  const expected = readBytes(files, input.expectedSnapshotPath)
-  if (expected === null) {
-    return refusal('unreadable_expected_snapshot', {
+  const pngRead = readInput(files, input.pngPath, INSPECTED_MAX_ENCODED_BYTES, 'unreadable_png', 'png_limit')
+  if (!pngRead.ok) return refusal(pngRead.refusal, {})
+  const png = pngRead.bytes
+
+  const expectedRead = readInput(files, input.expectedSnapshotPath, INSPECTED_MAX_SNAPSHOT_BYTES, 'unreadable_expected_snapshot', 'snapshot_limit')
+  if (!expectedRead.ok) {
+    return refusal(expectedRead.refusal, {
       artifact: { ...emptyArtifact(input.pngPath), fileSha256: sha256(png), fileBytes: png.length },
       snapshot: { ...emptySnapshot() },
     })
   }
+  const expected = expectedRead.bytes
 
   const artifact: PngInspectionArtifact = {
     ...emptyArtifact(input.pngPath),
@@ -296,6 +379,9 @@ function classify(input: PngInspectionInput, files: PngInspectionFiles): PngInsp
     artifact.heightPx = header.heightPx
     artifact.bitDepth = header.bitDepth
     artifact.colourType = header.colourType
+  }
+  if (header !== null && !pixelsWithinCeiling(header.widthPx, header.heightPx)) {
+    return refusal('pixel_limit', withArtifact)
   }
 
   if (chunkOrderDefect(artifact.chunkTypes)) return refusal('chunk_order', withArtifact)

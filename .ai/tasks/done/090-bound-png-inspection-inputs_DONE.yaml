@@ -1,0 +1,101 @@
+id: '090'
+title: Bound PNG inspection before reading and decoding inputs
+roadmap_milestone: DV2-4
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: ['084']
+source_reference: .ai/plans/codex/39-theiss-batch-081-088-review.md
+source_section: Next batch
+files:
+  - path: frontend/scripts/inspect-managed-chart-png.mjs
+  - path: frontend/src/features/dashboards/inspection/png/inspectManagedChartPng.ts
+  - path: frontend/src/features/dashboards/inspection/png/inspectionEvidence.ts
+  - path: frontend/src/features/dashboards/inspection/png/inspectionLimits.ts
+  - path: frontend/src/features/dashboards/inspection/png/inspectManagedChartPng.test.ts
+changes:
+  - Enforce the existing managed export ceilings of 12 MiB per encoded PNG, 256 KiB per snapshot and 16,777,216 decoded pixels. Keep their values independent of the production writer for oracle independence.
+  - Replace unbounded readFileSync input reads with bounded reads through the existing file port. Read at most the permitted size plus one byte, including when a file grows after the initial size check. Reject oversized in-memory input before hashing or chunk traversal as well.
+  - Return typed sanitized refusals through the existing evidence and CLI exit contract. Keep the current valid-artifact checks and production exporter unchanged.
+acceptance_criteria:
+  - Boundary-sized inputs remain supported. A PNG or snapshot one byte over its ceiling and an IHDR over the pixel ceiling are refused deterministically.
+  - A growing input cannot cause an unbounded allocation. Tests observe the read bound and prove refusal occurs before chunk decoding or hashing oversized input.
+  - The real 084 fixture still passes with its matching chart ID and snapshot.
+tests_to_run:
+  - Run the PNG inspector and managedPngMetadata tests, then the actual inspect:png CLI against the retained synthetic fixture.
+evidence:
+  completed_at: '2026-11-11'
+  implementation: >-
+    The three export ceilings are restated in a new leaf module,
+    frontend/src/features/dashboards/inspection/png/inspectionLimits.ts
+    (INSPECTED_MAX_ENCODED_BYTES = 12 * 1024 * 1024,
+    INSPECTED_MAX_SNAPSHOT_BYTES = 256 * 1024,
+    INSPECTED_MAX_DECODED_PIXELS = 16_777_216). It imports nothing, so the
+    callable and the CLI entry share one declaration without either gaining a
+    production import; a test asserts the module and the inspector name neither
+    managedDashboardExport nor MANAGED_EXPORT_LIMITS. inspectionEvidence.ts
+    gained three typed refusals — png_limit, snapshot_limit and pixel_limit —
+    with messages that name the ceiling and quote no artifact content.
+    inspectManagedChartPng.ts reads each input through a typed readInput that
+    turns a port's inspection_input_too_large error and any over-ceiling buffer
+    into the input's refusal before hashing or chunk traversal, and refuses a
+    header whose width × height exceeds the pixel ceiling using division
+    (floor(ceiling / width)) so no product can overflow and a zero dimension
+    fails closed. inspect-managed-chart-png.mjs replaced
+    `read: (path) => readFileSync(path)` with a bounded read: statSync first,
+    refuse an over-ceiling size without opening the file, then read at most
+    ceiling + 1 bytes through a file handle and refuse again if the byte count
+    it actually got is over the ceiling (a file that grew after the stat).
+    Known-file ceilings are passed to the port per inspected path.
+  boundary_results:
+    encoded_png:
+      at_ceiling: >-
+        12 * 1024 * 1024 bytes: accepted through the callable and the CLI
+        (read fully, bytes=12582912 in the evidence line, then the ordinary
+        framing verdict — png_limit never fires).
+      over_ceiling: >-
+        12 * 1024 * 1024 + 1 bytes: refused as png_limit on both the callable
+        (nodeBoundedFiles, and a port that refuses the read) and the real CLI
+        (`reason=png_limit sha256=null bytes=null`, exit 1). The null digest and
+        byte count prove the body was never read.
+    snapshot:
+      at_ceiling: '256 * 1024 bytes: read (verdict then proceeds to the snapshot comparison).'
+      over_ceiling: >-
+        256 * 1024 + 1 bytes: refused as snapshot_limit on both the callable and
+        the real CLI (`reason=snapshot_limit snapshot_sha256=null snapshot_matches=false`, exit 1).
+    decoded_pixels:
+      at_ceiling: >-
+        4096 × 4096 = 16,777,216: the pixel guard passes; the callable and the
+        CLI both report widthPx/heightPx 4096 × 4096 and continue the
+        valid-artifact checks.
+      over_ceiling: >-
+        4096 × 4097 = 16,781,312: refused as pixel_limit through the callable
+        and the real CLI (`reason=pixel_limit size=4096x4097
+        itxt_occurrences=0`, exit 1) — the header is read, the metadata never is.
+      overflow_prone: >-
+        0xffff × 0xffff, 0xffffffff × 2, 0 × 4096 and 4096 × 0 are all refused
+        as pixel_limit; the guard divides, so no 32-bit wrap can turn an
+        over-ceiling image into a small one.
+    growing_file: >-
+      A port that returns the ceiling + 1 bytes for a file that measured fine is
+      refused as png_limit with no digest and no chunk table, and the
+      CLI read is bounded at ceiling + 1 with a post-read re-check, so a file
+      that grows between statSync and readSync cannot be accepted.
+  oracle_independence: >-
+    The existing allow-list test now admits ./inspectionLimits.ts (a module with
+    no import of its own) and the new test proves the ceilings are declared in
+    the oracle, not imported from the production writer. The production
+    exporter is unchanged.
+  quality_gates:
+    tests: >-
+      `npm --prefix frontend run test -- src/features/dashboards/inspection
+      --coverage.enabled=false --maxWorkers=1`: 79 passed, 1 skipped (80). The
+      baseline from 7f8b42a2 was 69 passed, 1 skipped (70); the ten new tests are
+      the nine bound tests plus the "declares the ceilings itself" guard. The
+      focused run including managedPngMetadata.test.ts: 104 passed, 1 skipped (105).
+    lint: '`npm --prefix frontend run lint`: clean.'
+    build: '`npm --prefix frontend run build`: succeeded (only the pre-existing chunk-size warnings).'
+  agent_notes: >-
+    The production exporter and the 091 alias behaviour are untouched; the
+    PNG inspector remains the writer's independent oracle.

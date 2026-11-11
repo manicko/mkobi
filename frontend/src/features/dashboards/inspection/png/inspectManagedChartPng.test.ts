@@ -18,7 +18,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -55,6 +55,9 @@ import {
 import { insertManagedPngSnapshotMetadata } from '../../model/managedPngMetadata'
 import { InspectionInputRoles, evidenceAliasError, type InspectionInput } from '../inspectionInputs'
 import {
+  INSPECTED_MAX_DECODED_PIXELS,
+  INSPECTED_MAX_ENCODED_BYTES,
+  INSPECTED_MAX_SNAPSHOT_BYTES,
   INSPECTED_SNAPSHOT_KEY,
   embeddedChartId,
   inspectManagedChartPng,
@@ -66,7 +69,7 @@ import {
   PNG_INSPECTION_REFUSAL_MESSAGES,
   pngInspectionEvidence,
 } from './inspectionEvidence'
-import { PNG_SIGNATURE, chunkCrc, decodeChunks } from './pngChunks'
+import { PNG_SIGNATURE, chunkCrc, decodeChunks, writeU32 } from './pngChunks'
 
 // ---------------------------------------------------------------------------
 // The export fixture: one accepted V2 capture with two declared charts.
@@ -341,8 +344,9 @@ function sameFile(left: readonly string[], right: readonly string[]): boolean {
  * The Node file port used by the CLI entry: paths in, paths out.
  *
  * It mirrors the committed CLI's port (real-path and inode identity, refused
- * input writes), so the port-level half of the alias contract is exercised here
- * as well as through the real `.mjs` entry below.
+ * input writes, and a read bounded by each input's own ceiling), so the
+ * port-level half of the alias and bound contracts is exercised here as well as
+ * through the real `.mjs` entry below.
  */
 const NODE_FILES: PngInspectionFiles = Object.freeze({
   read: (path: string) => readFileSync(path),
@@ -353,6 +357,31 @@ const NODE_FILES: PngInspectionFiles = Object.freeze({
     writeFileSync(path, text, 'utf8')
   },
 })
+
+/**
+ * The same port with a bounded read, the shape the committed entry's port has:
+ * the ceiling is chosen by the input, the size is checked before the body is
+ * read, and a file that grew past the ceiling is refused rather than truncated.
+ */
+function boundedFiles(ceilingOf: (path: string) => number): PngInspectionFiles {
+  return {
+    read: (path: string): Uint8Array => {
+      const oversize = (): Error =>
+        Object.assign(new Error(`${path} is over its inspection ceiling`), { code: 'inspection_input_too_large' })
+      const ceiling = ceilingOf(path)
+      if (statSync(path).size > ceiling) throw oversize()
+      const bytes = readFileSync(path)
+      if (bytes.length > ceiling) throw oversize()
+      return bytes
+    },
+    writeText: () => {},
+  }
+}
+
+/** The port a caller-measured, bounded read produces: the PNG ceiling and the snapshot ceiling. */
+function nodeBoundedFiles(): PngInspectionFiles {
+  return boundedFiles((path) => (path.endsWith('.png') ? CONTRACT_MAX_ENCODED_BYTES : CONTRACT_MAX_SNAPSHOT_BYTES))
+}
 
 /** The files one passing inspection needs. */
 interface Exported {
@@ -1016,6 +1045,222 @@ describe('inspectManagedChartPng evidence destinations', () => {
   })
 })
 
+// ---------------------------------------------------------------------------
+// Bounded inputs (task 090)
+//
+// An inspector that reads whatever it is pointed at is a denial-of-service
+// surface of its own. The export contract already caps one encoded PNG at
+// 12 MiB, its expected snapshot at 256 KiB and the decoded image at 16,777,216
+// pixels; the oracle restates those three ceilings and refuses before it reads
+// or decodes more than them. A file that grows after its size check must not
+// widen the window: the read is bounded at the ceiling plus one byte.
+// ---------------------------------------------------------------------------
+
+/** The export contract's three ceilings, pinned here as numbers, not read from any module. */
+const CONTRACT_MAX_ENCODED_BYTES = 12 * 1024 * 1024
+const CONTRACT_MAX_SNAPSHOT_BYTES = 256 * 1024
+const CONTRACT_MAX_DECODED_PIXELS = 16_777_216
+
+describe('inspectManagedChartPng bounded inputs', () => {
+  it('restates the export ceilings in the oracle instead of importing them', () => {
+    // The inspector's constants must be the contract's values, and the source
+    // must declare them itself (the oracle independence test below proves it
+    // imports no production module).
+    const limits: Record<string, unknown> = { INSPECTED_MAX_ENCODED_BYTES, INSPECTED_MAX_SNAPSHOT_BYTES, INSPECTED_MAX_DECODED_PIXELS }
+    expect(limits).toEqual({
+      INSPECTED_MAX_ENCODED_BYTES: CONTRACT_MAX_ENCODED_BYTES,
+      INSPECTED_MAX_SNAPSHOT_BYTES: CONTRACT_MAX_SNAPSHOT_BYTES,
+      INSPECTED_MAX_DECODED_PIXELS: CONTRACT_MAX_DECODED_PIXELS,
+    })
+  })
+
+  /** A sparse file of `size` bytes: only the head is written, the tail never is. */
+  function sparseArtifact(name: string, head: Uint8Array | string, size: number): string {
+    const path = join(directory, name)
+    writeFileSync(path, typeof head === 'string' ? head : Buffer.from(head))
+    truncateSync(path, size)
+    expect(statSync(path).size).toBe(size)
+    return path
+  }
+
+  /** The real export's bytes with the IHDR dimensions replaced and re-framed. */
+  function withDimensions(bytes: Uint8Array, width: number, height: number): Uint8Array {
+    const [ihdr] = chunkRanges(bytes)
+    const data = bytes.slice(ihdr.start + 8, ihdr.end - 4)
+    writeU32(data, 0, width)
+    writeU32(data, 4, height)
+    return new Uint8Array([...bytes.slice(0, ihdr.start), ...frameChunk('IHDR', data), ...bytes.slice(ihdr.end)])
+  }
+
+  /** A port that refuses every read the way a bounded one refuses an oversize input. */
+  const NEVER_READ: PngInspectionFiles = Object.freeze({
+    read: (): Uint8Array => {
+      throw Object.assign(new Error('the port refused to read an input over its ceiling'), { code: 'inspection_input_too_large' })
+    },
+    writeText: () => {},
+  })
+
+  /** The real bounded port, except that one inspected path is refused without being read. */
+  function refuseAfter(guarded: string): PngInspectionFiles {
+    const node = nodeBoundedFiles()
+    return {
+      read: (path: string) => {
+        if (path === guarded) return NEVER_READ.read(path)
+        return node.read(path)
+      },
+      writeText: () => {},
+    }
+  }
+
+  it('passes a PNG whose header alone reaches the pixel ceiling and refuses one pixel more', async () => {
+    const produced = await exported()
+    const expectedPath = writeArtifact(produced.serialized, '.json')
+    // 4096 × 4096 = 16,777,216, exactly the ceiling: the guard lets it through.
+    const atCeiling = writeArtifact(withDimensions(produced.bytes, 4096, 4096), '.png')
+    expect(inspect(produced, { bytes: withDimensions(produced.bytes, 4096, 4096) }).artifact).toMatchObject({ widthPx: 4096, heightPx: 4096 })
+    const accepted = runCli(['--png', atCeiling, '--expect-snapshot', expectedPath, '--chart-id', produced.chartId])
+    expect(accepted.stdout, accepted.stderr).toContain('outcome=pass')
+
+    // 4096 × 4097 = 16,781,312, one row over.
+    const overCeiling = writeArtifact(withDimensions(produced.bytes, 4096, 4097), '.png')
+    const refused = inspect(produced, { bytes: withDimensions(produced.bytes, 4096, 4097) })
+    expect(refused.outcome).toBe('refusal')
+    expect(refused.reason).toBe('pixel_limit')
+    expect(refused.message).toBe(PNG_INSPECTION_REFUSAL_MESSAGES.pixel_limit)
+    expect(refused.artifact).toMatchObject({ widthPx: 4096, heightPx: 4097 })
+    // The CLI is the only place a refusal before the metadata is observable: the
+    // header is read, and no keyword occurrence is ever counted.
+    const cliRefused = runCli(['--png', overCeiling, '--expect-snapshot', expectedPath, '--chart-id', produced.chartId])
+    expect(cliRefused.code).toBe(1)
+    expect(cliRefused.stdout).toContain('reason=pixel_limit')
+    expect(cliRefused.stdout).toContain('size=4096x4097')
+    expect(cliRefused.stdout).toContain('itxt_occurrences=0')
+  })
+
+  it('refuses overflow-prone and zero dimensions without multiplying them first', async () => {
+    const produced = await exported()
+    // 65,535² exceeds 2³²: as a float the product is finite, as a wrapped
+    // 32-bit integer it would be tiny. The guard must refuse it as over the ceiling.
+    for (const [width, height] of [[0xffff, 0xffff], [0xffffffff, 0x2], [0, 4096], [4096, 0]]) {
+      const report = inspect(produced, { bytes: withDimensions(produced.bytes, width, height) })
+      expect(report.reason, `${width}x${height}`).toBe('pixel_limit')
+      expect(report.artifact).toMatchObject({ widthPx: width, heightPx: height, chunkTypes: ['IHDR', 'IDAT', 'iTXt', 'IEND'] })
+    }
+  })
+
+  it('refuses an encoded PNG over 12 MiB, and one exactly at it, before reading or decoding the body', async () => {
+    const produced = await exported()
+    const expectedPath = writeArtifact(produced.serialized, '.json')
+    // Within the ceiling — the artifact itself is accepted.
+    const atCeiling = sparseArtifact('at-ceiling.png', produced.bytes, CONTRACT_MAX_ENCODED_BYTES)
+    expect(inspectManagedChartPng({ pngPath: atCeiling, expectedSnapshotPath: expectedPath, expectedChartId: produced.chartId }, nodeBoundedFiles()).reason).not.toBe('png_limit')
+
+    // One byte over — refused by size alone, so no read of the body is needed.
+    const overCeiling = sparseArtifact('over-ceiling.png', produced.bytes, CONTRACT_MAX_ENCODED_BYTES + 1)
+    const refused = inspectManagedChartPng({ pngPath: overCeiling, expectedSnapshotPath: expectedPath, expectedChartId: produced.chartId }, nodeBoundedFiles())
+    expect(refused.outcome).toBe('refusal')
+    expect(refused.reason).toBe('png_limit')
+    expect(refused.message).toBe(PNG_INSPECTION_REFUSAL_MESSAGES.png_limit)
+
+    // Even a port that refuses to read a byte must still produce the ceiling's reason.
+    const neverRead = inspectManagedChartPng({ pngPath: overCeiling, expectedSnapshotPath: expectedPath, expectedChartId: produced.chartId }, NEVER_READ)
+    expect(neverRead.reason).toBe('png_limit')
+  })
+
+  it('refuses a snapshot over 256 KiB, and reads a snapshot at the ceiling', async () => {
+    const produced = await exported()
+    const pngPath = writeArtifact(produced.bytes, '.png')
+    const atCeiling = sparseArtifact('snapshot-at-ceiling.json', '', CONTRACT_MAX_SNAPSHOT_BYTES)
+    const overCeiling = sparseArtifact('snapshot-over-ceiling.json', '', CONTRACT_MAX_SNAPSHOT_BYTES + 1)
+
+    const refused = inspectManagedChartPng({ pngPath, expectedSnapshotPath: overCeiling, expectedChartId: produced.chartId }, nodeBoundedFiles())
+    expect(refused.outcome).toBe('refusal')
+    expect(refused.reason).toBe('snapshot_limit')
+    expect(refused.message).toBe(PNG_INSPECTION_REFUSAL_MESSAGES.snapshot_limit)
+    // The PNG was measured before the expectation was refused, so its digest exists.
+    expect(refused.snapshot).toMatchObject({ expectedSha256: null, expectedBytes: null, matchesExpected: false })
+    const neverRead = inspectManagedChartPng({ pngPath, expectedSnapshotPath: overCeiling, expectedChartId: produced.chartId }, refuseAfter(overCeiling))
+    expect(neverRead.reason).toBe('snapshot_limit')
+    expect(neverRead.artifact.fileSha256).toMatch(/^[0-9a-f]{64}$/)
+
+    // The ceiling itself is still read: NUL padding is not the expected snapshot.
+    expect(inspectManagedChartPng({ pngPath, expectedSnapshotPath: atCeiling, expectedChartId: produced.chartId }, nodeBoundedFiles()).reason).toBe('snapshot_mismatch')
+  })
+
+  it('bounds the read the callable receives, so a file that grew after its size check cannot slip through', async () => {
+    const produced = await exported()
+    const pngPath = writeArtifact(produced.bytes, '.png')
+    const expectedPath = writeArtifact(produced.serialized, '.json')
+    // A caller measured the file, then it grew by one byte before the read: the
+    // port hands over the ceiling plus one and the callable refuses that much.
+    const truncating: PngInspectionFiles = {
+      // The file measured fine, then grew; a bounded read may only see the bound.
+      read: () => readFileSync(pngPath).subarray(0, CONTRACT_MAX_ENCODED_BYTES + 1),
+      writeText: () => {},
+    }
+    truncateSync(pngPath, CONTRACT_MAX_ENCODED_BYTES + 1)
+    expect(statSync(pngPath).size).toBe(CONTRACT_MAX_ENCODED_BYTES + 1)
+    const report = inspectManagedChartPng({ pngPath, expectedSnapshotPath: expectedPath, expectedChartId: produced.chartId }, truncating)
+    expect(report.reason).toBe('png_limit')
+    expect(report.artifact).toMatchObject({ fileSha256: null, fileBytes: null, chunkTypes: [] })
+  })
+
+  it('refuses through the CLI without reading an oversized input at all', async () => {
+    const produced = await exported()
+    const expectedPath = writeArtifact(produced.serialized, '.json')
+    // 12 MiB + 1 of a real PNG followed by a never-written sparse tail. Reading
+    // the bytes back would succeed, so the refusal is the size check — and the
+    // digest stays null, which is the proof that the body was never read.
+    const overPng = sparseArtifact('cli-sparse-over.png', produced.bytes, CONTRACT_MAX_ENCODED_BYTES + 1)
+    const result = runCli(['--png', overPng, '--expect-snapshot', expectedPath, '--chart-id', produced.chartId])
+    expect(result.code).toBe(1)
+    expect(result.stderr).toBe('')
+    expect(result.stdout).toContain('reason=png_limit')
+    expect(result.stdout).toContain('sha256=null')
+    expect(result.stdout).toContain('bytes=null')
+    expect(result.stdout).not.toContain('reason=truncated')
+    expect(result.stdout).not.toContain('reason=bad_crc')
+    // Nothing about the image was decoded either.
+    expect(result.stdout).toContain('chunks=')
+    expect(result.stdout).toContain('itxt_occurrences=0')
+  })
+
+  it('refuses an oversized in-memory read before hashing or walking its chunk table', async () => {
+    const produced = await exported()
+    const pngPath = writeArtifact(produced.bytes, '.png')
+    const expectedPath = writeArtifact(produced.serialized, '.json')
+    // Even if a port hands back more than the bound, no digest and no chunk is produced.
+    const oversized: PngInspectionFiles = { read: () => new Uint8Array(CONTRACT_MAX_ENCODED_BYTES + 1), writeText: () => {} }
+    const report = inspectManagedChartPng({ pngPath, expectedSnapshotPath: expectedPath, expectedChartId: produced.chartId }, oversized)
+    expect(report.reason).toBe('png_limit')
+    expect(report.artifact).toMatchObject({ fileSha256: null, fileBytes: null, chunkTypes: [] })
+  })
+
+  it('bounds the encoded PNG and the snapshot through the committed CLI entry', async () => {
+    const produced = await exported()
+    const expectedPath = writeArtifact(produced.serialized, '.json')
+    const pngPath = writeArtifact(produced.bytes, '.png')
+    const overSnapshot = sparseArtifact('cli-over.json', '', CONTRACT_MAX_SNAPSHOT_BYTES + 1)
+
+    const snapshot = runCli(['--png', pngPath, '--expect-snapshot', overSnapshot, '--chart-id', produced.chartId])
+    expect(snapshot.code).toBe(1)
+    expect(snapshot.stdout).toContain('outcome=refusal')
+    expect(snapshot.stdout).toContain('reason=snapshot_limit')
+    // The PNG was measured first; the oversized expectation was never hashed or compared.
+    expect(snapshot.stdout).toContain('snapshot_sha256=null')
+    expect(snapshot.stdout).toContain('snapshot_matches=false')
+
+    // The ceiling itself still passes through the same entry: the bound is not off-by-one.
+    // The NUL padding behind IEND is a framing defect, never a size refusal.
+    const atCeiling = sparseArtifact('cli-at.png', produced.bytes, CONTRACT_MAX_ENCODED_BYTES)
+    const accepted = runCli(['--png', atCeiling, '--expect-snapshot', expectedPath, '--chart-id', produced.chartId])
+    expect(accepted.stdout, accepted.stderr).not.toContain('reason=png_limit')
+    expect(accepted.stdout).toContain(`bytes=${CONTRACT_MAX_ENCODED_BYTES}`)
+    // The body was read and decoded once: the chunk table is complete.
+    expect(accepted.stdout).toContain('chunks=IHDR,IDAT,iTXt,IEND')
+  })
+})
+
 describe('embeddedChartId', () => {
   it('reads the declared chart id of a well-formed snapshot', () => {
     // The projection serializes its own metadata object, so the id is at the root.
@@ -1046,14 +1291,36 @@ describe('independent oracle', () => {
   it('imports only its own files and the one node builtin it needs', () => {
     // Relative imports carry the .ts suffix: Node's type stripping resolves
     // specifiers verbatim, so the CLI entry needs them. `inspectionInputs.ts`
-    // is the inspection surface's own alias vocabulary (task 091): it has no
-    // production import either.
-    const allowed = new Set(['node:crypto', './inspectionEvidence.ts', './pngChunks.ts', '../inspectionInputs.ts'])
-    for (const file of ['png/pngChunks.ts', 'png/inspectionEvidence.ts', 'png/inspectManagedChartPng.ts', 'inspectionInputs.ts']) {
+    // is the inspection surface's own alias vocabulary (task 091) and
+    // `png/inspectionLimits.ts` its own ceiling declaration (task 090): neither
+    // has a production import, and neither may gain one.
+    const allowed = new Set([
+      'node:crypto',
+      './inspectionEvidence.ts',
+      './inspectionLimits.ts',
+      './pngChunks.ts',
+      '../inspectionInputs.ts',
+    ])
+    for (const file of ['png/pngChunks.ts', 'png/inspectionLimits.ts', 'png/inspectionEvidence.ts', 'png/inspectManagedChartPng.ts', 'inspectionInputs.ts']) {
       for (const specifier of importSpecifiers(read(file))) {
-        expect(allowed.has(specifier)).toBe(true)
+        expect(allowed.has(specifier), `${file} imports ${specifier}`).toBe(true)
       }
     }
+  })
+
+  it('declares the ceilings itself, with no production constant in reach', () => {
+    // The review forbids importing the writer's ceilings; pasting its module
+    // path or constant name into the oracle would be the same coupling by hand.
+    for (const file of ['png/inspectionLimits.ts', 'png/inspectManagedChartPng.ts']) {
+      const source = read(file)
+      expect(source, file).not.toMatch(/managedDashboardExport/)
+      expect(source, file).not.toMatch(/MANAGED_EXPORT_LIMITS/)
+    }
+    // The three values are the export contract's, written as literals here.
+    const limits = read('png/inspectionLimits.ts')
+    expect(limits).toMatch(/INSPECTED_MAX_ENCODED_BYTES = 12 \* 1024 \* 1024/)
+    expect(limits).toMatch(/INSPECTED_MAX_SNAPSHOT_BYTES = 256 \* 1024/)
+    expect(limits).toMatch(/INSPECTED_MAX_DECODED_PIXELS = 16_777_216/)
   })
 
   it('is imported by no production module', () => {

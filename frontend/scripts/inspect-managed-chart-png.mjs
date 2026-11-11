@@ -10,15 +10,15 @@
  * `src/features/dashboards/inspection/png/inspectManagedChartPng.ts`; this file
  * only parses arguments, runs it under Node's type stripping, and maps the
  * report onto an exit code. It imports node builtins only and imports `src/`
- * exactly once, lazily, through a `file://` URL (bare specifiers and alias
- * resolution are unavailable outside the bundler). The inspector has no
+ * lazily, through `file://` URLs (bare specifiers and alias resolution are
+ * unavailable outside the bundler). The inspector has no
  * runtime import of the production export writer, so it stays the writer's
  * independent oracle.
  *
  * Exit codes: 0 pass · 1 artifact refusal · 3 usage or I/O error.
  */
 
-import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -32,6 +32,7 @@ const CASE_INSENSITIVE_VOLUMES = ['win32', 'darwin']
 
 const SRC = [fileURLToPath(new URL('.', import.meta.url)), '..', 'src', 'features', 'dashboards', 'inspection', 'png']
 const INSPECTOR = join(...SRC, 'inspectManagedChartPng.ts')
+const LIMITS = join(...SRC, 'inspectionLimits.ts')
 const EVIDENCE = join(...SRC, 'inspectionEvidence.ts')
 const ALIAS_VOCABULARY = join(...SRC, '..', 'inspectionInputs.ts')
 
@@ -76,6 +77,14 @@ function sameFile(left, right) {
 /**
  * The Node file port: the inspector performs no filesystem access of its own.
  *
+ * `read` never reads more than its input's ceiling plus one byte (task 090). It
+ * checks the current size first, so a file already over its ceiling is never
+ * opened for reading at all; it then reads at most that many bytes and checks
+ * the length it actually got, so a file that grew between the check and the read
+ * is refused rather than silently accepted. The ceilings come from
+ * `inspectionLimits.ts`, the oracle's own declaration, so the CLI and the
+ * callable bound identically.
+ *
  * `writeText` resolves the destination and every input the report is about to
  * their filesystem identity and refuses a write to an existing input (task
  * 091), so no caller of the callable can turn an evidence path into an input
@@ -86,16 +95,51 @@ function sameFile(left, right) {
  * The refusal is the shared typed error (`aliasError`), so the callable returns
  * its typed refusal instead of raising, and the entry's pre-check prints the
  * same message.
+ *
+ * `ceilings` maps each inspected input to its contract ceiling; the port only
+ * ever bounds by one of them.
  */
-function nodeFiles(aliasError) {
+function nodeFiles(ceilings, aliasError) {
+  const boundedRead = (path) => {
+    const ceiling = ceilings.get(resolve(path))
+    if (ceiling === undefined) throw new Error(`no inspection ceiling for ${path}`)
+    const status = statSync(path)
+    if (status.size > ceiling) throw oversizeError(path, status.size, ceiling)
+    const handle = openSync(path, 'r')
+    try {
+      // The file may have grown since `statSync`; never trust the earlier size.
+      const permitted = ceiling + 1
+      const buffer = Buffer.allocUnsafe(permitted)
+      const read = readSync(handle, buffer, 0, permitted, 0)
+      if (read > ceiling) throw oversizeError(path, read, ceiling)
+      return read === permitted ? buffer : buffer.subarray(0, read)
+    } finally {
+      closeSync(handle)
+    }
+  }
+
   return Object.freeze({
-    read: (path) => readFileSync(path),
+    read: boundedRead,
     writeText: (path, text, inputs = []) => {
       const destination = pathIdentities(path)
       const aliased = inputs.find((input) => sameFile(pathIdentities(input.path), destination))
       if (aliased !== undefined) throw aliasError(aliased.role)
       writeFileSync(path, text, 'utf8')
     },
+  })
+}
+
+/**
+ * The typed refusal of a file over its ceiling.
+ *
+ * The callable receives it through `files.read`, recognises `code`, and turns it
+ * into the matching typed reason (`png_limit` or `snapshot_limit`). The ceiling
+ * the port applied is carried for a developer reading a stack trace, never for
+ * a decision: the reason is chosen by which input was being read.
+ */
+function oversizeError(path, size, ceiling) {
+  return Object.assign(new Error(`${path}: ${size} bytes exceeds the ${ceiling}-byte limit`), {
+    code: 'inspection_input_too_large',
   })
 }
 
@@ -203,6 +247,19 @@ function evidenceLine(evidence) {
     .join(' ')
 }
 
+/**
+ * The ceilings of the two inspected inputs, keyed by resolved path.
+ *
+ * The callable reads both through the port, so the port must know which ceiling
+ * each path carries. They come from the oracle's own `inspectionLimits.ts`.
+ */
+function inspectionCeilings(options, limits) {
+  return new Map([
+    [resolve(options.png), limits.INSPECTED_MAX_ENCODED_BYTES],
+    [resolve(options['expect-snapshot']), limits.INSPECTED_MAX_SNAPSHOT_BYTES],
+  ])
+}
+
 async function main(argv) {
   const parsed = parseCli(argv)
   if (parsed.exit !== undefined) return parsed.exit
@@ -214,9 +271,11 @@ async function main(argv) {
   let evidenceAliasMessage
   let evidenceAliasError
   let roles
+  let limits
   try {
     ;({ inspectManagedChartPng } = await import(pathToFileURL(INSPECTOR).href))
     ;({ pngInspectionEvidence } = await import(pathToFileURL(EVIDENCE).href))
+    limits = await import(pathToFileURL(LIMITS).href)
     ;({ aliasedInput, evidenceAliasError, evidenceAliasMessage, InspectionInputRoles: roles } = await import(pathToFileURL(ALIAS_VOCABULARY).href))
   } catch (error) {
     process.stderr.write(`inspector unavailable: ${error.message}\n`)
@@ -237,7 +296,7 @@ async function main(argv) {
     expectedSnapshotPath: options['expect-snapshot'],
     expectedChartId: options['chart-id'],
     evidencePath: options.evidence,
-  }, nodeFiles(evidenceAliasError))
+  }, nodeFiles(inspectionCeilings(options, limits), evidenceAliasError))
   process.stdout.write(`${evidenceLine(pngInspectionEvidence(report))}\n`)
   return report.outcome === 'pass' ? EXIT_PASS : EXIT_REFUSAL
 }

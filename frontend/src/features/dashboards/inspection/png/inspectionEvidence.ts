@@ -24,11 +24,18 @@ export type PngInspectionOutcome = (typeof PngInspectionOutcomes)[keyof typeof P
  * `evidence_aliases_input` (task 091) is the first: an inspection must never
  * overwrite what it inspects, so a destination that resolves to one of its own
  * inputs is refused before any write, whatever the artifact verdict would be.
+ *
+ * `png_limit`, `snapshot_limit` and `pixel_limit` (task 090) judge the *input*
+ * against the export contract's ceilings. They are decided before the bytes are
+ * hashed or decoded, so they come before every artifact reason.
  */
 export const PNG_INSPECTION_REFUSALS = [
   'evidence_aliases_input',
   'unreadable_png',
   'unreadable_expected_snapshot',
+  'png_limit',
+  'snapshot_limit',
+  'pixel_limit',
   'not_png',
   'bad_length',
   'truncated',
@@ -52,6 +59,9 @@ export const PNG_INSPECTION_REFUSAL_MESSAGES: Readonly<Record<PngInspectionRefus
   evidence_aliases_input: 'The evidence destination is an inspected input file, so the evidence was not written.',
   unreadable_png: 'The inspected PNG file could not be read.',
   unreadable_expected_snapshot: 'The expected snapshot file could not be read.',
+  png_limit: 'The inspected PNG exceeds the 12 MiB encoded size limit of the export contract.',
+  snapshot_limit: 'The expected snapshot exceeds the 256 KiB size limit of the export contract.',
+  pixel_limit: 'The inspected PNG declares an image size the export contract cannot produce.',
   not_png: 'The inspected file is not a PNG image.',
   bad_length: 'The inspected PNG chunk table is structurally invalid.',
   truncated: 'The inspected PNG file ends before its chunk table is complete.',
