@@ -294,7 +294,7 @@ The gate certifies two disjoint sets, one per entrypoint, so each process gates 
 - A lock that cannot be acquired in that window is a **refusal to migrate** — the process exits non-zero and the stack does not start
 - **What it does not cover** — everything `DatabaseStarter.startup` does after `alembic upgrade head` returns: the admin user, the development seeders, orphan temp-file cleanup, old-log cleanup and test-database recreation
 
-### Step 4: Admin User Creation
+### Step 4: Admin User Creation (after an optional reset — see Step 6)
 
 - Idempotent — safe to run on every startup
 - `ensure_admin_user()` opens **one top-level transaction** (`async with db.begin()`) and issues a
@@ -332,25 +332,38 @@ The gate certifies two disjoint sets, one per entrypoint, so each process gates 
 - Threshold controlled by `STALE_FILE_THRESHOLD_HOURS` (default: 24 hours)
 - Sweeps both the legacy flat `upload_temp_dir` and per-user subdirectories under `platformdirs.user_cache_dir("mkobi", appauthor=False) / "uploads"`
 
-### Step 6: Test Database (test environment only)
+### Step 6: Test Database Reset (explicit request only)
 
-- Reached when the tier is `test` or `RECREATE_TEST_DB=true` is set
+- Reached **only** when `RECREATE_TEST_DB=true` is set. The test tier alone no
+  longer resets: two test-tier startups with the flag unset preserve the data
+  in the configured test database (task 089). Before 089 the tier's
+  `env == TEST` disjunct fired unconditionally, so `RECREATE_TEST_DB` was
+  decorative under pytest and every test-tier `startup()` dropped the database.
+- The reset runs **before** the admin seed (Step 7) and after the schema check
+  above, so a reset requested this run is applied to the database the process
+  serves and the configured admin is seeded after it survives.
 - **Guarded twice before any statement reaches the target**: recreation is
   refused unless the *configured* environment is `test`, and refused again unless
   the database name matches `^bidb_test(_[A-Za-z0-9]+)?$` (the convention
   `tests/conftest.py` derives for pytest-xdist workers). A refusal raises
   `UnsafeTestDatabaseRecreationError` — it is never logged and ignored
-- `RECREATE_TEST_DB` can therefore *select* recreation inside a test tier; it can
-  no longer authorise one anywhere else
+- `RECREATE_TEST_DB` selects recreation inside a test tier; it can never
+  authorise one anywhere else
   - On success: terminates existing connections, drops and recreates the database,
     then applies Alembic migrations
   - The entire recreation (drop, create, grant, migrate) is guarded by a Redis-based
     recreation lock (`db/test_database_lock.py::acquire_test_database_recreate_lock`);
     the lock is held across `_apply_migrations` as well, so two xdist workers that both
     resolve the same test database name cannot interleave recreate and migrate.
+- The pytest session fixture (`setup_test_database`) and the explicit CLI
+  (`python -m mkobi.db.starter --recreate-test-db`) still call
+  `recreate_test_database()` **directly**; they do not depend on the startup flag
+  and are unchanged by 089.
 
-### Step 7: Application Ready
+### Step 7: Admin Seed and Application Ready
 
+- The configured admin is seeded **after** the optional reset above, so an
+  intentional reset cannot destroy the admin it creates in the same startup
 - FastAPI begins accepting HTTP requests
 - All API endpoints are available
 - Background work is submitted to the RQ queue and executed by the `rq-worker`
@@ -440,9 +453,9 @@ a single committed write, not a read under cold-start budget pressure. If the
 bootstrap ever grows beyond that one-row upsert, it must move onto engine 2.
 
 Engines 4 and 5 cannot appear in the steady-state budget, on two independent
-grounds. `recreate_test_database` is reached through `DatabaseStarter.startup` when
-the *configured* environment is `test` (or `RECREATE_TEST_DB` selects it within that
-tier), and through the documented CLI entry point
+grounds. `recreate_test_database` is reached through `DatabaseStarter.startup`
+when `RECREATE_TEST_DB` requests it (and the *configured* environment is `test`),
+and through the documented CLI entry point
 `python -m mkobi.db.starter --recreate-test-db`; either way the method refuses
 unless the configured environment is `test`, so no production process ever
 constructs them. And both are **per-call** — created inside the method and disposed

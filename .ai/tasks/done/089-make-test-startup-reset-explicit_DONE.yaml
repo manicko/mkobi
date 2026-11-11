@@ -1,0 +1,112 @@
+id: '089'
+title: Make test database reset explicit during application startup
+roadmap_milestone: B07
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/39-theiss-batch-081-088-review.md
+source_section: Next batch
+description: >-
+  DatabaseStarter.startup currently resets the test database whenever ENV=test,
+  even with recreate_test_db=false, and seeds the admin before that reset.
+  A second test-tier API startup can destroy data and remove its seeded admin.
+files:
+  - path: src/mkobi/db/starter.py
+  - path: tests/test_starter.py
+  - path: tests/dashboard_packages/test_theiss_v2_browser_stage.py
+  - path: docs/06-backend/testing.md
+changes:
+  - Use the existing recreate_test_db flag as the sole startup reset request. ENV=test alone must preserve data. Keep the existing environment, database-name and exclusion-lock checks inside recreate_test_database.
+  - Perform an explicitly requested reset before subsequent startup work against that reset database. Seed the configured application admin after the final reset and schema initialization. Cover configurations where the application and test database URLs match and differ.
+  - Preserve direct recreation from the pytest session fixture and the explicit CLI. Replace the browser-stage test that asserts automatic reset with a behavioral regression for the corrected startup contract.
+acceptance_criteria:
+  - Two test-tier startups with reset disabled preserve a sentinel row and a usable admin login.
+  - An explicitly requested test reset removes the sentinel and leaves the configured admin usable after startup. Production-tier and unsafe-name reset refusals still occur before destructive SQL.
+  - No new reset flag, production default change, schema migration or alternate initializer is introduced.
+tests_to_run:
+  - tests/test_starter.py
+  - tests/test_starter_recreate_lock.py
+  - tests/dashboard_packages/test_theiss_v2_browser_stage.py
+  - Run Ruff and source mypy on the changed startup code using the established Linux test environment.
+failure_action: Return the exact failing startup sequence and keep installed and browser acceptance open.
+
+evidence:
+  completed_at: '2026-11-11'
+  implementation: >-
+    src/mkobi/db/starter.py::DatabaseStarter.startup: the reset condition is now
+    `if self._config.recreate_test_db:` (the `env == EnvironmentEnum.TEST`
+    disjunct is removed), it runs immediately after the schema-revision check,
+    and `ensure_admin_user()` moved to after that reset. No new flag, no
+    production-default change, no migration, no alternate initializer. The
+    environment gate and `assert_safe_test_database_name` inside
+    `recreate_test_database`, the per-name exclusion lock, the pytest session
+    fixture's direct call and the CLI path are untouched.
+  before_after: >-
+    BEFORE: any `startup()` in the test tier reset the database regardless of
+    RECREATE_TEST_DB (`env == TEST or recreate_test_db`), so two test-tier
+    startups dropped data, and the admin seeded at the old position was
+    destroyed by the reset that followed it. AFTER: ENV=test alone preserves
+    data; a startup resets only when recreate_test_db (RECREATE_TEST_DB) is
+    true, and the configured admin is seeded into the recreated database so it
+    survives the reset in the same startup.
+  replaced_test:
+    file: tests/dashboard_packages/test_theiss_v2_browser_stage.py
+    removed: test_starting_the_application_lifespan_would_recreate_the_database
+    added: test_starting_the_application_lifespan_would_not_reset_the_database
+    method: >-
+      Runs the real application lifespan and the real
+      DatabaseStarter.startup with only its I/O steps replaced by no-ops,
+      spies on `recreate_test_database`, and asserts it is not called with
+      ENV=test and RECREATE_TEST_DB cleared. Against the old starter.py this
+      failed with `assert [None] == []` (the reset fired).
+  new_tests:
+    - tests/test_starter.py::TestStartupResetIsExplicit::test_test_tier_startup_without_the_flag_preserves_the_database
+    - tests/test_starter.py::TestStartupResetIsExplicit::test_explicit_reset_runs_before_the_admin_seed
+    - tests/test_starter.py::TestStartupResetIsExplicit::test_explicit_reset_issues_its_destructive_statements
+    - tests/test_starter.py::TestStartupResetIsExplicit::test_production_startup_without_the_flag_issues_no_reset
+    - tests/test_starter.py::TestStartupResetIsExplicit::test_production_startup_with_the_flag_refuses_before_destructive_sql
+  failing_against_old_code: >-
+    With src/mkobi/db/starter.py reverted to the pre-089 revision:
+    4 failed / 2 passed among the six new/replaced tests. The four failures are
+    the ones whose assertion is the corrected contract (tier-only preserve,
+    reset-before-admin ordering, production-with-flag destructive-SQL
+    refusal, browser-stage reset). The two that passed are the positive/absence
+    controls (explicit reset issues its statements; production without the flag
+    issues no reset), which the old code also satisfied. All six pass on the fix.
+  suite_results:
+    - "-k starter: 77 passed, 3040 deselected (includes test_starter.py + test_starter_recreate_lock.py)"
+    - "-k theiss_v2_browser_stage: 11 passed, 1 skipped (docker CLI unavailable skip unchanged)"
+    - "-k \"theiss_v2 or managed_batch\": 297 passed, 3 skipped, 2817 deselected (baseline 295/3 at batch-1 head; +2 net new: 088 additions already counted in that head)"
+    - "tests/dashboard_packages + tests/test_data_worker.py: 1235 passed, 3 skipped, 1 deselected (baseline 1235/3, exact)"
+    - "tests/dashboard_packages (module alone): 1171 passed, 3 skipped, 1 deselected, run twice, identical"
+  pre_existing_failure_observed:
+    - >-
+      First full ordering-unit run reported
+      test_theiss_installed_release_check.py::test_a_probe_still_writing_after_the_deadline_leaves_no_handshake
+      failing with PARITY_FAILED/probe_timeout on a 0.1 s wall-clock deadline.
+      It could not be reproduced without this change (stash of starter.py):
+      the module alone, and the reverse and forward module pairings, all
+      passed. It passed on three consecutive isolated reruns, on two full
+      tests/dashboard_packages runs, and on the re-run of the full ordering
+      unit (1235/3). Reported as a pre-existing timing flake in that module,
+      not introduced here.
+  gates:
+    - "uv run ruff check src/mkobi/db/starter.py: All checks passed"
+    - "uv run ruff check tests/test_starter.py tests/dashboard_packages/test_theiss_v2_browser_stage.py: All checks passed"
+    - "uv run mypy src/mkobi/db/starter.py: Success, no issues found"
+  boundaries:
+    src_changed: "only src/mkobi/db/starter.py"
+    new_flag_or_migration: false
+  agent_notes: >-
+    082 coupling decision (plan 40 section 5.3): 082's `lifespan="off"` was NOT
+    changed and its stage is untouched. The sibling guard
+    test_the_stage_origin_does_not_run_the_application_lifespan is kept (082's
+    choice remains valid and harmless) and only its reason text was updated to
+    stop citing the now-fixed automatic reset. Docs updated in place:
+    docs/06-backend/testing.md (new "startup reset is explicit" subsection),
+    docs/06-backend/architecture.md (steps 4/6/7 and the engine-4/5 paragraph),
+    docs/06-backend/configuration.md (RECREATE_TEST_DB row).
+  commit_subject: "fix(db): make the test-tier startup reset explicit (089)"
+  commit: recorded in the task's single commit with this subject

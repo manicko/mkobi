@@ -272,6 +272,23 @@ interleave drop/create/migrate. Because the name is per-run, the sequence cannot
 terminate another process's connections or drop another process's database — which is
 precisely what it used to do when every process resolved the same `bidb_test`.
 
+#### The startup reset is explicit (`RECREATE_TEST_DB`), not tier-driven
+
+`DatabaseStarter.startup()` resets the database **only** when `recreate_test_db`
+(env `RECREATE_TEST_DB`) is true. `ENV=test` alone preserves data: two test-tier
+API startups with the flag unset keep every row and keep the seeded admin. Before
+task 089 the condition was `env == TEST or recreate_test_db`, so the flag was
+decorative under pytest and any second test-tier `startup()` dropped the database —
+including the admin the same startup had just seeded.
+
+The reset also moved **ahead of** the admin seed: a startup that requests a reset
+drops and recreates the database and then seeds the configured admin into the new
+one, so the admin survives the reset it was ordered before. The pytest fixture above
+and the explicit CLI (`python -m mkobi.db.starter --recreate-test-db`) call
+`recreate_test_database()` **directly** and are unaffected by this flag; the
+environment gate and the `^bidb_test(_[A-Za-z0-9]+)?$` name gate inside that method
+still refuse before any destructive statement.
+
 The teardown in `pytest_sessionfinish` drops the same name over the same admin
 connection path via `DatabaseStarter.drop_test_database`, and it is **guarded**: the module-level `_test_db_created` flag is set
 only inside `setup_test_database`, that is, only when this process actually created the

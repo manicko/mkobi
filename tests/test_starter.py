@@ -3,6 +3,7 @@
 Tests ensure_admin_user placeholder password rejection.
 """
 
+import asyncio
 import inspect
 import os
 
@@ -524,21 +525,27 @@ class _ConfiguredDatabase:
 
 
 class _ConfiguredEnvironment:
-    """Minimal stand-in exposing the configured tier and application role.
+    """Minimal stand-in exposing the configured tier, application role and admin.
 
     ``recreate_test_database`` and ``_verify_role_privileges`` read
-    ``get_config().database.user`` to name the application role, so the stand-in
-    carries both fields the production ``Settings`` exposes. The default matches
-    the application role the module's test URLs use.
+    ``get_config().database.user`` to name the application role, and
+    ``ensure_admin_user`` reads the configured admin address and password. The
+    stand-in carries every field the startup path touches, so a test can drive
+    the whole ``startup`` sequence without a real ``Settings`` singleton. The
+    defaults match the module's test environment.
     """
 
     def __init__(
         self,
         environment: EnvironmentEnum,
         user: str = "mkobi_app",
+        admin_username: str = "test_admin",
+        admin_password: str = "StrongT3stP@ss!",
     ) -> None:
         self.environment = environment
         self.database = _ConfiguredDatabase(user)
+        self.admin_username = admin_username
+        self.admin_password = admin_password
 
 
 def _pin_configured_env(monkeypatch, environment: EnvironmentEnum) -> None:
@@ -1233,3 +1240,303 @@ class TestStartupCleanupOldLogs:
         # that raises on connect would prove it, but the fixture engine suffices
         # because the assertion is on the return, not on connection counting.
         await starter.cleanup_old_logs()
+
+
+
+class _LifecycleResult:
+    """Statement result exposing a rowcount only when a statement produced one.
+
+    The engine probe's ``SELECT 1`` has no rowcount, matching a real driver
+    result; ``ensure_admin_user`` reads ``rowcount`` from its ``INSERT`` and
+    ``cleanup_old_logs`` reads it from its ``DELETE``.
+    """
+
+    def __init__(self, rowcount: int | None) -> None:
+        self.rowcount = rowcount
+
+    def fetchone(self):
+        return None
+
+
+class _LifecycleTransaction:
+    """Fake transaction that records its boundaries in the shared log."""
+
+    def __init__(self, recorder: list[str]) -> None:
+        self._recorder = recorder
+
+    async def __aenter__(self) -> "_LifecycleTransaction":
+        self._recorder.append("\x00BEGIN")
+        return self
+
+    async def __aexit__(self, *exc_info) -> bool:
+        self._recorder.append("\x00END")
+        return False
+
+
+class _LifecycleConnection:
+    """Fake connection recording every statement issued through it."""
+
+    def __init__(self, recorder: list[str]) -> None:
+        self._recorder = recorder
+        from sqlalchemy.dialects import postgresql
+
+        self.dialect = postgresql.dialect()
+
+    def begin(self) -> _LifecycleTransaction:
+        return _LifecycleTransaction(self._recorder)
+
+    async def execute(self, statement, params=None):
+        try:
+            rendered = str(statement.compile(dialect=self.dialect))
+        except Exception:
+            rendered = repr(statement)
+        self._recorder.append(rendered)
+        if "DELETE FROM processing_logs" in rendered:
+            return _LifecycleResult(0)
+        return _LifecycleResult(None)
+
+    async def commit(self) -> None:
+        """``cleanup_old_logs`` commits its DELETE explicitly."""
+        return None
+
+
+class _LifecycleConnectContext:
+    """Async context manager yielding a lifecycle recording connection."""
+
+    def __init__(self, recorder: list[str]) -> None:
+        self._recorder = recorder
+
+    async def __aenter__(self) -> _LifecycleConnection:
+        return _LifecycleConnection(self._recorder)
+
+    async def __aexit__(self, *exc_info) -> bool:
+        return False
+
+
+class _LifecycleEngine:
+    """Fake async engine whose connections record into one shared log."""
+
+    def __init__(self, recorder: list[str]) -> None:
+        self._recorder = recorder
+
+    def connect(self) -> _LifecycleConnectContext:
+        return _LifecycleConnectContext(self._recorder)
+
+    async def dispose(self) -> None:
+        return None
+
+
+def _pin_lifecycle_engine(monkeypatch, statements: list[str]) -> None:
+    """Route the startup path to fakes that record into ``statements``.
+
+    ``create_async_engine`` returns a recording engine, so the reset's
+    terminate/drop/create statements land in the log instead of a live database.
+    The alembic_version read is stubbed to a fixed head and the admin session
+    factory is pinned to a fake whose INSERT is recorded in the same log, so a
+    test can assert both the reset's occurrence and its position relative to
+    the admin seed.
+    """
+    monkeypatch.setattr(
+        starter_module,
+        "create_async_engine",
+        lambda url, **kwargs: _LifecycleEngine(statements),
+    )
+    monkeypatch.setattr(DatabaseStarter, "_apply_migrations", _noop_apply_migrations)
+
+    # Connectivity, privilege probing and cleanup each open a connection only
+    # to read; they are stubbed so the log carries the ordering decisions
+    # (schema read, reset, admin seed) rather than driver probes.
+    async def _no_check(self, max_retries: int = 5) -> None:
+        return None
+
+    async def _no_probe(self) -> None:
+        return None
+
+    monkeypatch.setattr(DatabaseStarter, "_check_db_connection", _no_check)
+    monkeypatch.setattr(DatabaseStarter, "_verify_role_privileges", _no_probe)
+    monkeypatch.setattr(DatabaseStarter, "cleanup_old_logs", _no_probe)
+
+    async def _head_revision(self) -> str:
+        statements.append("SELECT version_num FROM alembic_version LIMIT 1")
+        return "head"
+
+    monkeypatch.setattr(DatabaseStarter, "_get_alembic_revision", _head_revision)
+
+    class _AdminSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc_info):
+            return False
+
+        def begin(self) -> _LifecycleTransaction:
+            return _LifecycleTransaction(statements)
+
+        async def execute(self, statement, params=None):
+            rendered = str(statement)
+            statements.append(rendered)
+            if "INSERT INTO users" in rendered:
+                return _LifecycleResult(1)
+            return _LifecycleResult(None)
+
+    async def _sessionlocal():
+        return _AdminSession
+
+    monkeypatch.setattr("mkobi.db.session.get_async_sessionlocal", _sessionlocal)
+
+
+class TestStartupResetIsExplicit:
+    """The startup reset contract (089): ``recreate_test_db`` is the only trigger.
+
+    ``ENV=test`` alone never resets, a reset requested by the flag runs before
+    the startup work that depends on it, and the configured admin is seeded
+    after the final reset so it survives it. The startup path is driven with
+    fake engines (including ``create_async_engine``), so a reset is observed as
+    recorded ``DROP DATABASE`` / ``CREATE DATABASE`` statements rather than as a
+    live drop.
+    """
+
+    def _run_startup(self, monkeypatch, env: EnvironmentEnum, recreate: bool):
+        """Run one startup at ``env`` and return the recorded statement log."""
+        statements: list[str] = []
+        _pin_lifecycle_engine(monkeypatch, statements)
+        _pin_configured_env(monkeypatch, env)
+
+        starter = DatabaseStarter(
+            DatabaseStarterConfig(
+                env=env,
+                main_database_url=_TEST_DB_URL,
+                test_database_url=_TEST_DB_URL,
+                test_admin_database_url=_TEST_ADMIN_URL,
+                recreate_test_db=recreate,
+            )
+        )
+        asyncio.run(starter.startup())
+        return statements
+
+    def test_test_tier_startup_without_the_flag_preserves_the_database(
+        self, monkeypatch
+    ):
+        """``ENV=test`` with the flag unset issues no reset statement.
+
+        This is the corrected contract: the tier alone preserves data. It is
+        the assertion the old ``env == TEST or recreate_test_db`` condition
+        fails, because that condition recreates unconditionally at this tier.
+        """
+        statements = self._run_startup(monkeypatch, EnvironmentEnum.TEST, False)
+
+        resets = [
+            s for s in statements if "DROP DATABASE" in s or "CREATE DATABASE" in s
+        ]
+        assert resets == [], resets
+        # The startup completed, so the absence above is a preserved database,
+        # not an aborted startup.
+        assert any("alembic_version" in s for s in statements), statements
+        assert any("INSERT INTO users" in s for s in statements), statements
+
+    def test_explicit_reset_runs_before_the_admin_seed(self, monkeypatch):
+        """A flag-requested reset precedes the admin seed and the schema read.
+
+        The schema read is what "schema init" means on this path; the reset
+        must come after it and the admin INSERT after the reset. A seed planted
+        before the reset would be destroyed by it, which is the defect:
+        ordering, not just occurrence, is the fix.
+        """
+        statements = self._run_startup(monkeypatch, EnvironmentEnum.TEST, True)
+
+        schema_idx = next(
+            i for i, s in enumerate(statements) if "alembic_version" in s
+        )
+        drop_idx = next(i for i, s in enumerate(statements) if "DROP DATABASE" in s)
+        admin_idx = next(
+            i for i, s in enumerate(statements) if "INSERT INTO users" in s
+        )
+        assert schema_idx < drop_idx < admin_idx, statements
+
+    def test_explicit_reset_issues_its_destructive_statements(self, monkeypatch):
+        """The flag actually resets: terminate, drop and create are issued.
+
+        The absence assertions above would also pass if the reset were never
+        wired; this pins the positive half, so a startup that silently stopped
+        honouring the flag fails here.
+        """
+        statements = self._run_startup(monkeypatch, EnvironmentEnum.TEST, True)
+
+        assert any("pg_terminate_backend" in s for s in statements), statements
+        assert any("DROP DATABASE" in s for s in statements), statements
+        assert any("CREATE DATABASE" in s for s in statements), statements
+
+    def test_production_startup_without_the_flag_issues_no_reset(
+        self, monkeypatch
+    ):
+        """A production startup with the flag unset issues no reset statement.
+
+        Belt to the old condition's braces: at the production tier the flag's
+        disjunct evaluated to whatever it was set to, so the flag was the only
+        thing standing between production and a recreation attempt. With the
+        tier disjunct gone, the startup simply does not call the reset at all.
+        """
+        statements = self._run_startup(
+            monkeypatch, EnvironmentEnum.PRODUCTION, False
+        )
+
+        resets = [
+            s for s in statements if "DROP DATABASE" in s or "CREATE DATABASE" in s
+        ]
+        assert resets == [], resets
+
+    def test_production_startup_with_the_flag_refuses_before_destructive_sql(
+        self, monkeypatch
+    ):
+        """A production startup that requests a reset refuses before any SQL.
+
+        The reorder moved the reset ahead of the admin seed, so this pins that
+        the reorder cannot smuggle a production-tier reset past the
+        environment gate: the refusal still happens before the reset's engine is
+        created, so no destructive statement is ever issued.
+
+        The schema read before the reset is a read-only probe of the main
+        database and is not part of the refusal's blast radius; the assertion
+        is therefore scoped to the reset's own statements and engine.
+        """
+        statements: list[str] = []
+        engines: list[str] = []
+
+        def _recording_engine(url, **kwargs):
+            engines.append(str(url))
+            return _LifecycleEngine(statements)
+
+        monkeypatch.setattr(starter_module, "create_async_engine", _recording_engine)
+        monkeypatch.setattr(
+            DatabaseStarter, "_apply_migrations", _noop_apply_migrations
+        )
+
+        async def _head_revision(self) -> str:
+            return "head"
+
+        monkeypatch.setattr(DatabaseStarter, "_get_alembic_revision", _head_revision)
+        _pin_configured_env(monkeypatch, EnvironmentEnum.PRODUCTION)
+
+        starter = DatabaseStarter(
+            DatabaseStarterConfig(
+                env=EnvironmentEnum.PRODUCTION,
+                main_database_url=_TEST_DB_URL,
+                test_database_url=_TEST_DB_URL,
+                test_admin_database_url=_TEST_ADMIN_URL,
+                recreate_test_db=True,
+            )
+        )
+
+        with pytest.raises(UnsafeTestDatabaseRecreationError, match="not 'test'"):
+            asyncio.run(starter.startup())
+
+        destructive = [
+            s
+            for s in statements
+            if "DROP DATABASE" in s or "CREATE DATABASE" in s
+            or "pg_terminate_backend" in s
+        ]
+        assert destructive == [], statements
+        # No engine was created for the reset: the admin engine connects to the
+        # '/postgres' database and is the only engine a reset ever builds.
+        assert not any(url.endswith("/postgres") for url in engines), engines

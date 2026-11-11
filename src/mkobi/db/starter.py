@@ -223,7 +223,15 @@ class DatabaseStarter:
             return None
 
     async def startup(self) -> None:
-        """Main entry point for database initialization."""
+        """Main entry point for database initialization.
+
+        Order: connectivity, optional migration, schema verification, then the
+        reset if ``recreate_test_db`` requests one, then the admin seed. The
+        reset is *explicit*: the test tier alone never triggers it, so two
+        test-tier startups preserve data. The reset precedes every later step
+        that writes to the database, so a requested reset is not undone and the
+        admin it must not destroy is seeded after it.
+        """
         logger.info("Starting database initialization...")
 
         # Check main database
@@ -261,7 +269,14 @@ class DatabaseStarter:
             )
         logger.info("Database schema initialized at revision: %s", current_rev)
 
-        # Ensure admin user exists (after migrations, before test DB handling)
+        # Handle test database reset (explicitly requested only)
+        if self._config.recreate_test_db:
+            await self.recreate_test_database()
+
+        # Ensure admin user exists. This sits after the optional reset above so
+        # the configured admin is seeded into the database the process will
+        # actually serve: a reset requested this run drops the database after
+        # schema init, and a seed planted before it would be destroyed by it.
         await self.ensure_admin_user()
 
         # Run development seeders (creates test_media_dash dashboard in dev)
@@ -271,10 +286,6 @@ class DatabaseStarter:
 
         # Clean up old processing logs based on retention policy
         await self.cleanup_old_logs()
-
-        # Handle test database
-        if self._config.env == EnvironmentEnum.TEST or self._config.recreate_test_db:
-            await self.recreate_test_database()
 
         logger.info("Database initialization completed successfully")
 
@@ -289,8 +300,9 @@ class DatabaseStarter:
         2. Name gate - refuses unless the target name matches the test-database
            naming convention.
 
-        The ``recreate_test_db`` flag may select recreation within a test tier,
-        but it may not authorise recreation in a production tier.
+        The ``recreate_test_db`` flag is the sole startup reset request: the
+        test tier alone preserves data. The flag may select recreation within a
+        test tier, but it may not authorise recreation in a production tier.
 
         Raises:
             UnsafeTestDatabaseRecreationError: If either guard refuses.

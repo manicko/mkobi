@@ -113,7 +113,7 @@ All environment variables use the double-underscore (`__`) delimiter for nesting
 | `ADMIN_USERNAME`              | `admin_username`         | `admin`        | Admin user email                |
 | `ADMIN_PASSWORD`              | `admin_password`         | `CHANGE_ME_ADMIN_PASSWORD` | Admin user password (secret)    |
 | `AUTO_MIGRATE`                | `auto_migrate`           | `false`        | Auto-apply Alembic migrations   |
-| `RECREATE_TEST_DB`            | `recreate_test_db`       | `false`        | Recreate test DB on startup. Set to `true` in test environment for automatic test database recreation. |
+| `RECREATE_TEST_DB`            | `recreate_test_db`       | `false`        | The sole startup request to recreate the test database. `ENV=test` alone never resets. Still refused outside the test tier and for a non-`bidb_test…` name. |
 | `STALE_FILE_THRESHOLD_HOURS`  | `stale_file_threshold_hours` | `24`      | Temp file cleanup threshold     |
 | `STALE_PROCESSING_TIMEOUT_MINUTES` | `stale_processing_timeout_minutes` | `30` | **The one stale horizon.** Ages a processing log past which "this job is stuck" is asserted, shared by the boot-time `UPLOADED` marker and the periodic `PROCESSING` sweep. It bounds time to *first report*, not job lifetime: a legitimately long rebuild can be flipped to `FAILED` at the horizon and later overwritten back to `COMPLETED` by the worker's own commit. See [Architecture](architecture.md#stale-processing-log-cleanup). |
 | `RATE_LIMITER_FAIL_CLOSED`    | `rate_limiter_fail_closed` | `true`      | Fail-closed on Redis outage     |

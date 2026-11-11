@@ -118,17 +118,19 @@ def live_origin(
     taken once at construction; the environment is restored and the server
     stopped when the module finishes.
 
-    The served application's lifespan is disabled. It is the only thing that
-    differs from production here, and it must differ: the lifespan awaits
-    ``DatabaseStarter.startup()``, which recreates the test database whenever
-    ``ENV=test`` -- unconditionally in this tier -- on the server thread's own
-    event loop. Run after any module that has used the database, that recreates
-    the suite's live database underneath it and terminates the pytest process
-    (``RuntimeError: ... attached to a different loop``). Every acceptance
-    property this module proves is a request the stage makes over HTTP, so the
-    routes, middleware, SPA mount and the database override are all still real;
-    only the startup hook -- which this suite owns through its own fixtures -- is
-    not run.
+    The served application's lifespan is disabled. It is a deliberate choice of
+    this stage, not a workaround for the suite's database. The lifespan awaits
+    ``DatabaseStarter.startup()``, whose schema check, admin seed and cleanup
+    write to the database its settings address; the stage serves a disposable
+    project and this suite owns its own database and startup through its own
+    fixtures, so the origin keeps the startup hook off. Until task 089 the
+    lifespan also dropped the suite's live database because the test tier reset
+    automatically on the server thread's own event loop; that reset is now
+    explicit (``RECREATE_TEST_DB``, which this stage sets to ``false``), but the
+    ``lifespan="off"`` choice stands. Every acceptance property this module
+    proves is a request the stage makes over HTTP, so the routes, middleware,
+    SPA mount and the database override are all still real; only the startup
+    hook -- which this suite owns through its own fixtures -- is not run.
     """
     import mkobi.app as app_module
     from mkobi.api.deps import get_db_dependency
@@ -209,22 +211,23 @@ def test_the_stage_origin_does_not_run_the_application_lifespan(live_origin: str
     """The browser origin serves the app without starting its lifespan.
 
     The lifespan's first act is to log ``Initializing application...`` and then
-    await ``DatabaseStarter.startup()``; ``startup`` recreates the database when
-    ``env == TEST or recreate_test_db``. In this tier the first disjunct always
-    holds, so any start in a browser-side thread drops the suite's live database.
-    Run after a database-using module, it does so from a second event loop and
-    terminates the pytest process.
+    await ``DatabaseStarter.startup()``; the startup's own schema migration,
+    admin seed and cleanup write to whichever database its settings address.
+    The origin serves a disposable project whose lifespan this suite owns
+    through its own fixtures, so it must not run the lifespan *at all*.
 
-    The origin must therefore not run the lifespan *at all*. This asserts the
-    startup log record is absent, which is a real observation of the served
-    process rather than a flag the test sets itself. The origin is still a real
-    socket answering the real routes, so the acceptance properties are unchanged:
-    only the startup hook is not run.
+    Task 089 removed the test tier's automatic reset, so the lifespan no longer
+    drops the suite's database as a side effect; the origin keeps
+    ``lifespan="off"`` regardless (082 scope: binding + worker + retained
+    handoff). This asserts the startup log record is absent, which is a real
+    observation of the served process rather than a flag the test sets itself.
+    The origin is still a real socket answering the real routes, so the
+    acceptance properties are unchanged: only the startup hook is not run.
     """
     assert not any(
         record.getMessage() == "Initializing application..."
         for record in _SERVED_RECORDS
-    ), "the stage origin ran the application lifespan, which recreates the test database"
+    ), "the stage origin ran the application lifespan; its startup work belongs to this suite's fixtures"
     # The socket is live and serves the production routes and auth guard.
     assert httpx.get(f"{live_origin}/health", timeout=5.0).status_code == 200
     assert httpx.get(
@@ -232,37 +235,99 @@ def test_the_stage_origin_does_not_run_the_application_lifespan(live_origin: str
     ).status_code == 401
 
 
-def test_starting_the_application_lifespan_would_recreate_the_database(
+def test_starting_the_application_lifespan_would_not_reset_the_database(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The mechanism: in the test tier the starter recreates without being asked.
+    """The corrected contract: the test tier alone no longer resets (089).
 
-    ``DatabaseStarter.startup`` recreates when ``env == TEST or recreate_test_db``.
-    This test pins the first disjunct, which is why clearing ``RECREATE_TEST_DB``
-    is not enough and why the browser origin must not run the lifespan at all.
-    It reads settings only; nothing is recreated.
+    This replaces a guard that pinned the opposite: it read
+    ``environment == TEST or recreate_test_db`` and asserted the tier alone was
+    enough to recreate, which is exactly what the browser origin had to avoid.
+    Task 089 makes ``recreate_test_db`` the sole startup reset request.
+
+    The test runs the real ``DatabaseStarter.startup`` -- not a copy of it --
+    with the steps that need a live database, a Redis lease or a migration run
+    replaced by no-ops, and records whether ``recreate_test_database`` was
+    called. With ``ENV=test`` and ``RECREATE_TEST_DB`` cleared, the startup must
+    not call it. Against the old ``startup`` the tier's disjunct fired with the
+    flag unset and the spy recorded the reset, so this is a real observation of
+    the defect rather than a restatement of its condition.
     """
-    from mkobi.config import clear_config_cache, get_config
+    import asyncio
+
+    import mkobi.app as app_module
+    from mkobi.config import clear_config_cache
+    from mkobi.db.starter import DatabaseStarter
     from mkobi.models.enums import EnvironmentEnum
+
+    class _Sentinel(RuntimeError):
+        """Ends the lifespan body at the first step after ``startup``."""
+
+    resets: list[None] = []
+
+    async def _record_reset(self: object) -> None:
+        resets.append(None)
+
+    async def _no_check(self: object, max_retries: int = 5) -> None:
+        return None
+
+    async def _no_write(self: object) -> None:
+        return None
+
+    async def _head_revision(self: object) -> str:
+        return "head"
+
+    async def _seed_admin(self: object) -> None:
+        return None
+
+    async def _no_op(self: object) -> None:
+        return None
+
+    async def _stop_after_startup(self: object) -> None:
+        raise _Sentinel
 
     monkeypatch.setenv("ENV", "test")
     monkeypatch.delenv("RECREATE_TEST_DB", raising=False)
+    monkeypatch.setattr(DatabaseStarter, "_check_db_connection", _no_check)
+    monkeypatch.setattr(DatabaseStarter, "_verify_role_privileges", _no_write)
+    monkeypatch.setattr(DatabaseStarter, "_get_alembic_revision", _head_revision)
+    monkeypatch.setattr(DatabaseStarter, "ensure_admin_user", _seed_admin)
+    monkeypatch.setattr(DatabaseStarter, "cleanup_old_logs", _no_op)
+    monkeypatch.setattr(DatabaseStarter, "recreate_test_database", _record_reset)
+
+    class _SentinelApp:
+        """The lifespan's only use of the app before the sentinel is its state."""
+
+        state = type("_State", (), {})()
+
+    async def _run_lifespan_head() -> None:
+        try:
+            async with app_module.lifespan(_SentinelApp()):
+                pass
+        except _Sentinel:
+            pass
+
     clear_config_cache()
     try:
-        config = get_config()
-        recreate = config.environment == EnvironmentEnum.TEST or config.recreate_test_db
+        config = app_module.get_config()
+        asyncio.run(_run_lifespan_head())
     finally:
         clear_config_cache()
+
     assert config.environment == EnvironmentEnum.TEST, (
         "the 082 stage must be asserted in the test tier"
     )
-    assert recreate is True, (
-        "the test tier alone triggers recreation; if this changes, the 082 origin "
-        "could safely run the lifespan and this guard can be revised"
+    assert config.recreate_test_db is False, (
+        "clearing RECREATE_TEST_DB must clear the setting it maps to"
+    )
+    assert resets == [], (
+        "the test tier alone triggered a startup reset; RECREATE_TEST_DB was "
+        "cleared, so only the removed ENV == TEST disjunct could have done it"
     )
 
 
 # --- Ownership is proven before writes ---------------------------------------
+
 
 
 def test_a_foreign_dashboard_is_refused_without_creating_a_stage(
