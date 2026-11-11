@@ -251,5 +251,10 @@ correction_2026_11_11:
     mypy: "theiss_installed_release_check.py: 4 pre-existing errors (1902/1904/1932/2029); test module: none in the new block"
 
   commit_subject: "docs(theiss): pin the derived tools image in the offline bootstrap (086)"
-  commit: recorded in the task's single commit with this subject
+  # Corrected (batch Validator N3): the recorded placeholder value is preserved
+  # below in `commit_original_record`; the final hash of the task's delivered
+  # single commit is 1d387990. The earlier `ea05f0ca` for the preceding subject
+  # is the prior 086 commit, not this commit.
+  commit: "1d387990"
+  commit_original_record: "recorded in the task's single commit with this subject"
 

@@ -143,7 +143,12 @@ evidence:
     owned_dashboard: one synthetic dashboard created, upgraded, reversed and removed
     other_fixtures_preserved: true
   commit_subject: "test(theiss): rehearse compatible package activation and rollback (088)"
-  commit: recorded in the task's single commit with this subject
+  # Corrected (batch Validator N3): the recorded placeholder value is preserved
+  # below in `commit_original_record`; the final hash of the task's delivered
+  # single commit is 2d1be8eb. The original `823dc740` for this subject is the
+  # superseded attempt withdrawn by `reversal_088` below.
+  commit: "2d1be8eb"
+  commit_original_record: "recorded in the task's single commit with this subject"
 
 reversal_088:
   date: 2026-11-11

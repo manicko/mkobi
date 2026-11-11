@@ -109,4 +109,8 @@ evidence:
     docs/06-backend/architecture.md (steps 4/6/7 and the engine-4/5 paragraph),
     docs/06-backend/configuration.md (RECREATE_TEST_DB row).
   commit_subject: "fix(db): make the test-tier startup reset explicit (089)"
-  commit: recorded in the task's single commit with this subject
+  # Corrected (batch Validator N3): the recorded placeholder value is preserved
+  # below in `commit_original_record`; the hash of the task's delivered single
+  # commit with the subject above is bee751b0.
+  commit: "bee751b0"
+  commit_original_record: "recorded in the task's single commit with this subject"

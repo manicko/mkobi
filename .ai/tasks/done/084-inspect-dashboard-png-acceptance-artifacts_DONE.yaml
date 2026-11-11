@@ -94,6 +94,35 @@ correction_d2:
     snapshot_matches=true chart_id_matches=true (exit 0)
   verified_on: 2026-11-10, this host; output matches mkobi-g01.inspection.json
 
+# Attributed correction (implementor, 2026-11-11, batch Validator N3).
+# `correction_d2.corrected_command` above is preserved byte-for-byte; this block
+# supplies the path form that actually reproduces `corrected_output`.
+correction_n3:
+  what_was_wrong: >-
+    `correction_d2.corrected_command` used repo-root-relative paths
+    (.ai/tmp/084/e2e/...). `npm --prefix frontend` runs the script with
+    `frontend/` as the working directory, so those paths resolve to
+    frontend/.ai/tmp/084/e2e/..., which does not exist. As written the command
+    exits 3 with "file not found: .ai/tmp/084/e2e/mkobi-g01.png" and reproduces
+    no pass. The evidence itself was not wrong; only the path form was.
+  reproduced_failure: >-
+    npm --prefix frontend run inspect:png -- --png .ai/tmp/084/e2e/mkobi-g01.png
+    --expect-snapshot .ai/tmp/084/e2e/mkobi-g01.expected.json --chart-id chart-H2-1.0
+    -> file not found: .ai/tmp/084/e2e/mkobi-g01.png (exit 3)
+  corrected_command_absolute: >-
+    npm --prefix frontend run inspect:png -- --png C:/py_dev/mkobi/.ai/tmp/084/e2e/mkobi-g01.png
+    --expect-snapshot C:/py_dev/mkobi/.ai/tmp/084/e2e/mkobi-g01.expected.json --chart-id chart-H2-1.0
+  corrected_command_frontend_relative: >-
+    npm --prefix frontend run inspect:png -- --png ../.ai/tmp/084/e2e/mkobi-g01.png
+    --expect-snapshot ../.ai/tmp/084/e2e/mkobi-g01.expected.json --chart-id chart-H2-1.0
+  rerun_output: >-
+    outcome=pass sha256=8cdc4be9d00112294414930f6135c1547a19aeab9c951fed03091d472ab7d8f6
+    bytes=1277 size=16x16 bit_depth=8 colour_type=2 chunks=IHDR,IDAT,iTXt,IEND
+    itxt_occurrences=1 metadata_bytes=810
+    snapshot_sha256=26d617842150d512f47276c2ad18979bc49435180af8e537ee90636a9d8e4c12
+    snapshot_matches=true chart_id_matches=true (exit 0)
+  rerun_verified_on: 2026-11-11, this host; identical to `corrected_output` above
+
 codex_review:
   reviewed_candidate: 8d82917b plus recorded working-tree corrections
   verdict: accepted_preparation_with_followups

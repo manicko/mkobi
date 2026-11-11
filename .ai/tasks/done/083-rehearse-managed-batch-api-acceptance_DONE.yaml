@@ -106,7 +106,19 @@ implementation:
       the pre-fix fixture (4 candidates, real tick 7.795s) and pass after it
       (0 candidates, real tick <1s). Minimal reproduction after the fix:
       "pytest test_theiss_v2_managed_batch_rehearsal.py test_data_worker.py" =>
+      71 passed (previously 5 failed, 64 passed).
+    fix_original_record: >-
+      "pytest test_theiss_v2_managed_batch_rehearsal.py test_data_worker.py" =>
       69 passed (previously 5 failed, 64 passed).
+    fix_correction: >-
+      Corrected by the Implementor on 2026-11-11 (batch Validator N3): the
+      original `fix` line recorded 69, which contradicted
+      `final_ordering_evidence.minimal_repro` (71). That was a transcription
+      error, not a second measurement. The exact command
+      `.\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_v2_managed_batch_rehearsal.py tests/test_data_worker.py`
+      was re-run at HEAD and reported "71 passed in 145.35s (0:02:25)", so 71 is
+      the correct count and both fields now agree. The original 69 wording is
+      preserved above in `fix_original_record`.
     final_ordering_evidence:
       minimal_repro: "pytest test_theiss_v2_managed_batch_rehearsal.py test_data_worker.py => 71 passed (before the fix: 5 failed, 64 passed)"
       whole_session: "pytest tests/dashboard_packages tests/test_data_worker.py => 1235 passed, 3 skipped"

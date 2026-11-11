@@ -342,3 +342,37 @@ live_run_corrected:
       a timeout_s=0.1 wall-clock race that passes in isolation and is untouched
       by this change)
     ruff: clean on tests/dashboard_packages
+
+# --- Findings resolution (Implementor, 2026-11-11, batch Validator N3) ------
+# Appended after the corrected addendum above. Every earlier field, including
+# `live_finding_1` and `live_finding_2` in their original `open` form, is
+# preserved byte-for-byte; nothing was rewritten or deleted. This block records
+# the disposition of those two findings only.
+live_findings_status:
+  status: resolved
+  superseded_by: live_run_corrected
+  resolution:
+    live_finding_1:
+      status: resolved
+      resolved_in: c64a9bbf
+      subject: "fix(theiss): keep the recommended row cap out of the observed bound (081)"
+      note: >-
+        The recommended-cap precondition regression recorded in `live_finding_1`
+        was fixed in commit c64a9bbf: the observed-widest-chart bound now applies
+        only to the attested scoped/effective/configured caps and never to the
+        packaged `recommended` block. The live run now completes --
+        `prepare_presentation_fixture` stages the whole handoff and
+        `repro_after` reports `problems: []` (see
+        live_run_corrected.regression_fix).
+    live_finding_2:
+      status: resolved
+      ownership: "082 (pre-existing limitation, not owned by 081)"
+      resolved_in: [a3542cd5, ebfa0c06]
+      subjects:
+        - "test(theiss): seed the retained target in-process and serve it over the socket (082)"
+        - "fix(theiss): make the retained handoff match the live origin (082)"
+      note: >-
+        The retained-V1 422 recorded in `live_finding_2` was, and remains, a
+        pre-existing limitation owned by 082. It was resolved there in commits
+        a3542cd5 and ebfa0c06, and the V1 shape is now proven over the socket by
+        the 082 stage-owned browser acceptance fixture.
