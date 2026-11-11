@@ -2932,19 +2932,47 @@ def test_a_role_that_reports_a_wrong_manifest_digest_fails_comparison() -> None:
     assert check.RoleParityFailure.MANIFEST_MISMATCH.value in verdict["reasons"]
 
 
+def _await(predicate: Callable[[], bool], changed: threading.Event, bound_s: float) -> None:
+    """Block until ``predicate`` holds, or until ``bound_s`` expires.
+
+    ``changed`` is raised by the worker whenever it may have made the predicate
+    true, so the wait is driven by the coordination itself. The short poll only
+    bounds how long a late signal is missed; it is not an assumption about how
+    long the worker needs. The predicate is re-checked after every wait, so the
+    caller's own assertion -- not the timing -- decides the outcome.
+    """
+    deadline = time.monotonic() + bound_s
+    while not predicate():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        changed.wait(min(remaining, 0.01))
+        changed.clear()
+
+
 # --- A timed-out probe cannot leave its handshake behind (069/A-2) -----------
 
 
 def test_a_probe_still_writing_after_the_deadline_leaves_no_handshake(
     tmp_path: Path,
 ) -> None:
-    """A runaway probe that keeps writing cannot re-create this run's handshake.
+    """A probe that writes after the run is over cannot leave this run's handshake.
 
-    The collector writes this run's challenge and response only *after* the
-    shared deadline has passed, and keeps writing them. The command must still
+    The probe outlived the shared deadline: it stays alive until the command has
+    returned and only then writes this run's challenge and response. That is the
+    one write the command's own cleanups cannot answer, and it is answered by the
+    probe's late-triggered cleanup as the probe finishes. The command must still
     return ``parity_timeout``, and this run's own challenge and response must be
-    gone when it returns: a stale challenge would let a later run answer a
+    gone once its probes settle: a stale challenge would let a later run answer a
     handshake it never started.
+
+    The observation is coordinated, not timed. The write is released by a signal
+    the test raises only after the command returned, and the test then waits,
+    under one bounded timeout, for exactly what it asserts -- every probe has
+    settled and this run's pair is absent -- instead of sampling once after a
+    fixed sleep. The absence assertion is unchanged, so a missing or regressed
+    late cleanup leaves the post-return write behind and fails the test
+    deterministically.
     """
     from mkobi.utils.batch_staging import BatchStaging
 
@@ -2952,34 +2980,61 @@ def test_a_probe_still_writing_after_the_deadline_leaves_no_handshake(
     shared.mkdir()
     request = _parity_request(staging_source=str(shared), timeout_s=0.1)
     staging = BatchStaging(str(shared), uuid.UUID(request.staging_run_id))
-    references = ("handshake/challenge", "handshake/response")
+    references = check._handshake_references()
+    # One bound for the whole coordination: a limit, never an expected interval.
+    bound_s = 10.0
+    # Raised only once ``run_role_parity`` returned, so the late write provably
+    # lands after the command's own cleanup of this run's pair.
+    command_returned = threading.Event()
+    written = threading.Event()
+    changed = threading.Event()
+    settled = {role: threading.Event() for role in check.ROLES}
 
     def collect(
         candidate: check.RoleCandidate,
         transport: check.RoleTransport,
         env_file: Path | None = None,
     ) -> dict[str, object]:
-        # The probe outlived the deadline and writes its half for a while past
-        # the moment the command cleaned up, then finally returns — exactly what
-        # a probe killed at its own transport bound does.
-        end = time.monotonic() + 0.5
-        while time.monotonic() < end:
-            for reference in references:
-                try:
-                    staging.create_parent(reference).write_text(
-                        request.staging_challenge, encoding="utf-8"
-                    )
-                except Exception:  # noqa: BLE001 - a discarded write is not a probe failure
-                    return _role_evidence(role=candidate.role)
-            time.sleep(0.005)
+        # A probe killed at its own transport bound returns long after the
+        # command gave up on it. Hold until the command has returned, then write
+        # this run's pair: the command's own cleanup has already run, so only the
+        # late-triggered cleanup that follows this return can answer the write.
+        command_returned.wait(bound_s)
+        for reference in references:
+            staging.create_parent(reference).write_text(
+                request.staging_challenge, encoding="utf-8"
+            )
+        written.set()
+        settled[candidate.role].set()
+        changed.set()
         return _role_evidence(role=candidate.role)
 
-    outcome = check.run_role_parity(request, collect=collect)
-    # Let the runaway probes finish their late writes before inspecting the root.
-    time.sleep(1.0)
+    outcome: list[check.ParityOutcome] = []
+    command = threading.Thread(
+        target=lambda: outcome.append(check.run_role_parity(request, collect=collect)),
+        name="role-parity-command",
+        daemon=True,
+    )
+    command.start()
+    command.join(bound_s)
+    command_returned.set()
+
+    def settled_and_clean() -> bool:
+        """The condition the assertion below is about: settled probes, no pair."""
+        if not all(settled[role].is_set() for role in check.ROLES):
+            return False
+        return not any(staging.resolve(ref).exists() for ref in references)
+
+    # Bound the wait on the probes and the pair; the assertion below states the
+    # contract itself, so it is what fails when the pair survives the wait.
+    _await(settled_and_clean, changed, bound_s)
     leftover = [ref for ref in references if staging.resolve(ref).exists()]
 
-    assert outcome.outcome == check.ParityRun.PARITY_TIMEOUT, outcome.comparison
+    assert command.is_alive() is False
+    assert written.is_set(), "the probes must have written after the run was over"
+    assert outcome and outcome[0].outcome == check.ParityRun.PARITY_TIMEOUT, (
+        outcome[0].comparison if outcome else "the command never returned"
+    )
     assert leftover == [], (
         "the run's own challenge and response must be gone once its probes settle"
     )

@@ -1,0 +1,107 @@
+id: '094'
+title: Stabilize the late-writer handshake regression
+roadmap_milestone: D01/V01
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: done
+priority: normal
+depends_on: ['075']
+source_reference: .ai/plans/codex/41-theiss-batch-2-acceptance.md
+source_section: Ready tasks
+files:
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+changes:
+  - Replace the 100 ms startup assumption and fixed post-run sleep in test_a_probe_still_writing_after_the_deadline_leaves_no_handshake with bounded coordination of probe startup and late writes.
+  - Use the existing collector seam and synchronization primitives. Keep the actual parity timeout and handshake removal assertions.
+acceptance_criteria:
+  - The test demonstrates that the collector ran and attempted its late write before asserting absence. It fails if cleanup or late-write protection is disabled.
+  - Repeated focused runs pass without depending on an exact scheduling interval. Preserve production deadlines and cleanup.
+tests_to_run:
+  - Repeat the corrected test and adjacent late-writer and cleanup tests in the existing Linux test environment.
+
+evidence:
+  completed_at: '2026-11-12'
+  completed_by: 'DeepSeek V4.1 Flash (Implementor, task 094)'
+  commit: 'see the "test(theiss): replace the parity deadline sleep with bounded coordination (094)" commit on this branch'
+  defect: >-
+    Verified before the change (do not re-diagnose): the original test used a
+    100 ms pair deadline, a writer that rewrote for 500 ms, then a fixed
+    `time.sleep(1.0)` before a single `leftover == []` sample, so the outcome
+    depended on whether the last write landed before or after the sampled instant.
+  root_cause_found:
+    - >-
+      A paired diagnostic ran the ORIGINAL test body 40 times: the fixed 1.0 s
+      read never once observed a leftover (0/40), so the sleep was masking the
+      contract rather than observing it.
+    - >-
+      Production has three cleanups for an injected bind-path collector:
+      `_probe_pair`'s late cleanup (`theiss_installed_release_check.py:4135`),
+      `run_role_parity`'s unconditional `finally` cleanup (`:4351`), and the
+      per-probe late cleanup after `collect` returns (`:4154`). Any write that
+      lands before the command returns is answered by the `finally` cleanup, so
+      the ONLY write the late protection exists to answer is one that lands
+      after `run_role_parity` has returned. A continuously rewriting probe is
+      therefore not a faithful model: writing concurrently with the `finally`
+      cleanup makes its post-removal verification fail
+      (`handshake_cleanup_failed`), which is a different contract.
+  coordination_mechanism:
+    - >-
+      `threading.Event` coordination, no `time.sleep` as a synchronisation
+      mechanism. The command runs in a worker thread; the test raises
+      `command_returned` only after `command.join` returns, so both probes are
+      structurally still alive at the shared deadline (they cannot have exited
+      before the command returns).
+    - >-
+      Each probe, once released, writes this run's pair and returns. Its own
+      post-return late cleanup is then the single cleanup that can answer that
+      write, which is exactly the protection under test.
+    - >-
+      The observation is `_await(settled_and_clean, changed, bound_s)` -- a
+      bounded wait on the condition the assertion is about (every probe has
+      settled AND this run's pair is absent), signalled by the probes through
+      `changed`. It returns as soon as the predicate holds; the 10 s value is a
+      limit, never an expected duration.
+    - >-
+      The assertion is unchanged and is what fails: `leftover == []`. Removed
+      only the fixed sleep and the 500 ms writer duration; the 0.1 s parity
+      deadline, production cleanup and cleanup semantics are untouched
+      (`tests/dashboard_packages/theiss_installed_release_check.py` is unmodified).
+  writer_duration_decision: >-
+    The 500 ms writer duration WAS part of the problem (AGENTS #2 / task
+    requirement 3). It made the probe merely *probably* alive at the 100 ms
+    join and stopped writing at a moment unrelated to the command's cleanup. It
+    is replaced by the structural guarantee above; no production deadline
+    semantics were changed.
+  negative_control:
+    method: >-
+      Temporary copies only under `.ai/tmp/094_negative/a/b/` (never committed):
+      the test module copied verbatim, and `_settle_handshake_after_late_probe`'s
+      late path neutralised (`if late.is_set() and ...` -> `if False:`), so the
+      `late`-triggered `_remove_current_handshake` never runs.
+    result: >-
+      5/5 and then 3/3 deterministic failures (8/8 total), each failing on the
+      unweakened absence assertion:
+      `AssertionError: the run's own challenge and response must be gone once its
+      probes settle` / `assert ['handshake/challenge', 'handshake/response'] == []`.
+    also_measured: >-
+      The same neutralisation applied to the ORIGINAL test body failed 10/10,
+      proving the fixture's sensitivity is preserved rather than reduced.
+  repeated_runs:
+    focused_test: >-
+      `test_a_probe_still_writing_after_the_deadline_leaves_no_handshake`
+      passed 12/12 consecutive runs before the final tidy-up and 12/12 again on
+      the final revision (1.38-1.54 s each).
+    in_process: '40/40 passes (4 concurrent x 20) and 20/20 under four busy-loop CPU hogs.'
+  test_counts:
+    selection: >-
+      `.\Makefile.ps1 test-select -k "installed_release or wheelhouse" -q`:
+      212 passed, 2960 deselected -- identical to the pre-change baseline of 212.
+    adjacent: >-
+      `-k "cleanup or handshake or late or timeout"` on the same module:
+      24 passed, 189 deselected.
+    lint: '`uv run ruff check tests/dashboard_packages` -> All checks passed!'
+  files_changed:
+    - tests/dashboard_packages/test_theiss_installed_release_check.py
+  files_deliberately_unchanged:
+    - tests/dashboard_packages/theiss_installed_release_check.py (production harness)
+    - tests/dashboard_packages/test_theiss_installed_release_check.py::test_a_late_writer_cannot_resurrect_the_handshake_after_return
