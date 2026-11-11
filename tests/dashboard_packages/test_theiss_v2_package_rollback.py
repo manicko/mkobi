@@ -7,6 +7,12 @@ reverse V2 -> V1 -- through the *public* ``preview``/``apply`` routes, the manag
 resource switch and the batch routes, and asserts the fences that make each step
 observable.
 
+Both directions run on the *same* dashboard. The registry accepts exactly one
+package key, so V1 and V2 are not separate packages: the reverse is a definition
+change on one binding (``revision 2 -> 3``) that restores the frozen V1 resource,
+preserves the chart and layout runtime ids and the retained digest, and leaves a
+pre-rollback V2 expected generation and a pre-rollback prepared batch refused.
+
 The transport is ``httpx.ASGITransport`` over the module-level ``mkobi.main.app``
 and no lifespan, exactly as the 083 rehearsal does: the lifespan recreates the test
 database under ``ENV=test``. The admin is seeded with ``hash_password`` and logs in
@@ -32,6 +38,7 @@ from sqlalchemy import func, select
 
 from mkobi.core.security import hash_password
 from mkobi.db.models.aggregated_data import AggregatedData
+from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.models.ingestion_batch import IngestionBatch
 from mkobi.db.models.user import User
 from mkobi.models.enums import UserRole
@@ -180,11 +187,9 @@ async def rehearsal(
 
 @pytest.fixture(scope="module")
 async def rehearsal_cleanup(rehearsal: rollback.Rehearsal, rehearsal_db: Any) -> AsyncIterator[None]:
-    """Remove the rehearsal's own dashboards, batches and rows when it is over."""
+    """Remove the rehearsal's own dashboard, batches and rows when it is over."""
     yield
-    await rollback.discard(rehearsal_db, (
-        rehearsal.dashboard_id, UUID(rehearsal.downgrade.dashboard_id),
-    ))
+    await rollback.discard(rehearsal_db, (rehearsal.dashboard_id,))
 
 
 # --- Forward and reverse compatibility ---------------------------------------
@@ -205,7 +210,11 @@ async def test_identities_are_recorded_before_any_apply(
     assert rehearsal.upgrade.before.definition_revision == 1
     assert rehearsal.before.published_revision is None
     assert rehearsal.upgrade.before.published_revision == 1
-    assert rehearsal.before.fingerprint == rehearsal.downgrade.after.fingerprint
+    # Both transitions start and end on the same dashboard, and the reverse's
+    # target is the frozen V1 resource itself -- not a copy of it.
+    assert rehearsal.upgrade.dashboard_id == rehearsal.downgrade.dashboard_id
+    assert rehearsal.upgrade.after.fingerprint == rollback.PACKAGED_FINGERPRINT[0]
+    assert rehearsal.downgrade.after.fingerprint == rollback.FROZEN_V1_FINGERPRINT[0]
     assert rehearsal.upgrade.after.definition_revision == 2
     # The publication is between them and is not part of either transition.
     assert rehearsal.upgrade.before.published_revision == rehearsal.published.published_revision
@@ -243,19 +252,19 @@ async def test_v1_to_v2_is_compatible_and_preserves_data_and_identities(
         "published_contract_fingerprint": before.data_contract_fingerprint,
     }
     # Chart and layout identities are the retained-data identity: they must not
-    # move. The filter map is presentation, and the V1 brand/advertiser/entity
-    # controls are replaced by the V2 entity scope, so it is compared on its own.
-    assert after.runtime_identities["graphs"] == before.runtime_identities["graphs"]
-    assert after.runtime_identities["layouts"] == before.runtime_identities["layouts"]
-    # Only field-backed controls become host filter rows; measure and parameter
-    # controls (`rating`, `dimension_mode`, `entity_ids`) never do.
-    assert set(after.runtime_identities["filters"]) == {
-        "category", "period", "audience", "profile-year",
-    }
-    assert set(before.runtime_identities["filters"]) == {
-        "category", "period", "audience", "advertiser", "brand", "profile-year",
-    }
+    # move. Both sides are read on the *same* dashboard, so this is an exact value
+    # comparison -- every runtime id, not only the key set. The filter map is
+    # presentation, and the V1 brand/advertiser/entity controls are replaced by the
+    # V2 entity scope, so it is compared on its own.
+    assert after.runtime_identities["graphs"] == upgrade.before.runtime_identities["graphs"]
+    assert after.runtime_identities["layouts"] == (
+        upgrade.before.runtime_identities["layouts"])
     assert len(after.runtime_identities["graphs"]) == 11
+    # The retained controls keep their runtime id; the definition that adds
+    # display-group rows grants those *new* ids and never reuses the removed ones.
+    for key in after.runtime_identities["filters"]:
+        assert (after.runtime_identities["filters"][key]
+                == upgrade.before.runtime_identities["filters"][key])
     # The fingerprint is taken across the *apply*: the retained rows after the
     # publication must be exactly the retained rows after the transition.
     assert rehearsal.after_publish.retained_rows > 0
@@ -285,52 +294,81 @@ async def test_the_resource_switch_serves_the_same_rows_under_the_new_definition
 async def test_v2_to_v1_rollback_is_compatible_and_preserves_data_and_identities(
     rehearsal: rollback.Rehearsal,
 ) -> None:
-    """The reverse transition is the same shape: definition only.
+    """The reverse is a genuine definition change on the *same* dashboard.
 
-    A rollback that bumped the epoch or dropped the retained rows would force a
-    re-upload; this asserts it does neither, and that the definition revision moved
-    forward for the rollback too (never reused).
+    It starts from the observed V2 binding and revision and ends at the frozen V1
+    fingerprint with an increased revision (``2 -> 3``). Nothing is copied and no
+    second dashboard is provisioned: the reverse is the same ``theiss`` key with
+    the frozen resource applied, so the preview cannot be a no-op and the apply
+    must report ``changed``. Every identity that may not move is compared by
+    *exact value* on the same binding, never by key set.
     """
     downgrade = rehearsal.downgrade
+    before = downgrade.before
     after = downgrade.after
     v2 = rehearsal.upgrade.after
 
+    # The reverse starts where the upgrade finished: same dashboard, same V2 binding.
+    assert downgrade.dashboard_id == rehearsal.upgrade.dashboard_id
+    assert downgrade.dashboard_id == str(rehearsal.dashboard_id)
+    assert before == v2
+    assert before.definition_revision == 2
+    assert before.fingerprint == rollback.PACKAGED_FINGERPRINT[0]
+
     assert downgrade.preview["requires_acknowledgement"] is False
-    # The reverse sandbox was provisioned from the frozen V1 projection, so it is
-    # already on V1: a re-preview against the same definition is a no-op at the
-    # current revision, and the apply records no new revision.
-    assert downgrade.preview["definition_revision"] == 1
-    assert after.definition_revision == 1
+    # The reverse revision never reuses the upgraded one: it previews and applies
+    # exactly one past it (2 -> 3), and the apply genuinely changed something.
+    assert downgrade.preview["definition_revision"] == 3
+    assert after.definition_revision == 3
+    assert after.definition_revision == before.definition_revision + 1
+    assert after.definition_revision > v2.definition_revision
+    assert downgrade.changed is True
+    assert rehearsal.upgrade.changed is True
+    # The preview carries chart and filter changes, not only the dashboard row: a
+    # fingerprint-only rewrite would not move all eleven titles and the controls.
+    entities = {change["entity"] for change in downgrade.preview["changes"]}
+    assert {"graph", "filter", "layout"} <= entities
+
     assert (downgrade.preview["fingerprint"],
             downgrade.preview["data_contract_fingerprint"]) == rollback.FROZEN_V1_FINGERPRINT
+    assert after.fingerprint == rollback.FROZEN_V1_FINGERPRINT[0]
     assert after.fingerprint == rehearsal.before.fingerprint
-    assert after.data_contract_fingerprint == v2.data_contract_fingerprint
-    assert after.reset_epoch == v2.reset_epoch == 0
-    # The reverse sandbox carries a *copy* of the retained rows, not a
-    # publication of its own, so its revision is still "nothing published" --
-    # exactly the state a rollback must leave alone. The forward dashboard keeps
-    # its revision 1 untouched.
-    assert after.published_revision is None
-    assert after.reset_epoch == 0
-    assert v2.published_revision == v2.published_revision == 1
-    # Runtime ids are derived per dashboard, so the two owned sandboxes cannot
-    # share them; what must match is the *set* of chart keys each definition owns.
-    assert set(after.runtime_identities["graphs"]) == set(
-        v2.runtime_identities["graphs"])
-    # The rollback restores the V1 control set, including the display-group
-    # brand and advertiser rows the V2 entity scope replaced.
+    assert after.data_contract_fingerprint == before.data_contract_fingerprint
+
+    # Preserved: the data contract, the epoch, the publication and the exact
+    # chart and layout runtime ids -- the reverse moved the definition and nothing
+    # else. A reverse that bumped the epoch or dropped the rows would force a
+    # re-upload, which this asserts it does not.
+    assert after.data_contract_fingerprint == rollback.FROZEN_V1_FINGERPRINT[1]
+    assert after.reset_epoch == before.reset_epoch == 0
+    assert after.published_revision == before.published_revision == 1
+    assert after.runtime_identities["graphs"] == before.runtime_identities["graphs"]
+    assert after.runtime_identities["layouts"] == before.runtime_identities["layouts"]
+    assert len(after.runtime_identities["graphs"]) == 11
+
+    # Changed: the filter identity map grows from 4 to 6 as the V1 display-group
+    # brand and advertiser controls return; the retained controls keep their ids.
+    assert set(before.runtime_identities["filters"]) == {
+        "category", "period", "audience", "profile-year",
+    }
     assert set(after.runtime_identities["filters"]) == {
         "category", "period", "audience", "advertiser", "brand", "profile-year",
     }
-    assert set(v2.runtime_identities["filters"]) == {
-        "category", "period", "audience", "profile-year",
-    }
+    for key in before.runtime_identities["filters"]:
+        assert (after.runtime_identities["filters"][key]
+                == before.runtime_identities["filters"][key])
+
+    # Changed: the V1 presentation places no headings.
     assert after.layout_headings == ()
-    assert v2.layout_headings == rollback.PACKAGED_LAYOUT_HEADINGS
-    assert downgrade.retained_rows == rehearsal.upgrade.retained_rows
-    assert downgrade.retained_fingerprint == rehearsal.upgrade.retained_fingerprint
+    assert before.layout_headings == rollback.PACKAGED_LAYOUT_HEADINGS
+
+    # Retained data is continuously the same digest: nothing was re-created.
+    assert downgrade.retained_rows == rehearsal.after_publish.retained_rows
+    assert downgrade.retained_fingerprint == rehearsal.after_publish.retained_fingerprint
     assert downgrade.query.status == 200
     assert downgrade.query.fingerprint == after.fingerprint
+    assert downgrade.query.published_revision == 1
+    assert downgrade.query.reset_epoch == 0
 
 
 # --- The definition and epoch fence ------------------------------------------
@@ -351,6 +389,29 @@ async def test_a_request_pinned_to_the_pre_apply_generation_is_refused(
     assert stale.expected_definition_revision == rehearsal.before.definition_revision
     assert stale.actual_definition_revision == rehearsal.upgrade.after.definition_revision
     assert stale.actual_fingerprint == rehearsal.upgrade.after.fingerprint
+    assert stale.expected_reset_epoch == stale.actual_reset_epoch == 0
+    assert stale.expected_published_revision == stale.actual_published_revision == 1
+
+
+async def test_a_request_pinned_to_the_pre_rollback_generation_is_refused(
+    rehearsal: rollback.Rehearsal,
+) -> None:
+    """The V2 generation is refused after the reverse.
+
+    The request carries exactly the generation the upgraded dashboard served --
+    publication revision, epoch, definition revision and V2 fingerprint -- and the
+    reverse answers ``409``. The epoch and published revision are equal on both
+    sides, so the only field that could have caused the refusal is the definition
+    identity: this is the definition fence, not an epoch or publication side effect.
+    """
+    stale = rehearsal.stale_after_rollback
+    assert stale.label == "pre-rollback generation"
+    assert stale.status == 409
+    assert stale.code == "DASHBOARD_PACKAGE_GENERATION_CONFLICT"
+    assert stale.expected_definition_revision == rehearsal.upgrade.after.definition_revision == 2
+    assert stale.actual_definition_revision == rehearsal.downgrade.after.definition_revision == 3
+    assert stale.expected_fingerprint == rollback.PACKAGED_FINGERPRINT[0]
+    assert stale.actual_fingerprint == rollback.FROZEN_V1_FINGERPRINT[0]
     assert stale.expected_reset_epoch == stale.actual_reset_epoch == 0
     assert stale.expected_published_revision == stale.actual_published_revision == 1
 
@@ -392,6 +453,44 @@ async def test_a_batch_prepared_under_the_old_binding_cannot_publish(
     assert fence.applied_revision == rehearsal.upgrade.after.definition_revision
     assert fence.status == "failed"
     assert fence.error, "a refused prepared publication must carry the server's error"
+    # The worker refuses the moved binding with a typed ``INVALID_TRANSITION``; the
+    # batch status envelope carries only its generic detail text.
+    assert "INVALID_TRANSITION" in fence.error
+    assert fence.published_revision_after == 1
+    assert fence.retained_fingerprint_after == rehearsal.after_publish.retained_fingerprint
+    assert fence.retained_rows_after == rehearsal.after_publish.retained_rows
+
+    async with rehearsal_db() as db:
+        batch = await db.get(IngestionBatch, UUID(fence.batch_id))
+        assert batch is not None
+        assert batch.status.value == "failed"
+        assert batch.result is None
+        retained = await db.scalar(
+            select(func.count()).select_from(AggregatedData).where(
+                AggregatedData.dashboard_id == rehearsal.dashboard_id
+            )
+        )
+    assert int(retained or 0) == rehearsal.after_publish.retained_rows
+
+
+async def test_a_batch_prepared_under_the_v2_binding_cannot_publish_after_the_reverse(
+    rehearsal: rollback.Rehearsal, rehearsal_db: Any,
+) -> None:
+    """The reverse prepared-batch fence mirrors the forward one.
+
+    A batch accepted under the V2 binding (revision 2) is held across the reverse.
+    The worker re-reads the binding under the dashboard lock, sees revision 3, and
+    fails the batch; the published revision, the retained rows and the digest are
+    all unchanged, and the durable row agrees with the reported status.
+    """
+    fence = rehearsal.reverse_prepared_fence
+    assert fence.prepared_revision == rehearsal.upgrade.after.definition_revision == 2
+    assert fence.applied_revision == rehearsal.downgrade.after.definition_revision == 3
+    assert fence.status == "failed"
+    assert fence.error, "a refused prepared publication must carry the server's error"
+    # The worker refuses the moved binding with a typed ``INVALID_TRANSITION``; the
+    # batch status envelope carries only its generic detail text.
+    assert "INVALID_TRANSITION" in fence.error
     assert fence.published_revision_after == 1
     assert fence.retained_fingerprint_after == rehearsal.after_publish.retained_fingerprint
     assert fence.retained_rows_after == rehearsal.after_publish.retained_rows
@@ -412,16 +511,22 @@ async def test_a_batch_prepared_under_the_old_binding_cannot_publish(
 # --- Ownership, evidence and the disposable project ---------------------------
 
 
-async def test_the_rehearsal_only_touched_dashboards_it_created(
+async def test_the_rehearsal_only_touched_one_dashboard_it_created(
     rehearsal: rollback.Rehearsal, rehearsal_db: Any,
 ) -> None:
-    """Every dashboard in the run belongs to the seeding identity and carries a binding."""
+    """The run owns exactly one dashboard, used by both transitions.
+
+    The reverse is a definition change on *that* dashboard, so the rehearsal never
+    creates a second sandbox: the database holds one owned row and both recorded
+    transitions name its id.
+    """
     async with rehearsal_db() as db:
-        owned = list(await db.scalars(
-            select(User.id).where(User.id == rollback.SYNTHETIC_ADMIN_ID)
+        owned_dashboards = list(await db.scalars(
+            select(Dashboard.id).where(Dashboard.created_by == rollback.SYNTHETIC_ADMIN_ID)
         ))
-    assert owned == [rollback.SYNTHETIC_ADMIN_ID]
-    assert rehearsal.dashboard_id != UUID(rehearsal.downgrade.dashboard_id)
+    assert owned_dashboards == [rehearsal.dashboard_id]
+    assert rehearsal.dashboard_id == UUID(rehearsal.downgrade.dashboard_id)
+    assert rehearsal.upgrade.dashboard_id == rehearsal.downgrade.dashboard_id
 
 
 async def test_the_evidence_is_sanitized_and_names_the_owned_project(
@@ -440,16 +545,39 @@ async def test_the_evidence_is_sanitized_and_names_the_owned_project(
     assert document["dashboard_id"] == str(rehearsal.dashboard_id)
     assert document["forward"]["preview"]["requires_acknowledgement"] is False
     assert document["reverse"]["preview"]["requires_acknowledgement"] is False
-    assert document["fences"]["stale_generation_status"] == 409
-    assert document["fences"]["prepared_publication_status"] == "failed"
+    # The reverse really moved: revision 2 -> 3 and the frozen V1 fingerprint.
+    assert document["forward"]["definition_revision"] == 2
+    assert document["reverse"]["definition_revision"] == 3
+    assert document["reverse"]["dashboard_id"] == document["forward"]["dashboard_id"]
+    deltas = {item["field"]: item for item in document["reverse_identity_delta"]}
+    assert deltas["definition_revision"]["changed"] is True
+    assert deltas["fingerprint"]["changed"] is True
+    assert deltas["layout_headings"]["changed"] is True
+    assert deltas["runtime_identities.filters"]["changed"] is True
+    for preserved in (
+        "dashboard_id", "data_contract_fingerprint", "reset_epoch",
+        "published_revision", "runtime_identities.graphs", "runtime_identities.layouts",
+    ):
+        assert deltas[preserved]["preserved"] is True
+        assert deltas[preserved]["changed"] is False
+    assert document["fences"]["stale_generation_after_upgrade"]["status"] == 409
+    assert document["fences"]["stale_generation_after_rollback"]["status"] == 409
+    assert (document["fences"]["stale_generation_after_rollback"]["code"]
+            == "DASHBOARD_PACKAGE_GENERATION_CONFLICT")
+    assert document["fences"]["prepared_publication_after_upgrade"] == "failed"
+    assert document["fences"]["prepared_publication_after_rollback"] == "failed"
     assert document["identities"]["frozen_v1"] == list(rollback.FROZEN_V1_FINGERPRINT)
     assert document["teardown_command"].endswith("down -v --remove-orphans")
+    # The reverse needs two resource builds on a live origin; that is stated, not
+    # inferred, so the artifact cannot read as a live reverse it did not perform.
+    assert "two resource builds" in document["live_reverse_requirement"]
 
     serialized = json.dumps(document)
     assert REHEARSAL_PASSWORD not in serialized
     assert "password_hash" not in serialized
     assert "$2b$" not in serialized
     assert "$TOKEN" in document["commands"]["apply"]
+    assert "$TOKEN" in document["commands"]["reverse_apply"]
 
     handoff = stage.handoff_document(
         document, project=stage.DEFAULT_PROJECT,

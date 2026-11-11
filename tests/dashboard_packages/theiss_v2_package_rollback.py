@@ -14,13 +14,24 @@ as an operator would, in one fixed order:
 4. prove the fences: a request pinned to the pre-apply generation is refused, a V1
    shaped request is refused under V2, and a batch prepared under the old binding
    cannot publish after the apply;
-5. run the same preview/apply in reverse, into an owned V1 sandbox that carries an
-   identical copy of the retained data, and prove the switch back to V1.
+5. ``preview`` and ``apply`` the *frozen V1 definition* again on that **same**
+   dashboard, and prove the switch back to V1 plus the mirror fences: a request
+   pinned to the pre-rollback V2 generation is refused, the V1 shaped request is
+   accepted again, and a batch prepared under the V2 binding cannot publish after
+   the rollback.
+
+The reverse is a definition change on one binding, not a package switch. The
+registry accepts exactly one key (``theiss``), so V1 and V2 differ only by the
+resource bytes behind that key; a genuine reverse therefore applies the frozen V1
+definition to the upgraded dashboard and raises its ``definition_revision``
+(``2 -> 3``). The frozen tree is a complete, self-validating resource -- it ships
+all five roles and does not declare ``entity_scope_v2`` -- so it is applied
+byte-exact rather than projected onto the packaged one.
 
 Three rules decide the shape of every observation.
 
 *The public routes are the only writer of the definition.* The rehearsal never
-instantiates ``DashboardPackageService``; the V1 sandbox is seeded from the frozen
+instantiates ``DashboardPackageService``; the dashboard is seeded from the frozen
 resource bytes and every transition runs through the route's own commit.
 
 *Identities are recorded, not restated.* ``identity_of`` reads the stored binding
@@ -112,10 +123,9 @@ MARKET_CHART_IDS = (
 SYNTHETIC_ADMIN_ID = UUID("00000000-0000-4000-8000-000000000088")
 SYNTHETIC_ADMIN_USERNAME = "rehearsal-admin-088@rehearsal-mkobi.example.com"
 
-#: The owned dashboards. Both names are unique on the table, so a stale one is
+#: The owned dashboard. The name is unique on the table, so a stale one is
 #: removed rather than reused.
 FORWARD_DASHBOARD_NAME = "088 compatible rollback forward"
-ROLLBACK_DASHBOARD_NAME = "088 compatible rollback reverse"
 
 DEFAULT_TIMEOUT = 120.0
 
@@ -278,11 +288,10 @@ class PackageApi:
         """Create an owned dashboard by applying the package with no target.
 
         ``definition`` replaces the registry lookup for that one request, so the
-        creating apply provisions the V1 projection's charts, filters and layout
-        rather than the packaged ones. Everything after the lookup -- locking,
-        diffing, reconciling and the route's own commit -- is unchanged service
-        code; the rollback simply has to start from the definition it rolls back
-        to, and those layout rows are what the retained-data fingerprint pins.
+        creating apply provisions the frozen V1 charts, filters and layout rather
+        than the packaged ones. Everything after the lookup -- locking, diffing,
+        reconciling and the route's own commit -- is unchanged service code; the
+        upgrade simply has to start from a real V1 install.
         """
         body = await self._apply(token, {"name": name}, definition)
         if not body.get("dashboard_id"):
@@ -464,6 +473,7 @@ class Transition:
 
     dashboard_id: str
     preview: dict[str, Any]
+    changed: bool
     binding: dict[str, Any]
     data_state: dict[str, Any]
     before: Identity
@@ -472,11 +482,31 @@ class Transition:
     retained_rows: int
     query: Observation
 
+    def summary(self) -> dict[str, Any]:
+        """The transition as an artifact reports it.
+
+        ``retained_identity`` answers the data question directly -- measured or
+        restored owners plus their retained digest -- and is taken from ``after``,
+        the state the transition *leaves*, never compared across dashboard ids.
+        """
+        return {
+            "dashboard_id": self.dashboard_id,
+            "preview": self.preview,
+            "changed": self.changed,
+            "definition_revision": self.after.definition_revision,
+            "retained_rows": self.retained_rows,
+            "retained_identity": {
+                "fingerprint": self.retained_fingerprint,
+                "layout_headings": list(self.after.layout_headings),
+            },
+        }
+
 
 @dataclass(frozen=True)
 class StaleRequest:
     """A request pinned to a generation the server no longer serves."""
 
+    label: str
     status: int
     code: str | None
     expected_definition_revision: int
@@ -485,6 +515,7 @@ class StaleRequest:
     actual_reset_epoch: int
     expected_published_revision: int | None
     actual_published_revision: int | None
+    expected_fingerprint: str
     actual_fingerprint: str
 
 
@@ -533,9 +564,11 @@ class Rehearsal:
     upgrade: Transition
     downgrade: Transition
     stale_after_upgrade: StaleRequest
+    stale_after_rollback: StaleRequest
     legacy_request_under_v2: Refusal
     legacy_request_after_rollback: Observation
     prepared_fence: PreparedFence
+    reverse_prepared_fence: PreparedFence
 
     def as_dict(self) -> dict[str, Any]:
         """The sanitized artifact: identities, counts and statuses, no secrets."""
@@ -554,12 +587,16 @@ class Rehearsal:
             "forward": _jsonable(self.upgrade),
             "reverse": _jsonable(self.downgrade),
             "fences": {
-                "stale_generation": _jsonable(self.stale_after_upgrade),
+                "stale_generation_after_upgrade": _jsonable(self.stale_after_upgrade),
+                "stale_generation_after_rollback": _jsonable(self.stale_after_rollback),
                 "legacy_request_under_v2": _jsonable(self.legacy_request_under_v2),
                 "legacy_request_after_rollback": _jsonable(
                     self.legacy_request_after_rollback
                 ),
-                "prepared_publication": _jsonable(self.prepared_fence),
+                "prepared_publication_after_upgrade": _jsonable(self.prepared_fence),
+                "prepared_publication_after_rollback": _jsonable(
+                    self.reverse_prepared_fence
+                ),
             },
         }
 
@@ -639,18 +676,18 @@ async def retained_state(maker: Any, dashboard_id: UUID) -> Retained:
         ).all()
     # The fingerprint hashes retained data only: each row's values plus *which
     # chart it belongs to*, named by its stable package-local key. Runtime ids
-    # cannot participate: they are derived per dashboard, so two owned sandboxes
-    # holding identical data would never agree. The filter identity map is
-    # presentation, and a definition is free to replace its controls (V1's brand
-    # and advertiser rows give way to V2's entity scope).
+    # cannot participate: they are derived per dashboard, so the same data
+    # restored from a dump on another host would never agree. The filter identity
+    # map is presentation, and a definition is free to replace its controls (V1's
+    # brand and advertiser rows give way to V2's entity scope, and return when the
+    # reverse restores them); the retained rows stay untouched either way.
     local_keys = {
         runtime: key
         for key, runtime in recorded.runtime_identities["graphs"].items()
     }
     # A chart identity is only a claim; the rows the graph owns are the data.
     # Rows are ordered by their own content, never by an insertion id or a
-    # per-dashboard runtime id: two sandboxes with identical data must digest
-    # identically.
+    # per-dashboard runtime id, so the digest is comparable across transitions.
     owned_rows = sorted(
         (
             {
@@ -669,71 +706,7 @@ async def retained_state(maker: Any, dashboard_id: UUID) -> Retained:
     )
 
 
-# --- Seeding the owned V1 sandbox --------------------------------------------
-
-
-def v1_projection(root: Path) -> DashboardPackageDefinition:
-    """The packaged definition with the frozen V1 files projected onto it.
-
-    The active model encodes the V2 contract (``entity_scope_v2`` and the observed
-    scatter it requires), so the frozen files cannot be validated on their own.
-    Only the roles V1 owns are taken from the frozen tree -- manifest, charts,
-    filters and layout -- while the inherited roles (processing and metrics, which
-    the accepted design left byte-identical) come from the packaged resource. The
-    retained-data fingerprint is therefore the packaged one, which is exactly what
-    ``test_package_v2_resource`` records for V1.
-    """
-    packaged = load_dashboard_package(PACKAGE_KEY)
-    frozen = _resource_definition(Path(root))
-    projected = packaged.model_copy(update={
-        "manifest": frozen.manifest,
-        "charts": frozen.charts,
-        "filters": frozen.filters,
-        "layout": frozen.layout,
-    })
-    return DashboardPackageDefinition.model_validate_json(
-        projected.model_dump_json()
-    )
-
-
-async def copy_retained(
-    maker: Any, *, source: UUID, target: UUID,
-) -> None:
-    """Give ``target`` an identical copy of ``source``'s retained aggregate rows.
-
-    The V1 sandbox has its own (deterministically derived) graph identities, which
-    is why the copy is keyed by chart *local key* and never by a stored graph id:
-    a row that arrived under the wrong graph would break the fingerprint this is
-    meant to preserve.
-    """
-    async with maker() as db:
-        source_config = await db.get(Dashboard, source)
-        target_config = await db.get(Dashboard, target)
-        if source_config is None or target_config is None:
-            raise RehearsalRefused("both the source and the target must exist")
-        source_ids = identity_of(source_config.config).runtime_identities["graphs"]
-        target_ids = identity_of(target_config.config).runtime_identities["graphs"]
-        rows = list(await db.scalars(
-            select(AggregatedData).where(AggregatedData.dashboard_id == source)
-        ))
-        for row in rows:
-            local_key = next(
-                (key for key, runtime in source_ids.items()
-                 if runtime == str(row.graph_id)),
-                None,
-            )
-            if local_key is None or local_key not in target_ids:
-                raise RehearsalRefused(
-                    f"the retained row {row.id} belongs to a chart the target lacks"
-                )
-            # ``id`` is a bigserial and must be left to the sequence.
-            db.add(AggregatedData(
-                dashboard_id=target,
-                graph_id=UUID(target_ids[local_key]),
-                dims=row.dims,
-                metrics=row.metrics,
-            ))
-        await db.commit()
+# --- Cleanup ----------------------------------------------------------------
 
 
 async def discard(maker: Any, dashboard_ids: Sequence[UUID]) -> None:
@@ -942,8 +915,11 @@ def _require_compatible(step: str, transition: Transition) -> None:
     owns must keep its runtime id across the transition, because retained
     aggregates hang off it. Filters are presentation controls, so a definition may
     replace them (V1's display-group brand and advertiser rows give way to V2's
-    entity scope); that replacement is recorded in the evidence rather than
-    refused, but no filter row may ever silently disappear from *both* sides.
+    entity scope, and return when the reverse restores them); that replacement is
+    recorded in the evidence rather than refused, but no filter row may ever
+    silently disappear from *both* sides. Both directions run on the same
+    dashboard, so the runtime identity comparison is an exact value match, never a
+    key-set match.
     """
     if transition.preview["requires_acknowledgement"]:
         raise RehearsalRefused(f"{step} would invalidate retained data")
@@ -973,13 +949,75 @@ def _require_compatible(step: str, transition: Transition) -> None:
         raise RehearsalRefused(f"{step} recorded a binding the preview did not describe")
 
 
+def _require_applied(
+    step: str, body: Mapping[str, Any], before: Identity, after: Identity,
+) -> None:
+    """A transition that moved the definition is an apply, never an empty sync.
+
+    ``apply`` short-circuits to ``changed=false`` when the candidate has no
+    changes. Both rehearsed directions must move something, so a false here is a
+    real defect -- or drift -- and is reported rather than tolerated.
+    """
+    if body.get("changed") is not True:
+        raise RehearsalRefused(
+            f"{step} applied no change (r={before.definition_revision} -> "
+            f"{after.definition_revision}, fingerprint {before.fingerprint[:12]} -> "
+            f"{after.fingerprint[:12]})"
+        )
+    if after.definition_revision != before.definition_revision + 1:
+        raise RehearsalRefused(
+            f"{step} revision did not advance by one: {before.definition_revision} -> "
+            f"{after.definition_revision}"
+        )
+
+
+def _require_fence(
+    step: str, fence: PreparedFence, expected_status: str, *,
+    published_revision_after_publish: int | None, retained: Retained,
+) -> None:
+    """A refused prepared batch leaves the publication and the retained rows alone."""
+    if fence.status != expected_status:
+        raise RehearsalRefused(
+            f"the batch prepared before the transition {step} settled as "
+            f"{fence.status!r}, not {expected_status!r}: {fence.error!r}"
+        )
+    if fence.published_revision_after != published_revision_after_publish:
+        raise RehearsalRefused(
+            f"the refused batch {step} moved the published revision: "
+            f"{fence.published_revision_after} vs {published_revision_after_publish}"
+        )
+    if fence.retained_fingerprint_after != retained.retained_fingerprint:
+        raise RehearsalRefused(
+            f"the refused batch {step} changed the retained-data fingerprint"
+        )
+    if fence.retained_rows_after != retained.retained_rows:
+        raise RehearsalRefused(
+            f"the refused batch {step} changed the retained row count: "
+            f"{fence.retained_rows_after} vs {retained.retained_rows}"
+        )
+
+
+def _require_generation_conflict(step: str, stale: StaleRequest) -> None:
+    """The pinned generation is refused, and only its definition identity differs."""
+    if stale.status != 409 or stale.code != "DASHBOARD_PACKAGE_GENERATION_CONFLICT":
+        raise RehearsalRefused(
+            f"the stale generation {step} answered {stale.status} {stale.code!r}, "
+            "expected 409 DASHBOARD_PACKAGE_GENERATION_CONFLICT"
+        )
+    if stale.expected_fingerprint == stale.actual_fingerprint:
+        raise RehearsalRefused(
+            f"the stale request {step} was refused although the fingerprint matched"
+        )
+
+
 def _stale_request(
-    status: int, body: Mapping[str, Any], expected: Observation,
+    label: str, status: int, body: Mapping[str, Any], expected: Observation,
 ) -> StaleRequest:
     details = (body.get("details") if isinstance(body.get("details"), dict) else {}) or {}
     actual = details.get("actual") or {}
     code = body.get("code")
     return StaleRequest(
+        label=label,
         status=status,
         code=str(code) if code is not None else None,
         expected_definition_revision=expected.definition_revision,
@@ -988,6 +1026,7 @@ def _stale_request(
         actual_reset_epoch=int(actual.get("reset_epoch", -1)),
         expected_published_revision=expected.published_revision,
         actual_published_revision=actual.get("published_revision"),
+        expected_fingerprint=expected.fingerprint,
         actual_fingerprint=str(actual.get("fingerprint", "")),
     )
 
@@ -1006,33 +1045,24 @@ async def rehearse(
     deliver: Deliver | None = None,
     progress: Callable[[Phase, str], None] | None = None,
 ) -> Rehearsal:
-    """Run the forward and reverse compatible transitions on owned synthetic data.
+    """Run the forward and reverse compatible transitions on one owned dashboard.
 
-    ``maker`` is the caller's session factory: it seeds the V1 sandboxes and reads
-    the recorded identities, and the caller owns its cleanup with :func:`discard`.
-    The rehearsal never commits a definition itself -- every apply is the route's
-    own commit.
+    ``maker`` is the caller's session factory: it seeds the dashboard and reads the
+    recorded identities, and the caller owns its cleanup with :func:`discard`. The
+    rehearsal never commits a definition itself -- every apply is the route's own
+    commit. Both directions run on the *same* dashboard: the reverse is a
+    definition change on one binding, which is why ``definition_revision`` grows
+    ``1 -> 2 -> 3`` instead of restarting on a second sandbox.
     """
     budgets = budgets or Budgets()
     notify = progress or (lambda _phase, _detail: None)
     api = PackageApi(client)
-    v1_files = _resource_definition(v1_resource)
-    if definition_fingerprints(v1_files) != FROZEN_V1_FINGERPRINT:
-        raise RehearsalRefused(
-            f"{v1_resource} is not the frozen V1 resource; its files hash to "
-            f"{definition_fingerprints(v1_files)}"
-        )
-    v1 = v1_projection(v1_resource)
-    v1_definition_fingerprint = definition_fingerprints(v1)[0]
-    if (v1.manifest.required_capabilities and
-            "entity_scope_v2" in v1.manifest.required_capabilities):
-        raise RehearsalRefused("the frozen V1 manifest must not declare entity_scope_v2")
-
+    v1 = frozen_v1_definition(v1_resource)
     token = await api.login(username, password)
     # The creating apply is the route's own provisioning: it makes the dashboard
-    # managed and grants its owner access. Running it with the V1 projection is
-    # what puts the V1 charts and layout rows on disk, which the retained-data
-    # fingerprint pins; a rollback therefore has to start from exactly these rows.
+    # managed and grants its owner access. Running it with the frozen V1 resource
+    # puts a real V1 install on disk -- every chart, filter, layout and processing
+    # row the packaged definition later updates.
     dashboard_id = await api.create_dashboard(token, FORWARD_DASHBOARD_NAME, definition=v1)
     before = await identity(maker, dashboard_id)
     if (before.fingerprint, before.data_contract_fingerprint) != FROZEN_V1_FINGERPRINT:
@@ -1096,6 +1126,7 @@ async def rehearse(
     upgrade = Transition(
         dashboard_id=str(dashboard_id),
         preview=_preview_rows(upgrade_preview),
+        changed=upgrade_apply.get("changed") is True,
         binding=dict(upgrade_apply.get("binding") or {}),
         data_state=dict(upgrade_apply.get("data_state") or {}),
         before=pre_apply,
@@ -1105,6 +1136,7 @@ async def rehearse(
         query=scoped,
     )
     _require_compatible("upgrade", upgrade)
+    _require_applied("upgrade", upgrade_apply, pre_apply, upgrade_after)
     if upgrade_after.layout_headings != PACKAGED_LAYOUT_HEADINGS:
         raise RehearsalRefused("the upgrade did not switch to the V2 presentation")
     if scoped.fingerprint != upgrade_after.fingerprint:
@@ -1141,17 +1173,19 @@ async def rehearse(
         raise RehearsalRefused(
             f"the prepared batch settled as {prepared_fence.status!r}, not failed"
         )
+    _require_fence(
+        "after the upgrade", prepared_fence, "failed",
+        published_revision_after_publish=published.published_revision,
+        retained=after_publish,
+    )
     stale_status, stale_body = await api.query(token, dashboard_id, {
         "chart_ids": list(MARKET_CHART_IDS),
         "audience": _AUDIENCE,
         "entity_scope": dict(ENTITY_SCOPE),
         "expected_generation": baseline_query.projection(),
     })
-    stale = _stale_request(stale_status, stale_body, baseline_query)
-    if stale.status != 409:
-        raise RehearsalRefused(
-            f"the stale generation answered {stale.status}, expected 409"
-        )
+    stale = _stale_request("pre-upgrade generation", stale_status, stale_body, baseline_query)
+    _require_generation_conflict("after the upgrade", stale)
     legacy_status, legacy_body = await api.query(
         token, dashboard_id, _v1_shaped_request(MARKET_CHART_IDS),
     )
@@ -1168,16 +1202,35 @@ async def rehearse(
         )
     notify(Phase.FENCED, f"prepared={prepared_fence.status} stale={stale.status}")
 
-    # --- Reverse: V2 -> V1 --------------------------------------------------
-    rollback_id = await api.create_dashboard(token, ROLLBACK_DASHBOARD_NAME, definition=v1)
-    rollback_before = await identity(maker, rollback_id)
-    await copy_retained(maker, source=dashboard_id, target=rollback_id)
-    downgrade_preview = await api.preview(token, rollback_id, definition=v1)
-    downgrade_apply = await api.apply(token, rollback_id, definition=v1)
-    downgrade_after = await identity(maker, rollback_id)
-    downgrade_retained = await retained_state(maker, rollback_id)
+    # --- Reverse: V2 -> V1 on the same dashboard ----------------------------
+    # No second dashboard and no row copying: the *same* binding receives the
+    # frozen V1 definition. It moves the dashboard fingerprint, all eleven chart
+    # titles, four filter rows and the layout, so the apply can never be empty and
+    # the revision has to grow past the one the upgrade wrote.
+    pre_reverse = await identity(maker, dashboard_id)
+    if pre_reverse != upgrade_after:
+        raise RehearsalRefused(
+            "the upgraded dashboard moved between the upgrade and the reverse: "
+            f"{_identity_changes(upgrade_after, pre_reverse)}"
+        )
+    # Prepare a batch under the V2 binding and hold it: the reverse is the fence.
+    reverse_prepared = await create_and_finalize(
+        api, token, dashboard_id, "rehearsal-088-reverse-fenced.csv", payload,
+    )
+    downgrade_preview = await api.preview(token, dashboard_id, definition=v1)
+    if downgrade_preview.get("requires_acknowledgement"):
+        # Both resources hash to the recorded V1 data-contract fingerprint, so a
+        # reverse that would invalidate retained data is a real incompatibility to
+        # report -- never a reason to substitute another dashboard (088 L137-L138).
+        raise RehearsalRefused(
+            "real incompatibility: the frozen V1 definition would invalidate retained "
+            f"data (data contract {downgrade_preview.get('data_contract_fingerprint')})"
+        )
+    downgrade_apply = await api.apply(token, dashboard_id, definition=v1)
+    downgrade_after = await identity(maker, dashboard_id)
+    downgrade_retained = await retained_state(maker, dashboard_id)
     restored_status, restored_body = await api.query(
-        token, rollback_id, _v1_shaped_request(MARKET_CHART_IDS),
+        token, dashboard_id, _v1_shaped_request(MARKET_CHART_IDS),
     )
     restored = Observation.from_response(restored_status, restored_body)
     if restored.status != 200:
@@ -1187,24 +1240,72 @@ async def rehearse(
             f"fp={downgrade_after.fingerprint[:12]})"
         )
     downgrade = Transition(
-        dashboard_id=str(rollback_id),
+        dashboard_id=str(dashboard_id),
         preview=_preview_rows(downgrade_preview),
+        changed=downgrade_apply.get("changed") is True,
         binding=dict(downgrade_apply.get("binding") or {}),
         data_state=dict(downgrade_apply.get("data_state") or {}),
-        before=rollback_before,
+        before=pre_reverse,
         after=downgrade_after,
         retained_fingerprint=downgrade_retained.retained_fingerprint,
         retained_rows=downgrade_retained.retained_rows,
         query=restored,
     )
-    _require_compatible("rollback", downgrade)
+    _require_compatible("reverse", downgrade)
+    _require_applied("reverse", downgrade_apply, pre_reverse, downgrade_after)
     if (downgrade_after.fingerprint,
             downgrade_after.data_contract_fingerprint) != (
-                v1_definition_fingerprint, before.data_contract_fingerprint,):
-        raise RehearsalRefused("the rollback did not restore the frozen V1 definition")
+                FROZEN_V1_FINGERPRINT[0], FROZEN_V1_FINGERPRINT[1],):
+        raise RehearsalRefused("the reverse did not apply the frozen V1 definition")
     if downgrade_after.layout_headings != ():
-        raise RehearsalRefused("the rollback kept the V2 presentation headings")
+        raise RehearsalRefused("the reverse kept the V2 presentation headings")
+    if downgrade_after.definition_revision != pre_reverse.definition_revision + 1:
+        raise RehearsalRefused(
+            f"the reverse revision {downgrade_after.definition_revision} did not grow "
+            f"past the upgraded one {pre_reverse.definition_revision}"
+        )
+    if downgrade_retained.retained_fingerprint != after_publish.retained_fingerprint:
+        raise RehearsalRefused("the reverse changed the retained-data fingerprint")
     notify(Phase.ROLLED_BACK, f"r={downgrade_after.definition_revision}")
+
+    # --- The reverse fences -------------------------------------------------
+    # The reverse prepared-batch fence: the batch was accepted under V2 and the
+    # binding has since moved, so the worker must refuse it.
+    reverse_fenced = await settle(
+        api, token, dashboard_id, str(reverse_prepared["id"]),
+        int(reverse_prepared["generation"]), budgets=budgets, until="failed",
+        deliver=deliver,
+    )
+    reverse_fenced_retained = await retained_state(maker, dashboard_id)
+    reverse_fenced_identity = await identity(maker, dashboard_id)
+    reverse_prepared_fence = PreparedFence(
+        batch_id=str(reverse_prepared["id"]),
+        prepared_revision=pre_reverse.definition_revision,
+        applied_revision=downgrade_after.definition_revision,
+        status=str(reverse_fenced.get("status")),
+        error=str(reverse_fenced["error"]) if reverse_fenced.get("error") else None,
+        published_revision_after=reverse_fenced_identity.published_revision,
+        retained_fingerprint_after=reverse_fenced_retained.retained_fingerprint,
+        retained_rows_after=reverse_fenced_retained.retained_rows,
+    )
+    _require_fence(
+        "after the reverse", reverse_prepared_fence, "failed",
+        published_revision_after_publish=published.published_revision,
+        retained=after_publish,
+    )
+    # The pre-rollback V2 generation is the one the upgraded dashboard served. Its
+    # epoch and published revision equal the post-reverse ones, so only the
+    # definition revision and fingerprint differ: this is a definition fence.
+    reverse_stale_status, reverse_stale_body = await api.query(token, dashboard_id, {
+        "chart_ids": list(MARKET_CHART_IDS),
+        "audience": _AUDIENCE,
+        "entity_scope": dict(ENTITY_SCOPE),
+        "expected_generation": upgrade.query.projection(),
+    })
+    reverse_stale = _stale_request(
+        "pre-rollback generation", reverse_stale_status, reverse_stale_body, upgrade.query,
+    )
+    _require_generation_conflict("after the reverse", reverse_stale)
 
     return Rehearsal(
         dashboard_id=dashboard_id,
@@ -1215,16 +1316,74 @@ async def rehearse(
         upgrade=upgrade,
         downgrade=downgrade,
         stale_after_upgrade=stale,
+        stale_after_rollback=reverse_stale,
         legacy_request_under_v2=legacy_under_v2,
         legacy_request_after_rollback=restored,
         prepared_fence=prepared_fence,
+        reverse_prepared_fence=reverse_prepared_fence,
     )
 
 
 # --- Evidence ----------------------------------------------------------------
 
 
-EVIDENCE_SCHEMA = "mkobi.theiss.088.package-rollback/v1"
+EVIDENCE_SCHEMA = "mkobi.theiss.088.package-rollback/v2"
+
+#: How the reverse is evidenced in a live run: the frozen V1 tree lives under the
+#: test fixtures, so a real origin needs it staged into the image.
+LIVE_REVERSE_REQUIREMENT = (
+    "A live reverse needs two resource builds -- the frozen V1 tree staged into the "
+    "image and the packaged V2 resource -- because the registry key is the same. "
+    "The in-process run over the public routes at this commit is the evidence of "
+    "record; the live candidate check is labelled separately and proves only the "
+    "forward transition."
+)
+
+#: Identities that must survive a compatible *reverse* on the same dashboard.
+REVERSE_PRESERVED = (
+    "dashboard_id", "data_contract_fingerprint", "reset_epoch", "published_revision",
+    "runtime_identities.graphs", "runtime_identities.layouts",
+)
+
+
+def reverse_identity_delta(rehearsal: Rehearsal) -> list[dict[str, Any]]:
+    """Every identity the reverse touches, with whether it was allowed to move.
+
+    The comparison is *on one dashboard*: both sides are the same binding before
+    and after the reverse, so a preserved identity is compared by exact value --
+    including the chart and layout runtime ids -- never by key set.
+    """
+    before, after = rehearsal.downgrade.before, rehearsal.downgrade.after
+    values: dict[str, tuple[Any, Any]] = {
+        "dashboard_id": (rehearsal.downgrade.dashboard_id, rehearsal.downgrade.dashboard_id),
+        "definition_revision": (before.definition_revision, after.definition_revision),
+        "fingerprint": (before.fingerprint, after.fingerprint),
+        "data_contract_fingerprint": (
+            before.data_contract_fingerprint, after.data_contract_fingerprint,
+        ),
+        "reset_epoch": (before.reset_epoch, after.reset_epoch),
+        "published_revision": (before.published_revision, after.published_revision),
+        "layout_headings": (before.layout_headings, after.layout_headings),
+        "runtime_identities.graphs": (
+            before.runtime_identities["graphs"], after.runtime_identities["graphs"],
+        ),
+        "runtime_identities.layouts": (
+            before.runtime_identities["layouts"], after.runtime_identities["layouts"],
+        ),
+        "runtime_identities.filters": (
+            before.runtime_identities["filters"], after.runtime_identities["filters"],
+        ),
+    }
+    return [
+        {
+            "field": field,
+            "before": _jsonable(left),
+            "after": _jsonable(right),
+            "preserved": field in REVERSE_PRESERVED,
+            "changed": left != right,
+        }
+        for field, (left, right) in values.items()
+    ]
 
 
 def evidence_document(
@@ -1249,34 +1408,29 @@ def evidence_document(
         "inferred_release_authorization": False,
         "closed_gates": [],
         "statement": (
-            "Synthetic rehearsal on owned disposable data only. It proves the public "
-            "preview/apply contract and the fences; it is not a production activation "
-            "and authorizes no release."
+            "Synthetic rehearsal on owned disposable data only. Both compatible "
+            "transitions run on one dashboard through the public preview/apply "
+            "routes; it is not a production activation and authorizes no release."
         ),
         "dashboard_id": str(rehearsal.dashboard_id),
         "identities": {
             "packaged": list(PACKAGED_FINGERPRINT),
             "frozen_v1": list(FROZEN_V1_FINGERPRINT),
         },
-        "forward": {
-            "preview": rehearsal.upgrade.preview,
-            "definition_revision": rehearsal.upgrade.after.definition_revision,
-            "retained_rows": rehearsal.upgrade.retained_rows,
-        },
-        "reverse": {
-            "preview": rehearsal.downgrade.preview,
-            "definition_revision": rehearsal.downgrade.after.definition_revision,
-            "retained_rows": rehearsal.downgrade.retained_rows,
-        },
+        "forward": rehearsal.upgrade.summary(),
+        "reverse": rehearsal.downgrade.summary(),
+        "reverse_identity_delta": reverse_identity_delta(rehearsal),
         "fences": {
-            "stale_generation_status": rehearsal.stale_after_upgrade.status,
-            "stale_generation_code": rehearsal.stale_after_upgrade.code,
-            "prepared_publication_status": rehearsal.prepared_fence.status,
+            "stale_generation_after_upgrade": _jsonable(rehearsal.stale_after_upgrade),
+            "stale_generation_after_rollback": _jsonable(rehearsal.stale_after_rollback),
+            "prepared_publication_after_upgrade": rehearsal.prepared_fence.status,
+            "prepared_publication_after_rollback": rehearsal.reverse_prepared_fence.status,
             "legacy_request_under_v2_status": rehearsal.legacy_request_under_v2.status,
             "legacy_request_after_rollback_status": (
                 rehearsal.legacy_request_after_rollback.status
             ),
         },
+        "live_reverse_requirement": LIVE_REVERSE_REQUIREMENT,
         "commands": public_commands(origin, rehearsal.dashboard_id),
         "rehearsal": rehearsal.as_dict(),
     }
@@ -1286,10 +1440,13 @@ def public_commands(origin: str, dashboard_id: UUID) -> dict[str, str]:
     """The exact public calls the rehearsal makes, as copy-pasteable commands.
 
     ``$TOKEN`` is the access token ``POST /auth/login`` returns; ``$DASHBOARD`` is
-    the owned dashboard the artifact names.
+    the owned dashboard the artifact names. The reverse is the *second* invocation
+    of the same preview/apply on that same dashboard, with the frozen V1 definition
+    injected at the existing ``_load_definition`` seam.
     """
     api = f"{origin}{API_PREFIX}"
     package = f"{api}{PACKAGE_PATH.format(package_key=PACKAGE_KEY)}"
+    body = "{\"dashboard_id\":\"$DASHBOARD\"}"
     return {
         "login": (
             f"curl -sS -X POST {api}/auth/login -H 'Content-Type: application/json' "
@@ -1297,11 +1454,21 @@ def public_commands(origin: str, dashboard_id: UUID) -> dict[str, str]:
         ),
         "preview": (
             f"curl -sS -X POST {package}/preview -H \"Authorization: Bearer $TOKEN\" "
-            f"-H 'Content-Type: application/json' -d '{{\"dashboard_id\":\"$DASHBOARD\"}}'"
+            f"-H 'Content-Type: application/json' -d '{body}'"
         ),
         "apply": (
             f"curl -sS -X POST {package}/apply -H \"Authorization: Bearer $TOKEN\" "
-            f"-H 'Content-Type: application/json' -d '{{\"dashboard_id\":\"$DASHBOARD\"}}'"
+            f"-H 'Content-Type: application/json' -d '{body}'"
+        ),
+        "reverse_preview": (
+            "# second invocation on the same $DASHBOARD; frozen V1 definition injected. "
+            f"curl -sS -X POST {package}/preview -H \"Authorization: Bearer $TOKEN\" "
+            f"-H 'Content-Type: application/json' -d '{body}'"
+        ),
+        "reverse_apply": (
+            "# second invocation on the same $DASHBOARD; frozen V1 definition injected. "
+            f"curl -sS -X POST {package}/apply -H \"Authorization: Bearer $TOKEN\" "
+            f"-H 'Content-Type: application/json' -d '{body}'"
         ),
         "resource_switch": (
             f"curl -sS -X POST {api}{QUERY_PATH.format(dashboard_id=dashboard_id)} "

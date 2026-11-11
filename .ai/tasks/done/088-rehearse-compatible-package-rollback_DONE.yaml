@@ -7,8 +7,8 @@ status: done
 priority: high
 depends_on: ['025', '079']
 verifies: ['025']
-source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
-source_section: Ready batch
+source_reference: .ai/plans/codex/39-theiss-batch-081-088-review.md
+source_section: Next batch
 verification_steps:
   - Use a separate disposable candidate with the existing frozen V1 resource, packaged V2 resource and synthetic published rows. Follow the package preview/apply route and resource switch sequence in Plan 26. Record artifact and definition identities before any apply.
   - Rehearse V1 to V2 and the compatible reverse transition. Compare dashboard and chart IDs, permissions, retained data fingerprint, rows, publication revision and reset epoch. Verify definition revision changes, a stale request is refused, and an old prepared binding cannot publish under the new definition using the existing fenced fixture.
@@ -60,19 +60,38 @@ evidence:
     resource_switch: POST package-query answers 200 with the V2 definition and a
       non-empty generation; entity_scope accepted
   reverse_v2_to_v1:
+    same_dashboard: true
+    note: >-
+      Corrected by the 088 reversal (Codex review 39 L16/L43). The reverse is a
+      genuine definition change on the SAME upgraded dashboard, not a second V1
+      sandbox. The registry accepts exactly one key, so V1 and V2 differ only by the
+      resource bytes; the reverse applies the frozen V1 definition byte-exact
+      through the same preview/apply route. The former "compatible no-op at
+      revision 1" claim was a defect and is withdrawn.
     preview_requires_acknowledgement: false
-    definition_revision: 1 (the reverse sandbox is provisioned from the frozen V1
-      projection and stays V1; the apply is a compatible no-op at revision 1)
-    fingerprint: restored to the frozen V1 value
-    data_contract_fingerprint: unchanged
+    definition_revision: 2 -> 3 (changed is true; 3 == 2 + 1; the revision is never
+      reused)
+    fingerprint: 70493e... (packaged) -> dfb63b... (frozen V1), exact V1 value
+    data_contract_fingerprint: unchanged (frozen V1 == packaged, 51c1ae...)
     reset_epoch: 0 -> 0
-    published_revision: unchanged (null)
-    retained_rows: identical to the forward dashboard's
-    retained_fingerprint: identical to the forward dashboard's
+    published_revision: 1 -> 1
+    retained_rows: unchanged (22), same dashboard
+    retained_fingerprint: unchanged digest across the forward and the reverse
+    runtime_graph_ids: unchanged exactly (11), compared on one dashboard
+    runtime_layout_ids: unchanged exactly (1)
+    filter_ids: 4 -> 6 (brand and advertiser recreate; the four retained controls
+      keep their exact runtime ids)
+    layout_headings: changed to () (V1 places none)
+    acl: unchanged (grant_access runs only on creation)
     resource_switch: the V1-shaped request that V2 refused answers 200 again
   fences:
     stale_generation: 409 DASHBOARD_PACKAGE_GENERATION_CONFLICT, expected
       definition revision 1 vs actual 2, reset epoch and published revision equal
+    stale_generation_after_rollback: 409 DASHBOARD_PACKAGE_GENERATION_CONFLICT,
+      the pre-rollback V2 generation (expected definition revision 2 / V2
+      fingerprint) against the post-reverse server (actual revision 3 / frozen V1
+      fingerprint); expected reset epoch 0 == actual, expected published revision 1
+      == actual, so this is a definition fence specifically
     v1_shaped_request_under_v2: 422 VALIDATION_ERROR ("requires entity_scope
       without legacy entity fields"), accepted again after the rollback
     prepared_publication: a batch prepared at revision 1 fails after the apply;
@@ -81,23 +100,33 @@ evidence:
   live_compose_evidence:
     project: mkobi-088-candidate
     note: >-
-      Rendered, validated and run for real from
+      Rendered and validated from
       tests/dashboard_packages/theiss_v2_package_rollback_stage.py
       (docker compose config --quiet passed; all five services healthy,
-      including the rq-worker registry healthcheck). On the live origin the
-      creating apply returned revision 1 / version 2.0.0, the re-apply answered
-      changed=false and requires_acknowledgement=false, the V2-scoped
-      package-query answered 200, the V1-shaped request was refused 422
-      VALIDATION_ERROR, and a request pinned to a stale generation was refused
-      409 DASHBOARD_PACKAGE_GENERATION_CONFLICT. It did not load a retained round
-      (no CSV is staged inside the disposable project), so the retained-data
-      comparison rests on the in-process run above, which does publish one.
+      including the rq-worker registry healthcheck). On the 2026-11-11 reversal the
+      full corrected rehearsal was run for real inside that project's built image
+      (same interpreter as the app, ASGI transport, in-container copy of the
+      driver). It observed the sequence on ONE dashboard: baseline r=1 -> publish
+      revision 1 (22 rows) -> forward apply r=2 -> fences -> reverse apply r=3 ->
+      fences. The reverse preview and apply both computed revision 3, changed=true,
+      with requires_acknowledgement=false in both directions. Both stale
+      generations answered 409 DASHBOARD_PACKAGE_GENERATION_CONFLICT and both
+      prepared batches failed. The forward/reverse retained digest was unchanged
+      (22 rows).
+    seam_label: >-
+      The frozen V1 definition is injected only through the existing in-process
+      `_load_definition` seam (088 L134-L136). That seam cannot cross a process
+      boundary, so the reverse is proven at the in-process seam and this live run
+      proves forward compatibility, the resource switch and both fences on a real
+      origin. A live reverse needs two resource builds (frozen V1 staged into the
+      image plus the packaged V2); the artifact states that separately.
     teardown: >-
       docker compose -p mkobi-088-candidate down -v --remove-orphans removed all
       five containers, both volumes and the mkobi-088-candidate_default network.
-      docker network ls --filter name=mkobi-088 and the container/volume
-      equivalents returned nothing; require_absent_network passed. The dev
-      (mkobi) and test (mkobi-test) stacks were never addressed.
+      docker ps -a --filter name=mkobi-088, docker volume ls --filter name=mkobi-088
+      and docker network ls --filter name=mkobi-088 all returned nothing;
+      require_absent_network passed. The dev (mkobi) and test (mkobi-test) stacks
+      and the retained Codex handoff mkobi-082-stage were never addressed.
   scope_statements:
     synthetic_only: true
     production_activation: false
@@ -111,7 +140,63 @@ evidence:
     - "mypy on the three new modules: clean"
   boundaries:
     src_changed: false
-    owned_dashboard: two synthetic dashboards created and removed by the rehearsal
+    owned_dashboard: one synthetic dashboard created, upgraded, reversed and removed
     other_fixtures_preserved: true
   commit_subject: "test(theiss): rehearse compatible package activation and rollback (088)"
   commit: recorded in the task's single commit with this subject
+
+reversal_088:
+  date: 2026-11-11
+  attributed_to: implementor (task 088 reversal, Codex review 39 L16/L43)
+  former_claim_withdrawn: >-
+    The delivered 823dc740 reverse created a SECOND dashboard already bound to V1,
+    copied the retained rows into it and applied V1 at revision 1: a compatible
+    no-op on a separate sandbox. That is not a rollback and is withdrawn. Its
+    supporting premise ("the frozen V1 tree cannot be validated on its own") was
+    false: the frozen tree ships all five roles and does not declare
+    entity_scope_v2, so it validates to the recorded dfb63b.../51c1ae... pair.
+  defect: The reverse must run on the SAME upgraded dashboard.
+  correction: >-
+    Deleted v1_projection, copy_retained and the second dashboard. The reverse now
+    applies `_resource_definition(v1_resource)` byte-exact to the upgraded
+    dashboard through preview/apply, so definition_revision grows 2 -> 3 with
+    changed=true. Identities are compared by exact value on one binding (never a
+    key-set match). Added the reverse stale-generation fence (409
+    DASHBOARD_PACKAGE_GENERATION_CONFLICT on the pre-rollback V2 generation with
+    equal epoch and published revision) and the reverse prepared-batch fence.
+  observed_revisions: "forward 1 -> 2; reverse 2 -> 3 (same dashboard)"
+  observed_fences:
+    stale_after_upgrade: "409 DASHBOARD_PACKAGE_GENERATION_CONFLICT (r 1 -> 2)"
+    stale_after_rollback: "409 DASHBOARD_PACKAGE_GENERATION_CONFLICT (r 2 -> 3)"
+    prepared_after_upgrade: failed
+    prepared_after_rollback: failed
+  verification:
+    - "new corrected tests: 14 passed (was 12)"
+    - "corrected tests against delivered 823dc740 module: 6 failed (reverse, both fences, ownership, evidence) -- the regression proof"
+    - "pytest -k 'theiss_v2 or managed_batch or package': 1250 passed, 3 skipped (baseline at HEAD before change: 1249 passed, 3 skipped)"
+    - "ruff check tests/dashboard_packages: clean"
+    - "mypy on the three modules: clean"
+  src_changed: false
+  release_authorization_inferred: false
+
+
+codex_review:
+  reviewed_candidate: 8d82917b plus recorded working-tree corrections
+  verdict: reopened
+  original_source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
+  evidence_reference: .ai/plans/codex/39-theiss-batch-081-088-review.md
+  reason: The reported reverse transition is a V1 no-op on a separate dashboard.
+revision_instructions:
+- Keep the existing successful V1-to-V2 upgrade and prepared-publication fence. Apply the frozen compatible
+  V1 definition through the public preview/apply route to that same upgraded dashboard.
+- Remove the second V1 sandbox and direct retained-row copying as substitutes for reverse-transition
+  evidence. The reverse must start from the observed V2 fingerprint and revision and finish at the frozen
+  V1 fingerprint with a genuine increased definition revision.
+- Compare the same dashboard, graph/layout identities, access, retained rows and digest, reset epoch
+  and publication revision immediately before and after each direction. Observe restored V1 request
+  behavior and refusal of a pre-rollback V2 expected generation.
+- Capture the resulting actual transition in tests and sanitized rehearsal evidence. Scope registry
+  injection only to the existing in-process definition seam and label that proof separately from any
+  live candidate check.
+- Preserve scoped cleanup, correct the existing reverse_v2_to_v1 revision-1 no-op claim, and report
+  a real incompatibility for Codex review instead of substituting a different dashboard.
