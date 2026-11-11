@@ -599,10 +599,10 @@ def test_preconditions_refuse_a_per_graph_cap_wider_than_the_observed_charts(
 ) -> None:
     """The attested per-graph bound is bounded by the widest observed chart.
 
-    The block is self-consistent (all three caps carry the inflated value), so
-    only the observed per-chart rows can refuse it. The configured pin still
-    bounds it as well, but a value under the pin yet over the observed chart is
-    impossible: the scoped reads returned charts that large.
+    The block is self-consistent (all three attested caps carry the inflated
+    value), so only the observed per-chart rows can refuse it. The configured pin
+    still bounds it as well, but a value under the pin yet over the observed
+    chart is impossible: the scoped reads returned charts that large.
     """
     handoff = _handoff(tmp_path, frozen_v1_zip)
     document = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))
@@ -610,13 +610,89 @@ def test_preconditions_refuse_a_per_graph_cap_wider_than_the_observed_charts(
     widest = max(document["budget"]["chart_rows"].values())
     inflated = widest + 1
     assert inflated < document["budget"]["max_rows_total"]
-    for block in ("recommended", "scoped", "effective", "configured"):
+    for block in ("scoped", "effective", "configured"):
         document["budget"][block]["max_rows_per_graph"] = inflated
     problems = fixture._preconditions_problems(document, manifest)
     # The observed chart rows — not the attested value — are the bound, so the
     # inflation is refused even though every block agrees on it.
     assert any("max_rows_per_graph" in problem for problem in problems)
     assert max(document["budget"]["chart_rows"].values()) == widest
+
+
+LIVE_ROWS_MARKET: dict[str, int] = {
+    "annual-brand-volume": 8,
+    "annual-brand-share": 8,
+    "brand-year-comparison": 8,
+    "weekly-brand-comparison": 15,
+}
+LIVE_ROWS_STRUCTURE: dict[str, int] = {
+    "duration-mix": 6,
+    "ad-type-mix": 6,
+    "distribution-mix": 6,
+    "prime-mix": 6,
+    "position-mix": 6,
+    "channel-mix": 6,
+    "weekly-weight-scatter": 6,
+}
+
+
+def _live_handoff(tmp_path: Path, frozen_v1: Path) -> fixture.PresentationHandoff:
+    """A handoff from a capture the shape of the 081 live run (widest chart 15).
+
+    The default synthetic capture is deliberately wide (21000-row charts); a real
+    capture observes narrow charts, which is what the packaged per-graph default
+    dwarfs -- the condition that exposed the regression.
+    """
+    rows = {"market": dict(LIVE_ROWS_MARKET), "structure": dict(LIVE_ROWS_STRUCTURE)}
+    results, client, manifest = _capture(rows=rows)
+    return fixture.prepare_presentation_fixture(
+        tmp_path / "workspace",
+        frozen_v1,
+        generation=dict(results["generation"]),
+        budget_inputs=fixture.BudgetInputs(
+            target=_capture_target(), client=client, clock=_FrozenClock(),
+            manifest=manifest, results=results,
+        ),
+    )
+
+
+def test_preconditions_bound_attested_caps_but_never_the_recommended_default(
+    tmp_path: Path, frozen_v1_zip: Path,
+) -> None:
+    """The packaged ``recommended`` block is provenance, not an attestation.
+
+    A live capture always observes charts far narrower than the packaged
+    ``DataSettings`` per-graph default (2000), so reconciling *that* block against
+    observed data would refuse every real capture (081 live regression). Only the
+    attested ``effective``/``configured``/``scoped`` caps are bounded; the
+    packaged value passes untouched while an inflated attestation is still
+    refused (W-1 stays closed).
+    """
+    handoff = _live_handoff(tmp_path, frozen_v1_zip)
+    document = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))
+    manifest = json.loads(handoff.published_manifest_path.read_text(encoding="utf-8"))
+    widest = max(document["budget"]["chart_rows"].values())
+    packaged = DataSettings().max_rows_per_graph
+    # The regression's exact shape: a packaged default far above the observed
+    # chart, over otherwise passing attestations.
+    document["budget"]["recommended"] = {
+        "max_rows_total": DataSettings().max_rows_total,
+        "max_rows_per_graph": packaged,
+    }
+    assert widest == 15
+    assert packaged > widest
+    assert fixture._preconditions_problems(document, manifest) == []
+    # W-1 remains closed: the same inflation on an *attested* block is refused.
+    inflated = document | {"budget": document["budget"] | {
+        "effective": {"max_rows_total": document["budget"]["effective"]["max_rows_total"],
+                      "max_rows_per_graph": 90000},
+    }}
+    problems = fixture._preconditions_problems(inflated, manifest)
+    assert any(
+        "effective max_rows_per_graph must not exceed the widest observed chart" in problem
+        for problem in problems
+    )
+    assert not any("recommended" in problem for problem in problems)
 
 
 def test_retained_data_fingerprints_agree_and_definition_fingerprints_differ(

@@ -230,3 +230,115 @@ live_status:
   original_status_field: >-
     The `status: pending` field above is preserved as reviewed (Codex reopened
     the task); this block records the state after the live run.
+# --- Corrected addendum (Implementor, 2026-11-11) ---------------------------
+# Appended after the first live-run addendum above. Every earlier field is
+# preserved byte-for-byte; nothing was rewritten or deleted. This block
+# supersedes `live_status` and `live_finding_1` only, and records the live run
+# repeated after the harness regression was fixed.
+live_run_corrected:
+  status: run
+  date: "2026-11-11"
+  supersedes: [live_status, live_finding_1]
+  project: mkobi-081-probe
+  driver: .ai/tmp/081-live/live_row_budget.py
+  container_entry: .ai/tmp/081-live/container_entry.py
+  artifacts: .ai/tmp/081-live/ (evidence.json, repro_recommended.py)
+  driver_command: >-
+    uv run python .ai/tmp/081-live/live_row_budget.py --workspace C:/py_dev/mkobi/.ai/tmp/081-live
+  teardown_command: >-
+    docker compose -p mkobi-081-probe -f C:/py_dev/mkobi/.ai/tmp/081-live/docker-compose.probe.yml down -v --remove-orphans
+  candidate:
+    image: mkobi/app:local
+    image_id: sha256:a30effae6f89a1d99e51a4a99d2682094331dcfc4d6678d8ab72ce957bcb7c7a
+    source_identity: >-
+      /app/src/mkobi in the image is byte-identical to the worktree (143 of 143
+      files agree by SHA-256); the two test modules are bind-mounted read-only,
+      so the run exercised the corrected fixture and the shipped service code.
+  regression_fix:
+    file: tests/dashboard_packages/theiss_v2_live_fixture.py
+    function: _preconditions_problems
+    cause: >-
+      The W-1 clause from fc1a1cae iterated `recommended`, `scoped`, `effective`
+      and `configured`, comparing each per-graph value with the widest *observed*
+      chart. `recommended` carries the packaged DataSettings defaults (2000), so
+      the clause fired on every real capture (observed 15).
+    corrected_rule: >-
+      The observed-widest-chart bound applies only to the attested
+      `scoped`/`effective`/`configured` caps. The packaged `recommended` block
+      stays recorded and is never reconciled against observed data -- the same
+      rule the sibling `_attested_row_cap` already applied.
+    w1_still_closed: >-
+      W-1 remains enforced: an inflated attested per-graph (90000) over an
+      observed 15 is still refused by the effective/scoped/configured clause.
+    tests:
+      - test_preconditions_refuse_a_per_graph_cap_wider_than_the_observed_charts
+      - test_preconditions_bound_attested_caps_but_never_the_recommended_default
+    repro_before: 'problems: ["the recommended max_rows_per_graph must not exceed the widest observed chart (15 rows)"]'
+    repro_after: 'problems: []'
+  prepare_presentation_fixture:
+    completes: true
+    note: >-
+      The corrected run staged the whole handoff: the frozen V1 resource, the V2
+      resource and the fixture, bound to the observed capture.
+  resolved_caps:
+    configured_on_secondary_for_capture: {max_rows_total: 60, max_rows_per_graph: 15}
+    fixture_interval_derived: {max_rows_total: 42, max_rows_per_graph: 15}
+    attested_effective: {max_rows_total: 61, max_rows_per_graph: 15}
+    attested_scoped: {max_rows_total: 62, max_rows_per_graph: 15}
+    packaged_recommended: {max_rows_total: 20000, max_rows_per_graph: 2000}
+    installed_for_verify: {max_rows_total: 61, max_rows_per_graph: 15}
+    installed_proof: >-
+      docker inspect of the running secondary container reports
+      DATA__MAX_ROWS_TOTAL=61 and DATA__MAX_ROWS_PER_GRAPH=15, so the verify leg
+      ran under the attested effective cap, not under a neighbouring value.
+  scoped_totals:
+    market: {total: 39, rows: [8, 8, 8, 15]}
+    structure: {total: 42, rows: [6, 6, 6, 6, 6, 6, 6]}
+    combined: {total: 57, output_limit_reached: true}
+  budget_step_verdict:
+    entry_point: tests.dashboard_packages.theiss_v2_live_checks.recheck_independent_budgets
+    verdict: completed
+    detail: independent budgets rechecked
+    scoped_scopes_complete: true
+    steps:
+      - {name: budget_scope_market, status: ok}
+      - {name: budget_scope_structure, status: ok}
+      - {name: independent_budgets, status: ok}
+    report:
+      effective_max_rows_total: 61
+      effective_max_rows_per_graph: 15
+      packaged_max_rows_total: 20000
+      combined_output_limit: true
+      combined_complete_rows: 81
+  remaining_blocker:
+    id: retained_v1_role
+    status: open-pre-existing-not-owned-by-081
+    detail: >-
+      The run does not go through `run_probe` end to end, because `_probe_v1`
+      sends a V1-shaped body that every entity_scope_v2 package refuses with 422
+      ("This package requires entity_scope without legacy entity fields"), and the
+      registry admits only the `theiss` key. 082 owns that retained-V1 role; it is
+      not fixed here and not caused by the row-budget work.
+  ac2_outcome: >-
+    SATISFIED for the row-budget contract. The live two-origin proof ran, the
+    handoff prepared, and the probe's own budget step reconciled every live
+    response against a cap derived from the live capture, returning `completed`
+    with both scoped scopes complete and the combined read limited. The only
+    remaining gap is the retained-V1 probe step, a separate pre-existing
+    limitation owned by 082.
+  teardown:
+    exit: 0
+    networks_after: []
+    containers_after: []
+    volumes_after: []
+    untouched:
+      mkobi: [mkobi-app-1, mkobi-rq-worker-1, mkobi-db-1, mkobi-redis-1, mkobi-frontend-1]
+      mkobi-test: [mkobi-test-test-redis-1, mkobi-test-test-db-1]
+  suites:
+    theiss_v2_live: {passed: 191, skipped: 1, baseline: '190 passed / 1 skipped'}
+    dashboard_packages_full: >-
+      1177 passed, 3 skipped, 1 failed
+      (test_theiss_installed_release_check.py::test_a_probe_still_writing_after_the_deadline_leaves_no_handshake,
+      a timeout_s=0.1 wall-clock race that passes in isolation and is untouched
+      by this change)
+    ruff: clean on tests/dashboard_packages

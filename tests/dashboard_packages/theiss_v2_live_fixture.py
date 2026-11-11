@@ -2090,13 +2090,15 @@ def _preconditions_problems(
             "the capture is bound to a different effective row cap than the configuration; "
             "the probe would refuse every budget response"
         )
-    # The per-graph bound is bounded by the widest chart the fixture actually
-    # rendered: a larger attestation in any block allows a chart to return more
-    # rows than the capture observed, so the probe would refuse it (081 W-1).
+    # The per-graph bound is checked against *observed* data rather than against
+    # itself: an attested bound that exceeds the widest chart the fixture actually
+    # rendered would allow a chart to return more rows than the capture observed,
+    # so the probe would refuse it (081 W-1). Only the attested blocks are
+    # bounded -- the packaged ``recommended`` defaults are provenance, recorded
+    # separately and never reconciled with observed data.
     widest_chart = max(chart_rows.values()) if chart_rows else 0
     if widest_chart:
         for label, block in (
-            ("recommended", declared_budget.get("recommended") or {}),
             ("scoped", declared_scoped),
             ("effective", declared_effective),
             ("configured", declared_configured),
