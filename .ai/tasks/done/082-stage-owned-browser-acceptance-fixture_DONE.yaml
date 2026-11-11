@@ -219,3 +219,66 @@ completion:
     ruff: "All checks passed"
     mypy: "no issues in the 5 changed modules"
 
+
+# ---------------------------------------------------------------------------
+# Attributed correction (implementor, 2026-11-11, after batch-Validator review).
+# Additive; the text above is unchanged. Supersedes the earlier run's target.
+# ---------------------------------------------------------------------------
+validator_correction:
+  status: corrected
+  supersedes_engine: ".ai/tmp/082-live-run7 (retired: down -v, absence proven by empty ps/network/volume listing)"
+  why: >-
+    The Validator observed a handoff whose owned id (6dc305cb...) was not the one
+    the origin served and a run1 handoff refused for the frozen-V1 fingerprint:
+    several artifacts coexisted for one project name, and nothing in the artifact
+    bound it to the origin serving. A second run could replace dashboards while an
+    older artifact kept the earlier ids.
+  fixes:
+    - "publish only after re-reading every recorded dashboard from the live API: the id the origin answers must equal the recorded id, or the write is refused and no artifact is left"
+    - "write the artifact atomically (sibling file + os.replace), so a reader never sees a partial handoff"
+    - "after the write, re-read all three recorded URLs from the live socket and refuse (and delete the artifact) if any does not answer or the route does not name its recorded id"
+    - "record the envelope at emit time: HEAD, working_tree clean/dirty, and the exact dirty file list"
+    - "emit EI-2 into the artifact (closed_gates == [], inferred_release_authorization is False, synthetic_only true) and assert it in a test"
+    - "verified the rendered and running candidate mounts are read-only (:ro); only the disposable app_data upload volume is read-write"
+  corrected_handoff:
+    path: .ai/tmp/082-live-final/browser-handoff.json
+    project: mkobi-082-stage
+    origin: http://127.0.0.1:18100
+    recorded_ids:
+      primary: 1683838a-4ab5-4774-aedd-dfad4533847a
+      v1_retained: 73302c95-1ec2-4d80-858b-df7f191c2247
+      unmanaged: 1fcbd199-edfe-4222-a242-57a6ec8117b8
+    routes_verified_live:
+      owned: {url: "http://127.0.0.1:18100/dashboard/1683838a-4ab5-4774-aedd-dfad4533847a", status: 200}
+      retained_v1: {url: "http://127.0.0.1:18100/dashboard/73302c95-1ec2-4d80-858b-df7f191c2247", status: 200}
+      unmanaged: {url: "http://127.0.0.1:18100/dashboard/1fcbd199-edfe-4222-a242-57a6ec8117b8", status: 200}
+    routes_checked: {login: 200, dashboards: 200, owned: 200, retained_v1: 200, unmanaged: 200}
+    frozen_v1:
+      fingerprint: dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57
+      version: "1.0.0"
+      entity_scope_v2: absent
+      published_revision: 1
+      complete_rows: {weekly-brand-comparison: 11, annual-brand-share: 2, annual-brand-volume: 2, brand-year-comparison: 2}
+      v2_shape_refused: {status: 422, detail: "This package does not support entity_scope"}
+      mirrored_refusal: {status: 422, detail: "This package requires entity_scope without legacy entity fields"}
+    envelope:
+      revision: 2d1be8ebf80b9dc867c1386f99c29c27595ee04d
+      working_tree: dirty
+      clean: false
+      note: "dirty files listed verbatim in browser-handoff.json (other agents' plans/tasks plus this task's tests and modules)"
+    ei2: {closed_gates: [], inferred_release_authorization: false, synthetic_only: true}
+    lifetime:
+      started_at: "2026-11-11T19:01:57Z"
+      expires_at: "2026-11-11T23:01:57Z"
+      lifetime_minutes: 240
+      clock: UTC
+    services_running: [app, db, redis, rq-worker]
+  observed_mounts:
+    app: {src: ro, tests: ro, dist: ro, app_data: rw}
+    rq-worker: {src: ro, tests: ro, app_data: rw}
+  teardown: "docker compose -p mkobi-082-stage -f C:/py_dev/mkobi/.ai/tmp/082-live-final/docker-compose.stage.yml down -v --remove-orphans"
+  consume: "uv run python -m tests.dashboard_packages.theiss_v2_browser_stage_driver --workspace .ai/tmp/082-live-final --consume codex"
+  gates:
+    selection: "Makefile.ps1 test-select -k 'theiss_v2 or managed_batch' => 341 passed, 3 skipped (baseline 334/3; +7)"
+    ruff: "All checks passed"
+    mypy: "no issues in the changed modules"

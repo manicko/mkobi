@@ -24,12 +24,14 @@ recorded in the task evidence.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import logging
 import socket
 import threading
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
@@ -50,6 +52,9 @@ _SERVED_RECORDS: list[logging.LogRecord] = []
 READY_TIMEOUT_SECONDS = 30.0
 FOREGONE_DASHBOARD = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 INIT_SCRIPTS = Path(__file__).resolve().parents[2] / "docker" / "init-scripts"
+
+# One fixed instant for the artifact tests, so an expiry assertion is exact.
+_UTC_START = datetime(2026, 11, 11, 12, 0, tzinfo=UTC)
 
 
 # --- A real loopback origin serving the production app -----------------------
@@ -871,6 +876,149 @@ def test_docker_compose_config_accepts_the_rendered_project(
 
 
 
+
+
+
+
+
+
+
+# --- Defect 082-V1: the handoff must describe the origin that is serving --------
+
+
+def test_a_handoff_whose_recorded_id_is_not_served_is_refused(
+    tmp_path: Path, live_origin: str, live_db_override: Any,
+    test_user: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Publishing an artifact is refused unless the live origin serves every id.
+
+    The failure this prevents is a *plausible* handoff that names a dashboard an
+    earlier run created: the reader opens the URL, gets a dashboard they were not
+    promised, and cannot tell. The recorded ids are re-read from the origin
+    immediately before the write, and a mismatch refuses the artifact outright.
+    """
+    from uuid import uuid4
+
+    if "owned" not in _STAGED:  # pragma: no cover - ordered
+        pytest.skip("the handoff is produced by the route test")
+    recorded = _staged_targets()
+    stale_id = uuid4()
+    stale = dataclasses.replace(
+        recorded,
+        owned=dataclasses.replace(recorded.owned, dashboard_id=stale_id),
+    )
+    bundle = _write_bundle(tmp_path / "bundle")
+    workspace = tmp_path / "workspace"
+    with pytest.raises(stage.StageRefused, match="does not serve"):
+        stage.prepare_browser_stage(
+            workspace, base_url=str(_STAGED["origin"]), token=str(_STAGED["token"]),
+            targets=stale,
+            bundle_env={"MKOBI_BROWSER_BUNDLE": str(bundle)},
+            routes_checked={"login": 200, "dashboards": 200, "owned": 200,
+                            "retained_v1": 200, "unmanaged": 200},
+        )
+    assert not (workspace / stage.BROWSER_HANDOFF_NAME).exists(), (
+        "a refused handoff must leave no artifact behind"
+    )
+
+
+def test_the_handoff_records_the_ids_the_origin_serves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The written artifact carries exactly the ids the live origin answered for."""
+    if "owned" not in _STAGED:  # pragma: no cover - ordered
+        pytest.skip("the handoff is produced by the route test")
+    bundle = _write_bundle(tmp_path / "bundle")
+    workspace = tmp_path / "workspace"
+    handed = stage.prepare_browser_stage(
+        workspace, base_url=str(_STAGED["origin"]), token=str(_STAGED["token"]),
+        targets=_staged_targets(),
+        bundle_env={"MKOBI_BROWSER_BUNDLE": str(bundle)},
+        routes_checked={"login": 200, "dashboards": 200, "owned": 200,
+                        "retained_v1": 200, "unmanaged": 200},
+    )
+    document = json.loads(handed.handoff_path.read_text(encoding="utf-8"))
+    recorded = {
+        entry["role"]: entry["dashboard_id"] for entry in document["dashboards"]
+    }
+    staged = _STAGED["staged"]
+    assert recorded[stage.fixture.ROLE_PRIMARY] == str(staged[stage.fixture.ROLE_PRIMARY].dashboard_id)
+    assert recorded[stage.fixture.ROLE_V1] == str(staged[stage.fixture.ROLE_V1].dashboard_id)
+    assert recorded[stage.UNMANAGED] == str(staged[stage.UNMANAGED].dashboard_id)
+    # The route URLs and the dashboard records cannot disagree.
+    for key, role in (("owned", stage.fixture.ROLE_PRIMARY),
+                      ("retained_v1", stage.fixture.ROLE_V1),
+                      ("unmanaged", stage.UNMANAGED)):
+        assert document["browser"]["routes"][key].endswith(recorded[role])
+
+
+def test_the_rendered_candidate_mounts_are_read_only(tmp_path: Path) -> None:
+    """Every candidate mount the renderer emits is ``:ro``; serving never writes code."""
+    repository = tmp_path / "candidate"
+    for name in stage.CANDIDATE_SOURCE_DIRS:
+        (repository / name).mkdir(parents=True)
+    mounts = stage._candidate_mounts(repository)
+    assert len(mounts) == len(stage.CANDIDATE_SOURCE_DIRS)
+    for mount in mounts:
+        assert mount.endswith(":ro"), mount
+    assert stage._candidate_mounts(None) == []
+
+
+def test_the_handoff_envelope_names_the_current_head_and_dirty_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The envelope is read at emit time: HEAD, dirty flag and the files that differ."""
+    head = "1" * 40
+    calls: list[list[str]] = []
+
+    def _run(argv: list[str], **_: object) -> Any:
+        calls.append(argv)
+        if "rev-parse" in argv:
+            return stage.subprocess.CompletedProcess(argv, 0, stdout=head + "\n", stderr="")
+        return stage.subprocess.CompletedProcess(
+            argv, 0, stdout=" M src/mkobi/app.py\n?? notes.txt\n", stderr="",
+        )
+
+    monkeypatch.setattr(stage.subprocess, "run", _run)
+    monkeypatch.setattr(stage.shutil, "which", lambda _name: "git")
+    identity = stage.envelope_identity(Path("C:/py_dev/mkobi"))
+    assert identity["revision"] == head
+    assert identity["working_tree"] == "dirty"
+    assert identity["dirty_files"] == [" M src/mkobi/app.py", "?? notes.txt"]
+    assert identity["clean"] is False
+
+    def _clean(argv: list[str], **_: object) -> Any:
+        if "rev-parse" in argv:
+            return stage.subprocess.CompletedProcess(argv, 0, stdout=head + "\n", stderr="")
+        return stage.subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(stage.subprocess, "run", _clean)
+    monkeypatch.setattr(stage.shutil, "which", lambda _name: "git")
+    clean = stage.envelope_identity(Path("C:/py_dev/mkobi"))
+    assert clean["working_tree"] == "clean"
+    assert clean["dirty_files"] == []
+    assert clean["clean"] is True
+
+
+def test_the_handoff_states_ei2_and_claims_no_release_authorization(
+    tmp_path: Path,
+) -> None:
+    """EI-2 is in the artifact itself: no gate closed, no authorization inferred.
+
+    This mirrors task 088's ``closed_gates == []`` /
+    ``inferred_release_authorization is False``: the browser target is a
+    synthetic, retained acceptance fixture, and nothing it records may be read as
+    a release decision.
+    """
+    if "owned" not in _STAGED:  # pragma: no cover - ordered
+        pytest.skip("the handoff is produced by the route test")
+    document = _handoff(tmp_path, lifetime_minutes=60, started_at=_UTC_START)
+    ei2 = document["ei2"]
+    assert ei2["inferred_release_authorization"] is False
+    assert ei2["closed_gates"] == []
+    assert ei2["synthetic_only"] is True
+    assert "not a release authorization" in ei2["statement"]
+    assert "no gate" in ei2["statement"]
 
 
 

@@ -253,7 +253,40 @@ def stage_handoff(
             mounts=stage._candidate_mounts(REPOSITORY),
         ),
     )
+    _verify_written(origin=origin, path=staged.handoff_path)
     return staged
+
+
+def _verify_written(*, origin: str, path: Path) -> None:
+    """Re-read every id the **written** artifact records from the live origin.
+
+    The artifact is published only after the ids it names are answered by the
+    origin, and this is the same check read back from the file a consumer will
+    open: a consumer's URL and its dashboard record are proven to agree.
+    """
+    document = json.loads(Path(path).read_text(encoding="utf-8"))
+    problems: list[str] = []
+    for entry in document["dashboards"]:
+        url = f"{origin}{stage.DASHBOARD_ROUTE_PREFIX}/{entry['dashboard_id']}"
+        response = httpx.get(url, timeout=20.0, headers={"Accept": "text/html"})
+        if response.status_code != 200:
+            problems.append(f"{entry['role']}={entry['dashboard_id']} ({response.status_code})")
+    recorded = {
+        entry["role"]: entry["dashboard_id"] for entry in document["dashboards"]
+    }
+    for key, role in (
+        ("owned", fixture.ROLE_PRIMARY),
+        ("retained_v1", fixture.ROLE_V1),
+        ("unmanaged", targets.UNMANAGED),
+    ):
+        if not document["browser"]["routes"][key].endswith(recorded[role]):
+            problems.append(f"route {key} does not name {recorded[role]}")
+    if problems:
+        Path(path).unlink(missing_ok=True)
+        raise stage.StageRefused(
+            f"the written handoff {path} does not match the live origin: "
+            + "; ".join(problems)
+        )
 
 
 def _copy_seeded_fixture(project: str, fixture_root: Path) -> None:
@@ -475,6 +508,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":  # pragma: no cover - operator entry point
     raise SystemExit(main())
+
 
 
 

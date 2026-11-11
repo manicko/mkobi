@@ -31,9 +31,11 @@ depends on the secondary's row-limit evidence from task 081.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
 import socket
@@ -790,6 +792,65 @@ def _serialize(document: dict[str, Any]) -> bytes:
     return (text + "\n").encode("utf-8")
 
 
+def _write_atomically(path: Path, payload: bytes) -> None:
+    """Replace ``path`` in one step, so a reader never sees a half-written artifact.
+
+    A consumer may open the handoff while the stage is still finishing; writing to
+    a sibling and renaming over the target means the file is either the complete
+    previous artifact or the complete new one, never a truncated mixture.
+    """
+    staged = path.with_name(f".{path.name}.partial")
+    try:
+        staged.write_bytes(payload)
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+async def _unserved(
+    *, base_url: str, token: str, targets: targets.Targets,
+) -> list[str]:
+    """The recorded dashboards the live origin does not answer with their own id."""
+    origin = base_url.rstrip("/")
+    problems: list[str] = []
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    async with httpx.AsyncClient(
+        base_url=f"{origin}{API_PREFIX}", timeout=30.0,
+    ) as client:
+        for entry in (targets.owned, targets.v1, targets.unmanaged):
+            path = f"/dashboards/{entry.dashboard_id}"
+            response = await client.get(path, headers=headers)
+            if response.status_code != 200:
+                problems.append(f"{entry.role}={entry.dashboard_id} ({response.status_code})")
+                continue
+            body = _json_or_none(response)
+            answered = body.get("id") if isinstance(body, dict) else None
+            if str(answered) != str(entry.dashboard_id):
+                problems.append(
+                    f"{entry.role}={entry.dashboard_id} (origin answered {answered!r})"
+                )
+    return problems
+
+
+def _refuse_unserved(
+    *, base_url: str, token: str, targets: targets.Targets,
+) -> None:
+    """Refuse to publish a handoff whose recorded ids the live origin does not serve.
+
+    This is the guard against a *plausible* artifact: another run's dashboard, or
+    one replaced after seeding, would otherwise be published as if it were the
+    target. The refusal happens before the write, so a refused handoff leaves no
+    artifact behind at all.
+    """
+    problems = asyncio.run(_unserved(base_url=base_url, token=token, targets=targets))
+    if problems:
+        raise StageRefused(
+            "the live origin at "
+            f"{base_url.rstrip('/')} does not serve the recorded dashboards: "
+            + "; ".join(problems)
+        )
+
+
 def _host_port(base_url: str) -> int:
     return int(urlsplit(base_url).port or CONTAINER_API_PORT)
 
@@ -891,16 +952,19 @@ def prepare_browser_stage(
         record = record.with_consumption(consumed)
 
     handoff_path = owned_root / BROWSER_HANDOFF_NAME
-    handoff_path.write_bytes(
-        _serialize(
-            handoff_document(
-                project=project, base_url=base_url, bundle_dir=bundle_dir,
-                bundle_sha256=digest, bundle_files=files, app_image=image,
-                targets=targets, retention=record, compose_path=compose_path,
-                routes_checked=answered, bundle_source=bundle_source,
-            )
+    artifact = _serialize(
+        handoff_document(
+            project=project, base_url=base_url, bundle_dir=bundle_dir,
+            bundle_sha256=digest, bundle_files=files, app_image=image,
+            targets=targets, retention=record, compose_path=compose_path,
+            routes_checked=answered, bundle_source=bundle_source,
+            envelope={} if repository is None else envelope_identity(repository),
         )
     )
+    # The ids are re-read from the live origin *before* the artifact exists, so a
+    # stale or foreign dashboard can never be published as if it were served.
+    _refuse_unserved(base_url=base_url, token=token, targets=targets)
+    _write_atomically(handoff_path, artifact)
     logger.info(
         "Staged the DV2 browser target for project %s at %s (bundle %s, %d files, "
         "retained until %s)",
@@ -932,6 +996,7 @@ def handoff_document(
     compose_path: Path,
     routes_checked: Mapping[str, int] | None = None,
     bundle_source: Mapping[str, str] | None = None,
+    envelope: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The ``mkobi.theiss.v2.presentation-handoff/v1`` artifact for the stage.
 
@@ -946,6 +1011,7 @@ def handoff_document(
     return {
         "schema": fixture.HANDOFF_SCHEMA,
         "workspace": str(Path(bundle_dir).parent),
+        "envelope": dict(envelope or {}),
         "browser": {
             "project": project,
             "start_command": start_command(project, compose_path),
@@ -959,6 +1025,7 @@ def handoff_document(
             "liveness": None if retention.liveness is None else retention.liveness.as_payload(),
             "routes_checked": answered,
             "app_image": app_image,
+            "envelope": dict(envelope or {}),
             "bundle": {
                 "directory": str(bundle_dir),
                 "sha256": bundle_sha256,
@@ -989,6 +1056,7 @@ def handoff_document(
             entry.as_payload() for entry in (targets.owned, targets.v1, targets.unmanaged)
         ],
         "target": targets.as_payload(),
+        "ei2": ei2_block(),
         "expected": {
             "owned_centres": dict(targets.expected_centres),
             "viewport_checks": [
@@ -1136,6 +1204,67 @@ def build_identity(repository: Path) -> dict[str, str]:
     )
     head = completed.stdout.strip() if completed.returncode == 0 else "unknown"
     return {"revision": head}
+
+
+def envelope_identity(repository: Path) -> dict[str, Any]:
+    """The tree the target runs, read at **emit** time rather than at build time.
+
+    A consumer must be able to tell a clean snapshot from a working tree: the
+    envelope records ``HEAD``, whether the tree is dirty, and (when it is) exactly
+    which paths differ. Reading it when the artifact is written stops the handoff
+    from describing a revision and a tree that have since moved on.
+    """
+    executable = shutil.which("git")
+    if executable is None:
+        return {
+            "revision": "unknown", "working_tree": "unknown",
+            "dirty_files": [], "clean": False, "note": "no git CLI on PATH",
+        }
+    head = subprocess.run(
+        [executable, "-C", repository.as_posix(), "rev-parse", "HEAD"],
+        check=False, capture_output=True, text=True, timeout=60,
+    )
+    status = subprocess.run(
+        [executable, "-C", repository.as_posix(), "status", "--porcelain"],
+        check=False, capture_output=True, text=True, timeout=60,
+    )
+    if head.returncode != 0 or status.returncode != 0:
+        return {
+            "revision": "unknown", "working_tree": "unknown",
+            "dirty_files": [], "clean": False,
+            "note": "git could not report this tree",
+        }
+    dirty = [line for line in status.stdout.splitlines() if line.strip()]
+    return {
+        "revision": head.stdout.strip(),
+        "working_tree": "dirty" if dirty else "clean",
+        "dirty_files": dirty,
+        "clean": not dirty,
+    }
+
+
+# The EI-2 statement the artifact carries verbatim. Kept beside the emitter so
+# the artifact and the code state the same thing in the same words.
+EI2_STATEMENT = (
+    "EI-2: this retained browser target is a synthetic acceptance fixture on owned "
+    "disposable data. It is not a release authorization, it closes no gate, and no "
+    "release authorization may be inferred from it."
+)
+
+
+def ei2_block() -> dict[str, Any]:
+    """EI-2 as data, mirroring task 088's rehearsal artifact.
+
+    ``closed_gates == []`` and ``inferred_release_authorization is False`` are the
+    two machine-readable claims; the statement restates them in words for a human
+    reader of the artifact.
+    """
+    return {
+        "statement": EI2_STATEMENT,
+        "closed_gates": [],
+        "inferred_release_authorization": False,
+        "synthetic_only": True,
+    }
 
 
 def bundle_source_identity(
