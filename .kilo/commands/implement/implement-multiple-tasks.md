@@ -25,6 +25,7 @@ Launch **Auditor** with task paths and project rules. Require a report covering:
 - Current implementation, architecture, constraints, dependencies, and discrepancies.
 - **Per task:**  done/blocked/pending, complexity (`simple/complex`), risk (`low/high`), research needed, meaningful new tests (`yes/no` + reason), Planner needed (yes/no).
 - Environment readiness (Docker, services, dependencies, tooling, commands, blockers).
+- **Pre-flight evidence:** Verify task premises with cheap, read-only probes (tool availability, image identity/digest, referenced code seams, test execution mode). Record evidence; mark unverified critical premises as blockers, not facts.
 Save `.ai\tmp\audit-<id>.md`
 
 # 3. Conditional: prepare environment
@@ -49,10 +50,10 @@ For each selected, unblocked task, launch **one Implementor** with this prompt (
 
 > **Task:** `{TASK_FILE_ABS_PATH}`  
 > **Context:** project rules; Auditor/Researcher/Planner reports and roadmap entries relevant to this task.  
-> 1. Read the task and context. Check dependencies, acceptance criteria, and whether behavior already exists. If already implemented, validate it and finalize the task without duplicate work.
-> 2. If tests are required, **write meaningful tests first** for behavior, architecture, and layer interactions; confirm they expose missing behavior before implementing. Avoid trivial/internal-detail tests.
+> 1. Read the task and context. Check dependencies, acceptance criteria, and whether behavior already exists. Verify any remaining critical premises before coding; stop if they are false. If already implemented, validate it and finalize the task without duplicate work.
+> 2. If tests are required, **write meaningful tests first** for behavior, architecture, and layer interactions. For missing/broken behavior, first show a failing test against the **real pre-fix artifact**, never a sibling copy or self-referential test. If it does not fail, investigate before coding. Avoid trivial/internal-detail tests.
 > 3. Implement the smallest compliant change. Follow repository editing rules. Do not fix unrelated defects; report them separately.
-> 4. Run relevant tests, lint, type checks, and build checks. Fix only introduced failures; never weaken architecture to satisfy obsolete tests.
+> 4. Run relevant tests, lint, type checks, and build checks; for runtime-sensitive changes, perform a live smoke check when feasible (otherwise report why). Fix only introduced failures; never weaken architecture to satisfy obsolete tests.
 > 5. After checks pass, move the original task unchanged from `todo/` to `done/` as `*_DONE.yaml`. Stage **only task-related files**, including the task move, and create one conventional commit. Never use `git add -A`, `git add .`, `git reset`, `git checkout`, `git restore`, or history rewriting.
 > 6. Return `IMPLEMENTATION_COMPLETE` or `IMPLEMENTATION_BLOCKED` with changed files, checks/results, commit hash, and blockers.
 
@@ -66,10 +67,10 @@ For each selected task, in dependency order:
 Task: {TASK_FILE_ABS_PATH}
 Context: {RELEVANT_REPORT_PATHS} {ROADMAP_PATH_IF_ANY}
 
-> 1. Read the task its dependencies and acceptance criteria. If task is already implemented, verify behavior; do not reimplement.
-> 2. If tests are required, **write meaningful tests first** for behavior, architecture, and layer interactions; confirm they expose missing behavior before implementing. Avoid trivial/internal-detail tests.
+> 1. Read the task, dependencies, and acceptance criteria. Verify any remaining critical premises before coding; stop if they are false. If task is already implemented, verify behavior; do not reimplement.
+> 2. If tests are required, **write meaningful tests first** for behavior, architecture, and layer interactions. For missing/broken behavior, first show a failing test against the **real pre-fix artifact**, never a sibling copy or self-referential test. If it does not fail, investigate before coding. Avoid trivial/internal-detail tests.
 > 3. Implement the smallest compliant change according to task. Follow repository editing rules.
-> 4. Run relevant tests, lint, type checks, and build checks. Fix only introduced failures; never weaken architecture to satisfy obsolete tests.
+> 4. Run relevant tests, lint, type checks, and build checks; for runtime-sensitive changes, perform a live smoke check when feasible (otherwise report why). Fix only introduced failures; never weaken architecture to satisfy obsolete tests.
 > 5. After checks pass, move the original task unchanged from `todo/` to `done/` as `*_DONE.yaml` or `*_DONE.md`. 
 > 6. Stage **only task-related files**, including the task move, and create one conventional commit. 
 > Never use `git add -A`, `git add .`, `git reset`, `git checkout`, `git restore`, or history rewriting. If unrelated changes it is normal - you are working with other agents do not harm their job.
