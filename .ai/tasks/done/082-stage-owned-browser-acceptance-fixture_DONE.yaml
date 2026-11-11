@@ -282,3 +282,52 @@ validator_correction:
     selection: "Makefile.ps1 test-select -k 'theiss_v2 or managed_batch' => 341 passed, 3 skipped (baseline 334/3; +7)"
     ruff: "All checks passed"
     mypy: "no issues in the changed modules"
+
+
+# ---------------------------------------------------------------------------
+# Attributed retirement (implementor, 2026-11-11T21:37Z). Additive; every block
+# above is unchanged. The corrected handoff target was retained until its
+# recorded lifetime expired and was then retired, not consumed.
+# ---------------------------------------------------------------------------
+retirement:
+  status: retired_expired
+  reason: >-
+    The retention contract keeps a handed-off target "until that handoff is
+    consumed or its recorded lifetime expires". No consume sidecar exists in the
+    workspace (.ai/tmp/082-live-final/browser-handoff.consumed.json is absent),
+    so the handoff was never consumed by Codex. The recorded lifetime in
+    validator_correction.corrected_handoff.lifetime (expires_at
+    "2026-11-11T23:01:57Z") passed, so the stage was retired at its expiry
+    rather than left running.
+  retired_engine:
+    workspace: .ai/tmp/082-live-final
+    project: mkobi-082-stage
+    origin: http://127.0.0.1:18100
+    lifetime: {started_at: "2026-11-11T19:01:57Z", expires_at: "2026-11-11T23:01:57Z", lifetime_minutes: 240, clock: UTC}
+    consumed_by: none
+    consumed_sidecar_present: false
+    retired_at: "2026-11-11T21:37Z"
+  teardown_command: "docker compose -p mkobi-082-stage -f C:/py_dev/mkobi/.ai/tmp/082-live-final/docker-compose.stage.yml down -v --remove-orphans"
+  teardown_result:
+    exit_code: 0
+    removed_containers: [mkobi-082-stage-app-1, mkobi-082-stage-rq-worker-1, mkobi-082-stage-migrate-1, mkobi-082-stage-redis-1, mkobi-082-stage-db-1]
+    removed_volumes: [mkobi-082-stage_app_data, mkobi-082-stage_postgres_data]
+    removed_networks: [mkobi-082-stage_default]
+  absence_proof:
+    containers: "docker ps -a --filter name=mkobi-082 => empty"
+    volumes: "docker volume ls --filter name=mkobi-082 => empty"
+    networks: "docker network ls --filter name=mkobi-082 => empty"
+    verdict: PASS
+  neighbours_untouched:
+    mkobi: "mkobi-app-1, mkobi-rq-worker-1, mkobi-db-1, mkobi-redis-1 up (healthy); stacks and volumes (mkobi_default, mkobi_* volumes) unchanged"
+    mkobi_test: "mkobi-test-test-db-1 and mkobi-test-test-redis-1 up (healthy); mkobi-test_test_network and its volumes unchanged"
+  reproducible:
+    claim: >-
+      The retired stage is reproducible on demand: the fixture needs no retained
+      state from this run, and the documented driver rebuilds the workspace
+      (compose file, seeded fixtures, atomic handoff) from scratch.
+    driver: "tests/dashboard_packages/theiss_v2_browser_stage_driver.py"
+    command: "uv run python -m tests.dashboard_packages.theiss_v2_browser_stage_driver --workspace .ai/tmp/082-live-final --lifetime-minutes 240"
+    options: [--workspace, --project (default mkobi-082-stage), --port, --app-image, --frozen-v1, --lifetime-minutes, --teardown, --consume, --verify-only]
+    teardown_after_reproduce: "docker compose -p mkobi-082-stage -f C:/py_dev/mkobi/.ai/tmp/082-live-final/docker-compose.stage.yml down -v --remove-orphans"
+
