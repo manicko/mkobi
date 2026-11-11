@@ -66,3 +66,167 @@ evidence:
       an attestation that omits it is refused rather than defaulted to zero, so
       the "the combined read was actually limited" proof cannot be neutralised
       by omission.
+
+# --- Live-run addendum (Implementor, 2026-11-11) -----------------------------
+# Appended after the reviewer's AC2 `not-run` note. The original fields above are
+# preserved byte-for-byte; nothing was rewritten or deleted. This addendum
+# supersedes the AC2 `not-run` note only.
+live_run:
+  status: run
+  supersedes: evidence.ac2.status (the `not-run` note above)
+  date: "2026-11-11"
+  project: mkobi-081-probe
+  compose_file: .ai/tmp/081-live/docker-compose.probe.yml
+  driver: .ai/tmp/081-live/live_row_budget.py
+  container_entry: .ai/tmp/081-live/container_entry.py
+  artifacts: .ai/tmp/081-live/ (evidence.json, repro_recommended.py)
+  start_command: >-
+    docker compose -p mkobi-081-probe -f C:/py_dev/mkobi/.ai/tmp/081-live/docker-compose.probe.yml up -d --wait
+  driver_command: >-
+    uv run python .ai/tmp/081-live/live_row_budget.py --workspace C:/py_dev/mkobi/.ai/tmp/081-live
+  teardown_command: >-
+    docker compose -p mkobi-081-probe -f C:/py_dev/mkobi/.ai/tmp/081-live/docker-compose.probe.yml down -v --remove-orphans
+  candidate:
+    image: mkobi/app:local
+    image_id: sha256:a30effae6f89a1d99e51a4a99d2682094331dcfc4d6678d8ab72ce957bcb7c7a
+    source_identity: >-
+      The image's /app/src/mkobi is byte-identical to the worktree (143 of 143
+      files agree by SHA-256), so the run exercised the shipped service code.
+    worker_image: mkobi/rq-worker:local
+    db_image: postgres:18-bookworm@sha256:3725f4e2
+    redis_image: redis:7.4-alpine@sha256:858f009f
+  origins:
+    primary: http://127.0.0.1:18120
+    secondary: http://127.0.0.1:18121
+    distinct: true
+  role_generations:
+    secondary: {published_revision: 1, reset_epoch: 0, definition_revision: 1,
+                fingerprint: 70493eade6f713797b0cdcac10e455558f307da87660c4edd0fd6c6bedf6e570}
+  resolved_caps:
+    bootstrap_secondary: {max_rows_total: 60, max_rows_per_graph: 15}
+    observed_widest_chart: 15
+    configured_for_calibration: 60
+    scoped_for_calibration: 61
+    effective_certified: 61
+    recommended_packaged: {max_rows_total: 20000, max_rows_per_graph: 2000}
+    recommendation_provenance: >-
+      The bootstrap caps (60/15) are the operator-attested pre-calibration
+      configuration the capture was read under, recorded separately from the
+      packaged `recommended` defaults (20000/2000) and from the certified
+      effective pair. The certified effective total is 61 = (larger scoped
+      total 42 + combined 81) // 2, as `configured_max_rows_total` derives.
+  scoped_totals:
+    market: {total: 39, rows: [8, 8, 8, 15]}
+    structure: {total: 42, rows: [6, 6, 6, 6, 6, 6, 6]}
+    combined: {total: 57, output_limit_reached: true}
+  combined_charts:
+    annual-brand-volume: {status: complete, returned_row_count: 8}
+    annual-brand-share: {status: complete, returned_row_count: 8}
+    brand-year-comparison: {status: complete, returned_row_count: 8}
+    weekly-brand-comparison: {status: complete, returned_row_count: 15}
+    duration-mix: {status: complete, returned_row_count: 6}
+    ad-type-mix: {status: complete, returned_row_count: 6}
+    distribution-mix: {status: complete, returned_row_count: 6}
+    prime-mix: {status: output_limit, returned_row_count: 0}
+    position-mix: {status: output_limit, returned_row_count: 0}
+    channel-mix: {status: output_limit, returned_row_count: 0}
+    weekly-weight-scatter: {status: output_limit, returned_row_count: 0}
+  budget_step_verdict:
+    entry_point: tests.dashboard_packages.theiss_v2_live_checks.recheck_independent_budgets
+    verdict: completed
+    detail: independent budgets rechecked
+    steps: 3
+    charts: 11
+    clauses_satisfied: >-
+      _require_row_budget_contract ran on every live response: chart set exact,
+      total_returned_rows equal to the chart sum, limited charts carry 0 rows and
+      no payload, per-chart rows <= the effective per-graph bound, scope total
+      <= the effective total bound, and output_limit_reached exactly matching
+      whether a chart is limited. _require_limited_combined also held (57 < the
+      complete 81 and 57 > the 42-row larger scoped read).
+  teardown:
+    exit: 0
+    networks_after: []
+    containers_after: []
+    volumes_after: []
+    absent_network_proof: >-
+      docker network ls filtered on mkobi-081-probe is empty; no container or
+      volume carries the project label.
+    untouched:
+      mkobi: [mkobi-app-1, mkobi-rq-worker-1, mkobi-db-1, mkobi-redis-1, mkobi-frontend-1]
+      mkobi-test: [mkobi-test-test-redis-1, mkobi-test-test-db-1]
+    stale_handoff_reused: false
+    stale_handoff_note: >-
+      .ai/tmp/gate-handoff-20261109-49eeeb39/ was NOT used (EI-1); this run
+      generated a fresh fixture (csv sha256 97192713f288…).
+  ac2_outcome: >-
+    AC2 is satisfied for its budget subject: the two-origin live proof ran, the
+    probe's own budget step reconciled every live response against a cap derived
+    from the live capture, and returned `completed`. It did NOT run end-to-end
+    through `run_probe`, because two shipped-harness constraints block the other
+    probe steps, both pre-existing and unrelated to the row-budget clause:
+    (1) `prepare_presentation_fixture` refuses every real capture -- see
+    `live_finding_1`; (2) `_probe_v1` sends a V1-shaped body that every
+    `entity_scope_v2` package refuses -- see `live_finding_2`.
+
+live_finding_1:
+  severity: blocking-the-handoff-not-the-budget
+  area: tests/dashboard_packages/theiss_v2_live_fixture.py
+  title: prepare_presentation_fixture refuses every real capture
+  cause: >-
+    dashboard_row_evidence() sets `recommended` to the packaged DataSettings
+    defaults (max_rows_per_graph 2000), and _preconditions_problems compares
+    `recommended.max_rows_per_graph` against the widest *observed* chart. On any
+    real capture the observed widest chart is far below 2000 (15 here), so the
+    clause fires unconditionally and prepare_presentation_fixture raises
+    `ValueError: The staged handoff is not verifiable: the recommended
+    max_rows_per_graph must not exceed the widest observed chart (15 rows)`.
+  not_covered_by: >-
+    The only passing precondition test drives PROBE_DEFAULT_BUDGET, whose
+    per-graph is 9; no test drives the packaged `recommended` block through
+    _preconditions_problems with a real observed chart.
+  minimal_reproduction: >-
+    docker run --rm --entrypoint sh -e HOME=/tmp -e PYTHONPATH=/app/src:/opt
+    -v C:/py_dev/mkobi/tests:/opt/tests:ro -v C:/py_dev/mkobi/src:/opt/src:ro
+    -v C:/py_dev/mkobi/.ai/tmp/081-live:/tmp/helpers:ro mkobi/app:local
+    -c "cd /tmp && python /tmp/helpers/repro_recommended.py"
+  reproduction_output: >-
+    recommended: {"max_rows_total": 20000, "max_rows_per_graph": 2000};
+    effective: {"max_rows_total": 61, "max_rows_per_graph": 15};
+    problems: ["the recommended max_rows_per_graph must not exceed the widest
+    observed chart (15 rows)"]
+  note: >-
+    Not fixed here: the fix belongs to the fixture module, and the live run was
+    scoped to prove the budget contract. The W-1 clause must exclude the
+    `recommended` block (it is packaged provenance, never an attestation) or
+    bound it by the configured packaged pin instead of the observed chart.
+
+live_finding_2:
+  severity: pre-existing
+  area: tests/dashboard_packages/theiss_v2_live_checks.py (_probe_v1)
+  title: the retained V1 role is not servable over public HTTP at HEAD
+  cause: >-
+    _probe_v1 deliberately omits `entity_scope`, while every entity_scope_v2
+    package requires it: the service answers 422 "This package requires
+    entity_scope without legacy entity fields". A V1-bound dashboard would need
+    a distinct package key, but the registry admits only `theiss`
+    (`theiss-v1` / `theiss_v1` both answer 422 "Unknown dashboard package").
+  evidence: >-
+    Measured on the live primary origin; also pinned by
+    test_options_only_request_carries_the_v2_scope_without_charts, which records
+    the same 422 for the legacy shape.
+  note: >-
+    Unchanged by this batch (the registry has admitted one key since it was
+    created). Reported, not worked around.
+live_status:
+  status: done-with-open-finding
+  reason: >-
+    AC1 was already satisfied; AC2's budget subject is now proven live
+    (`live_run.budget_step_verdict.verdict: completed`). The task's remaining
+    open item is `live_finding_1`, a shipped-harness defect in
+    tests/dashboard_packages/theiss_v2_live_fixture.py that blocks
+    prepare_presentation_fixture on real data; it is reported with a minimal
+    reproduction for a follow-up task rather than fixed here.
+  original_status_field: >-
+    The `status: pending` field above is preserved as reviewed (Codex reopened
+    the task); this block records the state after the live run.
