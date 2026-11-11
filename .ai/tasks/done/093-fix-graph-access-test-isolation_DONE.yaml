@@ -1,0 +1,69 @@
+id: '093'
+title: Fix admin graph access verification under suite ordering
+roadmap_milestone: D01/V01
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/41-theiss-batch-2-acceptance.md
+source_section: Ready tasks
+description: The admin graph test expects its two graphs on the first page of a collection capped at 100 by default. The batch validator reproduces failure after the dashboard package tests.
+files:
+  - path: tests/test_accessible_dashboard_filter.py
+  - path: tests/dashboard_packages/test_theiss_v2_browser_targets.py
+changes:
+  - Assert the two created graph IDs through the public paginated collection using bounded traversal or a fixture with a deliberately controlled graph population.
+  - If reproduction identifies leaked rows, correct teardown in the owning fixture and scope deletion to its own data. Dashboard deletion already cascades to its graphs. Preserve non-admin filtering assertions and production pagination.
+acceptance_criteria:
+  - The admin assertion passes in isolation and after the reproducing dashboard package prefix, including a population larger than one page.
+  - Missing access to either fixture graph still fails the assertion. The fix adds no broad deletion or production workaround.
+tests_to_run:
+  - Run tests/test_accessible_dashboard_filter.py alone and after the smallest reproducing dashboard package selection in the same pytest process.
+agent_notes:
+  remedy: bounded teardown
+  rationale: >-
+    The smaller and more obviously correct of the two candidates. The leak was one
+    fixture committing rows it never deleted, so the fix is to delete exactly those
+    rows: a per-module database/schema would change the harness for every module to
+    correct one fixture's teardown, and would hide the same missing teardown from
+    future readers. Dashboard deletion cascades to graphs, layouts, access rows and
+    every other row an apply commits, so one DELETE scope covers the whole footprint.
+    src/mkobi/api/routes/graphs.py is untouched; pagination stays production-owned.
+  fixture_fix: >-
+    tests/dashboard_packages/test_theiss_v2_browser_targets.py: the ``prepared``
+    fixture is now a yield fixture whose finally deletes exactly the three
+    dashboards it created (``_delete_dashboards``), through the loopback override's
+    own session factory. Nothing else is touched. The file listed in the roadmap
+    (``tests/dashboard_packages/conftest.py``) was not needed: the debt lived in the
+    082 fixture, and the package conftest already owns explicit per-test cleanup.
+  test_fix: >-
+    tests/test_accessible_dashboard_filter.py: the admin superset is now read over
+    the whole collection through the route's own pagination (``_all_graph_ids``),
+    with the original superset assertion unchanged. Two new tests: a population
+    larger than one page (asserting the default page is genuinely partial and the
+    traversal covers the population), and a negative control proving a caller with
+    no grant still fails the same superset.
+  evidence:
+    before_ordering: >-
+      tests/dashboard_packages/test_theiss_v2_browser_targets.py followed by
+      TestGraphsListAccessScope::test_admin_role_caller_sees_every_graph, -p no:randomly:
+      "1 failed, 14 passed in 25.86s" (AssertionError at the superset, the audit's exact failure).
+    after_ordering: "same command: 15 passed in 25.06s."
+    isolation: "the filter test alone under -k accessible_dashboard_filter: 10 passed."
+    leak_measured: >-
+      probe of committed graphs after the 082 module: 198 without teardown, 0 with it;
+      the same ordering command fails (1 failed, 14 passed) with the teardown disabled.
+    larger_than_one_page: >-
+      082 module followed by the whole TestGraphsListAccessScope class: 19 passed
+      (page size 100, population 120; default page asserted partial).
+    missing_access: >-
+      test_admin_superset_fails_for_a_caller_without_access and
+      test_non_admin_without_grants_sees_empty_collection: 2 passed.
+    suites: >-
+      -k "theiss_v2 or managed_batch": 341 passed, 3 skipped (baseline matched);
+      ruff check tests/dashboard_packages tests/test_accessible_dashboard_filter.py: All checks passed.
+  attribution: >-
+    Implemented by DeepSeek V4.1 Flash (implementor agent) for task 093, from the
+    verified defect in .ai/tmp/audit-batch3-028-096.md and the spec in
+    .ai/plans/42-theiss-batch-3-quality-gates-028-096.md section 3.1.

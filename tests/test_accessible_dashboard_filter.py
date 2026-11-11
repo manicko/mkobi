@@ -19,6 +19,7 @@ assert **exact** sets, because the caller's grant set is exactly the one
 dashboard each test grants.
 """
 
+import inspect
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -38,10 +39,51 @@ from mkobi.models.user import UserRead
 from datetime import UTC
 
 
+#: The collection is read page by page; this bounds a traversal so a route that
+#: stops shortening its pages fails instead of looping forever.
+_MAX_PAGES = 1000
+
+
 def _authenticate(client: AsyncClient, user: UserRead) -> None:
     """Attach a bearer token for ``user`` to the client headers."""
     token = create_access_token({"user_id": str(user.id), "email": user.email})
     client.headers.update({"Authorization": f"Bearer {token}"})
+
+
+def _default_page_size(endpoint: Any) -> int:
+    """The collection route's own default page size, read from its signature."""
+    parameter = inspect.signature(endpoint).parameters["limit"]
+    default = parameter.default
+    return int(getattr(default, "default", default))
+
+
+async def _default_page_ids(client: AsyncClient) -> set[str]:
+    """The ids the collection answers through its default page, as a test reads it."""
+    response = await client.get("/graphs/")
+    assert response.status_code == status.HTTP_200_OK
+    return {item["id"] for item in response.json()}
+
+
+async def _all_graph_ids(client: AsyncClient) -> set[str]:
+    """Every graph id the collection answers, traversed page by page.
+
+    The traversal asks for ``limit=1`` until a page comes back short, so crossing
+    the default page size is exercised by the route's own pagination rather than
+    bypassed with one large request. The route answers ``200`` and an empty page
+    past the end of the collection.
+    """
+    ids: set[str] = set()
+    skip = 0
+    for _ in range(_MAX_PAGES):
+        response = await client.get("/graphs/", params={"skip": skip, "limit": 1})
+        assert response.status_code == status.HTTP_200_OK
+        page = response.json()
+        assert len(page) <= 1
+        ids.update(item["id"] for item in page)
+        if len(page) < 1:
+            return ids
+        skip += len(page)
+    raise AssertionError(f"the graphs collection did not terminate within {_MAX_PAGES} pages")
 
 
 def _user_read(user_id: UUID, role: UserRole) -> UserRead:
@@ -190,6 +232,107 @@ class TestGraphsListAccessScope:
         assert response.status_code == status.HTTP_200_OK
         returned = {item["id"] for item in response.json()}
         assert returned >= {str(graph_a.id), str(graph_b.id)}
+
+    async def test_admin_superset_holds_when_the_population_exceeds_one_page(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """The admin assertion reads the whole collection, not its default page.
+
+        ``GET /graphs/`` defaults to ``limit=100`` with no ``ORDER BY``, so its
+        first page is a partial cut of the collection. Once the table holds more
+        than one page, a page-1 read cannot prove a superset: the caller's own
+        graphs may land on page 2. The population here is deliberately larger
+        than one page, so the superset is satisfiable only by a read that
+        traverses the collection.
+
+        The test also pins the assertion's own weakness: the same population read
+        through the route's default page is asserted to be partial. That is the
+        read the original assertion made, so it shows the traversal below is the
+        part that makes the superset hold and not an incidental large page.
+        """
+        from mkobi.api.routes.graphs import get_graphs_endpoint
+
+        user_repo = UserRepository()
+        admin = await user_repo.create(
+            db=async_db_session,
+            email=f"graphs_paged_{uuid4().hex[:8]}@example.com",
+            password_hash="hash",
+            role=UserRole.ADMIN,
+        )
+        await async_db_session.flush()
+
+        dashboard_repo = DashboardRepository()
+        graph_repo = GraphRepository()
+        dashboard = await dashboard_repo.create(
+            db=async_db_session, name=f"graphs-paged-{uuid4().hex[:8]}"
+        )
+        await async_db_session.flush()
+
+        page_size = _default_page_size(get_graphs_endpoint)
+        population = page_size + 20
+        created = [
+            await graph_repo.create(
+                db=async_db_session,
+                name=f"graph-paged-{index}-{uuid4().hex[:8]}",
+                type=GraphType.BAR,
+                dashboard_id=dashboard.id,
+            )
+            for index in range(population)
+        ]
+        await async_db_session.flush()
+        expected = {str(graph.id) for graph in created}
+        assert len(expected) == population > page_size
+
+        _authenticate(async_client, admin)
+        everything = await _all_graph_ids(async_client)
+        page_one = await _default_page_ids(async_client)
+
+        # The collection is genuinely larger than one page ...
+        assert len(everything) > page_size
+        # ... and the default page really is partial, so the superset below is
+        # proven by the traversal and not by a page that happens to fit it.
+        assert len(page_one) <= page_size
+        assert len(page_one) < len(everything)
+        assert everything >= expected
+
+    async def test_admin_superset_fails_for_a_caller_without_access(
+        self, async_client: AsyncClient, async_db_session
+    ) -> None:
+        """The same assertion fails when the caller holds no grant to the graph.
+
+        This is the negative control for the admin superset: the assertion is
+        not a tautology about the whole table. A caller without a grant reads an
+        empty collection, so the superset fails exactly as the missing access
+        says it must.
+        """
+        user_repo = UserRepository()
+        editor = await user_repo.create(
+            db=async_db_session,
+            email=f"graphs_noaccess_{uuid4().hex[:8]}@example.com",
+            password_hash="hash",
+            role=UserRole.EDITOR,
+        )
+        await async_db_session.flush()
+
+        dashboard_repo = DashboardRepository()
+        graph_repo = GraphRepository()
+        dashboard = await dashboard_repo.create(
+            db=async_db_session, name=f"graphs-noaccess-{uuid4().hex[:8]}"
+        )
+        await async_db_session.flush()
+        graph = await graph_repo.create(
+            db=async_db_session,
+            name=f"graph-noaccess-{uuid4().hex[:8]}",
+            type=GraphType.BAR,
+            dashboard_id=dashboard.id,
+        )
+        await async_db_session.flush()
+        assert graph is not None
+
+        _authenticate(async_client, editor)
+        everything = await _all_graph_ids(async_client)
+
+        assert not everything >= {str(graph.id)}
 
     async def test_non_admin_sees_only_graphs_on_granted_dashboards(
         self, async_client: AsyncClient, async_db_session

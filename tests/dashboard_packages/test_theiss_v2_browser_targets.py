@@ -28,9 +28,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -64,8 +65,17 @@ def prepared(
     live_db_override: Any,  # noqa: F811 - the suite's loopback database override
     test_user: dict[str, Any],
     fixture_expectations: Any,
-) -> dict[str, Any]:
-    """Create the three dashboards through the public routes on the loopback origin."""
+) -> Iterator[dict[str, Any]]:
+    """Create the three dashboards through the public routes, then delete them.
+
+    The routes commit, so this fixture deletes exactly the rows it created before
+    the next test runs: deleting each dashboard cascades to its graphs, layout,
+    access grants and every other row the apply committed. The dashboards are
+    named from a per-test token, so the fixture removes only its own data; rows
+    another test or module committed are never touched. Without this teardown the
+    committed graphs outlive the module, and a later module reading the graphs
+    collection observes a population it never created.
+    """
     token = _admin_token(test_user)
     names = {role: f"{name} {uuid4().hex[:8]}" for role, name in NAMES.items()}
 
@@ -108,7 +118,36 @@ def prepared(
     created["token"] = token
     created["origin"] = live_origin
     created["expectations"] = fixture_expectations
-    return created
+    try:
+        yield created
+    finally:
+        _delete_dashboards(
+            live_db_override,
+            [created[role].dashboard_id for role in ("v1", "owned", "unmanaged")],
+        )
+
+
+def _delete_dashboards(override: Any, dashboard_ids: list[UUID]) -> None:
+    """Delete exactly these dashboards in their own transaction.
+
+    The override is the loopback server's session factory; its provider opens one
+    session per request, so the teardown opens its own the same way. A dashboard
+    deletion cascades to every row the apply committed under it.
+    """
+    from sqlalchemy import delete
+
+    from mkobi.db.models.dashboard import Dashboard
+
+    async def _run() -> None:
+        provider = override()
+        session = await anext(provider)
+        try:
+            await session.execute(delete(Dashboard).where(Dashboard.id.in_(dashboard_ids)))
+            await session.commit()
+        finally:
+            await provider.aclose()
+
+    asyncio.run(_run())
 
 
 def test_the_retained_v1_dashboard_is_bound_to_the_frozen_resource(
