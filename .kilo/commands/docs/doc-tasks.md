@@ -1,7 +1,6 @@
 ---
 name: doc-tasks
 description: doc-tasks
-agent: auditor
 alwaysApply: false
 ---
 
