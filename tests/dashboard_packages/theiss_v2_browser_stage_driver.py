@@ -40,10 +40,13 @@ import time
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import Any, cast
+from uuid import UUID
 
 import httpx
 
 from tests.dashboard_packages import theiss_v2_browser_lifetime as lifetime
+from tests.dashboard_packages import theiss_v2_browser_seeding as seeding
 from tests.dashboard_packages import theiss_v2_browser_stage as stage
 from tests.dashboard_packages import theiss_v2_browser_targets as targets
 from tests.dashboard_packages import theiss_v2_live_fixture as fixture
@@ -116,12 +119,14 @@ def guard(workspace: Path, project: str, *, now: datetime | None = None) -> None
     )
 
 
-def start(workspace: Path, *, project: str, port: int, app_image: str) -> str:
+def start(
+    workspace: Path, *, project: str, port: int, app_image: str, data: stage.DataPorts,
+) -> str:
     """Render and start the project; answers ``up -d --wait`` for the worker too."""
     bundle = stage.resolve_bundle(workspace, {})
     compose_path, _document = stage.write_compose(
         workspace, project=project, port=port, bundle_dir=bundle,
-        app_image=app_image, repository=REPOSITORY,
+        app_image=app_image, port_allocator=data, repository=REPOSITORY,
     )
     code, output = _compose(compose_path, project, "up", "-d", "--wait")
     if code != 0:
@@ -131,21 +136,97 @@ def start(workspace: Path, *, project: str, port: int, app_image: str) -> str:
     return origin
 
 
-async def populate(
-    origin: str, token: str, workspace: Path, *, frozen_v1: Path | None,
-) -> targets.Targets:
-    return await targets.populate(
-        base_url=origin, token=token, workspace=workspace,
-        v1_name=stage.V1_DASHBOARD_NAME, owned_name=stage.OWNED_DASHBOARD_NAME,
-        unmanaged_name=stage.UNMANAGED_DASHBOARD_NAME, frozen_v1=frozen_v1,
-    )
+SEED_SCRIPT = """\
+import asyncio, json, sys
+sys.path.insert(0, "/app")
+from pathlib import Path
+from typing import Any, cast
+from uuid import UUID
+from tests.dashboard_packages import theiss_v2_browser_seeding as seeding
+from tests.dashboard_packages import theiss_v2_browser_stage as stage
+
+environment = {
+    "DATABASE__HOST": "db", "DATABASE__PORT": "5432", "DATABASE__DBNAME": "bidb",
+    "DATABASE__USER": "mkobi_app", "DATABASE__PASSWORD": stage.SYNTHETIC_APP_PASSWORD,
+    "REDIS__HOST": "redis", "REDIS__PORT": "6379", "REDIS__DB": "0",
+    "JWT__SECRET_KEY": stage.SYNTHETIC_JWT_SECRET,
+    "ADMIN_USERNAME": stage.SYNTHETIC_ADMIN_USERNAME,
+    "ADMIN_PASSWORD": stage.SYNTHETIC_ADMIN_PASSWORD,
+    "UPLOAD__TEMP_DIR": "/app/data/tmp_uploads",
+}
+result = asyncio.run(seeding.populate(
+    environment=environment, workspace=Path("/tmp/seed-work"),
+    v1_name=stage.V1_DASHBOARD_NAME, owned_name=stage.OWNED_DASHBOARD_NAME,
+    unmanaged_name=stage.UNMANAGED_DASHBOARD_NAME, frozen_v1=None,
+    admin_username=stage.SYNTHETIC_ADMIN_USERNAME,
+    admin_password=stage.SYNTHETIC_ADMIN_PASSWORD,
+))
+print("SEEDED " + json.dumps(result.as_payload(), sort_keys=True))
+"""
+
+
+def seed(workspace: Path, *, project: str) -> dict[str, Any]:
+    """Seed and publish the dashboards **in-process**, against the staged data.
+
+    The in-process app imports ``mkobi.main``, whose import gate requires the
+    application's whole dependency set -- including ``magic``, whose native
+    library the Windows host does not carry. The seeder therefore runs inside the
+    staged project's own ``app`` image, which has the dependency and the db/redis
+    network, and writes to the **same** database, broker and upload volume the
+    staged API and ``rq-worker`` use. The code path is identical either way: the
+    seeding module is the one in this tree, mounted read-only at ``/app/tests``.
+    """
+    script = Path(workspace) / "seed.py"
+    script.write_text(SEED_SCRIPT, encoding="utf-8")
+    container = f"{project}-app-1"
+    code, output = _docker(["cp", script.as_posix(), f"{container}:/tmp/seed.py"])
+    if code != 0:
+        raise stage.StageRefused(f"cannot place the seeder: {output[-1500:]}")
+    code, output = _docker([
+        "exec", "-w", "/app", container,
+        "/app/.venv/bin/python", "/tmp/seed.py",
+    ], timeout=1800)
+    if code != 0:
+        raise stage.StageRefused(f"in-process seeding failed: {output[-3000:]}")
+    for line in output.splitlines():
+        if line.startswith("SEEDED "):
+            return cast(dict[str, Any], json.loads(line[len("SEEDED "):]))
+    raise stage.StageRefused("the seeder produced no result")
+
+
+def verify_served(
+    origin: str, seeded: dict[str, Any], fixture_root: Path,
+) -> targets.V1ShapeProof:
+    """Prove the populated shapes from the socket the browser uses.
+
+    This is the half that makes the handoff a claim about the *served* target: the
+    token and the reads come from the staged API, so a seeder that wrote to a
+    different database, broker or row set fails here instead of silently.
+    """
+    token = asyncio.run(stage.login(
+        base_url=origin, username=stage.SYNTHETIC_ADMIN_USERNAME,
+        password=stage.SYNTHETIC_ADMIN_PASSWORD,
+    ))
+    ids = {entry["role"]: UUID(str(entry["dashboard_id"]))
+           for entry in seeded["dashboards"].values()}
+    return asyncio.run(targets.require_v1_shape(
+        base_url=origin, token=token,
+        v1=ids[fixture.ROLE_V1], owned=ids[fixture.ROLE_PRIMARY],
+        manifest=seeding.fixture_expectations(fixture_root),
+    ))
 
 
 def stage_handoff(
     origin: str, token: str, workspace: Path, populated: targets.Targets, *,
-    project: str, app_image: str, lifetime_minutes: int,
+    project: str, app_image: str, lifetime_minutes: int, data: stage.DataPorts,
+    proof: targets.V1ShapeProof,
 ) -> stage.BrowserStage:
-    """Check every route, record liveness, then write the retained handoff."""
+    """Check every route, record liveness, write the handoff, then prove it opens.
+
+    The routes are fetched **before** the artifact is written and again from the
+    artifact's own recorded URLs afterwards, so a handoff can never name a target
+    that was not open at hand-off time.
+    """
     ids = {
         "owned": populated.owned.dashboard_id,
         "retained_v1": populated.v1.dashboard_id,
@@ -161,8 +242,10 @@ def stage_handoff(
     if not observed.live:
         raise stage.StageRefused(f"the staged project is not live: {observed.as_payload()}")
     staged: stage.BrowserStage = stage.prepare_browser_stage(
-        workspace, base_url=origin, token=token, targets=populated,
-        app_image=app_image, project=project,
+        workspace, base_url=origin, token=token,
+        targets=populated.with_shape(proof),
+        app_image=app_image, project=project, port_allocator=data,
+        repository=REPOSITORY,
         lifetime_minutes=lifetime_minutes, routes_checked=checked,
         liveness=observed,
         bundle_source=stage.bundle_source_identity(
@@ -171,6 +254,68 @@ def stage_handoff(
         ),
     )
     return staged
+
+
+def _copy_seeded_fixture(project: str, fixture_root: Path) -> None:
+    """Bring the fixture the seeder wrote back out of the container.
+
+    The manifest is the seeder's own record of the filter values it published
+    under; the socket shape proof reads those values from it, so the proof uses
+    the fixture's description rather than a literal copied into the driver.
+    """
+    fixture_root.mkdir(parents=True, exist_ok=True)
+    code, output = _docker([
+        "cp", f"{project}-app-1:/tmp/seed-work/fixture/.", fixture_root.as_posix(),
+    ])
+    if code != 0:
+        raise stage.StageRefused(f"cannot read the seeded fixture: {output[-1500:]}")
+
+
+def targets_from_seeded(
+    seeded: dict[str, Any], *, origin: str, workspace: Path,
+) -> targets.Targets:
+    """Rebuild the target record from the seeder's own output.
+
+    The seeder already ran the full ``targets.populate`` sequence against the
+    staged data, so its payload *is* the record: the stored bindings, the
+    publication revisions and the derived centres are read from there, and only
+    the socket's shape proof is added by :func:`verify_served`.
+    """
+    origin = origin.rstrip("/")
+    entries: dict[str, dict[str, Any]] = dict(seeded["dashboards"])
+    record = seeded
+    expected_centres = record["expected_centres"]
+
+    def _bound(role: str) -> targets.BoundDashboard:
+        entry = entries[role]
+        dashboard_id = UUID(str(entry["dashboard_id"]))
+        return targets.BoundDashboard(
+            role=role,
+            dashboard_id=dashboard_id,
+            name=str(entry["name"]),
+            owner_verified=bool(entry["owner_verified"]),
+            access_entries=int(entry["access_entries"]),
+            origin=origin,
+            bound_by=str(entry["bound_by"]),
+            fingerprint=entry.get("fingerprint"),
+            data_contract_fingerprint=entry.get("data_contract_fingerprint"),
+            version=entry.get("version"),
+            definition_revision=entry.get("definition_revision"),
+            required_capabilities=tuple(entry.get("required_capabilities") or ()),
+            published_revision=entry.get("published_revision"),
+            publication_counts=dict(entry.get("publication_counts") or {}),
+        )
+
+    return targets.Targets(
+        owned=_bound(fixture.ROLE_PRIMARY),
+        v1=_bound(fixture.ROLE_V1),
+        unmanaged=_bound(targets.UNMANAGED),
+        frozen_v1_revision=str(record["frozen_v1"]["revision"]),
+        frozen_v1_source=str(record["frozen_v1"]["source"]),
+        fixture_csv_sha256=str(record["fixture_csv_sha256"]),
+        expected_centres={key: float(value) for key, value in expected_centres.items()},
+        fixture_root=Path(workspace) / "fixture",
+    )
 
 
 def record_failure(
@@ -186,7 +331,7 @@ def record_failure(
     record = lifetime.RetentionRecord.begin(
         project=project, lifetime_minutes=lifetime_minutes, started_at=lifetime.utc_now(),
     )
-    path = Path(workspace) / stage.BROWSER_HANDOFF_NAME
+    path: Path = Path(workspace) / stage.BROWSER_HANDOFF_NAME
     path.write_text(json.dumps({
         "schema": fixture.HANDOFF_SCHEMA,
         "browser": {
@@ -255,6 +400,8 @@ def _verify(workspace: Path) -> int:
     browser = document["browser"]
     origin = browser["bundle"]["origin"]
     for key, url in sorted(browser["routes"].items()):
+        if key == "api":
+            continue  # the API prefix serves no document of its own
         status = httpx.get(url, timeout=5.0, headers={"Accept": "text/html"}).status_code
         sys.stdout.write(f"{key}: {status} {url}\n")
     for service, state in sorted(stage.project_services(browser["project"]).items()):
@@ -279,18 +426,26 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     guard(workspace, project)
     port = _free_port(arguments.port)
-    origin = start(workspace, project=project, port=port, app_image=arguments.app_image)
-    token = asyncio.run(stage.login(
-        base_url=origin, username=stage.SYNTHETIC_ADMIN_USERNAME,
-        password=stage.SYNTHETIC_ADMIN_PASSWORD,
-    ))
+    data = stage.DataPorts(
+        db=_free_port(port + 1), redis=_free_port(port + 2),
+    )
+    origin = start(
+        workspace, project=project, port=port, app_image=arguments.app_image, data=data,
+    )
     try:
-        populated = asyncio.run(populate(
-            origin, token, workspace, frozen_v1=arguments.frozen_v1,
+        seeded = seed(workspace, project=project)
+        fixture_root = workspace / "fixture"
+        _copy_seeded_fixture(project, fixture_root)
+        populated = targets_from_seeded(seeded, origin=origin, workspace=workspace)
+        proof = verify_served(origin, seeded, fixture_root)
+        token = asyncio.run(stage.login(
+            base_url=origin, username=stage.SYNTHETIC_ADMIN_USERNAME,
+            password=stage.SYNTHETIC_ADMIN_PASSWORD,
         ))
         handed = stage_handoff(
             origin, token, workspace, populated, project=project,
             app_image=arguments.app_image, lifetime_minutes=arguments.lifetime_minutes,
+            data=data, proof=proof,
         )
     except Exception as exc:
         # A failed attempt is still a running project. Record it, with a lifetime
@@ -320,6 +475,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":  # pragma: no cover - operator entry point
     raise SystemExit(main())
+
+
+
+
+
+
 
 
 

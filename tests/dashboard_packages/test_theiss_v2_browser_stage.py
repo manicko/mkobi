@@ -767,17 +767,30 @@ def test_the_staged_project_runs_in_development_mode(tmp_path: Path) -> None:
     )
 
 
-def test_only_the_api_publishes_a_host_port(tmp_path: Path) -> None:
-    """The database, broker, migrator and worker are unreachable from the host."""
+def test_only_loopback_data_ports_are_published_beside_the_api(tmp_path: Path) -> None:
+    """Only the API and the seeder's data ports reach the host, and only on 127.0.0.1.
+
+    The database and broker are published because the operator's in-process
+    seeder must reach the *same* database and broker the staged API and worker
+    use. Every published port is bound to loopback, and the migrator and worker
+    publish none, so nothing is exposed off the host.
+    """
     bundle = _write_bundle(tmp_path / "dist")
+    data = stage.DataPorts(db=18301, redis=18302)
     rendered = stage.render_compose(
         project=stage.DEFAULT_PROJECT, port=18155, bundle_dir=bundle,
         app_image=stage.DEFAULT_APP_IMAGE, init_scripts=INIT_SCRIPTS,
+        port_allocator=data,
     )
-    publishing = [
+    publishing = {
         name for name, service in rendered["services"].items() if "ports" in service
-    ]
-    assert publishing == ["app"]
+    }
+    assert publishing == {"app", "db", "redis"}
+    for name in publishing:
+        for published in rendered["services"][name]["ports"]:
+            assert published.startswith("127.0.0.1:"), published
+    assert rendered["services"]["db"]["ports"] == [f"127.0.0.1:{data.db}:5432"]
+    assert rendered["services"]["redis"]["ports"] == [f"127.0.0.1:{data.redis}:6379"]
 
 
 def test_the_staged_project_sets_no_row_budget(tmp_path: Path) -> None:
@@ -805,9 +818,11 @@ def test_the_staged_app_mounts_the_bundle_at_the_api_origin(tmp_path: Path) -> N
     assert f"{bundle.as_posix()}:{stage.CONTAINER_BUNDLE_DIR}:ro" in app["volumes"]
     assert app["environment"]["FRONTEND__DIST_DIR"] == stage.CONTAINER_BUNDLE_DIR
     assert app["ports"] == [f"127.0.0.1:18151:{stage.CONTAINER_API_PORT}"]
-    # The database and broker are published nowhere: only the API is a browser origin.
+    # Only the API is a browser origin: the data ports exist for the seeder and
+    # are loopback-only, never a second origin.
     for service in ("db", "redis"):
-        assert "ports" not in rendered["services"][service]
+        for published in rendered["services"][service]["ports"]:
+            assert published.startswith("127.0.0.1:")
 
 
 # --- Compose acceptance (operator host only) ---------------------------------

@@ -7,8 +7,8 @@ status: done
 priority: high
 depends_on: ['079']
 verifies: ['079']
-source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
-source_section: Ready batch
+source_reference: .ai/plans/codex/39-theiss-batch-081-088-review.md
+source_section: Next batch
 verification_steps:
   - Recreate the successful 079 synthetic handoff in an explicitly named disposable Compose project with independent PostgreSQL, Redis, staging and free loopback ports. Use the existing fixture generator and public routes, and record a reproducible start and teardown command.
   - Serve the exact candidate's built frontend at the isolated API origin. Verify the owned dashboard routes and the synthetic G11 centres, plus the retained V1 and unmanaged route entry points. Verify ownership before fixture writes.
@@ -86,3 +86,136 @@ follow_up_fix:
     absent_network_proof: unchanged
   boundaries:
     src_changed: false
+
+# Attributed correction (implementor, 2026-11-10, from the 081-088 batch
+# validation, finding D-1). Additive; nothing above is rewritten.
+correction_d1:
+  withdrawn_claim: >-
+    A "5 TestReconcilerLoop failures are pre-existing and unrelated to this batch"
+    statement was made when this follow-up landed. It was FALSE and is withdrawn.
+  evidence: >-
+    At the batch parent 3204e0d5, tests/dashboard_packages followed by
+    tests/test_data_worker.py leaves the worker module fully green; only after 083
+    landed did the same ordering produce five failures. The trigger was task 083's
+    module leaving terminal batch rows that every later reconciler tick had to
+    clean inside a ~1s wall-clock budget.
+  owner: 083
+  status: FIXED in the 083 module (batches retired through the production
+    reconciler cleanup); this 082 lifespan fix was correct and is unaffected.
+
+codex_review:
+  reviewed_candidate: 8d82917b plus recorded working-tree corrections
+  verdict: reopened
+  original_source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
+  evidence_reference: .ai/plans/codex/39-theiss-batch-081-088-review.md
+  reason: No retained managed V1 binding or published chart data is prepared, and the recorded target
+    was removed before handoff.
+revision_instructions:
+- Repair the existing stage bootstrap so its Compose definition and start command are available before
+  login and fixture writes. Use development mode on dedicated disposable volumes and the real application
+  lifespan. Add the existing worker and shared staging wiring needed for public batch publication.
+- Reuse the existing frozen V1 resource and presentation fixture preparation to provision an actual
+  managed V1 binding before the V2 presentation override. Keep a separate unmanaged dashboard. Assert
+  binding fingerprints and V1 query shape instead of assigning a role name to an ordinary dashboard.
+- Publish synthetic data through the public batch API and worker, then query nonempty V1 and V2 results.
+  Derive and verify the G11 centres from returned data. Preserve the separate geometry and paging categories
+  from the existing fixture.
+- Build the candidate frontend and record its digest and exact image identity. Verify routes, referenced
+  assets, query generations and actual expected centres on the same owned origin. Record a bounded lifetime
+  and explicit ownership-scoped teardown command.
+- Deliver a usable live target to Codex and retain it until that handoff is consumed or its recorded
+  lifetime expires. Reproducible fixture code alone and a target torn down before handoff do not satisfy
+  the task. Keep all credential values in local run artifacts.
+
+# ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Attributed completion (implementor, 2026-11-11). Additive; the task record
+# above is unchanged. The earlier blocked re-attempt's addendum is superseded by
+# this one and was not carried forward.
+# ---------------------------------------------------------------------------
+completion:
+  status: done
+  boundary: "seed in-process, serve over the socket (the 083 pattern)"
+  why_previous_attempt_failed: >-
+    The definition seam was applied inside the staged uvicorn process, which a
+    client cannot reach: the class the request hits is in another process. Seeding
+    now runs in one process that owns the class (an httpx.ASGITransport app on
+    mkobi.main.app, bound to the staged project's database and broker) and every
+    acceptance read is taken from the staged origin's own socket.
+  candidate_revision: b99dbb28d1a3f266f1b0677acdf541de5fe501a8
+  src_mkobi_changes: none
+  staged_target:
+    project: mkobi-082-stage
+    origin: http://127.0.0.1:18100
+    workspace: .ai/tmp/082-live-run7
+    compose_file: .ai/tmp/082-live-run7/docker-compose.stage.yml
+    handoff: .ai/tmp/082-live-run7/browser-handoff.json
+    consumed_sidecar: .ai/tmp/082-live-run7/browser-handoff.consumed.json
+    routes:
+      login: http://127.0.0.1:18100/login
+      dashboards: http://127.0.0.1:18100/dashboards
+      owned_v2: http://127.0.0.1:18100/dashboard/144bf8e0-bffa-4575-a494-b411bf17088c
+      retained_v1: http://127.0.0.1:18100/dashboard/459ae891-3aeb-4839-8d66-c7290398b29e
+      unmanaged: http://127.0.0.1:18100/dashboard/d799ab99-b7a5-4364-883c-2e8128296a40
+    routes_checked: {login: 200, dashboards: 200, owned: 200, retained_v1: 200, unmanaged: 200}
+    services_running: [app, db, redis, rq-worker]
+    bundle:
+      sha256: fc7fd822cf6c8a743ae34ea8b86974e51bc8acdfef6133ef98eb69298c3bf29b
+      files: 25
+      built_from: "npm --prefix frontend run build"
+      candidate_mounts: "src:/app/src:ro, tests:/app/tests:ro"
+  frozen_v1_binding:
+    dashboard: 459ae891-3aeb-4839-8d66-c7290398b29e
+    fingerprint: dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57
+    data_contract_fingerprint: 51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0
+    version: "1.0.0"
+    entity_scope_v2: absent
+    definition_revision: 1
+    seeded_through: "frozen definition substituted at the service's single lookup, public apply route"
+    owned_v2_binding:
+      dashboard: 144bf8e0-bffa-4575-a494-b411bf17088c
+      fingerprint: 70493eade6f713797b0cdcac10e455558f307da87660c4edd0fd6c6bedf6e570
+      version: "2.0.0"
+      entity_scope_v2: present
+      created_by: "unmodified public apply"
+  v1_shape_socket_evidence:
+    positive:
+      status: 200
+      complete_rows:
+        weekly-brand-comparison: 11
+        annual-brand-share: 2
+        annual-brand-volume: 2
+        brand-year-comparison: 2
+      generation:
+        fingerprint: dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57
+        published_revision: 1
+        definition_revision: 1
+        reset_epoch: 0
+    negative_v2_shape_on_v1:
+      status: 422
+      code: VALIDATION_ERROR
+      detail: "This package does not support entity_scope"
+    mirrored_refusal_on_v2:
+      status: 422
+      code: VALIDATION_ERROR
+      detail: "This package requires entity_scope without legacy entity fields"
+  worker_publication:
+    worker_service: rq-worker
+    worker_healthcheck: "check_worker_registered (rq registry), not a broker ping"
+    order: "retained V1 first, then owned V2"
+    retained_v1: {published_revision: 1, counts: {source_rows: 237, eligible_rows: 233, excluded_rows: 4, aggregate_rows: 2563}}
+    owned_v2: {published_revision: 1, counts: {source_rows: 237, eligible_rows: 233, excluded_rows: 4, aggregate_rows: 2563}}
+    g11_centres: {x_center: 7.5, y_center: 86.66666666666667}
+  lifetime:
+    started_at: "2026-11-11T17:14:34Z"
+    expires_at: "2026-11-11T21:14:34Z"
+    lifetime_minutes: 240
+    clock: UTC
+    retained_running: true
+  teardown: "docker compose -p mkobi-082-stage -f C:/py_dev/mkobi/.ai/tmp/082-live-run7/docker-compose.stage.yml down -v --remove-orphans"
+  consume: "uv run python -m tests.dashboard_packages.theiss_v2_browser_stage_driver --workspace .ai/tmp/082-live-run7 --consume codex"
+  gates:
+    selection: "Makefile.ps1 test-select -k 'theiss_v2 or managed_batch' => 334 passed, 3 skipped (baseline 298 passed, 3 skipped; +36)"
+    ruff: "All checks passed"
+    mypy: "no issues in the 5 changed modules"
+

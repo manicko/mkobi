@@ -94,6 +94,10 @@ CONTAINER_API_PORT = 8000
 # than relying on where the process happens to start.
 CONTAINER_BUNDLE_DIR = "/app/frontend/dist"
 
+# Container-side ports; the host side is allocated by the caller.
+CONTAINER_DB_PORT = 5432
+CONTAINER_REDIS_PORT = 6379
+
 # The worker module the deployed ``rq-worker`` service runs. The project's own
 # worker is what turns a finalized batch into published rows, so the staged
 # target runs it rather than publishing in-process.
@@ -341,9 +345,23 @@ def _candidate_mounts(repository: Path | None) -> list[str]:
     return mounts
 
 
+@dataclass(frozen=True)
+class DataPorts:
+    """The loopback ports the staged database and broker are published on.
+
+    They exist for exactly one reason: the operator's in-process seeder must reach
+    the *same* database and broker the staged API and ``rq-worker`` use. Both are
+    bound to ``127.0.0.1``, so nothing is exposed off the host.
+    """
+
+    db: int
+    redis: int
+
+
 def render_compose(
     *, project: str, port: int, bundle_dir: Path, app_image: str,
-    init_scripts: Path, repository: Path | None = None,
+    init_scripts: Path, port_allocator: DataPorts | None = None,
+    repository: Path | None = None,
 ) -> dict[str, Any]:
     """The staged Compose project: one origin, its own database, broker, migrator and worker.
 
@@ -362,6 +380,10 @@ def render_compose(
     when no worker consumes the queue, while publication needs a live consumer.
     """
     _require_project(project)
+    if port_allocator is None:
+        # The offline render proves the file's shape only; the operator always
+        # supplies the ports its in-process seeder will connect to.
+        port_allocator = DataPorts(db=port + 1, redis=port + 2)
     database = {
         "POSTGRES_DB": "bidb",
         "POSTGRES_USER": "postgres",
@@ -405,6 +427,10 @@ def render_compose(
                     f"{Path(init_scripts).as_posix()}:/docker-entrypoint-initdb.d:ro",
                     "postgres_data:/var/lib/postgresql",
                 ],
+                # Published on loopback only, so the operator's in-process seeder
+                # reaches the *same* database the staged API and worker use. It is
+                # never reachable off the host.
+                "ports": [f"127.0.0.1:{port_allocator.db}:{CONTAINER_DB_PORT}"],
                 "healthcheck": {
                     "test": ["CMD-SHELL", "pg_isready -U postgres -d bidb"],
                     "interval": "5s",
@@ -415,6 +441,9 @@ def render_compose(
             },
             "redis": {
                 "image": REDIS_IMAGE,
+                # Same reason as the database: the in-process seeder queues into
+                # the *same* broker the staged worker consumes from.
+                "ports": [f"127.0.0.1:{port_allocator.redis}:{CONTAINER_REDIS_PORT}"],
                 "healthcheck": {
                     "test": ["CMD", "redis-cli", "ping"],
                     "interval": "5s",
@@ -767,14 +796,14 @@ def _host_port(base_url: str) -> int:
 
 def write_compose(
     root: Path, *, project: str, port: int, bundle_dir: Path, app_image: str,
-    repository: Path | None = None,
+    port_allocator: DataPorts, repository: Path | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """Write the rendered Compose project into ``root`` and return it with its path."""
     compose_path = Path(root) / COMPOSE_FILE_NAME
     document = render_compose(
         project=project, port=port, bundle_dir=bundle_dir, app_image=app_image,
         init_scripts=Path(__file__).resolve().parents[2] / "docker" / "init-scripts",
-        repository=repository,
+        port_allocator=port_allocator, repository=repository,
     )
     compose_path.write_text(
         json.dumps(document, indent=2) + "\n", encoding="utf-8",
@@ -791,6 +820,8 @@ def prepare_browser_stage(
     bundle_env: Mapping[str, str] | None = None,
     app_image: str | None = None,
     port: int | None = None,
+    port_allocator: DataPorts | None = None,
+    repository: Path | None = None,
     lifetime_minutes: int = DEFAULT_LIFETIME_MINUTES,
     project: str = DEFAULT_PROJECT,
     started_at: datetime | None = None,
@@ -839,10 +870,14 @@ def prepare_browser_stage(
     digest, files = bundle_digest(bundle_dir)
 
     resolved_port = _host_port(base_url) if port is None else port
+    if port_allocator is None:
+        port_allocator = DataPorts(db=resolved_port + 1, redis=resolved_port + 2)
     image = app_image or environment.get(APP_IMAGE_ENV, DEFAULT_APP_IMAGE)
+    # The handoff's own compose file publishes the same data ports the run seeded
+    # through, so re-rendering it cannot silently point a later reader elsewhere.
     compose_path, _document = write_compose(
         owned_root, project=project, port=resolved_port, bundle_dir=bundle_dir,
-        app_image=image,
+        app_image=image, port_allocator=port_allocator, repository=repository,
     )
 
     record = lifetime.RetentionRecord.begin(
