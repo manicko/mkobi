@@ -3912,11 +3912,16 @@ def test_an_unsettleable_cleanup_container_is_a_refusal_not_an_assumption() -> N
 # run refuses, accepts and reports exactly like the release preflight does:
 # machine-readable, credential-free, and with no acquisition step.
 
-BOOTSTRAP_IMAGE = (
-    "python:3.12-slim-bookworm@sha256:"
-    "54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3"
-)
-BOOTSTRAP_ENTRY = "/usr/local/bin/python"
+# The derived `tools` image's immutable local content id (task 086 correction).
+# The upstream python FROM digest can identify only the base: it carries no
+# /app/.venv, so the interpreter below cannot exist in it.
+BOOTSTRAP_IMAGE = "mkobi-tools@sha256:" + "b7" * 32
+BOOTSTRAP_ENTRY = "/app/.venv/bin/python"
+# Absolute on every platform: a POSIX literal such as ``/srv/mkobi`` is not
+# absolute to Windows' ``Path``, and the builder refuses a relative path.
+BOOTSTRAP_CHECKOUT = REPOSITORY_ROOT
+BOOTSTRAP_WHEELHOUSE = REPOSITORY_ROOT / ".ai" / "tmp" / "wheelhouse"
+BOOTSTRAP_EVIDENCE = REPOSITORY_ROOT / ".ai" / "tmp" / "evidence"
 
 
 def _mount_pairs(command: Sequence[str]) -> list[dict[str, str]]:
@@ -3938,9 +3943,9 @@ def _mount_pairs(command: Sequence[str]) -> list[dict[str, str]]:
 
 def test_bootstrap_command_is_the_documented_offline_invocation() -> None:
     """The argv the doc prints is exact, pinned and unreachable from the network."""
-    checkout = Path("/srv/mkobi")
-    wheelhouse = Path("/srv/wheelhouse")
-    evidence = Path("/srv/evidence")
+    checkout = BOOTSTRAP_CHECKOUT
+    wheelhouse = BOOTSTRAP_WHEELHOUSE
+    evidence = BOOTSTRAP_EVIDENCE
     command = check.bootstrap_command(
         image=BOOTSTRAP_IMAGE,
         checkout=checkout,
@@ -3958,12 +3963,14 @@ def test_bootstrap_command_is_the_documented_offline_invocation() -> None:
     assert argv[argv.index("--read-only") + 0] == "--read-only"
     assert argv[argv.index("--tmpfs") + 1] == f"{check.BOOTSTRAP_TMPFS_DIR}:rw"
     assert BOOTSTRAP_IMAGE in argv
-    # Bounded timeout, explicit workdir, and the image interpreter as the entry.
-    assert argv[argv.index("--stop-timeout") + 1] == str(int(check.BOOTSTRAP_TIMEOUT_S))
+    # Explicit workdir, and the derived image's interpreter as the entry.
     assert argv[argv.index("--workdir") + 1] == check.BOOTSTRAP_WORKDIR
     assert argv[argv.index("--user") + 1] == "1000:1000"
     entry = argv.index("--entrypoint")
     assert (argv[entry], argv[entry + 1]) == ("--entrypoint", check.BOOTSTRAP_ENTRY)
+    # ``--stop-timeout`` is shutdown grace, not a running deadline: the bounded
+    # command must not present it as a timeout.
+    assert "--stop-timeout" not in argv
     mounts = {entry["target"]: entry for entry in _mount_pairs(argv)}
     source = mounts[check.BOOTSTRAP_WORKDIR]
     assert (source["type"], source["source"]) == (
@@ -3988,9 +3995,9 @@ def test_bootstrap_command_is_the_documented_offline_invocation() -> None:
 def test_bootstrap_command_runs_the_full_check_without_dry_run() -> None:
     command = check.bootstrap_command(
         image=BOOTSTRAP_IMAGE,
-        checkout=Path("/srv/mkobi"),
-        wheelhouse=Path("/srv/wheelhouse"),
-        evidence=Path("/srv/evidence"),
+        checkout=BOOTSTRAP_CHECKOUT,
+        wheelhouse=BOOTSTRAP_WHEELHOUSE,
+        evidence=BOOTSTRAP_EVIDENCE,
         artifact_id="mkobi-1.0.8-abc1234",
         uid=1000,
         gid=1000,
@@ -4005,9 +4012,9 @@ def test_bootstrap_command_refuses_a_mutable_or_unusable_image() -> None:
         with pytest.raises(check.ReleaseCheckError, match="image"):
             check.bootstrap_command(
                 image=image,
-                checkout=Path("/srv/mkobi"),
-                wheelhouse=Path("/srv/wheelhouse"),
-                evidence=Path("/srv/evidence"),
+                checkout=BOOTSTRAP_CHECKOUT,
+                wheelhouse=BOOTSTRAP_WHEELHOUSE,
+                evidence=BOOTSTRAP_EVIDENCE,
                 artifact_id="mkobi-1.0.8-abc1234",
                 uid=1000,
                 gid=1000,
@@ -4019,15 +4026,149 @@ def test_bootstrap_command_refuses_a_non_positive_timeout() -> None:
     with pytest.raises(check.ReleaseCheckError, match="timeout"):
         check.bootstrap_command(
             image=BOOTSTRAP_IMAGE,
-            checkout=Path("/srv/mkobi"),
-            wheelhouse=Path("/srv/wheelhouse"),
-            evidence=Path("/srv/evidence"),
+            checkout=BOOTSTRAP_CHECKOUT,
+            wheelhouse=BOOTSTRAP_WHEELHOUSE,
+            evidence=BOOTSTRAP_EVIDENCE,
             artifact_id="mkobi-1.0.8-abc1234",
             uid=1000,
             gid=1000,
             dry_run=True,
             timeout_s=0.0,
         )
+
+
+def test_bootstrap_command_is_a_bounded_docker_run_with_a_running_deadline() -> None:
+    """The outer bound is a running-container deadline, not shutdown grace.
+
+    ``docker run --stop-timeout`` is the grace a *shutdown* may take; it does not
+    stop a running container at all, so a command that names it and nothing else
+    is unbounded. The bootstrap statement therefore wraps ``docker run --rm
+    --name <owned>`` in a bounded ``docker`` command (``--timeout``), and the
+    argv proves it.
+    """
+    command = check.bootstrap_command(
+        image=BOOTSTRAP_IMAGE,
+        checkout=BOOTSTRAP_CHECKOUT,
+        wheelhouse=BOOTSTRAP_WHEELHOUSE,
+        evidence=BOOTSTRAP_EVIDENCE,
+        artifact_id="mkobi-1.0.8-abc1234",
+        uid=1000,
+        gid=1000,
+        dry_run=True,
+        name="mkobi-release-bootstrap-abc",
+        timeout_s=45.0,
+    )
+    argv = list(command)
+    assert argv[:3] == ["docker", "run", "--rm"]
+    assert argv[argv.index("--name") + 1] == "mkobi-release-bootstrap-abc"
+    # The bound lives on the statement, not on the container argv: it is the
+    # shell's wall deadline, with a forced kill and an owned container name.
+    shell = check.bootstrap_shell_command(command, timeout_s=45.0)
+    assert shell.startswith("timeout --foreground --signal=TERM --kill-after=30s 45")
+    assert "'docker'" in shell and "'--name' 'mkobi-release-bootstrap-abc'" in shell
+    # The bound alone cannot remove the container (the client's --rm dies with
+    # it), so the statement settles the owned name and keeps the bound's code.
+    assert "rc=$?" in shell
+    assert "rm -f 'mkobi-release-bootstrap-abc'" in shell
+    assert shell.rstrip().endswith("exit $rc")
+    # No grace-period token is mistaken for a deadline.
+    assert "--stop-timeout" not in shell
+
+
+def test_bootstrap_command_refuses_a_tag_or_a_run_without_a_bound() -> None:
+    """The recorded identity may never be the mutable tag, and a bound is required."""
+    with pytest.raises(check.ReleaseCheckError, match="image"):
+        check.bootstrap_command(
+            image="mkobi-tools:latest",
+            checkout=BOOTSTRAP_CHECKOUT,
+            wheelhouse=BOOTSTRAP_WHEELHOUSE,
+            evidence=BOOTSTRAP_EVIDENCE,
+            artifact_id="mkobi-1.0.8-abc1234",
+            uid=1000,
+            gid=1000,
+            dry_run=True,
+        )
+    with pytest.raises(check.ReleaseCheckError, match="workdir"):
+        check.bootstrap_command(
+            image=BOOTSTRAP_IMAGE,
+            checkout=BOOTSTRAP_CHECKOUT,
+            wheelhouse=BOOTSTRAP_WHEELHOUSE,
+            evidence=BOOTSTRAP_EVIDENCE,
+            artifact_id="mkobi-1.0.8-abc1234",
+            uid=1000,
+            gid=1000,
+            dry_run=True,
+            workdir="/opt/not-the-checkout",
+        )
+    with pytest.raises(check.ReleaseCheckError, match="timeout"):
+        check.bootstrap_shell_command(
+            ["docker", "run", "--rm"],
+            timeout_s=0.0,
+        )
+
+
+class _ShellStream(io.StringIO):
+    """A stream whose ``fileno`` is a real descriptor, as a shell needs."""
+
+    def fileno(self) -> int:
+        return os.open(os.devnull, os.O_WRONLY)
+
+
+_POSIX_DOCUMENTED_SHELL = pytest.mark.skipif(
+    os.name != "posix",
+    reason="the documented bounded statement is a GNU timeout in bash; Windows has no coreutils",
+)
+
+
+@_POSIX_DOCUMENTED_SHELL
+def test_bootstrap_shell_run_returns_a_typed_timeout_verdict() -> None:
+    """A run the shell bound cuts short is reported as a timeout, never as output.
+
+    The statement is run for real, against a bounded command that sleeps. A
+    ``--stop-timeout`` argv would print the completion and never report a
+    timeout; the bounded statement returns :data:`BootstrapTimeout.TIMEOUT`.
+    """
+    observed = check.run_bootstrap_shell(
+        ["sh", "-c", "sleep 30", "--name", "mkobi-release-bootstrap-shell-sleep"],
+        timeout_s=0.5,
+        stream=_ShellStream(),
+    )
+    assert observed.timeout is check.BootstrapTimeout.TIMEOUT
+    assert observed.exit_code == check.BOOTSTRAP_TIMEOUT_EXIT
+
+
+@_POSIX_DOCUMENTED_SHELL
+def test_bootstrap_shell_run_returns_the_command_exit_code() -> None:
+    observed = check.run_bootstrap_shell(
+        ["sh", "-c", "exit 2", "--name", "mkobi-release-bootstrap-shell-exit"],
+        timeout_s=30.0,
+        stream=_ShellStream(),
+    )
+    assert observed.timeout is check.BootstrapTimeout.COMPLETED
+    assert observed.exit_code == 2
+
+
+def test_bootstrap_identity_accepts_only_the_derived_images_immutable_forms() -> None:
+    """The identity is a full ``name@sha256:<64 hex>`` or the local content id."""
+    for image in (
+        "mkobi-tools@sha256:" + "b" * 64,
+        "mkobi-tools:latest@sha256:" + "b" * 64,
+        "sha256:" + "b" * 64,
+    ):
+        assert check.is_recorded_image_identity(image) is True
+    for image in (
+        "mkobi-tools:latest",
+        "sha256:" + "b" * 63,
+        "",
+    ):
+        assert check.is_recorded_image_identity(image) is False
+
+
+def test_bootstrap_deadline_recognises_both_kill_codes() -> None:
+    """A TERM deadline (124) and a forced kill (137) both mean "deadline fired"."""
+    assert check.BOOTSTRAP_TIMEOUT_EXIT in check.BOOTSTRAP_DEADLINE_EXITS
+    assert check.BOOTSTRAP_KILLED_EXIT in check.BOOTSTRAP_DEADLINE_EXITS
+    assert check.BOOTSTRAP_KILLED_EXIT == 128 + 9
 
 
 def _dry_run_environment(wheelhouse: Path, **overrides: str) -> dict[str, str]:
@@ -4186,37 +4327,70 @@ def test_dispatcher_options_distinguish_dry_run_and_full_check() -> None:
 DOCUMENTED_INVOCATION = REPOSITORY_ROOT / "docs" / "06-backend" / "testing.md"
 
 
+def _fenced_blocks(text: str, language: str) -> list[str]:
+    """Every fenced code block of one language, without its fences."""
+    blocks: list[str] = []
+    current: list[str] | None = None
+    fence = f"```{language}"
+    for line in text.splitlines():
+        stripped = line.strip()
+        if current is None:
+            if stripped == fence:
+                current = []
+            continue
+        if stripped == "```":
+            blocks.append("\n".join(current))
+            current = None
+            continue
+        current.append(line)
+    return blocks
+
+
 def test_the_documented_bootstrap_matches_the_command_builder() -> None:
     """The doc's invocation is the builder's argv, not a hand-kept copy.
 
     The defect 086 fixes was a documented command that could not run: an
-    un-pinned image, no working directory and no importable entry. The doc must
-    keep every part of the fix — pinned digest, interpreter, workdir, read-only
-    source and wheelhouse, writable evidence, no network and a bound.
+    un-pinned image, no working directory and no importable entry. A later
+    correction fixed the remaining gap: the *upstream* ``python`` FROM digest
+    identifies an image without ``/app/.venv``, and ``--stop-timeout`` is
+    shutdown grace rather than a running deadline. The doc must keep every part
+    of the fix — the derived image's recorded immutable identity, the derived
+    interpreter, workdir, read-only source and wheelhouse, writable evidence, no
+    network, and a real bound.
     """
     section = DOCUMENTED_INVOCATION.read_text(encoding="utf-8")
     assert check.BOOTSTRAP_IMAGE in section
+    assert check.is_recorded_image_identity(check.BOOTSTRAP_IMAGE) is True
     assert "python:3.12-bookworm \\" not in section.replace("slim-bookworm", "")
+    # The base digest may appear in prose (explaining why it cannot be used); it
+    # must never appear in an executable command block.
+    for block in _fenced_blocks(section, "bash"):
+        assert "python:3.12-slim-bookworm@" not in block, block
     for token in (
         "--network none",
         "--read-only",
         f"--workdir {check.BOOTSTRAP_WORKDIR}",
-        "--stop-timeout",
         f"--entrypoint {check.BOOTSTRAP_ENTRY}",
+        "timeout --foreground",
         ":/opt/mkobi:ro",
         ":/opt/wheelhouse:ro",
         ":/opt/evidence",
         "PYTHONPATH=/opt/mkobi",
         "tests.dashboard_packages.theiss_installed_release_check",
         "--dry-run",
+        check.BOOTSTRAP_CONTAINER_PREFIX,
+        "docker rm -f",
     ):
         assert token in section, token
+    # ``--stop-timeout`` is shutdown grace, not a running deadline: the doc must
+    # not present it as the bound.
+    assert "--stop-timeout 1800" not in section
     # The builder states the same shape, so the doc cannot drift from the code.
     command = check.bootstrap_command(
         image=check.BOOTSTRAP_IMAGE,
-        checkout=Path("/opt/mkobi"),
-        wheelhouse=Path("/opt/wheelhouse"),
-        evidence=Path("/opt/evidence"),
+        checkout=BOOTSTRAP_CHECKOUT,
+        wheelhouse=BOOTSTRAP_WHEELHOUSE,
+        evidence=BOOTSTRAP_EVIDENCE,
         artifact_id="mkobi-1.0.8-abc1234",
         uid=1000,
         gid=1000,
@@ -4225,3 +4399,8 @@ def test_the_documented_bootstrap_matches_the_command_builder() -> None:
     assert command[command.index("--network") + 1] == "none"
     assert command[command.index("--workdir") + 1] == check.BOOTSTRAP_WORKDIR
     assert command[command.index("--entrypoint") + 1] == check.BOOTSTRAP_ENTRY
+    shell = check.bootstrap_shell_command(command)
+    assert shell.startswith(
+        f"timeout --foreground --signal=TERM --kill-after={check.BOOTSTRAP_KILL_AFTER_S}s "
+        f"{int(check.BOOTSTRAP_TIMEOUT_S)}"
+    )

@@ -8,8 +8,8 @@ priority: high
 depends_on:
   - "065"
   - "071"
-source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
-source_section: Ready batch
+source_reference: .ai/plans/codex/39-theiss-batch-081-088-review.md
+source_section: Next batch
 description: "The documented 045 command starts plain python:3.12-bookworm, but the harness imports FastAPI and Starlette at startup and its offline build invokes uv. The example also supplies source paths without establishing the harness working directory."
 files:
   - path: tests/dashboard_packages/theiss_installed_release_check.py
@@ -100,3 +100,156 @@ evidence:
     every other section were left untouched.
   commit_subject: "docs(theiss): make the offline wheel verification bootstrap runnable (086)"
   commit: recorded in the task's single commit with this subject
+
+codex_review:
+  reviewed_candidate: 8d82917b plus recorded working-tree corrections
+  verdict: reopened
+  original_source_reference: .ai/plans/codex/37-theiss-parallel-acceptance-preparation.md
+  evidence_reference: .ai/plans/codex/39-theiss-batch-081-088-review.md
+  reason: The exact documented upstream image cannot execute /app/.venv/bin/python.
+revision_instructions:
+- Correct the documented image identity. Build or select the existing derived tools/runtime image from
+  docker/Dockerfile and record its immutable identity. The upstream Python FROM digest cannot identify
+  an image containing /app/.venv, uv and libmagic.
+- Run the selected image's actual interpreter under network none with a read-only checkout and wheelhouse
+  plus owned evidence output. Demonstrate a synthetic complete wheelhouse dry run and typed missing
+  or mismatched wheel refusals. The exact documented command must execute verbatim.
+- Demonstrate that the non-dry-run command reaches the actual bounded release preflight. Make outer
+  runtime timeout real using the existing subprocess/container lifecycle tooling. Docker --stop-timeout
+  is shutdown grace, not a running-container deadline.
+- Update the bootstrap builder, its regression tests and docs together. Preserve the pinned image syntax
+  checks, offline wheelhouse verification and installed-artifact isolation. Correct the former successful-reproduction
+  claim with the real command and image evidence.
+
+correction_2026_11_11:
+  attribution: >-
+    Attributed correction, not an overwrite. The original fields above (including
+    evidence.command_shape.pinned_image and evidence.synthetic_proof) are preserved
+    verbatim as the record of what was delivered at ea05f0ca. This addendum states
+    what was wrong and what replaces it; the original text is never rewritten.
+  corrected_claims:
+    - original: >-
+        evidence.command_shape.pinned_image: python:3.12-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3
+      why_wrong: >-
+        That digest is the Dockerfile's upstream FROM. The base image has no
+        /app/.venv, so executing /app/.venv/bin/python fails at OCI process
+        creation before any wheelhouse check. Recorded pre-fix reproduction below.
+      corrected: BOOTSTRAP_IMAGE = mkobi-tools@sha256:b73389d3cdaa2eccdbb0d088b924514f1c5c84b4468525a496648ec624c1be86
+    - original: "evidence.command_shape.isolation included --stop-timeout 1800 as the bound."
+      why_wrong: >-
+        --stop-timeout is shutdown grace, not a running-container deadline: it does
+        not stop a running container at all.
+      corrected: >-
+        GNU `timeout --foreground --signal=TERM --kill-after=30s <secs>` around the
+        docker client, followed by an unconditional `docker rm -f <owned name>`
+        settle. Both are required: the bound stops the client, but the client's own
+        --rm cannot remove the container once the client is signalled, so the
+        settle is what guarantees the container cannot outlive the deadline.
+    - original: >-
+        The former "successful reproduction" claim implied the documented command ran.
+      why_wrong: >-
+        It did not; Codex reproduced the OCI process-creation failure (plan 39 L53)
+        and this task reproduced it again before the fix.
+      corrected: >-
+        The documented command now executes verbatim on the derived identity under
+        --network none and reaches the typed preflight; see reproduced_failure and
+        post_fix_transcripts below.
+
+  recorded_image_identity:
+    image_ref: "mkobi-tools@sha256:b73389d3cdaa2eccdbb0d088b924514f1c5c84b4468525a496648ec624c1be86"
+    content_id: "sha256:b73389d3cdaa2eccdbb0d088b924514f1c5c84b4468525a496648ec624c1be86"
+    repodigest: "mkobi-tools@sha256:b73389d3cdaa2eccdbb0d088b924514f1c5c84b4468525a496648ec624c1be86"
+    build_tag_not_an_identity: "mkobi-tools:latest"
+    how_obtained:
+      - "docker compose -f docker/docker-compose.override.yml build tools (already present; not rebuilt)"
+      - "docker image inspect --format '{{.Id}}' mkobi-tools:latest -> sha256:b73389d3..."
+      - "docker image inspect --format '{{json .RepoDigests}}' mkobi-tools:latest -> local RepoDigest agrees"
+    submits: "dev stage of docker/Dockerfile (base stage: uv, libmagic1, app user) + uv sync --frozen -> /app/.venv"
+    interpreter_proof: "docker run --entrypoint /app/.venv/bin/python <identity>: Python 3.12.15, fastapi 0.136.3"
+
+  reproduced_failure_before_fix:
+    command: >-
+      docker run --rm --network none --read-only --tmpfs /tmp:rw --workdir /opt/mkobi
+      --stop-timeout 1800 --entrypoint /app/.venv/bin/python -v "<repo>:/opt/mkobi:ro"
+      python:3.12-slim-bookworm@sha256:54c85f3c... -c "print(1)"
+    observed: >-
+      docker: Error response from daemon: failed to create task for container:
+      failed to create shim task: OCI runtime create failed: runc create failed:
+      unable to start container process: error during container init: exec:
+      "/app/.venv/bin/python": stat /app/.venv/bin/python: no such file or directory
+    exit: 127
+    meaning: "Confirms plan 39 L53: fails at OCI process creation; no wheelhouse check is reached."
+
+  post_fix_transcripts:
+    tree: ".ai/tmp/086-proof2 (synthetic lock + three wheels; created for the run, removed after)"
+    fixtures: >-
+      A synthetic three-member uv.lock and three real py3-none-any wheel files,
+      published as complete / missing / tampered wheelhouses; the lock was named
+      through MKOBI_RELEASE_LOCK so no package was acquired and the checkout uv.lock
+      was untouched. The synthetic wheels are byte-identical v1 "wheel" files.
+    complete:
+      exit: 0
+      document: '{"verdict":"ok","ok":true,"codes":[],"locked_wheels":3,"missing_wheels":[],"mismatched_wheels":[],"build":"not_attempted","network":"none"}'
+    missing:
+      exit: 2
+      document: '{"verdict":"refused","ok":false,"codes":["wheels_missing"],"locked_wheels":3,"missing_wheels":["beta_dependency-2.0-py3-none-any.whl"],"mismatched_wheels":[],"build":"not_attempted","network":"none"}'
+    tampered:
+      exit: 2
+      document: '{"verdict":"refused","ok":false,"codes":["wheels_mismatched"],"locked_wheels":3,"missing_wheels":[],"mismatched_wheels":["beta_dependency-2.0-py3-none-any.whl"],"build":"not_attempted","network":"none"}'
+    full_check_reaches_bounded_preflight: >-
+      The same docker run without --dry-run reached the real typed build-stage
+      preflight and reported the checkout lock's bounded 220-wheel gap list
+      (build_wheel failed, later stages skipped, verdict failed) — not an import
+      error and not a uv startup error.
+    no_download: "--network none on every run; the only wheels were the fixture bytes."
+    no_container_left: "docker ps -a --filter name=mkobi-release-bootstrap is empty after every run."
+
+  real_deadline:
+    enforcer: >-
+      bootstrap_shell_command wraps the docker run argv in
+      `timeout --foreground --signal=TERM --kill-after=30s <secs> ...`, then
+      unconditionally `docker rm -f <owned name>` and exits with the bound's code.
+    timeout_codes: "124 (TERM) and 137 (128+SIGKILL from --kill-after) both mean 'deadline fired' (BOOTSTRAP_DEADLINE_EXITS)."
+    proof_method: >-
+      Ran the exact bounded statement inside the derived image (GNU coreutils 9.1,
+      which has timeout) with the Docker socket and a docker CLI, against a container
+      that sleeps 120 s, with a 5 s deadline.
+    proof_observed: "bounded-exit=137 elapsed=35s; CONTAINER-ABSENT after the settle; no host container left."
+    why_not_only_timeout: >-
+      A run with only `timeout --foreground ... docker run --rm --name X` left the
+      container *present* after the deadline (client's --rm died with it), and a
+      bare docker run whose client the shell killed also left the container running.
+      The unconditional `docker rm -f <name>` settle is what makes the bound real.
+    windows_host_note: >-
+      The Windows host has Windows `timeout.exe`, not GNU timeout, so a bounded
+      proof cannot run natively there; it was run in the Linux derived image, which
+      is the environment the documented statement targets. On the host the two
+      shell-run tests are skipped (POSIX-only) and the argv/statement contract tests
+      run.
+
+  code_changes:
+    module:
+      - "BOOTSTRAP_IMAGE is the derived image's recorded immutable identity; BOOTSTRAP_BUILD_TAG stays only as the mutable tag name."
+      - "is_recorded_image_identity accepts name@sha256:<64 hex> (with/without tag) or sha256:<64 hex>, rejects a bare tag."
+      - "bootstrap_command: --name (owned, derived from the artifact id), --workdir validated, no --stop-timeout, constrained workdir."
+      - "bootstrap_shell_command / run_bootstrap_shell / BootstrapRun / BootstrapTimeout: the real, two-step deadline."
+      - "bootstrap_container_name: slug of the artifact id under BOOTSTRAP_CONTAINER_PREFIX."
+    tests: "8 contract/parity tests updated or added; the two POSIX shell-run proofs skip on Windows and run in the Linux tier."
+    docs: "docs/06-backend/testing.md: derived identity, build/identity recipe, two-step bounded statement for both the full check and the dry run; the base-digest explanation stays as prose."
+
+  preserved:
+    - "--dry-run preflight and its typed DryRunPreflight codes."
+    - "doc<->builder parity test (test_the_documented_bootstrap_matches_the_command_builder), now also asserting the recorded identity, the real bound, and that the base digest never appears in an executable block."
+    - "offline wheelhouse verification and installed-artifact isolation."
+    - "no package acquisition / no live candidate approval."
+
+  regression:
+    baseline: "203 passed at ea05f0ca for -k 'installed_release or wheelhouse'"
+    after: "209 passed, 2914 deselected (Linux test tier)"
+    new_tests: 6
+    ruff: "uv run ruff check tests/dashboard_packages: clean"
+    mypy: "theiss_installed_release_check.py: 4 pre-existing errors (1902/1904/1932/2029); test module: none in the new block"
+
+  commit_subject: "docs(theiss): pin the derived tools image in the offline bootstrap (086)"
+  commit: recorded in the task's single commit with this subject
+

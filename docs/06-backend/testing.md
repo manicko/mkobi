@@ -561,23 +561,40 @@ preflight error in lock order.
 (`mkobi`, FastAPI, Starlette) at import time and its build stage invokes `uv`, so a
 plain `python:3.12-bookworm` container cannot run it: the import fails before the
 preflight is ever reached. The documented entry is therefore the repository's own
-dev/test/`tools` image, built from the `base` stage of `docker/Dockerfile` — the
-stage whose `FROM` is `python:3.12-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3`,
-with `uv`, `libmagic1` and the locked environment at `/app/.venv`. The `tools`
-tag itself is mutable, so the command pins that base-stage digest and runs the
-image's own interpreter; the image entrypoint (uvicorn) never runs.
+derived `tools` image, built by `docker/docker-compose.override.yml` from the `dev`
+stage of `docker/Dockerfile` (which starts at the `base` stage: `uv`, `libmagic1`,
+then a locked `/app/.venv`).
+
+The **upstream `python` base digest is not that image**: `python:3.12-slim-bookworm@sha256:54c85f3c…`
+is the Dockerfile's `FROM` line and carries no `/app/.venv`, so a command that pins it
+cannot execute `/app/.venv/bin/python` — it fails at OCI process creation before any
+wheelhouse check runs. The documented command therefore pins the **derived** image's
+recorded immutable identity, not the base digest and not the mutable `mkobi-tools:latest`
+tag:
+
+```text
+mkobi-tools@sha256:b73389d3cdaa2eccdbb0d088b924514f1c5c84b4468525a496648ec624c1be86
+```
+
+That identity is the local content id of the build on this host; a build with no registry
+`RepoDigest` is recorded by content id (`sha256:<64 hex>`). Reprint it before using the
+command on another host:
 
 ```bash
-# 0. The image the command pins. Print the digest it was built from, and compare
-#    it with the FROM line in docker/Dockerfile; a mismatch means the Dockerfile
-#    moved and this command must move with it.
-docker buildx imagetools inspect python:3.12-slim-bookworm --format '{{.Manifest.Digest}}'
-grep '^FROM python:3.12-slim-bookworm' docker/Dockerfile
+# 0. Build the derived tools image and record its immutable identity. A pushed
+#    build reports a RepoDigest; a local-only build reports a content id instead.
+#    Neither the upstream FROM digest nor the mutable tag is an identity here.
+docker compose -f docker/docker-compose.override.yml build tools
+docker image inspect --format '{{index .RepoDigests 0}}' mkobi-tools:latest  # registry form
+docker image inspect --format '{{.Id}}' mkobi-tools:latest                    # local content id
+```
 
+```bash
 # 1. Provide the approved wheelhouse: uv.lock-resolved wheels for cp312.
 WHEELHOUSE=/opt/mkobi-wheelhouse        # operator-owned, outside the checkout
 ARTIFACT_ID="mkobi-1.0.8-$(git rev-parse --short HEAD)"
-
+IMAGE=mkobi-tools@sha256:b73389d3cdaa2eccdbb0d088b924514f1c5c84b4468525a496648ec624c1be86
+BOOT_NAME="mkobi-release-bootstrap-$ARTIFACT_ID"   # settles a container the run leaves
 # 2. A writable, owned evidence directory. `mkdir -m 700` makes it owned by the
 #    operator, whose uid:gid the container runs as below, so Docker never creates
 #    it as root and the container never writes into the read-only checkout.
@@ -588,44 +605,64 @@ EVIDENCE="$PWD/evidence" && mkdir -p -m 700 "$EVIDENCE"
 #    wheelhouse); the network namespace is the outer guarantee.
 #    --workdir is the read-only checkout: it is the import root, and PYTHONPATH
 #    names it explicitly so nothing is installed and nothing is written there.
-docker run --rm --network none --read-only --tmpfs /tmp:rw \
-  --user "$(id -u):$(id -g)" \
-  --workdir /opt/mkobi --stop-timeout 1800 \
-  --entrypoint /app/.venv/bin/python \
-  -v "$PWD:/opt/mkobi:ro" -v "$WHEELHOUSE:/opt/wheelhouse:ro" -v "$EVIDENCE:/opt/evidence" \
-  -e "PYTHONPATH=/opt/mkobi" \
-  -e "MKOBI_RELEASE_WHEELHOUSE=/opt/wheelhouse" \
-  -e "MKOBI_RELEASE_ARTIFACT_ID=$ARTIFACT_ID" \
-  python:3.12-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3 \
-  -c "import runpy; runpy.run_module('tests.dashboard_packages.theiss_installed_release_check', run_name='__main__')" \
-  --json --artifact-id "$ARTIFACT_ID" > "$EVIDENCE/installed-release.json"
+#    The bound is TWO steps, because either alone is not a deadline:
+#      (a) `timeout` is the run's own WALL DEADLINE for the docker client: TERM at
+#          1800 s, and --kill-after SIGKILLs a client that ignores it. It exits
+#          124 on TERM and 137 when it had to SIGKILL; both mean "deadline fired".
+#      (b) `docker rm -f "$BOOT_NAME"` runs unconditionally afterwards: the
+#          client's own --rm cannot remove the container once the client is
+#          signalled, so the settle is what guarantees no container outlives the
+#          deadline. It is a no-op on a normal early exit.
+#    `--stop-timeout` is NOT a deadline — it is shutdown grace — so it is unused.
+#    `rc=$?` keeps the bound's code, so 124/137 report a timeout to the caller.
+timeout --foreground --signal=TERM --kill-after=30s 1800 \
+  docker run --rm --name "$BOOT_NAME" --network none --read-only --tmpfs /tmp:rw \
+    --user "$(id -u):$(id -g)" \
+    --workdir /opt/mkobi --entrypoint /app/.venv/bin/python \
+    -v "$PWD:/opt/mkobi:ro" -v "$WHEELHOUSE:/opt/wheelhouse:ro" -v "$EVIDENCE:/opt/evidence" \
+    -e "PYTHONPATH=/opt/mkobi" \
+    -e "MKOBI_RELEASE_WHEELHOUSE=/opt/wheelhouse" \
+    -e "MKOBI_RELEASE_ARTIFACT_ID=$ARTIFACT_ID" \
+    "$IMAGE" \
+    -c "import runpy; runpy.run_module('tests.dashboard_packages.theiss_installed_release_check', run_name='__main__')" \
+    --json --artifact-id "$ARTIFACT_ID" > "$EVIDENCE/installed-release.json"
+rc=$?
+docker rm -f "$BOOT_NAME" >/dev/null 2>&1 || true   # absent already on a normal --rm exit
+exit "$rc"
 ```
 
 `tests.dashboard_packages.theiss_installed_release_check.bootstrap_command`
-builds exactly this argv from the checkout, the wheelhouse, the evidence root and
-the caller's uid/gid, and `test_bootstrap_command_is_the_documented_offline_invocation`
-keeps the two in step. The command is index-free twice over: `--network none` is
-the outer guarantee, and the preflight runs before any copy or build.
+builds exactly this `docker run` argv from the checkout, the wheelhouse, the evidence
+root, the caller's uid/gid and the recorded identity; `bootstrap_shell_command` wraps
+it in the bounded `timeout` statement; and
+`test_bootstrap_command_is_the_documented_offline_invocation`,
+`test_bootstrap_command_is_a_bounded_docker_run_with_a_running_deadline` and
+`test_the_documented_bootstrap_matches_the_command_builder` keep the three in step.
+The command is index-free twice over: `--network none` is the outer guarantee, and
+the preflight runs before any copy or build.
 
 **The dry run (task 086).** Add `--dry-run` to stop after the lock and digest
 preflight. It prints one versioned document
 (`mkobi.release-dry-run/v1`), acquires nothing — no build, no install, no `uv`, no
 process — and exits `0` when the wheelhouse is complete and every digest matches,
-`2` when it is refused. It is the same `docker run` line as step 3 with
+`2` when it is refused. It is the same bounded `docker run` line as step 3 with
 `--dry-run` appended to its arguments:
 
 ```bash
-docker run --rm --network none --read-only --tmpfs /tmp:rw \
-  --user "$(id -u):$(id -g)" \
-  --workdir /opt/mkobi --stop-timeout 1800 \
-  --entrypoint /app/.venv/bin/python \
-  -v "$PWD:/opt/mkobi:ro" -v "$WHEELHOUSE:/opt/wheelhouse:ro" -v "$EVIDENCE:/opt/evidence" \
-  -e "PYTHONPATH=/opt/mkobi" \
-  -e "MKOBI_RELEASE_WHEELHOUSE=/opt/wheelhouse" \
-  -e "MKOBI_RELEASE_ARTIFACT_ID=$ARTIFACT_ID" \
-  python:3.12-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3 \
-  -c "import runpy; runpy.run_module('tests.dashboard_packages.theiss_installed_release_check', run_name='__main__')" \
-  --json --artifact-id "$ARTIFACT_ID" --dry-run > "$EVIDENCE/dry-run.json"
+timeout --foreground --signal=TERM --kill-after=30s 1800 \
+  docker run --rm --name "$BOOT_NAME" --network none --read-only --tmpfs /tmp:rw \
+    --user "$(id -u):$(id -g)" \
+    --workdir /opt/mkobi --entrypoint /app/.venv/bin/python \
+    -v "$PWD:/opt/mkobi:ro" -v "$WHEELHOUSE:/opt/wheelhouse:ro" -v "$EVIDENCE:/opt/evidence" \
+    -e "PYTHONPATH=/opt/mkobi" \
+    -e "MKOBI_RELEASE_WHEELHOUSE=/opt/wheelhouse" \
+    -e "MKOBI_RELEASE_ARTIFACT_ID=$ARTIFACT_ID" \
+    "$IMAGE" \
+    -c "import runpy; runpy.run_module('tests.dashboard_packages.theiss_installed_release_check', run_name='__main__')" \
+    --json --artifact-id "$ARTIFACT_ID" --dry-run > "$EVIDENCE/dry-run.json"
+rc=$?
+docker rm -f "$BOOT_NAME" >/dev/null 2>&1 || true
+exit "$rc"
 ```
 
 The document carries `schema_version`, `verdict` (`ok`/`refused`), `ok`,

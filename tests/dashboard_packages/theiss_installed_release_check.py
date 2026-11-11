@@ -142,21 +142,30 @@ TIMEOUT_DRY_RUN_S = 300.0
 # The release check imports its project dependencies at startup, so the
 # documented invocation must run in the repository's own checked environment and
 # from an import root. That environment is the dev/test/``tools`` image:
-# ``docker/docker-compose.override.yml`` builds ``tools`` from the ``base`` stage
-# of ``docker/Dockerfile``, whose ``FROM`` line is the digest below, and that
-# image installs ``uv`` and ``libmagic1`` and syncs the locked environment to
-# ``/app/.venv``. ``python:3.12-bookworm`` is none of that.
+# ``docker/docker-compose.override.yml`` builds ``tools`` from the ``dev`` stage
+# of ``docker/Dockerfile``, which starts at the ``base`` stage (``uv``,
+# ``libmagic1``) and syncs the locked environment to ``/app/.venv``.
 #
-# The build tag is mutable, so the documented command pins the platform the
-# image is built from, which ``docker/Dockerfile`` states as ``FROM``. It is
-# printed here so a command and its evidence carry the same identity; reprint it
-# with ``docker buildx imagetools inspect`` when the Dockerfile's pin moves.
+# The identity below is the **derived** image's, not its upstream ``FROM``: the
+# ``python:3.12-slim-bookworm@sha256:54c85f3c…`` base carries no ``/app/.venv``,
+# so it cannot execute the interpreter this command names. A Dockerfile ``FROM``
+# digest identifies the base only. The tag ``mkobi-tools:latest`` is mutable and
+# is therefore never the recorded identity; only a full ``name@sha256:<64 hex>``
+# reference or the local content id ``sha256:<64 hex>`` is accepted.
+#
+# Build the stage and reprint the identity (the recipe is in
+# ``docs/06-backend/testing.md``)::
+#
+#     docker compose -f docker/docker-compose.override.yml build tools
+#     docker image inspect --format '{{index .RepoDigests 0}}' mkobi-tools:latest
+#     # local-only builds carry no RepoDigest: record the content id instead
+#     docker image inspect --format '{{.Id}}' mkobi-tools:latest
 BOOTSTRAP_IMAGE = (
-    "python:3.12-slim-bookworm@sha256:"
-    "54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3"
+    "mkobi-tools@sha256:"
+    "b73389d3cdaa2eccdbb0d088b924514f1c5c84b4468525a496648ec624c1be86"
 )
-# The repository image whose base stage carries that digest. ``Makefile.ps1``
-# builds and tags it from ``docker/Dockerfile``.
+# The mutable build tag, named only so an operator knows which image to build.
+# It is never a recorded identity.
 BOOTSTRAP_BUILD_TAG = "mkobi-tools:latest"
 # The module's imports reach the locked environment the image installs at
 # ``/app/.venv``; this is that environment's interpreter. The base interpreter
@@ -180,6 +189,39 @@ BOOTSTRAP_SOURCE_MOUNT = BOOTSTRAP_BIND_MOUNT
 BOOTSTRAP_EVIDENCE_MOUNT = BOOTSTRAP_BIND_MOUNT
 # The run's wall bound, stated on the command line, not in an operator's memory.
 BOOTSTRAP_TIMEOUT_S = 1800.0
+
+# The outer runtime deadline. ``docker run --stop-timeout`` is the grace a
+# *shutdown* may take; it never stops a running container, so it is not a
+# deadline. GNU ``timeout`` around the ``docker run`` client is a real running
+# bound: it signals the client at the deadline and, via ``--kill-after``, SIGKILLs
+# a client that ignores TERM.
+#
+# Proved on this host: the bound stops the *client*, but the client's own
+# ``--rm`` cannot remove the container once the client is signalled or killed, so
+# the container **survives** the deadline (observed: the container was still
+# present after a 5 s bound, and ``--rm`` had not fired). The bound is therefore
+# two steps, and both are required:
+#
+#   1. ``timeout`` bounds the client's wall clock (exit 124 on TERM, 137 when
+#      ``--kill-after`` had to SIGKILL an unresponsive client); and
+#   2. an unconditional ``docker rm -f <owned name>`` settles the container the
+#      run started, whichever way the client ended.
+#
+# Both codes mean "the deadline fired"; the container is removed either way.
+BOOTSTRAP_TIMEOUT_EXIT = 124
+# ``timeout`` exits 128 + SIGKILL (9) when ``--kill-after`` had to kill the client.
+BOOTSTRAP_KILLED_EXIT = 137
+BOOTSTRAP_DEADLINE_EXITS: Final[frozenset[int]] = frozenset(
+    {BOOTSTRAP_TIMEOUT_EXIT, BOOTSTRAP_KILLED_EXIT}
+)
+BOOTSTRAP_KILL_AFTER_S = 30
+# ``--foreground`` keeps the client attached so the deadline reaches it; TERM is
+# the graceful signal, ``--kill-after`` the forced one.
+BOOTSTRAP_BOUND_PROGRAM = "timeout"
+BOOTSTRAP_BOUND_ARGUMENTS: Final[tuple[str, ...]] = ("--foreground", "--signal=TERM")
+# The prefix the bounded statement's container name carries: the name embeds the
+# whole artifact id, so a container a killed client left behind can be found.
+BOOTSTRAP_CONTAINER_PREFIX = "mkobi-release-bootstrap-"
 
 # Bounded waits. Every command is local: the toolchain and the install resolve
 # exclusively from the wheelhouse, so they share the ordinary command budget.
@@ -508,6 +550,31 @@ class SubprocessResult:
         if self.timed_out:
             return f"timed out: {sanitize_text(self.stderr)[-ERROR_TAIL_CHARS:]}"
         return sanitize_text(self.stderr)[-ERROR_TAIL_CHARS:] or "command failed"
+
+
+class BootstrapTimeout(StrEnum):
+    """Whether the bounded bootstrap statement reached its own deadline.
+
+    ``--stop-timeout`` cannot report this: it is the container's shutdown grace,
+    so a run that names it and overruns is indistinguishable from one that
+    finished. The bounded statement's exit code is.
+    """
+
+    COMPLETED = "completed"
+    TIMEOUT = "timeout"
+
+
+@dataclass(frozen=True)
+class BootstrapRun:
+    """What one bounded bootstrap statement reported."""
+
+    exit_code: int
+    timeout: BootstrapTimeout
+    stdout: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.exit_code == 0 and self.timeout is BootstrapTimeout.COMPLETED
 
 
 class ContainerCleanup(StrEnum):
@@ -2062,6 +2129,31 @@ def _require_immutable_image(image: str) -> None:
         )
 
 
+# A local image content id: exactly ``sha256:`` and 64 lowercase hex digits. It is
+# what a local-only build has instead of a registry ``RepoDigest``, and it is as
+# immutable as that digest: the id is the config content hash, not a tag.
+_CONTENT_ID = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def is_recorded_image_identity(image: str) -> bool:
+    """True only for an identity that names the derived image's exact content.
+
+    Two forms are accepted, and nothing else:
+
+    * a full digest-pinned Docker reference — ``name@sha256:<64 hex>`` or
+      ``name:tag@sha256:<64 hex>`` — the registry ``RepoDigest``; and
+    * the local content id ``sha256:<64 hex>`` — what a local-only build reports
+      when no digest was ever pushed.
+
+    A bare tag (``mkobi-tools:latest``) is mutable and is refused, as is a short,
+    upper-case or non-hex digest. The upstream ``python`` base digest is a valid
+    *reference* but not a valid identity for this command: it carries no
+    ``/app/.venv``. That is a documentation/build fact, checked by the bootstrap
+    itself reaching the preflight under ``--network none``.
+    """
+    return bool(image) and (bool(_CONTENT_ID.match(image)) or _is_immutable_image(image))
+
+
 def role_commands(
     manifest: Mapping[str, object],
     candidates: Mapping[str, RoleCandidate] | None = None,
@@ -2235,6 +2327,20 @@ def _bootstrap_environment(checkout: Path) -> dict[str, str]:
     }
 
 
+def bootstrap_container_name(artifact_id: str) -> str:
+    """The run-scoped container name, derived from the validated artifact id.
+
+    ``docker run --rm`` removes the container when the *daemon* sees it stop. A
+    bounded client that is signalled at its deadline can leave the container
+    running, so the container carries a name this run can compute from the same
+    value the command carried; ``docker rm -f <name>`` then settles it.
+    """
+    slug = re.sub(r"[^A-Za-z0-9_.-]", "-", artifact_id.strip()).strip("-.")
+    if not slug:
+        raise ReleaseCheckError("a pinned artifact id is required")
+    return f"{BOOTSTRAP_CONTAINER_PREFIX}{slug[:80]}"
+
+
 def bootstrap_command(
     *,
     image: str,
@@ -2246,28 +2352,38 @@ def bootstrap_command(
     gid: int,
     dry_run: bool = False,
     lock_target: str = "",
+    name: str = "",
     timeout_s: float = BOOTSTRAP_TIMEOUT_S,
+    workdir: str = BOOTSTRAP_WORKDIR,
 ) -> list[str]:
     """The ``docker run`` argv that reaches the typed preflight, offline.
 
     Every part of the defect is stated in the argv rather than left to an
-    operator: a digest-pinned image (never ``python:3.12-bookworm``), the working
-    directory that makes the checkout an import root, a read-only source and
-    wheelhouse mount, one writable evidence root owned by the caller, ``--network
-    none`` and a hard ``--stop-timeout``. The evidence root is mounted at a fixed
-    target and the in-container user is the caller's uid:gid, so a bind mount that
-    Docker creates on the host stays owned by the operator, not by root.
+    operator: the derived image pinned by its recorded immutable identity (never
+    the mutable ``mkobi-tools:latest`` tag and never the upstream ``python``
+    ``FROM`` digest, which carries no ``/app/.venv``), the working directory that
+    makes the checkout an import root, a read-only source and wheelhouse mount,
+    one writable evidence root owned by the caller, and ``--network none``. The
+    evidence root is mounted at a fixed target and the in-container user is the
+    caller's uid:gid, so a bind mount that Docker creates on the host stays owned
+    by the operator, not by root.
 
-    The entry is the image's own interpreter running a small program, so the
-    image's entrypoint (uvicorn, in this repository's image) never runs and the
-    module is importable from the read-only checkout without being installed.
+    The entry is the derived image's own interpreter running a small program, so
+    the image's entrypoint (uvicorn, in this repository's image) never runs and
+    the module is importable from the read-only checkout without being installed.
     ``dry_run`` selects the preflight alone; without it the full offline release
     check runs, with the same mounts. ``lock_target`` names an in-container lock
     a rehearsal reads instead of the checkout's own.
+
+    The argv itself carries no bound: ``--stop-timeout`` is shutdown grace, not a
+    running deadline. The bound is :func:`bootstrap_shell_command`, which wraps
+    this argv in GNU ``timeout`` under an owned container name; run the two
+    together through :func:`run_bootstrap_shell`.
     """
-    if not _is_immutable_image(image):
+    if not is_recorded_image_identity(image):
         raise ReleaseCheckError(
-            f"the bootstrap image must be pinned by digest, not a mutable tag: {image!r}"
+            "the bootstrap image must be a recorded immutable identity "
+            f"(name@sha256:<64 hex> or sha256:<64 hex>), not a mutable tag: {image!r}"
         )
     if timeout_s <= 0:
         raise ReleaseCheckError("the bootstrap needs a positive timeout")
@@ -2275,6 +2391,12 @@ def bootstrap_command(
         raise ReleaseCheckError("the bootstrap needs a non-negative uid and gid")
     if not artifact_id.strip():
         raise ReleaseCheckError("a pinned artifact id is required")
+    # The workdir is the container's import root and the source mount target, so
+    # it must be the checkout target, never a host path or some other directory.
+    if workdir != BOOTSTRAP_WORKDIR:
+        raise ReleaseCheckError(
+            f"the bootstrap workdir must be {BOOTSTRAP_WORKDIR}, not {workdir!r}"
+        )
     for path, label in ((checkout, "checkout"), (wheelhouse, "wheelhouse")):
         if not path.is_absolute():
             raise ReleaseCheckError(f"the {label} must be an absolute directory: {path}")
@@ -2283,6 +2405,8 @@ def bootstrap_command(
         "docker",
         "run",
         "--rm",
+        "--name",
+        name or bootstrap_container_name(artifact_id),
         "--network",
         "none",
         "--read-only",
@@ -2291,15 +2415,11 @@ def bootstrap_command(
         "--user",
         f"{uid}:{gid}",
         "--workdir",
-        BOOTSTRAP_WORKDIR,
-        "--stop-timeout",
-        str(math.ceil(timeout_s)),
+        workdir,
         "--entrypoint",
         BOOTSTRAP_ENTRY,
         "--mount",
-        _bootstrap_mount(
-            BOOTSTRAP_SOURCE_MOUNT, checkout, BOOTSTRAP_WORKDIR, read_only=True
-        ),
+        _bootstrap_mount(BOOTSTRAP_SOURCE_MOUNT, checkout, workdir, read_only=True),
         "--mount",
         _bootstrap_mount(
             BOOTSTRAP_SOURCE_MOUNT,
@@ -2335,6 +2455,90 @@ def bootstrap_command(
     if dry_run:
         argv.append("--dry-run")
     return argv
+
+
+def _container_name_of(argv: Sequence[str]) -> str:
+    """The owned container name the ``docker run`` argv carries."""
+    tokens = list(argv)
+    if "--name" in tokens:
+        index = tokens.index("--name")
+        if index + 1 < len(tokens):
+            return tokens[index + 1]
+    raise ReleaseCheckError("the bootstrap argv names no owned container")
+
+
+def bootstrap_shell_command(argv: Sequence[str], *, timeout_s: float = BOOTSTRAP_TIMEOUT_S) -> str:
+    """The bounded statement an operator runs: a wall deadline plus a settle.
+
+    Two steps, because either alone is insufficient (proved on this host):
+
+    1. GNU ``timeout`` bounds the ``docker run`` client's wall clock. ``--foreground``
+       keeps the client attached so the deadline reaches it, ``--kill-after``
+       SIGKILLs a client that ignores TERM.
+    2. ``docker rm -f <owned name>`` runs unconditionally afterwards. The client's
+       ``--rm`` cannot remove the container once the client is signalled, so the
+       settle is what guarantees no container outlives the deadline; it is a
+       no-op on a normal early exit.
+
+    The statement's exit code is the bound's: ``124``/``137`` mean the deadline
+    fired and the container was removed; any other code is the container's own.
+    Every argv token is single-quoted.
+    """
+    if timeout_s <= 0:
+        raise ReleaseCheckError("the bootstrap needs a positive timeout")
+    if not argv:
+        raise ReleaseCheckError("the bootstrap statement needs a command")
+    name = _container_name_of(argv)
+    bound = " ".join(
+        (
+            *BOOTSTRAP_BOUND_ARGUMENTS,
+            f"--kill-after={BOOTSTRAP_KILL_AFTER_S}s",
+            str(math.ceil(timeout_s)),
+        )
+    )
+    run = " ".join([BOOTSTRAP_BOUND_PROGRAM, bound, *(shell_quote(token) for token in argv)])
+    # The settle must run whatever the bound reported, and must not overwrite the
+    # bound's code, so the two are joined with a sequence and the code is kept.
+    return f"{run}; rc=$?; {shell_quote('docker')} rm -f {shell_quote(name)} >/dev/null 2>&1 || true; exit $rc"
+
+
+def run_bootstrap_shell(
+    argv: Sequence[str],
+    *,
+    timeout_s: float = BOOTSTRAP_TIMEOUT_S,
+    stream: TextIO | None = None,
+) -> BootstrapRun:
+    """Run the bounded statement and report whether its deadline fired.
+
+    ``stdout`` is the caller's stream, so a ``> evidence.json`` redirect still
+    writes the document; the statement's own stdout is attached to it. A shell
+    absence is reported as an incomplete run, never as success: the caller must
+    refuse to report evidence it did not observe.
+    """
+    shell = bootstrap_shell_command(argv, timeout_s=timeout_s)
+    destination = stream if stream is not None else sys.stdout
+    try:
+        completed = subprocess.run(  # noqa: S602 - fixed statement, no interpolation of input
+            shell,
+            shell=True,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=destination,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+    except OSError as error:
+        return BootstrapRun(
+            exit_code=BOOTSTRAP_TIMEOUT_EXIT,
+            timeout=BootstrapTimeout.TIMEOUT,
+            stdout=str(error),
+        )
+    timed_out = completed.returncode in BOOTSTRAP_DEADLINE_EXITS
+    return BootstrapRun(
+        exit_code=completed.returncode,
+        timeout=BootstrapTimeout.TIMEOUT if timed_out else BootstrapTimeout.COMPLETED,
+        stdout=completed.stdout or "",
+    )
 
 
 def _as_text(value: str | bytes | None) -> str:
