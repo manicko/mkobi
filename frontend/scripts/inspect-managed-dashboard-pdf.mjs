@@ -26,8 +26,8 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { delimiter, join } from 'node:path'
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { delimiter, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { inflateSync } from 'node:zlib'
@@ -44,14 +44,76 @@ const SRC = [fileURLToPath(new URL('.', import.meta.url)), '..', 'src', 'feature
 const INSPECTOR = join(...SRC, 'inspectManagedDashboardPdf.ts')
 const EVIDENCE = join(...SRC, 'pdfInspectionEvidence.ts')
 const TOOLCHAIN = join(...SRC, 'pdfToolchain.ts')
+const ALIAS_VOCABULARY = join(...SRC, '..', 'inspectionInputs.ts')
 
 const USAGE = 'usage: inspect:pdf --pdf <file> --expect <file.expect.json> [--evidence <file>]\n'
 
-/** The Node file port: the inspector performs no filesystem access of its own. */
-const NODE_FILES = Object.freeze({
-  read: (path) => readFileSync(path),
-  writeText: (path, text) => { writeFileSync(path, text, 'utf8') },
-})
+/** The platforms whose default volume treats two case-differing names as one file. */
+const CASE_INSENSITIVE_VOLUMES = ['win32', 'darwin']
+
+/**
+ * The identity keys of a path on this filesystem, or a spelling-only identity
+ * when the path does not exist yet.
+ *
+ * An existing path is identified by its real path, so a relative spelling, a
+ * directory junction or a symbolic link to a file all resolve to the file they
+ * name. A case-insensitive volume (Windows) spells that one real path however
+ * the caller likes, so a path is also identified in lower case there. Where the
+ * platform reports inode numbers, the `device:inode` pair joins them: two
+ * different names for one inode — a hard link, or any case-differing spelling —
+ * share a pair. An identity is a list of keys; two paths are the same file when
+ * any key of one is a key of the other.
+ */
+function pathIdentities(path) {
+  const absolute = resolve(path)
+  let real = absolute
+  let resolved = true
+  try {
+    real = realpathSync.native(absolute)
+  } catch {
+    // The destination does not exist yet (or its tail does not): fall back to the spelling.
+    resolved = false
+  }
+  const keys = resolved && CASE_INSENSITIVE_VOLUMES.includes(process.platform) ? [real, real.toLowerCase()] : [real]
+  try {
+    const status = statSync(real)
+    if (status.ino !== 0 || status.dev !== 0) keys.push(`inode:${status.dev}:${status.ino}`)
+  } catch {
+    // No inode to add; the path keys are the identity.
+  }
+  return keys
+}
+
+/** Whether two identities name one file: they share at least one key. */
+function sameFile(left, right) {
+  return left.some((key) => right.includes(key))
+}
+
+/**
+ * The Node file port: the inspector performs no filesystem access of its own.
+ *
+ * `writeText` resolves the destination and every input the report is about to
+ * their filesystem identity and refuses a write to an existing input (task
+ * 091), so no caller of the callable can turn an evidence path into an input
+ * overwrite. The inspector already refuses the exact alias; this is the layer
+ * that also recognises relative, symbolic-link, hard-link and case-differing
+ * spellings.
+ *
+ * The refusal is the shared typed error (`aliasError`), so the callable returns
+ * its typed refusal instead of raising, and the entry's pre-check prints the
+ * same message.
+ */
+function nodeFiles(aliasError) {
+  return Object.freeze({
+    read: (path) => readFileSync(path),
+    writeText: (path, text, inputs = []) => {
+      const destination = pathIdentities(path)
+      const aliased = inputs.find((input) => sameFile(pathIdentities(input.path), destination))
+      if (aliased !== undefined) throw aliasError(aliased.role)
+      writeFileSync(path, text, 'utf8')
+    },
+  })
+}
 
 /**
  * The `PATH` lookup the availability probe uses.
@@ -138,6 +200,26 @@ function parseCli(argv) {
   return { options: values }
 }
 
+/**
+ * Refuse an evidence destination that resolves to an input before any tool
+ * runs and before any write, with the same typed verdict the callable and the
+ * port produce.
+ *
+ * The check is unconditional: it precedes the tool probe, so an `unavailable`
+ * verdict cannot be reached with a destination that would overwrite an input.
+ */
+function refusedEvidence(options, aliasedInput, evidenceAliasMessage, roles) {
+  if (options.evidence === undefined) return null
+  const inputs = [
+    { path: options.pdf, role: 'the inspected PDF' },
+    { path: options.expect, role: roles.Expectation },
+  ]
+  const role = aliasedInput(options.evidence, inputs)
+  if (role === null) return null
+  process.stderr.write(`evidence_aliases_input: ${evidenceAliasMessage(role)}\n`)
+  return EXIT_REFUSAL
+}
+
 /** One evidence line: numbers, digests and verdicts only, never label text. */
 function evidenceLine(evidence) {
   const artifact = evidence.artifact
@@ -167,14 +249,24 @@ async function main(argv) {
   let inspectManagedDashboardPdf
   let pdfInspectionEvidence
   let resolvePdfTools
+  let aliasedInput
+  let evidenceAliasMessage
+  let evidenceAliasError
+  let roles
   try {
     ;({ inspectManagedDashboardPdf } = await import(pathToFileURL(INSPECTOR).href))
     ;({ pdfInspectionEvidence } = await import(pathToFileURL(EVIDENCE).href))
     ;({ resolvePdfTools } = await import(pathToFileURL(TOOLCHAIN).href))
+    ;({ aliasedInput, evidenceAliasError, evidenceAliasMessage, InspectionInputRoles: roles } = await import(pathToFileURL(ALIAS_VOCABULARY).href))
   } catch (error) {
     process.stderr.write(`inspector unavailable: ${error.message}\n`)
     return EXIT_USAGE
   }
+
+  // Before the probe and before any write: a destination that resolves to an
+  // input is refused on every verdict path, including `unavailable`.
+  const refused = refusedEvidence(options, aliasedInput, evidenceAliasMessage, roles)
+  if (refused !== null) return refused
 
   const probe = resolvePdfTools({ env: process.env, platform: process.platform, resolveOnPath })
   // A `MKOBI_POPPLER_BIN` override is a directory, not a proof the tool exists:
@@ -192,7 +284,7 @@ async function main(argv) {
   )
   const engine = {
     tools: makeRunner(resolved),
-    files: NODE_FILES,
+    files: nodeFiles(evidenceAliasError),
     inflate: (bytes) => inflateSync(bytes),
     versions,
   }
@@ -219,6 +311,7 @@ main(process.argv.slice(2)).then(
   },
   (error) => {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
-    process.exitCode = EXIT_USAGE
+    // The port's typed refusal is a verdict about the request, not a usage error.
+    process.exitCode = error?.code === 'evidence_aliases_input' ? EXIT_REFUSAL : EXIT_USAGE
   },
 )

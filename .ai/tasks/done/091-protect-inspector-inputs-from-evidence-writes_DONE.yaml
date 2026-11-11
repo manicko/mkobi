@@ -1,0 +1,214 @@
+id: '091'
+title: Protect PNG and PDF inputs from evidence output aliases
+roadmap_milestone: DV2-4
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: ['084']
+source_reference: .ai/plans/codex/39-theiss-batch-081-088-review.md
+source_section: Next batch
+description: Both inspection commands accept an evidence output path and write it with writeFileSync. A destination equal to an artifact or expectation overwrites the input after inspection.
+files:
+  - path: frontend/scripts/inspect-managed-chart-png.mjs
+  - path: frontend/scripts/inspect-managed-dashboard-pdf.mjs
+  - path: frontend/src/features/dashboards/inspection/png/inspectManagedChartPng.ts
+  - path: frontend/src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.ts
+  - path: frontend/src/features/dashboards/inspection/png/inspectManagedChartPng.test.ts
+  - path: frontend/src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.test.ts
+changes:
+  - Refuse an evidence destination that aliases either input artifact or expectation. Resolve relative paths and existing symlink or hard-link identities using Node filesystem facts in the CLI port.
+  - Apply the same refusal contract through the callable inspector entry points, using the existing injected file port for path identity when needed. Validate before any evidence write, including failure and unavailable verdicts.
+  - Keep output paths optional and preserve the existing sanitized evidence schema and successful report writes to a distinct output file. Avoid introducing a generic filesystem framework.
+acceptance_criteria:
+  - Identical paths, relative aliases and supported symlink or hard-link aliases are refused and leave both input digests unchanged.
+  - Distinct evidence output remains writable. Missing tools and malformed input cannot cause input overwrite.
+tests_to_run:
+  - Run both inspector test modules and exercise both actual CLI entry points with an input-alias evidence destination.
+
+# ---------------------------------------------------------------------------
+# Completion record (implementor, 2026-11-11)
+# ---------------------------------------------------------------------------
+
+completion:
+  status: done
+  completed_by: DeepSeek V4.1 Flash (implementor)
+  completed_at: '2026-11-11'
+  changed_files:
+    - frontend/src/features/dashboards/inspection/inspectionInputs.ts   # new shared alias vocabulary
+    - frontend/src/features/dashboards/inspection/png/inspectManagedChartPng.ts
+    - frontend/src/features/dashboards/inspection/png/inspectionEvidence.ts
+    - frontend/src/features/dashboards/inspection/png/inspectManagedChartPng.test.ts
+    - frontend/src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.ts
+    - frontend/src/features/dashboards/inspection/pdf/pdfInspectionEvidence.ts
+    - frontend/src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.test.ts
+    - frontend/scripts/inspect-managed-chart-png.mjs
+    - frontend/scripts/inspect-managed-dashboard-pdf.mjs
+  production_code_changed: false
+  note: >-
+    The production export writer, planner and their sanitized schemas are
+    untouched. Only the two inspectors, their evidence vocabulary, the two CLI
+    entries and their tests changed.
+
+design:
+  typed_reason: evidence_aliases_input
+  vocabulary: >-
+    src/features/dashboards/inspection/inspectionInputs.ts declares the input
+    roles, the typed reason, the message builder and the typed port error. Both
+    inspectors import it and nothing from the export path.
+  callable_layer: >-
+    Both callables refuse an evidence path that equals an input path before
+    reading the artifact (PNG) or running any tool (PDF), so the refusal holds
+    on the pass, refusal and unavailable verdict paths and before any write.
+    When the port resolves a spelling the callable cannot (relative, link,
+    case), the port throws the shared typed error and the callable converts it
+    into the same typed refusal report instead of raising.
+  port_layer: >-
+    Each CLI entry's writeText compares filesystem identity: realpathSync.native
+    resolves relative spellings, directory junctions and symbolic links; dev:ino
+    catches hard links; the lower-case spelling of the real path is added only on
+    win32/darwin (case-insensitive volumes), so a case-sensitive volume keeps two
+    genuinely different files apart. A non-existent destination falls back to its
+    absolute spelling, so writing a new file is unaffected.
+  cli_layer: >-
+    Both entries also run the exact check before the tool probe and before any
+    write, so an unavailable run cannot be reached with an aliasing destination.
+    Exit 1 is the refusal; the typed message is printed on stderr.
+
+reproduction_before_fix:
+  command: >-
+    node frontend/scripts/inspect-managed-chart-png.mjs --png <input.png>
+    --expect-snapshot <snapshot.json> --chart-id chart-H2-1.0 --evidence <input.png>
+    (over the Codex corpus in .ai/tmp/codex-inspector-alias-proof/)
+  observed: >-
+    input.png sha256 AD7B93D5D6C6C5640993209AF0CE9A5E8F2B2C692810ADF3F6D57595FEC60512
+    became 42D3814F3CFEE609B77D66019BC0B873531367BC0411BC7F3A66A7CB4B11B205 and the
+    file contained the JSON evidence record. This is the defect quoted at 39 L60.
+
+alias_matrix:
+  legends:
+    exit: the committed CLI's exit code (1 = refusal)
+    digest_after: the inspected input's sha256 after the run
+  png:
+    input_sha256_before: AD7B93D5D6C6C5640993209AF0CE9A5E8F2B2C692810ADF3F6D57595FEC60512
+    snapshot_sha256_before: 26D617842150D512F47276C2AD18979BC49435180AF8E537EE90636A9D8E4C12
+    vectors:
+      - vector: identical path
+        evidence: the inspected PNG's own path
+        refusal_layer: callable (exact path)
+        exit: 1
+        message: "evidence_aliases_input: The evidence destination is the inspected PNG, so the evidence was not written."
+        digest_after: unchanged (AD7B93...)
+      - vector: relative vs absolute
+        evidence: ..\..\Users\...\input.png (relative to the frontend working directory)
+        refusal_layer: port (realpathSync.native)
+        exit: 1
+        stdout: "outcome=refusal reason=evidence_aliases_input"
+        digest_after: unchanged (AD7B93...)
+      - vector: symlink / junction
+        evidence: <junction>\input.png where <junction> is a directory junction to the input's directory
+        refusal_layer: port (realpathSync.native)
+        exit: 1
+        stdout: "outcome=refusal reason=evidence_aliases_input"
+        digest_after: unchanged (AD7B93...)
+        note: >-
+          A file symbolic link needs the symlink privilege, which this account
+          lacks (EPERM for relative, absolute and typed links). A directory
+          junction is the unprivileged reparse point resolved by the same call.
+          The test creates a real symlink where the account may and the junction
+          otherwise, so the vector is always exercised.
+      - vector: hard link
+        evidence: <hardlink>.png created by linkSync
+        refusal_layer: port (dev:ino)
+        exit: 1
+        stdout: "outcome=refusal reason=evidence_aliases_input"
+        digest_after: unchanged (AD7B93...)
+      - vector: expectation file
+        evidence: the expected-snapshot path
+        refusal_layer: callable (exact path)
+        exit: 1
+        message: "evidence_aliases_input: The evidence destination is the inspected expectation, so the evidence was not written."
+        snapshot_digest_after: unchanged (26D617...)
+      - vector: case-differing spelling
+        evidence: Artifact.png inspected, artifact.png as the destination
+        refusal_layer: port (lower-case real path, win32)
+        exit: 1 (test asserts the typed refusal; skipped on a case-sensitive volume)
+        digest_after: unchanged
+    distinct_output:
+      evidence: <dir>\distinct.json
+      exit: 0
+      wrote: '{"kind":"png","outcome":"pass",...}'
+      input_digest_after: unchanged (AD7B93...)
+  pdf:
+    input_sha256_before: 0A68F7A8E751840FA203A2F7F0E71AAF209A190EDFBF94277D8B2FC917AEC7C6
+    expectation_sha256_before: DDDB6449D69D282D167F4CA4FFEF0EEB613BB166BB73D9E0F673A3BCB0D814E3
+    tool_environment: MKOBI_POPPLER_BIN pointing at an empty directory (the unavailable shape)
+    vectors:
+      - vector: identical path
+        refusal_layer: callable (exact path)
+        exit: 1
+        message: "evidence_aliases_input: The evidence destination is the inspected PDF, so the evidence was not written."
+        digest_after: unchanged (0A68F7...)
+      - vector: relative vs absolute
+        refusal_layer: port (realpathSync.native)
+        exit: 1
+        stdout: "outcome=refusal reason=evidence_aliases_input"
+        digest_after: unchanged (0A68F7...)
+      - vector: symlink / junction
+        refusal_layer: port (realpathSync.native)
+        exit: 1
+        stdout: "outcome=refusal reason=evidence_aliases_input"
+        digest_after: unchanged (0A68F7...)
+      - vector: hard link
+        refusal_layer: port (dev:ino)
+        exit: 1
+        stdout: "outcome=refusal reason=evidence_aliases_input"
+        digest_after: unchanged (0A68F7...)
+      - vector: expectation file
+        refusal_layer: callable (exact path)
+        exit: 1
+        message: "evidence_aliases_input: The evidence destination is the inspected expectation, so the evidence was not written."
+        expectation_digest_after: unchanged (DDDB64...)
+      - vector: case-differing spelling
+        refusal_layer: port (lower-case real path, win32)
+        exit: 1 (test asserts the typed refusal; skipped on a case-sensitive host)
+        digest_after: unchanged
+    unavailable_path_guard: >-
+      Every vector above was run with an empty MKOBI_POPPLER_BIN, so the
+      inspection's own verdict would have been `unavailable`. All six exit 1
+      with the alias refusal, which proves the refusal precedes the tool probe
+      and the evidence write. The distinct case still writes exit 2 with
+      outcome=unavailable.
+    distinct_output:
+      evidence: <dir>\distinct.json
+      exit: 2
+      wrote: '{"kind":"pdf","outcome":"unavailable",...}'
+      input_digest_after: unchanged (0A68F7...)
+
+input_survival_proof: >-
+  Every vector's post-run sha256 equals the pre-run value recorded above
+  (PNG AD7B93..., snapshot 26D617..., PDF 0A68F7..., expectation DDDB64...).
+  The callable paths also assert the bytes with readFileSync equality because a
+  digest alone would not show a same-length rewrite.
+
+test_evidence:
+  fail_first:
+    method: >-
+      The new tests were copied into a detached worktree at the pre-change
+      commit 35dae2eb (node_modules junctioned) and run there.
+    result: 11 of the 18 new tests failed, including both real-entry CLI vector
+      matrices; the six PNG and five PDF failures are the destroyed-input cases.
+  after:
+    inspection_suite: 69 passed, 1 skipped (70 tests; exact gate command)
+    baseline: 51 passed, 1 skipped (35dae2eb)
+    dashboards_suite: 665 passed, 1 skipped (32 files)
+    lint: npm --prefix frontend run lint · clean
+    build: npm --prefix frontend run build · clean (tsc -b + vite build)
+
+boundaries:
+  production_writer_and_planner_unchanged: true
+  independence_allow_lists: >-
+    Extended only with ../inspectionInputs.ts, the inspection surface's own
+    vocabulary. Each allow-list entry is still asserted, and inspectionInputs.ts
+    has no import at all.
+  other_agents_files_untouched: true

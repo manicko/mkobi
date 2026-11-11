@@ -17,8 +17,16 @@ export const PngInspectionOutcomes = {
 
 export type PngInspectionOutcome = (typeof PngInspectionOutcomes)[keyof typeof PngInspectionOutcomes]
 
-/** Every reason an inspection can refuse its artifact. */
+/**
+ * Every reason an inspection can refuse, including the one that judges the
+ * request rather than the artifact.
+ *
+ * `evidence_aliases_input` (task 091) is the first: an inspection must never
+ * overwrite what it inspects, so a destination that resolves to one of its own
+ * inputs is refused before any write, whatever the artifact verdict would be.
+ */
 export const PNG_INSPECTION_REFUSALS = [
+  'evidence_aliases_input',
   'unreadable_png',
   'unreadable_expected_snapshot',
   'not_png',
@@ -41,6 +49,7 @@ export type PngInspectionRefusalReason = (typeof PNG_INSPECTION_REFUSALS)[number
 
 /** The human-readable form of each refusal; none quotes artifact content. */
 export const PNG_INSPECTION_REFUSAL_MESSAGES: Readonly<Record<PngInspectionRefusalReason, string>> = Object.freeze({
+  evidence_aliases_input: 'The evidence destination is an inspected input file, so the evidence was not written.',
   unreadable_png: 'The inspected PNG file could not be read.',
   unreadable_expected_snapshot: 'The expected snapshot file could not be read.',
   not_png: 'The inspected file is not a PNG image.',

@@ -15,6 +15,9 @@
  *   `queryIdentity` value stay out of the report by construction.
  * - Every filesystem operation arrives through {@link PngInspectionFiles}, so
  *   the only Node import of the module is the SHA-256 primitive.
+ * - The evidence record is never written over an input: an evidence
+ *   destination that resolves to the PNG or the expected snapshot is refused
+ *   before any write (task 091, vocabulary in `inspectionInputs.ts`).
  *
  * The two constants below restate the export contract the writer addresses the
  * artifact by. They are declared here, not imported, for the same reason the
@@ -23,6 +26,14 @@
 
 import { createHash } from 'node:crypto'
 
+import {
+  aliasedInput,
+  evidenceAliasMessage,
+  evidenceAliasRole,
+  InspectionInputRoles,
+  type InspectionInput,
+  type InspectionInputRole,
+} from '../inspectionInputs.ts'
 import {
   decodeChunks,
   decodeHeader,
@@ -69,10 +80,14 @@ export interface PngInspectionInput {
  * Both implementations (the Node entry and the vitest twin) satisfy it with
  * `node:fs`, so the inspector itself never imports a filesystem module and a
  * test can feed bytes straight from memory when a path would only add noise.
+ *
+ * `writeText` also receives the inputs the report is about, so a port can refuse
+ * a destination that resolves to one of them (task 091). The inspector refuses
+ * the exact alias itself before it calls the port, on every verdict path.
  */
 export interface PngInspectionFiles {
   read: (path: string) => Uint8Array | null
-  writeText: (path: string, text: string) => void
+  writeText: (path: string, text: string, inputs?: readonly InspectionInput[]) => void
 }
 
 /** The chart id the embedded snapshot claims, or `null` when it claims none. */
@@ -129,6 +144,19 @@ function refusal(
     metadata: parts.metadata ?? emptyMetadata(),
     snapshot: parts.snapshot ?? emptySnapshot(),
     chartId: parts.chartId ?? { matchesExpected: false },
+  }
+}
+
+/**
+ * The refusal for a destination that resolves to an input (task 091).
+ *
+ * It names the input in the message so an operator sees which file the
+ * evidence would have destroyed.
+ */
+function aliasRefusal(role: InspectionInputRole): PngInspectionReport {
+  return {
+    ...refusal('evidence_aliases_input', {}),
+    message: evidenceAliasMessage(role),
   }
 }
 
@@ -201,16 +229,40 @@ function readBytes(files: PngInspectionFiles, path: string): Uint8Array | null {
  * a bad CRC, a duplicate or malformed metadata chunk, and a snapshot or chart-id
  * mismatch are all typed refusals. Only a failure of the process itself (an
  * invalid argument, an unwritable evidence path) raises.
+ *
+ * An evidence destination that resolves to one of the two inputs is refused
+ * before any write and before the artifact is read, so a failed inspection
+ * cannot destroy an input either (task 091).
  */
 export function inspectManagedChartPng(
   input: PngInspectionInput,
   files: PngInspectionFiles,
 ): PngInspectionReport {
+  const inputs = inspectionInputs(input)
+  const aliased = input.evidencePath === undefined ? null : aliasedInput(input.evidencePath, inputs)
+  if (aliased !== null) return aliasRefusal(aliased)
+
   const report = classify(input, files)
   if (input.evidencePath !== undefined) {
-    files.writeText(input.evidencePath, `${JSON.stringify(pngInspectionEvidence(report), null, 2)}\n`)
+    try {
+      files.writeText(input.evidencePath, `${JSON.stringify(pngInspectionEvidence(report), null, 2)}\n`, inputs)
+    } catch (error) {
+      // The port resolves identities this module cannot (a relative spelling, a
+      // link). Its typed refusal is the same verdict as the exact-path guard.
+      const role = evidenceAliasRole(error)
+      if (role !== null) return aliasRefusal(role)
+      throw error
+    }
   }
   return report
+}
+
+/** The files this request compares, in the roles an evidence destination may alias. */
+function inspectionInputs(input: PngInspectionInput): readonly InspectionInput[] {
+  return [
+    { path: input.pngPath, role: 'the inspected PNG' },
+    { path: input.expectedSnapshotPath, role: InspectionInputRoles.Expectation },
+  ]
 }
 
 /** Build the report without writing it. */

@@ -18,7 +18,9 @@
  *
  * Sanitized evidence. The report carries digests, byte counts, the page box, the
  * font rows and per-check verdicts. It never carries a dashboard label, a caption,
- * a snapshot body or a `queryIdentity` value.
+ * a snapshot body or a `queryIdentity` value. The evidence record is never
+ * written over an input: a destination that resolves to the PDF or the
+ * expectation is refused before any write (task 091).
  *
  * Text and positions come from two different Poppler modes, because neither mode
  * provides both: `pdftotext -raw` carries the text content (in reading order),
@@ -30,6 +32,14 @@
 
 import { createHash } from 'node:crypto'
 
+import {
+  aliasedInput,
+  evidenceAliasMessage,
+  evidenceAliasRole,
+  InspectionInputRoles,
+  type InspectionInput,
+  type InspectionInputRole,
+} from '../inspectionInputs.ts'
 import {
   PDF_INSPECTION_CHECKS,
   PDF_INSPECTION_REFUSAL_MESSAGES,
@@ -81,7 +91,12 @@ export interface PdfInspectionToolRunner {
 /** The file surface the inspector reads and writes. */
 export interface PdfInspectionFiles {
   read: (path: string) => Uint8Array | null
-  writeText: (path: string, text: string) => void
+  /**
+   * Write the evidence record. The inputs the report is about are passed along
+   * so a port can refuse a destination that resolves to one of them (task 091);
+   * the inspector refuses the exact alias before it reaches here.
+   */
+  writeText: (path: string, text: string, inputs?: readonly InspectionInput[]) => void
 }
 
 /** What a caller must supply. */
@@ -474,6 +489,14 @@ function refusal(
   }
 }
 
+/** The refusal for an evidence destination that resolves to an input (task 091). */
+function aliasRefusal(role: InspectionInputRole, artifact: PdfInspectionArtifactFacts): PdfInspectionReport {
+  return {
+    ...refusal('evidence_aliases_input', artifact, emptyLayout()),
+    message: evidenceAliasMessage(role),
+  }
+}
+
 /**
  * Inspect one exported dashboard PDF against its plan's expectation.
  *
@@ -481,13 +504,37 @@ function refusal(
  * unreadable file, a malformed expectation, a wrong page count, a non-embedded
  * font, clipped or missing text and a snapshot mismatch are typed outcomes. Only
  * an unwritable evidence path raises.
+ *
+ * An evidence destination that resolves to the PDF or the expectation is refused
+ * before any tool runs and before any write, so neither an unavailable verdict
+ * nor a refusal can destroy an input (task 091).
  */
 export function inspectManagedDashboardPdf(input: PdfInspectionInput, engine: PdfInspectionEngine): PdfInspectionReport {
+  const inputs = inspectionInputs(input)
+  const aliased = input.evidencePath === undefined ? null : aliasedInput(input.evidencePath, inputs)
+  if (aliased !== null) return aliasRefusal(aliased, emptyArtifact(input.pdfPath, engine.versions))
+
   const report = classify(input, engine)
   if (input.evidencePath !== undefined) {
-    engine.files.writeText(input.evidencePath, `${JSON.stringify(pdfInspectionEvidence(report), null, 2)}\n`)
+    try {
+      engine.files.writeText(input.evidencePath, `${JSON.stringify(pdfInspectionEvidence(report), null, 2)}\n`, inputs)
+    } catch (error) {
+      // The port resolves identities this module cannot (a relative spelling, a
+      // link). Its typed refusal is the same verdict as the exact-path guard.
+      const role = evidenceAliasRole(error)
+      if (role !== null) return aliasRefusal(role, report.artifact)
+      throw error
+    }
   }
   return report
+}
+
+/** The files this request compares, in the roles an evidence destination may alias. */
+function inspectionInputs(input: PdfInspectionInput): readonly InspectionInput[] {
+  return [
+    { path: input.pdfPath, role: 'the inspected PDF' },
+    { path: input.expectationPath, role: InspectionInputRoles.Expectation },
+  ]
 }
 
 function classify(input: PdfInspectionInput, engine: PdfInspectionEngine): PdfInspectionReport {

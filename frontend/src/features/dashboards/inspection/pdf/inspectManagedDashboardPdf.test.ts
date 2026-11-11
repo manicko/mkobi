@@ -28,12 +28,14 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { inflateSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { evidenceAliasError, InspectionInputRoles, type InspectionInput } from '../inspectionInputs'
 import type {
   DashboardPackageBinding,
   DashboardPackageDefinition,
@@ -375,9 +377,51 @@ function recordedRunner(output: Recorded, overrides: Partial<Record<'pdfinfo' | 
   }
 }
 
+/** The platforms whose default volume treats two case-differing names as one file. */
+const CASE_INSENSITIVE_VOLUMES: readonly string[] = ['win32', 'darwin']
+
+/**
+ * The identity keys of a path, resolved the way the committed CLI's port
+ * resolves them: the real path, its lower-case spelling on a case-insensitive
+ * volume, and the inode pair when the platform reports one.
+ */
+function pathIdentities(path: string): string[] {
+  let real = path
+  let resolved = true
+  try {
+    real = realpathSync.native(path)
+  } catch {
+    resolved = false
+  }
+  const keys = resolved && CASE_INSENSITIVE_VOLUMES.includes(process.platform) ? [real, real.toLowerCase()] : [real]
+  try {
+    const status = statSync(real)
+    if (status.ino !== 0 || status.dev !== 0) keys.push(`inode:${status.dev}:${status.ino}`)
+  } catch {
+    // No inode to add.
+  }
+  return keys
+}
+
+function sameFile(left: readonly string[], right: readonly string[]): boolean {
+  return left.some((key) => right.includes(key))
+}
+
+/**
+ * The Node file port used by the CLI entry: paths in, paths out.
+ *
+ * It mirrors the committed CLI's port (real-path and inode identity, refused
+ * input writes through the shared typed error), so the port-level half of the
+ * alias contract is exercised here as well as through the real `.mjs` entry.
+ */
 const NODE_FILES: PdfInspectionEngine['files'] = Object.freeze({
   read: (path: string) => readFileSync(path),
-  writeText: (path: string, text: string) => { writeFileSync(path, text, 'utf8') },
+  writeText: (path: string, text: string, inputs: readonly InspectionInput[] = []) => {
+    const destination = pathIdentities(path)
+    const aliased = inputs.find((input) => sameFile(pathIdentities(input.path), destination))
+    if (aliased !== undefined) throw evidenceAliasError(aliased.role)
+    writeFileSync(path, text, 'utf8')
+  },
 })
 
 function engineWith(tools: PdfInspectionEngine['tools']): PdfInspectionEngine {
@@ -934,8 +978,10 @@ describe('independent oracle', () => {
   }
 
   it('imports only its own files and the one node builtin it needs', () => {
-    const allowed = new Set(['node:crypto', './pdfInspectionEvidence.ts', './pdfInlineInfo.ts', './pdfPopplerOutput.ts', './pdfExpectation.ts'])
-    for (const file of ['pdfInspectionEvidence.ts', 'pdfPopplerOutput.ts', 'pdfInlineInfo.ts', 'pdfToolchain.ts', 'inspectManagedDashboardPdf.ts']) {
+    // `inspectionInputs.ts` is the inspection surface's own alias vocabulary
+    // (task 091): it has no production import either.
+    const allowed = new Set(['node:crypto', './pdfInspectionEvidence.ts', './pdfInlineInfo.ts', './pdfPopplerOutput.ts', './pdfExpectation.ts', '../inspectionInputs.ts'])
+    for (const file of ['pdfInspectionEvidence.ts', 'pdfPopplerOutput.ts', 'pdfInlineInfo.ts', 'pdfToolchain.ts', 'inspectManagedDashboardPdf.ts', '../inspectionInputs.ts']) {
       for (const specifier of importSpecifiers(read(file))) expect(allowed.has(specifier)).toBe(true)
     }
   })
@@ -949,5 +995,208 @@ describe('independent oracle', () => {
     // The expectation projection is the only bridge, and it imports the plan only.
     const expectation = [...new Set(importSpecifiers(read('pdfExpectation.ts')))]
     expect(expectation.filter((specifier) => /managedDashboard/.test(specifier))).toEqual(['../../model/managedDashboardPdfPlan'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Evidence destinations that alias an input (task 091)
+//
+// A destination that resolves to the PDF or the expectation must be refused
+// before any tool runs and before anything is written — on the pass path, on a
+// refusal path and on the typed-unavailable path — and both input digests must
+// be byte-identical afterwards.
+// ---------------------------------------------------------------------------
+
+function digest(path: string): string {
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
+}
+
+/** One inspection's two inputs, on disk, with their digests recorded. */
+interface AliasFixture {
+  pdfPath: string
+  expectationPath: string
+  digests: { pdf: string; expectation: string }
+}
+
+/** A real synthetic PDF and its expectation, written under ASCII names. */
+async function aliasFixture(): Promise<AliasFixture> {
+  const frozen = snapshot()
+  const accepted = plan(frozen)
+  const pdf = await encodePdf(definition(frozen, accepted))
+  const pdfPath = writeFile(pdf, '.pdf')
+  const expectationPath = writeFile(JSON.stringify(expectationFor(accepted, frozen.serialized)), '.expect.json')
+  return { pdfPath, expectationPath, digests: { pdf: digest(pdfPath), expectation: digest(expectationPath) } }
+}
+
+function expectInputsIntact(fixture: AliasFixture): void {
+  expect(digest(fixture.pdfPath)).toBe(fixture.digests.pdf)
+  expect(digest(fixture.expectationPath)).toBe(fixture.digests.expectation)
+}
+
+/** A hard link next to its original; `null` when the client cannot create one. */
+function tryHardLink(target: string, name: string): string | null {
+  const path = join(directory, name)
+  try {
+    linkSync(target, path)
+    return path
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A link name for the input file itself, or `null` when this host cannot create
+ * one: a symbolic link where the account may, otherwise a directory junction to
+ * the input's own directory (which `realpathSync` resolves to the input).
+ */
+function tryLinkName(target: string, name: string): string | null {
+  const link = join(directory, name)
+  try {
+    symlinkSync(basename(target), link)
+    return link
+  } catch {
+    // Fall through to the junction form.
+  }
+  const aliasDirectory = join(directory, `${name}-dir`)
+  try {
+    if (process.platform === 'win32') {
+      const result = spawnSync('cmd', ['/c', 'mklink', '/J', aliasDirectory, dirname(target)], { encoding: 'utf8', windowsHide: true })
+      if (result.status !== 0) return null
+    } else {
+      symlinkSync(dirname(target), aliasDirectory, 'dir')
+    }
+    return join(aliasDirectory, basename(target))
+  } catch {
+    return null
+  }
+}
+
+/** A directory the size probe treats as holding no Poppler executable. */
+function emptyToolDirectory(): string {
+  return mkdtempSync(join(tmpdir(), 'mkobi-no-poppler-091-'))
+}
+
+describe('inspectManagedDashboardPdf evidence destinations', () => {
+  it('refuses the inspected PDF as the evidence destination through the callable', async () => {
+    const fixture = await aliasFixture()
+    const report = inspectManagedDashboardPdf(
+      { pdfPath: fixture.pdfPath, expectationPath: fixture.expectationPath, evidencePath: fixture.pdfPath },
+      engineWith(recordedRunner(recorded())),
+    )
+    expect(report.outcome).toBe('refusal')
+    expect(report.reason).toBe('evidence_aliases_input')
+    expect(report.message).toContain('the inspected PDF')
+    expectInputsIntact(fixture)
+  })
+
+  it('refuses the expectation as the evidence destination through the callable', async () => {
+    const fixture = await aliasFixture()
+    const report = inspectManagedDashboardPdf(
+      { pdfPath: fixture.pdfPath, expectationPath: fixture.expectationPath, evidencePath: fixture.expectationPath },
+      engineWith(recordedRunner(recorded())),
+    )
+    expect(report.reason).toBe('evidence_aliases_input')
+    expect(report.message).toContain('the inspected expectation')
+    expectInputsIntact(fixture)
+  })
+
+  it('refuses the alias on the unavailable verdict path before any tool runs', async () => {
+    const fixture = await aliasFixture()
+    // A tool runner that would report every tool missing: without the alias
+    // guard this run writes an `unavailable` record over the input.
+    const engine = engineWith({ run: () => ({ ok: false, reason: 'tool_missing' }) })
+    const report = inspectManagedDashboardPdf(
+      { pdfPath: fixture.pdfPath, expectationPath: fixture.expectationPath, evidencePath: fixture.pdfPath },
+      engine,
+    )
+    expect(report.outcome).toBe('refusal')
+    expect(report.reason).toBe('evidence_aliases_input')
+    expectInputsIntact(fixture)
+  })
+
+  it('refuses a relative, a hard-link and a link-name alias in the port', async () => {
+    const fixture = await aliasFixture()
+    const inputs: readonly InspectionInput[] = [
+      { path: fixture.pdfPath, role: InspectionInputRoles.Artifact },
+      { path: fixture.expectationPath, role: InspectionInputRoles.Expectation },
+    ]
+    const relativeAlias = relative(process.cwd(), fixture.pdfPath)
+    expect(() => NODE_FILES.writeText(relativeAlias, '{}', inputs)).toThrow(expect.objectContaining({ code: 'evidence_aliases_input' }))
+
+    const hardLinkAlias = tryHardLink(fixture.pdfPath, 'input-hardlink.pdf')
+    expect(hardLinkAlias, 'the temporary volume supports hard links').not.toBeNull()
+    expect(() => NODE_FILES.writeText(hardLinkAlias as string, '{}', inputs)).toThrow(expect.objectContaining({ code: 'evidence_aliases_input' }))
+
+    const linkAlias = tryLinkName(fixture.pdfPath, 'input-link.pdf')
+    expect(linkAlias, 'this host can create a link name for a file').not.toBeNull()
+    expect(() => NODE_FILES.writeText(linkAlias as string, '{}', inputs)).toThrow(expect.objectContaining({ code: 'evidence_aliases_input' }))
+    expectInputsIntact(fixture)
+  })
+
+  it('refuses a case-differing spelling of an input where the filesystem ignores case', async () => {
+    const fixture = await aliasFixture()
+    const spelled = join(directory, 'Artifact.pdf')
+    writeFileSync(spelled, readFileSync(fixture.pdfPath))
+    const caseAlias = join(directory, 'artifact.pdf')
+    expect(caseAlias).not.toBe(spelled)
+
+    if (!pathIdentities(caseAlias).some((key) => key === realpathSync.native(spelled))) return
+    const original = digest(spelled)
+    const report = inspectManagedDashboardPdf(
+      { pdfPath: spelled, expectationPath: fixture.expectationPath, evidencePath: caseAlias },
+      engineWith(recordedRunner(recorded())),
+    )
+    expect(report.reason).toBe('evidence_aliases_input')
+    expect(digest(spelled)).toBe(original)
+  })
+
+  it('writes a distinct evidence file and leaves both inputs untouched', async () => {
+    const fixture = await aliasFixture()
+    const evidencePath = join(directory, 'distinct-evidence.json')
+    const report = inspectManagedDashboardPdf(
+      { pdfPath: fixture.pdfPath, expectationPath: fixture.expectationPath, evidencePath },
+      engineWith(recordedRunner(recorded())),
+    )
+    expect(report.outcome).toBe('pass')
+    expect(JSON.parse(readFileSync(evidencePath, 'utf8'))).toMatchObject({ kind: 'pdf', outcome: 'pass' })
+    expectInputsIntact(fixture)
+  })
+
+  it('refuses the alias through the committed CLI entry on every vector, and keeps the input bytes', async () => {
+    const fixture = await aliasFixture()
+    const emptyTools = emptyToolDirectory()
+    try {
+      const relativeAlias = relative(process.cwd(), fixture.pdfPath)
+      const hardLinkAlias = tryHardLink(fixture.pdfPath, 'cli-hardlink.pdf')
+      const linkAlias = tryLinkName(fixture.pdfPath, 'cli-link.pdf')
+      expect(hardLinkAlias).not.toBeNull()
+      expect(linkAlias).not.toBeNull()
+
+      const vectors = [
+        { vector: 'identical', evidence: fixture.pdfPath },
+        { vector: 'relative', evidence: relativeAlias },
+        { vector: 'symlink', evidence: linkAlias as string },
+        { vector: 'hard-link', evidence: hardLinkAlias as string },
+        { vector: 'expectation', evidence: fixture.expectationPath },
+      ]
+      for (const { vector, evidence } of vectors) {
+        // The empty tool directory makes `unavailable` the verdict the run would
+        // reach: the alias must still be refused, with exit 1, before any write.
+        const result = runCli(['--pdf', fixture.pdfPath, '--expect', fixture.expectationPath, '--evidence', evidence], { [POPPLER_BIN_ENV]: emptyTools })
+        expect(result.code, `${vector}: ${result.stdout}${result.stderr}`).toBe(1)
+        expect(`${result.stderr}${result.stdout}`, vector).toMatch(/evidence_aliases_input/)
+        expect(digest(fixture.pdfPath), vector).toBe(fixture.digests.pdf)
+        expect(digest(fixture.expectationPath), vector).toBe(fixture.digests.expectation)
+      }
+
+      // A distinct destination still writes, even when the verdict is unavailable.
+      const evidencePath = join(directory, 'cli-unavailable.json')
+      const distinct = runCli(['--pdf', fixture.pdfPath, '--expect', fixture.expectationPath, '--evidence', evidencePath], { [POPPLER_BIN_ENV]: emptyTools })
+      expect(distinct.code, `${distinct.stdout}${distinct.stderr}`).toBe(2)
+      expect(JSON.parse(readFileSync(evidencePath, 'utf8'))).toMatchObject({ outcome: 'unavailable' })
+      expectInputsIntact(fixture)
+    } finally {
+      rmSync(emptyTools, { recursive: true, force: true })
+    }
   })
 })

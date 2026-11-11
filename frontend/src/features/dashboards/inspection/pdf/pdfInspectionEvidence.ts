@@ -62,8 +62,16 @@ export const PDF_INSPECTION_UNAVAILABLE_MESSAGES: Readonly<Record<PdfInspectionU
   output_unparseable: 'A required PDF inspection tool produced output the inspector cannot read.',
 })
 
-/** Every reason an inspection can refuse its artifact. */
+/**
+ * Every reason an inspection can refuse, including the one that judges the
+ * request rather than the artifact.
+ *
+ * `evidence_aliases_input` (task 091) is the first: an inspection must never
+ * overwrite what it inspects, so a destination that resolves to one of its own
+ * inputs is refused before any tool runs and before any write.
+ */
 export const PDF_INSPECTION_REFUSALS = [
+  'evidence_aliases_input',
   'unreadable_pdf',
   'unreadable_expectation',
   'malformed_expectation',
@@ -84,6 +92,7 @@ export type PdfInspectionRefusalReason = (typeof PDF_INSPECTION_REFUSALS)[number
 
 /** The human-readable form of each refusal; none quotes artifact content. */
 export const PDF_INSPECTION_REFUSAL_MESSAGES: Readonly<Record<PdfInspectionRefusalReason, string>> = Object.freeze({
+  evidence_aliases_input: 'The evidence destination is an inspected input file, so the evidence was not written.',
   unreadable_pdf: 'The inspected PDF file could not be read.',
   unreadable_expectation: 'The layout expectation file could not be read.',
   malformed_expectation: 'The layout expectation file is not a valid expectation document.',

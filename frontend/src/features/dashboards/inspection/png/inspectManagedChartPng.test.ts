@@ -17,9 +17,10 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { beginAuthenticatedSession, getAuthenticatedSessionAuthority } from '../../../../shared/auth/tokenStore'
 import type {
@@ -52,6 +53,7 @@ import {
   type ManagedExportPorts,
 } from '../../model/managedDashboardExport'
 import { insertManagedPngSnapshotMetadata } from '../../model/managedPngMetadata'
+import { InspectionInputRoles, evidenceAliasError, type InspectionInput } from '../inspectionInputs'
 import {
   INSPECTED_SNAPSHOT_KEY,
   embeddedChartId,
@@ -275,8 +277,11 @@ async function exportChartPng(chartId: string): Promise<{ bytes: Uint8Array; sna
 const CLI_ENTRY = join(process.cwd(), 'scripts/inspect-managed-chart-png.mjs')
 
 /** Run the committed CLI entry on this host and collect what an operator would see. */
-function runCli(args: readonly string[]): { code: number; stdout: string; stderr: string } {
-  const result = spawnSync(process.execPath, [CLI_ENTRY, ...args], { encoding: 'utf8' })
+function runCli(
+  args: readonly string[],
+  env: Readonly<Record<string, string>> = {},
+): { code: number; stdout: string; stderr: string } {
+  const result = spawnSync(process.execPath, [CLI_ENTRY, ...args], { encoding: 'utf8', env: { ...process.env, ...env } })
   return { code: result.status ?? -1, stdout: result.stdout, stderr: result.stderr }
 }
 
@@ -301,10 +306,52 @@ function writeArtifact(bytes: Uint8Array | string, extension: string): string {
   return path
 }
 
-/** The Node file port used by the CLI entry: paths in, paths out. */
+/** The platforms whose default volume treats two case-differing names as one file. */
+const CASE_INSENSITIVE_VOLUMES: readonly string[] = ['win32', 'darwin']
+
+/**
+ * The identity keys of a path, resolved the way the committed CLI's port
+ * resolves them: the real path, its lower-case spelling on a case-insensitive
+ * volume, and the inode pair when the platform reports one.
+ */
+function pathIdentities(path: string): string[] {
+  let real = path
+  let resolved = true
+  try {
+    real = realpathSync.native(path)
+  } catch {
+    resolved = false
+  }
+  const keys = resolved && CASE_INSENSITIVE_VOLUMES.includes(process.platform) ? [real, real.toLowerCase()] : [real]
+  try {
+    const status = statSync(real)
+    if (status.ino !== 0 || status.dev !== 0) keys.push(`inode:${status.dev}:${status.ino}`)
+  } catch {
+    // No inode to add.
+  }
+  return keys
+}
+
+/** Whether two identities name one file: they share at least one key. */
+function sameFile(left: readonly string[], right: readonly string[]): boolean {
+  return left.some((key) => right.includes(key))
+}
+
+/**
+ * The Node file port used by the CLI entry: paths in, paths out.
+ *
+ * It mirrors the committed CLI's port (real-path and inode identity, refused
+ * input writes), so the port-level half of the alias contract is exercised here
+ * as well as through the real `.mjs` entry below.
+ */
 const NODE_FILES: PngInspectionFiles = Object.freeze({
   read: (path: string) => readFileSync(path),
-  writeText: (path: string, text: string) => { writeFileSync(path, text, 'utf8') },
+  writeText: (path: string, text: string, inputs: readonly InspectionInput[] = []) => {
+    const destination = pathIdentities(path)
+    const aliased = inputs.find((input) => sameFile(pathIdentities(input.path), destination))
+    if (aliased !== undefined) throw evidenceAliasError(aliased.role)
+    writeFileSync(path, text, 'utf8')
+  },
 })
 
 /** The files one passing inspection needs. */
@@ -630,6 +677,345 @@ describe('inspectManagedChartPng refusals', () => {
   })
 })
 
+// ---------------------------------------------------------------------------
+// Evidence destinations that alias an input (task 091)
+//
+// A passing CLI run once overwrote the PNG it had just inspected with its own
+// evidence record. Every vector below must be refused before anything is
+// written, and the input digests must be byte-identical afterwards.
+// ---------------------------------------------------------------------------
+
+function digest(path: string): string {
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
+}
+
+/** One inspection's two inputs, on disk, with their digests recorded. */
+interface AliasFixture {
+  produced: Exported
+  pngPath: string
+  expectedPath: string
+  digests: { png: string; expected: string }
+}
+
+async function aliasFixture(): Promise<AliasFixture> {
+  const produced = await exported()
+  const pngPath = writeArtifact(produced.bytes, '.png')
+  const expectedPath = writeArtifact(produced.serialized, '.expected.json')
+  return { produced, pngPath, expectedPath, digests: { png: digest(pngPath), expected: digest(expectedPath) } }
+}
+
+/** Assert nothing was written: both input digests still match the recorded ones. */
+function expectInputsIntact(fixture: AliasFixture): void {
+  expect(digest(fixture.pngPath)).toBe(fixture.digests.png)
+  expect(digest(fixture.expectedPath)).toBe(fixture.digests.expected)
+}
+
+/** A hard link next to its original; skipped on a client that cannot create one. */
+function tryHardLink(target: string, name: string): string | null {
+  const path = join(directory, name)
+  try {
+    linkSync(target, path)
+    return path
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A symbolic link to a target in the same directory; `null` when the client
+ * cannot create one.
+ *
+ * The target is relative and the link is created without an explicit type flag:
+ * that is the form an account without the symlink privilege can create, and the
+ * form the committed CLI resolves.
+ */
+function trySymlink(target: string, name: string): string | null {
+  const path = join(directory, name)
+  try {
+    symlinkSync(basename(target), path)
+    return path
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A link name for the input file itself, or `null` when this host cannot
+ * create one.
+ *
+ * A symbolic link is created where the account may; otherwise a directory
+ * junction to the input's own directory is created, so `<alias>/<name>` is the
+ * input file — an unprivileged reparse point that `realpathSync` resolves to
+ * the same real path, exactly as it resolves a symbolic link.
+ */
+function tryLinkName(target: string, name: string): string | null {
+  const relativeLink = trySymlink(target, name)
+  if (relativeLink !== null) return relativeLink
+  const aliasDirectory = join(directory, `${name}-dir`)
+  try {
+    if (process.platform === 'win32') {
+      const result = spawnSync('cmd', ['/c', 'mklink', '/J', aliasDirectory, dirname(target)], { encoding: 'utf8', windowsHide: true })
+      if (result.status !== 0) return null
+    } else {
+      symlinkSync(dirname(target), aliasDirectory, 'dir')
+    }
+    return join(aliasDirectory, basename(target))
+  } catch {
+    return null
+  }
+}
+
+/** What the CLI entry's identity probe reports for one path. */
+interface AliasProbe {
+  probe: string[]
+  targets: { path: string; sameFile: boolean }[]
+  staleness: { spelled: boolean; resolved: boolean } | null
+}
+
+/**
+ * Ask the committed entry how it identifies `probePath` relative to the
+ * fixture's two inputs, without writing anything.
+ *
+ * The probe exists so a vector can be proven on a host that cannot create that
+ * kind of alias: `sameFile` is exactly the decision the port's write guard makes.
+ * When `evidencePath` is given, the report also says whether that spelling is
+ * the probed path as written (`spelled`) or only as a resolved file (`resolved`).
+ */
+function aliasProbe(fixture: AliasFixture, probePath: string): AliasProbe {
+  const result = runCli(
+    ['--png', fixture.pngPath, '--expect-snapshot', fixture.expectedPath, '--chart-id', fixture.produced.chartId],
+    { MKOBI_INSPECT_ALIAS_PROBE: probePath },
+  )
+  expect(result.code, `${result.stdout}${result.stderr}`).toBe(0)
+  return JSON.parse(result.stdout) as AliasProbe
+}
+
+/** Whether this temporary volume treats two case-differing names as one file. */
+function withCaseInsensitiveVolume(): boolean {
+  const probe = 'CaseProbe.txt'
+  writeFileSync(join(directory, probe), 'probe', 'utf8')
+  try {
+    return readFileSync(join(directory, probe.toLowerCase()), 'utf8') === 'probe'
+  } catch {
+    return false
+  }
+}
+
+describe('inspectManagedChartPng evidence destinations', () => {
+  it('refuses the inspected PNG as the evidence destination through the callable', async () => {
+    const fixture = await aliasFixture()
+    const report = inspectManagedChartPng({
+      pngPath: fixture.pngPath,
+      expectedSnapshotPath: fixture.expectedPath,
+      expectedChartId: fixture.produced.chartId,
+      evidencePath: fixture.pngPath,
+    }, NODE_FILES)
+
+    expect(report.outcome).toBe('refusal')
+    expect(report.reason).toBe('evidence_aliases_input')
+    expect(report.message).toContain('the inspected PNG')
+    // The evidence never reached the file: the PNG still has its original bytes.
+    expectInputsIntact(fixture)
+    expect(readFileSync(fixture.pngPath).equals(Buffer.from(fixture.produced.bytes))).toBe(true)
+  })
+
+  it('refuses the expected snapshot as the evidence destination through the callable', async () => {
+    const fixture = await aliasFixture()
+    const report = inspectManagedChartPng({
+      pngPath: fixture.pngPath,
+      expectedSnapshotPath: fixture.expectedPath,
+      expectedChartId: fixture.produced.chartId,
+      evidencePath: fixture.expectedPath,
+    }, NODE_FILES)
+
+    expect(report.reason).toBe('evidence_aliases_input')
+    expect(report.message).toContain('the inspected expectation')
+    expectInputsIntact(fixture)
+  })
+
+  it('refuses the identical alias before an artifact refusal is even classified', async () => {
+    const fixture = await aliasFixture()
+    // A chart id the artifact does not claim would make the run a refusal on its
+    // own; the alias verdict wins, and nothing is written.
+    const report = inspectManagedChartPng({
+      pngPath: fixture.pngPath,
+      expectedSnapshotPath: fixture.expectedPath,
+      expectedChartId: 'chart-H2-9.9',
+      evidencePath: fixture.pngPath,
+    }, NODE_FILES)
+
+    expect(report.reason).toBe('evidence_aliases_input')
+    expectInputsIntact(fixture)
+  })
+
+  it('refuses the alias in the port when the callable is bypassed with a spelling-only difference', async () => {
+    const fixture = await aliasFixture()
+    // The callable sees a different string, so the port must decide identity.
+    const relativeAlias = relative(process.cwd(), fixture.pngPath)
+
+    expect(() => NODE_FILES.writeText(relativeAlias, '{}', [
+      { path: fixture.pngPath, role: InspectionInputRoles.Artifact },
+    ])).toThrow(expect.objectContaining({ code: 'evidence_aliases_input' }))
+    expectInputsIntact(fixture)
+  })
+
+  it('refuses a relative path, a symbolic link and a hard link that resolve to the same PNG', async () => {
+    const fixture = await aliasFixture()
+    const inputs = [
+      { path: fixture.pngPath, role: InspectionInputRoles.Artifact },
+      { path: fixture.expectedPath, role: InspectionInputRoles.Expectation },
+    ]
+    const relativeAlias = relative(process.cwd(), fixture.pngPath)
+    expect(() => NODE_FILES.writeText(relativeAlias, '{}', inputs)).toThrow(expect.objectContaining({ code: 'evidence_aliases_input' }))
+    expectInputsIntact(fixture)
+
+    const hardLinkAlias = tryHardLink(fixture.pngPath, 'input-hardlink.png')
+    expect(hardLinkAlias, 'the temporary volume supports hard links').not.toBeNull()
+    expect(() => NODE_FILES.writeText(hardLinkAlias as string, '{}', inputs)).toThrow(expect.objectContaining({ code: 'evidence_aliases_input' }))
+    // The hard link still names the untouched inode.
+    expect(digest(hardLinkAlias as string)).toBe(fixture.digests.png)
+
+    // A symbolic link to the PNG is another name for the same file. The CLI
+    // entry resolves it before the callable sees the spelling, so its refusal
+    // is asserted through the entry in the CLI test below.
+    const symlinkAlias = trySymlink(fixture.pngPath, 'input-link.png')
+    if (symlinkAlias !== null) {
+      expect(() => NODE_FILES.writeText(symlinkAlias, '{}', inputs)).toThrow(expect.objectContaining({ code: 'evidence_aliases_input' }))
+      expectInputsIntact(fixture)
+    }
+  })
+
+  it('refuses the alias through the callable when only the port can resolve it', async () => {
+    const fixture = await aliasFixture()
+    // The callable compares spellings; a relative spelling reaches the port,
+    // which refuses it. The callable converts that typed port refusal into its
+    // own report instead of raising.
+    const relativeAlias = relative(process.cwd(), fixture.pngPath)
+    const report = inspectManagedChartPng({
+      pngPath: fixture.pngPath,
+      expectedSnapshotPath: fixture.expectedPath,
+      expectedChartId: fixture.produced.chartId,
+      evidencePath: relativeAlias,
+    }, NODE_FILES)
+    expect(report.outcome).toBe('refusal')
+    expect(report.reason).toBe('evidence_aliases_input')
+    expectInputsIntact(fixture)
+  })
+
+  it('refuses a case-differing spelling of an input where the filesystem ignores case', async () => {
+    const fixture = await aliasFixture()
+    // An ASCII spelling, so the case flip is a real difference on any volume.
+    const spelled = join(directory, 'Artifact.png')
+    writeFileSync(spelled, Buffer.from(fixture.produced.bytes))
+    const caseAlias = join(directory, 'artifact.png')
+    expect(caseAlias).not.toBe(spelled)
+    const caseFixture: AliasFixture = {
+      ...fixture,
+      pngPath: spelled,
+      digests: { png: digest(spelled), expected: fixture.digests.expected },
+    }
+    const probe = aliasProbe(caseFixture, caseAlias)
+    if (!probe.targets[0].sameFile) {
+      // A case-sensitive volume really has two files here, so there is no alias
+      // to refuse. The probe reports that fact through the same rule the port
+      // applies, rather than the test asserting a pass for the wrong reason.
+      expect(withCaseInsensitiveVolume()).toBe(false)
+      return
+    }
+    // The callable's own guard is exact-path only, so a case-differing spelling
+    // reaches the port, which resolves both names to one file.
+    const report = inspectManagedChartPng({
+      pngPath: caseFixture.pngPath,
+      expectedSnapshotPath: caseFixture.expectedPath,
+      expectedChartId: caseFixture.produced.chartId,
+      evidencePath: caseAlias,
+    }, NODE_FILES)
+    expect(report.reason).toBe('evidence_aliases_input')
+    expectInputsIntact(caseFixture)
+    // And the port refuses it even if the callable is bypassed.
+    expect(() => NODE_FILES.writeText(caseAlias, '{}', [{ path: spelled, role: InspectionInputRoles.Artifact }]))
+      .toThrow(expect.objectContaining({ code: 'evidence_aliases_input' }))
+    expectInputsIntact(caseFixture)
+  })
+
+  it('writes a distinct evidence file and leaves the artifact untouched', async () => {
+    const fixture = await aliasFixture()
+    const evidencePath = join(directory, 'distinct-evidence.json')
+    const report = inspectManagedChartPng({
+      pngPath: fixture.pngPath,
+      expectedSnapshotPath: fixture.expectedPath,
+      expectedChartId: fixture.produced.chartId,
+      evidencePath,
+    }, NODE_FILES)
+
+    expect(report.outcome).toBe('pass')
+    expect(JSON.parse(readFileSync(evidencePath, 'utf8'))).toMatchObject({ outcome: 'pass', width_px: 16, height_px: 16 })
+    expectInputsIntact(fixture)
+  })
+
+  it('overwrites a previous evidence file that is not an input, and a new file in an existing directory', async () => {
+    const fixture = await aliasFixture()
+    const evidencePath = join(directory, 'rewritten-evidence.json')
+    writeFileSync(evidencePath, '{"outcome":"stale"}\n', 'utf8')
+    const newDirectory = join(directory, 'out')
+    mkdirSync(newDirectory)
+    const newEvidencePath = join(newDirectory, 'evidence.json')
+
+    const input = {
+      pngPath: fixture.pngPath,
+      expectedSnapshotPath: fixture.expectedPath,
+      expectedChartId: fixture.produced.chartId,
+    }
+    expect(inspectManagedChartPng({ ...input, evidencePath }, NODE_FILES).outcome).toBe('pass')
+    expect(inspectManagedChartPng({ ...input, evidencePath: newEvidencePath }, NODE_FILES).outcome).toBe('pass')
+    expect(JSON.parse(readFileSync(evidencePath, 'utf8'))).toMatchObject({ outcome: 'pass' })
+    expect(JSON.parse(readFileSync(newEvidencePath, 'utf8'))).toMatchObject({ outcome: 'pass' })
+    expectInputsIntact(fixture)
+  })
+
+  it('refuses the alias through the committed CLI entry on every vector, and keeps the input bytes', async () => {
+    const fixture = await aliasFixture()
+    const relativeAlias = relative(process.cwd(), fixture.pngPath)
+    const hardLinkAlias = tryHardLink(fixture.pngPath, 'cli-input-hardlink.png')
+    expect(hardLinkAlias, 'the temporary volume supports hard links').not.toBeNull()
+    // A symbolic-link name for the PNG, created as a real symlink where the
+    // account may, and as an equivalent junction reparse point where it may not.
+    const symlinkAlias = tryLinkName(fixture.pngPath, 'cli-input-link')
+    expect(symlinkAlias, 'this host can create a link name for a file').not.toBeNull()
+
+    const vectors = [
+      { vector: 'identical', evidence: fixture.pngPath },
+      { vector: 'relative', evidence: relativeAlias },
+      { vector: 'symlink', evidence: symlinkAlias as string },
+      { vector: 'hard-link', evidence: hardLinkAlias as string },
+      { vector: 'expectation', evidence: fixture.expectedPath },
+    ]
+    for (const { vector, evidence } of vectors) {
+      const result = runCli(['--png', fixture.pngPath, '--expect-snapshot', fixture.expectedPath, '--chart-id', fixture.produced.chartId, '--evidence', evidence])
+      expect(result.code, `${vector}: ${result.stdout}${result.stderr}`).toBe(1)
+      const stderr = `${result.stderr}${result.stdout}`
+      expect(stderr, vector).toMatch(/evidence_aliases_input/)
+      expect(digest(fixture.pngPath), vector).toBe(fixture.digests.png)
+      expect(digest(fixture.expectedPath), vector).toBe(fixture.digests.expected)
+    }
+    // The link name still resolves to the untouched PNG.
+    expect(digest(symlinkAlias as string)).toBe(fixture.digests.png)
+    // The very file the CLI was asked to overwrite is still a passing artifact.
+    const pass = runCli(['--png', fixture.pngPath, '--expect-snapshot', fixture.expectedPath, '--chart-id', fixture.produced.chartId])
+    expect(pass.stdout).toContain('outcome=pass')
+  })
+
+  it('writes a distinct evidence file through the committed CLI entry', async () => {
+    const fixture = await aliasFixture()
+    const evidencePath = join(directory, 'cli-distinct.json')
+    const result = runCli(['--png', fixture.pngPath, '--expect-snapshot', fixture.expectedPath, '--chart-id', fixture.produced.chartId, '--evidence', evidencePath])
+
+    expect(result.code, `${result.stdout}${result.stderr}`).toBe(0)
+    expect(JSON.parse(readFileSync(evidencePath, 'utf8'))).toMatchObject({ outcome: 'pass' })
+    expectInputsIntact(fixture)
+  })
+})
+
 describe('embeddedChartId', () => {
   it('reads the declared chart id of a well-formed snapshot', () => {
     // The projection serializes its own metadata object, so the id is at the root.
@@ -659,9 +1045,11 @@ describe('independent oracle', () => {
 
   it('imports only its own files and the one node builtin it needs', () => {
     // Relative imports carry the .ts suffix: Node's type stripping resolves
-    // specifiers verbatim, so the CLI entry needs them.
-    const allowed = new Set(['node:crypto', './inspectionEvidence.ts', './pngChunks.ts'])
-    for (const file of ['png/pngChunks.ts', 'png/inspectionEvidence.ts', 'png/inspectManagedChartPng.ts']) {
+    // specifiers verbatim, so the CLI entry needs them. `inspectionInputs.ts`
+    // is the inspection surface's own alias vocabulary (task 091): it has no
+    // production import either.
+    const allowed = new Set(['node:crypto', './inspectionEvidence.ts', './pngChunks.ts', '../inspectionInputs.ts'])
+    for (const file of ['png/pngChunks.ts', 'png/inspectionEvidence.ts', 'png/inspectManagedChartPng.ts', 'inspectionInputs.ts']) {
       for (const specifier of importSpecifiers(read(file))) {
         expect(allowed.has(specifier)).toBe(true)
       }
