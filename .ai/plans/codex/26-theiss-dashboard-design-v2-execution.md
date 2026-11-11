@@ -38,7 +38,7 @@ Earlier records also describe Auditor, Researcher, Planner, Implementor and Vali
 
 ## Numbered implementation queue
 
-Use the [active YAML queue](../../tasks/todo/) for task contracts and the [archive](../../tasks/done/) for accepted task evidence. The [roadmap](theiss-roadmap.md) maps open tasks to milestones and controls dispatch priorities. The [batch plan](../38-theiss-acceptance-preparation-batch-081-088.md) records execution order for the shared harness and Docker resources.
+Use the [active YAML queue](../../tasks/todo/) for task contracts and the [archive](../../tasks/done/) for task delivery records and Codex acceptance annotations. The [roadmap](theiss-roadmap.md) maps open tasks to milestones and controls dispatch priorities. The [batch review](39-theiss-batch-081-088-review.md) records corrective execution order and shared-file constraints.
 
 ### Codex gate register
 
@@ -536,7 +536,6 @@ title: Capture immutable authorized snapshots for callable exports
 type: implementation
 status: delivered
 depends_on: [THEISS-B06-A0, DV2-3-VERIFY]
-blocked_by: [Independent DV2-4A preflight]
 risk_level: high
 semantic_targets:
   - frontend/src/features/dashboards/model/managedDashboardExport.ts::captureManagedExportSnapshot, exportManagedChartPng, exportManagedDashboardPdf (add)
@@ -563,7 +562,6 @@ title: Render bounded Plotly figures and write managed PNG metadata
 type: implementation
 status: delivered
 depends_on: [DV2-4A]
-blocked_by: [Independent DV2-4B preflight]
 risk_level: high
 semantic_targets:
   - frontend/src/features/dashboards/ui/charts/managedChartExportRenderer.ts (add Plotly image adapter)
@@ -588,7 +586,6 @@ title: Plan readable pages and compose full V2 dashboard PDF bytes
 type: implementation
 status: delivered
 depends_on: [DV2-4B]
-blocked_by: [Independent DV2-4C preflight]
 risk_level: high
 semantic_targets:
   - frontend/src/features/dashboards/model/managedDashboardPdfPlan.ts::planManagedPdfPages (add pure page plan)

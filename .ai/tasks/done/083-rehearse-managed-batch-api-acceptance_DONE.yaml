@@ -130,7 +130,9 @@ implementation:
     other_fixtures_preserved: true
 
 codex_review:
-  reviewed_candidate: 8d82917b plus recorded working-tree corrections
-  verdict: validation_in_progress
+  reviewed_candidate: e76ae9a2
+  verdict: accepted_preparation
   evidence_reference: .ai/plans/codex/39-theiss-batch-081-088-review.md
-  scope: API and worker rehearsal only. The independent worker-ordering rerun is pending.
+  scope: Public API and worker rehearsal, including the cleanup correction committed as e76ae9a2. The
+    independent selection including later worker tests passed 625 tests. Browser acceptance remains
+    open.

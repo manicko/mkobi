@@ -4,6 +4,9 @@ title: Add audit logging for user creation
 
 status: pending
 
+# Required for roadmap work. Use the exact milestone ID and link this task from its row.
+# roadmap_milestone: <milestone ID>
+
 # ── Risk assessment (for potentially disruptive tasks) ──
 # If the task is capable of breaking existing behavior, set status to blocked
 # and create a prerequisite research task (Step 7.5 in plan-tasks.md):
@@ -78,6 +81,7 @@ acceptance_criteria:
   - audit log created
   - no transaction rollback issues
   - tests pass
+# For roadmap work, identify the acceptance evidence this task contributes.
 
 # For simple tasks (single function, trivial/small effort, low risk):
 # verification is INLINE — implementor runs tests_to_run and checks
@@ -98,6 +102,9 @@ title: Verify — <implementation task title>
 type: verification
 
 status: pending
+
+# Required for roadmap work. Use the exact milestone ID and link this task from its row.
+# roadmap_milestone: <milestone ID>
 
 depends_on:
   - task_XXX_implementation_task

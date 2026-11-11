@@ -1,5 +1,7 @@
 # Theiss acceptance preparation — batch 081–088
 
+Historical execution record. The [Codex acceptance review](codex/39-theiss-batch-081-088-review.md) reopens 081, 082, 085, 086 and 088 and governs corrective dispatch. The progress log below records implementation reports.
+
 Batch execution plan created 2026-11-10 from [audit-081-088](../tmp/audit-081-088.md)
 (verified at HEAD `3204e0d5`, branch `feat/react`). Use the [Theiss roadmap](codex/theiss-roadmap.md)
 for milestone status and blockers. This plan sequences the batch from
@@ -37,11 +39,11 @@ serializes shared files and Docker capacity. The YAML dependency edges are:
 |---|---|---|---|---|---|
 | 1 | [081](../tasks/todo/081-verify-effective-presentation-row-budget.yaml) | Reconcile the row-cap evidence for `G-PRESENTATION`. Shares the probe and fixture with 082, so land first in this batch. | implementation | disposable project (two-origin proof) | high |
 | 2 | [082](../tasks/todo/082-stage-owned-browser-acceptance-fixture.yaml) | Recreates the 079 handoff into a staged browser target; shares the probe+fixture with 081, so it must serialize after 081 to avoid concurrent edits. | verification | disposable project | high |
-| 3 | [083](../tasks/todo/083-rehearse-managed-batch-api-acceptance.yaml) | Independent of 081/082 files (batch API + worker); placed here so B06 evidence lands while 088's candidate prep is still scoped. | verification | disposable project | high |
+| 3 | [083](../tasks/done/083-rehearse-managed-batch-api-acceptance_DONE.yaml) | Independent of 081/082 files (batch API + worker); placed here so B06 evidence lands while 088's candidate prep is still scoped. | verification | disposable project | high |
 | 4 | [088](../tasks/todo/088-rehearse-compatible-package-rollback.yaml) | Package preview/apply + rollback rehearsal; shares no file with 081–083 but needs Docker capacity → keep it last of the Docker-heavy group. | verification | disposable project | high |
-| 5 | [087](../tasks/todo/087-generate-private-sizing-inventory-manifest.yaml) | Sizing-CLI inventory generator; touches only `theiss_sizing_cli.py` (080 is done); no overlap with the Docker group. De-Dock the host between the two Docker waves. | implementation | host-native (synthetic files) | medium |
+| 5 | [087](../tasks/done/087-generate-private-sizing-inventory-manifest_DONE.yaml) | Sizing-CLI inventory generator; touches only `theiss_sizing_cli.py` (080 is done); no overlap with the Docker group. De-Dock the host between the two Docker waves. | implementation | host-native (synthetic files) | medium |
 | 6 | [086](../tasks/todo/086-make-offline-wheel-verification-bootstrap-runnable.yaml) | Offline wheel verifier doc + preflight dry run; one throwaway `--network none` container; independent of 087. Doc edit must precede 087 if both touch `docs/06-backend/testing.md`. | implementation | single throwaway container | medium |
-| 7 | [084](../tasks/todo/084-inspect-dashboard-png-acceptance-artifacts.yaml) | Host-native PNG inspection; no Python overlap; lighter than 085. | implementation | host-native (npm/vitest) | medium |
+| 7 | [084](../tasks/done/084-inspect-dashboard-png-acceptance-artifacts_DONE.yaml) | Host-native PNG inspection; no Python overlap; lighter than 085. | implementation | host-native (npm/vitest) | medium |
 | 8 | [085](../tasks/todo/085-inspect-dashboard-pdf-acceptance-artifacts.yaml) | Host-native PDF inspection; heaviest research (Poppler invocation on Windows); last so its research can absorb any earlier slippage. | implementation | host-native (npm + optional Poppler) | medium |
 
 Order rationale in one line: **the only defect-revealing task first (081), its
@@ -148,8 +150,8 @@ through `.\Makefile.ps1 test-select …`; the Windows host cannot run `import ma
   (market/structure) and combined totals; the recorded decision
   (cap-mismatch vs service-defect) with the reproduction command; and, if a defect,
   the minimal reproduction for Codex.
-- **Status:** `pending`
-- **Agent notes:** _(empty)_
+- **Status:** `done` (commit `bdc07e41`)
+- **Agent notes:** Reconciler added as `_require_row_budget_contract` (five clauses) plus `_require_limited_combined`; effective cap attested by the manifest, recommended/scoped/effective/configured recorded separately. Verdict: **cap/build mismatch, not a service defect** — the 079 combined record is the pre-`40017a69` running-total semantic (limited charts carry rows), refused under both 42 and 45. Research established HEAD cannot exceed `max_rows_total` (`research-081-row-budget-contract.md`). No `src/mkobi/**` change. 186 passed / 1 pre-existing skip; no live two-origin proof — the `test-app` image has no Docker CLI, so the recorded 079 figures were used as synthetic input. Stale `gate-handoff-20261109-49eeeb39/` not used. — [081]
 
 ### 4.2 — 082 Stage the owned presentation target for browser acceptance
 
@@ -179,8 +181,16 @@ through `.\Makefile.ps1 test-select …`; the Windows host cannot run `import ma
 - **Acceptance evidence to return:** exact revision and synthetic dashboard URLs for
   Codex; expected centres and viewport checks; bounded lifetime or owned cleanup
   command; the handoff artifact path; teardown + absent-network proof.
-- **Status:** `pending`
-- **Agent notes:** _(empty)_
+- **Status:** `done` (commit `48728c01`, follow-up `59a8ff42` in §4.2b)
+- **Agent notes:** Staging module `theiss_v2_browser_stage.py` plus a 9-check test. Live run on disposable project `mkobi-082-stage` at `http://127.0.0.1:18100` (`mkobi/app:local`, working tree `fc1a1cae`, bundle `sha256 fc7fd822…`); five routes (login, dashboards, owned, retained V1, unmanaged) all 200 `text/html`; G11 centres and 1280×720 / 390×844 viewports recorded. Handoff `.ai/tmp/082-live/browser-handoff.json`, schema `mkobi.theiss.v2.presentation-handoff/v1`, lifetime 120 min. Teardown `down -v --remove-orphans` exit 0; independent `network/volume/ps` filter empty; `mkobi`/`mkobi-test` untouched. Two live defects found and fixed (compose `--env-file` only interpolates → inline credentials; init-scripts mount now absolute). Browser usability does **not** depend on 081's row-budget work. — [082]
+
+### 4.2b — 082 cross-test defect (follow-up)
+
+- **Symptom:** `test_theiss_v2_browser_stage` starts a loopback uvicorn whose lifespan runs `DatabaseStarter.startup()` against the suite's global engine from a second event loop. Run after any DB-using module it kills pytest (`RuntimeError: … attached to a different loop` → `Startup failed after teardown`); it passes only when first or run alone, which is why 083's selection had to exclude it.
+- **Required fix:** the 082 stage must not let the browser-side lifespan recreate the database — either drive the fixture through ASGITransport and serve only the static bundle over the socket, or ensure the lifespan never runs `recreate_test_database` under the test tier. It must pass in a full-suite ordering, not only in isolation.
+- **Status:** `done` (`59a8ff42`)
+- **Fix:** kept the real loopback socket (the browser origin is part of the stage contract) and set `server.config.lifespan = "off"` on the 082 `live_origin`, so the application startup hook — and therefore `recreate_test_database` — never runs. Two regression tests pin it: the served app never logs `Initializing application...`, and the `environment == TEST or recreate_test_db` mechanism is asserted so the guard fails with its reason. A second ordering defect in the 083 fixture (shared pooled engine across loops) was fixed in the same commit with a `NullPool` factory. Evidence: `-k "theiss_v2 or managed_batch"` **283 passed / 3 skipped without `--ignore`**; full `tests/dashboard_packages` 1083 passed / 3 skipped; full `tests/` 3005 passed / 13 skipped / 5 failed.
+- **Reported for Codex, not fixed:** (i) `DatabaseStarter.startup()` recreates the database whenever `ENV=test`, so `RECREATE_TEST_DB` is decorative in the test tier and any second process reaching `startup()` drops the DB underneath others; (ii) `ensure_admin_user` runs before that recreation, so a bootstrap admin never survives a test-tier startup. Also pre-existing: 5 `TestReconcilerLoop` failures only in full-suite ordering in `tests/test_data_worker.py`.
 
 ### 4.3 — 083 Rehearse B06 publication, overlap and reset through the public API
 
@@ -208,8 +218,8 @@ through `.\Makefile.ps1 test-select …`; the Windows host cannot run `import ma
 - **Acceptance evidence to return:** sanitized counts, statuses, revisions and the
   exact public commands for the B06 handoff; permission check; teardown + absent-network
   proof.
-- **Status:** `pending`
-- **Agent notes:** _(empty)_
+- **Status:** `done` (commits `7796d1f2` docs, `97d3201e` code)
+- **Agent notes:** First attempt blocked on a harness defect: the loopback-uvicorn lifespan calls `DatabaseStarter.startup()`, which recreates the database whenever `ENV=test`, wiping the seeded admin. Root cause documented in `research-083-harness-blocker.md`. Reworked to `httpx.ASGITransport` over `mkobi.main.app` (no lifespan), admin seeded with `hash_password` + genuine `POST /auth/login`, and `run_ingestion_batch` awaited inline (never a worker thread). Evidence: two members completed (source 4 / eligible 4 / aggregate 44, revision 1, 11 charts); overlap Cancel held revision 1→1; overlap Load applied tuple (g=1, wr=1), revision 1→2; Clear set `reset_epoch` 0→1, revision 2→3 and a stale request returned 409 `DASHBOARD_PACKAGE_GENERATION_CONFLICT`. Confirmed in a live disposable `mkobi-083-batch` project with the real `rq-worker`; teardown and absent-network proof clean. Also corrected the stale `status: blocked` header in the 024 DONE record. The cross-test defect it exposed is closed in §4.2b. — [083]
 
 ### 4.4 — 088 Rehearse compatible activation and rollback on synthetic data
 
@@ -236,8 +246,8 @@ through `.\Makefile.ps1 test-select …`; the Windows host cannot run `import ma
 - **Acceptance evidence to return:** sanitized evidence + exact commands for the
   eventual same-build candidate rehearsal; the compatibility/rollback assertions with
   observed identities; teardown + absent-network proof.
-- **Status:** `pending`
-- **Agent notes:** _(empty)_
+- **Status:** `done` (commit `823dc740`)
+- **Agent notes:** `theiss_v2_package_rollback.py` (transport-agnostic `PackageApi` over the public preview/apply routes) plus an `mkobi-088-candidate` stage module and 12 ASGITransport integration tests. Identities recorded before apply: frozen V1 `dfb63bdc…b57` / data contract `51c1ae87…52c0`, revision 1, epoch 0, published `null`, 11 chart runtime ids + 1 layout id. Forward: acknowledgement not required, revision 1→2, contract unchanged, epoch 0, published 1, all identities retained. Reverse: revision restored, V1-shaped request 200 (V2 refused 422). Fences: stale 409 `DASHBOARD_PACKAGE_GENERATION_CONFLICT`, prepared batch at revision 1 fails after apply leaving published revision and rows unchanged. Live `mkobi-088-candidate` came up healthy and reproduced the create/re-apply/switch/422/409 sequence; teardown and absent-network proof clean. Artifact states explicitly: synthetic data only, no production activation, no release authorization, no gates closed. `-k "theiss_v2 or managed_batch"` 295 passed / 3 skipped (baseline 283 + 12). — [088]
 
 ### 4.5 — 087 Generate the private sizing input inventory
 
@@ -260,8 +270,8 @@ through `.\Makefile.ps1 test-select …`; the Windows host cannot run `import ma
 - **Acceptance evidence to return:** the generated entries **round-trip** through
   existing `SizingRunManifest` validation and staged-byte verification; the focused
   synthetic test results.
-- **Status:** `pending`
-- **Agent notes:** _(empty)_
+- **Status:** `done` (commit `e2e83d74`)
+- **Agent notes:** Generator added to `theiss_sizing_cli.py` — `generate_inventory`, `write_private_draft`, `build_manifest`, `inventory_main`, with `InventoryRefusal`, `InventoryBounds` and shared `MAX_MANIFEST_INPUTS`. 61 new behaviour tests in `test_theiss_sizing_inventory.py`. Round-trip proven three ways: draft → `SizingRunManifest.model_validate` with `ordered_contents_digest` equality, existing `verify_inputs` staged-byte acceptance (same-size replacement → `digest_mismatch`), and a real `prepare_capacity` run returning `COMPLETE` with the draft digest. Refusals exercised: ordering, duplicates (incl. symlink alias), escapes (`..`, absolute, drive, backslash, symlink out, `.`, `//`), replacement (`digest_mismatch`, `draft_replaced`), ceilings (member/total/production, plus `0`/negative/`inf`/`nan` → `invalid_bound`), deadline (past and mid-walk). Proven: every open is `rb`, `glob`/`rglob`/`iterdir` raise if consulted, and the brief carries only counts/digests. `-k sizing` 64 → 125 passed; docs subsection added additively. — [087]
 
 ### 4.6 — 086 Make the offline wheel verifier invocation executable
 
@@ -289,8 +299,8 @@ through `.\Makefile.ps1 test-select …`; the Windows host cannot run `import ma
   `--network none` container rather than failing import/`uv` startup).
 - **Acceptance evidence to return:** the corrected doc section; the bootstrap proof
   transcript; the dry-run output for each synthetic case; confirmed no download needed.
-- **Status:** `pending`
-- **Agent notes:** _(empty)_
+- **Status:** `done` (commit `ea05f0ca`)
+- **Agent notes:** `--dry-run` preflight added to `theiss_installed_release_check.py` (typed `DryRunPreflight` codes, `mkobi.release-dry-run/v1` document) plus `bootstrap_command`, which is the documented argv, and a doc↔builder parity test so the doc cannot drift from the code. The doc example was replaced in place with a pinned-digest invocation (`python:3.12-slim-bookworm@sha256:54c85f3c…`), `--network none --read-only`, explicit `--workdir`, read-only source and wheelhouse mounts, a writable owned evidence path and a bounded stop timeout. Proof inside real `--network none` containers: complete `ok`; missing → `wheels_missing`; tampered → `wheels_mismatched`; the full run reached the real preflight and failed only with the bounded `uv.lock` gap list — not an import/`uv` error. No download; no container left behind. `-k "installed_release or wheelhouse"` 190 → 203 passed. One recorded behaviour change: `_DIGEST_IMAGE` now accepts Docker's valid `name:tag@sha256:<digest>` form. — [086]
 
 ### 4.7 — 084 Inspect real dashboard PNG export artifacts headlessly
 
@@ -314,8 +324,8 @@ through `.\Makefile.ps1 test-select …`; the Windows host cannot run `import ma
   internal-detail checks.
 - **Acceptance evidence to return:** the inspection entry-point location; test results;
   a sample sanitized pass/refusal record naming digest + dimensions.
-- **Status:** `pending`
-- **Agent notes:** _(empty)_
+- **Status:** `done` (commit `5840c67d`)
+- **Agent notes:** Codec extracted to `inspection/png/pngChunks.ts` (typed bails instead of `expect()`, plus the missing IEND/length guards); callable `inspectManagedChartPng` in `inspection/png/inspectManagedChartPng.ts`; CLI `frontend/scripts/inspect-managed-chart-png.mjs` via `npm run inspect:png` (0 pass / 1 refusal / 3 usage). `managedPngMetadata.ts` untouched; the twin asserts both import allow-lists, so the oracle stays independent of the writer. Evidence is digest, byte count and IHDR dimensions only. 21 inspector tests cover pass plus corrupt CRC, duplicate metadata, snapshot mismatch and chart-ID mismatch, each through the real CLI. Baseline 1088 frontend tests pass; `eslint` and `npm run build` clean. The tests caught three real defects during implementation (decoder walking past IEND, `chart_id` read from the wrong level of the projection, missing `.ts` suffix under Node type stripping). — [084]
 
 ### 4.8 — 085 Inspect dashboard PDF acceptance artifacts headlessly
 
@@ -340,8 +350,8 @@ through `.\Makefile.ps1 test-select …`; the Windows host cannot run `import ma
   assertions, not internal-detail checks.
 - **Acceptance evidence to return:** the inspection command/callable and its
   tool-detection behavior; test results; separated metrics/font/layout evidence.
-- **Status:** `pending`
-- **Agent notes:** _(empty)_
+- **Status:** `done` (commit `8d82917b`)
+- **Agent notes:** `inspection/pdf/` splits the work into a toolchain probe, Poppler output parsers, inline-info and expectation readers, the callable `inspectManagedDashboardPdf`, and the `.mjs` entry (`npm run inspect:pdf`, plus `fixture:pdf`). Exit codes: 0 pass / 1 artifact defect / 2 typed unavailable / 3 usage. **Typed-unavailable is demonstrated on this host**, where Poppler really is absent: `outcome=unavailable tool=pdfinfo cause=tool_missing`, exit 2, every check `skipped`, and a stale `MKOBI_POPPLER_BIN` demoted to the same verdict — no `pass` is ever emitted. Four defect classes verified against recorded tool output on a real 4-page A3 artifact: page-count mismatch, missing/non-embedded font, clipped and missing label, snapshot mismatch/missing. Evidence separates `artifact` / `fonts` / `layout_expected` and is path-based, so the same bytes verify from Vite dev or a production download. `managedDashboardPdf.ts` and the planner are used only by `fixture:pdf` and the twin's fixture builder — never as the oracle. Dashboards suite 617 → 646 passed; `tsc -b`, `eslint .` and `build` clean. Operator action for a real pass: install Poppler or set `MKOBI_POPPLER_BIN`, then record `pdfinfo/pdffonts/pdftotext -v`. — [085]
 
 ## 5. Research / Validator recommendations (Tech Lead decides)
 
@@ -393,3 +403,34 @@ plan 37's gate decisions and §4 above.
 ## 8. Progress log
 
 - 2026-11-10 — roadmap created from audit-081-088.md — [Planner]
+- 2026-11-10 — research: HEAD cannot exceed `max_rows_total`; 079 45/42 is a pre-`40017a69` capture — [Researcher]
+- 2026-11-10 — 081 done, `bdc07e41`, verdict cap/build mismatch — [Implementor]
+- 2026-11-10 — 081 validator: PASS-WITH-NOTES; W-1/W-2 closed in `fc1a1cae`, N2 recorded as AC2-unrun addendum — [Implementor]
+- 2026-11-10 — 082 done, `48728c01`, live staged target + teardown proof — [Implementor]
+- 2026-11-10 — 083 blocked, then root-caused (`DatabaseStarter.startup()` recreates the DB under `ENV=test`) and reworked to ASGITransport — [Researcher]
+- 2026-11-10 — 083 done, `7796d1f2` + `97d3201e`, ASGITransport rehearsal + live `mkobi-083-batch` confirmation — [Implementor]
+- 2026-11-10 — 083 exposed a pre-existing 082 cross-test defect (loopback lifespan recreates the DB from a second loop); logged as §4.2b — [Implementor]
+- 2026-11-10 — §4.2b fixed, `59a8ff42`: 082 lifespan disabled, ordering-independent; 2 findings reported for Codex — [Implementor]
+- 2026-11-10 — 088 done, `823dc740`; 087 done, `e2e83d74`; 086 done, `ea05f0ca`; 084 done, `5840c67d`; 085 done, `8d82917b` — [Implementor]
+- 2026-11-10 — all eight tasks delivered; batch Validator gate next — [Tech Lead]
+- 2026-11-10 — batch Validator: PASS-WITH-NOTES; D-1 (083 rehearsal starved the worker reconciler, mislabelled pre-existing) and D-2 (084 wrong chart id) found — [Validator]
+- 2026-11-10 — D-1 + D-2 fixed, `e76ae9a2`; batch recheck PASS — `-k theiss` 681 passed / 3 skipped, ruff clean — [Validator]
+
+## 9. Batch outcome
+
+All eight tasks delivered. Final gate: **PASS**. No commit touched `src/mkobi/**`; every disposable project was torn down with its network verified absent; all eight DONE records are additive-only.
+
+| Task | Commits | Outcome |
+|---|---|---|
+| 081 | `bdc07e41`, `fc1a1cae` | Cap/build mismatch, not a service defect. AC2 (live two-origin proof) recorded as `not-run` — the `test-app` image has no Docker CLI. **Do not cite 081 as live evidence.** |
+| 082 | `48728c01`, `59a8ff42` | Staged browser target + teardown proof; lifespan guard makes it ordering-independent. |
+| 083 | `7796d1f2`, `97d3201e`, `e76ae9a2` | ASGITransport rehearsal of publish/Cancel/Load/Clear; later fix retired its batches so the worker reconciler is not starved. |
+| 088 | `823dc740` | Compatible V1↔V2 activation and rollback with fences; EI-2 asserted in code. |
+| 087 | `e2e83d74` | Private inventory generator with round-trip and every refusal path. |
+| 086 | `ea05f0ca` | Offline wheel verification is runnable on the pinned image, with a dry run. |
+| 084 | `5840c67d` | Independent PNG inspector; 21 tests across the four defect classes. |
+| 085 | `8d82917b` | Independent PDF inspector; typed-unavailable demonstrated for real on this host. |
+
+**Carried forward for Codex (not fixed here):** `DatabaseStarter.startup()` recreates the database whenever `ENV=test`, and `ensure_admin_user` runs before that recreation — filed as task 089. 081 AC2 remains unrun. 31 pre-existing leftover `bidb_test_*` databases should be dropped before the next full-suite gate. Record figures in the 083/084 DONE files need one cosmetic correction pass (N-2).
+- 2026-11-10 — research: inspectors belong in `frontend/src/features/dashboards/inspection/**` + `.mjs` entries + vitest twin; Poppler absent → typed-unavailable — [Researcher]
+- 2026-11-10 — Codex review through e76ae9a2 reopened 081, 082, 085, 086 and 088. Independent checks passed 625 backend tests and 74 focused frontend tests with one PDF availability failure. Corrective dispatch is in Plan 39.

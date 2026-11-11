@@ -111,3 +111,9 @@ evidence:
     section; no existing line of that document was reworded.
   commit_subject: "feat(theiss): add private sizing inventory generator (087)"
   commit: recorded in the task's single commit with this subject
+
+codex_review:
+  reviewed_candidate: e76ae9a2
+  verdict: accepted_preparation
+  evidence_reference: .ai/plans/codex/39-theiss-batch-081-088-review.md
+  scope: Synthetic inventory generation and manifest round-trip passed in the independent 625-test selection. Real sizing and approved bounds remain open.

@@ -4,6 +4,8 @@ Date: 2026-10-26. Source: [agreed specification](../../problems/01_theiss_real_d
 
 Use the [Theiss roadmap](theiss-roadmap.md) for current milestones, blockers and task alignment. This plan holds the ingestion, reset, B06 workflow and real-data acceptance contracts.
 
+The [081–088 review](39-theiss-batch-081-088-review.md) reopens incomplete presentation, export, bootstrap and rollback evidence and records the next corrective batch. Historical acceptance statements below retain their original candidate scope.
+
 **Design update on 2026-11-05.** [Plan 26](26-theiss-dashboard-design-v2-execution.md) owns the revised managed query, chart presentation and export. The [confirmed design rules](../../problems/02_theiss_dashboard_design_v2_spec.md) supersede this plan's incompatible B04/B05 requirements, including the G03 annual slice and G11's two-year comparison. Carry compatible B05 regression evidence into the new browser gate. Refresh the batch and dashboard integration slices of B06 and B07 against the accepted V2 host and query contract.
 
 ## Controlling context
@@ -74,7 +76,7 @@ Planner's bounded handoff; first block changes no existing HTTP/database/worker/
 ```yaml
 id: THEISS-B01
 title: Add dashboard resource contracts and Theiss canonical preparation
-status: in_progress
+status: complete
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/23-theiss-dashboard-implementation-execution.md

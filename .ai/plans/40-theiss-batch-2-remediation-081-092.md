@@ -639,3 +639,11 @@ self.recreate_test_database()`; `ensure_admin_user()` runs at `:265`, **before**
 ## 8. Progress log
 
 - 2026-11-11 — roadmap created from audit-batch2-081-092.md — [Planner]
+- 2026-11-11 — 092 `35dae2eb` (three host shapes, `.cmd` shim rejected by Node hardening → compiled C# shim; inspection 51/1), 091 `7f8b42a2` (alias matrix, inputs byte-identical, 69/1), 090 `37fa7d81` (12 MiB / 256 KiB / 16,777,216 px, refuses before read, 79/1) — [Implementor]
+- 2026-11-11 — 089 `bee751b0`: `recreate_test_db` is the sole startup reset; admin seeded after it. `-k starter` 77 passed; ordering unit 1235/3 unchanged — [Implementor]
+- 2026-11-11 — 085 `33f35d4e`: Poppler 26.09.0 installed user-scoped; **first genuine end-to-end pass** (exit 0, 4 A3 pages, 9 checks) and it exposed two real parser defects; `pdfInlineInfo` retired; 64 MiB + 256 KiB bounds; inspection 94 passed — [Implementor]
+- 2026-11-11 — 086 `1d387990`: derived image `mkobi-tools@sha256:b73389d3…` recorded; pre-fix OCI failure reproduced; real deadline (`timeout --foreground` + `docker rm -f`) proven (exit 137, container absent); 209 passed — [Implementor]
+- 2026-11-11 — 081 `95e11260` + `c64a9bbf`: live two-origin run proves market 39 / structure 42 / combined 57 under effective 61/15; fixed the recommended-cap regression my own W-1 fix introduced; 191 passed — [Implementor]
+- 2026-11-11 — 082 `6291f3a9` (in-container seam failed: the running server never enters `_load_definition`), then `a3542cd5` corrected it to the 083 pattern — in-process seeding against the staged DB, served over the socket. Retained target at `:18100` until `2026-11-11T21:14:34Z` — [Implementor]
+- 2026-11-11 — 088 `2d1be8eb`: genuine reverse on the same dashboard, revision 2→3, exact-id preservation, both stale-generation fences 409, both prepared-batch fences — [Implementor]
+- 2026-11-11 — all nine delivered; batch Validator gate next — [Tech Lead]

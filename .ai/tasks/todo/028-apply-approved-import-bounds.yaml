@@ -7,8 +7,8 @@ status: blocked
 priority: high
 depends_on: ['027', G-SIZING]
 blocked_by: [G-SIZING]
-source_reference: .ai/plans/codex/23-theiss-dashboard-implementation-execution.md
-source_section: B07-B
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Acceptance evidence
 description: Apply only measured and approved capacity overrides to the B07 environment.
 related_plan: .ai/plans/codex/29-theiss-b07-sizing-gate.md
 files:
