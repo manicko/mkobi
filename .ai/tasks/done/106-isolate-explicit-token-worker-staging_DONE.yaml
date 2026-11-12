@@ -1,0 +1,26 @@
+id: '106'
+title: Isolate staging and queue names when workers inherit one run token
+status: done
+roadmap_milestone: TQ-02
+priority: high
+depends_on: ['105']
+source_reference: .ai/audit/tests/08-test-improvement-plan.md
+source_section: Phase 2B
+files:
+  - path: tests/conftest.py
+  - path: tests/test_config.py
+  - path: docs/06-backend/testing.md
+acceptance_criteria:
+  - Controller and xdist workers with a shared explicit run token use distinct staging roots and owned queue names.
+  - The cleanup containment check refuses sibling prefixes and symlinks outside the resolved owned directory.
+  - A bounded two-worker trial verifies both workers with PostgreSQL and reconciles owned database cleanup.
+  - Preserve serial defaults and record which service-backed files have actually qualified for a parallel trial.
+evidence:
+  commits: [88131ada, cd1f6059]
+  xdist: 125 passed in 56.53 seconds of pytest time with two workers on the isolated PostgreSQL pair.
+  ownership: Controller and both workers used distinct staging roots and queues. Both worker databases were observed and removed. Staging markers were swept.
+  containment: Three Linux checks passed. Windows passed both sibling-prefix checks and skipped the symlink case because the privilege was unavailable.
+  interruption: An intentional pytest KeyboardInterrupt removed the owned database and staging marker and preserved the sibling marker. Abrupt termination was not tested.
+  qualified_files:
+    - tests/dashboard_packages/test_batch_repository.py
+    - tests/dashboard_packages/test_dashboard_query_calculations.py

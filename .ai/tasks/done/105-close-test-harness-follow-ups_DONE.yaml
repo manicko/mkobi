@@ -1,0 +1,25 @@
+id: '105'
+title: Close database teardown and settle documentation follow-ups
+status: done
+roadmap_milestone: TQ-02
+priority: high
+source_reference: .ai/plans/42-theiss-batch-3-quality-gates-028-096.md
+source_section: R-1 and R-2
+files:
+  - path: tests/conftest.py
+  - path: tests/dashboard_packages/test_theiss_v2_browser_stage.py
+  - path: docs/06-backend/testing.md
+  - path: src/mkobi/db/starter.py
+acceptance_criteria:
+  - Browser-stage and browser-target tests use the same database identity as session teardown.
+  - A fresh isolated run removes its exact owned database and leaves its neighbor intact.
+  - Settle documentation describes the ownership check, removal and outcome handling.
+  - Keep the browser-stage refactor and its consumer adaptation together in the verified history.
+evidence:
+  commits: [fcf03b75, 52ae77df]
+  browser: 36 passed and one Docker CLI check skipped in the isolated Linux image.
+  ownership: Omitted-token runs left no new test database and preserved the neighboring sentinel.
+  config_drift: A session-finish hook redirected the live settings to an unreachable endpoint. The registered drop still removed the exact database created on the owned project.
+  settle: 21 installed-release documentation and settle checks passed.
+  qualification: The historical orphan did not reproduce. The creating starter now owns the exact registered teardown.
+  rollback_unit: [f4a44139, fe2b9c39]
