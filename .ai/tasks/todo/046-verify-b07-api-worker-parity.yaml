@@ -12,7 +12,7 @@ source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
 source_section: Dispatch and ownership
 description: Produce the candidate role evidence needed for Codex to accept G-INSTALLED.
 verification_steps:
-  - Run the 067 role command with accepted 069–071 and 075–076 repairs, the approved G-B07 manifest, pinned images, owned staging and the 045 wheel report. Verify paired staging, container settlement and the full installed identity without a host checkout mount.
+  - Run the 067 role command with accepted 069–071 and 075–076 repairs, the approved 097 manifest, pinned images, owned staging and the 045 wheel report. Verify paired staging, container settlement and the full installed identity without a host checkout mount.
   - Compare image and artifact identity, processor and package resource digests, queue, migration head and the owned shared staging handshake. Keep evidence sanitized and include the comparison verdict in the B07 evidence directory.
 pass_criteria:
   - The comparator accepts both roles against the manifest and the wheel evidence. Both images resolve the expected installed or baked resources, and the isolated staging handshake passes.

@@ -1,0 +1,28 @@
+id: '099'
+title: Publish focused test commands and repair covered execution
+status: done
+roadmap_milestone: TQ-01
+priority: high
+source_reference: .ai/audit/tests/08-test-improvement-plan.md
+source_section: Phase 1
+description: >
+  Add named local fast commands and a writable coverage data location in the
+  Docker backend runner. Preserve default full-suite scopes and floors.
+files:
+  - path: Makefile.ps1
+  - path: frontend/package.json
+  - path: README.md
+  - path: docs/06-backend/testing.md
+  - path: .ai/context/commands.md
+acceptance_criteria:
+  - The backend fast command passes the five reviewed files without live database or Redis.
+  - The frontend focused command accepts a file filter and disables repository coverage for that invocation.
+  - The covered backend runner writes coverage under the one-shot container scratch directory and preserves the 65 percent floor and failure exit.
+  - TQ-01 evidence records selected scope, commands, timing, exits and the complete gate owner.
+evidence:
+  commits: [c824e822, 8bc6a5ad]
+  local_backend: 132 passed in 7.37 seconds from a non-root working directory with both service endpoints unreachable.
+  local_frontend: Default 33 passed, explicit filter 18 passed, unknown filter exit 1.
+  covered_probes: Narrow scope 24 passed at 100 percent and exited 0. Whole-tree one-case scope reported 25.32 percent and exited 1.
+  readiness_probe: The test-all target propagated mocked Compose readiness exit 42 without invoking pytest.
+  complete_gate_owner: Codex runs local candidate checks pending confirmation of a hosted runner.

@@ -4,6 +4,7 @@ roadmap_milestone: DV2-3-VERIFY
 type: verification
 executor: DeepSeek V4.1 Flash
 status: pending
+dispatch_condition: Stage the target in the agreed Codex browser run window.
 priority: high
 depends_on: ['079']
 verifies: ['079']

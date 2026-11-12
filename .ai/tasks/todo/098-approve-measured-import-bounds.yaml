@@ -1,0 +1,19 @@
+id: '098'
+title: Approve B07 import bounds from the sizing report
+roadmap_milestone: B07
+type: verification
+executor: Codex
+status: blocked
+priority: high
+depends_on: ['047']
+blocked_by: ['047']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Acceptance evidence
+verification_steps:
+  - Review the complete 047 sizing report and unsigned decision record. Match the measured inventory, artifact, wheel and worker to the approved run and verify the report digest and clean completion.
+  - Select finite API, worker and infrastructure values from the measured peaks with explicit headroom. Use the existing limits if the measurements support them.
+  - Publish the approved bounds manifest defined in the sizing runbook, including the exact owned Compose override path. Give 028 its location and digest.
+pass_criteria:
+  - Every approved value has a measured basis or a documented coherence check. The manifest binds the report, inventory, candidate and target.
+  - Codex records the G-SIZING decision and its evidence before dispatching 028.
+failure_action: Keep G-SIZING blocked and return the missing evidence or revised measurement needed.

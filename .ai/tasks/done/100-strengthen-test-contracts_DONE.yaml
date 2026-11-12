@@ -1,0 +1,32 @@
+id: '100'
+title: Strengthen boundary assertions and shorten the synthetic timeout
+status: done
+roadmap_milestone: TQ-02
+priority: high
+source_reference: .ai/audit/tests/08-test-improvement-plan.md
+source_section: Phases 2C and 2E
+description: >
+  Implement the audited boundary-test repairs and timeout fixture change.
+  Preserve real PostgreSQL, authentication and installed-artifact contracts.
+files:
+  - path: tests/test_upload_api.py
+  - path: tests/test_deps.py
+  - path: tests/test_layouts.py
+  - path: tests/test_security.py
+  - path: tests/test_route_response_shapes.py
+  - path: tests/dashboard_packages/test_dashboard_query_api.py
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+  - path: frontend/src/shared/api/__tests__/errorMessages.test.ts
+acceptance_criteria:
+  - Focused results exercise BEQ-001 through BEQ-005 and BEQ-007 with strengthened assertions or proven surviving equivalents.
+  - Managed query validation exercises the real error handlers without a database and preserves the live query tests.
+  - The frontend tests exercise detail and default with an unknown wire code.
+  - The Linux timeout test retains its actual timeout verdict and exits promptly.
+  - TQ-02 evidence records targeted test counts, skips and affected contracts.
+evidence:
+  commit: e6e3086a
+  integration: 395 passed with one release deselected in 86.29 seconds.
+  service_free: Both malformed query cases passed with PostgreSQL and Redis endpoints unreachable.
+  frontend: 28 focused error-message and RFC-handler checks passed.
+  linux_timeout: Real timeout case passed in 1.01 seconds of test call time.
+  raw_results: .ai/tmp/task100-contract-validation.log

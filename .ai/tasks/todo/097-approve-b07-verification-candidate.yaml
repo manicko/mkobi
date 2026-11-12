@@ -1,0 +1,19 @@
+id: '097'
+title: Approve and pin the B07 verification candidate
+roadmap_milestone: B07
+type: verification
+executor: Codex
+status: blocked
+priority: high
+depends_on: [DV2-5]
+blocked_by: [DV2-5]
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Dispatch and ownership
+verification_steps:
+  - Confirm DV2-5 acceptance on the same candidate. It includes presentation, V1 regression, export, batch and integrated rollback evidence. Tasks 082 and 096 supply inputs to those checks.
+  - Record the approved source revision, artifact ID, API and worker image identities, platform, lock and offline wheelhouse source, and owned Compose project and staging.
+  - Record the authorized read-only 35-file inventory and finite sizing envelope. Identify any input or run authorization still outstanding.
+pass_criteria:
+  - The B07 run authorization identifies one candidate and provides the concrete inputs that 045, 046 and 047 need.
+  - Codex records the approval and its evidence location in the roadmap before dispatching 045. The approval scope is isolated verification.
+failure_action: Keep G-B07 blocked and record the missing acceptance evidence, input or authorization.

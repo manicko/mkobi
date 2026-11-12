@@ -1,0 +1,19 @@
+id: '101'
+title: Make browser handoff and batch race tests independent
+status: in_progress
+roadmap_milestone: TQ-02
+priority: high
+source_reference: .ai/audit/tests/08-test-improvement-plan.md
+source_section: Phase 2A
+description: >
+  Make all six handoff consumers independently selectable with owned
+  fixture cleanup. Exercise the real project-network filter and prove
+  database lock contention before releasing the holder.
+files:
+  - path: tests/dashboard_packages/test_theiss_v2_browser_stage.py
+  - path: tests/dashboard_packages/test_batch_repository.py
+acceptance_criteria:
+  - All six direct handoff selections execute their assertions, with no cross-test state.
+  - The serial and reordered module checks preserve the live-origin proofs and remove only fixture-owned data.
+  - A stubbed subprocess drives the real network query with unrelated and similar-prefix projects.
+  - TQ-02 evidence shows the contender was blocked by the holder and final durable state remains correct.

@@ -1,0 +1,19 @@
+id: '104'
+title: Measure reuse of owned managed rehearsal observations
+status: pending
+roadmap_milestone: TQ-03
+priority: high
+depends_on: ['100', '101']
+source_reference: .ai/audit/tests/08-test-improvement-plan.md
+source_section: Phase 3C
+description: >
+  Test whether the read-only assertions can share a completed real
+  rehearsal without sharing mutable behavior or changing individual
+  test selection. Keep the reconciliation mutation independent.
+files:
+  - path: tests/dashboard_packages/test_theiss_v2_managed_batch_rehearsal.py
+acceptance_criteria:
+  - Every selected case still executes the same assertions against live owned state and can run by itself.
+  - Mutable reconciliation remains independently provisioned, and snapshots are detached per case.
+  - Cleanup works after setup and assertion failures and affects only owned resources.
+  - TQ-03 evidence reports matched baseline and candidate timings, with outcome and selection parity before promotion.

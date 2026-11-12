@@ -5,16 +5,16 @@ type: implementation
 executor: DeepSeek V4.1 Flash
 status: blocked
 priority: high
-depends_on: ['027', G-SIZING]
-blocked_by: [G-SIZING]
+depends_on: ['027', '098']
+blocked_by: ['098']
 source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
 source_section: Acceptance evidence
 description: Apply only measured and approved capacity overrides to the B07 environment.
 related_plan: .ai/plans/codex/29-theiss-b07-sizing-gate.md
 files:
-  - path_from: G-SIZING approved manifest, owned B07 Compose override
+  - path_from: 098 approved bounds manifest, owned B07 Compose override
 changes:
-  - Verify the Codex-approved bounds manifest against the complete 047 report, approved candidate and Compose project. The planned override is docker/docker-compose.b07.override.yml. Use the exact path in the approved manifest.
+  - Verify the bounds manifest delivered by 098 against the complete 047 report, approved candidate and Compose project. The planned override is docker/docker-compose.b07.override.yml. Use the exact path in the approved manifest.
   - Copy the approved finite values to both API and worker and apply matching infrastructure settings. Preserve defaults, admission validation and lease and heartbeat safety.
   - Return a verified no-change result when the manifest approves current values. Return to Codex if any value, target or environment identity is missing.
 acceptance_criteria:

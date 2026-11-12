@@ -6,13 +6,14 @@ executor: DeepSeek V4.1 Flash
 status: pending
 priority: high
 depends_on: ['088']
-source_reference: .ai/plans/codex/41-theiss-batch-2-acceptance.md
-source_section: Ready tasks
+source_reference: .ai/plans/codex/44-theiss-batch-3-acceptance.md
+source_section: Next dispatch
 verification_steps:
-  - Reuse the 088 disposable project and frozen V1 and packaged V2 resources. Use one application build, one owned database and one synthetic dashboard with published data. Serve each trusted resource through the ordinary package registry.
-  - Switch the served resource and call public preview and apply over HTTP for V1 to V2 to V1. Reuse existing rehearsal assertions. Record actual build and resource identity and the exact switching commands.
-  - Verify same-dashboard identity, retained rows, access, publication revision, reset epoch, restored V1 query and stale-generation refusal. Exercise prepared-batch fences through the existing rehearsal where the live fixture supports them and identify the evidence level.
+  - Build two disposable image variants from the same application revision and runtime dependencies. Package the committed frozen V1 resource in one and the distributed V2 resource in the other at the existing registry anchor. Record immutable image identities and verify the complete resource fingerprints. Keep the fixed package key and registry code.
+  - Reuse the 088 disposable Compose project pattern with an owned database, broker and staging. Provision one V1 dashboard and publish synthetic data through the API and worker. Before each switch, settle the active worker work. Recreate only the API and worker with the next pinned image variant, retaining the database and owned volumes.
+  - Use the public preview and apply endpoints on the same dashboard after each deployment switch. Capture the application revision, image and resource identities, API origin, requests and outcomes. Exercise V1 to V2 to V1 and recheck stale-generation refusals after both transitions.
+  - Verify stable dashboard, graph and layout IDs, retained rows and fingerprint, access, publication revision, reset epoch and restored V1 query. Record live prepared-batch fence evidence where supported and cite the existing 088 rehearsal for any in-process-only fence.
 pass_criteria:
-  - Both definition transitions change the same binding through normal HTTP without in-process definition substitution. The reverse preserves the required identities and data.
-  - Record scoped cleanup and exact evidence. The synthetic rehearsal contributes to integrated candidate acceptance.
+  - The same binding advances 1 to 2 to 3 through live preview and apply against the pinned image variants, with the expected resource fingerprint and data preservation after each switch.
+  - The evidence traces every transition to the deployed image, exact HTTP outcomes and scoped cleanup. Production release approval remains a separate milestone.
 failure_action: Record the first observed incompatibility or missing fixture prerequisite with its reproduction.

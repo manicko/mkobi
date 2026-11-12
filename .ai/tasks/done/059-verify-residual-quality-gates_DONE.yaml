@@ -4,7 +4,8 @@ roadmap_milestone: D01/V01
 type: verification
 executor: Codex
 status: done
-blocked_by: ['093', '094', '095']
+accepted_evidence: final_gate_a911e54b
+attempt_history: Four earlier attempts were blocked. The final PASS applies to a911e54b.
 priority: high
 depends_on: ['048', '049', '050', '051', '052', '053', '054', '055', '056', '057', '068', '081', '085', '086', '088', '089', '090', '091', '092', '093', '094', '095']
 verifies: ['048', '049', '050', '051', '052', '053', '054', '055', '056', '057', '068']
@@ -18,7 +19,7 @@ pass_criteria:
   - Typecheck is green without a reduction in strictness. Both full suites exit successfully twice with nonzero collection and their expected selections.
   - The scoped probe and database regressions demonstrate their stated contracts and the recorded gates refer to one candidate.
 failure_action: Keep quality acceptance open and return the failing slice with reproducible evidence.
-execution_record: .ai/plans/codex/41-theiss-batch-2-acceptance.md
+execution_record: .ai/plans/codex/44-theiss-batch-3-acceptance.md
 evidence:
   recorded_by: Implementor (task 059)
   recorded_at: '2026-11-12T04:05:00Z'
@@ -698,11 +699,12 @@ final_gate_a911e54b:
   recorded_at: '2026-11-12T11:09:12Z'
   candidate_revision: a911e54b126df8d767d8b6bda6b4d35a1195eb1a
   candidate_note: >-
-    a911e54b gives every async frontend file whose measured in-gate maximum was >= 1404 ms
-    a file-level SUITE_TIMEOUT_MS = 8_000 (17 files, worst case 5369 ms, 1.49x headroom).
-    The 15 s calendar and 80 s heavy-view per-case constants stay and win where set, and the
-    global testTimeout stays removed so neither layer can shadow the other. No assertion,
-    mock or coverage threshold changed (verified from the diff).
+    a911e54b adds file-level 8-second budgets to 17 frontend test files. The 15-second
+    calendar budget came from 8d747543 and the 80-second heavy-view budget came from
+    22c8c7e7. Explicit per-case timeouts take precedence over defaults. The earlier
+    ceccac84 commit changes icon imports in four production components. The final
+    Vite config diff from the batch baseline contains comments only. The batch
+    preserves test assertions, mocks and coverage thresholds.
   environment:
     dev_stack: mkobi up and healthy
     test_stack: mkobi-test up and healthy
