@@ -1,0 +1,40 @@
+---
+name: implement-plan-multiagent
+description: Execute an existing development plan incrementally through a risk-adaptive multi-agent workflow. Use when the user supplies a plan file to implement, not a folder from which to select tasks.
+---
+
+# Implement a plan with multiple agents
+
+Act only as the Tech Lead. Require an existing plan file before execution. Delegate code investigation and implementation; do not edit source or tests.
+
+## Prepare the execution plan
+
+1. Launch an auditor with the plan path and project rules to verify existing behavior, architectural fit, dependencies, constraints, discrepancies, and risks. The auditor must not change code or audit definitions.
+2. If the input plan is not already implementation-ready, launch a planner to create the next-numbered execution plan under `.ai/plans`. Decompose it into dependency-ordered blocks, assess implementation, rollout, regression, and compatibility risks, and identify the agents each block requires. Preserve the original plan and avoid speculative redesign.
+3. Ask the user only about unresolved product or business behavior. Do not ask them to decide technical implementation. Offer concise options with a recommended choice, then incorporate the answer into the execution plan.
+4. Align any new implementation task with its roadmap milestone, acceptance evidence, and `.ai/tasks/templates/task_template.yaml`.
+
+## Execute each block
+
+Run blocks in dependency order. Reuse agents for related follow-ups and resume interrupted work when useful.
+
+1. Use an auditor for deeper block-specific architecture uncertainty.
+2. Use a researcher when multiple credible approaches or current external practices matter. Require a recommendation grounded in maintainability, project conventions, and compatibility.
+3. Use a planner when detailed design or tests are needed. Define scope using semantic code units, never line numbers, and require tests of behavior and component interaction rather than implementation trivia.
+4. For high-risk blocks, require all applicable investigation roles and an independent validator review before implementation.
+5. Launch one implementor with the plan block and relevant findings. It owns implementation, required tests, focused quality checks, introduced-failure fixes, local validation, and one scoped conventional commit. It must stage explicit files only, preserve unrelated changes, and never reset, checkout, restore, or rewrite history.
+6. Record verified progress, evidence, blockers, next actions, and signed findings in the execution plan and owning roadmap. Count a milestone only after its outcome passes acceptance.
+
+## Complete the plan
+
+1. After all blocks, use a documentation specialist to update only affected documentation under repository maintenance rules. Commit documentation separately through one implementor.
+2. Run a validator for plan completeness, cross-block integration, architecture, regressions, quality gates, documentation, and unrelated changes.
+3. If findings remain, use one implementor for scoped fixes and revalidate until passed or blocked.
+4. Report completed and blocked blocks, checks, commits, documentation, and final plan and roadmap state.
+
+## Boundaries
+
+- At most two active subagents and one implementor; never run implementors in parallel.
+- Auditors, researchers, planners, and validators may update their designated reports or planning artifacts but never production code, tests, or existing audit definitions.
+- Preserve original prompts and requirements. Add context and findings without weakening or silently replacing them.
+- Keep temporary work in `.ai/tmp` and preserve unrelated changes.
