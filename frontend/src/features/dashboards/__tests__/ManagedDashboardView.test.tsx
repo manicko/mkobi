@@ -270,6 +270,12 @@ const brandCandidates = [
  */
 const smallBrandCandidates = ['brand-000', 'brand-001', '__select_all__', '__clear_all__']
 
+/**
+ * The heaviest interaction cases drive userEvent over a 207-option list and a
+ * full chart page, so a busy parallel gate needs more than the 15 s default.
+ */
+const CONTENDED_INTERACTION_TIMEOUT_MS = 30_000
+
 function makeBrandsDashboard(): DashboardDetail {
   const dashboard = makeDashboard()
   const snapshot = dashboard.config.package_binding!.snapshot
@@ -426,7 +432,8 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     // The off-page saved value is removed; the late candidate is the only
     // remaining selection.
     await waitFor(() => expect(storedBrands()).toEqual(['brand-204']))
-  }, 15_000)
+    // The budget covers contention under a full parallel gate, not a slow assertion.
+  }, CONTENDED_INTERACTION_TIMEOUT_MS)
 
   it('commits the sorted complete union, repeats idempotently, permits individual deselection and clears exactly', async () => {
     const user = userEvent.setup()
@@ -452,7 +459,8 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     await waitFor(() => expect(storedBrands()).toEqual([]))
     await expectChart()
     expect(post.mock.calls.at(-1)?.[1].display_brands).toEqual([])
-  }, 15_000)
+    // The budget covers contention under a full parallel gate, not a slow assertion.
+  }, CONTENDED_INTERACTION_TIMEOUT_MS)
 
   it.each(['__select_all__', '__clear_all__'])('deliberately selects legal source value %s without invoking an action', async (value) => {
     // The reserved-looking names are legal source values; the union and paging

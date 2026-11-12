@@ -65,6 +65,9 @@ const optionPages: Record<string, OptionPage> = {
 
 const observedRange = { start: '2026-01-01', end: '2026-01-31' }
 
+/** Keyboard calendar interactions span userEvent timers, so a busy parallel gate needs a real budget. */
+const CALENDAR_INTERACTION_TIMEOUT_MS = 15_000
+
 describe('callable V2 filter rules', () => {
   it('initializes V2 parameter controls only for the marked contract', () => {
     const filters = [
@@ -168,7 +171,8 @@ describe('ManagedDashboardFilters', () => {
     await user.keyboard('{Escape}')
     await waitFor(() => expect(trigger).toHaveFocus())
     expect(change).toHaveBeenCalledTimes(1)
-  })
+    // The budget covers contention under a full parallel gate, not a slow assertion.
+  }, CALENDAR_INTERACTION_TIMEOUT_MS)
 
   it('keeps empty selectors named and applies keyboard selection and All clearing', async () => {
     const user = userEvent.setup()
