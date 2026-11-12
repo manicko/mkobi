@@ -112,6 +112,16 @@ cross-cutting change) prints `full-required`, exits `2` and runs nothing. A
 scoped plan exits `0`; without `--plan` a failing selection stops the run and
 the target exits with **that selection's** code, never `0`.
 
+The plan is resolved from the repository that holds `Makefile.ps1`, not the
+shell's current directory. `--plan` may inspect any ref and records the
+candidate **commit** beside the checkout `HEAD`. Execution is bound to the
+checkout: without `--plan`, a run whose `HEAD` is not the candidate commit, or
+whose tree has staged, unstaged or untracked changes outside the ignore rules,
+is refused with exit `3` and runs no test command. A `--paths` plan is labelled
+`selection source: explicit` and stays advisory. The published host `Command`
+applies the same `Env` and `Argv` the runner executes and is replayable verbatim
+in PowerShell.
+
 The runner's own contract test, `tests/test_makefile_test_shadow.py`, drives the
 shipping `Makefile.ps1` under `pwsh` against scratch git repositories, so it runs
 on the **host** (`uv run --no-sync pytest tests/test_makefile_test_shadow.py`)

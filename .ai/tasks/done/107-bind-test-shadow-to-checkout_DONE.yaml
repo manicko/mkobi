@@ -1,0 +1,23 @@
+id: '107'
+title: Verify checkout identity before running a test-shadow selection
+status: pending
+roadmap_milestone: TQ-03
+executor: DeepSeek V4.1 Flash
+priority: high
+depends_on: ['103']
+source_reference: .ai/plans/codex/45-theiss-batch-4-acceptance.md
+source_section: Findings and next work
+description: >-
+  test-shadow can plan against any candidate ref, but executes tests from the
+  local checkout. Bind execution to the resolved candidate and make the plan
+  describe the actual command for the supported PowerShell shell.
+files:
+  - path: Makefile.ps1
+  - path: tests/test_makefile_test_shadow.py
+  - path: .ai/context/commands.md
+  - path: .kilo/rules/commands.md
+acceptance_criteria:
+  - Resolve and record the candidate commit and plan from the repository containing Makefile.ps1, including when called from another working directory. Plan-only mode can inspect an arbitrary ref without running a command.
+  - Before execution, reject a mismatched commit or dirty checkout with a nonzero result and an actionable message. Staged, unstaged and untracked changes outside Git ignore rules are covered. Keep the explicit-path mode advisory and label its selection source.
+  - Published command and environment can be reproduced in PowerShell and match the executed runner. A clean matching checkout still runs the existing host or container selection and propagates the test verdict.
+  - Scratch Git tests exercise matching, mismatched and dirty checkouts and prove refusals execute no test command. Preserve rename and full-required behavior. Record the local routing evidence for TQ-03.

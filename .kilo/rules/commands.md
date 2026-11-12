@@ -88,6 +88,17 @@ prints `full-required`, exits `2`, runs nothing. Selections reaching
 `services/file_processing.py` route to the container (`test-select`'s one-shot).
 Hosted adoption is not yet evidenced.
 
+The plan is resolved from the repository that holds `Makefile.ps1`, never from
+the shell's current directory, so it behaves the same when launched from
+elsewhere. `--plan` may inspect any ref; it records the candidate **commit** and
+the checkout `HEAD` side by side. Execution is bound to that checkout: without
+`--plan`, a run whose `HEAD` is not the candidate commit, or whose tree has
+staged, unstaged or untracked changes outside the ignore rules, is refused with
+exit `3` and **runs no test command**. A `--paths` plan is labelled
+`selection source: explicit` and stays advisory. The published host `Command`
+applies the same `Env` and `Argv` the runner executes and is replayable verbatim
+in PowerShell (`${env:COVERAGE_FILE}='…'; uv run …`).
+
 **Raw alias (one-off overrides only):**
 
 ```powershell

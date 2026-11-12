@@ -137,8 +137,11 @@ function Show-Help {
     Write-Host "  test-shadow [--plan] [--base <ref>] [--candidate <ref>] [--paths <p1,p2>]"
     Write-Host "                 Advisory changed-path plan: merge base, changed paths, reviewed"
     Write-Host "                 selection, per-selection runner (host/container) and the complete"
-    Write-Host "                 commands. Add --plan to print only. An unresolved scope returns"
-    Write-Host "                 full-required (exit 2); the complete gate stays 'test'/'test-all'."
+    Write-Host "                 commands. Add --plan to print only (any candidate ref). An"
+    Write-Host "                 unresolved scope returns full-required (exit 2). Execution is"
+    Write-Host "                 bound to the checkout: a run whose HEAD is not the candidate"
+    Write-Host "                 commit, or whose tree is dirty, refuses with exit 3 and runs"
+    Write-Host "                 nothing. The complete gate stays 'test'/'test-all'."
     Write-Host "  test-shell     Interactive bash inside the test image"
     Write-Host ""
     Write-Host "Quality gates:" -ForegroundColor Yellow
@@ -379,7 +382,9 @@ function Invoke-TestShell {
 #
 # Exit codes: 0 scoped plan printed (and, without --plan, every selection
 # succeeded); 2 full-required (unresolved scope; nothing was executed);
-# otherwise the non-zero exit of the first selection that failed.
+# 3 checkout-binding refusal (an executing run whose checkout is not the
+# candidate commit, or is dirty; nothing was executed); otherwise the non-zero
+# exit of the first selection that failed.
 
 # The reviewed map. `name` is the stable identifier the plan prints; `paths` are
 # repository paths exactly as they appear in a git name-status listing, and they
@@ -431,6 +436,142 @@ $ShadowCrossCuttingPrefixes = @(
     'package-lock.json'
 )
 
+function Get-ShadowCheckoutRoot {
+    # The repository that holds this script, never the process working
+    # directory: every shadow Git call must resolve the checkout an executing
+    # run would use, so the plan behaves the same from any launch directory.
+    git -C $PSScriptRoot rev-parse --show-toplevel 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $root = git -C $PSScriptRoot rev-parse --show-toplevel 2>$null
+    if (-not $root) { return $null }
+    return ($root | Select-Object -First 1).ToString().Trim()
+}
+
+function Get-ShadowCommit {
+    # Resolve one ref to a full commit hash in `$Repo`; $null when it does not
+    # name a commit. The commit, not the ref string, is the binding key: a ref
+    # name can move between the plan and the run, a commit cannot.
+    param([string] $Repo, [string] $Ref)
+    $hash = git -C $Repo rev-parse --verify --quiet "$Ref^{commit}" 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $hash) { return $null }
+    return ($hash | Select-Object -First 1).ToString().Trim()
+}
+
+function Get-ShadowDirtyPaths {
+    # Working-tree changes outside the ignore rules, each tagged staged,
+    # unstaged or untracked. `--porcelain` covers all three; the two-letter
+    # status decides the tag (`??` is untracked, an index letter is staged,
+    # anything else is unstaged). Ignored files never appear here. Returns a
+    # List (empty when clean); $null only when git itself failed.
+    param([string] $Repo)
+    $raw = git -C $Repo status --porcelain 2>$null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $entries = [System.Collections.Generic.List[string]]::new()
+    foreach ($line in @($raw)) {
+        if (-not $line -or $line.Length -lt 3) { continue }
+        $indexStatus = $line.Substring(0, 1)
+        $workStatus = $line.Substring(1, 1)
+        $kind = if ($indexStatus -eq '?' -and $workStatus -eq '?') {
+            'untracked'
+        } elseif ($indexStatus -ne ' ' -and $indexStatus -ne '?') {
+            'staged'
+        } else {
+            'unstaged'
+        }
+        $entries.Add("$kind $($line.Substring(3))")
+    }
+    return , $entries
+}
+
+function Format-ShadowPowerShellCommand {
+    # The host selection executes `Argv` with `Env` applied to the process. The
+    # published line must be the same run, replayable verbatim in PowerShell:
+    # assignments first (`$env:KEY='value';`), then the argv quoted for that
+    # shell. The former POSIX `KEY=value cmd` form is not a PowerShell command.
+    param([string[]] $Argv, [System.Collections.IDictionary] $Env)
+    $parts = [System.Collections.Generic.List[string]]::new()
+    foreach ($key in @($Env.Keys | Sort-Object)) {
+        $value = ConvertTo-ShadowPowerShellLiteral -Value ([string] $Env[$key])
+        $parts.Add('${env:' + $key + '}=' + $value + ';')
+    }
+    foreach ($word in $Argv) {
+        $parts.Add((ConvertTo-ShadowPowerShellLiteral -Value $word))
+    }
+    return ($parts -join ' ')
+}
+
+function ConvertTo-ShadowPowerShellLiteral {
+    # One PowerShell argument/assignment literal. A value that is plain word
+    # characters is left bare (readable); anything else is single-quoted with
+    # any embedded quote doubled, PowerShell's own escape for a single string.
+    param([string] $Value)
+    if ($Value -match '^[A-Za-z0-9_.\-/:=]+$') { return $Value }
+    return "'" + $Value.Replace("'", "''") + "'"
+}
+
+function Test-ShadowCheckoutBinding {
+    # Decide whether an executing run may proceed. Returns an empty dictionary
+    # for a clean checkout at the candidate commit, or a refusal record
+    # (`reason`, `message`, `details`) that the caller turns into exit 3 without
+    # running anything. Order matters: an unresolvable checkout is its own
+    # refusal, then the candidate mismatch, then the dirty tree, so the most
+    # fundamental reason is the one reported.
+    param([System.Collections.IDictionary] $Plan)
+    $details = [System.Collections.Generic.List[string]]::new()
+    $root = $Plan.checkout_root
+    if (-not $root) {
+        return ([ordered]@{
+            reason  = 'not-a-checkout'
+            message = 'The directory that holds Makefile.ps1 is not inside a Git repository, so the executed revision cannot be verified.'
+            details = @('Run the target from a Git checkout of the candidate commit.')
+        })
+    }
+    $head = Get-ShadowCommit -Repo $root -Ref 'HEAD'
+    $expected = $Plan.candidate_commit
+    if (-not $head) {
+        return ([ordered]@{
+            reason  = 'unresolved-head'
+            message = "The checkout at '$root' has no resolvable HEAD commit."
+            details = @('Check that the checkout is complete and has at least one commit.')
+        })
+    }
+    if (-not $expected) {
+        return ([ordered]@{
+            reason  = 'unresolved-candidate'
+            message = "The candidate '$($Plan.candidate)' does not resolve to a commit in '$root'."
+            details = @('Name a candidate ref that exists in this checkout, or run the complete gate.')
+        })
+    }
+    if ($head -ne $expected) {
+        $details.Add("candidate '$($Plan.candidate)' is commit $expected")
+        $details.Add("the checkout HEAD is $head")
+        $details.Add("check out $expected (or run again without --candidate) before executing")
+        return ([ordered]@{
+            reason  = 'candidate-mismatch'
+            message = "The checkout HEAD ($head) is not the candidate commit ($expected)."
+            details = @($details)
+        })
+    }
+    $dirty = Get-ShadowDirtyPaths -Repo $root
+    if ($null -eq $dirty) {
+        return ([ordered]@{
+            reason  = 'unreadable-status'
+            message = "git could not read the working-tree status of '$root'."
+            details = @('Repair the checkout, then re-run.')
+        })
+    }
+    if ($dirty.Count -gt 0) {
+        $kinds = @($dirty | ForEach-Object { ($_ -split ' ', 2)[0] } | Sort-Object -Unique)
+        foreach ($entry in $dirty) { $details.Add($entry) }
+        return ([ordered]@{
+            reason  = 'dirty-checkout'
+            message = "The checkout at '$root' has uncommitted changes ($($kinds -join ', '))."
+            details = @($details)
+        })
+    }
+    return ([ordered]@{})
+}
+
 function Test-ShadowReviewedModulePath {
     # A path is a reviewed module path only when it is literally one of the
     # entries in $ShadowSelections' `paths` lists. There is deliberately NO
@@ -476,7 +617,7 @@ function Get-ShadowGitChangedPaths {
     # (String.Split with a char array), never `-split`: the operator form treats
     # its operand as a regex and a NUL byte there is not a usable separator.
     param([string] $Base, [string] $Candidate)
-    $raw = (git -c core.quotepath=false diff --name-status -z -M "$Base" "$Candidate") -join "`n"
+    $raw = (git -C $PSScriptRoot -c core.quotepath=false diff --name-status -z -M "$Base" "$Candidate") -join "`n"
     if ($LASTEXITCODE -ne 0) { return $null }
     $fields = @($raw.Split([char[]]@([char]0, [char]10)))
     $paths = [System.Collections.Generic.List[string]]::new()
@@ -518,7 +659,7 @@ function Resolve-ShadowPlan {
     $resolvedBase = $BaseRef
     if (-not $resolvedBase) {
         foreach ($candidateBase in @('origin/main', 'main')) {
-            git rev-parse --verify --quiet "$candidateBase^{commit}" 2>$null | Out-Null
+            git -C $PSScriptRoot rev-parse --verify --quiet "$candidateBase^{commit}" 2>$null | Out-Null
             if ($LASTEXITCODE -eq 0) { $resolvedBase = $candidateBase; break }
         }
         if (-not $resolvedBase) { $resolvedBase = 'main' }
@@ -527,11 +668,12 @@ function Resolve-ShadowPlan {
 
     $mergeBase = $null
     $changedPaths = @()
-    git rev-parse --verify --quiet "$resolvedCandidate^{commit}" 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) {
+    git -C $PSScriptRoot rev-parse --verify --quiet "$resolvedCandidate^{commit}" 2>$null | Out-Null
+    $candidateResolved = $LASTEXITCODE -eq 0
+    if (-not $candidateResolved) {
         $reasons.Add("candidate ref '$resolvedCandidate' does not resolve to a commit")
     } else {
-        $mergeBaseOutput = git merge-base "$resolvedBase" "$resolvedCandidate" 2>$null
+        $mergeBaseOutput = git -C $PSScriptRoot merge-base "$resolvedBase" "$resolvedCandidate" 2>$null
         if ($LASTEXITCODE -ne 0 -or -not $mergeBaseOutput) {
             $reasons.Add("no merge base for base '$resolvedBase' and candidate '$resolvedCandidate' (missing base ref or unrelated history); name a valid base or run the complete gate")
         } else {
@@ -605,18 +747,19 @@ function Resolve-ShadowPlan {
                 } else {
                     $coverageFile = Join-Path ([System.IO.Path]::GetTempPath()) ("mkobi-shadow-$($mergeBase.Substring(0, 8)).coverage")
                     $argv = @('uv', 'run', '--no-sync', 'pytest', '-q', '--no-cov') + @($covered)
-                    $quoted = foreach ($word in $argv) {
-                        if ($word -match '[\s{}]') { "'$word'" } else { $word }
-                    }
+                    # The published line is the exact run the runner performs:
+                    # `Env` applied, then `Argv`, in PowerShell syntax.
+                    $env = @{ COVERAGE_FILE = $coverageFile }
                     $selections.Add([ordered]@{
                         Name    = $entry['name']
                         Runner  = 'host'
                         Reason  = $entry['reason']
-                        # The printed form names the COVERAGE_FILE override the run sets,
-                        # so a host run does not write the repository's own data file.
-                        Command = (@('COVERAGE_FILE=' + $coverageFile) + $quoted) -join ' '
+                        # The published form names the COVERAGE_FILE override the run
+                        # sets, so a host run does not write the repository's own data
+                        # file, and it can be replayed unchanged in PowerShell.
+                        Command = Format-ShadowPowerShellCommand -Argv $argv -Env $env
                         Argv    = @($argv)
-                        Env     = @{ COVERAGE_FILE = $coverageFile }
+                        Env     = $env
                         Paths   = @($covered)
                     })
                 }
@@ -637,6 +780,22 @@ function Resolve-ShadowPlan {
 
     $completeGate = '.\Makefile.ps1 test  (full suite, the complete gate; run it separately)  |  .\Makefile.ps1 test-all  (full suite with the coverage floor)'
 
+    # Checkout identity. `git` runs in the repository that holds this script,
+    # never the process working directory, so a plan launched from elsewhere
+    # still names the checkout an executing run would use. The candidate COMMIT
+    # is the binding key: a ref name can move, a commit cannot. When the
+    # candidate ref resolved, its commit is whatever it names in that repository
+    # -- the checkout HEAD for HEAD, an older commit for a cross-reference.
+    $checkoutRoot = Get-ShadowCheckoutRoot
+    $checkoutHead = $null
+    $candidateCommit = $null
+    if ($checkoutRoot) {
+        $checkoutHead = Get-ShadowCommit -Repo $checkoutRoot -Ref 'HEAD'
+    }
+    if ($checkoutRoot -and $candidateResolved) {
+        $candidateCommit = Get-ShadowCommit -Repo $checkoutRoot -Ref $resolvedCandidate
+    }
+
     return [ordered]@{
         target             = 'test-shadow'
         advisory           = $true
@@ -644,6 +803,12 @@ function Resolve-ShadowPlan {
         base_ref           = $resolvedBase
         merge_base         = $mergeBase
         candidate          = $resolvedCandidate
+        candidate_commit   = $candidateCommit
+        checkout_root      = $checkoutRoot
+        checkout_head      = $checkoutHead
+        # A --paths plan selects from an operator-supplied list, not from the
+        # reviewed map; the label keeps an explicit-path plan visibly advisory.
+        selection_source   = if ($HasExplicitPaths) { 'explicit' } else { 'reviewed-map' }
         paths_from         = if ($HasExplicitPaths) { 'explicit' } else { 'git' }
         changed_paths      = @($changedPaths)
         unmapped_paths     = @($unmapped | Sort-Object -Unique)
@@ -663,12 +828,17 @@ function ConvertTo-ShadowJson {
     # (it lowercases an ordered dictionary but not a nested hashtable).
     param([System.Collections.IDictionary] $Plan)
     $selectionObjects = foreach ($selection in $Plan.selections) {
+        $env = [ordered]@{}
+        foreach ($key in @($selection.Env.Keys | Sort-Object)) {
+            $env[$key] = $selection.Env[$key]
+        }
         [ordered]@{
             name    = $selection.Name
             runner  = $selection.Runner
             reason  = $selection.Reason
             command = $selection.Command
             argv    = @($selection.Argv)
+            env     = $env
             paths   = @($selection.Paths)
         }
     }
@@ -679,6 +849,10 @@ function ConvertTo-ShadowJson {
         base_ref           = $Plan.base_ref
         merge_base         = $Plan.merge_base
         candidate          = $Plan.candidate
+        candidate_commit   = $Plan.candidate_commit
+        checkout_root      = $Plan.checkout_root
+        checkout_head      = $Plan.checkout_head
+        selection_source   = $Plan.selection_source
         paths_from         = $Plan.paths_from
         changed_paths      = @($Plan.changed_paths)
         unmapped_paths     = @($Plan.unmapped_paths)
@@ -687,6 +861,9 @@ function ConvertTo-ShadowJson {
         selections         = @($selectionObjects)
         complete_gate      = $Plan.complete_gate
         evidence_status    = $Plan.evidence_status
+    }
+    if ($null -ne $Plan['checkout_binding']) {
+        $record['checkout_binding'] = $Plan['checkout_binding']
     }
     # @() around each list keeps a one-element list an array in the JSON; the
     # record itself is serialised with -AsArray-free ConvertTo-Json, so an empty
@@ -700,7 +877,18 @@ function Show-ShadowPlanHuman {
     Write-Host "  verdict     : $($Plan.verdict)"
     Write-Host "  base        : $($Plan.base_ref)"
     Write-Host "  merge base  : $(if ($Plan.merge_base) { $Plan.merge_base } else { '<unresolved>' })"
-    Write-Host "  candidate   : $($Plan.candidate)  (paths from $($Plan.paths_from))"
+    Write-Host "  candidate   : $($Plan.candidate)  (selection source: $($Plan.selection_source); paths from $($Plan.paths_from))"
+    Write-Host "  candidate commit: $(if ($Plan.candidate_commit) { $Plan.candidate_commit } else { '<unresolved>' })"
+    Write-Host "  checkout    : $(if ($Plan.checkout_root) { $Plan.checkout_root } else { '<not a git repository>' })"
+    Write-Host "  checkout HEAD: $(if ($Plan.checkout_head) { $Plan.checkout_head } else { '<unresolved>' })"
+    $binding = $Plan['checkout_binding']
+    # An empty dictionary is falsy in PowerShell, so test for a refusal by its
+    # content: a record carrying a `reason` is a refusal, an empty record is the
+    # clean-and-matching outcome.
+    if ($binding -and $binding['reason']) {
+        Write-Host "  binding     : refused ($($binding['reason']))" -ForegroundColor Red
+        foreach ($detail in @($binding['details'])) { Write-Host "    - $detail" -ForegroundColor Red }
+    }
     Write-Host "  changed     : $(if ($Plan.changed_paths.Count) { $Plan.changed_paths -join ', ' } else { '<none>' })"
     if ($Plan.informational.Count) {
         Write-Host "  docs only   : $($Plan.informational -join ', ')"
@@ -717,6 +905,7 @@ function Show-ShadowPlanHuman {
     Write-Host "  complete gate: $($Plan.complete_gate)"
     Write-Host "  evidence    : $($Plan.evidence_status)" -ForegroundColor DarkGray
     Write-Host "shadow:label=$($Plan.verdict)"
+    if ($binding -and $binding['reason']) { Write-Host 'shadow:binding=refused' }
     Write-Host ('shadow:plan=' + (ConvertTo-ShadowJson -Plan $Plan))
 }
 
@@ -759,6 +948,14 @@ function Invoke-TestShadow {
     }
 
     $plan = Resolve-ShadowPlan -BaseRef $base -CandidateRef $candidate -ExplicitPaths $explicit -HasExplicitPaths $hasPaths
+
+    # Bind execution to the checkout. `--plan` may inspect any ref, but an
+    # executing run must be the candidate commit in a clean working tree, or the
+    # tested revision is not the claimed one. The refusal is computed before the
+    # plan is printed, so the label and the record agree, and nothing is executed.
+    if (-not $planOnly -and $plan.verdict -eq 'scoped') {
+        $plan['checkout_binding'] = Test-ShadowCheckoutBinding -Plan $plan
+    }
     Show-ShadowPlanHuman -Plan $plan
 
     if ($plan.verdict -ne 'scoped') {
@@ -771,6 +968,13 @@ function Invoke-TestShadow {
         $global:LASTEXITCODE = 0
         return
     }
+    $binding = $plan['checkout_binding']
+    if ($binding -and $binding['reason']) {
+        Write-Host "checkout-binding: refused to execute. $($binding['message']) Nothing was executed; check out the candidate commit or commit/stash the changes, then re-run." -ForegroundColor Red
+        $global:LASTEXITCODE = 3
+        return
+    }
+
 
     foreach ($selection in $plan.selections) {
         Write-Host ""

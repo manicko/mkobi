@@ -17,6 +17,19 @@ These tests pin the plan contract, not the internals:
   routed to the container runner (the Windows host has no ``libmagic``);
 * an empty changed-path set never reports success.
 
+Execution is bound to the checkout (task 107):
+
+* the plan records the candidate **commit** and the checkout ``HEAD`` resolved
+  from the repository that holds ``Makefile.ps1``, even when the target is
+  launched from another working directory;
+* ``--plan`` may inspect any ref without a checkout match, and a ``--paths``
+  plan labels its selection source as ``explicit``;
+* an executing run refuses -- before any test command -- when the checkout
+  ``HEAD`` is not the candidate commit, or when the checkout is dirty (staged,
+  unstaged or untracked changes outside the ignore rules);
+* the published host command is replayable in PowerShell and applies the same
+  ``Env`` and ``Argv`` the runner executes.
+
 Each test runs the shipping ``test-shadow`` target of ``Makefile.ps1`` under
 ``pwsh`` in a scratch copy of the script, with ``--base`` and ``--paths``
 overrides so no repository history is touched. Real git repositories are used
@@ -26,6 +39,7 @@ only for the merge-base and rename facts, built in ``tmp_path``.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -48,15 +62,16 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _scratch_makefile(tmp_path: Path) -> Path:
-    """Copy the shipping script to a scratch directory and return its path.
+def _scratch_makefile(directory: Path) -> Path:
+    """Copy the shipping script into ``directory`` and return its path.
 
-    The copy keeps ``$PSScriptRoot`` inside ``tmp_path``, so the runner's own
-    path conventions resolve there; the overrides keep it away from the real
-    repository history.
+    The script resolves its own repository from ``$PSScriptRoot`` (the
+    directory that holds it), so the copy must live in the checkout the plan is
+    about. A copy placed outside a Git repository is the "not a checkout" case,
+    which is exercised on purpose by the binding tests.
     """
     assert _MAKEFILE.is_file(), f"Makefile.ps1 not found at {_MAKEFILE}"
-    target = tmp_path / "Makefile.ps1"
+    target = directory / "Makefile.ps1"
     target.write_text(_MAKEFILE.read_text(encoding="utf-8"), encoding="utf-8")
     return target
 
@@ -66,13 +81,16 @@ def _run_shadow(
     *args: str,
     cwd: Path,
 ) -> subprocess.CompletedProcess[str]:
-    """Run ``test-shadow --plan <args>`` through the scratch script copy.
+    """Run ``test-shadow --plan <args>`` through a copy living in ``cwd``.
 
-    Plan-only by construction: the contract is the plan, and a plan-only run
-    never reaches the reviewed commands (which need the repository's own test
-    tree, not the scratch repository the test builds).
+    ``cwd`` is the checkout under test: the script copy is written there, so
+    ``$PSScriptRoot`` names the same repository the plan is resolved against.
+    Plan-only by construction: a plan-only run never reaches the reviewed
+    commands (which need the repository's own test tree, not the scratch one).
     """
-    script = _scratch_makefile(tmp_path)
+    script = cwd / "Makefile.ps1"
+    if not script.is_file():
+        script = _scratch_makefile(cwd)
     return subprocess.run(  # noqa: S603 - fixed argv built by this module
         [
             "pwsh",
@@ -125,6 +143,16 @@ def _labels(result: subprocess.CompletedProcess[str]) -> list[str]:
         line[len(_LABEL) :]
         for line in result.stdout.splitlines()
         if line.startswith(_LABEL)
+    ]
+
+
+def _binding_labels(result: subprocess.CompletedProcess[str]) -> list[str]:
+    """Return the checkout-binding labels, e.g. ``["refused"]`` on a refusal."""
+    prefix = "shadow:binding="
+    return [
+        line[len(prefix) :]
+        for line in result.stdout.splitlines()
+        if line.startswith(prefix)
     ]
 
 
@@ -422,3 +450,416 @@ def test_empty_selection_never_reports_success(
     assert plan["changed_paths"] == []
     assert any("empty" in reason for reason in plan["escalation_reasons"])
     assert plan["selections"] == []
+
+
+# ---------------------------------------------------------------------------
+# Checkout binding and execution refusal (task 107)
+# ---------------------------------------------------------------------------
+#
+# Every case below builds its own scratch checkout in ``tmp_path`` with the
+# shipping script copied into it, so ``$PSScriptRoot`` is the checkout under
+# test and nothing in this repository is read, written or executed.
+
+
+def _runtime_tree(tmp_path: Path, name: str = "runtime") -> Path:
+    """A checkout that carries the script plus a recording runner.
+
+    The ``uv`` on ``PATH`` is a scratch recorder, not the real tool, so a test
+    can prove that a selection did (or did not) reach a test command without
+    running any test at all. The recorder appends its ``argv``, working
+    directory and ``COVERAGE_FILE`` to ``invocations.log`` in the checkout, and
+    exits with ``UV_RECORDER_EXIT`` when that variable is set.
+    """
+    tree = tmp_path / name
+    (tree / "tests").mkdir(parents=True)
+    (tree / "Makefile.ps1").write_text(
+        _MAKEFILE.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    (tree / "tests" / "test_validators.py").write_text("# base\n", encoding="utf-8")
+    (tree / "tests" / "test_time_utils.py").write_text("# base\n", encoding="utf-8")
+    _write_recorder(tree)
+    return tree
+
+
+def _write_recorder(tree: Path) -> None:
+    """Write the ``uv`` recorder used as the runner on ``PATH``."""
+    recorder = tree / "bin"
+    recorder.mkdir(exist_ok=True)
+    script = recorder / "uv.cmd"
+    script.write_text(
+        "@echo off\r\n"
+        "echo argv=%* >> invocations.log\r\n"
+        "echo cwd=%CD% >> invocations.log\r\n"
+        'echo coverage=%COVERAGE_FILE% >> invocations.log\r\n'
+        "if defined UV_RECORDER_EXIT exit /b %UV_RECORDER_EXIT%\r\n"
+        "exit /b 0\r\n",
+        encoding="ascii",
+    )
+
+
+def _path_env(tree: Path) -> dict[str, str]:
+    """Return the process environment with the recorder in front of ``PATH``."""
+    env = dict(os.environ)
+    env["PATH"] = str(tree / "bin") + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def _run_in_tree(
+    tree: Path,
+    *args: str,
+    cwd: Path | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run the executing target of the checkout's own script copy."""
+    env = _path_env(tree)
+    if extra_env:
+        env.update(extra_env)
+    return subprocess.run(  # noqa: S603 - fixed argv built by this module
+        [
+            "pwsh",
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            str(tree / "Makefile.ps1"),
+            "test-shadow",
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        cwd=cwd if cwd is not None else tree,
+        env=env,
+    )
+
+
+def _init_tree_git(tree: Path) -> str:
+    """Create a single-commit history and return the commit hash."""
+    _git(tree, "init", "-q", "-b", "main")
+    return _commit(tree, "base")
+
+
+def _invocations(tree: Path) -> list[str]:
+    """Return the recorder log lines, trimmed, or an empty list when nothing ran.
+
+    ``cmd``'s ``echo`` leaves a trailing space before the newline, so each line
+    is right-trimmed; three consecutive calls follow from three recorder lines.
+    """
+    log = tree / "invocations.log"
+    if not log.is_file():
+        return []
+    return [
+        line.rstrip()
+        for line in log.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+def _recorder_saw(calls: list[str], selection: dict[str, Any]) -> bool:
+    """Whether the recorder observed this selection's argv.
+
+    ``cmd`` records ``%*`` as the arguments it received, without the command
+    name, so the recorded line is the selection's ``argv`` minus its tool.
+    """
+    return "argv=" + " ".join(selection["argv"][1:]) in calls
+
+
+def test_plan_records_the_candidate_commit_and_the_checkout_head(
+    tmp_path: Path,
+) -> None:
+    """The plan names the commit it inspected, not merely the ref string.
+
+    ``--plan`` resolves the candidate ref to a full commit and separately
+    records the checkout ``HEAD`` that an executing run would use, so a plan
+    against a foreign ref is visibly a cross-reference rather than an execution.
+    """
+    tree = _runtime_tree(tmp_path)
+    base = _init_tree_git(tree)
+    (tree / "tests" / "test_validators.py").write_text("# moved on\n", encoding="utf-8")
+    candidate = _commit(tree, "change")
+
+    result = _run_in_tree(
+        tree, "--plan", "--base", "main", "--candidate", base, "--paths",
+        "tests/test_validators.py",
+    )
+
+    plan = _plan(result)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert plan["candidate"] == base
+    assert plan["candidate_commit"] == base
+    assert plan["checkout_head"] == candidate
+    # A cross-referenced plan is still allowed to print selections.
+    assert plan["verdict"] == "scoped"
+    assert plan["selection_source"] == "explicit"
+    assert plan["paths_from"] == "explicit"
+    assert _invocations(tree) == []
+
+
+def test_plan_resolves_from_the_script_repository_from_a_foreign_cwd(
+    tmp_path: Path,
+) -> None:
+    """Launching the target from elsewhere still plans against the script's repo.
+
+    The launch directory is not a Git repository at all, so resolving history
+    from the process working directory cannot produce a merge base. On top of
+    that, the scratch repository contains a nested repository named ``bin``:
+    a runner that resolves the checkout from the *repository* root would plan
+    against that nested repository alone. Naming the scratch commit as the
+    merge base and the scratch root as the checkout root is only possible when
+    every Git call ran in the repository that holds the script.
+    """
+    tree = _runtime_tree(tmp_path)
+    base = _init_tree_git(tree)
+    _git(tree, "init", "-q", str(tree / "bin"))
+    (tree / "bin" / "README.md").write_text("nested\n", encoding="utf-8")
+    _commit(tree / "bin", "nested")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+
+    result = _run_in_tree(
+        tree,
+        "--plan",
+        "--base",
+        "main",
+        "--paths",
+        "tests/test_validators.py",
+        cwd=elsewhere,
+    )
+
+    plan = _plan(result)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert plan["merge_base"] == base
+    assert plan["checkout_head"] == base
+    assert Path(plan["checkout_root"]).resolve() == tree.resolve()
+
+
+def test_matching_clean_checkout_runs_the_selection_and_propagates_success(
+    tmp_path: Path,
+) -> None:
+    """A clean checkout at the candidate commit runs the same Argv the plan shows."""
+    tree = _runtime_tree(tmp_path)
+    _init_tree_git(tree)
+
+    result = _run_in_tree(tree, "--base", "main", "--paths", "tests/test_validators.py")
+
+    plan = _plan(result)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert plan["checkout_binding"] == {}
+    selection = _selections(plan)[0]
+    calls = _invocations(tree)
+    assert calls, result.stdout + result.stderr
+    # The recorder saw exactly the Argv and Env the plan published.
+    assert _recorder_saw(calls, selection)
+    assert f"coverage={selection['env']['COVERAGE_FILE']}" in calls
+
+
+def test_matching_clean_checkout_propagates_a_failing_selection(tmp_path: Path) -> None:
+    """A matching, clean checkout runs the selection and keeps its failure code."""
+    tree = _runtime_tree(tmp_path)
+    _init_tree_git(tree)
+
+    result = _run_in_tree(
+        tree,
+        "--base",
+        "main",
+        "--paths",
+        "tests/test_validators.py",
+        extra_env={"UV_RECORDER_EXIT": "5"},
+    )
+
+    assert result.returncode == 5, result.stdout + result.stderr
+    assert "Selection 'host-unit' failed (exit 5)" in result.stdout
+    assert _invocations(tree)
+
+
+def test_mismatched_candidate_refuses_before_running_any_command(
+    tmp_path: Path,
+) -> None:
+    """An executed selection may not run when the checkout is not the candidate."""
+    tree = _runtime_tree(tmp_path)
+    base = _init_tree_git(tree)
+    (tree / "tests" / "test_validators.py").write_text("# moved on\n", encoding="utf-8")
+    _commit(tree, "change")
+
+    result = _run_in_tree(
+        tree, "--base", "main", "--candidate", base, "--paths",
+        "tests/test_validators.py",
+    )
+
+    plan = _plan(result)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert _binding_labels(result) == ["refused"]
+    assert "refused" in result.stdout.lower()
+    assert plan["candidate_commit"] == base
+    assert plan["checkout_head"] != base
+    refusal = plan["checkout_binding"]
+    assert isinstance(refusal, dict)
+    assert refusal["reason"] == "candidate-mismatch"
+    # Critically, no test command was reached.
+    assert _invocations(tree) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "dirty"),
+    [
+        (
+            "unstaged",
+            lambda tree: (tree / "tests" / "test_validators.py").write_text(
+                "# unstaged\n", encoding="utf-8"
+            ),
+        ),
+        ("staged", lambda tree: _stage_change(tree)),
+        (
+            "untracked",
+            lambda tree: (tree / "scratch-notes.txt").write_text(
+                "notes\n", encoding="utf-8"
+            ),
+        ),
+    ],
+)
+def test_dirty_checkout_refuses_before_running_any_command(
+    tmp_path: Path, name: str, dirty: Any
+) -> None:
+    """Staged, unstaged and untracked changes each block an executing run."""
+    tree = _runtime_tree(tmp_path)
+    _init_tree_git(tree)
+    dirty(tree)
+
+    result = _run_in_tree(tree, "--base", "main", "--paths", "tests/test_validators.py")
+
+    plan = _plan(result)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert _binding_labels(result) == ["refused"]
+    refusal = plan["checkout_binding"]
+    assert isinstance(refusal, dict)
+    assert refusal["reason"] == "dirty-checkout"
+    assert f"uncommitted changes ({name})" in result.stdout
+    assert _invocations(tree) == []
+
+
+def _stage_change(tree: Path) -> None:
+    """Stage a tracked-file modification and leave it uncommitted."""
+    (tree / "tests" / "test_validators.py").write_text("# staged\n", encoding="utf-8")
+    _git(tree, "add", "tests/test_validators.py")
+
+
+def test_ignored_changes_do_not_block_execution(tmp_path: Path) -> None:
+    """A change the ignore rules exclude is not a dirty checkout."""
+    tree = _runtime_tree(tmp_path)
+    _init_tree_git(tree)
+    (tree / ".gitignore").write_text("artifacts/\n", encoding="utf-8")
+    _commit(tree, "ignore artifacts")
+    (tree / "artifacts").mkdir()
+    (tree / "artifacts" / "report.txt").write_text("ignored\n", encoding="utf-8")
+
+    result = _run_in_tree(tree, "--base", "main", "--paths", "tests/test_validators.py")
+
+    plan = _plan(result)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert plan["checkout_binding"] == {}
+    assert _invocations(tree)
+
+
+def test_published_host_command_is_replayable_in_powershell(tmp_path: Path) -> None:
+    """The plan's host ``Command`` runs verbatim and applies the same Env.
+
+    The published line is replayed by a fresh ``pwsh`` in the checkout, with the
+    same recording ``uv`` on ``PATH``: the replay must exit 0 and produce an
+    invocation whose ``argv`` and ``COVERAGE_FILE`` equal the plan's ``Argv``
+    and ``Env``. This fails against the former POSIX ``VAR=value cmd`` display.
+    """
+    tree = _runtime_tree(tmp_path)
+    _init_tree_git(tree)
+
+    plan_result = _run_in_tree(
+        tree, "--plan", "--base", "main", "--paths", "tests/test_validators.py"
+    )
+    selection = _selections(_plan(plan_result))[0]
+    command = selection["command"]
+    assert "COVERAGE_FILE=" not in command.split(" ", 1)[0], command
+
+    replay = subprocess.run(  # noqa: S603 - replaying the plan's own command
+        ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        cwd=tree,
+        env=_path_env(tree),
+    )
+
+    assert replay.returncode == 0, replay.stdout + replay.stderr
+    calls = _invocations(tree)
+    assert _recorder_saw(calls, selection)
+    assert f"coverage={selection['env']['COVERAGE_FILE']}" in calls
+
+
+def test_paths_plan_is_labelled_explicit_and_advisory(tmp_path: Path) -> None:
+    """``--paths`` names its selection source explicitly and never executes here."""
+    tree = _runtime_tree(tmp_path)
+    _init_tree_git(tree)
+
+    result = _run_in_tree(
+        tree, "--plan", "--base", "main", "--paths", "tests/test_validators.py"
+    )
+
+    plan = _plan(result)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert plan["paths_from"] == "explicit"
+    assert plan["selection_source"] == "explicit"
+    assert "explicit" in result.stdout
+
+
+def test_rename_still_contributes_both_paths_under_the_binding(
+    tmp_path: Path, divergent_repo: tuple[Path, str, str]
+) -> None:
+    """The checkout binding does not disturb rename detection in a plan."""
+    repo, base, _candidate = divergent_repo
+    _git(repo, "checkout", "-q", "-B", "rename", base)
+    _git(repo, "mv", "tests/test_validators.py", "tests/test_pydantic_models.py")
+    _commit(repo, "rename")
+
+    result = _run_shadow(
+        tmp_path, "--base", "main", "--candidate", "rename", cwd=repo
+    )
+
+    plan = _plan(result)
+    assert result.returncode == 0, result.stdout + result.stderr
+    changed = _strings(plan, "changed_paths")
+    assert "tests/test_validators.py" in changed
+    assert "tests/test_pydantic_models.py" in changed
+    assert plan["verdict"] == "scoped"
+
+
+def test_full_required_still_exits_two_under_the_binding(tmp_path: Path) -> None:
+    """An unresolved scope keeps exit 2 and still runs nothing."""
+    tree = _runtime_tree(tmp_path)
+    _init_tree_git(tree)
+
+    result = _run_in_tree(
+        tree, "--base", "main", "--paths", "tests/test_totally_unknown.py"
+    )
+
+    plan = _plan(result)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "full-required" in _labels(result)
+    assert plan["verdict"] == "full-required"
+    assert _invocations(tree) == []
+
+
+def test_container_selection_matches_the_executed_one_shot(tmp_path: Path) -> None:
+    """The container ``Command`` is the exact one-shot the runner would execute."""
+    tree = _runtime_tree(tmp_path)
+    _init_tree_git(tree)
+
+    result = _run_in_tree(tree, "--plan", "--base", "main", "--paths", "tests/test_health.py")
+
+    selection = _selections(_plan(result))[0]
+    assert selection["runner"] == "container"
+    argv = selection["argv"]
+    assert argv[0] == "docker"
+    assert argv[1:3] == ["compose", "-p"]
+    assert "test-app" in argv
+    # The published line is the same invocation, so an operator can replay it.
+    assert selection["command"].startswith("docker compose -p mkobi-test")
+    assert selection["env"] == {}
+
