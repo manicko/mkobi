@@ -498,3 +498,13 @@ The source and test tree was not touched by these corrections.
 | 096 | `d0b17adf` | Live same-dashboard rollback across two pinned image variants; DV2-5 evidence, no gate closed. |
 
 Supporting: `f4a44139` (delivered 101, broke the 082 import), `fe2b9c39` (repair; same revert unit).
+
+### 7.1 Post-validation corrections
+
+`96b72dc9` restored 104's original contract (byte-identical, 972 bytes), corrected 096's image-difference claim and added the build-process note, reconciled the 102/103 `files:` lists, and corrected the finished-registry key form.
+
+`4f0b5ad7` closed the last residue: `rq:finished:<queue>` is one key per queue with `TTL = -1` and a **future-dated** member score, so RQ's own `cleanup()` could never remove it. The drain now `zrem`s the owned job id by member (score-independent) and deletes the emptied key, sparing neighbours. `test_task_queue.py` 11 → 12 passed; after a run the `rq:finished:*` scan is empty.
+
+`8a003737` committed the documentation review: the queue section, the completed cross-cutting list, `test-shadow` exit codes and host-only note, Recipe 15 for the two-image rollback, and the harness row plus corrected test-module counts.
+
+**Residual for Codex:** 096's V2 overlay uses the repo root as build context (1979 files at the anchor vs ~12), so the variants' anchors are not byte-identical; the served definition fingerprint is correct and the evidence stands, but the build should copy only the packaged resource. Pre-existing `rq:workers:mkobi_test_*` keys from earlier runs remain outside the drain's scope.
