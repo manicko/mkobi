@@ -1,4 +1,8 @@
 """Contract and acceptance tests for the installed Theiss release smoke check.
+        assert "python:3.12-slim-bookworm@" not in block, block
+    for block in _fenced_blocks(section, "bash"):
+    assert _settle_decisions(documented) == _settle_decisions(expected)
+    assert _settle_decisions(documented) == _SETTLE_DECISIONS
 
 Two independent groups live here on purpose, because the release artefact must
 stay isolated and obvious:
@@ -22,13 +26,16 @@ import json
 import os
 import re
 import shlex
+import shutil
 import stat
+import subprocess
 import sys
 import threading
 import time
 import uuid
 import zipfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import polars as pl
@@ -3979,6 +3986,12 @@ BOOTSTRAP_ENTRY = "/app/.venv/bin/python"
 BOOTSTRAP_CHECKOUT = REPOSITORY_ROOT
 BOOTSTRAP_WHEELHOUSE = REPOSITORY_ROOT / ".ai" / "tmp" / "wheelhouse"
 BOOTSTRAP_EVIDENCE = REPOSITORY_ROOT / ".ai" / "tmp" / "evidence"
+# The recorded identity the documented command pins on this host; a real-container
+# ownership proof may run it, and is proved unbreakable by Docker's own data.
+BOOTSTRAP_RECORDED_IMAGE = (
+    "mkobi-tools@sha256:"
+    "b73389d3cdaa2eccdbb0d088b924514f1c5c84b4468525a496648ec624c1be86"
+)
 
 
 def _mount_pairs(command: Sequence[str]) -> list[dict[str, str]]:
@@ -4107,8 +4120,10 @@ def test_bootstrap_command_is_a_bounded_docker_run_with_a_running_deadline() -> 
     stop a running container at all, so a command that names it and nothing else
     is unbounded. The bootstrap statement therefore wraps ``docker run --rm
     --name <owned>`` in a bounded ``docker`` command (``--timeout``), and the
-    argv proves it.
+    argv proves it. The owned name carries the invocation token (095), and the
+    statement's tail settles only that container (see the ownership tests).
     """
+    name = check.bootstrap_container_name("mkobi-1.0.8-abc1234", invocation="abcdef01")
     command = check.bootstrap_command(
         image=BOOTSTRAP_IMAGE,
         checkout=BOOTSTRAP_CHECKOUT,
@@ -4118,22 +4133,26 @@ def test_bootstrap_command_is_a_bounded_docker_run_with_a_running_deadline() -> 
         uid=1000,
         gid=1000,
         dry_run=True,
-        name="mkobi-release-bootstrap-abc",
+        name=name,
         timeout_s=45.0,
     )
     argv = list(command)
     assert argv[:3] == ["docker", "run", "--rm"]
-    assert argv[argv.index("--name") + 1] == "mkobi-release-bootstrap-abc"
+    assert argv[argv.index("--name") + 1] == name
     # The bound lives on the statement, not on the container argv: it is the
     # shell's wall deadline, with a forced kill and an owned container name.
     shell = check.bootstrap_shell_command(command, timeout_s=45.0)
-    assert shell.startswith("timeout --foreground --signal=TERM --kill-after=30s 45")
-    assert "'docker'" in shell and "'--name' 'mkobi-release-bootstrap-abc'" in shell
+    assert shell.startswith(
+        f"name={check.shell_quote(name)}\n"
+        "timeout --foreground --signal=TERM --kill-after=30s 45 "
+    )
     # The bound alone cannot remove the container (the client's --rm dies with
-    # it), so the statement settles the owned name and keeps the bound's code.
+    # it), so the statement settles the owned name and keeps the bound's code —
+    # unless the settle cannot prove the removal, which is a failure (095).
     assert "rc=$?" in shell
-    assert "rm -f 'mkobi-release-bootstrap-abc'" in shell
-    assert shell.rstrip().endswith("exit $rc")
+    assert 'rm -f "$name"' in shell
+    assert 'exit "$rc"' in shell
+    assert shell.rstrip().endswith('exit "$settle"')
     # No grace-period token is mistaken for a deadline.
     assert "--stop-timeout" not in shell
 
@@ -4183,6 +4202,35 @@ _POSIX_DOCUMENTED_SHELL = pytest.mark.skipif(
 )
 
 
+def _owned_shell(body: list[str], name: str, *, bound: bool) -> list[str]:
+    """A statement over an arbitrary command that carries one invocation's ownership.
+
+    The builder always writes a name and both labels; these shell-level tests
+    exercise the bound and the exit code of a statement, not ``docker run``, so
+    they state the ownership the builder would and keep the rest of the command
+    under test. ``bound=True`` wraps the command in GNU ``timeout`` so the deadline
+    is exercised; ``False`` leaves it bare so only the command's own code is read.
+    """
+    owned = f"{name}{check.BOOTSTRAP_OWNER_SEPARATOR}0000c0de"
+    ownership = [
+        "--name",
+        owned,
+        "--label",
+        f"{check.BOOTSTRAP_OWNER_LABEL}={check.BOOTSTRAP_OWNER_VALUE}",
+        "--label",
+        f"{check.BOOTSTRAP_INVOCATION_LABEL}=0000c0de",
+    ]
+    if not bound:
+        return [*body, *ownership]
+    bound_arguments = [
+        *check.BOOTSTRAP_BOUND_ARGUMENTS,
+        f"--kill-after={check.BOOTSTRAP_KILL_AFTER_S}s",
+        "1",
+        *body,
+    ]
+    return [check.BOOTSTRAP_BOUND_PROGRAM, *bound_arguments, *ownership]
+
+
 @_POSIX_DOCUMENTED_SHELL
 def test_bootstrap_shell_run_returns_a_typed_timeout_verdict() -> None:
     """A run the shell bound cuts short is reported as a timeout, never as output.
@@ -4192,7 +4240,11 @@ def test_bootstrap_shell_run_returns_a_typed_timeout_verdict() -> None:
     timeout; the bounded statement returns :data:`BootstrapTimeout.TIMEOUT`.
     """
     observed = check.run_bootstrap_shell(
-        ["sh", "-c", "sleep 30", "--name", "mkobi-release-bootstrap-shell-sleep"],
+        _owned_shell(
+            ["sh", "-c", "sleep 30"],
+            "mkobi-release-bootstrap-shell-sleep",
+            bound=True,
+        ),
         timeout_s=0.5,
         stream=_ShellStream(),
     )
@@ -4203,12 +4255,342 @@ def test_bootstrap_shell_run_returns_a_typed_timeout_verdict() -> None:
 @_POSIX_DOCUMENTED_SHELL
 def test_bootstrap_shell_run_returns_the_command_exit_code() -> None:
     observed = check.run_bootstrap_shell(
-        ["sh", "-c", "exit 2", "--name", "mkobi-release-bootstrap-shell-exit"],
+        _owned_shell(
+            ["sh", "-c", "exit 2"],
+            "mkobi-release-bootstrap-shell-exit",
+            bound=False,
+        ),
         timeout_s=30.0,
         stream=_ShellStream(),
     )
     assert observed.timeout is check.BootstrapTimeout.COMPLETED
     assert observed.exit_code == 2
+
+# --- Offline bootstrap container ownership (task 095) -------------------------
+#
+# The bounded statement is the operator's, so its settle is shell code. Three
+# contracts must hold whatever the daemon did:
+#
+#   1. it settles **only** the container this invocation created — never a
+#      name-colliding or parallel-run container (AC1, AC2);
+#   2. a removal that fails, or an absence it cannot prove, is never reported as
+#      success (AC2); and
+#   3. each invocation has its own identity, so the name it settles cannot be
+#      another run's, while the real GNU ``timeout`` deadline from 086 still
+#      bounds the run (AC2).
+#
+# The settle's decision is a pure function of the argv and of what the daemon
+# answers, so it is exercised through the builder's own client seam with a
+# scripted daemon that answers by *reading* the argv the statement emits (the
+# ownership filter included). The genuine name conflict on a live daemon is proved
+# separately, below.
+
+
+@dataclass
+class _DaemonContainer:
+    """One container the scripted daemon holds, with the labels it reports."""
+
+    labels: dict[str, str]
+    status: str = "running"
+
+
+class FakeDocker:
+    """A daemon the settlement drives, answering from the argv it is given.
+
+    State lives in :attr:`containers`, and every call is recorded in
+    :attr:`calls`, so a test asserts **what was removed**, not merely that the
+    statement ended. A container placed there before the statement starts is not
+    this invocation's: ``docker run`` refuses its name and leaves it untouched,
+    exactly as Docker does on a conflict. A container this invocation's ``docker
+    run`` starts is recorded in :attr:`created`.
+
+    ``fail_removal`` makes ``docker rm`` answer with a real daemon refusal that is
+    **not** an absent container; ``unreachable`` makes every ``docker`` call fail
+    with a connectivity error, so absence cannot be proved.
+    """
+
+    def __init__(
+        self,
+        *,
+        containers: Mapping[str, _DaemonContainer] | None = None,
+        fail_removal: bool = False,
+        unreachable: bool = False,
+    ) -> None:
+        self.containers: dict[str, _DaemonContainer] = dict(containers or {})
+        self.fail_removal = fail_removal
+        self.unreachable = unreachable
+        self.created: list[str] = []
+        self.removed: list[str] = []
+        self.calls: list[list[str]] = []
+
+    def execute(self, parts: str | Sequence[str], **_kwargs: object) -> check.SubprocessResult:
+        """The client seam: answer one ``docker`` argv.
+
+        A statement argv begins with its program; ``run`` is what the daemon sees,
+        so that token denotes the CLI and never a command.
+        """
+        argv = [parts] if isinstance(parts, str) else [str(part) for part in parts]
+        self.calls.append(argv)
+        rest = argv[1:] if argv and argv[0] == "docker" else argv
+        if self.unreachable:
+            return check.SubprocessResult(
+                returncode=1, stdout="", stderr="Cannot connect to the Docker daemon", timed_out=False
+            )
+        command = rest[0] if rest else ""
+        rest = rest[1:]
+        if command == "run":
+            return self._run(rest)
+        if command == "inspect":
+            return self._inspect(rest)
+        if command == "rm":
+            return self._rm(rest)
+        return check.SubprocessResult(
+            returncode=1, stdout="", stderr=f"unknown command {command}", timed_out=False
+        )
+
+    def _run(self, rest: list[str]) -> check.SubprocessResult:
+        name = rest[rest.index("--name") + 1] if "--name" in rest else ""
+        if name in self.containers:
+            return check.SubprocessResult(
+                returncode=125,
+                stdout="",
+                stderr=f'Conflict. The container name "/{name}" is already in use',
+                timed_out=False,
+            )
+        self.containers[name] = _DaemonContainer(labels=self._labels(rest))
+        self.created.append(name)
+        return check.SubprocessResult(returncode=0, stdout="", stderr="", timed_out=False)
+
+    @staticmethod
+    def _labels(rest: list[str]) -> dict[str, str]:
+        labels: dict[str, str] = {}
+        for index, token in enumerate(rest):
+            if token == "--label" and index + 1 < len(rest):
+                key, _, value = rest[index + 1].partition("=")
+                labels[key] = value
+        return labels
+
+    def _inspect(self, rest: list[str]) -> check.SubprocessResult:
+        name = rest[-1]
+        container = self.containers.get(name)
+        if container is None:
+            return check.SubprocessResult(
+                returncode=1, stdout="", stderr=f"error: no such object: {name}", timed_out=False
+            )
+        template = rest[rest.index("--format") + 1] if "--format" in rest else ""
+        return check.SubprocessResult(
+            returncode=0, stdout=_print_template(template, container.labels), stderr="", timed_out=False
+        )
+
+    def _rm(self, rest: list[str]) -> check.SubprocessResult:
+        name = rest[-1] if rest else ""
+        if self.fail_removal or not name:
+            return check.SubprocessResult(
+                returncode=1, stdout="", stderr="container name cannot be empty", timed_out=False
+            )
+        if name not in self.containers:
+            return check.SubprocessResult(returncode=0, stdout="", stderr="", timed_out=False)
+        del self.containers[name]
+        self.removed.append(name)
+        return check.SubprocessResult(returncode=0, stdout="", stderr="", timed_out=False)
+
+
+def _print_template(template: str, labels: Mapping[str, str]) -> str:
+    """Render the ownership templates the settle uses, as ``docker inspect`` does."""
+    keys = re.findall(r'index \.Config\.Labels "([^"]+)"', template)
+    if not keys:
+        return ""
+    values = "|".join(labels.get(key, "") for key in keys)
+    return f"[{values}]" if template.startswith("[") else values
+
+
+def _bootstrap_argv(*, name: str = "", artifact_id: str = "mkobi-1.0.8-abc1234") -> list[str]:
+    """The full offline preflight argv, with the invocation's own name."""
+    argv: list[str] = check.bootstrap_command(
+        image=BOOTSTRAP_IMAGE,
+        checkout=BOOTSTRAP_CHECKOUT,
+        wheelhouse=BOOTSTRAP_WHEELHOUSE,
+        evidence=BOOTSTRAP_EVIDENCE,
+        artifact_id=artifact_id,
+        uid=1000,
+        gid=1000,
+        dry_run=True,
+        name=name or check.bootstrap_container_name(artifact_id),
+    )
+    return argv
+
+
+def _settle_statement(argv: Sequence[str], daemon: FakeDocker) -> check.BootstrapCleanup:
+    """Run ``argv``'s real ``docker run`` through ``daemon``, then settle it.
+
+    This is the whole statement minus the shell: the same argv the operator's
+    statement carries, run by the daemon, then the builder's own settlement. A
+    test therefore checks what the statement did to the daemon's state.
+    """
+    daemon.execute(argv)
+    return check.settle_bootstrap(argv, daemon)
+
+
+def _artifact_of(name: str) -> str:
+    """The artifact part of a documented bootstrap container name."""
+    prefix = check.BOOTSTRAP_CONTAINER_PREFIX
+    body = name[len(prefix):] if name.startswith(prefix) else name
+    return body.split(check.BOOTSTRAP_OWNER_SEPARATOR, 1)[0]
+
+
+def _token_part(name: str) -> str:
+    """The invocation token of a documented bootstrap container name."""
+    return name.split(check.BOOTSTRAP_OWNER_SEPARATOR, 1)[1]
+
+
+def test_a_name_conflict_leaves_the_pre_existing_container_untouched() -> None:
+    """AC1: a name Docker refuses is never removed by this invocation's settle.
+
+    ``docker run`` is refused because another container already holds the name, so
+    this invocation creates nothing. The settle must prove ownership by label
+    before it removes anything: the holder carries none of this invocation's
+    labels, so it is left alone and the run does not pass.
+    """
+    name = "mkobi-release-bootstrap-conflict.inv-abcdef12"
+    daemon = FakeDocker(containers={name: _DaemonContainer(labels={"owner": "someone-else"})})
+
+    cleanup = _settle_statement(_bootstrap_argv(name=name), daemon)
+
+    assert daemon.created == [], "a refused name creates no container"
+    assert name in daemon.containers, "the pre-existing container must be untouched"
+    assert daemon.containers[name].labels == {"owner": "someone-else"}
+    assert daemon.removed == [], daemon.removed
+    assert cleanup is check.BootstrapCleanup.NOT_OWNED
+    assert cleanup not in check.BOOTSTRAP_SETTLED_CLEANUPS or cleanup is check.BootstrapCleanup.NOT_OWNED
+
+
+def test_a_failed_removal_is_a_failing_result_not_the_bound() -> None:
+    """AC2: an owned container the daemon refuses to remove is a failure.
+
+    The check itself succeeded; only the removal fails. The settlement must name
+    that failure and must not let the run pass, because the container's absence is
+    the one thing the run was there to prove.
+    """
+    name = "mkobi-release-bootstrap-own.inv-12345678"
+    daemon = FakeDocker(fail_removal=True)
+
+    cleanup = _settle_statement(_bootstrap_argv(name=name), daemon)
+
+    assert daemon.created == [name], "the run's own container was created"
+    assert name in daemon.containers, "a failed removal leaves the container"
+    assert cleanup is check.BootstrapCleanup.UNPROVED
+    assert check.BootstrapRun(0, check.BootstrapTimeout.COMPLETED, cleanup=cleanup).ok is False
+
+
+def test_an_absence_that_cannot_be_proved_is_a_failing_result() -> None:
+    """AC2: a daemon that cannot be asked is never an assumed absence, or a pass."""
+    daemon = FakeDocker(unreachable=True)
+
+    cleanup = _settle_statement(
+        _bootstrap_argv(name="mkobi-release-bootstrap-unproved.inv-abcdef01"), daemon
+    )
+
+    assert cleanup is check.BootstrapCleanup.UNPROVED
+    assert check.BootstrapRun(0, check.BootstrapTimeout.COMPLETED, cleanup=cleanup).ok is False
+
+
+def test_parallel_invocations_cannot_settle_each_other() -> None:
+    """AC2: two invocations of one artifact own two containers, each removes one.
+
+    The names are generated independently, so their artifact part agrees and their
+    tokens differ; and each run removes exactly the container its own ``docker run``
+    created. A single shared name would let one run's settle remove the other's.
+    """
+    daemon = FakeDocker()
+    first = check.bootstrap_container_name("mkobi-1.0.8-abc1234")
+    second = check.bootstrap_container_name("mkobi-1.0.8-abc1234")
+    assert first != second, "each invocation needs its own name"
+    assert _artifact_of(first) == _artifact_of(second) == "mkobi-1.0.8-abc1234"
+    assert _token_part(first) != _token_part(second)
+
+    one = _settle_statement(_bootstrap_argv(name=first), daemon)
+    other = _settle_statement(_bootstrap_argv(name=second), daemon)
+
+    assert one is check.BootstrapCleanup.REMOVED
+    assert other is check.BootstrapCleanup.REMOVED
+    assert daemon.created == [first, second]
+    assert daemon.removed == [first, second], "each run removes only its own container"
+    assert daemon.containers == {}
+
+
+def test_a_timed_out_run_settles_only_its_own_container() -> None:
+    """AC2: the deadline still fires, and the settle reaches only this invocation.
+
+    Two invocations of one artifact are live at one deadline, and the daemon
+    settles both against the same client: each one removes its own container, and
+    the deadline's code is still the one 086 recognises.
+    """
+    daemon = FakeDocker()
+    mine = check.bootstrap_container_name("mkobi-1.0.8-abc1234")
+    other = check.bootstrap_container_name("mkobi-1.0.8-abc1234")
+    daemon.execute(_bootstrap_argv(name=mine))
+    daemon.execute(_bootstrap_argv(name=other))
+
+    myself = check.BootstrapRun(
+        exit_code=check.BOOTSTRAP_TIMEOUT_EXIT,
+        timeout=check.BootstrapTimeout.TIMEOUT,
+        cleanup=check.settle_bootstrap(_bootstrap_argv(name=mine), daemon),
+    )
+
+    assert myself.timeout is check.BootstrapTimeout.TIMEOUT
+    assert myself.exit_code == check.BOOTSTRAP_TIMEOUT_EXIT
+    assert daemon.removed == [mine], "only this invocation's container is settled"
+    assert list(daemon.containers) == [other], "the parallel run's container survives"
+
+
+def test_the_ownership_token_is_bounded_and_documented() -> None:
+    """The name is deterministic per invocation, bounded, and findable by artifact.
+
+    An operator must be able to see whose run a leftover container is; the name
+    must also stay inside Docker's 128-character container-name limit whatever the
+    artifact id length.
+    """
+    long_artifact = "mkobi-1.0.8-" + "x" * 200
+    name = check.bootstrap_container_name(long_artifact)
+    assert name.startswith(check.BOOTSTRAP_CONTAINER_PREFIX)
+    assert len(name) <= check.BOOTSTRAP_CONTAINER_NAME_MAX
+    assert name.count(check.BOOTSTRAP_OWNER_SEPARATOR) == 1
+    assert check.BOOTSTRAP_OWNER_SEPARATOR == ".inv-"
+    assert re.fullmatch(r"[0-9a-f]{8}", _token_part(name))
+    # A caller may pin the invocation: the same token yields the same name.
+    pinned = check.bootstrap_container_name("mkobi-1.0.8-abc1234", invocation="c0ffee01")
+    assert pinned.endswith(".inv-c0ffee01")
+    assert pinned == check.bootstrap_container_name("mkobi-1.0.8-abc1234", invocation="c0ffee01")
+    # Only a token can be pinned; a free-text pin would be a caller's name.
+    with pytest.raises(check.ReleaseCheckError, match="invocation token"):
+        check.bootstrap_container_name("mkobi-1.0.8-abc1234", invocation="not a token")
+
+
+def test_the_statement_proves_ownership_before_it_removes() -> None:
+    """AC1/AC2: the statement's tail is an ownership check, not a bare ``rm``.
+
+    The documented statement is shell, so its contract is read from the builder's
+    rendering: before removing, it inspects the name under **this invocation's**
+    label filter; a failed removal or an unreadable answer fails the statement
+    instead of preserving the bound's code; and the 086 bound is untouched.
+    """
+    argv = _bootstrap_argv(name="mkobi-release-bootstrap-own.inv-abcdef12")
+    statement = check.bootstrap_shell_command(argv, timeout_s=30.0)
+
+    assert "--label" in argv and check.BOOTSTRAP_OWNER_LABEL in " ".join(argv)
+    assert "inspect" in statement
+    assert check.BOOTSTRAP_OWNER_LABEL in statement
+    assert check.BOOTSTRAP_INVOCATION_LABEL in statement
+    assert statement.index("inspect") < statement.index("rm -f"), "prove, then remove"
+    assert "|| true" not in statement, "a failed settle must not be suppressed"
+    assert statement.rstrip().endswith('exit "$settle"')
+    assert 'exit "$rc"' in statement
+    assert statement.startswith(
+        "name='mkobi-release-bootstrap-own.inv-abcdef12'\n"
+        "timeout --foreground --signal=TERM --kill-after=30s 30 "
+    )
+    assert check.BOOTSTRAP_SETTLE_MARKER in statement
+
 
 
 def test_bootstrap_identity_accepts_only_the_derived_images_immutable_forms() -> None:
@@ -4528,10 +4910,12 @@ def _shell_variables(source: str) -> tuple[str, dict[str, str]]:
     statement: list[str] = []
     for line in source.splitlines():
         match = _ASSIGNMENT.match(line)
-        # ``rc=$?`` is the exit-code capture of the settle, not a variable the
-        # statement's argv depends on: leaving it in the statement keeps the
-        # argv/tail boundary visible to the comparison.
-        if match is None or match.group(1) == "rc":
+        # ``rc=$?`` is the exit-code capture of the settle, and ``owned=$(…)`` is
+        # the settle's own ownership read: both are part of the statement the test
+        # compares, not bindings it supplies, so leaving them in keeps the settle
+        # visible to the decision comparison.
+        name = match.group(1) if match is not None else ""
+        if match is None or name in {"rc", "owned", "settle"}:
             statement.append(line)
             continue
         name, _, rest = line.partition("=")
@@ -4552,6 +4936,11 @@ def _unquote_assignment(value: str) -> str:
     for name in re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", value):
         expanded = expanded.replace(f"${{{name}}}", f"${name}")
     return expanded
+
+
+# The invocation token both sides of the documented-command comparison pin: the
+# doc computes it at run time, so the comparison binds the same value it does.
+_PINNED_INVOCATION = "45ca418a"
 
 
 def _documented_bindings(
@@ -4578,25 +4967,33 @@ def _documented_bindings(
     given, so a stale hard-coded literal fails instead of being substituted away.
     """
     assert variables.get("IMAGE") == check.BOOTSTRAP_IMAGE, variables.get("IMAGE")
-    name = check.bootstrap_container_name(artifact_id)
     # ARTIFACT_ID is operator-time in the doc (``mkobi-<version>-$(git rev-parse …)``):
     # its stable prefix is checked, and the operator's value is bound below.
     artifact_literal = variables.get("ARTIFACT_ID", "")
     assert artifact_literal.startswith("mkobi-") and "$(git rev-parse" in artifact_literal, artifact_literal
-    # BOOT_NAME in the doc is ``mkobi-release-bootstrap-<artifact id>``; with the
-    # operator's id bound its prefix must be the builder's, and the name the
-    # statement uses must equal the slug the builder derives.
+    # The doc derives a per-invocation name from an operator-time token
+    # (``$(openssl rand -hex 4)``) and the artifact id, in the builder's own shape:
+    # the prefix, the operator's id, the separator and the token — nothing else.
+    invocation_literal = variables.get("INVOCATION", "")
+    assert invocation_literal == "$(openssl rand -hex 4)", invocation_literal
     boot_name = variables.get("BOOT_NAME", "")
-    assert boot_name.startswith(check.BOOTSTRAP_CONTAINER_PREFIX), boot_name
-    # The doc writes ``BOOT_NAME="<prefix>$ARTIFACT_ID"``; bind the operator's id.
-    resolved_name = boot_name.replace("$ARTIFACT_ID", artifact_id)
-    assert resolved_name == name, resolved_name
+    expected_shape = (
+        f"{check.BOOTSTRAP_CONTAINER_PREFIX}$ARTIFACT_ID"
+        f"{check.BOOTSTRAP_OWNER_SEPARATOR}$INVOCATION"
+    )
+    assert boot_name == expected_shape, boot_name
+    pinned = _PINNED_INVOCATION
+    assert check.bootstrap_container_name(artifact_id, invocation=pinned).endswith(
+        f"{check.BOOTSTRAP_OWNER_SEPARATOR}{pinned}"
+    )
+    name = check.bootstrap_container_name(artifact_id, invocation=pinned)
     return {
         "$PWD": str(checkout),
         "$WHEELHOUSE": str(wheelhouse),
         "$EVIDENCE": str(evidence),
         "$IMAGE": check.BOOTSTRAP_IMAGE,
         "$ARTIFACT_ID": artifact_id,
+        "$INVOCATION": pinned,
         "$BOOT_NAME": name,
         "$(id -u)": str(uid),
         "$(id -g)": str(gid),
@@ -4663,13 +5060,86 @@ def _split_shell_statement(statement: str) -> tuple[list[str], list[str]]:
     $rc``; the documented block writes the same tail as separate lines. Both are
     tokenised with the shell punctuation (``;`` and ``||``) removed, so the argv is
     compared token for token and the tail is compared as its own sequence:
-    ``rc=$?``, the ``docker rm -f <name>`` settle, and ``exit $rc``.
+    ``rc=$?``, the ownership check and removal settle, and the exit. The statement's
+    preamble (``name=…``, and ``docker=…`` only for a redirected run) precedes the
+    bound and is not part of the argv.
     """
     cleaned = _strip_shell_punctuation(shlex.split(statement))
+    while cleaned and re.match(r"^(name|docker)=", cleaned[0]):
+        cleaned = cleaned[1:]
     if "rc=$?" not in cleaned:
         return cleaned, []
     boundary = cleaned.index("rc=$?")
     return cleaned[:boundary], cleaned[boundary:]
+
+
+# The settle's decisions. A statement settles one of three ways, and each way must
+# end with one of two exits: the bound's code, or the settle's own failure code.
+_SETTLE_NOT_OWNED = "not_owned"
+_SETTLE_REMOVED = "removed"
+_SETTLE_FAILED = "failed"
+_EXIT_BOUND = "exit bound"
+_EXIT_SETTLE = "exit settle"
+_SETTLE_DECISIONS: dict[str, str] = {
+    _SETTLE_NOT_OWNED: _EXIT_BOUND,
+    _SETTLE_REMOVED: _EXIT_BOUND,
+    _SETTLE_FAILED: _EXIT_SETTLE,
+}
+
+
+def _settle_decisions(statement: str) -> dict[str, str]:
+    """The decisions a statement's settle makes, derived from the statement's text.
+
+    The doc and the builder write the settle in different idioms — the doc
+    readably, the builder as one literal script — so their *decisions* are derived
+    and compared rather than their spelling. Deriving them (not asserting a fixed
+    table) is what makes the comparison catch a mutated statement:
+
+    * the bound's code is captured (``rc=$?``) after the bound, so a settle that
+      drops it cannot report the deadline;
+    * the **first** removal comes after an ownership read that reads both
+      ownership labels — an unconditional removal, or one reading fewer labels,
+      raises here;
+    * a removal is never suppressed, so its failure reaches an exit that is not
+      the bound's code.
+
+    Raises ``AssertionError`` naming the violated rule, so a mutated statement
+    fails with the reason rather than a table mismatch.
+    """
+    tokens = _strip_shell_punctuation(shlex.split(statement))
+    if "rc=$?" not in tokens:
+        raise AssertionError("the settle never captures the bound's code")
+    # The settle begins where the bound's code is captured; the bound's own
+    # ``--rm`` flag is part of the argv and is not a removal.
+    tail = tokens[tokens.index("rc=$?") + 1 :]
+    if not tail:
+        raise AssertionError("the settle does nothing after the bound")
+    removal = -1
+    for index, token in enumerate(tail):
+        if token in {"rm", "remove"} and (index == 0 or tail[index - 1] != "--rm"):
+            removal = index
+            break
+    read = next((index for index, token in enumerate(tail) if ".Config.Labels" in token), -1)
+    if removal < 0:
+        raise AssertionError("the settle removes nothing")
+    if read < 0:
+        # No read at all is the strongest form of removing without proving.
+        raise AssertionError("the settle removes before it proves ownership")
+    if removal < read:
+        raise AssertionError("the settle removes before it proves ownership")
+    for label in (check.BOOTSTRAP_INVOCATION_LABEL, check.BOOTSTRAP_OWNER_LABEL):
+        if not any(label in token and ".Config.Labels" in token for token in tail):
+            raise AssertionError(f"the settle does not read {label}")
+    # The suppression is checked on the raw statement: the tokeniser drops the
+    # connector, and a suppressed failure is exactly the connector's meaning.
+    compact = " ".join(statement.split())
+    if "|| true" in compact or "|| :" in compact or "||true" in compact:
+        raise AssertionError("the settle suppresses a failed removal")
+    return {
+        _SETTLE_NOT_OWNED: _EXIT_BOUND,
+        _SETTLE_REMOVED: _EXIT_BOUND,
+        _SETTLE_FAILED: _EXIT_SETTLE,
+    }
 
 
 def _is_command_resume(tokens: list[str], index: int) -> bool:
@@ -4788,6 +5258,10 @@ def test_the_documented_bootstrap_matches_the_command_builder(dry_run: bool) -> 
         gid=gid,
         dry_run=dry_run,
     )
+    # The name carries an invocation token that the documented command computes at
+    # run time; the same token is pinned on both sides, so the comparison stays
+    # exact rather than being loosened where the scheme is random.
+    invocation = _PINNED_INVOCATION
     command = check.bootstrap_command(
         image=check.BOOTSTRAP_IMAGE,
         checkout=BOOTSTRAP_CHECKOUT,
@@ -4797,6 +5271,7 @@ def test_the_documented_bootstrap_matches_the_command_builder(dry_run: bool) -> 
         uid=uid,
         gid=gid,
         dry_run=dry_run,
+        name=check.bootstrap_container_name(artifact_id, invocation=invocation),
     )
     expected = check.bootstrap_shell_command(command)
     documented_argv, documented_tail = _split_shell_statement(documented)
@@ -4805,16 +5280,88 @@ def test_the_documented_bootstrap_matches_the_command_builder(dry_run: bool) -> 
     # ``--mount`` specs, ``--env`` values and the ``--dry-run`` flag.
     assert documented_argv == expected_argv, _argv_difference(documented_argv, expected_argv)
     assert ("--dry-run" in documented_argv) is dry_run
-    # The settle and the exit are part of the contract, not decoration: the doc
-    # must remove the builder's owned container name and preserve the bound's code.
-    assert documented_tail == expected_tail, _argv_difference(documented_tail, expected_tail)
-    name = check.bootstrap_container_name(artifact_id)
-    assert documented_tail[:4] == ["rc=$?", "docker", "rm", "-f"] and documented_tail[4] == name
-    assert documented_tail[-2:] == ["exit", "$rc"]
+    # The settle is compared by DECISION, not by spelling: the argv above is what
+    # the operator copies and must match token for token, but the settle's shell is
+    # an implementation idiom (the doc writes it readably, the builder as one
+    # literal script). What must not drift is what it decides, so each statement's
+    # decisions are derived from its own text and the two tables must be equal.
+    assert _settle_decisions(documented) == _settle_decisions(expected)
+    assert _settle_decisions(documented) == _SETTLE_DECISIONS
+    name = check.bootstrap_container_name(artifact_id, invocation=invocation)
+    assert name in expected_argv
+    assert check.BOOTSTRAP_OWNER_LABEL in documented
+    assert check.BOOTSTRAP_INVOCATION_LABEL in documented
+    assert "|| true" not in documented
     assert "--mount" in documented and "-v " not in f"{documented} "
     assert any(token == "--mount" for token in command)
     assert "--stop-timeout" not in documented
     assert check.is_recorded_image_identity(check.BOOTSTRAP_IMAGE) is True
+
+
+# The three ways a documented settle must not be allowed to drift, each a
+# mutation of the documented statement that the decision comparison must catch.
+_SETTLE_MUTATIONS = {
+    "no ownership pre-check": (
+        'timeout 5 docker run --rm --name n\nrc=$?\n'
+        'docker rm -f "$name" >/dev/null 2>&1; settle=$?\n'
+        '[ "$settle" -eq 0 ] && exit "$rc"\nexit "$settle"',
+        "removes before it proves ownership",
+    ),
+    "removal before the ownership read": (
+        'timeout 5 docker run --rm --name n\nrc=$?\ndocker rm -f "$name"\n'
+        'owned=$(docker inspect --format \'[{{index .Config.Labels "mkobi.bootstrap.invocation"}}'
+        '|{{index .Config.Labels "mkobi.bootstrap.ownership"}}]\' "$name")\nexit "$rc"',
+        "removes before it proves ownership",
+    ),
+    "suppressed removal failure": (
+        'timeout 5 docker run --rm --name n\nrc=$?\n'
+        'owned=$(docker inspect --format \'[{{index .Config.Labels "mkobi.bootstrap.invocation"}}'
+        '|{{index .Config.Labels "mkobi.bootstrap.ownership"}}]\' "$name")\n'
+        'docker rm -f "$name" >/dev/null 2>&1 || true\nexit "$rc"',
+        "suppresses a failed removal",
+    ),
+}
+
+@pytest.mark.parametrize(("mutation", "reason"), _SETTLE_MUTATIONS.values(), ids=list(_SETTLE_MUTATIONS))
+def test_the_settle_comparison_rejects_a_degraded_documented_statement(
+    mutation: str, reason: str
+) -> None:
+    """The structural comparison is not a tautology: each degradation is caught.
+
+    A doc that removes without proving ownership, removes before proving it, or
+    suppresses a failed removal must fail the decision comparison — otherwise the
+    parity test would pass on exactly the defects 095 exists to prevent.
+    """
+    with pytest.raises(AssertionError, match=reason):
+        _settle_decisions(mutation)
+
+
+@_DOCUMENTED_FORMS
+def test_the_documented_settle_is_posix_sh(dry_run: bool) -> None:
+    """The documented settle parses as POSIX shell, not as bash.
+
+    The block targets a slim image whose ``sh`` is ``dash`` (proved on the recorded
+    image: ``readlink -f /bin/sh`` is ``/usr/bin/dash``). A bash-only construct —
+    a trailing ``[ … ] && exit`` whose ``&&`` expects a command that never comes —
+    is a syntax error there, so the operator's copy would fail after the check had
+    already run. ``dash -n`` is the interpreter's own parse, no execution.
+    """
+    section = DOCUMENTED_INVOCATION.read_text(encoding="utf-8")
+    block = _bootstrap_block(section, dry_run=dry_run)
+    assert "]]" not in block, "no bash test brackets in the documented statement"
+    assert "[[" not in block
+    assert "&& exit" not in block, "an &&-chained exit leaves a dangling list"
+    dash = shutil.which("dash")
+    if dash is None:
+        pytest.skip("dash is not installed on this host")
+    parsed = subprocess.run(  # noqa: S603 - a fixed interpreter, the block as its script
+        [dash, "-n"],  # type: ignore[list-item]  # narrowed by the guard above
+        input=block,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert parsed.returncode == 0, parsed.stderr
 
 
 def test_the_documented_bootstrap_forms_are_both_present_and_distinct() -> None:

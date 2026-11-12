@@ -84,6 +84,8 @@ from typing import Final, Protocol, TextIO
 
 from mkobi.models.enums import ErrorCode
 from mkobi.utils.exceptions import AppException
+import secrets
+import shlex
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +224,30 @@ BOOTSTRAP_BOUND_ARGUMENTS: Final[tuple[str, ...]] = ("--foreground", "--signal=T
 # The prefix the bounded statement's container name carries: the name embeds the
 # whole artifact id, so a container a killed client left behind can be found.
 BOOTSTRAP_CONTAINER_PREFIX = "mkobi-release-bootstrap-"
+# Each invocation appends its own ownership token, so two runs of the same
+# artifact never share a name and neither can settle the other's container. The
+# separator is not a character the artifact slug can carry, so the token is
+# parsed back out of a leftover name unambiguously.
+BOOTSTRAP_OWNER_SEPARATOR = ".inv-"
+# The invocation token is a short, uniform hex field, so the name stays bounded
+# whatever the artifact id is.
+BOOTSTRAP_OWNER_TOKEN_CHARS = 8
+# Docker's container-name limit. The artifact slug is truncated so the whole name
+# — prefix, slug, separator and token — fits, and a leftover stays inspectable.
+BOOTSTRAP_CONTAINER_NAME_MAX = 128
+# The labels the bootstrap container carries, so its settle can prove it is this
+# invocation's before it removes it. They are distinct from the role probes'.
+BOOTSTRAP_OWNER_LABEL = "mkobi.bootstrap.ownership"
+BOOTSTRAP_OWNER_VALUE = "mkobi-release-bootstrap"
+BOOTSTRAP_INVOCATION_LABEL = "mkobi.bootstrap.invocation"
+# The one marker line the settle prints; only ``cleanup=<verdict>`` follows it, so
+# the statement's verdict is read from its own output, never re-dialled for.
+BOOTSTRAP_SETTLE_MARKER = "@@BOOTSTRAP_SETTLE@@"
+# Where the settle keeps the daemon's own error for one removal; the name it is
+# derived from is this invocation's, so two runs never share the file.
+BOOTSTRAP_SETTLE_OUTCOME_SUFFIX = ".rm.outcome"
+# The bounded calls a settlement makes: one ``inspect`` and one ``rm``.
+BOOTSTRAP_SETTLE_TIMEOUT_S = 120.0
 
 # Bounded waits. Every command is local: the toolchain and the install resolve
 # exclusively from the wheelhouse, so they share the ordinary command budget.
@@ -564,17 +590,62 @@ class BootstrapTimeout(StrEnum):
     TIMEOUT = "timeout"
 
 
+class BootstrapCleanup(StrEnum):
+    """What this invocation could prove about the container it created.
+
+    The verdicts are distinct where the operator's next step is distinct, and the
+    ones that carry doubt are refusals, never an assumed absence.
+    """
+
+    # The statement was run without ownership: no daemon was asked (a shell-only
+    # unit test). It neither claims the container is gone nor fails the run.
+    NOT_APPLICABLE = "not_applicable"
+    # The invocation created a container and its settle removed it.
+    REMOVED = "removed"
+    # The invocation created no container: ``docker run`` refused the name, so
+    # whatever holds it is not this invocation's and was never touched.
+    NOT_OWNED = "not_owned"
+    # The invocation created and ran its container, and the daemon then reported
+    # it absent: it finished early or its own ``--rm`` removed it.
+    ABSENT = "absent"
+    # The daemon could not be asked, refused the removal, or still reports the
+    # container. The run must refuse rather than report a pass.
+    UNPROVED = "unproved"
+
+
+# The verdicts that mean the invocation's own container is provably gone.
+BOOTSTRAP_SETTLED_CLEANUPS: Final[frozenset[BootstrapCleanup]] = frozenset(
+    {
+        BootstrapCleanup.REMOVED,
+        BootstrapCleanup.NOT_OWNED,
+        BootstrapCleanup.ABSENT,
+        BootstrapCleanup.NOT_APPLICABLE,
+    }
+)
+
+
 @dataclass(frozen=True)
 class BootstrapRun:
-    """What one bounded bootstrap statement reported."""
+    """What one bounded bootstrap statement reported.
+
+    ``cleanup`` is a separate fact from the exit code: the settle is what proves
+    the container this invocation created is gone. A check that passed and a bound
+    that fired both end here, and neither makes a run pass while a container it
+    started may survive.
+    """
 
     exit_code: int
     timeout: BootstrapTimeout
     stdout: str = ""
+    cleanup: BootstrapCleanup = BootstrapCleanup.NOT_APPLICABLE
 
     @property
     def ok(self) -> bool:
-        return self.exit_code == 0 and self.timeout is BootstrapTimeout.COMPLETED
+        return (
+            self.exit_code == 0
+            and self.timeout is BootstrapTimeout.COMPLETED
+            and self.cleanup in BOOTSTRAP_SETTLED_CLEANUPS
+        )
 
 
 class ContainerCleanup(StrEnum):
@@ -2330,18 +2401,53 @@ def _bootstrap_environment() -> dict[str, str]:
     }
 
 
-def bootstrap_container_name(artifact_id: str) -> str:
-    """The run-scoped container name, derived from the validated artifact id.
+def _bootstrap_invocation_token() -> str:
+    """A fresh ownership token for one invocation of the bootstrap statement."""
+    return secrets.token_hex(BOOTSTRAP_OWNER_TOKEN_CHARS // 2)
 
-    ``docker run --rm`` removes the container when the *daemon* sees it stop. A
-    bounded client that is signalled at its deadline can leave the container
-    running, so the container carries a name this run can compute from the same
-    value the command carried; ``docker rm -f <name>`` then settles it.
-    """
+
+def _bootstrap_slug(artifact_id: str) -> str:
+    """The artifact id as a container-name fragment, bounded to the name budget."""
     slug = re.sub(r"[^A-Za-z0-9_.-]", "-", artifact_id.strip()).strip("-.")
     if not slug:
         raise ReleaseCheckError("a pinned artifact id is required")
-    return f"{BOOTSTRAP_CONTAINER_PREFIX}{slug[:80]}"
+    budget = (
+        BOOTSTRAP_CONTAINER_NAME_MAX
+        - len(BOOTSTRAP_CONTAINER_PREFIX)
+        - len(BOOTSTRAP_OWNER_SEPARATOR)
+        - BOOTSTRAP_OWNER_TOKEN_CHARS
+    )
+    return slug[:budget].rstrip("-.")
+
+
+def bootstrap_container_name(artifact_id: str, *, invocation: str = "") -> str:
+    """The per-invocation container name, derived from the artifact id and a token.
+
+    ``docker run --rm`` removes the container when the *daemon* sees it stop. A
+    bounded client that is signalled at its deadline can leave the container
+    running, so the container carries a name this invocation can compute; its
+    settle then finds it after the client is gone.
+
+    The name is ``<prefix><artifact slug>.inv-<token>``: the artifact part makes a
+    leftover findable by the artifact an operator is running, the token makes it
+    findable by **one invocation**. Two runs of the same artifact — in parallel, or
+    one after another — therefore never share a name, so neither can settle the
+    other's container, and a name conflict can only be with a foreign holder,
+    which the settle then leaves alone.
+
+    ``invocation`` pins the token, so the documented command and its producer agree
+    on one name; a caller that omits it gets a fresh one.
+    """
+    token = invocation or _bootstrap_invocation_token()
+    if not re.fullmatch(rf"[0-9a-f]{{{BOOTSTRAP_OWNER_TOKEN_CHARS}}}", token):
+        raise ReleaseCheckError(
+            f"the bootstrap invocation token must be {BOOTSTRAP_OWNER_TOKEN_CHARS} "
+            f"lower-case hex characters, not {token!r}"
+        )
+    return (
+        f"{BOOTSTRAP_CONTAINER_PREFIX}{_bootstrap_slug(artifact_id)}"
+        f"{BOOTSTRAP_OWNER_SEPARATOR}{token}"
+    )
 
 
 def bootstrap_command(
@@ -2376,6 +2482,12 @@ def bootstrap_command(
     and it is mounted at a fixed target while the in-container user is the
     caller's uid:gid, so a bind mount that Docker creates on the host stays owned
     by the operator, not by root.
+
+    The container carries the ownership labels of **this invocation**: the marker
+    plus the token its name ends with. ``docker run`` writes them only when it
+    actually creates the container, so the settle proves a same-named container is
+    this invocation's before it removes it, and a name conflict — where ``docker
+    run`` created nothing — is visible as a name that carries neither label.
 
     The entry is the derived image's own interpreter running a small program, so
     the image's entrypoint (uvicorn, in this repository's image) never runs and
@@ -2413,12 +2525,18 @@ def bootstrap_command(
         if not path.is_absolute():
             raise ReleaseCheckError(f"the {label} must be an absolute directory: {path}")
 
+    owned_name = name or bootstrap_container_name(artifact_id)
+    token = owned_name.rpartition(BOOTSTRAP_OWNER_SEPARATOR)[2]
     argv = [
         "docker",
         "run",
         "--rm",
         "--name",
-        name or bootstrap_container_name(artifact_id),
+        owned_name,
+        "--label",
+        f"{BOOTSTRAP_OWNER_LABEL}={BOOTSTRAP_OWNER_VALUE}",
+        "--label",
+        f"{BOOTSTRAP_INVOCATION_LABEL}={token}",
         "--network",
         "none",
         "--read-only",
@@ -2479,22 +2597,185 @@ def _container_name_of(argv: Sequence[str]) -> str:
     raise ReleaseCheckError("the bootstrap argv names no owned container")
 
 
-def bootstrap_shell_command(argv: Sequence[str], *, timeout_s: float = BOOTSTRAP_TIMEOUT_S) -> str:
-    """The bounded statement an operator runs: a wall deadline plus a settle.
+def _label_value_of(argv: Sequence[str], key: str) -> str:
+    """The value of one ``--label key=value`` the ``docker run`` argv carries."""
+    tokens = list(argv)
+    for index, token in enumerate(tokens):
+        if token == "--label" and index + 1 < len(tokens):
+            name, separator, value = tokens[index + 1].partition("=")
+            if separator and name == key:
+                return value
+    raise ReleaseCheckError(f"the bootstrap argv carries no {key} label")
+
+
+def _bootstrap_ownership(argv: Sequence[str]) -> dict[str, str]:
+    """The ownership labels this invocation's container was created with.
+
+    Only a self-consistent argv can be settled: the name must carry this module's
+    prefix and a token, the marker label must carry :data:`BOOTSTRAP_OWNER_VALUE`,
+    and the invocation label must be the token the name ends with. Anything else is
+    refused before a daemon is called, so a label filter can never match on an
+    empty or partial claim.
+    """
+    name = _container_name_of(argv)
+    slug, separator, token = name.rpartition(BOOTSTRAP_OWNER_SEPARATOR)
+    if not separator or not slug.startswith(BOOTSTRAP_CONTAINER_PREFIX):
+        raise ReleaseCheckError(
+            f"the bootstrap container name {name!r} carries no invocation token"
+        )
+    if _label_value_of(argv, BOOTSTRAP_OWNER_LABEL) != BOOTSTRAP_OWNER_VALUE:
+        raise ReleaseCheckError(
+            f"the bootstrap argv states no {BOOTSTRAP_OWNER_LABEL}={BOOTSTRAP_OWNER_VALUE}"
+        )
+    if _label_value_of(argv, BOOTSTRAP_INVOCATION_LABEL) != token:
+        raise ReleaseCheckError(
+            f"the bootstrap invocation label does not name {name!r}"
+        )
+    return {
+        BOOTSTRAP_OWNER_LABEL: BOOTSTRAP_OWNER_VALUE,
+        BOOTSTRAP_INVOCATION_LABEL: token,
+    }
+
+
+def _bootstrap_label_template(owned: Mapping[str, str]) -> str:
+    """The ``docker inspect`` format that prints this ownership's label values.
+
+    ``docker inspect`` has no ``--filter``, so ownership is read from the
+    container's own labels: ``index .Config.Labels "<key>"`` prints the value the
+    container carries for each ownership key, and an empty value means it carries
+    none. The template is built only from this module's constants.
+    """
+    keys = sorted(owned)
+    fields = "|".join(f'{{{{index .Config.Labels "{key}"}}}}' for key in keys)
+    return f'[{fields}]'
+
+
+def _bootstrap_ownership_matches(printed: str, owned: Mapping[str, str]) -> bool:
+    """Whether the label values ``docker inspect`` printed are exactly this ownership."""
+    values = printed.strip().strip("[]").split("|")
+    keys = sorted(owned)
+    if len(values) != len(keys):
+        return False
+    return all(values[index] == owned[key] for index, key in enumerate(keys))
+
+
+class BootstrapSettle(StrEnum):
+    """The verdict the shell settle prints on its marker line."""
+
+    NOT_OWNED = "not_owned"
+    REMOVED = "removed"
+    ABSENT = "absent"
+    UNPROVED = "unproved"
+
+
+def bootstrap_settle_script(owned: Mapping[str, str]) -> str:
+    """The POSIX-shell settle: remove only this invocation's container, and prove it.
+
+    It runs after the bound whatever the bound's code was, and it is the only step
+    that addresses a container, so it is where ownership is enforced:
+
+    * ``docker inspect`` with the ownership **label filter** answers only for a
+      container this invocation created — ``docker run`` writes the labels when it
+      creates, and never on a refused name. No match means this invocation created
+      no container (a name conflict), so the holder is left untouched.
+    * The removal's outcome decides the statement's code. *removed* and *absent*
+      (the daemon's own "no such object") mean the container is gone; anything else
+      is *unproved* and exits non-zero, so a failed cleanup can never be mistaken
+      for the check's own exit code.
+
+    The container name and the ``docker`` program travel in ``$name`` and
+    ``$docker``, assigned by the statement. ``$docker`` is deliberately unquoted so
+    that a redirected program that also names arguments expands into them; it is
+    assigned only by the statement, never by a caller's free text. On the operator
+    path it is unset, and the default program is ``docker``.
+    """
+    marker = BOOTSTRAP_SETTLE_MARKER
+    docker = "${docker:-docker}"
+    outcome = f"$name{BOOTSTRAP_SETTLE_OUTCOME_SUFFIX}"
+    inspect = " ".join(
+        (
+            docker,
+            "inspect",
+            "--format",
+            shell_quote(_bootstrap_label_template(owned)),
+            '"$name"',
+        )
+    )
+    ownership = "|".join(owned[key] for key in sorted(owned))
+    lines = [
+        f'owned=$({inspect} 2>/dev/null)',
+        # Ownership is proved from the labels the create wrote, never assumed:
+        # a name alone may be a name conflict's holder, which is not ours.
+        f'if [ "$owned" != {shell_quote("[" + ownership + "]")} ]; then',
+        f"\tprintf '%s\\n' {shell_quote(f'{marker} cleanup={BootstrapSettle.NOT_OWNED}')}",
+        '\texit "$rc"',
+        "fi",
+        f'{docker} rm -f "$name" >/dev/null 2>{outcome}',
+        "settle=$?",
+        'if [ "$settle" -eq 0 ]; then',
+        f"\tprintf '%s\\n' {shell_quote(f'{marker} cleanup={BootstrapSettle.REMOVED}')}",
+        '\texit "$rc"',
+        "fi",
+        f'if grep -q -e {shell_quote("no such object")} -e {shell_quote("no such container")} '
+        f"{outcome} 2>/dev/null; then",
+        f"\tprintf '%s\\n' {shell_quote(f'{marker} cleanup={BootstrapSettle.ABSENT}')}",
+        '\texit "$rc"',
+        "fi",
+        f"printf '%s\\n' {shell_quote(f'{marker} cleanup={BootstrapSettle.UNPROVED}')}",
+        'exit "$settle"',
+    ]
+    return "\n".join(lines)
+
+
+def settle_verdict(stdout: str) -> BootstrapCleanup:
+    """The cleanup verdict the settle's last marker line reports."""
+    reported = [
+        line[len(BOOTSTRAP_SETTLE_MARKER) :].strip()
+        for line in stdout.splitlines()
+        if line.startswith(BOOTSTRAP_SETTLE_MARKER)
+    ]
+    if not reported:
+        return BootstrapCleanup.UNPROVED
+    verdict = reported[-1].removeprefix("cleanup=")
+    if verdict == BootstrapSettle.NOT_OWNED:
+        return BootstrapCleanup.NOT_OWNED
+    if verdict == BootstrapSettle.REMOVED:
+        return BootstrapCleanup.REMOVED
+    if verdict == BootstrapSettle.ABSENT:
+        return BootstrapCleanup.ABSENT
+    return BootstrapCleanup.UNPROVED
+
+
+def bootstrap_shell_command(
+    argv: Sequence[str],
+    *,
+    timeout_s: float = BOOTSTRAP_TIMEOUT_S,
+    docker: str = "",
+) -> str:
+    """The bounded statement an operator runs: a wall deadline plus an owned settle.
 
     Two steps, because either alone is insufficient (proved on this host):
 
     1. GNU ``timeout`` bounds the ``docker run`` client's wall clock. ``--foreground``
        keeps the client attached so the deadline reaches it, ``--kill-after``
        SIGKILLs a client that ignores TERM.
-    2. ``docker rm -f <owned name>`` runs unconditionally afterwards. The client's
-       ``--rm`` cannot remove the container once the client is signalled, so the
-       settle is what guarantees no container outlives the deadline; it is a
-       no-op on a normal early exit.
+    2. A settle runs afterwards, whatever the bound reported. The client's ``--rm``
+       cannot remove the container once the client is signalled, so the settle is
+       what guarantees no container outlives the deadline; it is a no-op on a
+       normal early exit. It removes **only** the container this invocation
+       created, proved by its ownership labels, and reports what it proved on
+       :data:`BOOTSTRAP_SETTLE_MARKER` (see :func:`bootstrap_settle_script`).
 
-    The statement's exit code is the bound's: ``124``/``137`` mean the deadline
-    fired and the container was removed; any other code is the container's own.
-    Every argv token is single-quoted.
+    The statement's exit code is the bound's (``124``/``137`` mean the deadline
+    fired) **unless the settle could not prove the container gone**: then the
+    settle's own non-zero code is returned, because a surviving container is a
+    failed run even when the check itself passed. Every argv token is
+    single-quoted; only the name and, for a redirected run, the program are
+    expanded.
+
+    ``docker`` names the program both the settle and a redirected argv call. It is
+    empty for the operator's statement, which therefore spells ``docker`` exactly
+    as documented.
     """
     if timeout_s <= 0:
         raise ReleaseCheckError("the bootstrap needs a positive timeout")
@@ -2508,10 +2789,12 @@ def bootstrap_shell_command(argv: Sequence[str], *, timeout_s: float = BOOTSTRAP
             str(math.ceil(timeout_s)),
         )
     )
-    run = " ".join([BOOTSTRAP_BOUND_PROGRAM, bound, *(shell_quote(token) for token in argv)])
-    # The settle must run whatever the bound reported, and must not overwrite the
-    # bound's code, so the two are joined with a sequence and the code is kept.
-    return f"{run}; rc=$?; {shell_quote('docker')} rm -f {shell_quote(name)} >/dev/null 2>&1 || true; exit $rc"
+    run = " ".join([BOOTSTRAP_BOUND_PROGRAM, bound, *(shell_quote(value) for value in argv)])
+    settle = bootstrap_settle_script(_bootstrap_ownership(argv))
+    preamble = [f"name={shell_quote(name)}"]
+    if docker:
+        preamble.append(f"docker={shell_quote(docker)}")
+    return "\n".join((*preamble, run, "rc=$?", settle))
 
 
 def run_bootstrap_shell(
@@ -2519,15 +2802,24 @@ def run_bootstrap_shell(
     *,
     timeout_s: float = BOOTSTRAP_TIMEOUT_S,
     stream: TextIO | None = None,
+    docker: str = "",
 ) -> BootstrapRun:
     """Run the bounded statement and report whether its deadline fired.
 
-    ``stdout`` is the caller's stream, so a ``> evidence.json`` redirect still
-    writes the document; the statement's own stdout is attached to it. A shell
-    absence is reported as an incomplete run, never as success: the caller must
-    refuse to report evidence it did not observe.
+    The statement's stdout is captured rather than attached to ``stream``: its
+    last line is the settle's marker, which the verdict is read from, and it is then
+    forwarded to the caller, so a ``> evidence.json`` redirect still writes the
+    document. A shell absence is reported as an incomplete run, never as success:
+    the caller must refuse to report evidence it did not observe.
+
+    ``docker`` redirects both the statement's argv and its settle to another
+    program (one that names arguments too is split into tokens); the operator path
+    leaves it empty.
     """
-    shell = bootstrap_shell_command(argv, timeout_s=timeout_s)
+    statement_argv = list(argv)
+    if docker:
+        ensure_redirected(statement_argv, docker)
+    shell = bootstrap_shell_command(statement_argv, timeout_s=timeout_s, docker=docker)
     destination = stream if stream is not None else sys.stdout
     try:
         completed = subprocess.run(  # noqa: S602 - fixed statement, no interpolation of input
@@ -2535,8 +2827,7 @@ def run_bootstrap_shell(
             shell=True,
             check=False,
             stdin=subprocess.DEVNULL,
-            stdout=destination,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             text=True,
         )
     except OSError as error:
@@ -2545,12 +2836,126 @@ def run_bootstrap_shell(
             timeout=BootstrapTimeout.TIMEOUT,
             stdout=str(error),
         )
+    stdout = completed.stdout or ""
+    destination.write(stdout)
     timed_out = completed.returncode in BOOTSTRAP_DEADLINE_EXITS
     return BootstrapRun(
         exit_code=completed.returncode,
         timeout=BootstrapTimeout.TIMEOUT if timed_out else BootstrapTimeout.COMPLETED,
-        stdout=completed.stdout or "",
+        stdout=stdout,
+        cleanup=settle_verdict(stdout) if docker else BootstrapCleanup.NOT_APPLICABLE,
     )
+
+
+def ensure_redirected(argv: list[str], docker: str) -> None:
+    """Point a bootstrap argv's program at ``docker``, for a redirected statement.
+
+    The statement quotes every token, so a redirect that names a program *and*
+    its arguments is split here and spliced in as separate tokens; ``shlex`` is
+    the same splitter the statement's own comparison uses.
+    """
+    if argv and argv[0] == "docker":
+        argv[0:1] = shlex.split(docker)
+
+
+class DockerClientLike(Protocol):
+    """What :func:`run_bootstrap` needs from a Docker client.
+
+    The default implementation runs real, bounded ``docker`` calls; a test supplies
+    its own and records what the settlement asked the daemon to do.
+    """
+
+    def execute(self, parts: str | Sequence[str], **kwargs: object) -> SubprocessResult: ...
+
+
+class DockerClient:
+    """The bootstrap's own bounded Docker surface: one argv per call, never a shell.
+
+    ``redirect`` is the program a statement run through this client calls where the
+    documented one calls ``docker``. A real run leaves it empty, so the documented
+    statement is byte-for-byte the operator's; a redirected run drives the same
+    daemon from the bound's argv and from the settlement.
+    """
+
+    def __init__(
+        self,
+        execute: Callable[..., SubprocessResult] | None = None,
+        *,
+        docker: str = "docker",
+        redirect: str = "",
+        timeout_s: float = BOOTSTRAP_SETTLE_TIMEOUT_S,
+    ) -> None:
+        self._execute = execute if execute is not None else run_subprocess
+        self.docker = docker
+        self.redirect = redirect
+        self.timeout_s = timeout_s
+
+    def execute(self, parts: str | Sequence[str], **_kwargs: object) -> SubprocessResult:
+        argv = [parts] if isinstance(parts, str) else list(parts)
+        argv[0] = self.docker
+        return self._execute(
+            argv,
+            timeout_s=self.timeout_s,
+            environment=guard_environment({}),
+            cwd=Path.cwd(),
+        )
+
+
+def settle_bootstrap(argv: Sequence[str], docker: DockerClientLike) -> BootstrapCleanup:
+    """Prove the invocation's own container gone; never address one it cannot prove.
+
+    The daemon is asked one question first — does a container carry **both** this
+    invocation's ownership labels? — so a name conflict (nothing created) is
+    :data:`BootstrapCleanup.NOT_OWNED` and the holder is never touched. Only a
+    proved-owned container is removed, and the outcome is reported exactly:
+    removed, absent (the daemon's own "no such object"), or unproved.
+    """
+    name = _container_name_of(argv)
+    owned = _bootstrap_ownership(argv)
+    proved = docker.execute(
+        ["inspect", "--format", _bootstrap_label_template(owned), name]
+    )
+    if proved.returncode != 0:
+        return BootstrapCleanup.UNPROVED
+    if not _bootstrap_ownership_matches(proved.stdout, owned):
+        return BootstrapCleanup.NOT_OWNED
+    removed = docker.execute(["rm", "-f", name])
+    if removed.returncode == 0:
+        return BootstrapCleanup.REMOVED
+    if _container_absent(removed):
+        return BootstrapCleanup.ABSENT
+    return BootstrapCleanup.UNPROVED
+
+
+def run_bootstrap(
+    argv: Sequence[str],
+    *,
+    timeout_s: float = BOOTSTRAP_TIMEOUT_S,
+    docker: DockerClientLike | None = None,
+    stream: TextIO | None = None,
+) -> BootstrapRun:
+    """Run the bounded statement and settle the container this invocation created.
+
+    This is the entry the builder's output is run through. It runs the bounded
+    statement (the 086 deadline is unchanged), then proves the container this
+    invocation created is gone and carries that verdict in the result. A conflict
+    (nothing created), a failed removal and an unreadable daemon are each a
+    distinct verdict, and only :data:`BOOTSTRAP_SETTLED_CLEANUPS` can pass.
+
+    The statement's shell half settles and records its verdict; a decision is never
+    re-derived from a second probe, so what the run reports is what its own settle
+    proved. When the statement did not settle (a shell-only run without the
+    ownership preamble), the client is asked the same question instead.
+    """
+    client = docker if docker is not None else DockerClient()
+    redirect = getattr(client, "redirect", "")
+    observed = run_bootstrap_shell(
+        argv, timeout_s=timeout_s, stream=stream, docker=redirect
+    )
+    if observed.cleanup is not BootstrapCleanup.NOT_APPLICABLE:
+        return observed
+    return replace(observed, cleanup=settle_bootstrap(argv, client))
+
 
 
 def _as_text(value: str | bytes | None) -> str:

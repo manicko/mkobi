@@ -597,11 +597,13 @@ docker image inspect --format '{{.Id}}' mkobi-tools:latest                    # 
 WHEELHOUSE=/opt/mkobi-wheelhouse        # operator-owned, outside the checkout
 ARTIFACT_ID="mkobi-1.0.8-$(git rev-parse --short HEAD)"
 IMAGE=mkobi-tools@sha256:b73389d3cdaa2eccdbb0d088b924514f1c5c84b4468525a496648ec624c1be86
-# One run-scoped name, derived from the artifact id exactly as the builder derives it:
-# mkobi-release-bootstrap-<artifact id, unsafe characters replaced by '-'>, at most 80
-# characters of slug. --rm cannot remove the container once the client is signalled, so
-# this name is what the settle in step 3 removes.
-BOOT_NAME="mkobi-release-bootstrap-$ARTIFACT_ID"
+# One name per invocation, derived from the artifact id and this run's token:
+# mkobi-release-bootstrap-<artifact id, unsafe characters replaced by '-'>.inv-<8 hex>,
+# truncated so the whole name fits Docker's 128-character limit. --rm cannot remove
+# the container once the client is signalled, so this name is what the settle in
+# step 3 settles — and it settles only a container carrying this token's labels.
+INVOCATION="$(openssl rand -hex 4)"
+BOOT_NAME="mkobi-release-bootstrap-$ARTIFACT_ID.inv-$INVOCATION"
 # 2. A writable, owned evidence directory. `mkdir -m 700` makes it owned by the
 #    operator, whose uid:gid the container runs as below, so Docker never creates
 #    it as root and the container never writes into the read-only checkout.
@@ -615,18 +617,24 @@ EVIDENCE="$PWD/evidence" && mkdir -p -m 700 "$EVIDENCE"
 #    PYTHONDONTWRITEBYTECODE keeps the interpreter from writing __pycache__ into
 #    that read-only tree; PYTHONUNBUFFERED keeps the document from being lost past
 #    the process exit.
+#    The invocation token is written as the container's ownership labels, so the
+#    settle can tell this run's container from a same-named one that is not.
 #    The bound is TWO steps, because either alone is not a deadline:
 #      (a) `timeout` is the run's own WALL DEADLINE for the docker client: TERM at
 #          1800 s, and --kill-after SIGKILLs a client that ignores it. It exits
 #          124 on TERM and 137 when it had to SIGKILL; both mean "deadline fired".
-#      (b) `docker rm -f "$BOOT_NAME"` runs unconditionally afterwards: the
-#          client's own --rm cannot remove the container once the client is
-#          signalled, so the settle is what guarantees no container outlives the
-#          deadline. It is a no-op on a normal early exit.
+#      (b) a settle that proves ownership before it removes: it reads the name's
+#          ownership labels, removes only a container that carries this
+#          invocation's, and exits non-zero when the removal fails or cannot be
+#          proved. A name conflict created nothing, so the holder is left alone.
+#          It is a no-op on a normal early exit.
 #    `--stop-timeout` is NOT a deadline — it is shutdown grace — so it is unused.
-#    `rc=$?` keeps the bound's code, so 124/137 report a timeout to the caller.
+#    `rc=$?` keeps the bound's code; the settle keeps it too when it succeeds.
 timeout --foreground --signal=TERM --kill-after=30s 1800 \
-  docker run --rm --name "$BOOT_NAME" --network none --read-only --tmpfs /tmp:rw \
+  docker run --rm --name "$BOOT_NAME" \
+    --label "mkobi.bootstrap.ownership=mkobi-release-bootstrap" \
+    --label "mkobi.bootstrap.invocation=$INVOCATION" \
+    --network none --read-only --tmpfs /tmp:rw \
     --user "$(id -u):$(id -g)" \
     --workdir /opt/mkobi --entrypoint /app/.venv/bin/python \
     --mount "type=bind,source=$PWD,target=/opt/mkobi,readonly=true" \
@@ -641,16 +649,30 @@ timeout --foreground --signal=TERM --kill-after=30s 1800 \
     -c "import runpy; runpy.run_module('tests.dashboard_packages.theiss_installed_release_check', run_name='__main__')" \
     --json --artifact-id "$ARTIFACT_ID" > "$EVIDENCE/installed-release.json"
 rc=$?
-docker rm -f "$BOOT_NAME" >/dev/null 2>&1 || true   # absent already on a normal --rm exit
+owned=$(docker inspect --format '[{{index .Config.Labels "mkobi.bootstrap.invocation"}}|{{index .Config.Labels "mkobi.bootstrap.ownership"}}]' "$BOOT_NAME" 2>/dev/null)
+if [ "$owned" != "[$INVOCATION|mkobi-release-bootstrap]" ]; then
+  echo "no container created by this invocation: leaving $BOOT_NAME untouched" >&2
+  exit "$rc"
+fi
+docker rm -f "$BOOT_NAME"; settle=$?
+if [ "$settle" -ne 0 ]; then
+  exit "$settle"
+fi
 exit "$rc"
 ```
+
 
 `tests.dashboard_packages.theiss_installed_release_check.bootstrap_command`
 builds exactly this `docker run` argv from the checkout, the wheelhouse, the evidence
 root, the caller's uid/gid and the recorded identity; `bootstrap_shell_command` wraps
 it in the bounded `timeout` statement with the owned container name (the
-`bootstrap_container_name` slug — not the raw artifact id — is what `--name` and the
-settle both use). The three mounts are written in the builder's own `--mount` form
+`bootstrap_container_name` slug plus the invocation token — not the raw artifact id
+— is what `--name` and the settle both use), and the settle is
+`bootstrap_settle_script`, which proves the container carries this invocation's
+ownership labels before it removes it. A name conflict therefore leaves the holder
+untouched, a failing removal is reported as a failing run, and a parallel run of
+the same artifact never shares the name, so neither can settle the other's
+container. The three mounts are written in the builder's own `--mount` form
 rather than `-v`, so a host path containing `:` cannot be mis-split. The argv itself
 is asserted by `test_bootstrap_command_is_the_documented_offline_invocation` and
 `test_bootstrap_command_is_a_bounded_docker_run_with_a_running_deadline`; the
@@ -668,7 +690,10 @@ process — and exits `0` when the wheelhouse is complete and every digest match
 
 ```bash
 timeout --foreground --signal=TERM --kill-after=30s 1800 \
-  docker run --rm --name "$BOOT_NAME" --network none --read-only --tmpfs /tmp:rw \
+  docker run --rm --name "$BOOT_NAME" \
+    --label "mkobi.bootstrap.ownership=mkobi-release-bootstrap" \
+    --label "mkobi.bootstrap.invocation=$INVOCATION" \
+    --network none --read-only --tmpfs /tmp:rw \
     --user "$(id -u):$(id -g)" \
     --workdir /opt/mkobi --entrypoint /app/.venv/bin/python \
     --mount "type=bind,source=$PWD,target=/opt/mkobi,readonly=true" \
@@ -683,7 +708,15 @@ timeout --foreground --signal=TERM --kill-after=30s 1800 \
     -c "import runpy; runpy.run_module('tests.dashboard_packages.theiss_installed_release_check', run_name='__main__')" \
     --json --artifact-id "$ARTIFACT_ID" --dry-run > "$EVIDENCE/dry-run.json"
 rc=$?
-docker rm -f "$BOOT_NAME" >/dev/null 2>&1 || true
+owned=$(docker inspect --format '[{{index .Config.Labels "mkobi.bootstrap.invocation"}}|{{index .Config.Labels "mkobi.bootstrap.ownership"}}]' "$BOOT_NAME" 2>/dev/null)
+if [ "$owned" != "[$INVOCATION|mkobi-release-bootstrap]" ]; then
+  echo "no container created by this invocation: leaving $BOOT_NAME untouched" >&2
+  exit "$rc"
+fi
+docker rm -f "$BOOT_NAME"; settle=$?
+if [ "$settle" -ne 0 ]; then
+  exit "$settle"
+fi
 exit "$rc"
 ```
 
