@@ -379,6 +379,38 @@ and accepts Vitest filename filters. An unmatched selection fails.
 For changed API, database or worker contracts, start the test stack with
 `.\Makefile.ps1 test-up` and use `.\Makefile.ps1 test-select <pytest-args>`.
 
+### Advisory changed-path plan
+
+`.\Makefile.ps1 test-shadow` converts the paths a branch changed into a small,
+reviewed **selection** and prints the exact command for each one. It is advisory:
+it never changes the default suite scope, and the complete gate (`test` /
+`test-all`) stays a separate command the plan only names. Hosted adoption and
+representative paired outcomes are not yet evidenced.
+
+```powershell
+.\Makefile.ps1 test-shadow --plan           # print the plan, run nothing
+.\Makefile.ps1 test-shadow --base main --paths tests/test_validators.py --plan
+.\Makefile.ps1 test-shadow --candidate HEAD --base origin/main
+```
+
+The first two invocations print the plan only. The last one prints the plan and
+then runs each selection, stopping at the first non-zero exit.
+
+The plan records the candidate, the merge base, the changed paths (a rename
+contributes **both** its old and new path), the mapped selection, the escalation
+reasons and the complete commands. Each selection names its runner: `host` uses
+`uv run --no-sync pytest`, `container` uses the same one-shot `test-select` invokes.
+The container route exists because the Windows host has no `libmagic`: a
+selection whose import graph reaches `services/file_processing.py` must run in
+`test-app`.
+
+An unresolved scope returns **`full-required`** and exits `2`, running nothing:
+an unknown path, a missing merge base, an empty changed-path set, or a
+cross-cutting change (`tests/conftest.py`, the root `pyproject.toml` and
+`uv.lock`, the root `Makefile.ps1`, `docker/**`, `src/mkobi/**`, `alembic/**`,
+`frontend/**`). Add a reviewed entry to `$ShadowSelections` in `Makefile.ps1`
+when a new module earns a lane.
+
 ### Complete and integration checks
 
 Run individual selections on the host when the selected tests' prerequisites are met.

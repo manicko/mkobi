@@ -134,6 +134,11 @@ function Show-Help {
     Write-Host "  test-all       Full suite with live coverage gate"
     Write-Host "  test-fresh     Wipe test volumes, recreate schema, run full suite"
     Write-Host "  test-select    Forward arbitrary args to pytest (verbatim)"
+    Write-Host "  test-shadow [--plan] [--base <ref>] [--candidate <ref>] [--paths <p1,p2>]"
+    Write-Host "                 Advisory changed-path plan: merge base, changed paths, reviewed"
+    Write-Host "                 selection, per-selection runner (host/container) and the complete"
+    Write-Host "                 commands. Add --plan to print only. An unresolved scope returns"
+    Write-Host "                 full-required (exit 2); the complete gate stays 'test'/'test-all'."
     Write-Host "  test-shell     Interactive bash inside the test image"
     Write-Host ""
     Write-Host "Quality gates:" -ForegroundColor Yellow
@@ -340,6 +345,465 @@ function Invoke-TestSelect {
 function Invoke-TestShell {
     docker compose @TestCompose run --rm -it --no-deps test-app bash
 }
+
+# ---------------------------------------------------------------------------
+# Advisory changed-path shadow runner (task 103)
+# ---------------------------------------------------------------------------
+#
+# `test-shadow` answers one question locally and offline: given the paths this
+# branch changed against a base, which reviewed selection covers them, and with
+# which runner? It is ADVISORY. It never changes the default suite scope, and
+# the complete gate (`test` / `test-all`) stays a separate command that the plan
+# only names. Hosted adoption and representative paired outcomes are NOT yet
+# evidenced; this runner is a local plan tool, not a gate.
+#
+# The map is a small, explicit, maintained list -- deliberately not a heuristic
+# that invents scopes from a path prefix. A path outside every entry is an
+# unresolved scope and the verdict becomes `full-required`.
+#
+# Routing (F-4): the Windows host has no libmagic, so any selection whose import
+# graph reaches `src/mkobi/services/file_processing.py` must run through
+# `test-select` in the test container. The `backend-suite` entry lists the root
+# modules that import `mkobi.main` / `mkobi.app` / the routes at module scope.
+# `tests/test_config.py` reaches it too, but it is named in the cross-cutting
+# list below (the gate configuration's own contract) rather than given a lane.
+#
+# Flags (all optional; the overrides exist so the plan is testable without
+# touching repository history):
+#   --plan                  print the plan only, run nothing
+#   --base <ref>            base ref (default: origin/main, then main)
+#   --candidate <ref>       candidate ref (default: HEAD)
+#   --paths <p1,p2,...>     explicit changed paths; when given, the merge base is
+#                           still computed and recorded, but changed paths come
+#                           from this list (both rename sides must be listed)
+#
+# Exit codes: 0 scoped plan printed (and, without --plan, every selection
+# succeeded); 2 full-required (unresolved scope; nothing was executed);
+# otherwise the non-zero exit of the first selection that failed.
+
+# The reviewed map. `name` is the stable identifier the plan prints; `paths` are
+# repository paths exactly as they appear in a git name-status listing, and they
+# double as the pytest arguments. `runner` is `host` or `container`; `container`
+# exists only because the selection's import graph reaches `file_processing.py`.
+$ShadowSelections = @(
+    @{ name = 'host-unit';    runner = 'host';
+       reason = 'pure host Python';
+       paths  = @('tests/test_time_utils.py', 'tests/test_validators.py', 'tests/test_pydantic_models.py') },
+    @{ name = 'host-service'; runner = 'host';
+       reason = 'pure host Python';
+       paths  = @('tests/test_graph_service.py', 'tests/test_layout_service.py') },
+    @{ name = 'host-queue';   runner = 'host';
+       reason = 'host Python; needs the test stack (test-up) for the real broker';
+       paths  = @('tests/test_task_queue.py') },
+    @{ name = 'backend-suite'; runner = 'container';
+       reason = 'import graph reaches mkobi.services.file_processing (libmagic): container only';
+       # Root modules that import `mkobi.main` / `mkobi.app` / the routes at module
+       # scope. An explicit list, never a glob: an app-importing module outside it
+       # is an unknown path, not an implicitly covered one.
+       paths  = @(
+           'tests/test_health.py',
+           'tests/test_app_lifespan.py',
+           'tests/test_static_bundle.py',
+           'tests/test_openapi.py',
+           'tests/test_router_declarations.py'
+       ) }
+)
+
+# Paths that change the harness, the gate configuration or the images. Any one
+# of them makes a scoped selection meaningless, so the verdict is full-required.
+$ShadowCrossCuttingPaths = @(
+    'tests/conftest.py',
+    'tests/test_config.py',
+    'pyproject.toml',
+    'Makefile.ps1',
+    'uv.lock',
+    'alembic.ini'
+)
+
+# Prefixes (repository-relative, '/'-separated) that are cross-cutting for the
+# same reason: a change under one of them is outside any single test selection.
+$ShadowCrossCuttingPrefixes = @(
+    'docker/',
+    'alembic/',
+    'src/mkobi/',
+    'frontend/',
+    'package.json',
+    'package-lock.json'
+)
+
+function Test-ShadowReviewedModulePath {
+    # A path is a reviewed module path only when it is literally one of the
+    # entries in $ShadowSelections' `paths` lists. There is deliberately NO
+    # `tests/test_*.py` glob: an unreviewed new test module is an unknown path,
+    # not an implicitly covered one -- a glob would silently invent scope.
+    param([string] $Path)
+    foreach ($entry in $ShadowSelections) {
+        if ($entry['paths'] -contains $Path) { return $true }
+    }
+    return $false
+}
+
+function Get-ShadowPathKind {
+    # Classify one changed path. The order is the contract:
+    #   1. an empty entry is `empty` (dropped, never a selection);
+    #   2. a reviewed module path is `module`;
+    #   3. a named cross-cutting path (harness, gate config) is `cross-cutting`
+    #      -- BEFORE the `tests/` rule, or `tests/conftest.py` could never be
+    #      reached;
+    #   4. documentation (any `*.md`, `docs/`, or the agent/config trees) is
+    #      `informational`;
+    #   5. a cross-cutting prefix (`docker/`, `src/mkobi/`, ...) is
+    #      `cross-cutting`;
+    #   6. anything else -- including an unreviewed `tests/` path -- is
+    #      `unknown`, which escalates to full-required.
+    param([string] $Path)
+    if (-not $Path) { return 'empty' }
+    if (Test-ShadowReviewedModulePath -Path $Path) { return 'module' }
+    if ($ShadowCrossCuttingPaths -contains $Path) { return 'cross-cutting' }
+    if ($Path.StartsWith('docs/', [System.StringComparison]::Ordinal) -or $Path -like '*.md') { return 'informational' }
+    if ($Path -like '.ai/*' -or $Path -like '.kilo/*' -or $Path -like '.agents/*') { return 'informational' }
+    foreach ($prefix in $ShadowCrossCuttingPrefixes) {
+        if ($Path.StartsWith($prefix, [System.StringComparison]::Ordinal)) { return 'cross-cutting' }
+    }
+    return 'unknown'
+}
+
+function Get-ShadowGitChangedPaths {
+    # Changed paths from base to candidate with rename detection. A rename must
+    # contribute BOTH sides, so the name-status codes are read and an R/C record
+    # expands to its old AND new path. Records are NUL-separated (`-z`), which
+    # keeps a path with a space or non-ASCII name intact. The split is literal
+    # (String.Split with a char array), never `-split`: the operator form treats
+    # its operand as a regex and a NUL byte there is not a usable separator.
+    param([string] $Base, [string] $Candidate)
+    $raw = (git -c core.quotepath=false diff --name-status -z -M "$Base" "$Candidate") -join "`n"
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $fields = @($raw.Split([char[]]@([char]0, [char]10)))
+    $paths = [System.Collections.Generic.List[string]]::new()
+    $index = 0
+    while ($index -lt $fields.Count) {
+        $code = $fields[$index]
+        if (-not $code) { $index++; continue }
+        if ($code -match '^[RC][0-9]+$') {
+            if ($index + 2 -ge $fields.Count) { return $null }
+            $paths.Add($fields[$index + 1])
+            $paths.Add($fields[$index + 2])
+            $index += 3
+        } elseif ($code -match '^[AMDTUXB]$') {
+            if ($index + 1 -ge $fields.Count) { return $null }
+            $paths.Add($fields[$index + 1])
+            $index += 2
+        } else {
+            return $null
+        }
+    }
+    # An empty diff is NOT an error: return the (possibly empty) List, never
+    # $null, so the caller can tell "nothing changed" (full-required) from
+    # "git failed" (its own reason). A List is never a null sentinel: its
+    # `.Count` is the truth. $null remains the only failure marker.
+    return , $paths
+}
+
+function Resolve-ShadowPlan {
+    # Build the plan record. Pure decision logic: no selection is executed and no
+    # output is printed here, so the contract tests can read the record.
+    param(
+        [string] $BaseRef,
+        [string] $CandidateRef,
+        [AllowEmptyCollection()] [string[]] $ExplicitPaths,
+        [bool] $HasExplicitPaths
+    )
+
+    $reasons = [System.Collections.Generic.List[string]]::new()
+    $resolvedBase = $BaseRef
+    if (-not $resolvedBase) {
+        foreach ($candidateBase in @('origin/main', 'main')) {
+            git rev-parse --verify --quiet "$candidateBase^{commit}" 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) { $resolvedBase = $candidateBase; break }
+        }
+        if (-not $resolvedBase) { $resolvedBase = 'main' }
+    }
+    $resolvedCandidate = if ($CandidateRef) { $CandidateRef } else { 'HEAD' }
+
+    $mergeBase = $null
+    $changedPaths = @()
+    git rev-parse --verify --quiet "$resolvedCandidate^{commit}" 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        $reasons.Add("candidate ref '$resolvedCandidate' does not resolve to a commit")
+    } else {
+        $mergeBaseOutput = git merge-base "$resolvedBase" "$resolvedCandidate" 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not $mergeBaseOutput) {
+            $reasons.Add("no merge base for base '$resolvedBase' and candidate '$resolvedCandidate' (missing base ref or unrelated history); name a valid base or run the complete gate")
+        } else {
+            $mergeBase = ($mergeBaseOutput | Select-Object -First 1).ToString().Trim()
+        }
+    }
+
+    if ($mergeBase) {
+        if ($HasExplicitPaths) {
+            $changedPaths = @($ExplicitPaths | Where-Object { $_ } | Sort-Object -Unique)
+        } else {
+            $computed = Get-ShadowGitChangedPaths -Base $mergeBase -Candidate $resolvedCandidate
+            if ($null -eq $computed) {
+                $reasons.Add('git could not list the changed paths; recompute the base or run the complete gate')
+            } else {
+                $changedPaths = @($computed)
+            }        }
+    }
+
+    $unmapped = [System.Collections.Generic.List[string]]::new()
+    $informational = [System.Collections.Generic.List[string]]::new()
+    $selections = [System.Collections.Generic.List[object]]::new()
+
+    if ($mergeBase) {
+        $crossCutting = [System.Collections.Generic.List[string]]::new()
+        $modulePaths = [System.Collections.Generic.List[string]]::new()
+        foreach ($path in $changedPaths) {
+            switch (Get-ShadowPathKind -Path $path) {
+                'cross-cutting' { $crossCutting.Add($path) }
+                'harness'       { $crossCutting.Add($path) }
+                'informational' { $informational.Add($path) }
+                'module'        { $modulePaths.Add($path) }
+                'unknown'       { $unmapped.Add($path) }
+            }
+        }
+
+        foreach ($path in $crossCutting) {
+            $reasons.Add("cross-cutting change: $path affects the harness, gate configuration or images, so no scoped selection is meaningful")
+        }
+        foreach ($path in $unmapped) {
+            $reasons.Add("no reviewed selection for $path (the reviewed map has no entry); add it to `$ShadowSelections or run the complete gate")
+        }
+        if ($changedPaths.Count -eq 0) {
+            $reasons.Add('empty changed-path set: nothing to select, so no scoped run can report success')
+        }
+
+        if ($reasons.Count -eq 0) {
+            foreach ($entry in $ShadowSelections) {
+                $covered = @($entry['paths'] | Where-Object { $modulePaths -contains $_ })
+                if ($covered.Count -eq 0) { continue }
+
+                if ($entry['runner'] -eq 'container') {
+                    # The one-shot `test-select` runs, composed from @TestCompose, so
+                    # the printed command is the one that actually executes.
+                    $argv = @('docker', 'compose') + @($TestCompose) + @(
+                        'run', '--rm', '--no-deps', '-e', 'COVERAGE_FILE=/tmp/.coverage', 'test-app',
+                        'pytest'
+                    ) + @($PytestCacheArgs) + @($covered)
+                    $quoted = foreach ($word in $argv) {
+                        if ($word -match '[\s{}]' -or $word.StartsWith(':')) { "'$word'" } else { $word }
+                    }
+                    $selections.Add([ordered]@{
+                        Name    = $entry['name']
+                        Runner  = 'container'
+                        Reason  = $entry['reason']
+                        Command = $quoted -join ' '
+                        Argv    = @($argv)
+                        Env     = @{}
+                        Paths   = @($covered)
+                    })
+                } else {
+                    $coverageFile = Join-Path ([System.IO.Path]::GetTempPath()) ("mkobi-shadow-$($mergeBase.Substring(0, 8)).coverage")
+                    $argv = @('uv', 'run', '--no-sync', 'pytest', '-q', '--no-cov') + @($covered)
+                    $quoted = foreach ($word in $argv) {
+                        if ($word -match '[\s{}]') { "'$word'" } else { $word }
+                    }
+                    $selections.Add([ordered]@{
+                        Name    = $entry['name']
+                        Runner  = 'host'
+                        Reason  = $entry['reason']
+                        # The printed form names the COVERAGE_FILE override the run sets,
+                        # so a host run does not write the repository's own data file.
+                        Command = (@('COVERAGE_FILE=' + $coverageFile) + $quoted) -join ' '
+                        Argv    = @($argv)
+                        Env     = @{ COVERAGE_FILE = $coverageFile }
+                        Paths   = @($covered)
+                    })
+                }
+            }
+        }
+    }
+
+    if ($reasons.Count -eq 0 -and $selections.Count -eq 0) {
+        if ($informational.Count -gt 0) {
+            $reasons.Add('documentation-only change: no executable selection maps to these paths, so this plan names the complete gate instead of an empty run')
+        } else {
+            $reasons.Add('empty selection: no changed path mapped to a reviewed selection')
+        }
+    }
+
+    $verdict = if ($reasons.Count -eq 0) { 'scoped' } else { 'full-required' }
+    if ($verdict -eq 'full-required') { $selections.Clear() }
+
+    $completeGate = '.\Makefile.ps1 test  (full suite, the complete gate; run it separately)  |  .\Makefile.ps1 test-all  (full suite with the coverage floor)'
+
+    return [ordered]@{
+        target             = 'test-shadow'
+        advisory           = $true
+        verdict            = $verdict
+        base_ref           = $resolvedBase
+        merge_base         = $mergeBase
+        candidate          = $resolvedCandidate
+        paths_from         = if ($HasExplicitPaths) { 'explicit' } else { 'git' }
+        changed_paths      = @($changedPaths)
+        unmapped_paths     = @($unmapped | Sort-Object -Unique)
+        informational      = @($informational | Sort-Object -Unique)
+        escalation_reasons = @($reasons)
+        selections         = @($selections)
+        complete_gate      = $completeGate
+        evidence_status    = 'Local advisory routing only. Hosted adoption and representative paired outcomes are not yet evidenced; the complete gate remains test/test-all.'
+    }
+}
+
+function ConvertTo-ShadowJson {
+    # Emit the plan record as one-line JSON with lower_snake_case keys at every
+    # level. A single builder (no generic object walker) keeps the shape exact:
+    # every list is an array even when it has one item, and every key is
+    # lowercased once here, so no consumer has to know ConvertTo-Json's habits
+    # (it lowercases an ordered dictionary but not a nested hashtable).
+    param([System.Collections.IDictionary] $Plan)
+    $selectionObjects = foreach ($selection in $Plan.selections) {
+        [ordered]@{
+            name    = $selection.Name
+            runner  = $selection.Runner
+            reason  = $selection.Reason
+            command = $selection.Command
+            argv    = @($selection.Argv)
+            paths   = @($selection.Paths)
+        }
+    }
+    $record = [ordered]@{
+        target             = $Plan.target
+        advisory           = $Plan.advisory
+        verdict            = $Plan.verdict
+        base_ref           = $Plan.base_ref
+        merge_base         = $Plan.merge_base
+        candidate          = $Plan.candidate
+        paths_from         = $Plan.paths_from
+        changed_paths      = @($Plan.changed_paths)
+        unmapped_paths     = @($Plan.unmapped_paths)
+        informational      = @($Plan.informational)
+        escalation_reasons = @($Plan.escalation_reasons)
+        selections         = @($selectionObjects)
+        complete_gate      = $Plan.complete_gate
+        evidence_status    = $Plan.evidence_status
+    }
+    # @() around each list keeps a one-element list an array in the JSON; the
+    # record itself is serialised with -AsArray-free ConvertTo-Json, so an empty
+    # list renders as [] and a non-empty one as a list.
+    return ($record | ConvertTo-Json -Depth 6 -Compress)
+}
+
+function Show-ShadowPlanHuman {
+    param([System.Collections.IDictionary] $Plan)
+    Write-Host "Advisory test-shadow plan (nothing is a gate; the complete gate is separate)." -ForegroundColor Cyan
+    Write-Host "  verdict     : $($Plan.verdict)"
+    Write-Host "  base        : $($Plan.base_ref)"
+    Write-Host "  merge base  : $(if ($Plan.merge_base) { $Plan.merge_base } else { '<unresolved>' })"
+    Write-Host "  candidate   : $($Plan.candidate)  (paths from $($Plan.paths_from))"
+    Write-Host "  changed     : $(if ($Plan.changed_paths.Count) { $Plan.changed_paths -join ', ' } else { '<none>' })"
+    if ($Plan.informational.Count) {
+        Write-Host "  docs only   : $($Plan.informational -join ', ')"
+    }
+    if ($Plan.escalation_reasons.Count) {
+        Write-Host "  escalation reasons:" -ForegroundColor Yellow
+        foreach ($reason in $Plan.escalation_reasons) { Write-Host "    - $reason" -ForegroundColor Yellow }
+    }
+    foreach ($selection in $Plan.selections) {
+        Write-Host "  selection   : $($selection.Name) runner=$($selection.Runner) paths=$($selection.Paths -join ',')"
+        Write-Host "    reason    : $($selection.Reason)"
+        Write-Host "    command   : $($selection.Command)"
+    }
+    Write-Host "  complete gate: $($Plan.complete_gate)"
+    Write-Host "  evidence    : $($Plan.evidence_status)" -ForegroundColor DarkGray
+    Write-Host "shadow:label=$($Plan.verdict)"
+    Write-Host ('shadow:plan=' + (ConvertTo-ShadowJson -Plan $Plan))
+}
+
+function Invoke-TestShadow {
+    $planOnly = $false
+    $base = ''
+    $candidate = ''
+    $pathsArg = $null
+    $hasPaths = $false
+
+    # Parse the target arguments. An unknown flag is a usage error, not a silent
+    # fall-through to the default plan.
+    $index = 0
+    while ($index -lt $Rest.Count) {
+        $token = [string]$Rest[$index]
+        switch -Regex ($token) {
+            '^(--plan|-Plan)$' { $planOnly = $true; $index++ ; continue }
+            '^(--base|-Base)$' {
+                if ($index + 1 -ge $Rest.Count) { Write-Host 'test-shadow: --base needs a ref' -ForegroundColor Red; exit 2 }
+                $base = [string]$Rest[$index + 1]; $index += 2; continue
+            }
+            '^(--candidate|-Candidate)$' {
+                if ($index + 1 -ge $Rest.Count) { Write-Host 'test-shadow: --candidate needs a ref' -ForegroundColor Red; exit 2 }
+                $candidate = [string]$Rest[$index + 1]; $index += 2; continue
+            }
+            '^(--paths|-Paths)$' {
+                if ($index + 1 -ge $Rest.Count) { Write-Host 'test-shadow: --paths needs a comma-separated list' -ForegroundColor Red; exit 2 }
+                $pathsArg = [string]$Rest[$index + 1]; $index += 2; $hasPaths = $true; continue
+            }
+            default {
+                Write-Host "test-shadow: unknown argument '$token'. Supported: --plan --base <ref> --candidate <ref> --paths <p1,p2>" -ForegroundColor Red
+                exit 2
+            }
+        }
+    }
+
+    $explicit = @()
+    if ($hasPaths) {
+        $explicit = @($pathsArg -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    }
+
+    $plan = Resolve-ShadowPlan -BaseRef $base -CandidateRef $candidate -ExplicitPaths $explicit -HasExplicitPaths $hasPaths
+    Show-ShadowPlanHuman -Plan $plan
+
+    if ($plan.verdict -ne 'scoped') {
+        Write-Host "full-required: the scope is unresolved. Nothing was executed; run the complete gate when you are ready." -ForegroundColor Red
+        $global:LASTEXITCODE = 2
+        return
+    }
+    if ($planOnly) {
+        Write-Host 'Plan only (--plan): nothing executed.' -ForegroundColor DarkGray
+        $global:LASTEXITCODE = 0
+        return
+    }
+
+    foreach ($selection in $plan.selections) {
+        Write-Host ""
+        Write-Host "Running selection '$($selection.Name)' on the $($selection.Runner) runner." -ForegroundColor Yellow
+        Push-Location -LiteralPath $PSScriptRoot
+        try {
+            # Snapshot every override this selection sets, per key, so the restore
+            # below cannot put one key's previous value onto another key.
+            $previous = @{}
+            foreach ($key in $selection.Env.Keys) {
+                $previous[$key] = [System.Environment]::GetEnvironmentVariable($key)
+                [System.Environment]::SetEnvironmentVariable($key, $selection.Env[$key])
+            }
+            $command = $selection.Argv[0]
+            $commandArgs = if ($selection.Argv.Count -gt 1) { @($selection.Argv[1..($selection.Argv.Count - 1)]) } else { @() }
+            & $command @commandArgs
+            $exitCode = $LASTEXITCODE
+        }
+        finally {
+            foreach ($key in $previous.Keys) {
+                [System.Environment]::SetEnvironmentVariable($key, $previous[$key])
+            }
+            Pop-Location
+        }
+        if ($exitCode -ne 0) {
+            Write-Host "Selection '$($selection.Name)' failed (exit $exitCode). Stopping; the complete gate is still separate." -ForegroundColor Red
+            $global:LASTEXITCODE = $exitCode
+            return
+        }
+    }
+    $global:LASTEXITCODE = 0
+}
+
 
 # ---------------------------------------------------------------------------
 # Quality gates
@@ -1272,6 +1736,7 @@ switch ($TargetKey) {
     'test-all'         { Invoke-TestAll }
     'test-fresh'       { Invoke-TestFresh }
     'test-select'      { Invoke-TestSelect }
+    'test-shadow'      { Invoke-TestShadow }
     'test-shell'       { Invoke-TestShell }
     'lint'             { Invoke-Lint }
     'format'           { Invoke-Format }

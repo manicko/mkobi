@@ -87,6 +87,29 @@ limits are left, and both are real:
 The `test-select` target forwards every argument after the target name to
 `pytest` unchanged.
 
+**Advisory changed-path plan — `test-shadow`.** `.\Makefile.ps1 test-shadow`
+turns the paths a branch changed into a small, reviewed selection and prints the
+exact command for each one. It is advisory only: the default suite scope and the
+complete gate (`test` / `test-all`) are unchanged and stay separate. Hosted
+adoption and representative paired outcomes are not yet evidenced.
+
+```powershell
+.\Makefile.ps1 test-shadow --plan            # print the plan only
+.\Makefile.ps1 test-shadow --base main --paths tests/test_validators.py --plan
+.\Makefile.ps1 test-shadow --base origin/main --candidate HEAD
+```
+
+Flags: `--plan` (print only), `--base <ref>` (default `origin/main`, then
+`main`), `--candidate <ref>` (default `HEAD`), `--paths <p1,p2>` (explicit
+changed paths; the merge base is still computed). The plan records the
+candidate, merge base, changed paths (a rename contributes both its old and new
+path), the mapped selection, escalation reasons and the complete commands. Each
+selection names its runner: `host` (`uv run --no-sync pytest`) or `container`
+(the one-shot `test-select` uses), because a selection reaching
+`services/file_processing.py` cannot run on the Windows host without
+`libmagic`. An unresolved scope (unknown path, missing base, empty set,
+cross-cutting change) prints `full-required`, exits `2` and runs nothing.
+
 For complete candidate verification, record the revision and results for `test-all`,
 `check` and the production frontend build. Keep any applicable platform or release
 checks separate. Theiss task 059 retains its own verification record.

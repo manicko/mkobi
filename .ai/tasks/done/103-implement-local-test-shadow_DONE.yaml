@@ -1,0 +1,141 @@
+id: '103'
+title: Implement the local changed-path shadow runner
+status: done
+roadmap_milestone: TQ-03
+priority: high
+depends_on: ['099']
+source_reference: .ai/audit/tests/08-test-improvement-plan.md
+source_section: Phase 4A
+description: >
+  Provide a local callable advisory selection and plan output. Preserve the
+  separate complete gate and keep hosted adoption subject to real evidence.
+files:
+  - path: Makefile.ps1
+  - path: tests/test_makefile_test_shadow.py
+  - path: .ai/context/commands.md
+acceptance_criteria:
+  - Plan output records the candidate, merge base, changed paths, selection, escalation reasons and complete commands.
+  - Both rename paths are considered and an unresolved scope produces a non-success full-required result when executing.
+  - Known scoped selections execute reviewed existing commands and propagate failures.
+  - TQ-03 evidence includes clean scratch histories for a divergent base, known and unknown paths, adds, deletes, renames and missing bases.
+  - Local routing is advisory and the record states that hosted adoption and representative paired outcomes require further evidence.
+
+evidence_addendum:
+  author: Implementor
+  date: 2026-11-12
+  scope: >
+    Additive only. One new target (`test-shadow` / `Invoke-TestShadow`), one
+    contract test module and one documentation entry, plus the SSOT mirror.
+    No production code, no change to the default suite scope, and `test` /
+    `test-all` are untouched.
+  target: >
+    .\Makefile.ps1 test-shadow [--plan] [--base <ref>] [--candidate <ref>]
+    [--paths <p1,p2>]. Default base is origin/main, then main; default candidate
+    is HEAD. --plan prints the plan and runs nothing. --paths replaces the git
+    changed-path set with an explicit list (the merge base is still computed),
+    which is what makes the plan testable without touching repository history.
+    Exit codes: 0 scoped; 2 full-required (nothing executed); otherwise the
+    first failing selection's exit.
+  reviewed_map:
+    - name: host-unit
+      runner: host
+      paths: [tests/test_time_utils.py, tests/test_validators.py, tests/test_pydantic_models.py]
+    - name: host-service
+      runner: host
+      paths: [tests/test_graph_service.py, tests/test_layout_service.py]
+    - name: host-queue
+      runner: host
+      paths: [tests/test_task_queue.py]
+      note: Needs the test stack (test-up) for the real broker; no libmagic.
+    - name: backend-suite
+      runner: container
+      paths:
+        - tests/test_health.py
+        - tests/test_app_lifespan.py
+        - tests/test_static_bundle.py
+        - tests/test_openapi.py
+        - tests/test_router_declarations.py
+      note: >
+        Module-scope `mkobi.main` / `mkobi.app` / routes imports reach
+        `services/file_processing.py` (libmagic), so these run through the same
+        one-shot `test-select` invokes.
+  escalation_rules: >
+    full-required, running nothing, for: an unknown path (no reviewed entry, no
+    `tests/test_*.py` glob); a missing merge base or unrelated history; an empty
+    changed-path set; a cross-cutting change (`tests/conftest.py`, root
+    pyproject.toml / uv.lock / Makefile.ps1, docker/, src/mkobi/, alembic/,
+    frontend/); a documentation-only change (no executable selection maps to
+    it). A pure rename is detected (`R100 old new`) and BOTH paths are mapped.
+  routing: >
+    Every selection record and every printed plan line names its runner.
+    `container` selections reproduce `Invoke-TestAppPytest`, so the printed
+    command is the one that actually runs (audit F-4). Host selections set a
+    scratch COVERAGE_FILE; no selection can emit an unrunnable host command for
+    an app-importing module.
+  contract_tests:
+    module: tests/test_makefile_test_shadow.py
+    result: 10 passed on the host (pwsh + git present)
+    cases:
+      - test_plan_names_base_paths_selection_runner_and_commands: passed
+      - test_rename_contributes_both_paths_and_maps_them: passed
+      - test_unknown_path_produces_full_required: passed
+      - test_missing_merge_base_produces_full_required: passed
+      - test_cross_cutting_path_produces_full_required[4 params]: passed
+      - test_selection_reaching_file_processing_routes_to_the_container: passed
+      - test_empty_selection_never_reports_success: passed
+  plan_only_samples:
+    - scenario: known path (divergent base)
+      command: test-shadow --plan --base main --paths tests/test_validators.py
+      verdict_line: 'scoped; merge base fdee1993…; selection host-unit runner=host'
+      exit: 0
+    - scenario: unknown path
+      verdict_line: 'full-required; reason names tests/test_totally_unknown.py'
+      exit: 2
+    - scenario: cross-cutting (docker/)
+      verdict_line: 'full-required; reason names docker/docker-compose.test.yml'
+      exit: 2
+    - scenario: missing base
+      verdict_line: 'full-required; no merge base for base no-such-ref'
+      exit: 2
+    - scenario: empty changed-path set
+      verdict_line: 'full-required; empty changed-path set'
+      exit: 2
+    - scenario: git rename (R100)
+      verdict_line: 'scoped; both tests/test_validators.py and tests/test_pydantic_models.py mapped'
+      exit: 0
+    - scenario: add of an unmapped module
+      verdict_line: 'full-required; no reviewed selection for tests/test_new_thing.py'
+      exit: 2
+    - scenario: delete of a reviewed module
+      verdict_line: 'scoped; the deleted module still selects host-unit'
+      exit: 0
+    - scenario: container route
+      verdict_line: 'scoped; backend-suite runner=container; command is the test-select one-shot'
+      exit: 0
+  gates:
+    - command: .\Makefile.ps1 lint
+      result: All checks passed
+    - command: .\Makefile.ps1 typecheck
+      result: Success, no issues found in 144 source files
+    - command: .\Makefile.ps1 test-select tests/test_config.py tests/test_makefile_dev_env_guard.py
+      result: 270 passed, 10 skipped (pwsh-absent skips are pre-existing in-container)
+    - command: .\Makefile.ps1 test-select tests/test_agent_entry_documentation.py
+      result: 2 passed (the command doc's new references still resolve)
+  execution_evidence:
+    - command: .\Makefile.ps1 test-shadow --paths tests/test_time_utils.py --base main
+      result: scoped plan; host-unit ran; 98 passed; target exit 0
+    - command: >
+        scratch copy with Pytest for host-unit pointing at a non-existent node id,
+        then test-shadow --paths tests/test_time_utils.py --base main --candidate HEAD
+      result: >
+        selection failed with exit 4 (pytest reported the error), the target
+        printed "Selection 'host-unit' failed (exit 4)" and exited 4, so a
+        selection's failure is propagated, never swallowed
+  advisory_statement: >
+    Local routing only. The plan states, in every run, that hosted adoption and
+    representative paired outcomes are not yet evidenced and that the complete
+    gate remains test/test-all. This runner is not a gate and does not change
+    the default suite scope.
+  unchanged: >
+    test, test-all, test-fresh and test-select are unchanged; src/mkobi/** is
+    untouched; no test module was edited to accommodate the runner.

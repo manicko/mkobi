@@ -80,6 +80,14 @@ limits are left, and both are real:
 The `test-select` target forwards every argument after the target name to
 `pytest` unchanged.
 
+`test-shadow` is an **advisory** changed-path plan: merge base → changed paths
+(both rename sides) → reviewed selection → per-selection runner → commands. It
+never changes the default scope or the complete gate. Flags: `--plan`,
+`--base <ref>`, `--candidate <ref>`, `--paths <p1,p2>`. An unresolved scope
+prints `full-required`, exits `2`, runs nothing. Selections reaching
+`services/file_processing.py` route to the container (`test-select`'s one-shot).
+Hosted adoption is not yet evidenced.
+
 **Raw alias (one-off overrides only):**
 
 ```powershell
