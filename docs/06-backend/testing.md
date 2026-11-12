@@ -400,6 +400,24 @@ drift, and `npm --prefix frontend run build` for the production build. Run separ
 platform or release checks when the candidate requires them. Theiss task 059 retains
 its own candidate-specific evidence.
 
+**Frontend test timeouts are layered, with no global default.** `frontend/vite.config.ts`
+deliberately sets no `testTimeout`: a global default would shadow the per-case values and
+make the effective budget unreadable. Each budget lives at its own site:
+
+- **Per case** — the numeric last argument of `it`/`test` (or the `{ timeout }` option of
+  `it.each`): `80_000` (`CONTENDED_INTERACTION_TIMEOUT_MS`) for the CPU-contended
+  managed-dashboard view interactions, and `15_000` (`CALENDAR_INTERACTION_TIMEOUT_MS`)
+  for the dashboard filter calendar. A per-case value **overrides** the enclosing
+  `describe` budget, so a case may carry a longer or a shorter one.
+- **Per file** — `const SUITE_TIMEOUT_MS` passed as `describe('…', { timeout: … })`. It
+  is additive only as a raise: the file default applies to every case that carries no
+  value of its own, and a case value still wins. Budget the files measured as slow in the
+  parallel gate (`8_000` where the in-gate maximum is ~3.6× the standalone one).
+- **No global default** — Vitest's own 5 s applies to everything else. A case that can
+  realistically exceed 5 s gets a measured budget at its site: measure it in the full
+  `fe-test` gate (73 files in parallel, roughly 3× single-file contention), not in
+  isolation, and record the measurement beside the constant.
+
 A host-side `uv run pytest` is no longer excluded for safety reasons: each process
 owns its own test database, so a host run and a container run — or two host runs — can
 no longer drop each other's database. It is still not the gate, and it is not available
@@ -498,6 +516,23 @@ deletes only *foreign* `ADMIN` rows and deliberately does **not** commit them �
 request shares the session, so the guard sees the pending deletes, and the fixture's
 SAVEPOINT rollback restores those rows for every later test. It asserts its own state
 by selecting the uuid-suffixed addresses it created, never a global row count.
+
+**Fixture-owned rows are the fixture's to delete.** The rule above is per test, and it
+binds fixtures just as hard: a fixture that commits rows per test deletes them in its own
+`finally`, keyed to the ids it created in that test, so no later module sees a population
+it did not create. `tests/dashboard_packages/test_theiss_v2_browser_targets.py` is the
+example: its `prepared` fixture yields and, in `finally`, deletes exactly the three
+dashboards it created (graph and layout removal is the production cascade, not a broad
+delete). The package-scoped browser-stage server owns its database session for the same
+reason — a module-scoped fixture outlives every function-scoped session fixture. That is
+not a licence to leave rows behind: the teardown above is what removes them.
+
+A test that reads a **paginated** collection whose order the production query does not
+define (no `ORDER BY`) walks every page and asserts over the whole collection; asserting
+over page one alone makes the result depend on what earlier tests committed.
+`tests/test_accessible_dashboard_filter.py::TestGraphsListAccessScope` is the reference:
+its admin and non-admin graph and layout assertions traverse every page and still assert
+the exact set (or superset) over the whole collection — tightened, not weakened.
 
 ## Known deliberate red signals
 
@@ -628,7 +663,9 @@ ARTIFACT_ID="mkobi-1.0.8-$(git rev-parse --short HEAD)"
 IMAGE=mkobi-tools@sha256:b73389d3cdaa2eccdbb0d088b924514f1c5c84b4468525a496648ec624c1be86
 # One name per invocation, derived from the artifact id and this run's token:
 # mkobi-release-bootstrap-<artifact id, unsafe characters replaced by '-'>.inv-<8 hex>,
-# truncated so the whole name fits Docker's 128-character limit. --rm cannot remove
+# truncated so the whole name fits Docker's 128-character limit (prefix, slug,
+# separator and 8 hex; the slug takes whatever is left — 91 characters for this
+# 24-character prefix). --rm cannot remove
 # the container once the client is signalled, so this name is what the settle in
 # step 3 settles — and it settles only a container carrying this token's labels.
 INVOCATION="$(openssl rand -hex 4)"
@@ -705,10 +742,58 @@ container. The three mounts are written in the builder's own `--mount` form
 rather than `-v`, so a host path containing `:` cannot be mis-split. The argv itself
 is asserted by `test_bootstrap_command_is_the_documented_offline_invocation` and
 `test_bootstrap_command_is_a_bounded_docker_run_with_a_running_deadline`; the
-documented block above is checked against it by
-`test_the_documented_bootstrap_matches_the_command_builder`. The command is index-free
-twice over: `--network none` is the outer guarantee, and the preflight runs before any
-copy or build.
+documented blocks above are checked against it, token for token, by
+`test_the_documented_bootstrap_matches_the_command_builder` (both the full check and
+the dry run; `test_the_documented_bootstrap_forms_are_both_present_and_distinct` keeps
+the one-block-per-form selection honest). Because the image's `sh` is `dash`,
+`test_the_documented_settle_is_posix_sh` extracts the settle **tail** (from `rc=$?`
+to the end of the block) and parses that alone with `dash -n`. Parsing the whole block
+instead would let an unterminated construct in the tail be absorbed by the block's own
+`if … fi`; the tail-only parse rejects the bashisms `dash` refuses — process
+substitution, herestrings, array assignment and an unterminated branch — so a bashism
+fails the suite instead of failing the operator after the check has already run. (It
+skips only when `dash` is not installed at all; this repo's test image has it at
+`/usr/bin/dash`.) The command is
+index-free twice over: `--network none` is the outer guarantee, and the preflight runs
+before any copy or build.
+
+**Cleanup is conditional, and it is part of the result.** The settle runs after the bound
+whatever the bound reported, but it removes a container only after reading back the
+ownership labels `docker run` itself wrote on the container it created
+(`mkobi.bootstrap.ownership=mkobi-release-bootstrap` and
+`mkobi.bootstrap.invocation=<token>`). The outcome decides the statement's exit code:
+
+| Outcome | Meaning | Exit code |
+|---|---|---|
+| `not_owned` | `docker run` created nothing (a name held by a foreign container), so the holder is left untouched | the bound's own code (`$rc`) |
+| `removed` | this invocation's container was removed | the bound's own code (`$rc`) |
+| `absent` | the daemon reported no such container — it finished and its own `--rm` removed it | the bound's own code (`$rc`) |
+| `unproved` | the removal failed for any reason other than a reported absence, so the container may survive | the removal's own non-zero code — **never** `$rc` |
+
+So a run whose check passed but whose cleanup could not be proved fails, and a timed-out
+run (`124`/`137`) stays a timeout — the deadline code is not overwritten by a successful
+settle. In the in-process fallback (`run_bootstrap` when the statement reports no settle
+verdict of its own), the inspect is argv-only through the `DockerClient`: a failed inspect
+maps to the typed `unproved` verdict, never to an assumed absence, and `BootstrapRun.ok`
+is `false` for anything outside `removed`/`not_owned`/`absent`/`not_applicable` (the last
+being a statement run without ownership, which claims nothing either way). Two parallel invocations
+of one artifact differ in the `.inv-` token, so neither can settle the other's container.
+The ownership contract is pinned by tests beside the command parity:
+`test_a_name_conflict_leaves_the_pre_existing_container_untouched`,
+`test_parallel_invocations_cannot_settle_each_other`,
+`test_a_timed_out_run_settles_only_its_own_container`,
+`test_a_failed_removal_is_a_failing_result_not_the_bound` and
+`test_an_absence_that_cannot_be_proved_is_a_failing_result`.
+
+The document-parity comparison is deliberately **structural, by decision**: the argv is
+compared token for token (with the invocation token pinned on both sides, because the
+documented block computes it at run time), while the settle is compared by the decisions
+it makes — owned/not-owned × removal succeeded/failed — not by its shell spelling, whose
+shape is the doc's readable form and the builder's literal script respectively.
+`test_the_settle_comparison_rejects_a_degraded_documented_statement` pins the comparison
+itself with three mutations: no ownership pre-check, a removal before the read, and a
+suppressed removal (`|| true`) each fail it, so the parity test cannot pass on the very
+defects 095 removed.
 
 **The dry run (task 086).** Add `--dry-run` to stop after the lock and digest
 preflight. It prints one versioned document

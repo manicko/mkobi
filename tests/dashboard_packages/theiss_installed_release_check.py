@@ -2674,10 +2674,13 @@ def bootstrap_settle_script(owned: Mapping[str, str]) -> str:
     It runs after the bound whatever the bound's code was, and it is the only step
     that addresses a container, so it is where ownership is enforced:
 
-    * ``docker inspect`` with the ownership **label filter** answers only for a
-      container this invocation created — ``docker run`` writes the labels when it
-      creates, and never on a refused name. No match means this invocation created
-      no container (a name conflict), so the holder is left untouched.
+    * ``docker inspect`` reads the container's own labels — ``{{index
+      .Config.Labels "<key>"}}`` for each ownership key, in one ``--format`` — and
+      the values must equal this invocation's. ``docker inspect`` has no
+      ``--filter``, so the labels are read back rather than filtered on.
+      ``docker run`` writes them when it creates the container, and never on a
+      refused name, so values that differ mean this invocation created no
+      container (a name conflict) and the holder is left untouched.
     * The removal's outcome decides the statement's code. *removed* and *absent*
       (the daemon's own "no such object") mean the container is gone; anything else
       is *unproved* and exits non-zero, so a failed cleanup can never be mistaken

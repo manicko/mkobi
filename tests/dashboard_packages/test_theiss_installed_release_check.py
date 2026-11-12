@@ -5237,13 +5237,18 @@ def test_the_documented_bootstrap_matches_the_command_builder(dry_run: bool) -> 
       and
     * the operator's uid:gid (``$(id -u):$(id -g)``).
 
-    Everything else — the ``timeout`` bound, ``docker run`` flags, the
-    ``--mount`` specs, ``--env`` values, the entry, the runner and the trailing
-    ``rc=$?; docker rm -f …; exit $rc`` settle — must match exactly, so a drift in
-    either direction fails: a ``-v`` reintroduced in the doc does not become the
-    builder's ``--mount`` tokens, and a ``--mount`` removed from the builder leaves
-    a documented mount unmatched. The ``--dry-run`` flag itself is part of the
-    comparison, so the two documented forms cannot collapse into one.
+    Everything else in the argv — the ``timeout`` bound, ``docker run`` flags, the
+    ``--mount`` specs, ``--env`` values, the entry and the runner — must match
+    exactly, so a drift in either direction fails: a ``-v`` reintroduced in the doc
+    does not become the builder's ``--mount`` tokens, and a ``--mount`` removed from
+    the builder leaves a documented mount unmatched.
+
+    The **settle** is the one part that is not compared token for token. The doc
+    writes it readably and the builder emits one literal script, so its shell
+    spelling may differ; what is pinned is the decision table it produces — not
+    owned, removed, failed — via :func:`_settle_decisions`. The ``--dry-run`` flag
+    itself is part of the argv comparison, so the two documented forms cannot
+    collapse into one.
     """
     section = DOCUMENTED_INVOCATION.read_text(encoding="utf-8")
     artifact_id = "mkobi-1.0.8-abc1234"
@@ -5336,32 +5341,112 @@ def test_the_settle_comparison_rejects_a_degraded_documented_statement(
         _settle_decisions(mutation)
 
 
-@_DOCUMENTED_FORMS
-def test_the_documented_settle_is_posix_sh(dry_run: bool) -> None:
-    """The documented settle parses as POSIX shell, not as bash.
+def _documented_settle_tail(block: str) -> str:
+    """The documented block's settle tail: everything after the bound's ``rc=$?``.
 
-    The block targets a slim image whose ``sh`` is ``dash`` (proved on the recorded
-    image: ``readlink -f /bin/sh`` is ``/usr/bin/dash``). A bash-only construct —
-    a trailing ``[ … ] && exit`` whose ``&&`` expects a command that never comes —
-    is a syntax error there, so the operator's copy would fail after the check had
-    already run. ``dash -n`` is the interpreter's own parse, no execution.
+    The block is one script, and parsed as one script its ``if … fi`` would swallow
+    whatever follows — so the tail is extracted and parsed **on its own**, which is
+    what pins it. The tail begins at ``rc=$?`` (the bound's code capture) and runs to
+    the end of the block. Continuations are already folded by the doc's own
+    formatting; blank and comment lines are dropped so the tail is the executable
+    settle.
     """
-    section = DOCUMENTED_INVOCATION.read_text(encoding="utf-8")
-    block = _bootstrap_block(section, dry_run=dry_run)
-    assert "]]" not in block, "no bash test brackets in the documented statement"
-    assert "[[" not in block
-    assert "&& exit" not in block, "an &&-chained exit leaves a dangling list"
+    lines = block.splitlines()
+    start = next(
+        (index for index, line in enumerate(lines) if line.strip() == "rc=$?"),
+        None,
+    )
+    assert start is not None, "the documented block captures the bound's code (rc=$?)"
+    tail = [
+        line for line in lines[start:] if line.strip() and not line.strip().startswith("#")
+    ]
+    assert "inspect" in "\n".join(tail), "the tail reads ownership"
+    assert "rm -f" in "\n".join(tail), "the tail removes the owned container"
+    return "\n".join(tail) + "\n"
+
+
+def _dash_rejects(script: str) -> str | None:
+    """``dash -n``'s stderr when ``script`` is not POSIX shell, else ``None``.
+
+    Skips the caller when ``dash`` is genuinely unavailable; the reason names the
+    interpreter so the skip explains itself.
+    """
     dash = shutil.which("dash")
     if dash is None:
-        pytest.skip("dash is not installed on this host")
-    parsed = subprocess.run(  # noqa: S603 - a fixed interpreter, the block as its script
+        pytest.skip("dash is not installed; the POSIX-sh settle check needs it")
+    parsed = subprocess.run(  # noqa: S603 - a fixed interpreter, the script as its input
         [dash, "-n"],  # type: ignore[list-item]  # narrowed by the guard above
-        input=block,
+        input=script,
         text=True,
         capture_output=True,
         check=False,
     )
-    assert parsed.returncode == 0, parsed.stderr
+    return None if parsed.returncode == 0 else parsed.stderr
+
+
+@_DOCUMENTED_FORMS
+def test_the_documented_settle_is_posix_sh(dry_run: bool) -> None:
+    """The documented settle **tail** parses as POSIX shell, not as bash.
+
+    The block targets a slim image whose ``sh`` is ``dash`` (proved on the recorded
+    image: ``readlink -f /bin/sh`` is ``/usr/bin/dash``). Because the whole block is
+    one script, parsing it whole would let its ``if … fi`` absorb the next line and
+    hide an unterminated construct in the tail — so the tail is extracted from
+    ``rc=$?`` onward and parsed alone. ``dash -n`` is the interpreter's own parse,
+    no execution. The check skips only when ``dash`` is not installed at all.
+    """
+    section = DOCUMENTED_INVOCATION.read_text(encoding="utf-8")
+    tail = _documented_settle_tail(_bootstrap_block(section, dry_run=dry_run))
+    assert "[[" not in tail, "no bash test brackets in the documented settle"
+    rejection = _dash_rejects(tail)
+    assert rejection is None, rejection
+
+
+# Bashisms ``dash -n`` really refuses, injected into the settle tail. These are the
+# forms traced on the image's own interpreter; ``[[ ]]``, ``local`` and a trailing
+# ``… && exit`` at end of file parse fine there and are not part of this set.
+_SETTLE_TAIL_BASHISMS = {
+    "process substitution": '\nread settled < <(printf "%s" "$owned")\n',
+    "herestring": '\nread settled <<< "$owned"\n',
+    "array assignment": '\nsettled=(removed absent)\n',
+    "unterminated if": '\nif [ "$settle" -ne 0 ]; then\n  exit "$settle"\n',
+}
+
+
+@pytest.mark.parametrize("bashism", _SETTLE_TAIL_BASHISMS.values(), ids=list(_SETTLE_TAIL_BASHISMS))
+def test_the_settle_tail_check_rejects_a_bashism(bashism: str) -> None:
+    """The tail check is not a formality: a bashism appended to the tail is refused.
+
+    Each case is appended to the real documented tail, so the unmodified tail must
+    parse and the extended one must not. The unterminated-``if`` case is why the
+    tail is extracted rather than parsed in the block: swallowed by the block's own
+    ``if … fi``, it would look well-formed.
+    """
+    section = DOCUMENTED_INVOCATION.read_text(encoding="utf-8")
+    block = _bootstrap_block(section, dry_run=True)
+    tail = _documented_settle_tail(block)
+    assert _dash_rejects(tail) is None, "the unmodified tail must parse"
+    assert _dash_rejects(tail + bashism) is not None, bashism
+
+
+def test_an_unterminated_tail_construct_is_only_visible_outside_the_block() -> None:
+    """Why the tail is extracted: in the block, an open ``if`` absorbs the end.
+
+    The block's settle opens ``if [ "$owned" != … ]; then … fi`` and closes every
+    branch, so the block parses. Drop the closing ``fi`` from the *tail* and the
+    block would still parse — the reader reaches end-of-file inside the ``if`` and
+    is not told — while the tail alone fails with "end of file unexpected". That is
+    the difference the extraction exists to make, and the case the whole-block
+    parse could not catch.
+    """
+    section = DOCUMENTED_INVOCATION.read_text(encoding="utf-8")
+    tail = _documented_settle_tail(_bootstrap_block(section, dry_run=True))
+    # Remove the first closing ``fi`` of the ownership branch.
+    first_fi = tail.index("\nfi\n")
+    malformed = tail[:first_fi] + tail[first_fi + len("\nfi\n") :]
+    rejection = _dash_rejects(malformed)
+    assert rejection is not None, "an unterminated tail branch must be rejected"
+    assert "unexpected" in rejection, rejection
 
 
 def test_the_documented_bootstrap_forms_are_both_present_and_distinct() -> None:
