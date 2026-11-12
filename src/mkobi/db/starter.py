@@ -501,10 +501,9 @@ class DatabaseStarter:
         The drop itself runs under the per-name advisory lock shared with
         recreation, so a concurrent recreate of the same name cannot interleave.
 
-        It exists for the test harness's session-end teardown: ownership of the
-        database is the caller's flag (``_test_db_created`` in the harness)
-        plus this lock, and the guards refuse to drop anything that is not a
-        recognised test database.
+        The test harness registers this drop only after successful recreation.
+        The caller establishes ownership, the lock serialises access, and the
+        guards restrict the drop to a recognised test database.
 
         Raises:
             UnsafeTestDatabaseRecreationError: If either name gate refuses.

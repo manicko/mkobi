@@ -1,6 +1,7 @@
 """Common fixtures for tests."""
 import os
 import tempfile
+from collections.abc import AsyncIterator, Callable, Coroutine
 from pathlib import Path
 from uuid import uuid4
 
@@ -165,10 +166,9 @@ def _apply_test_environment() -> None:
 # This must be at the very top of this file before other imports.
 _apply_test_environment()
 
-# Set only when setup_test_database actually creates the database; the
-# session-end teardown must drop exactly the database this process created and
-# never one it did not (e.g. an xdist controller process).
-_test_db_created = False
+# Set only after setup_test_database succeeds. The bound drop keeps the exact
+# database and admin connection settings used for recreation.
+_owned_database_drop: Callable[[], Coroutine[None, None, None]] | None = None
 
 
 def pytest_load_initial_conftests(early_config, parser, args):
@@ -302,55 +302,32 @@ def pytest_sessionfinish(session, exitstatus):
 def _drop_test_database_if_owned() -> None:
     """Drop the database this process created, if it created one.
 
-    Guarded by ``_test_db_created`` because ``pytest_sessionfinish`` runs in
+    Guarded by ``_owned_database_drop`` because ``pytest_sessionfinish`` runs in
     every process - including an xdist controller that never called
     ``setup_test_database`` - and an unguarded session-end drop would destroy
-    another process's database. Ownership is that flag plus the per-name
+    another process's database. Ownership is that bound drop plus the per-name
     advisory lock the starter takes around the drop.
 
     The drop goes through the single guarded starter path
     (``DatabaseStarter.drop_test_database``), which applies the environment
     gate, the name gate, the secondary pattern and the per-name advisory lock
     exactly as the creation path does. This process's own
-    ``bidb_test_<token><worker_id>`` is addressed by building an isolated
-    ``DatabaseStarterConfig`` just as ``setup_test_database`` does. A failed
-    drop is logged and swallowed so it can never fail the session.
+    ``bidb_test_<token><worker_id>`` is addressed using the same starter as
+    ``setup_test_database``. A failed drop is logged and swallowed so it can
+    never fail the session.
     """
-    global _test_db_created
+    global _owned_database_drop
 
-    if not _test_db_created:
+    if _owned_database_drop is None:
         return
 
     import asyncio
     import logging
-    from urllib.parse import urlparse, urlunparse
-
     logger = logging.getLogger(__name__)
 
-    async def _drop() -> None:
-        from mkobi.config import get_config
-        from mkobi.db.starter import DatabaseStarter, DatabaseStarterConfig
-
-        config = get_config()
-
-        # Build isolated database URLs for this process's own database, mirroring
-        # setup_test_database. This keeps the drop scoped to TEST_DB_NAME; the
-        # starter's guards then refuse anything that is not a test database.
-        parsed_main = urlparse(str(config.DATABASE_URL))
-        isolated_test_url = urlunparse(parsed_main._replace(path=f"/{TEST_DB_NAME}"))
-
-        parsed_admin = urlparse(str(config.test_admin_database_url))
-        isolated_admin_url = urlunparse(parsed_admin._replace(path=f"/{TEST_DB_NAME}"))
-
-        starter_config = DatabaseStarterConfig(
-            test_database_url=isolated_test_url,
-            test_admin_database_url=isolated_admin_url,
-        )
-        await DatabaseStarter(starter_config).drop_test_database()
-
     try:
-        asyncio.run(_drop())
-        _test_db_created = False
+        asyncio.run(_owned_database_drop())
+        _owned_database_drop = None
     except Exception as e:
         # The drop is best-effort; never fail the session because of it.
         logger.warning("Failed to drop test database %s: %s", TEST_DB_NAME, e)
@@ -735,7 +712,7 @@ def strict_redis(monkeypatch):
 
 
 @pytest.fixture(scope="session")
-async def setup_test_database():
+async def setup_test_database() -> AsyncIterator[str]:
     """Fixture to set up test database before tests run.
     
     Uses pytest-asyncio event loop to avoid loop conflicts.
@@ -747,7 +724,7 @@ async def setup_test_database():
     every process (and worker) owns a distinct database, so recreating it here
     cannot terminate another process's connections or drop its database.
     """
-    global _test_db_created
+    global _owned_database_drop
 
     from mkobi.db.starter import DatabaseStarter, DatabaseStarterConfig
     from mkobi.config import get_config, clear_config_cache
@@ -769,10 +746,10 @@ async def setup_test_database():
         test_admin_database_url=isolated_admin_url,
         recreate_test_db=True,
     )
-    await DatabaseStarter(starter_config).recreate_test_database()
-    # This process now owns a database that the session-end teardown must drop.
-    _test_db_created = True
-    yield
+    starter = DatabaseStarter(starter_config)
+    await starter.recreate_test_database()
+    _owned_database_drop = starter.drop_test_database
+    yield isolated_test_url
 
 
 @pytest.fixture(scope="session")

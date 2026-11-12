@@ -92,21 +92,19 @@ def _free_port() -> int:
 
 
 @pytest.fixture(scope="package")
-def live_db_override(setup_test_database: Any) -> Iterator[LiveSession]:
+def live_db_override(setup_test_database: str) -> Iterator[LiveSession]:
     """The database dependency of the loopback server, opened once per package.
 
     A module-scoped server outlives any function-scoped session fixture, so the
     override owns one session factory of its own (NullPool, like the suite's
     engine) rather than borrowing a closed one: the dashboard routes commit, and
     the rows stay visible to every request the server answers while the module
-    runs.
+    runs. The session fixture provides the exact URL it created.
     """
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
 
-    from tests.conftest import TEST_ASYNC_DB_URL
-
-    engine = create_async_engine(TEST_ASYNC_DB_URL, poolclass=NullPool, pool_pre_ping=True)
+    engine = create_async_engine(setup_test_database, poolclass=NullPool, pool_pre_ping=True)
     maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
     async def override() -> AsyncIterator[AsyncSession]:
