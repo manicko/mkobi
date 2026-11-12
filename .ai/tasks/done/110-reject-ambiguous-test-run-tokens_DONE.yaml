@@ -1,0 +1,24 @@
+id: '110'
+title: Reject ambiguous explicit test run tokens
+status: done
+roadmap_milestone: TQ-02
+priority: high
+depends_on: ['106']
+source_reference: .ai/audit/tests/08-test-improvement-plan.md
+source_section: Phase 2B
+files:
+  - path: tests/conftest.py
+  - path: tests/test_config.py
+  - path: docs/06-backend/testing.md
+acceptance_criteria:
+  - Explicit run tokens that alias an xdist database identity are rejected before staging or database setup.
+  - Path-shaped tokens and identifiers too long for PostgreSQL cannot become resource names.
+  - Ordinary explicit tokens and generated defaults keep their existing resource identities.
+  - Focused regression tests cover the collision pair, malformed tokens, and the valid run path.
+evidence:
+  commits: [31069b9b, 3af48d8d]
+  native: 19 passed and one Windows symlink privilege skip.
+  linux_settle: 16 passed with network disabled.
+  shell_behavior: Both documented snippets preserved the deadline on successful removal and stderr-confirmed absence. A stdout-only absence message preserved the removal failure.
+  namespace: Worker alias, malformed paths, length and case-folding checks passed. Lowercase ordinary names retain their previous form.
+  database_engine: The ordinary async engine and the browser override now consume the creating fixture URL. A focused probe verified the URL handoff and disposal.
