@@ -2,9 +2,8 @@
 .SYNOPSIS
     mkobi developer task runner (PowerShell 7+).
 .DESCRIPTION
-    Thin wrapper over `docker compose`. Every target is one docker compose
-    invocation against an explicit project name. Run `.\Makefile.ps1 help`
-    for the target list.
+    Developer commands for Docker Compose and host tooling. Compose commands
+    use explicit project names. Run `.\Makefile.ps1 help` for the target list.
 
     The compose file paths and `--env-file` are resolved against the directory
     that holds this script ($PSScriptRoot), not the process working directory,
@@ -130,6 +129,7 @@ function Show-Help {
     Write-Host "  test-ps        Show test container status"
     Write-Host ""
     Write-Host "Tests:" -ForegroundColor Yellow
+    Write-Host "  test-fast      Host Python smoke tests without services or coverage (run uv-sync once)"
     Write-Host "  test           Default gate: full suite, DB auto-recreated by conftest"
     Write-Host "  test-all       Full suite with live coverage gate"
     Write-Host "  test-fresh     Wipe test volumes, recreate schema, run full suite"
@@ -141,6 +141,7 @@ function Show-Help {
     Write-Host "  format         Ruff auto-fix (incl. import sorting)"
     Write-Host "  typecheck      Mypy"
     Write-Host "  fe-lint        ESLint"
+    Write-Host "  fe-test-fast [file ...]  Focused Vitest without coverage (defaults to shared enums)"
     Write-Host "  fe-test        Vitest with coverage"
     Write-Host "  check          Aggregate gate: runs lint + typecheck + fe-lint + fe-test + migration-check;"
     Write-Host "                 accumulates (does NOT stop at the first failure) and exits non-zero if any gate failed."
@@ -294,7 +295,26 @@ function Invoke-TestPs {
 
 function Invoke-TestAppPytest {
     param([string[]] $PyArgs)
-    docker compose @TestCompose run --rm --no-deps test-app pytest @PytestCacheArgs @PyArgs
+    # The one-shot container owns this writable path, including any worker data files.
+    docker compose @TestCompose run --rm --no-deps -e 'COVERAGE_FILE=/tmp/.coverage' test-app pytest @PytestCacheArgs @PyArgs
+}
+
+function Invoke-TestFast {
+    $testFiles = @(
+        'tests/test_time_utils.py'
+        'tests/test_validators.py'
+        'tests/test_pydantic_models.py'
+        'tests/test_graph_service.py'
+        'tests/test_layout_service.py'
+    )
+    Write-Host "Running host Python smoke tests without services or coverage: $($testFiles -join ', ')"
+    Push-Location -LiteralPath $PSScriptRoot
+    try {
+        uv run --no-sync pytest -q --no-cov @testFiles
+    }
+    finally {
+        Pop-Location
+    }
 }
 
 function Invoke-Test {
@@ -304,6 +324,7 @@ function Invoke-Test {
 
 function Invoke-TestAll {
     docker compose @TestCompose up -d --wait --wait-timeout $UpTimeout test-db test-redis
+    if ($LASTEXITCODE -ne 0) { return }
     Invoke-TestAppPytest -PyArgs @('--cov=src/mkobi', '--cov-report=term-missing')
 }
 
@@ -349,6 +370,20 @@ function Invoke-FeLint {
 
 function Invoke-FeTest {
     npm --prefix frontend run test
+}
+
+function Invoke-FeTestFast {
+    $fileFilters = @(if ($Rest.Count) { $Rest } else { 'src/shared/types/__tests__/enums.test.ts' })
+    foreach ($filter in $fileFilters) {
+        if ([string]::IsNullOrWhiteSpace($filter) -or $filter.StartsWith('-')) {
+            Write-Error 'fe-test-fast accepts only nonempty test file filters.'
+            $global:LASTEXITCODE = 1
+            return
+        }
+    }
+    Write-Host "Running focused Vitest without coverage: $($fileFilters -join ', ')"
+    $frontendPath = Join-Path $PSScriptRoot 'frontend'
+    npm --prefix $frontendPath run test -- --coverage.enabled=false @fileFilters
 }
 
 # The aggregate gate ACCUMULATES: it runs every gate, reports each gate's own
@@ -1232,6 +1267,7 @@ switch ($TargetKey) {
     'test-reset'       { Invoke-TestReset }
     'test-logs'        { Invoke-TestLogs }
     'test-ps'          { Invoke-TestPs }
+    'test-fast'        { Invoke-TestFast }
     'test'             { Invoke-Test }
     'test-all'         { Invoke-TestAll }
     'test-fresh'       { Invoke-TestFresh }
@@ -1241,6 +1277,7 @@ switch ($TargetKey) {
     'format'           { Invoke-Format }
     'typecheck'        { Invoke-Typecheck }
     'fe-lint'          { Invoke-FeLint }
+    'fe-test-fast'     { Invoke-FeTestFast }
     'fe-test'          { Invoke-FeTest }
     'check'            { Invoke-Check }
     'migrate'          { Invoke-Migrate }
