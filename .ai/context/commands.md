@@ -108,7 +108,14 @@ selection names its runner: `host` (`uv run --no-sync pytest`) or `container`
 (the one-shot `test-select` uses), because a selection reaching
 `services/file_processing.py` cannot run on the Windows host without
 `libmagic`. An unresolved scope (unknown path, missing base, empty set,
-cross-cutting change) prints `full-required`, exits `2` and runs nothing.
+cross-cutting change) prints `full-required`, exits `2` and runs nothing. A
+scoped plan exits `0`; without `--plan` a failing selection stops the run and
+the target exits with **that selection's** code, never `0`.
+
+The runner's own contract test, `tests/test_makefile_test_shadow.py`, drives the
+shipping `Makefile.ps1` under `pwsh` against scratch git repositories, so it runs
+on the **host** (`uv run --no-sync pytest tests/test_makefile_test_shadow.py`)
+and skips inside the container gate, which has no `pwsh`.
 
 For complete candidate verification, record the revision and results for `test-all`,
 `check` and the production frontend build. Keep any applicable platform or release

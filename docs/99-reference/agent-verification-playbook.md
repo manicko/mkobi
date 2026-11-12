@@ -764,6 +764,105 @@ because it needs Docker.
 
 ---
 
+## Recipe 15 — Same-dashboard rollback across two image variants (live)
+
+**Purpose.** Prove that **one** dashboard advances revision **1 → 2 → 3** through the
+public `preview`/`apply` routes while only its resource image changes — a deploy
+of V1, then of V2, then back to V1 — with its identity and published data
+preserved across both switches. This is the only recipe whose subject is a
+*deployment event* rather than a call sequence; the two-image switch exists
+because the registry resolves one fixed package key, so the way to change the
+served resource of a live binding is to change the image behind it.
+
+**Preconditions.** A Docker-capable **host** shell (the `test-app` container has
+no Docker CLI), the repository at the revision under test, and the locally built
+`mkobi/app:local` image (override with `MKOBI_LIVE_ROLLBACK_APP_IMAGE=<image>`).
+The driver builds both variants itself and refuses to start while the target
+project already owns containers or volumes.
+
+**The two image variants, at the real registry anchor.** Both variants build
+`FROM` the same base application image, so the application revision and runtime
+dependencies are shared; each supplies the resource that the image's own
+`mkobi/dashboard_packages/theiss` anchor serves. The registry
+(`src/mkobi/dashboard_packages/registry.py`) accepts only the fixed key
+`"theiss"`, and host `src/` is mounted at `/opt/mkobi-src:ro` — never over
+`/app/src` — so the served resource is always the one **inside the image**.
+
+| Variant | Local tag | Overlay at `/app/src/mkobi/dashboard_packages/theiss` |
+|---|---|---|
+| `v1` | `mkobi/theiss-rollback:v1` | the committed frozen V1 resource (`tests/dashboard_packages/fixtures/theiss_frozen_v1`), manifest `1.0.0`, no `entity_scope_v2` |
+| `v2` | `mkobi/theiss-rollback:v2` | none — the base image's own distributed resource, manifest `2.0.0`, with `entity_scope_v2` |
+
+Record the immutable image ids and verify the resource fingerprints **inside each
+image** (`load_dashboard_package('theiss')`); the driver does both and refuses
+when a variant does not report the expected definition. Both variants share one
+data-contract fingerprint, which is what makes the reverse **ack-free**.
+
+**Retained named volumes.** The project's `postgres_data`, `app_data` and
+`redis_data` volumes are created once and never recreated by a switch. A switch
+runs `docker compose -p <project> -f <compose> up -d --no-deps --wait
+--force-recreate app rq-worker` (with `MKOBI_ROLLBACK_VARIANT_TAG=<tag>`); `db`,
+`redis` and `migrate` keep their original image ids, and the retained volumes and
+rows survive.
+
+**Worker settle before each swap.** A live batch keeps the worker busy after it
+publishes, so the driver waits until the deployed worker's own queue shows
+`pending = 0`, `started = 0`, `scheduled = 0` before it recreates the pair. A
+switch that outruns the worker would move the binding under an in-flight batch
+and make the transition unattributable.
+
+**Run.** From the repository root, PowerShell 7+:
+
+```powershell
+uv run python -m tests.dashboard_packages.theiss_v2_live_rollback_stage
+```
+
+The driver writes its evidence to `.ai/tmp/096-live-rollback/live-rollback-evidence.json`,
+starts the project on V1, provisions one dashboard and publishes synthetic data
+through the public batch API and the worker, then:
+
+1. **baseline (V1)** — definition revision 1, frozen-V1 fingerprint, published
+   revision 1, epoch 0, the retained rows and the V1-shaped query answered `200`;
+2. **forward (V1 → V2)** — `POST /api/v1/dashboards/packages/theiss/preview` with
+   `{"dashboard_id": "<id>"}` → `200`, `requires_acknowledgement: false`,
+   `definition_revision` 2; `POST …/apply` → `200`, `changed: true`;
+3. **reverse (V2 → V1)** — the same two calls after the second switch →
+   `definition_revision` 3, ack-free, `changed: true`, the V1-shaped query
+   answered `200` again.
+
+After **both** transitions a stale pre-switch generation is refused `409` with
+code `DASHBOARD_PACKAGE_GENERATION_CONFLICT` and `definition_only: true` (only
+the definition identity differs, so the fence is not an epoch side effect).
+Because the forward and reverse V1/V2 resources differ only in presentation and
+the `entity_scope_v2` capability, the reverse needs no acknowledgement.
+
+**Teardown.** The driver tears the project down on success **and** after a
+failure, then proves its network and volumes are gone:
+
+```powershell
+docker compose -p mkobi-088-candidate -f .ai/tmp/096-live-rollback/v1-docker-compose.rollback.yml down -v --remove-orphans
+docker network ls --filter name=mkobi-088 --format '{{.Name}}'    # prints nothing
+docker volume  ls --filter name=mkobi-088 --format '{{.Name}}'    # prints nothing
+```
+
+`mkobi-088-candidate` is the 088 disposable project name, and the `mkobi-088-`
+prefix is required; the driver refuses to touch `mkobi`, `mkobi-test`,
+`mkobi-test-tqpilot-*`, `mko-bazuna-*` or `qdrant`.
+
+**Scope.** This is release-adjacent evidence for the same-dashboard rollback
+milestone, not release approval: the data is synthetic, it closes no gate, and it
+authorizes no production activation. The prepared-batch fence cannot be held
+across a live switch (the worker consumes the batch first), so its evidence stays
+cited to the in-process 088 rehearsal rather than claimed here.
+
+**Twin tests.** `tests/dashboard_packages/test_theiss_v2_live_rollback_stage.py`
+pins the build plan, the anchor, the switch command, the `1 → 2 → 3` sequence and
+the fence verdicts daemon-free; `tests/dashboard_packages/test_theiss_v2_package_rollback.py`
+covers the in-process reverse. Both run in-container; the live driver needs a
+Docker host and is operator-run.
+
+---
+
 ## Smoke validation record
 Each recipe family above was **live-validated once on 2026-10-30** against the
 test stack (`.\Makefile.ps1 test-up`), inside the `test-app` container, by a
