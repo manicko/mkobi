@@ -53,6 +53,14 @@ export default defineConfig({
     globals: true,
     environment: 'jsdom',
     setupFiles: './src/test/setup.ts',
+    // The gate runs 73 files across 15 forked workers, so a heavily contended
+    // interaction case can reach ~20 s while its assertion work is well under a
+    // second. Measured across full-gate runs: median case 5 ms, p99 ~2 s, worst
+    // case 19.9 s (a 200-option list plus a full chart page under 15-way CPU
+    // competition). 30 s is that worst case with 50% headroom; it is not a
+    // relabelled assertion budget. A case that hangs on a real defect still
+    // fails, only 6x later.
+    testTimeout: 30_000,
     coverage: {
       provider: 'v8',
       // Vitest 4.1.7 has no `coverage.all` (removed after v2); `include` is the

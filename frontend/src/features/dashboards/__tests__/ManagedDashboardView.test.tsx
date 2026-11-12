@@ -540,7 +540,7 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
 
-  it.each(['select_all', 'load_more'] as const)('cancels deferred %s when a filter replaces the context', async (kind) => {
+  it.each(['select_all', 'load_more'] as const)('cancels deferred %s when a filter replaces the context', { timeout: CONTENDED_INTERACTION_TIMEOUT_MS }, async (kind) => {
     const user = userEvent.setup()
     let resolve!: (value: { data: DashboardPackageQueryResponse }) => void
     let pendingRequest!: DashboardPackageQueryRequest
