@@ -1,0 +1,147 @@
+id: '101'
+title: Make browser handoff and batch race tests independent
+status: done
+roadmap_milestone: TQ-02
+priority: high
+source_reference: .ai/audit/tests/08-test-improvement-plan.md
+source_section: Phase 2A
+description: >
+  Make all six handoff consumers independently selectable with owned
+  fixture cleanup. Exercise the real project-network filter and prove
+  database lock contention before releasing the holder.
+files:
+  - path: tests/dashboard_packages/test_theiss_v2_browser_stage.py
+  - path: tests/dashboard_packages/test_batch_repository.py
+acceptance_criteria:
+  - All six direct handoff selections execute their assertions, with no cross-test state.
+  - The serial and reordered module checks preserve the live-origin proofs and remove only fixture-owned data.
+  - A stubbed subprocess drives the real network query with unrelated and similar-prefix projects.
+  - TQ-02 evidence shows the contender was blocked by the holder and final durable state remains correct.
+
+# Attribution of the delivered change set. The criteria above are preserved verbatim;
+# this block records which symbol satisfies each one, in the tree as of f4a44139 (+fe2b9c39).
+acceptance_evidence:
+  - criterion: All six direct handoff selections execute their assertions, with no cross-test state.
+    delivered_by:
+      - symbol: staged_browser
+        file: tests/dashboard_packages/test_theiss_v2_browser_stage.py
+        kind: module-scoped self-owning fixture
+        note: >
+          Builds its own V1, owned and unmanaged targets through the public routes; it owns
+          the dashboards it creates and depends on no test's selection order.
+      - symbol: _StagedBrowser
+        kind: fixture result type
+        note: Carries origin, token, bundle and targets; the six consumers read it, not a module global.
+      - symbol: "_STAGED"
+        kind: removed
+        note: >
+          The former module-global producer/consumer dict is gone; no handoff-reason
+          pytest.skip remains in the module. The only skip left is the docker-CLI guard inside _docker.
+    confirmation:
+      - "isolated: .\\Makefile.ps1 test-select -k \"test_the_handoff_publishes_a_reproducible_start_and_teardown\" -q -rs -> 1 passed, 3183 deselected in 14.09s (no skip)"
+  - criterion: The serial and reordered module checks preserve the live-origin proofs and remove only fixture-owned data.
+    delivered_by:
+      - symbol: stage_actor
+        file: tests/dashboard_packages/test_theiss_v2_browser_stage.py
+        kind: module-scoped fixture
+        note: Registers every dashboard id staged_browser creates and deletes exactly those at teardown.
+      - symbol: live_origin
+        kind: module-scoped fixture
+        note: Owns the live API origin the handoff proofs open against; unchanged by selection order.
+      - symbol: batch_case
+        file: tests/dashboard_packages/test_batch_repository.py
+        kind: fixture
+        note: Deletes only its own admission rows (Batch.id == admission.id) in teardown; no shared rows are touched.
+    confirmation:
+      - "serial:  browser-stage then batch-repository -> 43 passed, 1 skipped in 22.10s"
+      - "reordered: batch-repository then browser-stage -> 43 passed, 1 skipped in 21.74s"
+  - criterion: A stubbed subprocess drives the real network query with unrelated and similar-prefix projects.
+    delivered_by:
+      - symbol: test_network_absence_never_reports_the_repository_stacks
+        file: tests/dashboard_packages/test_theiss_v2_browser_stage.py
+        kind: test
+        note: >
+          Asserts the exact `docker network ls --filter name=<project>` argv, stubs only
+          stage.subprocess.run, then calls the real stage.project_networks; listing mixes
+          mkobi_default and mkobi-test_test_network with <project> and <project>-other_default,
+          and the result contains only the project's own prefix.
+      - symbol: project_networks
+        file: tests/dashboard_packages/theiss_v2_browser_stage.py
+        kind: real function under test (test-support module, not edited)
+    confirmation:
+      - "covered by the serial and reordered runs above (module green)."
+  - criterion: TQ-02 evidence shows the contender was blocked by the holder and final durable state remains correct.
+    delivered_by:
+      - symbol: _blocked_contender
+        file: tests/dashboard_packages/test_batch_repository.py
+        kind: async context manager
+        note: >
+          Observes select(pg_blocking_pids(contender_pid)) on a third connection until the
+          holder pid appears (asyncio.timeout(5)), fails if the contender completes early,
+          and cancels the pending contender in finally.
+      - symbol: _wait_for_database_deadline
+        kind: helper
+        note: Polls the database clock (clock_timestamp) instead of sleeping blindly.
+      - symbol: "asyncio.sleep(0.03)"
+        kind: removed
+        note: The sleep-based race was replaced by the observed blocking check above.
+    confirmation:
+      - "used by test_two_sessions_claim_exactly_once and the lease-renewal/revocation races, all green in the runs above."
+
+evidence:
+  delivered_commit: f4a44139
+  repair_commit: fe2b9c39
+  revert_unit:
+    - f4a44139
+    - fe2b9c39
+  confirmation_runs:
+    isolated: "1 passed, 3183 deselected in 14.09s"
+    serial_modules: "43 passed, 1 skipped in 22.10s"
+    reordered_modules: "43 passed, 1 skipped in 21.74s"
+    only_skip: "tests/dashboard_packages/test_theiss_v2_browser_stage.py:558 — the docker CLI is unavailable; the live stage is operator-run"
+  source_edited: false
+
+addendum:
+  attributed_by: Implementor (task 101, bookkeeping)
+  date: '2026-11-12'
+  statement: >
+    The work behind every acceptance criterion above was delivered before this task reached the
+    implementor. This record is a confirmation and promotion, not an implementation; no source or
+    test file was edited.
+  delivery:
+    commit: f4a44139
+    subject: "test: harden batch repository and browser stage fixtures"
+    authors: Mko Bazuna <agent@mko-bazuna.local>
+    note: >
+      f4a44139 removes the module-global _STAGED dict and the six
+      pytest.skip("the handoff is produced by the route test") branches, makes staged_browser a
+      self-owning module-scoped fixture, makes test_network_absence_never_reports_the_repository_stacks
+      call the real project_networks with a stubbed subprocess, and replaces asyncio.sleep(0.03)
+      with the _blocked_contender / pg_blocking_pids observation.
+  revert_unit:
+    commits:
+      - f4a44139
+      - fe2b9c39
+    reason: >
+      f4a44139 also removed _admin_token from the hardened stage module while
+      tests/dashboard_packages/test_theiss_v2_browser_targets.py still imported it, so the 082
+      targets module could no longer be collected; fe2b9c39 repaired it by adapting the targets to
+      the stage_actor contract. f4a44139 and fe2b9c39 are one revert unit: rolling back the 101
+      change set reverts both, never one alone.
+    repair:
+      commit: fe2b9c39
+      subject: "test(theiss): adapt the browser targets to the hardened stage fixtures"
+  confirmation:
+    environment: in-container (the module's import graph reaches services/file_processing.py and needs libmagic)
+    runs:
+      - command: .\\Makefile.ps1 test-select -k "test_the_handoff_publishes_a_reproducible_start_and_teardown" -q -rs
+        result: 1 passed, 3183 deselected in 14.09s
+      - command: .\\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_v2_browser_stage.py tests/dashboard_packages/test_batch_repository.py -q -rs
+        result: 43 passed, 1 skipped in 22.10s
+      - command: .\\Makefile.ps1 test-select tests/dashboard_packages/test_batch_repository.py tests/dashboard_packages/test_theiss_v2_browser_stage.py -q -rs
+        result: 43 passed, 1 skipped in 21.74s
+    skip_reconciliation: >
+      The single skip in every module run is the docker-CLI guard at
+      test_theiss_v2_browser_stage.py:558 ("the docker CLI is unavailable; the live stage is
+      operator-run"). No test skips with the handoff reason; the reordered run shows no
+      producer/consumer coupling remains.
