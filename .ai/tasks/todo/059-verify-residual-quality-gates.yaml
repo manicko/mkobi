@@ -36,7 +36,7 @@ evidence:
     dev_stack: mkobi up and healthy (:8010) - `mkobi-app-1`, `mkobi-rq-worker-1`, `mkobi-db-1`, `mkobi-redis-1`
     test_stack: mkobi-test up and healthy (:15434, :6381) - `mkobi-test-test-db-1`, `mkobi-test-test-redis-1`
     pre_gate_leftover_databases: 0
-    per_run_database: fresh `bidb_test_<token>` created and dropped by each run (confirmed: every run left 0 behind)
+    per_run_database: 'fresh `bidb_test_<token>` created and dropped by each run (confirmed: every run left 0 behind)'
   gates:
     - name: full backend suite (run 1)
       command: .\Makefile.ps1 test -q
@@ -208,8 +208,8 @@ evidence:
     test_stack: 'mkobi-test up and healthy'
     foreign_projects: 'mko-bazuna-* (5 containers) and qdrant still up; never touched'
     working_tree: 'no probe or measurement artifact left behind; tests/test_zz_probe_059.py and .ai/tmp/059-measure.ps1 removed / scratch-only; all remaining dirty files belong to other agents'
-  verdict: BLOCKED
-  verdict_reason: >-
+  verdict_before_fixes: BLOCKED
+  verdict_reason_before_fixes: >-
     The full backend suite is not green on every run (1 of 3 failed), and the failure is
     the exact test 093 was meant to fix: 093 drained the leak but left the primary
     assertion reading page 1 of an unordered collection. The complete frontend suite also
@@ -217,3 +217,165 @@ evidence:
     frontend lint, frontend build, the 094/095 surfaces (224 and 14) and the 093 ordering
     probes all pass, but "both full suites exit successfully twice" is not satisfied.
     Quality acceptance stays open; task remains in todo/.
+
+recheck:
+  recorded_by: Implementor (task 059, re-run)
+  recorded_at: '2026-11-12T06:00:00Z'
+  candidate_revision: 8d747543a1bb43ab9724705c78fa0dda14962441
+  candidate_note: >-
+    Current HEAD. Contains the two fixes this re-run exists to confirm: d8117951 (093
+    follow-up: the admin graph assertion and three latent siblings traverse the whole
+    collection; task 093's own file moved to .ai/tasks/todo/093-fix-graph-access-test-isolation.yaml
+    with status done-pending-059-recheck), ceccac84 (deep-import the chart card icon
+    instead of the @mui/icons-material barrel, across 4 files) and 8d747543 (file-local
+    budgets for the contended interaction cases). Working tree carries only other
+    agents' dirty files (AGENTS.md, .ai/plans/codex/29..., .ai/plans/codex/theiss-roadmap.md,
+    five .ai/tasks/todo YAMLs, tests/dashboard_packages/test_theiss_sizing_cli.py); none is
+    in the executed path. Backend gates run in the test-app/tools images built from HEAD;
+    frontend gates run on committed frontend/ sources.
+  environment:
+    dev_stack: mkobi up and healthy - app, rq-worker, db, redis
+    test_stack: mkobi-test up and healthy - test-db, test-redis
+    pre_gate_leftover_databases: 0
+  gates:
+    - name: full backend suite (re-run 1)
+      command: .\Makefile.ps1 test -q
+      result: PASS
+      counts: 3170 passed, 13 skipped, 1 deselected, 0 failed
+      elapsed: 1105.15s (0:18:25)
+      exit: 0
+      log: .ai/tmp/059b-full-run1.log
+    - name: full backend suite (re-run 2)
+      command: .\Makefile.ps1 test -q
+      result: PASS
+      counts: 3170 passed, 13 skipped, 1 deselected, 0 failed
+      elapsed: 1139.17s (0:18:59)
+      exit: 0
+      log: .ai/tmp/059b-full-run2.log
+      note: 'Two consecutive green full backend runs on one candidate; the 093 residual is confirmed fixed.'
+    - name: 093 ordering case - dashboard_packages prefix then the filter test
+      command: .\Makefile.ps1 test-select tests/dashboard_packages "tests/test_accessible_dashboard_filter.py::TestGraphsListAccessScope::test_admin_role_caller_sees_every_graph" -q -p no:randomly
+      result: PASS
+      counts: 1237 passed, 3 skipped, 1 deselected
+      elapsed: 649.74s (0:10:49)
+      exit: 0
+      log: .ai/tmp/059b-093-prefix.log
+    - name: 094/095 surface - installed_release or wheelhouse
+      command: .\Makefile.ps1 test-select -k "installed_release or wheelhouse" -q
+      result: PASS
+      counts: 224 passed, 2960 deselected (224 expected)
+      elapsed: 76.53s
+      exit: 0
+      log: .ai/tmp/059b-k-installed.log
+    - name: 095 surface - bootstrap
+      command: .\Makefile.ps1 test-select -k bootstrap -q
+      result: PASS
+      counts: 14 passed, 3170 deselected (14 expected)
+      elapsed: 43.97s
+      exit: 0
+      log: .ai/tmp/059b-k-bootstrap.log
+    - name: lint
+      command: .\Makefile.ps1 lint
+      result: PASS
+      detail: 'All checks passed!'
+      exit: 0
+      log: .ai/tmp/059b-lint.log
+    - name: typecheck
+      command: .\Makefile.ps1 typecheck
+      result: PASS
+      detail: 'Success: no issues found in 144 source files (strictness unchanged)'
+      exit: 0
+      log: .ai/tmp/059b-typecheck.log
+    - name: frontend lint
+      command: .\Makefile.ps1 fe-lint
+      result: PASS
+      detail: 'eslint . - no output, exit 0'
+      elapsed: 33s
+      log: .ai/tmp/059b-fe-lint.log
+    - name: frontend build
+      command: npm --prefix frontend run build
+      result: PASS
+      detail: 'tsc -b && vite build - exit 0 (chunk-size warning only)'
+      elapsed: 20s
+      log: .ai/tmp/059b-fe-build.log
+    - name: frontend tests (re-run 1)
+      command: .\Makefile.ps1 fe-test
+      result: FAIL
+      counts: 4 failed, 1178 passed, 73 files (71 passed, 2 failed)
+      elapsed: 119.65s
+      exit: 1
+      failing_tests:
+        - 'src/features/admin/__tests__/DashboardManagement.test.tsx > creates a dashboard from the validated form and calls createDashboard with the payload - Error: Test timed out in 5000ms (5297ms)'
+        - 'src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.test.ts > REAL POPPLER > accepts the real A3 fixture with a full pass and records the tool versions - timed out in 5000ms (6639ms)'
+        - 'src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.test.ts > REAL POPPLER > separates measured geometry from the planned layout in the evidence - timed out in 5000ms (6856ms)'
+        - 'src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.test.ts > REAL POPPLER > reads the snapshot from the real pdfinfo -custom output, with no inline fallback - timed out in 5000ms (5126ms)'
+      log: .ai/tmp/059b-fe-test-run1.log
+    - name: frontend tests (re-run 2)
+      command: .\Makefile.ps1 fe-test
+      result: FAIL
+      counts: 1 failed, 1181 passed, 73 files (72 passed, 1 failed)
+      elapsed: 145.00s
+      exit: 1
+      failing_tests:
+        - 'src/features/dashboards/__tests__/ManagedDashboardView.test.tsx > ManagedDashboardView paged candidate and action integration > cancels deferred load_more when a filter replaces the context - Error: Test timed out in 5000ms (5041ms)'
+      log: .ai/tmp/059b-fe-test-run2.log
+    - name: frontend tests (re-run 3, clean machine, nothing in parallel)
+      command: .\Makefile.ps1 fe-test
+      result: FAIL
+      counts: 1 failed, 1181 passed, 73 files (72 passed, 1 failed)
+      elapsed: 99.50s
+      exit: 1
+      failing_tests:
+        - 'src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.test.ts > REAL POPPLER > reads the snapshot from the real pdfinfo -custom output, with no inline fallback - Error: Test timed out in 5000ms (5035ms)'
+      log: .ai/tmp/059b-fe-test-run3.log
+  scoped_finding_frontend_recheck:
+    owner_task: ceccac84/8d747543 follow-up (frontend test budget; no backend task owns it)
+    title: The barrel-import speedup is real, but the frontend suite still fails on the 5 s default budget
+    confirmed_improvements:
+      - 'Suite wall time fell from 383.72s (first gate) to 119.65s / 145.00s / 99.50s - the barrel-import fix is effective.'
+      - 'The two cases 8d747543 budgeted (the V2 calendar case at 15s and the two ManagedDashboardView paged cases at 30s) no longer fail.'
+      - 'These runs already include d8117951, and two consecutive full backend runs are green.'
+    summary: >-
+      Three consecutive full frontend runs on 8d747543 failed, each on a DIFFERENT test, every
+      one at ~5.0 s against the 5000 ms default: 4 failures in run 1, 1 in run 2, 1 in run 3
+      (6 distinct test ids across the three runs). Every one passes standalone on the same
+      revision (DashboardManagement 5/5; inspectManagedDashboardPdf 52/52; the failing
+      ManagedDashboardView case 2 passed x3 with `-t "cancels deferred"`). Only three cases in
+      two files carry an elevated budget (`grep TIMEOUT_MS` over frontend/src); every other
+      async case, including all four REAL POPPLER cases and the `it.each` siblings in
+      ManagedDashboardView, stays on the 5 s default. The failures are therefore default-budget
+      exhaustion under the suite's default parallel threads, not a behavioural regression.
+    reproduction: |
+      .\Makefile.ps1 fe-test            # run 1: 4 failed (DashboardManagement x1, inspectManagedDashboardPdf x3)
+      .\Makefile.ps1 fe-test            # run 2: 1 failed (ManagedDashboardView "cancels deferred load_more")
+      .\Makefile.ps1 fe-test            # run 3: 1 failed (inspectManagedDashboardPdf "reads the snapshot ...")
+      # each failing id passes standalone:
+      cd frontend; npx vitest run src/features/admin/__tests__/DashboardManagement.test.tsx              # 5/5
+      cd frontend; npx vitest run src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.test.ts  # 52/52
+      cd frontend; npx vitest run src/features/dashboards/__tests__/ManagedDashboardView.test.tsx -t "cancels deferred"  # 2 passed, 3x
+    suggested_action: >-
+      Apply the same file-local budget 8d747543 used, without weakening anything: give the
+      REAL POPPLER describe (inspectManagedDashboardPdf.test.ts) and the DashboardManagement
+      form case a realistic budget, and cover the `it.each` siblings in ManagedDashboardView
+      (the `%s` placeholders are why the type-ahead case stayed on 5 s). Do not lower coverage
+      thresholds and do not change assertions. This is a test-budget finding, not a number to
+      adjust inside this gate.
+  leftover_state_proof:
+    bidb_test_databases: 0
+    bidb_test_detail: 'SELECT count(*) FROM pg_database WHERE datname LIKE ''bidb_test_%'' = 0; set is bidb_test, postgres, template0, template1'
+    bootstrap_containers: 'none (`docker ps -a --filter name=mkobi-release-bootstrap-` empty)'
+    disposable_projects: 'none (mkobi-082/088/candidate/stage/probe containers empty)'
+    dev_stack: 'mkobi up and healthy (app, rq-worker, db, redis)'
+    test_stack: 'mkobi-test up and healthy (test-db, test-redis)'
+    foreign_projects: 'mko-bazuna-* (5 containers) and qdrant still up; never touched'
+    working_tree: 'no gate artifact left behind; scratch logs are under the gitignored .ai/tmp/'
+  verdict: BLOCKED
+  verdict_reason: >-
+    Both full backend runs pass and the 093 residual is confirmed fixed, but the complete
+    frontend suite fails on all three of its runs, each time on a different case at the 5 s
+    default budget. pass_criteria requires both full suites to exit successfully twice, so
+    quality acceptance stays open. Per the standing rule the gate does not adjust the budget
+    or any assertion to make itself pass: this is a finding for a frontend test-budget
+    follow-up. 059 and 093 both remain in todo/; 093 is recheck-confirmed on its own merits
+    (d8117951 plus the two green full backend runs and the 093 ordering case), but it is not
+    moved out of todo/ because the gate that would move it has not passed.

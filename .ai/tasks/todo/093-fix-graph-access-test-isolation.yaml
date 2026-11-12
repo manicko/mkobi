@@ -101,4 +101,27 @@ follow_up_059:
   attribution: >-
     Recorded by DeepSeek V4.1 Flash (implementor agent) for the 093 follow-up,
     from the residual reported in the task 059 record and .ai/tmp/059-full-run2.log.
+  recheck_by_059:
+    recorded_by: Implementor (task 059 re-run)
+    recorded_at: '2026-11-12T06:00:00Z'
+    rechecked_revision: 8d747543a1bb43ab9724705c78fa0dda14962441
+    confirms_fix: d811795106e61263199fa1cd44595b272185f8ed
+    result: CONFIRMED
+    evidence:
+      full_run_1: "3170 passed, 13 skipped, 1 deselected, 0 failed in 1105.15s (0:18:25), exit 0."
+      full_run_2: "3170 passed, 13 skipped, 1 deselected, 0 failed in 1139.17s (0:18:59), exit 0."
+      prefix_ordering: >-
+        .\Makefile.ps1 test-select tests/dashboard_packages
+        \"tests/test_accessible_dashboard_filter.py::TestGraphsListAccessScope::test_admin_role_caller_sees_every_graph\"
+        -q -p no:randomly: 1237 passed, 3 skipped, 1 deselected in 649.74s, exit 0.
+      note: >-
+        Two consecutive green full backend runs on one candidate is the evidence the
+        first 059 gate could not produce (it recorded 1 failure in 3 runs). The failing
+        test did not appear in either run, and the dashboard_packages prefix sequence
+        the audit named stays green.
+    placement: >-
+      Status stays done-pending-059-recheck and the file stays in .ai/tasks/todo/. Task
+      059 is itself blocked on the frontend suite, so the gate that would move 093 to
+      done/ has not passed. 093's own acceptance is recheck-confirmed here; promoting it
+      to done/ belongs to the 059 re-run that passes every gate.
 
