@@ -14,22 +14,18 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 
-def _get_worker_db_suffix() -> str:
-    """Get database suffix for xdist worker isolation.
-
-    When running with pytest-xdist, each worker gets a unique id like 'gw0', 'gw1'.
-    We use this to create separate databases per worker for complete isolation.
-    """
+def _get_worker_suffix() -> str:
+    """Return an xdist worker segment or an empty segment for the controller."""
     worker_id = os.environ.get("PYTEST_XDIST_WORKER", "")
     if worker_id:
         return f"_{worker_id}"
     return ""
 
 
-# Per-run token, resolved once at import. It seeds BOTH the isolated test
-# database name and the per-run upload staging root below, so one run uses one
-# token; recomputing it would silently give a second process a different root.
+# Resolve ownership once at import. A caller-supplied run token can be shared
+# by the controller and workers, so each worker appends its own segment.
 RUN_TOKEN = os.environ.get("MKOBI_TEST_RUN_ID") or uuid4().hex[:8]
+WORKER_SUFFIX = _get_worker_suffix()
 
 
 def _compute_test_db_name() -> str:
@@ -56,7 +52,7 @@ def _compute_test_db_name() -> str:
     that it is the sole user. Give concurrent runs distinct tokens.
     """
     run_token = RUN_TOKEN
-    worker_id = _get_worker_db_suffix().lstrip("_")
+    worker_id = WORKER_SUFFIX.lstrip("_")
     return f"bidb_test_{run_token}{worker_id}"
 
 
@@ -68,14 +64,13 @@ TEST_DB_NAME = _compute_test_db_name()
 # the developer's real application directories. The session-end sweep and every
 # upload test read paths under it, which is what stops a host-side pytest run
 # from deleting files the running dev app staged for upload.
-TEST_RUN_ROOT = Path(tempfile.gettempdir()) / f"mkobi_test_uploads_{RUN_TOKEN}"
+TEST_RUN_ROOT = Path(tempfile.gettempdir()) / f"mkobi_test_uploads_{RUN_TOKEN}{WORKER_SUFFIX}"
 
 # Per-run broker queue the real-broker tests enqueue onto. The production queue
 # name (`DEFAULT_QUEUE_NAME`) is shared by every process on the broker, so a
 # drain there can settle a concurrent run's job; this name carries the same run
-# token as the database and the staging root, which gives this process exclusive
-# ownership of what it leaves on the broker.
-TEST_RUN_QUEUE_NAME = f"mkobi_test_{RUN_TOKEN}"
+# token and worker segment as the database and staging root.
+TEST_RUN_QUEUE_NAME = f"mkobi_test_{RUN_TOKEN}{WORKER_SUFFIX}"
 
 
 def _configure_upload_staging_isolation() -> None:
@@ -247,13 +242,12 @@ def _sweep_is_confined() -> tuple[bool, str]:
     ``TEST_RUN_ROOT``.
 
     Returns:
-        tuple: ``(confined, offending_path)``. ``confined`` is True only when
-            both bases start with ``TEST_RUN_ROOT``; otherwise
-            ``offending_path`` names the first base found outside the root.
+        tuple: ``(confined, offending_path)``. Both resolved bases must lie
+            within the resolved root. The first escaping base is reported.
     """
-    run_root = str(TEST_RUN_ROOT)
+    run_root = TEST_RUN_ROOT.resolve()
     for base in _resolve_sweep_bases():
-        if not str(base).startswith(run_root):
+        if not base.resolve().is_relative_to(run_root):
             return False, str(base)
     return True, ""
 

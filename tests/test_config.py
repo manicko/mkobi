@@ -534,6 +534,48 @@ class TestUploadSettings(TestSettingsBase):
         assert not resolved.endswith("data/tmp_uploads")
 
 
+class TestUploadSweepContainment:
+    """The session-end sweep can use only the current process's staging paths."""
+
+    @pytest.mark.parametrize("base_index", [0, 1], ids=["legacy", "per-user"])
+    def test_rejects_sibling_with_matching_prefix(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base_index: int
+    ) -> None:
+        from tests import conftest as harness
+
+        owned = tmp_path / "mkobi_test_uploads_run"
+        sibling = tmp_path / "mkobi_test_uploads_run_gw0"
+        bases = [owned / "legacy", owned / "cache" / "uploads"]
+        monkeypatch.setattr(harness, "TEST_RUN_ROOT", owned)
+        monkeypatch.setattr(harness, "_resolve_sweep_bases", lambda: tuple(bases))
+        assert harness._sweep_is_confined() == (True, "")
+
+        bases[base_index] = sibling
+
+        assert harness._sweep_is_confined() == (False, str(sibling))
+
+    def test_rejects_symlink_to_unowned_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from tests import conftest as harness
+
+        owned = tmp_path / "owned"
+        owned.mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        link = owned / "legacy"
+        try:
+            link.symlink_to(outside, target_is_directory=True)
+        except OSError as error:
+            pytest.skip(f"Directory symlinks are unavailable: {error}")
+        monkeypatch.setattr(harness, "TEST_RUN_ROOT", owned)
+        monkeypatch.setattr(
+            harness, "_resolve_sweep_bases", lambda: (link, owned / "cache" / "uploads")
+        )
+
+        assert harness._sweep_is_confined() == (False, str(link))
+
+
 class TestEmailSettings(TestSettingsBase):
     """Tests for EmailSettings."""
 
