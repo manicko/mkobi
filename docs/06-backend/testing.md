@@ -258,12 +258,15 @@ Compose values still win inside the container. Two exceptions are assigned
 ### The Worker Segment
 
 `pytest-xdist` is a declared dev dependency. The standard commands stay serial.
-In an explicit xdist run the controller keeps the unsuffixed paths, and each worker
-adds its identifier to the database, staging and queue names, even when all processes
-inherit one `MKOBI_TEST_RUN_ID`. The database concatenates the identifier into its
-single suffix segment to satisfy the database starter's name guard. Staging uses
-`mkobi_test_uploads_<run token>_<worker id>` and the queue uses
-`mkobi_test_<run token>_<worker id>`.
+In an explicit xdist run the controller keeps the unsuffixed paths. Workers with
+local xdist identifiers such as `gw0` add their identifier to the database, staging
+and queue names, even when all processes inherit one `MKOBI_TEST_RUN_ID`. The
+database concatenates the identifier into its single suffix segment to satisfy
+the database starter's name guard. Staging uses
+`mkobi_test_uploads_<staging token>_<worker id>` and the queue uses
+`mkobi_test_<run token>_<worker id>`. Staging keeps lowercase tokens unchanged
+and encodes tokens with uppercase letters as an underscore followed by their
+ASCII hex bytes. This keeps paths distinct on case-insensitive filesystems.
 
 The two-worker pilot used `--dist loadfile` with
 `tests/dashboard_packages/test_batch_repository.py` and
@@ -328,35 +331,26 @@ environment gate and the `^bidb_test(_[A-Za-z0-9]+)?$` name gate inside that met
 still refuse before any destructive statement.
 
 After successful recreation, `setup_test_database` provides its database URL to
-consumers such as the browser-stage loopback server. It also registers the creating
+the main test engine and the browser-stage loopback server. It also registers the creating
 starter's guarded `drop_test_database` method for `pytest_sessionfinish`. The drop uses
 the original database and admin connection settings. A pytest-xdist controller or
 session that never created a live database has no registered drop. The harness logs a
 drop failure and preserves the session result.
 
-### `MKOBI_TEST_RUN_ID` Is a Foot-Gun
+### Explicit `MKOBI_TEST_RUN_ID` Values
 
-Set the variable only to make a run's database name predictable, and never give two
-concurrent runs the same value. Two runs sharing a token target one database and are
-**mutually destructive**: the first to finish drops the database the second is still
-using. The teardown guard proves that *this process created* the database, not that this
-process is its only user, so it cannot catch this case. Distinct tokens are the default —
-a fresh `uuid4().hex[:8]` per run already supplies them.
+Leave the variable unset to generate a fresh eight-digit hexadecimal token. Set it
+only when a run needs predictable resource names. Give separate concurrent runs
+distinct values. If two runs reuse one value, the first to finish can drop the
+database the second is still using.
 
-A caller-supplied token is passed through **unsanitised**, deliberately. It has to
-clear the starter's name gate, and one that does not is refused loudly rather than
-silently repaired:
-
-```
-UnsafeTestDatabaseRecreationError: Refusing to recreate database
-'bidb_test_x"; DROP DATABASE bidb_test; --': name does not match the
-test-database convention '^bidb_test(_[A-Za-z0-9]+)?$'.
-```
-
-That gate is production code and per-run naming did not change it: it is a safety
-interlock that refuses to recreate any database whose name is not clearly a test
-database, whoever asked for the recreation. See
-[Architecture](architecture.md) for where it sits in startup.
+Explicit tokens must contain ASCII letters and digits. A suffix such as `gw0`
+or `GW42` is reserved, so a serial run cannot claim a worker's database name.
+The complete name, including `bidb_test_` and any worker identifier, must fit
+PostgreSQL's 63-byte limit. The harness checks these rules before creating staging
+paths or configuring the database. The database starter also applies its own
+test-database name guard. See [Architecture](architecture.md) for the startup
+sequence.
 
 ### Isolation and Migrations
 
@@ -768,8 +762,8 @@ EVIDENCE="$PWD/evidence" && mkdir -p -m 700 "$EVIDENCE"
 #          124 on TERM and 137 when it had to SIGKILL; both mean "deadline fired".
 #      (b) a settle that proves ownership before it removes: it reads the name's
 #          ownership labels, removes only a container that carries this
-#          invocation's, and exits non-zero when the removal fails or cannot be
-#          proved. A name conflict created nothing, so the holder is left alone.
+#          invocation's, and preserves an unproved removal's nonzero exit.
+#          A name conflict created nothing, so the holder is left alone.
 #          It is a no-op on a normal early exit.
 #    `--stop-timeout` is NOT a deadline — it is shutdown grace — so it is unused.
 #    `rc=$?` keeps the bound's code; the settle keeps it too when it succeeds.
@@ -797,7 +791,7 @@ if [ "$owned" != "[$INVOCATION|mkobi-release-bootstrap]" ]; then
   echo "no container created by this invocation: leaving $BOOT_NAME untouched" >&2
   exit "$rc"
 fi
-if settle_output=$(docker rm -f "$BOOT_NAME" 2>&1); then
+if settle_output=$(docker rm -f "$BOOT_NAME" 2>&1 >/dev/null); then
   exit "$rc"
 else
   settle=$?
@@ -818,7 +812,7 @@ it in the bounded `timeout` statement with the owned container name (the
 — is what `--name` and the settle both use), and the settle is
 `bootstrap_settle_script`, which proves the container carries this invocation's
 ownership labels before it removes it. A name conflict therefore leaves the holder
-untouched, a failing removal is reported as a failing run, and a parallel run of
+untouched, an unproved removal is reported as a failure, and a parallel run of
 the same artifact never shares the name, so neither can settle the other's
 container. The three mounts are written in the builder's own `--mount` form
 rather than `-v`, so a host path containing `:` cannot be mis-split. The argv itself
@@ -850,7 +844,7 @@ also emits a cleanup marker for its caller.
 |---|---|---|
 | `not_owned` | The ownership labels do not match or cannot be read, so the settle leaves the name untouched | the bound's own code (`$rc`) |
 | `removed` | this invocation's container was removed | the bound's own code (`$rc`) |
-| `absent` | the daemon reported no such container — it finished and its own `--rm` removed it | the bound's own code (`$rc`) |
+| `absent` | The daemon reported that the container was already absent | the bound's own code (`$rc`) |
 | `unproved` | the removal failed for any reason other than a reported absence, so the container may survive | the removal's own non-zero code — **never** `$rc` |
 
 So a run whose check passed but whose cleanup could not be proved fails, and a timed-out
@@ -910,7 +904,7 @@ if [ "$owned" != "[$INVOCATION|mkobi-release-bootstrap]" ]; then
   echo "no container created by this invocation: leaving $BOOT_NAME untouched" >&2
   exit "$rc"
 fi
-if settle_output=$(docker rm -f "$BOOT_NAME" 2>&1); then
+if settle_output=$(docker rm -f "$BOOT_NAME" 2>&1 >/dev/null); then
   exit "$rc"
 else
   settle=$?
