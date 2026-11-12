@@ -124,4 +124,24 @@ follow_up_059:
       059 is itself blocked on the frontend suite, so the gate that would move 093 to
       done/ has not passed. 093's own acceptance is recheck-confirmed here; promoting it
       to done/ belongs to the 059 re-run that passes every gate.
+  recheck_by_059_final:
+    recorded_by: Implementor (task 059 final gate)
+    recorded_at: '2026-11-12T07:18:00Z'
+    rechecked_revision: c2868c85b9f4ac4eaa33531f33117b2701fbfa73
+    result: CONFIRMED
+    evidence:
+      full_run_1: '3170 passed, 13 skipped, 1 deselected, 0 failed in 1048.75s (0:17:28), exit 0.'
+      full_run_2: '3170 passed, 13 skipped, 1 deselected, 0 failed in 1103.99s (0:18:23), exit 0.'
+      prefix_ordering: >-
+        .\Makefile.ps1 test-select tests/dashboard_packages
+        "tests/test_accessible_dashboard_filter.py::TestGraphsListAccessScope::test_admin_role_caller_sees_every_graph"
+        -q -p no:randomly: 1237 passed, 3 skipped, 1 deselected in 853.98s, exit 0.
+      note: >-
+        Third independent confirmation (two earlier full runs at 8d747543, two more here at
+        c2868c85, plus the ordering case each time). The intermittent failure the first 059
+        gate recorded appears in none of them.
+    placement: >-
+      Still NOT promoted. 059's final gate is blocked on the frontend suite (5 of 6 runs
+      failed), so the gate that moves 093 to done/ has not passed and both stay in todo/.
+      See .ai/tasks/todo/059-verify-residual-quality-gates.yaml -> final_gate.
 

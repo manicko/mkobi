@@ -379,3 +379,176 @@ recheck:
     follow-up. 059 and 093 both remain in todo/; 093 is recheck-confirmed on its own merits
     (d8117951 plus the two green full backend runs and the 093 ordering case), but it is not
     moved out of todo/ because the gate that would move it has not passed.
+
+final_gate:
+  recorded_by: Implementor (task 059, final gate)
+  recorded_at: '2026-11-12T07:18:00Z'
+  candidate_revision: c2868c85b9f4ac4eaa33531f33117b2701fbfa73
+  candidate_note: >-
+    HEAD adds c2868c85 ("give the frontend suite a timeout budget that survives the full
+    gate"): a global `testTimeout: 30_000` in frontend/vite.config.ts plus `it.each` option
+    plumbing so the deferred-cancellation group can take a budget. No assertion, mock or
+    coverage threshold changed (verified from the diff). Working tree carries only other
+    agents' dirty files.
+  environment:
+    dev_stack: mkobi up and healthy (app, rq-worker, db, redis)
+    test_stack: mkobi-test up and healthy (test-db, test-redis)
+    note: >-
+      A different agent ran a coverage audit in this same test stack during the gate
+      (container mkobi-test-test-app-run-dd9eb1c8f22b, MKOBI_TEST_RUN_ID=testfeedbackaudit6d3bb4a1,
+      writing /audit-output/test-feedback-audit-2026-11-12-coverage.xml). It was left alone and
+      dropped its own database on exit. Its contention is recorded because it affected the
+      frontend wall times; run 6 was measured with the machine quiet (load 19% before, 24% after).
+  gates:
+    - name: full backend suite (final run 1)
+      command: .\Makefile.ps1 test -q
+      result: PASS
+      counts: 3170 passed, 13 skipped, 1 deselected, 0 failed
+      elapsed: 1048.75s (0:17:28)
+      exit: 0
+      log: .ai/tmp/059c-full-run1.log
+    - name: full backend suite (final run 2)
+      command: .\Makefile.ps1 test -q
+      result: PASS
+      counts: 3170 passed, 13 skipped, 1 deselected, 0 failed
+      elapsed: 1103.99s (0:18:23)
+      exit: 0
+      log: .ai/tmp/059c-full-run2.log
+      note: 'Two consecutive green full backend runs; the 093 residual does not appear in either.'
+    - name: 093 ordering case - dashboard_packages prefix then the filter test
+      command: .\Makefile.ps1 test-select tests/dashboard_packages "tests/test_accessible_dashboard_filter.py::TestGraphsListAccessScope::test_admin_role_caller_sees_every_graph" -q -p no:randomly
+      result: PASS
+      counts: 1237 passed, 3 skipped, 1 deselected
+      elapsed: 853.98s (0:14:13)
+      exit: 0
+      log: .ai/tmp/059c-093-prefix.log
+    - name: 094/095 surface - installed_release or wheelhouse
+      command: .\Makefile.ps1 test-select -k "installed_release or wheelhouse" -q
+      result: PASS
+      counts: 224 passed, 2960 deselected (224 expected)
+      elapsed: 79.45s
+      exit: 0
+    - name: 095 surface - bootstrap
+      command: .\Makefile.ps1 test-select -k bootstrap -q
+      result: PASS
+      counts: 14 passed, 3170 deselected (14 expected)
+      elapsed: 51.27s
+      exit: 0
+    - name: lint
+      command: .\Makefile.ps1 lint
+      result: PASS
+      detail: 'All checks passed!'
+      exit: 0
+    - name: typecheck
+      command: .\Makefile.ps1 typecheck
+      result: PASS
+      detail: 'Success: no issues found in 144 source files (strictness unchanged)'
+      exit: 0
+    - name: frontend lint
+      command: .\Makefile.ps1 fe-lint
+      result: PASS
+      detail: 'eslint . - exit 0'
+      elapsed: 44s
+    - name: frontend build
+      command: npm --prefix frontend run build
+      result: PASS
+      detail: 'tsc -b && vite build - exit 0'
+      elapsed: 9.61s (build)
+    - name: frontend tests (final run 1)
+      command: .\Makefile.ps1 fe-test
+      result: PASS
+      counts: 1182 passed, 73 files, 0 failed
+      elapsed: 147.20s
+      exit: 0
+      log: .ai/tmp/059c-fe-test-run1.log
+      note: 'Ran while the concurrent coverage audit was already competing; this is the only green run at this candidate.'
+    - name: frontend tests (final run 2)
+      command: .\Makefile.ps1 fe-test
+      result: FAIL
+      counts: 1 failed, 1181 passed, 73 files
+      elapsed: 189.69s
+      exit: 1
+      failing_test: 'ManagedDashboardView > paged candidate and action integration > loads candidates beyond 200 without chart requests, then selects a late candidate and deselects an excluded valid value - Error: Test timed out in 30000ms (33421ms)'
+      log: .ai/tmp/059c-fe-test-run2.log
+    - name: frontend tests (final run 3)
+      command: .\Makefile.ps1 fe-test
+      result: FAIL
+      counts: 1 failed, 1181 passed, 73 files
+      elapsed: 154.40s
+      exit: 1
+      failing_test: 'same case - timed out in 30000ms (31986ms)'
+      log: .ai/tmp/059c-fe-test-run3.log
+    - name: frontend tests (final run 4)
+      command: .\Makefile.ps1 fe-test
+      result: FAIL
+      counts: 1 failed, 1181 passed, 73 files
+      elapsed: 168.66s
+      exit: 1
+      failing_test: 'same case - timed out in 30000ms (30965ms)'
+      log: .ai/tmp/059c-fe-test-run4.log
+    - name: frontend tests (final run 5, run 4 after the audit exited)
+      command: .\Makefile.ps1 fe-test
+      result: FAIL
+      counts: 2 failed, 1180 passed, 73 files
+      elapsed: 242.23s
+      exit: 1
+      failing_tests:
+        - 'loads candidates beyond 200 ... - timed out in 30000ms (55120ms)'
+        - 'commits the sorted complete union, repeats idempotently, permits individual deselection and clears exactly - timed out in 30000ms (51558ms)'
+      log: .ai/tmp/059c-fe-test-run5.log
+      note: 'This run was itself heavily contended (setup 104s vs 27s, environment 749s vs 192s), so it is not clean evidence either way.'
+    - name: frontend tests (final run 6, machine quiet)
+      command: .\Makefile.ps1 fe-test
+      result: FAIL
+      counts: 1 failed, 1181 passed, 73 files
+      elapsed: 167.20s
+      exit: 1
+      failing_test: 'loads candidates beyond 200 ... - timed out in 30000ms (32290ms)'
+      log: .ai/tmp/059c-fe-test-run6.log
+      note: 'Load 19% before, 24% after. The suite wall time (167s) is worse than the implementor''s reported 122-131s but the failure is the same case at the same budget boundary.'
+  scoped_finding_frontend_final:
+    owner_task: c2868c85 follow-up (frontend test budget)
+    title: The global testTimeout cannot rescue a case that already carries its own 30 s budget
+    summary: >-
+      c2868c85 raises the global default to 30 s, which does help the cases that were still
+      on the 5 s default. But the case that fails here, ManagedDashboardView line 393, was
+      ALREADY given an explicit 30 s site budget by 8d747543 (CONTENDED_INTERACTION_TIMEOUT_MS,
+      line 436). A vitest per-test timeout overrides the configured default, so this case is
+      untouched by c2868c85. Its measured cost on this host is 11.3-11.9 s standalone and
+      31.0/31.99/32.29/33.42/55.12 s in-suite: the parallel factor is ~2.7x, which puts it
+      just past 30 s. That matches "worst case 19.9 s" in the c2868c85 rationale being
+      measured on the implementor's host, not this one.
+    evidence:
+      green_runs_at_this_head: '1 of 6 (run 1, 147.20s)'
+      failing_case_standalone: '11.86s (vitest -t "loads candidates beyond 200"), 11.31s on repeat'
+      failing_case_in_suite: '33421ms, 31986ms, 30965ms, 32290ms (quiet), 55120ms (heavily contended)'
+      site_budget_source: 'frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx:277 and :436 (CONTENDED_INTERACTION_TIMEOUT_MS = 30_000)'
+      implementor_green_runs: 'impl-059-fe-test-gate1/2.log at 06:53 and 06:55, i.e. on 8d747543, BEFORE c2868c85 was committed at 08:18'
+    reproduction: |
+      .\Makefile.ps1 fe-test    # 5 of 6 runs on c2868c85 failed on the same case
+      cd frontend; npx vitest run src/features/dashboards/__tests__/ManagedDashboardView.test.tsx -t "loads candidates beyond 200"   # passes, 11.9s
+    suggested_action: >-
+      Raise the per-test budget on this case (and its sibling at line 458, which failed at
+      51.6s in one contended run) to a value measured on this host, or reduce its real cost
+      (it drives two 100-row page fetches plus a 200-option list and a full chart page). Do
+      not lower any threshold or assertion. This is a test-budget finding, not a number to
+      adjust inside the gate.
+  leftover_state_proof:
+    bidb_test_databases: 0
+    bidb_test_detail: >-
+      Final probe returned 0. An intermediate probe showed 1 (bidb_test_testfeedbackaudit6d3bb4a1),
+      which belonged to another agent.s concurrent coverage audit and disappeared when that run
+      exited; it was not mine and was not touched.
+    bootstrap_containers: 'none (`docker ps -a --filter name=mkobi-release-bootstrap-` empty)'
+    disposable_projects: 'none (mkobi-082/088/candidate/stage/probe empty)'
+    dev_stack: 'mkobi up and healthy'
+    test_stack: 'mkobi-test up and healthy'
+    foreign_projects: 'mko-bazuna-* (5 containers) and qdrant still up; never touched'
+  verdict: BLOCKED
+  verdict_reason: >-
+    The backend half is fully green again: two consecutive full runs of 3170/13/0, the 093
+    ordering case, and the 094/095 surfaces. The frontend suite, however, failed 5 of 6 full
+    runs on c2868c85, four of them on the same case at 31-33 s against its own 30 s budget.
+    Since both full suites must exit successfully twice and the frontend did so only once,
+    quality acceptance stays open. Nothing was changed to make the gate pass: 059 and 093
+    both remain in todo/ (093 stays done-pending-059-recheck) with no task file moved.
