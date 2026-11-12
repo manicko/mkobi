@@ -321,12 +321,12 @@ and the explicit CLI (`python -m mkobi.db.starter --recreate-test-db`) call
 environment gate and the `^bidb_test(_[A-Za-z0-9]+)?$` name gate inside that method
 still refuse before any destructive statement.
 
-The teardown in `pytest_sessionfinish` drops the same name over the same admin
-connection path via `DatabaseStarter.drop_test_database`, and it is **guarded**: the module-level `_test_db_created` flag is set
-only inside `setup_test_database`, that is, only when this process actually created the
-database. A process that created nothing — a pytest-xdist controller, or a session whose
-selected modules never requested a live database — cannot trigger a drop. A failed drop
-is logged and swallowed, so it can never fail the session.
+After successful recreation, `setup_test_database` provides its database URL to
+consumers such as the browser-stage loopback server. It also registers the creating
+starter's guarded `drop_test_database` method for `pytest_sessionfinish`. The drop uses
+the original database and admin connection settings. A pytest-xdist controller or
+session that never created a live database has no registered drop. The harness logs a
+drop failure and preserves the session result.
 
 ### `MKOBI_TEST_RUN_ID` Is a Foot-Gun
 
@@ -791,11 +791,16 @@ if [ "$owned" != "[$INVOCATION|mkobi-release-bootstrap]" ]; then
   echo "no container created by this invocation: leaving $BOOT_NAME untouched" >&2
   exit "$rc"
 fi
-docker rm -f "$BOOT_NAME"; settle=$?
-if [ "$settle" -ne 0 ]; then
-  exit "$settle"
+if settle_output=$(docker rm -f "$BOOT_NAME" 2>&1); then
+  exit "$rc"
+else
+  settle=$?
 fi
-exit "$rc"
+case "$settle_output" in
+  *"no such object"*|*"no such container"*) exit "$rc" ;;
+esac
+printf '%s\n' "$settle_output" >&2
+exit "$settle"
 ```
 
 
@@ -828,15 +833,16 @@ skips only when `dash` is not installed at all; this repo's test image has it at
 index-free twice over: `--network none` is the outer guarantee, and the preflight runs
 before any copy or build.
 
-**Cleanup is conditional, and it is part of the result.** The settle runs after the bound
-whatever the bound reported, but it removes a container only after reading back the
-ownership labels `docker run` itself wrote on the container it created
-(`mkobi.bootstrap.ownership=mkobi-release-bootstrap` and
-`mkobi.bootstrap.invocation=<token>`). The outcome decides the statement's exit code:
+**The settle checks ownership and reports the cleanup outcome.** It runs after every
+bound exit. It first reads the container's ownership and invocation labels, then
+attempts removal if both match this invocation. A successful removal and a daemon
+response confirming the container is already absent both preserve the bound's exit
+code. Other removal failures keep their own nonzero exit code. The script builder
+also emits a cleanup marker for its caller.
 
 | Outcome | Meaning | Exit code |
 |---|---|---|
-| `not_owned` | `docker run` created nothing (a name held by a foreign container), so the holder is left untouched | the bound's own code (`$rc`) |
+| `not_owned` | The ownership labels do not match or cannot be read, so the settle leaves the name untouched | the bound's own code (`$rc`) |
 | `removed` | this invocation's container was removed | the bound's own code (`$rc`) |
 | `absent` | the daemon reported no such container — it finished and its own `--rm` removed it | the bound's own code (`$rc`) |
 | `unproved` | the removal failed for any reason other than a reported absence, so the container may survive | the removal's own non-zero code — **never** `$rc` |
@@ -898,11 +904,16 @@ if [ "$owned" != "[$INVOCATION|mkobi-release-bootstrap]" ]; then
   echo "no container created by this invocation: leaving $BOOT_NAME untouched" >&2
   exit "$rc"
 fi
-docker rm -f "$BOOT_NAME"; settle=$?
-if [ "$settle" -ne 0 ]; then
-  exit "$settle"
+if settle_output=$(docker rm -f "$BOOT_NAME" 2>&1); then
+  exit "$rc"
+else
+  settle=$?
 fi
-exit "$rc"
+case "$settle_output" in
+  *"no such object"*|*"no such container"*) exit "$rc" ;;
+esac
+printf '%s\n' "$settle_output" >&2
+exit "$settle"
 ```
 
 The document carries `schema_version`, `verdict` (`ok`/`refused`), `ok`,
