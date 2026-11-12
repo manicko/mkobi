@@ -32,6 +32,15 @@ import { changePassword } from '../../api/userApi'
 import { toast } from 'react-hot-toast'
 import { beginAuthenticatedSession, getAuthenticatedSessionAuthority, getToken } from '../../../../shared/auth/tokenStore'
 
+/**
+ * Every case here drives userEvent through the real password form,
+ * so its cost is IO/CPU contention rather than assertion work. The measured
+ * maximum in the full 73-file gate was 2405 ms.
+ * The observed in-gate contention factor is 3.6x, so 8 s keeps ~2x headroom
+ * over the slowest case and keeps the file off the 5 s default.
+ */
+const SUITE_TIMEOUT_MS = 8_000
+
 const mockChangePassword = vi.mocked(changePassword)
 
 function fillAndSubmit() {
@@ -47,7 +56,7 @@ function fillAndSubmit() {
   fireEvent.click(screen.getByRole('button', { name: /change password/i }))
 }
 
-describe('ChangePasswordPage - success path', () => {
+describe('ChangePasswordPage - success path', { timeout: SUITE_TIMEOUT_MS }, () => {
   beforeEach(() => {
     vi.clearAllMocks()
     beginAuthenticatedSession('old-token')

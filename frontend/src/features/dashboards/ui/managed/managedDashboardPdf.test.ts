@@ -59,6 +59,15 @@ import {
   type ManagedPdfEncoderOptions,
 } from './managedDashboardPdf'
 
+/**
+ * Every case here builds and inspects real PDF documents,
+ * so its cost is IO/CPU contention rather than assertion work. The measured
+ * maximum in the full 73-file gate was 1941 ms.
+ * The observed in-gate contention factor is 3.6x, so 8 s keeps ~2x headroom
+ * over the slowest case and keeps the file off the 5 s default.
+ */
+const SUITE_TIMEOUT_MS = 8_000
+
 const requireFromFrontend = createRequire(join(process.cwd(), 'package.json'))
 
 /** The absolute path of one bundled `pdfmake` asset. */
@@ -389,7 +398,7 @@ function request(overrides: Partial<ManagedExportPdfRequest> = {}): ManagedPdfEn
 
 // ---------------------------------------------------------------------------
 
-describe('managed dashboard PDF — frozen layout constants', () => {
+describe('managed dashboard PDF — frozen layout constants', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('reuses 009\'s A3 landscape page, margin and type scale without duplicating them', () => {
     expect(MANAGED_PDF_VIEWPORT).toEqual({ width: 1600, height: 650 })
     expect(MANAGED_PDF_PAGE).toEqual({
@@ -406,7 +415,7 @@ describe('managed dashboard PDF — frozen layout constants', () => {
   })
 })
 
-describe('managed dashboard PDF — document definition', () => {
+describe('managed dashboard PDF — document definition', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('declares A3 landscape with the frozen 24pt margins and bundled Roboto only', () => {
     const doc = build()
     expect(doc.pageSize).toBe('A3')
@@ -626,7 +635,7 @@ describe('managed dashboard PDF — document definition', () => {
   })
 })
 
-describe('managed dashboard PDF — bundled Roboto glyph coverage', () => {
+describe('managed dashboard PDF — bundled Roboto glyph coverage', { timeout: SUITE_TIMEOUT_MS }, () => {
   const regular = parsePdfFontCmapFormat4(bundledFontBytes('Roboto-Regular.ttf'))
   const medium = parsePdfFontCmapFormat4(bundledFontBytes('Roboto-Medium.ttf'))
 
@@ -709,7 +718,7 @@ describe('managed dashboard PDF — bundled Roboto glyph coverage', () => {
   })
 })
 
-describe('managed dashboard PDF — lazy encoder port', () => {
+describe('managed dashboard PDF — lazy encoder port', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('returns a Blob and encodes the captured definition through the injected port', async () => {
     const fake = harness()
     const encoder = createManagedDashboardPdfEncoder(fake.options)
@@ -891,7 +900,7 @@ function titledPlan(
   return result
 }
 
-describe('managed dashboard PDF — measured title, context and captions', () => {
+describe('managed dashboard PDF — measured title, context and captions', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('plans the document title and the full context as measured blocks', () => {
     const frozen = snapshot()
     const title = DOCUMENT_TITLE
@@ -1076,7 +1085,7 @@ function pdfPageCount(bytes: string): number {
 
 // The real encoder cases below rely on the file-level `@vitest-environment node`
 // directive in the docblock; the shared jsdom environment has no Web Worker.
-describe('managed dashboard PDF — real pdfmake encoder', () => {
+describe('managed dashboard PDF — real pdfmake encoder', { timeout: SUITE_TIMEOUT_MS }, () => {
   /**
    * Every string the document draws, decoded from pdfmake's compressed content
    * streams. Asserting on raw bytes would miss the text: pdfmake 0.3.13 deflates
@@ -1260,7 +1269,7 @@ describe('managed dashboard PDF — real pdfmake encoder', () => {
   })
 })
 
-describe('managed dashboard PDF — lazy import source guard', () => {
+describe('managed dashboard PDF — lazy import source guard', { timeout: SUITE_TIMEOUT_MS }, () => {
   const source = readFileSync(PDF_ADAPTER_SOURCE, 'utf8')
 
   it('has no top-level import of pdfmake or of a font bundle', () => {

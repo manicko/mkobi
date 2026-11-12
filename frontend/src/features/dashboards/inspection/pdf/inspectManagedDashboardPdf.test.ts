@@ -82,6 +82,15 @@ import { POPPLER_BIN_ENV, missingPdfTools, resolvePdfTools } from './pdfToolchai
 // Fixture input: a small two-row dashboard with four charts, as a V2 snapshot
 // ---------------------------------------------------------------------------
 
+/**
+ * Every case in this file shells out to the real Poppler binaries and writes
+ * fixture files, so the whole file is IO-bound. Measured in the full 73-file
+ * gate (15 forked workers, two samples): the slowest case was 5 369 ms, with
+ * the surrounding CLI cases at 3.4-4.7 s. 8 s is that maximum with ~1.5x
+ * headroom. Applied per describe so no case is left on the 5 s default.
+ */
+const SUITE_TIMEOUT_MS = 8_000
+
 const PNG_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAABjklEQVR42g3LkQJAIQxA0XAYDodhOByG4XAYhuH99PeOn9Ya0ugNbVhjNGbDG9FYjd3IRjVO4zZeozVBhC6oYMIQpuBCCEvYQgolHOEKT/7QkU7vaMc6ozM73onO6uxOdqpzOrfz+h8UUbqiiilDmYoroSxlK6mUcpSrPP2DIUY31DBjGNNwI4xlbCONMo5xjWd/GMigD3RggzGYAx/EYA32IAc1OIM7eOMPE5n0iU5sMiZz4pOYrMme5KQmZ3Inb/7BEac76pgznOm4E85ytpNOOce5zvM/BBL0QAMLRjADDyJYwQ4yqOAEN3jxh4Us+kIXthiLufBFLNZiL3JRi7O4i7f+sJFN3+jGNmMzN76JzdrsTW5qczZ38/YfEkl6ooklI5mJJ5GsZCeZVHKSm7z8QyFFL7SwYhSz8CKKVewiiypOcYtXfzjIoR/0YIdxmAc/xGEd9iEPdTiHe3jnDxe59Ite7DIu8+KXuKzLvuSlLudyL+/+4SGP/tCHPcZjPvwRj/XYj3zU4zzu4z0+C0f4ARbfv+oAAAAASUVORK5CYII='
 
@@ -561,7 +570,7 @@ interface RealEvidenceJson {
   checks: { name: string; status: string; reason?: string }[]
 }
 
-describe.skipIf(!completeToolchainInstalled())('REAL POPPLER: the fixture passes the actual toolchain', () => {
+describe.skipIf(!completeToolchainInstalled())('REAL POPPLER: the fixture passes the actual toolchain', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('accepts the real A3 fixture with a full pass and records the tool versions', async () => {
     const fixture = await writeRealFixture()
     const { code, stdout, stderr, evidence } = cliEvidence(['--pdf', fixture.pdfPath, '--expect', fixture.expectPath])
@@ -634,7 +643,7 @@ describe.skipIf(!completeToolchainInstalled())('REAL POPPLER: the fixture passes
 // Parser tests: pure functions of tool stdout, over shapes the tools print
 // ---------------------------------------------------------------------------
 
-describe('PARSER TESTS: Poppler output parsers', () => {
+describe('PARSER TESTS: Poppler output parsers', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('reads pages, the page box and the PDF version from a pdfinfo report', () => {
     const info = parsePdfInfo(recordedPdfInfo(plan(), '{"frozen":true}'))
     expect(info?.pages).toBe(plan().pageCount)
@@ -712,7 +721,7 @@ describe('PARSER TESTS: Poppler output parsers', () => {
 // production code were found by that inspection.
 // ---------------------------------------------------------------------------
 
-describe('inspectManagedDashboardPdf defect cases (checker tests)', () => {
+describe('inspectManagedDashboardPdf defect cases (checker tests)', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('fails a wrong page count', async () => {
     const frozen = snapshot()
     const accepted = plan(frozen)
@@ -906,7 +915,7 @@ function sizedPdf(total: number): Uint8Array {
   return bytes
 }
 
-describe('inspectManagedDashboardPdf input bounds', () => {
+describe('inspectManagedDashboardPdf input bounds', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('declares the export contract ceilings it restates', () => {
     // 64 MiB and 256 KiB, restated from the export contract, not imported.
     expect(INSPECTED_PDF_MAX_BYTES).toBe(64 * 1024 * 1024)
@@ -1005,7 +1014,7 @@ describe('inspectManagedDashboardPdf input bounds', () => {
 // Sanitizer: label digests only
 // ---------------------------------------------------------------------------
 
-describe('pdfExpectation', () => {
+describe('pdfExpectation', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('names label digests and planned sizes, never the label text', () => {
     const accepted = plan()
     const json = pdfExpectationJson(pdfExpectationFromPlan(accepted, snapshot().serialized))
@@ -1145,7 +1154,7 @@ async function unavailableInput(): Promise<{ pdfPath: string; expectPath: string
   }
 }
 
-describe('typed unavailable', () => {
+describe('typed unavailable', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('makes the probe report EVERY missing tool by name, with no exception', () => {
     const statuses = resolvePdfTools({
       env: {}, platform: 'win32', resolveOnPath: () => null,
@@ -1261,7 +1270,7 @@ describe('typed unavailable', () => {
 // The operator override and the CLI surface
 // ---------------------------------------------------------------------------
 
-describe('tool resolution and CLI surface', () => {
+describe('tool resolution and CLI surface', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('honours MKOBI_POPPLER_BIN before PATH', () => {
     const statuses = resolvePdfTools({
       env: { [POPPLER_BIN_ENV]: 'C:\\poppler\\bin' }, platform: 'win32', resolveOnPath: () => 'from-path',
@@ -1293,7 +1302,7 @@ describe('tool resolution and CLI surface', () => {
 // Independence: the inspector must not import the writer or the planner
 // ---------------------------------------------------------------------------
 
-describe('independent oracle', () => {
+describe('independent oracle', { timeout: SUITE_TIMEOUT_MS }, () => {
   const read = (relative: string): string =>
     readFileSync(join(process.cwd(), 'src/features/dashboards/inspection/pdf', relative), 'utf8')
 
@@ -1408,7 +1417,7 @@ function emptyToolDirectory(): string {
   return mkdtempSync(join(tmpdir(), 'mkobi-no-poppler-091-'))
 }
 
-describe('inspectManagedDashboardPdf evidence destinations', () => {
+describe('inspectManagedDashboardPdf evidence destinations', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('refuses the inspected PDF as the evidence destination through the callable', async () => {
     const fixture = await aliasFixture()
     const report = inspectManagedDashboardPdf(

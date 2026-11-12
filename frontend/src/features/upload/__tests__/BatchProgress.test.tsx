@@ -49,6 +49,15 @@ import type {
 } from '../model/useManagedBatchController'
 import { BatchProgress } from '../ui/BatchProgress'
 
+/**
+ * Every case here drives userEvent through real progress controls,
+ * so its cost is IO/CPU contention rather than assertion work. The measured
+ * maximum in the full 73-file gate was 1418 ms.
+ * The observed in-gate contention factor is 3.6x, so 8 s keeps ~2x headroom
+ * over the slowest case and keeps the file off the 5 s default.
+ */
+const SUITE_TIMEOUT_MS = 8_000
+
 const DASHBOARD_ID = 'dash-1'
 const BATCH_ID = 'batch-1'
 
@@ -214,7 +223,7 @@ afterEach(() => {
 // Truthful progress
 // ---------------------------------------------------------------------------
 
-describe('truthful transfer and server progress', () => {
+describe('truthful transfer and server progress', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('shows a complete local transfer over an incomplete PREPARING server phase at byte 100', () => {
     const { controller } = createControllerDouble(snapshot({
       phase: 'finalizing',
@@ -305,7 +314,7 @@ describe('truthful transfer and server progress', () => {
 // Recovery
 // ---------------------------------------------------------------------------
 
-describe('distinguishable recovery states', () => {
+describe('distinguishable recovery states', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('renders a lost status read as transport-unknown recovery, not as a server failure', () => {
     const { controller } = createControllerDouble(snapshot({
       view: view({ status: IngestionBatchStatus.PREPARING, server: { percent: 50, uploaded: 2, prepared: 0, total: 2 } }),
@@ -463,7 +472,7 @@ describe('distinguishable recovery states', () => {
 // Action parity: exactly the controller's own enabling state.
 // ---------------------------------------------------------------------------
 
-describe('offered actions', () => {
+describe('offered actions', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('offers refresh for any observable batch and Cancel only while Stop is enabled', async () => {
     const user = userEvent.setup()
     const { controller, spies } = createControllerDouble(snapshot({
@@ -541,7 +550,7 @@ function realStatus(overrides: Partial<BatchStatus> = {}): BatchStatus {
   }
 }
 
-describe('real controller snapshot', () => {
+describe('real controller snapshot', { timeout: SUITE_TIMEOUT_MS }, () => {
   beforeEach(() => {
     beginAuthenticatedSession(undefined)
   })

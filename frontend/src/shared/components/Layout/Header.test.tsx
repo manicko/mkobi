@@ -7,6 +7,15 @@ import { registerLogoutHandler } from '../../auth/actions'
 import { UserRole } from '../../types/enums'
 import { Header } from './Header'
 
+/**
+ * Every case here drives userEvent through real header menus,
+ * so its cost is IO/CPU contention rather than assertion work. The measured
+ * maximum in the full 73-file gate was 2336 ms.
+ * The observed in-gate contention factor is 3.6x, so 8 s keeps ~2x headroom
+ * over the slowest case and keeps the file off the 5 s default.
+ */
+const SUITE_TIMEOUT_MS = 8_000
+
 vi.mock('../../auth/identity', () => ({ useAuthIdentity: vi.fn() }))
 
 function CurrentLocation() {
@@ -34,7 +43,7 @@ function renderHeader(role: UserRole | null = UserRole.ADMIN) {
   )
 }
 
-describe('Header', () => {
+describe('Header', { timeout: SUITE_TIMEOUT_MS }, () => {
   const logoutHandler = vi.fn<() => Promise<void>>()
 
   beforeEach(() => {

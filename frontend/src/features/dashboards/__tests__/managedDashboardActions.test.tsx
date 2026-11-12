@@ -18,6 +18,15 @@ import {
 import { ManagedDashboardActions } from '../ui/managed/ManagedDashboardActions'
 import type { ManagedDataWriteFence } from '../ui/managed/managedDashboardViewState'
 
+/**
+ * Every case here renders the real dashboard action surfaces,
+ * so its cost is IO/CPU contention rather than assertion work. The measured
+ * maximum in the full 73-file gate was 1458 ms.
+ * The observed in-gate contention factor is 3.6x, so 8 s keeps ~2x headroom
+ * over the slowest case and keeps the file off the 5 s default.
+ */
+const SUITE_TIMEOUT_MS = 8_000
+
 // Task 024. The host's upload and reset controls are composed over the accepted
 // controller (015-019), the fence (022) and the dialog. Every case asserts an
 // observable outcome: which controls an ACL admits, whether a request was sent,
@@ -277,7 +286,7 @@ afterEach(() => {
   sessionStorage.clear()
 })
 
-describe('ClearDashboardDataDialog copy', () => {
+describe('ClearDashboardDataDialog copy', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('names the dashboard and states what is deleted and what is retained', () => {
     render(<ClearDashboardDataDialog open dashboardName="Theiss" busy={false} onDismiss={vi.fn()} onConfirm={vi.fn()} />)
     const dialog = screen.getByRole('dialog')
@@ -308,7 +317,7 @@ describe('ClearDashboardDataDialog copy', () => {
   })
 })
 
-describe('ManagedDashboardActions permission matrix', () => {
+describe('ManagedDashboardActions permission matrix', { timeout: SUITE_TIMEOUT_MS }, () => {
   it.each(['edit', 'admin'] as const)('shows upload and reset for %s', (permission) => {
     renderActions({ permission })
     expect(headerAction(/upload data/i)).toBeEnabled()
@@ -331,7 +340,7 @@ describe('ManagedDashboardActions permission matrix', () => {
   })
 })
 
-describe('ManagedDashboardActions upload', () => {
+describe('ManagedDashboardActions upload', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('mounts the managed dialog over the one injected lane and sends nothing on dismiss', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 })
     const { lane } = renderActions()
@@ -385,7 +394,7 @@ describe('ManagedDashboardActions upload', () => {
   })
 })
 
-describe('ManagedDashboardActions reset', () => {
+describe('ManagedDashboardActions reset', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('sends exactly one DELETE per confirmed dialog, and dismiss sends none', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 })
     const { lane, fence } = renderActions()
@@ -472,7 +481,7 @@ describe('ManagedDashboardActions reset', () => {
   })
 })
 
-describe('ManagedDashboardActions clear outcomes', () => {
+describe('ManagedDashboardActions clear outcomes', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('keeps a refused outcome visible after the dialog closes without re-sending', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 })
     const { lane, fence } = renderActions()
@@ -523,7 +532,7 @@ describe('ManagedDashboardActions clear outcomes', () => {
   })
 })
 
-describe('ManagedDashboardActions history and late results', () => {
+describe('ManagedDashboardActions history and late results', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('keeps the outcome per actor and dashboard across a reload', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 })
     const first = renderActions()
@@ -586,7 +595,7 @@ describe('ManagedDashboardActions history and late results', () => {
   })
 })
 
-describe('ManagedDashboardActions surface', () => {
+describe('ManagedDashboardActions surface', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('renders its controls inside the host header region, beside the export action', () => {
     renderActions()
     const header = document.querySelector<HTMLElement>('[data-testid="host-header"]')

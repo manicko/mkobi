@@ -19,6 +19,15 @@ import { getLogs } from '../api/adminApi'
 import { LogViewer } from '../ui/LogViewer'
 import type { ProcessingLog } from '../../../shared/types/api.types'
 
+/**
+ * Every case here drives userEvent through real log-filter controls,
+ * so its cost is IO/CPU contention rather than assertion work. The measured
+ * maximum in the full 73-file gate was 3268 ms.
+ * The observed in-gate contention factor is 3.6x, so 8 s keeps ~2x headroom
+ * over the slowest case and keeps the file off the 5 s default.
+ */
+const SUITE_TIMEOUT_MS = 8_000
+
 const mockGetLogs = vi.mocked(getLogs)
 
 const completedLog: ProcessingLog = {
@@ -57,7 +66,7 @@ async function selectStatus(user: ReturnType<typeof userEvent.setup>, label: str
 
 const lastFilters = () => mockGetLogs.mock.calls.at(-1)?.[0]
 
-describe('LogViewer', () => {
+describe('LogViewer', { timeout: SUITE_TIMEOUT_MS }, () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })

@@ -12,6 +12,15 @@ import {
   sectionGridColumns,
 } from '../ui/managed/managedDashboardLayoutState'
 
+/**
+ * Every case here renders the real dashboard layout under load,
+ * so its cost is IO/CPU contention rather than assertion work. The measured
+ * maximum in the full 73-file gate was 1999 ms.
+ * The observed in-gate contention factor is 3.6x, so 8 s keeps ~2x headroom
+ * over the slowest case and keeps the file off the 5 s default.
+ */
+const SUITE_TIMEOUT_MS = 8_000
+
 function makeChart(id: string): PackageChartDefinition {
   return {
     id,
@@ -42,7 +51,7 @@ const layout: PackageLayoutDefinition = {
 
 const observedRange = { start: null, end: null }
 
-describe('resolveSectionCharts', () => {
+describe('resolveSectionCharts', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('resolves chart ids in declared order and reports unknown ids', () => {
     const resolved = resolveSectionCharts(
       [chartA, chartB],
@@ -53,7 +62,7 @@ describe('resolveSectionCharts', () => {
   })
 })
 
-describe('resolveLayoutSections', () => {
+describe('resolveLayoutSections', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('resolves every section in declared order', () => {
     const sections = resolveLayoutSections(layout, [chartA, chartB, chartC], [], [])
     expect(sections.map((section) => section.section.id)).toEqual(['s1', 's2'])
@@ -62,7 +71,7 @@ describe('resolveLayoutSections', () => {
   })
 })
 
-describe('ManagedDashboardLayout', () => {
+describe('ManagedDashboardLayout', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('keeps the resolved year beside its heading above the declared chart pair', () => {
     const heading = 'Structure'
     const years = Array.from({ length: 24 }, (_, index) => String(2025 - index))

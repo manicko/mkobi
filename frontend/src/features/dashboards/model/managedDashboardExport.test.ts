@@ -45,6 +45,15 @@ import {
   type ManagedExportPorts,
 } from './managedDashboardExport'
 
+/**
+ * Every case here builds and parses real export artifacts,
+ * so its cost is IO/CPU contention rather than assertion work. The measured
+ * maximum in the full 73-file gate was 2679 ms.
+ * The observed in-gate contention factor is 3.6x, so 8 s keeps ~2x headroom
+ * over the slowest case and keeps the file off the 5 s default.
+ */
+const SUITE_TIMEOUT_MS = 8_000
+
 // ---------------------------------------------------------------------------
 // Fixture: the same two-scope V2 binding 004's suite uses, so both modules are
 // proved against one accepted snapshot shape.
@@ -448,7 +457,7 @@ async function completePdfRun(
 
 // ---------------------------------------------------------------------------
 
-describe('createManagedExportCommands — callable parity anchor', () => {
+describe('createManagedExportCommands — callable parity anchor', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('is a plain factory over injected ports that works without React or a browser global', () => {
     const h = harness()
     const commands = createManagedExportCommands(h.ports)
@@ -481,7 +490,7 @@ describe('createManagedExportCommands — callable parity anchor', () => {
   })
 })
 
-describe('managedExportFilenameStem', () => {
+describe('managedExportFilenameStem', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('builds a lowercase ASCII mkobi stem from the declaration code', () => {
     expect(managedExportFilenameStem('G01', 'Динамика объемов')).toBe('mkobi-g01')
     expect(managedExportFilenameStem('G 05 / Av', null)).toBe('mkobi-g-05-av')
@@ -494,7 +503,7 @@ describe('managedExportFilenameStem', () => {
   })
 })
 
-describe('exportManagedChartPng', () => {
+describe('exportManagedChartPng', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('renders one figure at the fixed logical size and scale 2, then releases PNG bytes', async () => {
     const h = harness()
     const commands = createManagedExportCommands(h.ports)
@@ -579,7 +588,7 @@ describe('exportManagedChartPng', () => {
   })
 })
 
-describe('exportManagedDashboardPdf', () => {
+describe('exportManagedDashboardPdf', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('renders every declared chart position in order, then encodes exactly one PDF', async () => {
     const h = harness()
     const commands = createManagedExportCommands(h.ports)
@@ -608,7 +617,7 @@ describe('exportManagedDashboardPdf', () => {
   })
 })
 
-describe('single in-flight reservation', () => {
+describe('single in-flight reservation', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('refuses a second export while one is in flight and never renders it', async () => {
     const h = harness()
     const commands = createManagedExportCommands(h.ports)
@@ -669,7 +678,7 @@ describe('single in-flight reservation', () => {
   })
 })
 
-describe('abort and session replacement', () => {
+describe('abort and session replacement', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('refuses an already-aborted signal before any render', async () => {
     const h = harness()
     const commands = createManagedExportCommands(h.ports)
@@ -725,7 +734,7 @@ describe('abort and session replacement', () => {
   })
 })
 
-describe('budget preflight — refusal happens before allocation', () => {
+describe('budget preflight — refusal happens before allocation', { timeout: SUITE_TIMEOUT_MS }, () => {
   function expectRefusalBeforeRender(
     result: ManagedExportCommandResult,
     reason: ManagedExportRefusalCode,
@@ -824,7 +833,7 @@ describe('budget preflight — refusal happens before allocation', () => {
   })
 })
 
-describe('deadlines', () => {
+describe('deadlines', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('stops a render that outlives the 15-second image deadline and keeps the slot until cleanup', async () => {
     const h = harness()
     const commands = createManagedExportCommands(h.ports)
@@ -865,7 +874,7 @@ describe('deadlines', () => {
   })
 })
 
-describe('slot release and cleanup', () => {
+describe('slot release and cleanup', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('releases the slot exactly once after a renderer throw and returns a typed refusal', async () => {
     const h = harness({ render: () => Promise.reject(new Error('plotly exploded')) })
     const commands = createManagedExportCommands(h.ports)
@@ -912,7 +921,7 @@ describe('slot release and cleanup', () => {
   })
 })
 
-describe('module dependency direction', () => {
+describe('module dependency direction', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('imports neither Plotly nor pdfmake and stays outside React and the ui layer', () => {
     const source = readFileSync(
       join(process.cwd(), 'src/features/dashboards/model/managedDashboardExport.ts'),

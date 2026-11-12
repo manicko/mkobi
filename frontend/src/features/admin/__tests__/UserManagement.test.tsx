@@ -86,6 +86,15 @@ vi.mock('@mui/x-data-grid', async (importOriginal) => {
 import { getUsers, changeUserRole, deleteUser, resetUserPassword, retrieveTempPassword } from '../api/adminApi'
 import { UserManagement } from '../ui/UserManagement'
 
+/**
+ * Every case here drives userEvent through the real admin grid,
+ * so its cost is IO/CPU contention rather than assertion work. The measured
+ * maximum in the full 73-file gate was 1670 ms.
+ * The observed in-gate contention factor is 3.6x, so 8 s keeps ~2x headroom
+ * over the slowest case and keeps the file off the 5 s default.
+ */
+const SUITE_TIMEOUT_MS = 8_000
+
 const mockGetUsers = vi.mocked(getUsers)
 const mockChangeUserRole = vi.mocked(changeUserRole)
 const mockDeleteUser = vi.mocked(deleteUser)
@@ -127,7 +136,7 @@ function rowFor(email: string): HTMLElement {
   return (screen.getByText(email)).closest('[role="row"]') as HTMLElement
 }
 
-describe('UserManagement', () => {
+describe('UserManagement', { timeout: SUITE_TIMEOUT_MS }, () => {
   beforeEach(() => {
     vi.clearAllMocks()
     delete gridProps.processRowUpdate

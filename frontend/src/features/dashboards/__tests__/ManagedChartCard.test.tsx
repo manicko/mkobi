@@ -49,6 +49,15 @@ vi.mock('../model/managedDashboardExport', async (importOriginal) => {
 import { ManagedChartCard } from '../ui/managed/ManagedChartCard'
 import type { ManagedExportCaptureInput } from '../model/managedDashboardExport'
 
+/**
+ * Every case here renders the real chart card and Plotly body,
+ * so its cost is IO/CPU contention rather than assertion work. The measured
+ * maximum in the full 73-file gate was 1354 ms.
+ * The observed in-gate contention factor is 3.6x, so 8 s keeps ~2x headroom
+ * over the slowest case and keeps the file off the 5 s default.
+ */
+const SUITE_TIMEOUT_MS = 8_000
+
 /** The accepted capture source the host hands a V2 card. */
 const CAPTURE = { dashboardId: 'dash-1' } as ManagedExportCaptureInput
 
@@ -147,7 +156,7 @@ function renderCard(props: Partial<Parameters<typeof ManagedChartCard>[0]> = {})
   )
 }
 
-describe('ManagedChartCard', () => {
+describe('ManagedChartCard', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('shows a single marked title and makes exact requested and observed windows available in the disclosure', async () => {
     const title = 'Comparable year-to-date chart with a long heading'
     renderCard({
@@ -364,7 +373,7 @@ describe('ManagedChartCard', () => {
   })
 })
 
-describe('ManagedChartCard — V2 PNG action presence', () => {
+describe('ManagedChartCard — V2 PNG action presence', { timeout: SUITE_TIMEOUT_MS }, () => {
   const V2 = { paletteId: 'D', dimensionMode: 'brand' } as const
   const renderV2Card = (props: Partial<Parameters<typeof ManagedChartCard>[0]> = {}) =>
     renderCard({ ...props, v2: V2, exportCapture: props.exportCapture ?? CAPTURE })

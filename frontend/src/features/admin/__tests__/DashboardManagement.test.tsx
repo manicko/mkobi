@@ -84,7 +84,16 @@ function renderAdmin() {
 
 const firstArg = <T,>(fn: { mock: { calls: unknown[][] } }): T => fn.mock.calls[0]?.[0] as T
 
-describe('DashboardManagement', () => {
+/**
+ * The create-form case drives userEvent through a real dialog and measured
+ * 5 297 ms and 5 065 ms in full-gate runs, i.e. it already crosses the 5 s
+ * default. The file maximum was 4 482 ms in my two clean verbose samples, so
+ * 8 s covers both the observed miss and the surrounding cases with ~1.5x
+ * headroom over the worst miss.
+ */
+const SUITE_TIMEOUT_MS = 8_000
+
+describe('DashboardManagement', { timeout: SUITE_TIMEOUT_MS }, () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })

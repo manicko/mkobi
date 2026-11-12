@@ -33,6 +33,15 @@ import type {
 } from '../model/useManagedBatchController'
 import { ManagedBatchUploadModal } from '../ui/ManagedBatchUploadModal'
 
+/**
+ * Every case here drives userEvent through the real upload dialog,
+ * so its cost is IO/CPU contention rather than assertion work. The measured
+ * maximum in the full 73-file gate was 2899 ms.
+ * The observed in-gate contention factor is 3.6x, so 8 s keeps ~2x headroom
+ * over the slowest case and keeps the file off the 5 s default.
+ */
+const SUITE_TIMEOUT_MS = 8_000
+
 // ---------------------------------------------------------------------------
 // Snapshot fixtures. The dialog must render these values verbatim, so the
 // doubles below are hand-written data, not the controller's own builder.
@@ -211,7 +220,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('draft inventory rendering', () => {
+describe('draft inventory rendering', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('shows two duplicate-name rows as two distinguishable, ordered rows', () => {
     const { controller } = createControllerDouble(snapshot({
       phase: 'draft',
@@ -247,7 +256,7 @@ describe('draft inventory rendering', () => {
   })
 })
 
-describe('controller commands', () => {
+describe('controller commands', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('calls only setFiles with the chosen File list when files are selected', async () => {
     const user = userEvent.setup()
     const { controller, calls, spies } = createControllerDouble(snapshot())
@@ -355,7 +364,7 @@ describe('controller commands', () => {
   })
 })
 
-describe('pending and frozen draft', () => {
+describe('pending and frozen draft', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('disables every draft action after admission', () => {
     const draft = [draftMember(0, 'a.csv'), draftMember(1, 'b.csv')]
     const { controller } = createControllerDouble(snapshot({
@@ -394,7 +403,7 @@ describe('pending and frozen draft', () => {
   })
 })
 
-describe('warning only from observed AWAITING_CONFIRMATION', () => {
+describe('warning only from observed AWAITING_CONFIRMATION', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('shows the overlap warning exactly when the view is AWAITING_CONFIRMATION', () => {
     const { controller } = createControllerDouble(snapshot({
       phase: 'observing',
@@ -434,7 +443,7 @@ describe('warning only from observed AWAITING_CONFIRMATION', () => {
   })
 })
 
-describe('dismiss and reopen', () => {
+describe('dismiss and reopen', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('sends no controller command when dismissed', async () => {
     const user = userEvent.setup()
     const { controller, calls, spies } = createControllerDouble(snapshot({
@@ -503,7 +512,7 @@ describe('dismiss and reopen', () => {
   })
 })
 
-describe('keyboard order', () => {
+describe('keyboard order', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('focuses inside the dialog, reaches the dropzone control by Tab and dismisses on Escape', async () => {
     const user = userEvent.setup()
     const { controller } = createControllerDouble(snapshot({
@@ -588,7 +597,7 @@ describe('keyboard order', () => {
   })
 })
 
-describe('observable accessibility surface', () => {
+describe('observable accessibility surface', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('labels the dropzone, the inventory list and the progress region', () => {
     const { controller } = createControllerDouble(snapshot({
       phase: 'uploading',

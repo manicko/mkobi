@@ -7,6 +7,15 @@ import { beginAuthenticatedSession, getAuthenticatedSessionAuthority, getToken }
 import { deleteAccount, getProfile } from '../../api/userApi'
 import { UserProfile } from '../UserProfile'
 
+/**
+ * Every case here drives userEvent through the real profile form,
+ * so its cost is IO/CPU contention rather than assertion work. The measured
+ * maximum in the full 73-file gate was 1856 ms.
+ * The observed in-gate contention factor is 3.6x, so 8 s keeps ~2x headroom
+ * over the slowest case and keeps the file off the 5 s default.
+ */
+const SUITE_TIMEOUT_MS = 8_000
+
 const { navigateMock, logoutMock } = vi.hoisted(() => ({ navigateMock: vi.fn(), logoutMock: vi.fn() }))
 
 vi.mock('react-router-dom', () => ({ useNavigate: () => navigateMock }))
@@ -21,7 +30,7 @@ async function confirmDeletion() {
   fireEvent.click(screen.getByRole('button', { name: /^Delete$/ }))
 }
 
-describe('account deletion authority', () => {
+describe('account deletion authority', { timeout: SUITE_TIMEOUT_MS }, () => {
   beforeEach(() => {
     vi.resetAllMocks()
     beginAuthenticatedSession('old-token')

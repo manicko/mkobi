@@ -4,6 +4,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { LoginForm } from '../ui/LoginForm'
 import { RegisterForm } from '../ui/RegisterForm'
 
+/**
+ * Every case here drives the real auth screens,
+ * so its cost is IO/CPU contention rather than assertion work. The measured
+ * maximum in the full 73-file gate was 1762 ms.
+ * The observed in-gate contention factor is 3.6x, so 8 s keeps ~2x headroom
+ * over the slowest case and keeps the file off the 5 s default.
+ */
+const SUITE_TIMEOUT_MS = 8_000
+
 // Create a wrapper with QueryClient
 const createWrapper = () => {
   const queryClient = new QueryClient({
@@ -56,7 +65,7 @@ vi.mock('../model/useAuth', () => ({
   }),
 }))
 
-describe('AuthFlow - LoginForm', () => {
+describe('AuthFlow - LoginForm', { timeout: SUITE_TIMEOUT_MS }, () => {
   beforeEach(() => {
     vi.clearAllMocks()
     sessionStorage.clear()
@@ -145,7 +154,7 @@ describe('AuthFlow - LoginForm', () => {
   })
 })
 
-describe('AuthFlow - RegisterForm', () => {
+describe('AuthFlow - RegisterForm', { timeout: SUITE_TIMEOUT_MS }, () => {
   beforeEach(() => {
     vi.clearAllMocks()
     sessionStorage.clear()

@@ -71,6 +71,15 @@ import {
 } from './inspectionEvidence'
 import { PNG_SIGNATURE, chunkCrc, decodeChunks, writeU32 } from './pngChunks'
 
+/**
+ * Every case here spawns the checker CLI and writes PNG fixtures,
+ * so its cost is IO/CPU contention rather than assertion work. The measured
+ * maximum in the full 73-file gate was 3475 ms.
+ * The observed in-gate contention factor is 3.6x, so 8 s keeps ~2x headroom
+ * over the slowest case and keeps the file off the 5 s default.
+ */
+const SUITE_TIMEOUT_MS = 8_000
+
 // ---------------------------------------------------------------------------
 // The export fixture: one accepted V2 capture with two declared charts.
 // ---------------------------------------------------------------------------
@@ -473,7 +482,7 @@ function duplicateItxt(text: string = '{"version":1}'): readonly number[] {
 // The positive case: a real exported PNG passes.
 // ---------------------------------------------------------------------------
 
-describe('inspectManagedChartPng on a real exported PNG', () => {
+describe('inspectManagedChartPng on a real exported PNG', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('passes the artifact the production export command and writer produce', async () => {
     const produced = await exported()
     const report = inspect(produced)
@@ -563,7 +572,7 @@ describe('inspectManagedChartPng on a real exported PNG', () => {
 // The four defect classes the acceptance record names.
 // ---------------------------------------------------------------------------
 
-describe('inspectManagedChartPng refusals', () => {
+describe('inspectManagedChartPng refusals', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('refuses a corrupt CRC, naming the offending chunk', async () => {
     const produced = await exported()
     const corrupted = new Uint8Array(produced.bytes)
@@ -830,7 +839,7 @@ function withCaseInsensitiveVolume(): boolean {
   }
 }
 
-describe('inspectManagedChartPng evidence destinations', () => {
+describe('inspectManagedChartPng evidence destinations', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('refuses the inspected PNG as the evidence destination through the callable', async () => {
     const fixture = await aliasFixture()
     const report = inspectManagedChartPng({
@@ -1061,7 +1070,7 @@ const CONTRACT_MAX_ENCODED_BYTES = 12 * 1024 * 1024
 const CONTRACT_MAX_SNAPSHOT_BYTES = 256 * 1024
 const CONTRACT_MAX_DECODED_PIXELS = 16_777_216
 
-describe('inspectManagedChartPng bounded inputs', () => {
+describe('inspectManagedChartPng bounded inputs', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('restates the export ceilings in the oracle instead of importing them', () => {
     // The inspector's constants must be the contract's values, and the source
     // must declare them itself (the oracle independence test below proves it
@@ -1261,7 +1270,7 @@ describe('inspectManagedChartPng bounded inputs', () => {
   })
 })
 
-describe('embeddedChartId', () => {
+describe('embeddedChartId', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('reads the declared chart id of a well-formed snapshot', () => {
     // The projection serializes its own metadata object, so the id is at the root.
     expect(embeddedChartId(JSON.stringify({ version: 1, chart_id: 'chart-H2-1.0' }))).toBe('chart-H2-1.0')
@@ -1279,7 +1288,7 @@ describe('embeddedChartId', () => {
 // Independence: the inspector must not import the writer it inspects.
 // ---------------------------------------------------------------------------
 
-describe('independent oracle', () => {
+describe('independent oracle', { timeout: SUITE_TIMEOUT_MS }, () => {
   const read = (relative: string): string =>
     readFileSync(join(process.cwd(), 'src/features/dashboards/inspection', relative), 'utf8')
 

@@ -27,6 +27,15 @@ import {
 import { RegistrationRequests } from '../ui/RegistrationRequests'
 import type { RegistrationRequestItem } from '../../../shared/types/api.types'
 
+/**
+ * Every case here drives userEvent through real approval/rejection dialogs,
+ * so its cost is IO/CPU contention rather than assertion work. The measured
+ * maximum in the full 73-file gate was 3323 ms.
+ * The observed in-gate contention factor is 3.6x, so 8 s keeps ~2x headroom
+ * over the slowest case and keeps the file off the 5 s default.
+ */
+const SUITE_TIMEOUT_MS = 8_000
+
 const mockListRequests = vi.mocked(getRegistrationRequests)
 const mockApproveRequest = vi.mocked(approveRequest)
 const mockRejectRequest = vi.mocked(rejectRequest)
@@ -66,7 +75,7 @@ function renderAdmin() {
   )
 }
 
-describe('RegistrationRequests', () => {
+describe('RegistrationRequests', { timeout: SUITE_TIMEOUT_MS }, () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
