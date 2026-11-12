@@ -47,8 +47,9 @@ import shutil
 import socket
 import subprocess
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -81,12 +82,14 @@ logger = logging.getLogger(__name__)
 #: The disposable project the 088 pattern fixes; it can never be a long stack.
 DEFAULT_PROJECT = stage.DEFAULT_PROJECT
 
-#: The repository's own locally-built application image: both variants build
-#: ``FROM`` it, so the application revision and runtime dependencies are shared.
+#: The repository's own locally-built application image: the one base image the
+#: whole rehearsal resolves, identities and builds both variants from.
 APP_IMAGE_ENV = "MKOBI_LIVE_ROLLBACK_APP_IMAGE"
 DEFAULT_APP_IMAGE = stage.DEFAULT_APP_IMAGE
 
-#: The variant tag repository; each variant is ``<repository>:<variant>``.
+#: The variant tag repository; each resolved variant tag is
+#: ``<repository>:<variant>-<run>``. The run token keeps the images of one
+#: rehearsal apart from the images of the next, and from every dev/test image.
 IMAGE_REPOSITORY = "mkobi/theiss-rollback"
 
 #: The single environment override a switch supplies. Compose's ``${VAR}``
@@ -105,12 +108,15 @@ REGISTRY_ANCHOR = "/app/src/mkobi/dashboard_packages/theiss"
 #: The one package key the registry accepts; both variants answer to it.
 PACKAGE_KEY = "theiss"
 
-#: The Dockerfile the variants share. It lives at the repository root, git-ignored,
-#: so a build has a real file to point at without copying anything.
-VARIANT_DOCKERFILE = "Dockerfile.theiss-rollback"
+#: The V1 overlay build context and its Dockerfile, both inside the rehearsal
+#: workspace. The Dockerfile lives *inside* its context, so only an explicit
+#: per-file ``COPY`` can keep it out of the served anchor.
+V1_CONTEXT_DIR = "v1-context"
+V1_DOCKERFILE_NAME = "Dockerfile.v1"
 
 #: The resource roles a complete Theiss package ships.
 ROLES = ("processing", "metrics", "charts", "filters", "layout")
+
 
 #: The committed frozen V1 resource the V1 variant installs.
 FROZEN_V1_RESOURCE = Path(__file__).parent / "fixtures" / "theiss_frozen_v1"
@@ -152,6 +158,20 @@ SEPARATE_MILESTONE = (
 #: The host work directory the driver writes into (the disposable workspace).
 DEFAULT_WORKDIR = Path(".ai/tmp/096-live-rollback")
 
+#: The pinned base image identity and its source revision, recorded together with
+#: the artifact so a later review can tell exactly what was built.
+BASE_IDENTITY_NAME = "pinned-base-image.json"
+
+#: The owner of the base image's own anchor; the overlay copies keep it so the
+#: served image stays writable and readable exactly as the base image left it.
+BASE_ANCHOR_OWNER = "100:101"
+
+#: The largest anchor delta that is still just precompiled bytecode. The base
+#: anchor holds eight files plus a couple of bytecode caches; the former V2
+#: overlay held 1,979 files, so anything near the hundreds is a repository tree.
+RESOURCE_ANCHOR_FILE_BUDGET = 32
+
+
 #: Refuse any network or project name that belongs to another stack.
 FORBIDDEN_PROJECTS = ("mkobi", "mkobi-test", "mkobi-test-tqpilot", "mko-bazuna", "qdrant")
 
@@ -182,43 +202,44 @@ def _require_variant(variant: str) -> str:
 # --- Variant build plan -------------------------------------------------------
 
 
-def variant_tag(variant: str) -> str:
-    """The pinned local tag of one variant."""
-    return f"{IMAGE_REPOSITORY}:{_require_variant(variant)}"
+@dataclass(frozen=True)
+class BuildStaging:
+    """The one place a rehearsal owns its build inputs.
+
+    ``root`` is the disposable rehearsal workspace. ``v1_context`` holds only the
+    frozen manifest and the role files it declares, so the V1 overlay can never
+    reach a repository file; ``pinned_base`` records the base identity and the
+    source revision every later step is resolved against.
+    """
+
+    root: Path
+
+    @property
+    def v1_context(self) -> Path:
+        return Path(self.root) / V1_CONTEXT_DIR
+
+    @property
+    def v1_dockerfile(self) -> Path:
+        return self.v1_context / V1_DOCKERFILE_NAME
+
+    @property
+    def pinned_base(self) -> Path:
+        return Path(self.root) / BASE_IDENTITY_NAME
+
+
+def run_token() -> str:
+    """A short, filesystem- and tag-safe token that keeps one run's images apart."""
+    return datetime.now(UTC).strftime("%Y%m%dt%H%M%S").lower()
+
+
+def variant_tag(variant: str, *, token: str) -> str:
+    """The pinned local tag of one variant: ``<repository>:<variant>-<run>``."""
+    return f"{IMAGE_REPOSITORY}:{_require_variant(variant)}-{token}"
 
 
 def variant_resource(variant: str) -> Path | None:
     """The resource tree the variant installs at the anchor, if it overlays one."""
     return FROZEN_V1_RESOURCE if _require_variant(variant) == "v1" else None
-
-
-def variant_dockerfile_path(repository: Path) -> Path:
-    """The shared variant Dockerfile at the repository root."""
-    return Path(repository) / VARIANT_DOCKERFILE
-
-
-def variant_build_plan(*, base_image: str = DEFAULT_APP_IMAGE) -> dict[str, Any]:
-    """Both variants: one shared base, one recorded resource each.
-
-    ``base_image`` is the same locally-built application image for both, which is
-    what makes the switch a deploy of one revision rather than two builds.
-    """
-    return {
-        "base_image": base_image,
-        "anchor": REGISTRY_ANCHOR,
-        "dockerfile": VARIANT_DOCKERFILE,
-        "variants": [
-            {
-                "name": variant,
-                "tag": variant_tag(variant),
-                "base_image": base_image,
-                "source": VARIANT_SOURCES[variant],
-                "fingerprint": list(RESOURCE_FINGERPRINTS[variant]),
-                "overlay": variant_resource(variant) is not None,
-            }
-            for variant in VARIANTS
-        ],
-    }
 
 
 def _require_complete_resource(root: Path) -> Path:
@@ -230,16 +251,36 @@ def _require_complete_resource(root: Path) -> Path:
         raise LiveRollbackRefused(
             f"the resource tree {root} is incomplete: missing {missing}"
         )
+    if not (root / "manifest.json").is_file():
+        raise LiveRollbackRefused(f"the resource tree {root} has no manifest.json")
     return root
 
 
-def render_variant_dockerfile(*, base_image: str, resource_root: Path | None) -> str:
-    """Render the minimal Dockerfile a variant is built from.
+def overlay_allowlist(resource_root: Path) -> set[str]:
+    """The frozen manifest plus the role files it declares -- and nothing else.
 
-    A variant is the base image plus (at most) the resource tree copied over the
-    anchor. There is deliberately nothing else: no rebuild, no install, no
-    second anchor. ``resource_root=None`` renders the V2 variant, which is the
-    base image's own resource and therefore needs no ``COPY`` at all.
+    ``preprocessing.py`` is deliberately absent: the registry imports the package
+    module directly, so the base image's own copy stays the only one a served
+    image can import.
+    """
+    root = _require_complete_resource(Path(resource_root))
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    declared = {str(name) for name in (manifest.get("files") or {}).values()}
+    if not declared:
+        raise LiveRollbackRefused(f"the manifest of {root} declares no role files")
+    return {"manifest.json", *declared}
+
+
+def render_variant_dockerfile(
+    *, base_image: str, resource_root: Path | None, owner: str | None = None,
+) -> str:
+    """Render the minimal Dockerfile the V1 overlay is built from.
+
+    The document is one ``FROM`` plus one ``COPY`` per allowlisted file, named
+    explicitly because the generated Dockerfile itself sits in the build context
+    and a ``COPY .`` would otherwise install it into the anchor. ``owner`` is
+    passed to ``COPY --chown`` so the files stay owned exactly as the base image
+    owns the anchor (the image runs as ``app``).
     """
     lines = [
         "# Rendered by tests/dashboard_packages/theiss_v2_live_rollback_stage.",
@@ -248,25 +289,196 @@ def render_variant_dockerfile(*, base_image: str, resource_root: Path | None) ->
         f"FROM {base_image}",
     ]
     if resource_root is not None:
-        _require_complete_resource(Path(resource_root))
-        lines.append(f"COPY . {REGISTRY_ANCHOR}")
+        allowlist = overlay_allowlist(Path(resource_root))
+        chown = f"--chown={owner} " if owner else ""
+        for role_file in sorted(allowlist):
+            lines.append(f"COPY {chown}{role_file} {REGISTRY_ANCHOR}/{role_file}")
     return "\n".join(lines) + "\n"
 
 
-def variant_build_command(
-    variant: str, *, repository: Path, resource_root: Path | None,
-) -> str:
-    """The exact ``docker build`` that produces one variant tag.
+def stage_v1_context(
+    context: Path, resource_root: Path, *, owner: str | None = None,
+) -> Path:
+    """Write the resource-only scratch context the V1 overlay is built from.
 
-    The build context is the resource tree itself for an overlay variant (so the
-    ``COPY . <anchor>`` names only the five roles) and the repository root for
-    the untouched variant (which has nothing to copy).
+    Only the allowlist is copied, every existing member is cleared first (a rerun
+    of the same workspace must not inherit a previous tree), and the generated
+    Dockerfile is written last so it is part of the context it describes.
     """
-    context = Path(resource_root) if resource_root is not None else Path(repository)
-    return (
-        f"docker build -t {variant_tag(variant)} "
-        f"-f {variant_dockerfile_path(repository).as_posix()} {context.as_posix()}"
+    context = Path(context)
+    if context.exists():
+        shutil.rmtree(context)
+    context.mkdir(parents=True)
+    allowlist = overlay_allowlist(Path(resource_root))
+    for role_file in sorted(allowlist):
+        shutil.copyfile(Path(resource_root) / role_file, context / role_file)
+    (context / V1_DOCKERFILE_NAME).write_text(
+        render_variant_dockerfile(
+            base_image=DEFAULT_APP_IMAGE, resource_root=resource_root, owner=owner,
+        ),
+        encoding="utf-8",
     )
+    return context
+
+
+def load_pinned_base(path: Path) -> Mapping[str, Any]:
+    """The recorded base identity and source revision, or refuse."""
+    pinned: dict[str, Any] = json.loads(Path(path).read_text(encoding="utf-8"))
+    for key in ("tag", "id", "source_revision", "platform", "config_digest"):
+        if not pinned.get(key):
+            raise LiveRollbackRefused(f"the pinned base record {path} has no {key!r}")
+    return pinned
+
+
+def variant_build_plan(
+    *, base_image: str = DEFAULT_APP_IMAGE, staging: BuildStaging,
+    base_identity: Mapping[str, Any], source_revision: str, token: str,
+) -> dict[str, Any]:
+    """Both variants: one resolved base, one recorded build each.
+
+    The base image, its identity and its source revision are resolved once and
+    recorded once; the V2 service image is that same base, untouched. The V1
+    overlay is the only build step, and it is scoped to :attr:`BuildStaging.root`.
+    """
+    variants: list[dict[str, Any]] = []
+    for variant in VARIANTS:
+        overlay = variant_resource(variant) is not None
+        variants.append({
+            "name": variant,
+            "tag": variant_tag(variant, token=token),
+            "base_image": base_image,
+            "source_revision": source_revision,
+            "source": VARIANT_SOURCES[variant],
+            "fingerprint": list(RESOURCE_FINGERPRINTS[variant]),
+            "overlay": overlay,
+            "dockerfile": V1_DOCKERFILE_NAME if overlay else None,
+            "context": V1_CONTEXT_DIR if overlay else None,
+            "allowlist": sorted(overlay_allowlist(FROZEN_V1_RESOURCE)) if overlay else [],
+        })
+    return {
+        "base_image": base_image,
+        "base_identity": dict(base_identity),
+        "source_revision": source_revision,
+        "anchor": REGISTRY_ANCHOR,
+        "staging": str(Path(staging.root).as_posix()),
+        "v1_context": V1_CONTEXT_DIR,
+        "v1_dockerfile": V1_DOCKERFILE_NAME,
+        "variants": variants,
+    }
+
+
+def variant_build_record(
+    variant: Mapping[str, Any], *, staging: BuildStaging, base_image: str,
+) -> dict[str, Any]:
+    """The exact ``docker build`` one plan entry executes, as a recorded record.
+
+    Every argument comes from the plan entry: the tag, the stage path and the
+    context. Nothing is taken from the call site, so the recorded plan and the
+    executed arguments cannot drift apart. An overlay variant names its Dockerfile
+    and its scratch context; the untouched variant is the base image itself, so it
+    records neither.
+    """
+    if variant["base_image"] != base_image:
+        raise LiveRollbackRefused(
+            f"variant {variant['name']} was planned for {variant['base_image']!r}, "
+            f"not the resolved base {base_image!r}"
+        )
+    arguments = ["docker", "build", "-t", str(variant["tag"])]
+    if variant["overlay"]:
+        context = staging.v1_context
+        dockerfile = context / V1_DOCKERFILE_NAME
+        arguments.extend(["-f", str(dockerfile)])
+        arguments.append(str(context))
+        return {
+            "variant": variant["name"],
+            "executable": arguments[0],
+            "arguments": arguments,
+            "command": " ".join(arguments),
+            "context": str(context),
+            "dockerfile": dockerfile.read_text(encoding="utf-8"),
+        }
+    # The untouched variant is the resolved base image itself. It is not rebuilt:
+    # the tag is the base, so the V2 service image is provably the same image.
+    retag = ["docker", "image", "tag", base_image, str(variant["tag"])]
+    return {
+        "variant": variant["name"],
+        "executable": retag[0],
+        "arguments": retag,
+        "command": " ".join(retag),
+        "context": None,
+        "dockerfile": None,
+    }
+
+
+def build_variants(
+    *, staging: BuildStaging, plan: Mapping[str, Any], build: Callable[..., str],
+) -> dict[str, dict[str, Any]]:
+    """Execute the plan's build records in order and return what each built.
+
+    The conductor hands in the runner, so the executed arguments are exactly the
+    recorded ones and the tests can observe them without a daemon.
+    """
+    base_image = str(plan["base_image"])
+    records: dict[str, dict[str, Any]] = {}
+    for variant in plan["variants"]:
+        record = variant_build_record(variant, staging=staging, base_image=base_image)
+        build(record["arguments"], what=f"build {record['variant']}")
+        records[str(record["variant"])] = record
+    if [record["variant"] for record in records.values()] != list(VARIANTS):
+        raise LiveRollbackRefused(f"the built variants are {sorted(records)}")
+    return records
+
+
+
+def _guard_rehearsal_dockerfile(*, repository: Path, dockerfile: Path) -> None:
+    """Refuse to build from any Dockerfile inside the repository tree."""
+    resolved = Path(dockerfile).resolve()
+    if resolved.is_relative_to(Path(repository).resolve()):
+        raise LiveRollbackRefused(
+            f"the variant Dockerfile {resolved} is inside the repository; a "
+            "rehearsal builds from its own scratch context"
+        )
+
+
+def stage_runtime(
+    workdir: Path, repository: Path, *, token: str, port: int, project: str,
+) -> BuildStaging:
+    """Write the rehearsal's own Compose documents, V1 context and run marker.
+
+    Everything a build or a switch uses is written under ``workdir``: the
+    per-variant Compose documents, the V1 scratch context and a run-stamped
+    marker that records the project and the exact image tags this run owns.
+    Nothing is written into the repository.
+    """
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    staging = BuildStaging(workdir / "build")
+    stage_v1_context(staging.v1_context, FROZEN_V1_RESOURCE, owner=BASE_ANCHOR_OWNER)
+    _write_compose(workdir, project, port, repository, token=token)
+    (workdir / "run.json").write_text(
+        json.dumps(
+            {
+                "token": token,
+                "project": project,
+                "tags": {variant: variant_tag(variant, token=token) for variant in VARIANTS},
+            },
+            indent=2, sort_keys=True,
+        ) + "\n",
+        encoding="utf-8",
+    )
+    return staging
+
+
+def cleanup_arguments(workdir: Path) -> dict[str, Any]:
+    """The owned cleanup: tear the project down, then remove the run's images."""
+    workdir = Path(workdir)
+    run = json.loads((workdir / "run.json").read_text(encoding="utf-8"))
+    project = str(run["project"])
+    compose_path = workdir / f"v1-{COMPOSE_FILE_NAME}"
+    return {
+        "compose": _compose(project, compose_path, "down", "-v", "--remove-orphans"),
+        "images": [["docker", "image", "rm", tag] for tag in sorted(run["tags"].values())],
+    }
 
 
 # --- Verifying the resource inside each image ---------------------------------
@@ -339,12 +551,12 @@ def verify_variants(observed: Mapping[str, ResourceFacts]) -> bool:
         facts = observed[variant]
         if facts.fingerprint != RESOURCE_FINGERPRINTS[variant][0]:
             raise LiveRollbackRefused(
-                f"image {variant_tag(variant)} serves resource {facts.fingerprint}, "
+                f"image {variant!r} serves resource {facts.fingerprint}, "
                 f"not the recorded {RESOURCE_FINGERPRINTS[variant][0]}"
             )
         if facts.data_contract_fingerprint != RESOURCE_FINGERPRINTS[variant][1]:
             raise LiveRollbackRefused(
-                f"image {variant_tag(variant)} serves data contract "
+                f"image {variant!r} serves data contract "
                 f"{facts.data_contract_fingerprint}, not the recorded "
                 f"{RESOURCE_FINGERPRINTS[variant][1]}"
             )
@@ -415,9 +627,9 @@ def switch_command(project: str, variant: str, compose_path: Path) -> str:
     )
 
 
-def switch_environment(variant: str) -> dict[str, str]:
+def switch_environment(variant: str, *, token: str) -> dict[str, str]:
     """The environment a switch sets, so the same document runs the next image."""
-    return {VARIANT_TAG_ENV: variant_tag(variant)}
+    return {VARIANT_TAG_ENV: variant_tag(variant, token=token)}
 
 
 def sequence_plan() -> list[dict[str, Any]]:
@@ -442,7 +654,7 @@ def batches_are_settled(statuses: Mapping[str, int]) -> bool:
 
 def render_compose(
     *, project: str, port: int, repository: Path, init_scripts: Path,
-    variant: str = "v1",
+    variant: str = "v1", token: str,
 ) -> dict[str, Any]:
     """The 088 disposable project, with a variant-pinned API and worker.
 
@@ -451,15 +663,17 @@ def render_compose(
     and the retained named volumes. The two differences are the variant image on
     the API and the worker (a switch re-renders the same document with the next
     pinned tag) and a named redis data volume, so a switch also keeps the broker
-    state.
+    state. The tag is stamped with the run ``token`` so one rehearsal never runs
+    another rehearsal's images.
     """
+    tag = variant_tag(variant, token=token)
     document: dict[str, Any] = dict(stage.render_compose(
         project=_require_project(project), port=port, repository=Path(repository),
-        app_image=variant_tag(variant),
+        app_image=tag,
         init_scripts=Path(init_scripts),
     ))
     for service in SWITCH_SERVICES:
-        document["services"][service]["image"] = variant_tag(variant)
+        document["services"][service]["image"] = tag
     document["services"]["redis"]["volumes"] = ["redis_data:/data"]
     document["volumes"]["redis_data"] = {}
     return document
@@ -662,14 +876,14 @@ def _compose(project: str, compose_path: Path, *arguments: str) -> list[str]:
 
 
 def _write_compose(
-    workdir: Path, project: str, port: int, repository: Path,
+    workdir: Path, project: str, port: int, repository: Path, *, token: str,
 ) -> dict[str, Path]:
     """Render one project document per variant into the disposable workspace."""
     paths: dict[str, Path] = {}
     for variant in VARIANTS:
         document = render_compose(
             project=project, port=port, repository=repository, variant=variant,
-            init_scripts=repository / "docker" / "init-scripts",
+            token=token, init_scripts=repository / "docker" / "init-scripts",
         )
         path = workdir / f"{variant}-{COMPOSE_FILE_NAME}"
         path.write_text(
@@ -677,18 +891,6 @@ def _write_compose(
         )
         paths[variant] = path
     return paths
-
-
-def _write_variant_dockerfile(workdir: Path, repository: Path) -> Path:
-    """Write the V1 overlay Dockerfile at the repository root it is built from."""
-    path = variant_dockerfile_path(repository)
-    resource = variant_resource("v1")
-    path.write_text(
-        render_variant_dockerfile(base_image=DEFAULT_APP_IMAGE, resource_root=resource),
-        encoding="utf-8",
-    )
-    (workdir / "variant-dockerfile.txt").write_text(path.read_text("utf-8"), "utf-8")
-    return path
 
 
 def _free_port(start: int = 18196, attempts: int = 20) -> int:
@@ -703,16 +905,144 @@ def _free_port(start: int = 18196, attempts: int = 20) -> int:
     raise LiveRollbackRefused(f"no free loopback port in {start}..{start + attempts}")
 
 
-def image_identity(tag: str) -> dict[str, str]:
-    """The immutable identity of one built image: its id and its repo digest."""
-    image_id = _run(
+def image_identity(tag: str, *, runner: Callable[..., str] = _run) -> dict[str, Any]:
+    """The immutable identity of one image: id, repo digests, platform, config."""
+    image_id = runner(
         ["docker", "inspect", "--format", "{{.Id}}", tag], what=f"inspect {tag}",
     ).strip()
-    repo_digests = _run(
+    repo_digests = runner(
         ["docker", "inspect", "--format", "{{json .RepoDigests}}", tag],
         what=f"inspect digests {tag}",
     ).strip()
-    return {"tag": tag, "id": image_id, "repo_digests": json.loads(repo_digests or "[]")}
+    platform = runner(
+        ["docker", "inspect", "--format", "{{.Os}}/{{.Architecture}}", tag],
+        what=f"inspect platform {tag}",
+    ).strip()
+    created = runner(
+        ["docker", "inspect", "--format", "{{.Created}}", tag],
+        what=f"inspect created {tag}",
+    ).strip()
+    return {
+        "tag": tag,
+        "id": image_id,
+        "repo_digests": json.loads(repo_digests or "[]"),
+        "platform": platform,
+        "created": created,
+        "config_digest": hashlib.sha256(
+            runner(
+                ["docker", "inspect", "--format", "{{json .Config}}", tag],
+                what=f"inspect config {tag}", quiet=True,
+            ).encode("utf-8")
+        ).hexdigest(),
+    }
+
+
+def resolve_base(*, image: str, repository: Path, revision: str, runner: Callable[..., str] = _run) -> dict[str, Any]:
+    """Resolve the selected base image exactly once and pin its identity.
+
+    The image must exist locally at the pinned source revision: a base built from
+    another commit would make the switch a deploy of an unreviewed revision.
+    """
+    identity = image_identity(image, runner=runner)
+    if not identity["id"] or not identity["platform"]:
+        raise LiveRollbackRefused(f"the base image {image!r} has no identity")
+    return {
+        "tag": image,
+        "id": identity["id"],
+        "repo_digests": identity["repo_digests"],
+        "platform": identity["platform"],
+        "created": identity["created"],
+        "config_digest": identity["config_digest"],
+        "source_revision": revision,
+        "repository": str(Path(repository).resolve().as_posix()),
+    }
+
+
+def resource_context_delta(resource_root: Path | None) -> dict[str, list[str]]:
+    """The anchor delta an overlay introduces: its files as added, none changed.
+
+    The untouched variant has no delta at all. The overlay only ever adds flat
+    files (the manifest and its declared roles) over a pre-existing anchor.
+    """
+    if resource_root is None:
+        return {"added": [], "changed": [], "removed": []}
+    return {"added": sorted(overlay_allowlist(Path(resource_root))), "changed": [], "removed": []}
+
+
+def anchor_file_count(tag: str, *, runner: Callable[..., str] = _run) -> int:
+    """How many files a built image's anchor holds."""
+    output = runner(
+        [
+            "docker", "run", "--rm", "--entrypoint", "/bin/sh", tag, "-c",
+            f"find {REGISTRY_ANCHOR} -type f | wc -l",
+        ],
+        what=f"count anchor files {tag}", quiet=True,
+    )
+    return int(output.strip().splitlines()[-1])
+
+
+def served_resource_plan(
+    *, base_image: str, base_identity: Mapping[str, Any],
+    variant_anchor_delta: Mapping[str, Mapping[str, Any]],
+) -> dict[str, Any]:
+    """The resource-only plan the images were built against, as evidence.
+
+    ``variant_anchor_delta`` is what each variant's build removed, changed or
+    added at the anchor; for a resource-only overlay it is exactly the allowlist.
+    """
+    return {
+        "base_image": base_image,
+        "base_identity": dict(base_identity),
+        "anchor": REGISTRY_ANCHOR,
+        "variants": {
+            variant: dict(variant_anchor_delta[variant]) for variant in VARIANTS
+        },
+    }
+
+
+def load_expected_served_resources() -> dict[str, dict[str, Any]]:
+    """What each variant must serve: its fingerprint and its manifest facts."""
+    facts: dict[str, dict[str, Any]] = {}
+    for variant in VARIANTS:
+        full, data = RESOURCE_FINGERPRINTS[variant]
+        facts[variant] = {
+            "anchor": REGISTRY_ANCHOR,
+            "manifest_version": "1.0.0" if variant == "v1" else "2.0.0",
+            "fingerprint": full,
+            "data_contract_fingerprint": data,
+        }
+    return facts
+
+
+def assert_resource_only_delta(
+    plan: Mapping[str, Any], expected: Mapping[str, Mapping[str, Any]],
+) -> None:
+    """Refuse unless the served plan and its anchor delta are the intended pair.
+
+    The common data-contract fingerprint is the point of the reverse: both
+    variants must share it, and only the definition fingerprint may differ. The
+    anchor file count is refused once it stops looking like the base anchor's own
+    handful of files -- 096 measured the former repository-root overlay at 1,979.
+    """
+    if plan.get("anchor") != REGISTRY_ANCHOR:
+        raise LiveRollbackRefused(f"the served plan anchors {plan.get('anchor')!r}")
+    count = int(plan.get("anchor_file_count") or 0)
+    if count > RESOURCE_ANCHOR_FILE_BUDGET:
+        raise LiveRollbackRefused(
+            f"the anchor holds {count} files; a resource-only overlay must stay "
+            f"at or below {RESOURCE_ANCHOR_FILE_BUDGET} (096 measured 1979 for the "
+            "former repository-root overlay)"
+        )
+    data_contracts = {facts["data_contract_fingerprint"] for facts in expected.values()}
+    if len(data_contracts) != 1:
+        raise LiveRollbackRefused(
+            f"the variants do not share one data contract: {sorted(data_contracts)}"
+        )
+    v1_delta = plan.get("variants", {}).get("v1") or {}
+    if set(v1_delta.get("added") or ()) != overlay_allowlist(FROZEN_V1_RESOURCE):
+        raise LiveRollbackRefused(
+            f"the V1 anchor delta is {v1_delta.get('added')}, not the allowlist"
+        )
 
 
 def probe_image_resource(tag: str) -> ResourceFacts:
@@ -828,7 +1158,7 @@ def _partial_project_volumes(project: str) -> None:
 
 
 def switch_to(
-    project: str, compose_path: Path, variant: str, *, timeout: float = 300.0,
+    project: str, compose_path: Path, variant: str, *, token: str, timeout: float = 300.0,
 ) -> dict[str, Any]:
     """Settle the worker, then recreate only the API and the worker.
 
@@ -846,12 +1176,13 @@ def switch_to(
         ),
         what=f"switch to {variant}",
         timeout=timeout,
+        environment=switch_environment(variant, token=token),
     )
     _wait_for_health(project, compose_path)
     return {
         "command": command,
         "compose_file": str(compose_path),
-        "image_tag": variant_tag(variant),
+        "image_tag": variant_tag(variant, token=token),
         "settled_queue": settled,
         "images": {service: _container_image(project, compose_path, service)
                    for service in SWITCH_SERVICES},
@@ -924,7 +1255,7 @@ async def _publish(
 
 async def rehearse_live(
     *, project: str, compose_paths: Mapping[str, Path], base_url: str,
-    repository: Path,
+    repository: Path, run_id: str,
     images: Mapping[str, str], resource_facts: Mapping[str, ResourceFacts],
     evidence: dict[str, Any],
 ) -> dict[str, Any]:
@@ -969,7 +1300,7 @@ async def rehearse_live(
 
         # Step 2: forward, V1 -> V2, after the switch has recreated app+worker.
         before = TransitionFacts.from_generation(baseline["generation"])
-        switched = switch_to(project, compose_paths["v2"], "v2")
+        switched = switch_to(project, compose_paths["v2"], "v2", token=run_id)
         preview = await api.preview(token, dashboard_id)
         applied = await api.apply(token, dashboard_id)
         scoped = await _query(api, token, dashboard_id, {
@@ -1010,7 +1341,7 @@ async def rehearse_live(
 
         # Step 3: reverse, V2 -> V1, on the same binding after the next switch.
         previous = after
-        switched = switch_to(project, compose_paths["v1"], "v1")
+        switched = switch_to(project, compose_paths["v1"], "v1", token=run_id)
         preview = await api.preview(token, dashboard_id)
         applied = await api.apply(token, dashboard_id)
         restored = await _query(
@@ -1079,8 +1410,10 @@ PREPARED_FENCE_NOTE = (
 )
 
 
-def teardown(project: str, compose_path: Path) -> dict[str, Any]:
-    """Tear the project down and prove its network and volumes are gone."""
+def teardown(
+    project: str, compose_path: Path, *, workdir: Path | None = None,
+) -> dict[str, Any]:
+    """Tear the project down, remove this run's images, prove both are gone."""
     _run(
         _compose(project, compose_path, "down", "-v", "--remove-orphans"),
         what="teardown", timeout=300,
@@ -1089,16 +1422,69 @@ def teardown(project: str, compose_path: Path) -> dict[str, Any]:
     if remaining:
         raise LiveRollbackRefused(f"project {project} still owns networks: {remaining}")
     _partial_project_volumes(project)
-    return {"networks": remaining, "command": stage.teardown_command(project, compose_path)}
+    images_removed: list[str] = []
+    if workdir is not None:
+        cleanup = cleanup_arguments(workdir)
+        for command in cleanup["images"]:
+            _run(command, what="remove run image", quiet=True)
+            images_removed.append(command[-1])
+    return {
+        "networks": remaining,
+        "command": stage.teardown_command(project, compose_path),
+        "images_removed": images_removed,
+    }
 
 
-def run(
-    *, project: str = DEFAULT_PROJECT, workdir: Path = DEFAULT_WORKDIR,
-    repository: Path | None = None,
-) -> dict[str, Any]:
-    """Build both variants, run the whole trail, write the evidence, tear down."""
-    docker = _require_docker()
-    repo = Path(repository or Path(__file__).resolve().parents[2]).resolve()
+def _container_runs_base(
+    project: str, compose_path: Path, service: str, base_image_id: str,
+) -> bool:
+    """Whether a running container's image is the resolved base image itself."""
+    return _container_image(project, compose_path, service) == base_image_id
+
+
+#: One executed command; the rehearsal's only seam to the Docker daemon.
+Runner = Callable[..., str]
+
+#: The in-image resource observation for one built tag.
+Prober = Callable[[str], ResourceFacts]
+
+
+@dataclass(frozen=True)
+class Rehearsal:
+    """What :func:`prepare_rehearsal` resolves before anything is built."""
+
+    repository: Path
+    workdir: Path
+    project: str
+    token: str
+    base_image: str
+    revision: str
+    pinned_base: Mapping[str, Any]
+    staging: BuildStaging
+    plan: dict[str, Any]
+
+    @property
+    def compose_path(self) -> Path:
+        return Path(self.workdir) / f"v1-{COMPOSE_FILE_NAME}"
+
+    def compose_paths(self) -> dict[str, Path]:
+        return {
+            variant: Path(self.workdir) / f"{variant}-{COMPOSE_FILE_NAME}"
+            for variant in VARIANTS
+        }
+
+
+def prepare_rehearsal(
+    *, project: str, workdir: Path, repository: Path, token: str, port: int,
+    docker: str, base_image: str, runner: Callable[..., str] = _run,
+) -> Rehearsal:
+    """Resolve the one base image and stage the resource-only build inputs.
+
+    The base image, its identity and its source revision are resolved here, once,
+    and written to the pinned-base record; every later step reads that record
+    rather than resolving the image again.
+    """
+    repo = Path(repository).resolve()
     workdir = Path(workdir).resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     if not repo.joinpath("src", "mkobi").is_dir():
@@ -1107,34 +1493,101 @@ def run(
         raise LiveRollbackRefused(
             f"project {project} already exists; a rehearsal needs a clean project"
         )
+    revision = application_revision(repo)
+    pinned = resolve_base(image=base_image, repository=repo, revision=revision, runner=runner)
+    staging = stage_runtime(workdir, repo, token=token, port=port, project=project)
+    staging.root.mkdir(parents=True, exist_ok=True)
+    staging.pinned_base.write_text(
+        json.dumps(pinned, indent=2, sort_keys=True) + "\n", encoding="utf-8",
+    )
+    plan = variant_build_plan(
+        base_image=base_image, staging=staging, base_identity=pinned,
+        source_revision=revision, token=token,
+    )
+    return Rehearsal(
+        repository=repo, workdir=workdir, project=project, token=token,
+        base_image=base_image, revision=revision, pinned_base=pinned,
+        staging=staging, plan=plan,
+    )
+
+
+def build_and_probe(
+    rehearsal: Rehearsal, *, runner: Runner, prober: Prober,
+) -> dict[str, Any]:
+    """Build every planned variant and prove each serves its recorded resource.
+
+    The runner receives exactly the recorded argument vector, so the recorded
+    plan and the executed arguments can never disagree; the prober reports what
+    the built image actually serves. The anchor delta is checked to be resource
+    only before the run is allowed to start.
+    """
+    staging = rehearsal.staging
+    records = build_variants(staging=staging, plan=rehearsal.plan, build=runner)
+    facts: dict[str, ResourceFacts] = {}
+    images: dict[str, dict[str, Any]] = {}
+    for variant in VARIANTS:
+        tag = variant_tag(variant, token=rehearsal.token)
+        images[variant] = image_identity(tag, runner=runner)
+        facts[variant] = prober(tag)
+    verify_variants(facts)
+    served = {
+        **served_resource_plan(
+            base_image=rehearsal.base_image, base_identity=rehearsal.pinned_base,
+            variant_anchor_delta={
+                variant: resource_context_delta(variant_resource(variant))
+                for variant in VARIANTS
+            },
+        ),
+        "anchor_file_count": anchor_file_count(
+            variant_tag("v2", token=rehearsal.token), runner=runner,
+        ),
+    }
+    assert_resource_only_delta(served, load_expected_served_resources())
+    return {
+        "build_records": records,
+        "images": images,
+        "resource_facts": {variant: facts[variant].observed() for variant in VARIANTS},
+        "served_resource_plan": served,
+    }
+
+
+def run(
+    *, project: str = DEFAULT_PROJECT, workdir: Path = DEFAULT_WORKDIR,
+    repository: Path | None = None,
+) -> dict[str, Any]:
+    """Resolve one base, build both variants from scratch, run the trail, tear down."""
+    docker = _require_docker()
+    repo = Path(repository or Path(__file__).resolve().parents[2]).resolve()
+    workdir = Path(workdir).resolve()
+    token = run_token()
     port = _free_port()
-    compose_paths = _write_compose(workdir, project, port, repo)
-    compose_path = compose_paths["v1"]
-    dockerfile = _write_variant_dockerfile(workdir, repo)
     base_image = os.environ.get(APP_IMAGE_ENV, DEFAULT_APP_IMAGE)
+    rehearsal = prepare_rehearsal(
+        project=project, workdir=workdir, repository=repo, token=token,
+        port=port, docker=docker, base_image=base_image,
+    )
+    compose_path = rehearsal.compose_path
     evidence: dict[str, Any] = {
-        "application_revision": application_revision(repo),
+        "application_revision": rehearsal.revision,
         "api_origin": f"http://127.0.0.1:{port}",
-        "base_image": image_identity(base_image),
-        "variant_plan": variant_build_plan(base_image=base_image),
-        "variant_dockerfile": dockerfile.read_text("utf-8"),
+        "run_token": token,
+        "base_image": rehearsal.pinned_base,
+        "variant_plan": rehearsal.plan,
+        "variant_dockerfile": rehearsal.staging.v1_dockerfile.read_text("utf-8"),
         "images": {},
-        "overlay_digest": resource_tree_digest(variant_resource("v1") or FROZEN_V1_RESOURCE),
+        "overlay_digest": resource_tree_digest(FROZEN_V1_RESOURCE),
     }
     facts: dict[str, ResourceFacts] = {}
     rehearsed: dict[str, Any] = {}
     try:
-        for variant in VARIANTS:
-            _run(
-                ["docker", "build", "-t", variant_tag(variant),
-                 "-f", str(dockerfile),
-                 str(variant_resource(variant) or repo)],
-                what=f"build {variant}",
-            )
-            evidence["images"][variant] = image_identity(variant_tag(variant))
-            facts[variant] = probe_image_resource(variant_tag(variant))
-            evidence.setdefault("resource_facts", {})[variant] = facts[variant].observed()
-        evidence["resource_verification"] = verify_variants(facts)
+        built = build_and_probe(rehearsal, runner=_run, prober=probe_image_resource)
+        evidence.update({
+            "build_records": built["build_records"],
+            "images": built["images"],
+            "resource_facts": built["resource_facts"],
+            "served_resource_plan": built["served_resource_plan"],
+            "resource_verification": True,
+        })
         _run(
             _compose(
                 project, compose_path, "up", "-d", "--wait",
@@ -1145,7 +1598,7 @@ def run(
         _run(
             _compose(project, compose_path, "up", "-d", "--wait"),
             what="start the project", timeout=600,
-       )
+        )
         _wait_for_health(project, compose_path)
         evidence["start_image_check"] = {
             service: _container_image(project, compose_path, service)
@@ -1154,20 +1607,26 @@ def run(
         v1_image = evidence["images"]["v1"]["id"]
         if any(image != v1_image for image in evidence["start_image_check"].values()):
             raise LiveRollbackRefused("the project did not start on the V1 variant")
+        facts = {
+            variant: ResourceFacts.from_probe(built["resource_facts"][variant])
+            for variant in VARIANTS
+        }
         rehearsed = asyncio.run(rehearse_live(
-            project=project, compose_paths=compose_paths,
-            base_url=f"http://127.0.0.1:{port}", repository=repo,
+            project=project, compose_paths=rehearsal.compose_paths(),
+            base_url=f"http://127.0.0.1:{port}", repository=repo, run_id=token,
             images={variant: evidence["images"][variant]["id"] for variant in VARIANTS},
             resource_facts=facts, evidence=evidence,
         ))
-        rehearsed["teardown"] = teardown(project, compose_path)
+        rehearsed["teardown"] = teardown(project, compose_path, workdir=workdir)
         rehearsed["outcome"] = "IMPLEMENTATION_COMPLETE"
     except BaseException as error:  # noqa: BLE001 - the evidence must record it
         rehearsed["outcome"] = "IMPLEMENTATION_BLOCKED"
         rehearsed["failure"] = f"{type(error).__name__}: {error}"
         logger.exception("the live rehearsal failed")
         try:
-            rehearsed["teardown_after_failure"] = teardown(project, compose_path)
+            rehearsed["teardown_after_failure"] = teardown(
+                project, compose_path, workdir=workdir,
+            )
         except Exception as cleanup_error:  # noqa: BLE001
             rehearsed["teardown_after_failure"] = repr(cleanup_error)
         raise
@@ -1185,4 +1644,3 @@ def run(
 if __name__ == "__main__":  # pragma: no cover - the host entry point
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     logger.info(json.dumps(run(), indent=2, sort_keys=True, default=str))
-

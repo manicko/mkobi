@@ -22,6 +22,8 @@ import hashlib
 import io
 import json
 import re
+import subprocess
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +39,26 @@ FROZEN_V1_RESOURCE = Path(__file__).parent / "fixtures" / "theiss_frozen_v1"
 
 #: The resource roles a complete Theiss package ships.
 ROLES = ("processing", "metrics", "charts", "filters", "layout")
+
+#: Task 096's measured regression baseline: the V2 anchor counted 1,979 files
+#: when its overlay used the repository root as the build context.
+V2_ANCHOR_FILES_096 = 1979
+
+#: Daemon-free stand-ins for the conductor's Docker seams. The tests drive the
+#: exact ``docker build`` argument vector and the exact teardown vector that the
+#: live conductor executes, so agreeing with the recorded plan is observed on the
+#: executed arguments rather than on a paraphrase of them.
+_REAL_RUN = live._run
+_REAL_PROBE = live.probe_image_resource
+
+
+def _git(repo: Path, *arguments: str) -> str:
+    """Run one git command in a scratch repository and return its stdout."""
+    completed = subprocess.run(
+        ["git", "-C", str(repo), *arguments], check=True,
+        capture_output=True, text=True,
+    )
+    return completed.stdout.strip()
 
 
 def resource_fingerprints(root: Path) -> tuple[str, str]:
@@ -67,13 +89,16 @@ def resource_fingerprints(root: Path) -> tuple[str, str]:
 
 
 def test_the_two_variants_share_one_base_and_differ_only_in_the_resource() -> None:
-    """Both variants build FROM the same image and COPY only the resource tree.
+    """Both variants resolve to one base and differ only in the resource.
 
     A variant that rebuilt the application would not be a deploy switch: the
     application revision and its runtime dependencies must be identical, and the
     only difference is the bytes installed at the registry anchor.
     """
-    plan = live.variant_build_plan(base_image="mkobi/app:local")
+    plan = live.variant_build_plan(
+        base_image="mkobi/app:local", staging=live.BuildStaging(Path(".ai/tmp/096-live-rollback")),
+        base_identity={"id": "sha256:" + "b" * 64}, source_revision="0" * 40, token="run1",
+    )
     assert plan["base_image"] == "mkobi/app:local"
     assert plan["anchor"] == live.REGISTRY_ANCHOR
     assert live.REGISTRY_ANCHOR == "/app/src/mkobi/dashboard_packages/theiss"
@@ -84,39 +109,50 @@ def test_the_two_variants_share_one_base_and_differ_only_in_the_resource() -> No
     ]
     for variant in variants:
         assert variant["base_image"] == plan["base_image"]
+        assert variant["source_revision"] == plan["source_revision"]
         assert variant["tag"].startswith(live.IMAGE_REPOSITORY + ":")
-        assert variant["tag"].endswith(variant["name"])
+        assert variant["tag"].endswith(f"{variant['name']}-run1")
+    assert variants[1]["overlay"] is False and variants[1]["context"] is None
 
 
 def test_the_variant_dockerfile_copies_only_the_resource_tree(
     tmp_path: Path,
 ) -> None:
-    """The rendered Dockerfile is one ``FROM`` and one ``COPY`` to the anchor.
+    """The rendered V1 Dockerfile copies each allowlisted file explicitly.
 
-    Anything else -- a rebuild step, a second install, a different anchor --
-    would mean the variants are not the same application revision.
+    Anything else -- a rebuild step, a second install, a different anchor, or a
+    ``COPY .`` that would swallow the Dockerfile itself -- would mean the overlay
+    is not resource-only.
     """
     dockerfile = live.render_variant_dockerfile(
         base_image="mkobi/app:local", resource_root=FROZEN_V1_RESOURCE,
     )
     lines = [line.strip() for line in dockerfile.splitlines() if line.strip()]
     instructions = [line for line in lines if not line.startswith("#")]
-    assert instructions == [
-        "FROM mkobi/app:local",
-        f"COPY . {live.REGISTRY_ANCHOR}",
-    ]
-    assert dockerfile.endswith("\n")
+    assert instructions[0] == "FROM mkobi/app:local"
+    copied = {line.split()[1] for line in instructions[1:]}
+    assert copied == live.overlay_allowlist(FROZEN_V1_RESOURCE)
+    assert f"COPY . {live.REGISTRY_ANCHOR}" not in dockerfile
+    for line in instructions[1:]:
+        assert line.endswith(f"{live.REGISTRY_ANCHOR}/{line.split()[1]}")
 
 
 def test_both_variants_are_built_with_the_same_tag_shape(tmp_path: Path) -> None:
-    """The build command names the variant's own tag and its own context."""
-    command = live.variant_build_command(
-        "v1", repository=REPOSITORY, resource_root=FROZEN_V1_RESOURCE,
+    """The build record names the variant's own tag and its own context."""
+    staging = live.BuildStaging((tmp_path / "rehearsal").resolve())
+    live.stage_v1_context(staging.v1_context, FROZEN_V1_RESOURCE)
+    plan = live.variant_build_plan(
+        base_image="mkobi/app:local", staging=staging,
+        base_identity={"id": "sha256:" + "b" * 64}, source_revision="0" * 40, token="run1",
     )
-    assert command.startswith("docker build ")
-    assert f"-t {live.IMAGE_REPOSITORY}:v1" in command
-    assert f"-f {live.variant_dockerfile_path(REPOSITORY).as_posix()}" in command
-    assert command.endswith(f"{FROZEN_V1_RESOURCE.as_posix()}")
+    v1 = {variant["name"]: variant for variant in plan["variants"]}["v1"]
+    record = live.variant_build_record(v1, staging=staging, base_image="mkobi/app:local")
+    arguments = record["arguments"]
+    assert record["command"] == " ".join(arguments)
+    assert arguments[:3] == ["docker", "build", "-t"]
+    assert arguments[3] == f"{live.IMAGE_REPOSITORY}:v1-run1"
+    assert Path(arguments[arguments.index("-f") + 1]) == staging.v1_dockerfile
+    assert record["context"] == str(staging.v1_context)
 
 
 # --- Verifying the resource inside each image ---------------------------------
@@ -237,14 +273,14 @@ def test_a_switch_recreates_only_the_api_and_the_worker() -> None:
 
 def test_the_switch_injects_the_variant_image_without_a_runtime_registry_switch() -> None:
     """The pinned image is chosen by an environment override, not a new key."""
-    environment = live.switch_environment("v1")
-    assert environment == {live.VARIANT_TAG_ENV: f"{live.IMAGE_REPOSITORY}:v1"}
+    environment = live.switch_environment("v1", token="run1")
+    assert environment == {live.VARIANT_TAG_ENV: f"{live.IMAGE_REPOSITORY}:v1-run1"}
     document = live.render_compose(
         project=live.DEFAULT_PROJECT, port=18196, repository=REPOSITORY,
-        init_scripts=REPOSITORY / "docker" / "init-scripts",
+        init_scripts=REPOSITORY / "docker" / "init-scripts", token="run1",
     )
     for service in live.SWITCH_SERVICES:
-        assert document["services"][service]["image"] == live.variant_tag("v1")
+        assert document["services"][service]["image"] == live.variant_tag("v1", token="run1")
     assert live.PACKAGE_KEY == "theiss", (
         "the registry key never changes: only the installed resource does"
     )
@@ -335,11 +371,11 @@ def test_the_compose_document_pins_the_variant_tag_and_shape() -> None:
     """The rendered project keeps the volumes and makes the tag overridable."""
     document = live.render_compose(
         project=live.DEFAULT_PROJECT, port=18196, repository=REPOSITORY,
-        init_scripts=REPOSITORY / "docker" / "init-scripts", variant="v2",
+        init_scripts=REPOSITORY / "docker" / "init-scripts", variant="v2", token="run1",
     )
     assert document["name"] == live.DEFAULT_PROJECT
     for service in live.SWITCH_SERVICES:
-        assert document["services"][service]["image"] == live.variant_tag("v2")
+        assert document["services"][service]["image"] == live.variant_tag("v2", token="run1")
     assert document["volumes"] == {"postgres_data": {}, "app_data": {}, "redis_data": {}}
     assert document["services"]["redis"]["volumes"] == ["redis_data:/data"]
     for service in ("app", "rq-worker"):
@@ -355,7 +391,7 @@ def test_the_compose_document_refuses_a_long_lived_project() -> None:
         with pytest.raises(live.LiveRollbackRefused):
             live.render_compose(
                 project=forbidden, port=18196, repository=REPOSITORY,
-                init_scripts=REPOSITORY / "docker" / "init-scripts",
+                init_scripts=REPOSITORY / "docker" / "init-scripts", token="run1",
             )
 
 
@@ -400,3 +436,265 @@ def test_the_driver_reproves_absence_after_every_teardown() -> None:
     assert "keep=" not in source, (
         "a live run must not be able to skip its own teardown"
     )
+
+
+
+# --- Task 109: the build is scoped to the frozen resource ---------------------
+
+
+class _RecordingRunner:
+    """A daemon-free stand-in for ``_run`` that records every executed vector.
+
+    ``image_identity`` and ``anchor_file_count`` go through the runner too, so the
+    fake answers the ``docker inspect``/``docker run`` probes from a scripted map
+    and records every other vector verbatim. The base image answers with its
+    scripted id; the V2 tag (the base retagged) keeps that id, and the built V1
+    tag answers with a different one, so a swapped image would be observable.
+    """
+
+    def __init__(self, *, base_id: str, anchor_counts: dict[str, int]) -> None:
+        self.base_id = base_id
+        self.anchor_counts = anchor_counts
+        self.executed: list[list[str]] = []
+
+    def _id_for(self, tag: str) -> str:
+        if tag == live.variant_tag("v2", token="run1"):
+            return self.base_id
+        if tag == live.variant_tag("v1", token="run1"):
+            return "sha256:" + "1" * 64
+        return self.base_id
+
+    def __call__(self, arguments: Sequence[str], *, what: str, **_: Any) -> str:
+        self.executed.append(list(arguments))
+        joined = " ".join(arguments)
+        if joined.startswith("docker inspect"):
+            fmt = arguments[arguments.index("--format") + 1]
+            tag = arguments[-1]
+            if fmt == "{{.Id}}":
+                return self._id_for(tag) + "\n"
+            if fmt == "{{json .RepoDigests}}":
+                return "[]\n"
+            if fmt == "{{.Os}}/{{.Architecture}}":
+                return "linux/amd64\n"
+            if fmt == "{{.Created}}":
+                return "2026-01-01T00:00:00Z\n"
+            return "{}\n"
+        if joined.startswith("docker run") and "wc -l" in joined:
+            for tag, count in self.anchor_counts.items():
+                if tag in arguments:
+                    return f"{count}\n"
+            return "0\n"
+        return ""
+
+    @property
+    def builds(self) -> list[list[str]]:
+        return [vector for vector in self.executed if vector[:2] == ["docker", "build"]]
+
+    @property
+    def retags(self) -> list[list[str]]:
+        return [vector for vector in self.executed if vector[:3] == ["docker", "image", "tag"]]
+
+
+def _probe_from_sources(
+    sources: dict[str, live.ResourceFacts],
+) -> Callable[[str], live.ResourceFacts]:
+    def probe(tag: str) -> live.ResourceFacts:
+        for variant in live.VARIANTS:
+            if tag == live.variant_tag(variant, token="run1"):
+                return sources[variant]
+        raise AssertionError(f"unexpected probe of {tag}")
+
+    return probe
+
+
+def _facts_for(variant: str) -> live.ResourceFacts:
+    full, data = live.RESOURCE_FINGERPRINTS[variant]
+    return live.ResourceFacts(
+        manifest_version="1.0.0" if variant == "v1" else "2.0.0",
+        capabilities=() if variant == "v1" else ("entity_scope_v2",),
+        fingerprint=full, data_contract_fingerprint=data,
+    )
+
+
+def test_the_executed_build_arguments_are_rehearsal_scoped(tmp_path: Path) -> None:
+    """The live conductor builds V1 from a scratch context and V2 by retag.
+
+    This is the AC 3 regression against the former wiring: the V2 variant was
+    built from the repository root, so the repository tree landed in the anchor.
+    Every executed vector must stay inside the rehearsal workspace, V2 must not
+    be built at all (it is the resolved base image), and nothing at the
+    repository root may be written.
+    """
+    workdir = (tmp_path / "rehearsal").resolve()
+    repo = tmp_path / "repo"
+    (repo / "src" / "mkobi").mkdir(parents=True)
+    _git(repo, "init")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "t")
+    (repo / "src" / "mkobi" / "marker.txt").write_text("x", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "init")
+
+    runner = _RecordingRunner(
+        base_id="sha256:" + "b" * 64,
+        anchor_counts={live.variant_tag("v2", token="run1"): 15},
+    )
+    rehearsal = live.prepare_rehearsal(
+        project=live.DEFAULT_PROJECT, workdir=workdir, repository=repo, token="run1",
+        port=18196, docker="docker", base_image="mkobi/app:local", runner=runner,
+    )
+    live.build_and_probe(
+        rehearsal, runner=runner, prober=_probe_from_sources({
+            variant: _facts_for(variant) for variant in live.VARIANTS
+        }),
+    )
+
+    builds = runner.builds
+    assert [vector[vector.index("-t") + 1] for vector in builds] == [
+        live.variant_tag("v1", token="run1"),
+    ], "only V1 is built; V2 is the resolved base image"
+    v1_build = builds[0]
+    assert "-f" in v1_build
+    assert Path(v1_build[v1_build.index("-f") + 1]).parent.resolve().is_relative_to(workdir)
+    assert Path(v1_build[-1]).resolve().is_relative_to(workdir)
+    assert not Path(v1_build[-1]).resolve().is_relative_to(repo)
+    assert runner.retags == [[
+        "docker", "image", "tag", "mkobi/app:local", live.variant_tag("v2", token="run1"),
+    ]], "docker image tag SOURCE TARGET: the base is retagged, not vice versa"
+    for vector in runner.executed:
+        for token in vector:
+            if token.startswith(str(repo)):
+                raise AssertionError(f"a rehearsal vector names the repository: {vector}")
+    assert not (repo / live.V1_CONTEXT_DIR).exists()
+    assert not (repo / "Dockerfile.theiss-rollback").exists()
+
+
+def test_the_v1_context_copies_only_the_allowlist(tmp_path: Path) -> None:
+    """The scratch context holds the manifest, its roles and its own Dockerfile.
+
+    ``preprocessing.py`` and ``__init__.py`` stay the base image's own modules;
+    the generated Dockerfile is inside the context, so a ``COPY .`` would land it
+    in the anchor. The Dockerfile must therefore copy each file by name.
+    """
+    context = live.stage_v1_context(tmp_path / "v1-context", FROZEN_V1_RESOURCE)
+    allowlist = live.overlay_allowlist(FROZEN_V1_RESOURCE)
+    manifest = json.loads((FROZEN_V1_RESOURCE / "manifest.json").read_text("utf-8"))
+    assert allowlist == {"manifest.json", *manifest["files"].values()}
+    assert {path.name for path in context.iterdir() if path.is_file()} == {
+        *allowlist, live.V1_DOCKERFILE_NAME,
+    }
+    dockerfile = (context / live.V1_DOCKERFILE_NAME).read_text("utf-8")
+    assert f"COPY . {live.REGISTRY_ANCHOR}" not in dockerfile
+    assert f"COPY {live.V1_DOCKERFILE_NAME} " not in dockerfile
+    for role_file in allowlist:
+        assert f" {role_file} {live.REGISTRY_ANCHOR}/{role_file}" in dockerfile
+
+
+def test_the_base_image_is_resolved_once_and_recorded(tmp_path: Path) -> None:
+    """One resolution feeds the build plan, the records and the evidence."""
+    workdir = (tmp_path / "rehearsal").resolve()
+    repo = tmp_path / "repo"
+    (repo / "src" / "mkobi").mkdir(parents=True)
+    _git(repo, "init")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "t")
+    (repo / "src" / "mkobi" / "marker.txt").write_text("x", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "init")
+    revision = _git(repo, "rev-parse", "HEAD")
+
+    runner = _RecordingRunner(base_id="sha256:" + "b" * 64, anchor_counts={})
+    rehearsal = live.prepare_rehearsal(
+        project=live.DEFAULT_PROJECT, workdir=workdir, repository=repo, token="run1",
+        port=18196, docker="docker", base_image="mkobi/app:local", runner=runner,
+    )
+    pinned = live.load_pinned_base(rehearsal.staging.pinned_base)
+    assert pinned["source_revision"] == revision
+    assert pinned["id"] == "sha256:" + "b" * 64
+    assert pinned["platform"] == "linux/amd64"
+    base_inspects = [vector for vector in runner.executed
+                     if vector[:3] == ["docker", "inspect", "--format"] and vector[-1] == "mkobi/app:local"]
+    assert base_inspects, "the base image must be inspected through the runner"
+    assert rehearsal.plan["base_identity"] == pinned
+    assert rehearsal.plan["source_revision"] == revision
+    for variant in rehearsal.plan["variants"]:
+        assert variant["base_image"] == "mkobi/app:local"
+        assert variant["source_revision"] == revision
+    assert rehearsal.plan["variants"][1]["source"] == live.VARIANT_SOURCES["v2"]
+
+
+def test_a_repository_tree_in_the_anchor_is_refused(tmp_path: Path) -> None:
+    """Task 096 measured 1,979 anchor files; the check must still refuse that.
+
+    The base anchor holds a handful of files plus inactive bytecode, so a
+    resource-only run passes; the former repository-root overlay does not.
+    """
+    expected = live.load_expected_served_resources()
+    plan = live.served_resource_plan(
+        base_image="mkobi/app:local", base_identity={"id": "b"},
+        variant_anchor_delta={
+            "v1": live.resource_context_delta(FROZEN_V1_RESOURCE),
+            "v2": live.resource_context_delta(None),
+        },
+    )
+    live.assert_resource_only_delta({**plan, "anchor_file_count": 15}, expected)
+    with pytest.raises(live.LiveRollbackRefused):
+        live.assert_resource_only_delta(
+            {**plan, "anchor_file_count": V2_ANCHOR_FILES_096}, expected,
+        )
+    with pytest.raises(live.LiveRollbackRefused):
+        live.assert_resource_only_delta(
+            {**plan, "variants": {"v1": {"added": ["src"]}, "v2": {"added": []}},
+             "anchor_file_count": 15},
+            expected,
+        )
+
+
+def test_the_cleanup_is_the_owned_project_and_the_run_images(tmp_path: Path) -> None:
+    """Cleanup names one disposable project and only this run's image tags."""
+    workdir = (tmp_path / "rehearsal").resolve()
+    workdir.mkdir(parents=True)
+    (workdir / "run.json").write_text(
+        json.dumps({
+            "token": "run1", "project": live.DEFAULT_PROJECT,
+            "tags": {variant: live.variant_tag(variant, token="run1")
+                     for variant in live.VARIANTS},
+        }), encoding="utf-8",
+    )
+    cleanup = live.cleanup_arguments(workdir)
+    assert cleanup["compose"][:6] == [
+        "docker", "compose", "-p", live.DEFAULT_PROJECT,
+        "-f", str(workdir / f"v1-{live.COMPOSE_FILE_NAME}"),
+    ]
+    assert cleanup["compose"][-3:] == ["down", "-v", "--remove-orphans"]
+    assert cleanup["images"] == [
+        ["docker", "image", "rm", live.variant_tag("v1", token="run1")],
+        ["docker", "image", "rm", live.variant_tag("v2", token="run1")],
+    ]
+    assert not any("mkobi/app:local" in vector for vector in cleanup["images"])
+
+
+def test_the_former_wiring_is_reproduced_and_refused(tmp_path: Path) -> None:
+    """The exact former plan -- V2 from the repository root -- is refused.
+
+    Task 096's wiring built each variant with ``docker build ... <repo>`` through
+    a repository-root Dockerfile. Its V2 context is the repository itself, and the
+    conductor refuses that by construction: V2 has no build and the V1 build is
+    checked to stay inside the rehearsal workspace.
+    """
+    former_v2_context = REPOSITORY
+    assert Path(former_v2_context) == REPOSITORY
+    assert "COPY . " in f"COPY . {live.REGISTRY_ANCHOR}"
+    with pytest.raises(live.LiveRollbackRefused):
+        live._guard_rehearsal_dockerfile(
+            repository=REPOSITORY, dockerfile=REPOSITORY / live.V1_DOCKERFILE_NAME,
+        )
+    plan = live.variant_build_plan(
+        base_image="mkobi/app:local",
+        staging=live.BuildStaging((tmp_path / "rehearsal").resolve()),
+        base_identity={"id": "b"}, source_revision="0" * 40, token="run1",
+    )
+    v2 = {variant["name"]: variant for variant in plan["variants"]}["v2"]
+    assert v2["overlay"] is False
+    assert v2["context"] is None
+    assert v2["dockerfile"] is None

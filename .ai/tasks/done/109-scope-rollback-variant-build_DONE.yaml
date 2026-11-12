@@ -1,0 +1,127 @@
+id: '109'
+title: Limit the rollback image overlay to the frozen Theiss resource
+status: done
+roadmap_milestone: DV2-5
+executor: DeepSeek V4.1 Flash
+priority: high
+depends_on: ['096']
+source_reference: .ai/plans/codex/45-theiss-batch-4-acceptance.md
+source_section: Findings and next work
+description: >-
+  The live driver uses the V1 COPY Dockerfile for both builds and passes the
+  repository root as the V2 context. Replace that wiring with one V1 overlay
+  built from an allowlisted scratch context and V2 taken directly from the base image.
+files:
+  - path: tests/dashboard_packages/theiss_v2_live_rollback_stage.py
+  - path: tests/dashboard_packages/test_theiss_v2_live_rollback_stage.py
+acceptance_criteria:
+  - Resolve the selected base image once and verify its identity and source revision in the build and evidence. The V2 service image resolves to that base. Keep the generated Dockerfile, build context and run image tags scoped to the disposable rehearsal.
+  - V1 copies only the frozen manifest and its declared role files. The resource context excludes repository files. The recorded build plan and the executed arguments agree. No production registry or Compose behavior changes.
+  - A regression test exercises the live driver build wiring and fails on the former V2 COPY or repository-root context. In the real image pair, the anchor path and hash delta consists only of intended role files. Verify expected definitions and the common data-contract fingerprint.
+  - Repeat the isolated HTTP rollback, confirming 1 to 2 to 3 on the same dashboard, retained data and both stale-generation refusals. Record the pinned source, image identities, build inputs and owned cleanup for DV2-5 review.
+
+
+evidence_addendum:
+  recorded_by: Implementor (Kilo), 2026-11-12
+  implementation: >-
+    The live conductor now resolves the selected base image once
+    (prepare_rehearsal -> resolve_base writes build/pinned-base-image.json with the
+    identity, platform, config digest and source revision), stages a resource-only
+    V1 scratch context inside the disposable workspace
+    (<workdir>/build/v1-context), and builds only V1 from it. The V1 Dockerfile
+    copies each allowlisted file by name (manifest.json plus the five role files
+    the manifest declares) with COPY --chown=100:101, so the generated Dockerfile
+    in the context can never land in the served anchor. V2 is not built at all: it
+    is `docker image tag <base> <v2 tag>`, so the V2 service image is literally the
+    resolved base image. Generated Dockerfiles, build contexts and image tags are
+    named with a run token and written under the disposable workspace; nothing is
+    written into the repository and no .dockerignore change was made.
+  no_production_change: >-
+    src/mkobi/** (registry, resource anchor) and the Compose documents are
+    untouched. The only executable seam changed is the test driver.
+  build_wiring:
+    build_records:
+      v1: >-
+        docker build -t mkobi/theiss-rollback:v1-<run> -f
+        <workdir>/build/v1-context/Dockerfile.v1 <workdir>/build/v1-context
+      v2: 'docker image tag mkobi/app:local mkobi/theiss-rollback:v2-<run>'
+    v1_allowlist: [manifest.json, processing.json, metrics.json, charts.json, filters.json, layout.json]
+    anchor_file_count_before_096: 1979
+    anchor_file_count_after: 12
+    anchor_delta_verification:
+      method: >-
+        Built a scratch V1 image from the same resource-only Dockerfile (scratch
+        tag mkobi/theiss-rollback:scratch-v1-check, removed after the check) and
+        compared sha256sum of every file under the anchor against the base image.
+      result: >-
+        Exactly the six allowlisted role files changed hash; no path was added or
+        removed; the changed-file hashes equal the frozen fixture files; the other
+        entries (__init__.py, preprocessing.py, bytecode caches) are unchanged base
+        files.
+      scratch_cleanup: 'docker image rm mkobi/theiss-rollback:scratch-v1-check (untagged and deleted)'
+  live_run:
+    command: >-
+      $env:PYTHONPATH="<repo>"; uv run --no-sync python -m
+      tests.dashboard_packages.theiss_v2_live_rollback_stage
+    where: host shell (the test container has no Docker CLI)
+    project: mkobi-088-candidate
+    api_origin: http://127.0.0.1:18196
+    application_revision: 7f5d20d2d7f5206c2d225d83fafd0872aac5928a
+    run_token: 20261112t201434
+    base_image:
+      tag: 'mkobi/app:local'
+      id: 'sha256:a30effae6f89a1d99e51a4a99d2682094331dcfc4d6678d8ab72ce957bcb7c7a'
+      platform: linux/amd64
+      config_digest: d592efd6c4c9fa8239616aecaaa4eb234e89eb286676c001bac7b03ba61b535d
+      created: '2026-11-09T10:33:42.460437731Z'
+    images:
+      v1:
+        id: 'sha256:dc4ed3a94a3bbb6618912f58c36b210774e9d1b098db3481d4592111307571a2'
+        served_by_step1_and_step3: true
+      v2:
+        id: 'sha256:a30effae6f89a1d99e51a4a99d2682094331dcfc4d6678d8ab72ce957bcb7c7a'
+        equals_base_image: true
+    overlay_digest: 0ed2f82982027b76bf2f1c4735697a509b693641ccf2eeffc9cfffd375c4a720
+    outcome: IMPLEMENTATION_COMPLETE
+    revisions: '1 -> 2 -> 3 (one dashboard d1a6efa0-2c98-4c1d-9696-384f31313b6e)'
+    transitions:
+      step1_v1: 'definition_revision 1, frozen V1 fingerprint dfb63b..., served by image dc4ed3...'
+      step2_v2: 'definition_revision 2, packaged V2 fingerprint 70493e..., served by image a30eff... (the base)'
+      step3_v1: 'definition_revision 3, frozen V1 fingerprint dfb63b..., served by image dc4ed3...'
+    retained: 'published_revision 1 and reset_epoch 0 preserved across both switches'
+    resource_verification: true
+    fences:
+      after_upgrade: '409 DASHBOARD_PACKAGE_GENERATION_CONFLICT, definition_only true'
+      after_rollback: '409 DASHBOARD_PACKAGE_GENERATION_CONFLICT, definition_only true'
+    common_data_contract_fingerprint: 51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0
+    owned_cleanup: >-
+      docker compose -p mkobi-088-candidate -f <workdir>/v1-docker-compose.rollback.yml
+      down -v --remove-orphans; both run image tags removed by the driver; no
+      mkobi-088 networks, containers or volumes remained; mkobi/app:local and the
+      dev/test stacks were untouched.
+    artifact: '.ai/tmp/096-live-rollback/live-rollback-evidence.json (sanitized; not committed)'
+  regression_tests:
+    - >-
+      test_the_executed_build_arguments_are_rehearsal_scoped drives the real
+      prepare_rehearsal + build_and_probe conductor with a recording runner and
+      asserts only V1 is built, its context is inside the rehearsal workspace and
+      not inside the repository, and V2 is a retag of the base. It fails when the
+      former V2 repository-root build is reintroduced (verified by injecting a
+      repository-root docker build for V2: the test failed with an extra v2 build).
+    - >-
+      test_a_repository_tree_in_the_anchor_is_refused keeps 1,979 (096's measured
+      baseline) failing and a resource-only anchor passing.
+    - >-
+      test_the_v1_context_copies_only_the_allowlist and
+      test_the_former_wiring_is_reproduced_and_refused pin the allowlist and the
+      refusal of a repository-root Dockerfile/context.
+  checks:
+    - 'host: tests/dashboard_packages/test_theiss_v2_live_rollback_stage.py -> 28 passed'
+    - 'ruff check both modules -> All checks passed'
+    - 'mypy both modules -> Success: no issues found'
+    - 'live run -> IMPLEMENTATION_COMPLETE, revisions 1->2->3, anchor 12 files, both fences 409'
+  boundaries:
+    src_changed: false
+    compose_changed: false
+    dockerignore_changed: false
+    fixture_changed: false
