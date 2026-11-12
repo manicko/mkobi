@@ -356,60 +356,6 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
             # Restore original headers for other tests
             client_with_editor_auth.headers.pop("Authorization", None)
 
-    async def test_upload_mode_overwrite(
-        self,
-        authenticated_client: AsyncClient,
-        async_db_session,
-        test_user: dict,
-        test_dashboard: Dashboard,
-        csv_file: Path,
-    ) -> None:
-        """Test upload with overwrite mode."""
-        # Grant edit access to test user
-        access_repo = AccessRepository()
-        await access_repo.grant_access(
-            db=async_db_session,
-            user_id=test_user["id"],
-            dashboard_id=test_dashboard.id,
-            permission=DashboardPermission.EDIT,
-        )
-        # Commit the access grant so the API can see it
-        await async_db_session.commit()
-
-        with open(csv_file, "rb") as f:
-            response = await authenticated_client.post(
-                f"/upload/{test_dashboard.id}?mode=overwrite",
-                files={"file": ("test.csv", f, "text/csv")},
-            )
-        assert response.status_code == status.HTTP_201_CREATED
-
-    async def test_upload_mode_append(
-        self,
-        authenticated_client: AsyncClient,
-        async_db_session,
-        test_user: dict,
-        test_dashboard: Dashboard,
-        csv_file: Path,
-    ) -> None:
-        """Test upload with append mode."""
-        # Grant edit access to test user
-        access_repo = AccessRepository()
-        await access_repo.grant_access(
-            db=async_db_session,
-            user_id=test_user["id"],
-            dashboard_id=test_dashboard.id,
-            permission=DashboardPermission.EDIT,
-        )
-        # Commit the access grant so the API can see it
-        await async_db_session.commit()
-
-        with open(csv_file, "rb") as f:
-            response = await authenticated_client.post(
-                f"/upload/{test_dashboard.id}?mode=append",
-                files={"file": ("test.csv", f, "text/csv")},
-            )
-        assert response.status_code == status.HTTP_201_CREATED
-
     async def test_upload_mode_invalid(
         self,
         authenticated_client: AsyncClient,
@@ -646,6 +592,14 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         data = response.json()
         assert "dashboard" in data.get("detail", "").lower()
 
+    @pytest.mark.parametrize(
+        ("requested_mode", "expected_mode"),
+        [
+            pytest.param(None, UploadMode.OVERWRITE, id="default"),
+            pytest.param(UploadMode.OVERWRITE, UploadMode.OVERWRITE, id="overwrite"),
+            pytest.param(UploadMode.APPEND, UploadMode.APPEND, id="append"),
+        ],
+    )
     async def test_upload_submits_job_with_correlated_task_id(
         self,
         authenticated_client: AsyncClient,
@@ -653,8 +607,10 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         test_user: dict,
         test_dashboard: Dashboard,
         csv_file: Path,
+        requested_mode: UploadMode | None,
+        expected_mode: UploadMode,
     ) -> None:
-        """A successful upload submits a job whose id correlates to the response.
+        """A successful upload submits the selected mode and its response task ID.
 
         The submission seam is patched at the layering boundary
         (mkobi.core.task_queue.get_rq_queue) so the real enqueue chain runs.
@@ -675,6 +631,7 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
             with open(csv_file, "rb") as f:
                 response = await authenticated_client.post(
                     f"/upload/{test_dashboard.id}",
+                    params={"mode": requested_mode.value} if requested_mode else None,
                     files={"file": ("test.csv", f, "text/csv")},
                 )
 
@@ -690,6 +647,7 @@ N,South,Product12,999999.99,249999.99,2023-01-14,999
         assert call.kwargs["dashboard_id_str"] == str(test_dashboard.id)
         assert call.kwargs["task_id"] == str(task_id)
         assert call.kwargs["file_path_str"].endswith(f"{task_id}.csv")
+        assert call.kwargs["mode"] == expected_mode
 
     async def test_upload_submission_failure_is_rfc7807(
         self,

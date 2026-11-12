@@ -3,14 +3,19 @@
 Tests for authentication, authorization, and dependency injection functions.
 """
 
+from contextlib import aclosing
+
 import pytest
 from fastapi import status
+from pytest_mock import MockerFixture
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mkobi.api.deps import (
     get_auth_service,
     get_dashboard_service,
     get_data_service,
+    get_db_dependency,
     get_filter_service,
     get_graph_service,
     get_layout_service,
@@ -29,29 +34,21 @@ from mkobi.services.graph_service import GraphService
 class TestGetDbDependency:
     """Tests for get_db_dependency session lifecycle."""
 
-    @pytest.mark.asyncio
-    async def test_get_db_yields_session(self, async_db_session) -> None:
-        """Test that get_db_dependency yields an AsyncSession."""
-        from mkobi.api.deps import get_db_dependency
+    @pytest.mark.usefixtures("setup_test_database")
+    async def test_get_db_session_usable(self, mocker: MockerFixture) -> None:
+        """The real dependency yields a working session and closes it on exit."""
+        async with aclosing(get_db_dependency()) as dependency:
+            session = await anext(dependency)
+            assert isinstance(session, AsyncSession)
+            close_session = mocker.spy(session, "close")
+            assert await session.scalar(text("SELECT 1")) == 1
+            assert session.in_transaction()
 
-        # Use the dependency directly
-        gen = get_db_dependency()
-        session = await gen.__anext__()
+            with pytest.raises(StopAsyncIteration):
+                await anext(dependency)
 
-        assert isinstance(session, AsyncSession)
-
-        # Close the generator properly
-        try:
-            await gen.__anext__()
-        except StopAsyncIteration:
-            pass
-
-    @pytest.mark.asyncio
-    async def test_get_db_session_usable(self, async_client, test_user) -> None:
-        """Test that yielded session can execute queries."""
-        # Hit an authenticated endpoint to verify session works
-        response = await async_client.get("/auth/me", headers={"Authorization": f"Bearer {test_user['token']}"})
-        assert response.status_code == status.HTTP_200_OK
+        close_session.assert_awaited_once()
+        assert not session.in_transaction()
 
 
 class TestGetCurrentUserDependency:

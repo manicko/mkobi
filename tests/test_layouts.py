@@ -6,12 +6,13 @@ import pytest
 
 from fastapi import status
 from httpx import AsyncClient
-from sqlalchemy import delete
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mkobi.db.models import layout as layout_model
 from mkobi.db.repositories.layout_repo import LayoutRepository
 from mkobi.models.enums import ErrorCode, UserRole
+from mkobi.models.layout import LayoutRead
 
 
 @pytest.mark.asyncio
@@ -58,23 +59,36 @@ class TestLayoutsAPI:
         assert data["name"] == "admin_layout"
 
     async def test_get_layouts_list(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self, async_db_session: AsyncSession, authenticated_client: AsyncClient
     ) -> None:
-        """Test getting list of layouts."""
-        # Create test layout
+        """The admin listing includes the owned layout with its public fields."""
         repo = LayoutRepository()
-        await repo.create(
+        layout = await repo.create(
             db=async_db_session,
-            name="list_test_layout",
+            name=f"list-test-layout-{uuid.uuid4().hex}",
             definition={"grid": []},
         )
-        await async_db_session.flush()
+        assert layout is not None
+        expected = LayoutRead.model_validate(layout).model_dump(mode="json")
+        row_count = await async_db_session.scalar(
+            select(func.count()).select_from(layout_model.Layout)
+        )
+        assert row_count is not None and row_count > 0
 
-        response = await authenticated_client.get("/layouts")
-        assert response.status_code == status.HTTP_200_OK
-        data = response.json()
-        assert isinstance(data, list)
-        assert len(data) >= 1
+        page_size = 100
+        for offset in range(0, row_count, page_size):
+            response = await authenticated_client.get(
+                "/layouts", params={"skip": offset, "limit": page_size}
+            )
+            assert response.status_code == status.HTTP_200_OK
+            rows = response.json()
+            assert isinstance(rows, list)
+            for row in rows:
+                if row["id"] == expected["id"]:
+                    assert row == expected
+                    return
+
+        pytest.fail(f"Layout {expected['id']} was absent from the admin listing")
 
     async def test_get_layout_by_id(
         self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
@@ -182,19 +196,39 @@ class TestLayoutsAPI:
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
     async def test_delete_layout_admin_success(
-        self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict
+        self,
+        async_db_session: AsyncSession,
+        async_session_maker: async_sessionmaker[AsyncSession],
+        authenticated_client: AsyncClient,
     ) -> None:
-        """Test deleting layout as admin (success)."""
+        """A successful delete removes a previously committed layout."""
         repo = LayoutRepository()
-        layout = await repo.create(
-            db=async_db_session,
-            name="delete_success_layout",
-            definition={"grid": []},
-        )
-        await async_db_session.flush()
+        async with async_session_maker() as seed_session:
+            layout = await repo.create(
+                db=seed_session,
+                name=f"delete-success-layout-{uuid.uuid4().hex}",
+                definition={"grid": []},
+            )
+            assert layout is not None
+            layout_id = layout.id
+            await seed_session.commit()
 
-        response = await authenticated_client.delete(f"/layouts/{layout.id}")
-        assert response.status_code == status.HTTP_204_NO_CONTENT
+        try:
+            async with async_session_maker() as before_delete:
+                assert await before_delete.get(layout_model.Layout, layout_id) is not None
+
+            response = await authenticated_client.delete(f"/layouts/{layout_id}")
+            assert response.status_code == status.HTTP_204_NO_CONTENT
+
+            async with async_session_maker() as after_delete:
+                assert await after_delete.get(layout_model.Layout, layout_id) is None
+        finally:
+            await async_db_session.rollback()
+            async with async_session_maker() as cleanup_session:
+                await cleanup_session.execute(
+                    delete(layout_model.Layout).where(layout_model.Layout.id == layout_id)
+                )
+                await cleanup_session.commit()
 
     async def test_get_layout_requires_dashboard_access(
         self, async_db_session: AsyncSession, authenticated_client: AsyncClient, test_user: dict

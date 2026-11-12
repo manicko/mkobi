@@ -4241,7 +4241,7 @@ def test_bootstrap_shell_run_returns_a_typed_timeout_verdict() -> None:
     """
     observed = check.run_bootstrap_shell(
         _owned_shell(
-            ["sh", "-c", "sleep 30"],
+            ["sh", "-c", "exec sleep 30"],
             "mkobi-release-bootstrap-shell-sleep",
             bound=True,
         ),

@@ -9,13 +9,14 @@ details and the reviewed coverage metadata.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock, create_autospec
 from uuid import uuid4
-
-from datetime import datetime, UTC
 
 import pytest
 from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import delete, text
 
 from mkobi.api.deps import get_current_user_dependency, get_dashboard_query_service
@@ -31,9 +32,6 @@ from mkobi.services.dashboard_query_service import DashboardQueryService
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from mkobi.utils.exceptions import add_exception_handlers
 from tests.dashboard_packages import query_fixtures as fx
-
-pytestmark = pytest.mark.usefixtures("setup_test_database")
-
 
 @pytest.fixture
 async def api_env(async_session_maker):
@@ -66,6 +64,43 @@ async def api_env(async_session_maker):
         await db.commit()
 
 
+@pytest.fixture
+async def validation_client() -> AsyncIterator[tuple[AsyncClient, AsyncMock]]:
+    """Run the request validator with no database or service dependencies."""
+    actor = UserRead(
+        id=uuid4(),
+        email="query-validation@example.com",
+        role=UserRole.ADMIN,
+        is_active=True,
+        created_at=datetime.now(tz=UTC),
+    )
+    service = create_autospec(DashboardQueryService, instance=True)
+    app = FastAPI()
+    add_exception_handlers(app)
+    app.include_router(query_router)
+    app.dependency_overrides[get_dashboard_query_service] = lambda: service
+    app.dependency_overrides[get_current_user_dependency] = lambda: actor
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        yield client, service.query
+
+
+def _validation_error(
+    response: Response, location: list[str], error_type: str
+) -> str:
+    assert response.status_code == 422
+    assert response.headers["content-type"].startswith("application/problem+json")
+    problem = response.json()
+    assert problem["status"] == 422
+    assert problem["code"] == ErrorCode.VALIDATION_ERROR
+    error, = problem["errors"]
+    assert error["loc"] == location
+    assert error["type"] == error_type
+    assert "input" not in error
+    return str(error["msg"])
+
+
 async def test_post_package_query_returns_one_generation(api_env):
     """A successful request returns one generation with charts and coverage."""
     client, _, _, _, result = api_env
@@ -83,21 +118,29 @@ async def test_post_package_query_returns_one_generation(api_env):
     assert payload["total_returned_rows"] == sum(c["returned_row_count"] for c in payload["charts"])
 
 
-async def test_missing_audience_is_422(api_env):
+async def test_missing_audience_is_422(
+    validation_client: tuple[AsyncClient, AsyncMock],
+) -> None:
     """A chart query without audience is refused by closed validation (422)."""
-    client, _, _, _, result = api_env
-    response = await client.post(f"/dashboards/{result.dashboard_id}/package-query", json={})
-    assert response.status_code == 422
+    client, query = validation_client
+    response = await client.post(f"/dashboards/{uuid4()}/package-query", json={})
+    assert "audience is required" in _validation_error(response, ["body"], "value_error")
+    query.assert_not_called()
 
 
-async def test_unknown_field_is_422(api_env):
+async def test_unknown_field_is_422(
+    validation_client: tuple[AsyncClient, AsyncMock],
+) -> None:
     """An unknown request key is refused by the closed model."""
-    client, _, _, _, result = api_env
+    client, query = validation_client
+    graph_id = str(uuid4())
     response = await client.post(
-        f"/dashboards/{result.dashboard_id}/package-query",
-        json={"audience": fx.AUDIENCE, "graph_id": str(uuid4())},
+        f"/dashboards/{uuid4()}/package-query",
+        json={"audience": fx.AUDIENCE, "graph_id": graph_id},
     )
-    assert response.status_code == 422
+    _validation_error(response, ["body", "graph_id"], "extra_forbidden")
+    assert graph_id not in response.text
+    query.assert_not_called()
 
 
 async def test_generation_conflict_is_rfc7807_409(api_env):

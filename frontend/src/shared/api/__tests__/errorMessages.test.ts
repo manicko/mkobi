@@ -1,18 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { getErrorMessage, sharedErrorMessages, DEFAULT_ERROR_MESSAGE } from '../errorMessages'
+import { getErrorMessage, sharedErrorMessages } from '../errorMessages'
 import { ErrorCode } from '../../types/enums'
 
+const unknownWireCode = 'UNRECOGNIZED_UPLOAD_STATUS' as ErrorCode
+
 describe('getErrorMessage', () => {
-  it('returns feature-specific message when provided', () => {
-    const featureMessages = {
-      [ErrorCode.AUTHENTICATION_FAILED]: 'Feature auth error message',
-    }
-
-    const result = getErrorMessage(ErrorCode.AUTHENTICATION_FAILED, featureMessages)
-
-    expect(result).toBe('Feature auth error message')
-  })
-
   it('falls back to shared message when feature message not provided', () => {
     const result = getErrorMessage(ErrorCode.AUTHENTICATION_FAILED)
 
@@ -26,15 +18,6 @@ describe('getErrorMessage', () => {
     expect(result).toBe(sharedErrorMessages[ErrorCode.GRAPH_NOT_FOUND])
   })
 
-  it('returns shared message when nothing else matches', () => {
-    const unknownCode = ErrorCode.GRAPH_NOT_FOUND // Uses shared map message
-
-    const result = getErrorMessage(unknownCode)
-
-    // This should return the shared message
-    expect(result).toBe(sharedErrorMessages[unknownCode])
-  })
-
   it('feature message takes priority over shared message', () => {
     const featureMessages = {
       [ErrorCode.AUTHENTICATION_FAILED]: 'Custom auth message',
@@ -46,20 +29,22 @@ describe('getErrorMessage', () => {
     expect(result).not.toBe(sharedErrorMessages[ErrorCode.AUTHENTICATION_FAILED])
   })
 
-  it('detail takes priority over default when no message found', () => {
+  it('uses the shared message before server detail for a known code', () => {
     const result = getErrorMessage(
       ErrorCode.DASHBOARD_NOT_FOUND,
-      {}, // Empty feature map
+      {},
       'Custom detail message',
     )
 
-    // Since shared has DASHBOARD_NOT_FOUND, it returns the shared message
     expect(result).toBe(sharedErrorMessages[ErrorCode.DASHBOARD_NOT_FOUND])
   })
 
-  it('returns default message for unhandled error', () => {
-    // Test that DEFAULT_ERROR_MESSAGE is used as fallback
-    expect(DEFAULT_ERROR_MESSAGE).toBe('An error occurred')
+  it('uses server detail for an unknown wire code', () => {
+    expect(getErrorMessage(unknownWireCode, {}, 'Server detail')).toBe('Server detail')
+  })
+
+  it('uses the default message for an unknown wire code without detail', () => {
+    expect(getErrorMessage(unknownWireCode)).toBe('An error occurred')
   })
 })
 

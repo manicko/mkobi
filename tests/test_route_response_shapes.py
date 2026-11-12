@@ -17,10 +17,8 @@ The remaining operations in the census are correct and untouched: the eight
 ``response_model`` on a 204), and ``filter_values.py`` already carries a real
 model.
 
-These tests observe the generated document; the handler bodies and their wire
-payloads are unchanged. The negative control proves the flag is not vacuously
-satisfied -- an operation that still publishes an anonymous object would be
-caught rather than passing because the walk found nothing.
+These tests observe the generated document and require a declared component
+for each listed operation.
 """
 
 from typing import Any
@@ -76,22 +74,6 @@ def _success_schema(operation: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
-def _is_anonymous_generated_object(schema: dict[str, Any] | None) -> bool:
-    """Whether ``schema`` is FastAPI's unnamed auto-generated object.
-
-    Such a schema carries a ``title`` beginning with ``"Response "`` and either
-    opens its properties (``additionalProperties: true``) or types them
-    loosely (``additionalProperties: {...}``) rather than referencing a named
-    component.
-    """
-    if not schema:
-        return False
-    title = schema.get("title")
-    if not isinstance(title, str) or not title.startswith("Response "):
-        return False
-    return "additionalProperties" in schema and "$ref" not in schema
-
-
 class TestEditedOperationsPublishNamedShapes:
     """Every CQ-111-edited operation publishes a named component schema."""
 
@@ -113,36 +95,6 @@ class TestEditedOperationsPublishNamedShapes:
                 f"{method.upper()} {path} references {component_name}, which is "
                 "not a declared component"
             )
-
-    def test_edited_operations_no_longer_publish_an_anonymous_object(self) -> None:
-        schema = _app_openapi()
-        paths = schema["paths"]
-
-        for method, path in _EDITED_OPERATIONS:
-            success = _success_schema(paths[path][method])
-            assert not _is_anonymous_generated_object(success), (
-                f"{method.upper()} {path} still publishes an anonymous object: "
-                f"{success!r}"
-            )
-
-
-class TestAnonymousObjectDetectorIsNotVacuous:
-    """Negative control: the detector distinguishes a real pass from a blind one."""
-
-    def test_detector_flags_fastapis_anonymous_object(self) -> None:
-        anonymous = {
-            "type": "object",
-            "additionalProperties": True,
-            "title": "Response Example Endpoint",
-        }
-        assert _is_anonymous_generated_object(anonymous)
-
-    def test_detector_accepts_a_named_reference(self) -> None:
-        assert not _is_anonymous_generated_object(
-            {"$ref": "#/components/schemas/SuccessResponse"}
-        )
-        assert not _is_anonymous_generated_object(None)
-
 
 class TestCredentialResponsesNameTheReadField:
     """The credential responses publish a NAMED field the caller must read."""

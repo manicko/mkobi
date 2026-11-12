@@ -54,15 +54,6 @@ class TestHashPassword:
         hash2 = hash_password("password2")
         assert hash1 != hash2
 
-    def test_same_password_same_hash(self):
-        """Same passwords should produce different hashes (due to salt)."""
-        # Due to random salt, hashes will be different, but verification should work
-        hash1 = hash_password("same_password")
-        hash2 = hash_password("same_password")
-        assert hash1 != hash2  # Salts are different, so hashes are different
-        assert verify_password("same_password", hash1)
-        assert verify_password("same_password", hash2)
-
     def test_hash_long_password(self):
         """Hash long password (more than 72 bytes)."""
         long_password = "a" * 100
