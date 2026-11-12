@@ -38,9 +38,10 @@ import pytest
 from tests.dashboard_packages import theiss_v2_browser_targets as targets
 from tests.dashboard_packages import theiss_v2_live_fixture as fixture
 from tests.dashboard_packages.test_theiss_v2_browser_stage import (  # noqa: F401
-    _admin_token,
+    _StageActor,
     live_db_override,
     live_origin,
+    stage_actor,
 )
 
 NAMES = {
@@ -63,7 +64,7 @@ def fixture_expectations() -> Any:
 def prepared(
     live_origin: str,  # noqa: F811 - the module's imported fixture
     live_db_override: Any,  # noqa: F811 - the suite's loopback database override
-    test_user: dict[str, Any],
+    stage_actor: _StageActor,  # noqa: F811 - the module's imported actor fixture
     fixture_expectations: Any,
 ) -> Iterator[dict[str, Any]]:
     """Create the three dashboards through the public routes, then delete them.
@@ -75,14 +76,19 @@ def prepared(
     another test or module committed are never touched. Without this teardown the
     committed graphs outlive the module, and a later module reading the graphs
     collection observes a population it never created.
+
+    The actor is the stage's own: ``stage_actor`` created the admin this fixture
+    authenticates as and tracks the dashboards handed back here, so its teardown
+    removes the same cascading rows if this fixture's own teardown never runs.
     """
-    token = _admin_token(test_user)
+    token = stage_actor.token
     names = {role: f"{name} {uuid4().hex[:8]}" for role, name in NAMES.items()}
 
     async def _run() -> dict[str, Any]:
         unmanaged_id = await targets.create_dashboard(
             base_url=live_origin, token=token, name=names["unmanaged"],
         )
+        stage_actor.dashboard_ids.add(unmanaged_id)
         unmanaged = await targets._stage_dashboard(
             base_url=live_origin, token=token, role=targets.UNMANAGED,
             name=names["unmanaged"], dashboard_id=unmanaged_id,
@@ -91,6 +97,7 @@ def prepared(
             base_url=live_origin, token=token, name=names["v1"],
             source=targets.COMMITTED_FROZEN_V1,
         )
+        stage_actor.dashboard_ids.add(v1_id)
         v1 = await targets._stage_dashboard(
             base_url=live_origin, token=token, role=fixture.ROLE_V1,
             name=names["v1"], dashboard_id=v1_id,
@@ -98,6 +105,7 @@ def prepared(
         owned_id = await targets.apply_package(
             base_url=live_origin, token=token, name=names["owned"],
         )
+        stage_actor.dashboard_ids.add(owned_id)
         owned = await targets._stage_dashboard(
             base_url=live_origin, token=token, role=fixture.ROLE_PRIMARY,
             name=names["owned"], dashboard_id=owned_id,
