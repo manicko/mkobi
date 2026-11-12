@@ -247,37 +247,43 @@ Compose values still win inside the container. Two exceptions are assigned
   `docker/docker-compose.test.yml` hardcodes on `test-app`. A `setdefault` there
   would always lose and every run would land on the same database. Both are set
   because the database URL the health tests use is built from `DATABASE__DBNAME`.
-- **`UPLOAD__TEMP_DIR`**, forced to a per-run staging directory under the system
+- **`UPLOAD__TEMP_DIR`**, forced to a process-owned staging directory under the system
   temp dir. The dev compose ships an upload temp dir to `app`/`rq-worker`, and a
   pre-set value here would otherwise point the session-end sweep at a real
   staging directory. Both sweep bases (the legacy flat dir and the per-user
-  `platformdirs` tree) are redirected to the per-run root, and the session-end
-  sweep is skipped unless both resolve under it.
+  `platformdirs` tree) are redirected to the same root. The session-end sweep
+  resolves both paths and requires each to lie within the resolved root. This
+  rejects sibling directories that share its prefix and links outside it.
 
 ### The Worker Segment
 
-`pytest-xdist` is a declared dev dependency, but nothing passes `-n`, so
-`PYTEST_XDIST_WORKER` is unset and **the worker segment is empty in every run today**.
-The branch exists for when parallel execution is enabled. It concatenates into the
-single token rather than appending a second `_`-separated segment, on purpose: the
-starter's guard (`TEST_DATABASE_NAME_PATTERN = ^bidb_test(_[A-Za-z0-9]+)?$`) accepts
-exactly one optional suffix segment, so a two-segment name such as
-`bidb_test_<token>_gw0` would be refused.
+`pytest-xdist` is a declared dev dependency. The standard commands stay serial.
+In an explicit xdist run the controller keeps the unsuffixed paths, and each worker
+adds its identifier to the database, staging and queue names, even when all processes
+inherit one `MKOBI_TEST_RUN_ID`. The database concatenates the identifier into its
+single suffix segment to satisfy the database starter's name guard. Staging uses
+`mkobi_test_uploads_<run token>_<worker id>` and the queue uses
+`mkobi_test_<run token>_<worker id>`.
+
+The two-worker pilot used `--dist loadfile` with
+`tests/dashboard_packages/test_batch_repository.py` and
+`tests/dashboard_packages/test_dashboard_query_calculations.py` on an isolated test
+stack. Both worker databases were removed at session end. This evidence covers those
+two files. The complete suite and real-broker lane still run serially by default.
 
 ### The Real-Broker Queue Is Per-Run
 
-The per-run token also names this process's broker queue, `mkobi_test_<run token>`
-(`TEST_RUN_QUEUE_NAME` in `tests/conftest.py`). Only `tests/test_task_queue.py`
-enqueues onto a real Redis; `test_rq_worker.py` mocks the connection and
-`test_data_worker.py` uses an in-memory `FakeAsyncRedis`, so no other module owns
-broker state.
+The queue tests use this process's broker queue, `mkobi_test_<run token>` plus the
+worker segment when present (`TEST_RUN_QUEUE_NAME` in `tests/conftest.py`).
+`test_rq_worker.py` mocks the connection and `test_data_worker.py` uses an in-memory
+`FakeAsyncRedis`.
 
 The queue name is the ownership channel. The real-broker lane enqueues only on
 its own queue, drains only the job ids it created (never the queue's length, and
 never `rpop`, which would take whatever another process pushed last), and runs a
 worker over that queue alone. The production `DEFAULT_QUEUE_NAME` is never
-drained, so a concurrent run's job on it survives. Queue names differ whenever
-run tokens differ, so two concurrent processes cannot settle each other's jobs.
+drained, so a concurrent run's job on it survives. Queue names differ across run
+tokens and across workers in one run.
 
 The drain is not a broker wipe, but a run leaves no key of its own.
 Removing the job ids deletes each job's hash (`rq:job:<id>`) and its per-job
