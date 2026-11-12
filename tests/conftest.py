@@ -69,6 +69,13 @@ TEST_DB_NAME = _compute_test_db_name()
 # from deleting files the running dev app staged for upload.
 TEST_RUN_ROOT = Path(tempfile.gettempdir()) / f"mkobi_test_uploads_{RUN_TOKEN}"
 
+# Per-run broker queue the real-broker tests enqueue onto. The production queue
+# name (`DEFAULT_QUEUE_NAME`) is shared by every process on the broker, so a
+# drain there can settle a concurrent run's job; this name carries the same run
+# token as the database and the staging root, which gives this process exclusive
+# ownership of what it leaves on the broker.
+TEST_RUN_QUEUE_NAME = f"mkobi_test_{RUN_TOKEN}"
+
 
 def _configure_upload_staging_isolation() -> None:
     """Redirect both upload staging bases for this run (TC-5, TEST-108).

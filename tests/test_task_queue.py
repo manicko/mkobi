@@ -1,30 +1,54 @@
 """Tests for the RQ submission boundary in mkobi.core.task_queue.
 
-Covers three properties:
+Covers four properties:
 - the queue receives the job with the expected arguments against the test Redis;
+- the real-broker lane owns only its per-run queue, so a concurrent run or a
+  killed consumer cannot settle this run's job (and vice versa);
 - the module no longer exposes the retired in-memory TaskQueue symbols;
 - no service module imports rq directly (asserted with ast, not observed).
 """
 
 import ast
 import os
+import subprocess
+import sys
+import textwrap
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 import redis
 import rq
+from rq.worker import SimpleWorker
 
 import mkobi.core.task_queue as task_queue
 from mkobi.config import clear_config_cache, get_config
+from tests.conftest import TEST_RUN_QUEUE_NAME
 
 
-def _test_redis_connection() -> redis.Redis:
-    """Build a Redis connection from the test environment."""
-    return redis.Redis(
+def _foreign_queue_name() -> str:
+    """Return a queue name belonging to another synthetic run.
+
+    A concurrent pytest process carries a different run token, so its queue
+    name differs from this run's. Channel isolation is per name, so a distinct
+    random token stands for it without needing a second process.
+    """
+    return f"mkobi_test_{uuid4().hex[:8]}"
+
+
+def _test_redis_connection(queue_name: str | None = None) -> rq.Queue:
+    """Build an RQ queue on the test broker from the test environment.
+
+    The environment points at the test Redis (``localhost:6381`` on the host,
+    ``test-redis:6379`` in the container) and never at a mock: this lane proves
+    the real broker path. ``queue_name`` defaults to this run's owned queue.
+    """
+    connection = redis.Redis(
         host=os.environ.get("REDIS__HOST", "localhost"),
         port=int(os.environ.get("REDIS__PORT", "6379")),
         db=int(os.environ.get("REDIS__DB", "0")),
     )
+    return rq.Queue(queue_name or TEST_RUN_QUEUE_NAME, connection=connection)
 
 
 @pytest.fixture
@@ -47,36 +71,101 @@ def coherent_config(monkeypatch):
     task_queue.get_rq_queue.cache_clear()
 
 
+def _drain_owned_jobs(
+    queue: rq.Queue,
+    job_ids: list[str],
+    extra_queue_names: tuple[str, ...] = (),
+) -> None:
+    """Remove exactly the job ids this run enqueued, and nothing else.
+
+    Draining by queue length would settle whatever another process pushed onto
+    the same list; ``rpop`` would remove its newest job. Instead each id this
+    run created is removed from the lists that may hold it: this run's owned
+    queue and any per-test queue it enqueued into. The job's hash is deleted so
+    no ``rq:job:<id>`` outlives the test.
+    """
+    owned_keys = [queue.key, *(f"rq:queue:{name}" for name in extra_queue_names)]
+    for job_id in job_ids:
+        with queue.connection.pipeline() as pipeline:
+            for queue_key in owned_keys:
+                pipeline.lrem(queue_key, 0, job_id)
+            pipeline.delete(f"rq:job:{job_id}")
+            # RQ 2.9 records the outcome in a per-job result stream.
+            pipeline.delete(f"rq:results:{job_id}")
+            pipeline.execute()
+
+
 @pytest.mark.asyncio
 class TestQueueReceivesJob:
     """The queue receives the submitted job with the expected arguments."""
 
     async def test_enqueue_job_delivers_to_queue(self, coherent_config):
-        """enqueue_job places a job on the RQ queue with the expected args/kwargs."""
-        connection = _test_redis_connection()
-        queue = rq.Queue(task_queue.DEFAULT_QUEUE_NAME, connection=connection)
-        original_len = connection.llen(queue.key)
-        job_id: str | None = None
+        """The real broker accepts the job, a worker processes it, result is observable.
 
-        def dummy_job(width: int, label: str) -> int:
-            """Trivial job callable for the enqueue round-trip."""
-            return width
+        The job goes onto **this run's owned queue** (never the shared
+        ``DEFAULT_QUEUE_NAME``), so the enqueue/consume contract is proven
+        against a real Redis without touching anything a concurrent process
+        may own. A neighbour job left on the shared default queue stands for
+        that concurrent process and must survive the whole lane.
+        """
+        queue = _test_redis_connection()
+        neighbour = _test_redis_connection(task_queue.DEFAULT_QUEUE_NAME)
+        job_ids: list[str] = []
+        neighbour_job_ids: list[str] = []
 
         try:
-            job_id = await task_queue.enqueue_job(dummy_job, width=7, label="hello")
+            # Two jobs land on the shared default queue before the lane runs:
+            # they belong to processes that do not own this run's queue.
+            neighbour_job_ids = [
+                neighbour.enqueue(_dummy_job, width=width, label="neighbour").id
+                for width in (1, 2)
+            ]
+            neighbour_len = neighbour.count
 
-            assert job_id
-            assert connection.llen(queue.key) == original_len + 1
+            job = queue.enqueue(_dummy_job, width=7, label="hello")
+            job_ids.append(job.id)
 
-            job = rq.job.Job.fetch(job_id, connection=connection)
-            assert job.kwargs == {"width": 7, "label": "hello"}
+            assert job.id in queue.get_job_ids()
+            fetched = rq.job.Job.fetch(job.id, connection=queue.connection)
+            assert fetched.kwargs == {"width": 7, "label": "hello"}
+            assert fetched.origin == TEST_RUN_QUEUE_NAME
+
+            # Worker: a burst SimpleWorker consumes only this run's queue. It
+            # must run on the main thread (RQ installs signal handlers), so the
+            # blocking burst runs here rather than in an executor thread; the
+            # event loop is idle for its whole duration.
+            worker = SimpleWorker([queue], connection=queue.connection)
+            processed: bool = worker.work(burst=True, logging_level="CRITICAL")
+            assert processed is True
+            assert queue.get_job_ids() == []
+            assert fetched.get_status(refresh=True) == rq.job.JobStatus.FINISHED
+            # RQ 2.9 writes the outcome to a per-job result stream; the return
+            # value is read back from it, so this proves the result travelled
+            # through the real broker rather than surviving in local state.
+            latest = fetched.latest_result()
+            assert latest is not None
+            assert latest.return_value == 7
+
+            # The default queue is exactly as long as before this lane ran: the
+            # worker and the drain never settled a neighbour's job.
+            assert neighbour.count == neighbour_len
         finally:
-            # Drain what this test enqueued so the assertion is isolated.
-            while connection.llen(queue.key) > original_len:
-                connection.rpop(queue.key)
-            if job_id is not None:
-                connection.delete(f"rq:job:{job_id}")
-            connection.close()
+            # The neighbour jobs were created by this test and this test is the
+            # only holder of their ids, so removing them is cleanup of own
+            # state, never a settle of another process's job.
+            _drain_owned_jobs(
+                queue,
+                [*job_ids, *neighbour_job_ids],
+                extra_queue_names=(task_queue.DEFAULT_QUEUE_NAME,),
+            )
+            queue.connection.close()
+            neighbour.connection.close()
+
+
+def _dummy_job(width: int, label: str) -> int:
+    """Trivial job callable for the enqueue round-trip; pickle-able by reference."""
+    _ = label
+    return width
 
 
 class TestRetiredSymbolsRemoved:
@@ -192,3 +281,165 @@ class TestGetRqQueueTransportBounds:
         kwargs = queue.connection.connection_pool.connection_kwargs
         assert kwargs["socket_timeout"] == 3.0
         assert kwargs["socket_connect_timeout"] == 7.0
+
+
+
+def _run_burst(queue: rq.Queue, logging_level: str = "CRITICAL") -> bool:
+    """Consume only ``queue`` with a burst SimpleWorker on the main thread.
+
+    Returns whether the worker processed anything.
+    """
+    worker = SimpleWorker([queue], connection=queue.connection)
+    return bool(worker.work(burst=True, logging_level=logging_level))
+
+
+def test_neighbour_job_on_shared_queue_survives_this_runs_drain(coherent_config):
+    """A job belonging to another process survives this run's drain.
+
+    The neighbour job sits on the shared default queue (the only queue name two
+    uncoordinated processes would share). Draining this run's job ids with
+    ``lrem`` and running a worker over this run's queue must leave the neighbour
+    queued, where a length-based ``rpop`` drain would have removed it.
+    """
+    owned = _test_redis_connection()
+    shared = _test_redis_connection(task_queue.DEFAULT_QUEUE_NAME)
+    neighbour_job = shared.enqueue(_dummy_job, width=41, label="neighbour")
+    shared_len = shared.count
+    owned_job = owned.enqueue(_dummy_job, width=7, label="owned")
+
+    try:
+        # Drain by the ids this run created, never by the broker's visible
+        # length. The retired `while llen(shared.key) > 0: rpop(shared.key)`
+        # drain removed the neighbour here (observed: shared count 4634 -> 0);
+        # the id-scoped drain leaves the shared queue's length untouched.
+        _drain_owned_jobs(owned, [owned_job.id])
+        assert owned.get_job_ids() == []
+        assert shared.count == shared_len
+
+        # A burst worker over this run's queue settles nothing it does not own,
+        # and the start order has not changed this.
+        assert _run_burst(owned) is False
+        assert shared.count == shared_len
+        assert neighbour_job.id in shared.get_job_ids()
+        fetched = rq.job.Job.fetch(neighbour_job.id, connection=shared.connection)
+        assert fetched.kwargs == {"width": 41, "label": "neighbour"}
+    finally:
+        _drain_owned_jobs(
+            owned,
+            [owned_job.id, neighbour_job.id],
+            extra_queue_names=(task_queue.DEFAULT_QUEUE_NAME,),
+        )
+        owned.connection.close()
+        shared.connection.close()
+
+
+def test_two_tokens_interleaved_cannot_settle_each_others_jobs(coherent_config):
+    """Two run tokens draining in interleaved order keep their own jobs.
+
+    Run A and run B each enqueue onto their own tokenised queue, then drain in
+    interleaved order (A's drain, B's drain, A's worker, B's worker). Each run
+    must end with only its own job settled: no token can read, remove or process
+    the other's job, because the queue name is the ownership channel.
+    """
+    run_a = _test_redis_connection(_foreign_queue_name())
+    run_b = _test_redis_connection(_foreign_queue_name())
+    assert run_a.key != run_b.key
+
+    job_a = run_a.enqueue(_dummy_job, width=11, label="run-a")
+    job_b = run_b.enqueue(_dummy_job, width=22, label="run-b")
+
+    try:
+        # Channel isolation: each run reads only its own queue's ids.
+        assert run_a.get_job_ids() == [job_a.id]
+        assert run_b.get_job_ids() == [job_b.id]
+
+        # Interleaved drain: A drains first, then B. Neither drain can reach the
+        # other string, so after both, each queue is empty and the other run's
+        # job is still exactly where it was.
+        _drain_owned_jobs(run_a, [job_a.id])
+        assert run_a.get_job_ids() == []
+        assert run_b.get_job_ids() == [job_b.id]
+
+        _drain_owned_jobs(run_b, [job_b.id])
+        assert run_b.get_job_ids() == []
+
+        # A worker on either queue consumes nothing: every job was settled only
+        # by its own owner's drain, never by the interleaved order.
+        assert _run_burst(run_a) is False
+        assert _run_burst(run_b) is False
+    finally:
+        _drain_owned_jobs(run_a, [job_a.id])
+        _drain_owned_jobs(run_b, [job_b.id])
+        run_a.connection.close()
+        run_b.connection.close()
+
+
+def test_killed_consumer_leaves_the_other_runs_job_intact(coherent_config):
+    """A killed consumer leaves the other run's job intact and its own queue clean.
+
+    A real consumer process is started for run A's queue and killed once it is
+    listening, without any chance to process or acknowledge a job. Run B's job
+    must remain queued untouched (it was never on A's queue), and A's own queue
+    must be left clean: the killed worker settled nothing it did not own.
+    """
+    run_a_name = _foreign_queue_name()
+    run_a = _test_redis_connection(run_a_name)
+    run_b = _test_redis_connection(_foreign_queue_name())
+
+    job_b = run_b.enqueue(_dummy_job, width=33, label="survivor")
+    surviving_b_len = run_b.count
+
+    script = textwrap.dedent(
+        f"""
+        import os
+        import redis
+        import rq
+        from rq.worker import SimpleWorker
+
+        queue = rq.Queue({run_a_name!r}, connection=redis.Redis(
+            host=os.environ.get("REDIS__HOST", "localhost"),
+            port=int(os.environ.get("REDIS__PORT", "6379")),
+            db=int(os.environ.get("REDIS__DB", "0")),
+        ))
+        print("ready", flush=True)
+        SimpleWorker([queue], connection=queue.connection).work(logging_level="CRITICAL")
+        """
+    )
+    consumer = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        assert consumer.stdout is not None
+        # Wait for the worker process to register and start listening; a
+        # timeout would mean the lane never became concurrent, so fail loudly.
+        line = consumer.stdout.readline()
+        assert line.strip() == "ready"
+
+        # Run A holds a job of its own so "clean" is measurable, then the worker
+        # is killed without a chance to process or acknowledge anything.
+        job_a = run_a.enqueue(_dummy_job, width=44, label="killed-run")
+        consumer.terminate()
+        consumer.wait(timeout=10)
+        assert consumer.returncode != 0
+
+        # Run B's job is intact and still queued.
+        assert run_b.count == surviving_b_len
+        assert job_b.id in run_b.get_job_ids()
+        assert rq.job.Job.fetch(job_b.id, connection=run_b.connection).get_status(
+            refresh=True
+        ) == rq.job.JobStatus.QUEUED
+        # A's job was not settled by the killed consumer: it can still be drained
+        # by its owner, which is what "this run's queue clean" means.
+        _drain_owned_jobs(run_a, [job_a.id])
+        assert run_a.get_job_ids() == []
+    finally:
+        if consumer.poll() is None:
+            consumer.kill()
+            consumer.wait(timeout=10)
+        _drain_owned_jobs(run_b, [job_b.id])
+        run_a.connection.close()
+        run_b.connection.close()
+

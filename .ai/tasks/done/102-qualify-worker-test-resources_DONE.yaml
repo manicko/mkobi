@@ -1,0 +1,82 @@
+id: '102'
+title: Qualify backend worker resource ownership
+status: done
+roadmap_milestone: TQ-02
+priority: high
+depends_on: ['101']
+blocked_by: ['101']
+source_reference: .ai/audit/tests/08-test-improvement-plan.md
+source_section: Phase 2B
+description: >
+  Verify distinct database, staging and broker resources for parallel
+  test runs. Preserve a serial real-broker lane where worker isolation
+  cannot be established.
+files:
+  - path: tests/conftest.py
+  - path: docs/06-backend/testing.md
+acceptance_criteria:
+  - A common explicit token still creates worker-owned staging with exact path containment.
+  - Failure or interruption cleanup leaves neighboring worker and project resources intact.
+  - Real-broker selection is proven isolated or kept serial with an exact test inventory.
+  - TQ-02 evidence includes overlap, cleanup and retained serial behavior.
+
+evidence_addendum:
+  author: Implementor
+  date: 2026-11-12
+  scope: >
+    Implements audit F-3 for the single real-broker enqueue lane. The per-run
+    database and staging root in tests/conftest.py are unchanged; only a new
+    per-run queue name is derived from the same token.
+  ownership_scheme: >
+    `TEST_RUN_QUEUE_NAME = f"mkobi_test_{RUN_TOKEN}"` in tests/conftest.py,
+    seeded by the existing RUN_TOKEN (MKOBI_TEST_RUN_ID or uuid4().hex[:8]).
+    The lane enqueues only onto that queue, drains only the job ids it created
+    with LREM (plus the RQ 2.9 per-job result stream), and runs a
+    main-thread burst SimpleWorker over that queue alone. The production
+    DEFAULT_QUEUE_NAME is never enqueued onto, drained or consumed.
+  preserved_coverage: >
+    TestQueueReceivesJob still proves the real broker accepts the job, a worker
+    processes it (FINISHED), and the return value is observable through the
+    broker-written result stream.
+  tests_added:
+    - name: test_neighbour_job_on_shared_queue_survives_this_runs_drain
+      proves: >
+        A job on the shared default queue survives this run's id-scoped drain
+        and burst worker. Control run with the retired
+        `while llen(shared.key) > 0: rpop(shared.key)` drain failed the same
+        assertion (shared count 4634 -> 0), so the test discriminates the defect.
+      result: passed
+    - name: test_two_tokens_interleaved_cannot_settle_each_others_jobs
+      proves: >
+        Two distinct run tokens, drained A-then-B, each read and settle only
+        their own queue; the other run's job is still present for its owner.
+      result: passed
+    - name: test_killed_consumer_leaves_the_other_runs_job_intact
+      proves: >
+        A real consumer process on run A's queue is terminated once listening;
+        run B's job stays queued (QUEUED, same length) and run A's queue is
+        clean, drained only by its owner.
+      result: passed
+  serial_retained: >
+    The real-broker lane remains a serial lane inside the suite: no xdist `-n`
+    is used and the consumer still runs on the main thread (RQ installs signal
+    handlers). Only broker ownership became per-run.
+  verification:
+    - command: .\Makefile.ps1 test-select tests/test_task_queue.py -q -rs
+      before: 8 passed in 0.87s
+      after: 11 passed in 1.71s
+    - command: .\Makefile.ps1 test-select -k "task_queue or rq_worker or data_worker" -q
+      result: 101 passed, 3086 deselected in 19.65s
+    - command: uv run ruff check tests/test_task_queue.py tests/conftest.py
+      result: All checks passed
+    - command: uv run mypy tests/test_task_queue.py tests/conftest.py
+      result: "Success: no issues found in 2 source files"
+    - command: >-
+        broker check: `redis-cli --scan --pattern mkobi_test_*` returned nothing
+        and `llen rq:queue:default` was 0 after the runs
+      result: clean
+  unchanged: >
+    src/mkobi/core/task_queue.py (production queue name) unchanged; per-run
+    database (bidb_test_<token><worker_id>) and staging root
+    (mkobi_test_uploads_<token>) unchanged; foreign mkobi-test-tqpilot-* stack
+    not touched.

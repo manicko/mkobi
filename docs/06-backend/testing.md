@@ -264,6 +264,21 @@ starter's guard (`TEST_DATABASE_NAME_PATTERN = ^bidb_test(_[A-Za-z0-9]+)?$`) acc
 exactly one optional suffix segment, so a two-segment name such as
 `bidb_test_<token>_gw0` would be refused.
 
+### The Real-Broker Queue Is Per-Run
+
+The per-run token also names this process's broker queue, `mkobi_test_<run token>`
+(`TEST_RUN_QUEUE_NAME` in `tests/conftest.py`). Only `tests/test_task_queue.py`
+enqueues onto a real Redis; `test_rq_worker.py` mocks the connection and
+`test_data_worker.py` uses an in-memory `FakeAsyncRedis`, so no other module owns
+broker state.
+
+The queue name is the ownership channel. The real-broker lane enqueues only on
+its own queue, drains only the job ids it created (never the queue's length, and
+never `rpop`, which would take whatever another process pushed last), and runs a
+worker over that queue alone. The production `DEFAULT_QUEUE_NAME` is never
+drained, so a concurrent run's job on it survives. Queue names differ whenever
+run tokens differ, so two concurrent processes cannot settle each other's jobs.
+
 ### Recreation and the Session-End Drop
 
 `setup_test_database` requests `recreate_test_database()` against this run's name. The
