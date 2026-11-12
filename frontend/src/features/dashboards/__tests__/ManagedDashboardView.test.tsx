@@ -271,10 +271,15 @@ const brandCandidates = [
 const smallBrandCandidates = ['brand-000', 'brand-001', '__select_all__', '__clear_all__']
 
 /**
- * The heaviest interaction cases drive userEvent over a 207-option list and a
- * full chart page, so a busy parallel gate needs more than the 15 s default.
+ * The two heaviest interaction cases drive userEvent over a 200-option MUI menu
+ * and a full chart page, so their cost is CPU contention, not assertion work.
+ * Measured standalone on this host: 7.0-10.0 s. The same cases measured in the
+ * full 73-file gate (15 forked workers): 26 553 / 30 062 / 30 614 ms, and
+ * 55 120 ms in a gate run that shared the host with a concurrent coverage
+ * audit. The budget is the observed maximum plus 50% headroom, so a hang on a
+ * real defect still fails; only a contended-but-correct run survives.
  */
-const CONTENDED_INTERACTION_TIMEOUT_MS = 30_000
+const CONTENDED_INTERACTION_TIMEOUT_MS = 80_000
 
 function makeBrandsDashboard(): DashboardDetail {
   const dashboard = makeDashboard()
@@ -388,7 +393,7 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
     await expectChart()
-  }, 15_000)
+  }, CONTENDED_INTERACTION_TIMEOUT_MS)
 
   it('loads candidates beyond 200 without chart requests, then selects a late candidate and deselects an excluded valid value', async () => {
     const user = userEvent.setup()
@@ -512,7 +517,7 @@ describe('ManagedDashboardView paged candidate and action integration', () => {
       expect(within(listbox).getByRole('option', { name: 'Label brand-199' })).toBeInTheDocument()
       await user.keyboard('{Escape}')
     }
-  }, 15_000)
+  }, CONTENDED_INTERACTION_TIMEOUT_MS)
 
   it('aborts a deferred Select all on Clear and ignores its late success', async () => {
     const user = userEvent.setup()

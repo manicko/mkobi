@@ -65,7 +65,11 @@ const optionPages: Record<string, OptionPage> = {
 
 const observedRange = { start: '2026-01-01', end: '2026-01-31' }
 
-/** Keyboard calendar interactions span userEvent timers, so a busy parallel gate needs a real budget. */
+/**
+ * Keyboard calendar interactions span userEvent timers, so a busy parallel gate
+ * needs more than the 5 s default. Measured in the full 73-file gate: 5 487 /
+ * 7 331 / 6 042 ms, so 15 s is that maximum with ~2x headroom.
+ */
 const CALENDAR_INTERACTION_TIMEOUT_MS = 15_000
 
 describe('callable V2 filter rules', () => {
