@@ -38,7 +38,7 @@ Earlier records also describe Auditor, Researcher, Planner, Implementor and Vali
 
 ## Numbered implementation queue
 
-Use the [active YAML queue](../../tasks/todo/) for task contracts and the [archive](../../tasks/done/) for task delivery records and Codex acceptance annotations. The [roadmap](theiss-roadmap.md) maps open tasks to milestones and controls dispatch priorities. The [current batch review](41-theiss-batch-2-acceptance.md) records evidence, gate decisions and shared-file constraints.
+Use the [active YAML queue](../../tasks/todo/) for task contracts and the [archive](../../tasks/done/) for task delivery records and Codex acceptance annotations. The [roadmap](theiss-roadmap.md) maps open tasks to milestones and controls dispatch priorities. The [current batch review](44-theiss-batch-3-acceptance.md) records evidence, gate decisions and dispatch.
 
 ### Codex gate register
 

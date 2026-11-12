@@ -15,15 +15,16 @@ Use the [Theiss roadmap](theiss-roadmap.md) for current B07 status and blockers.
 | [042](../../tasks/done/042-isolate-sizing-workspace_DONE.yaml) | Implementor | Delivered | Private scratch ownership, regression tests and finite stop checks |
 | [043](../../tasks/done/043-measure-worker-batch-preparation_DONE.yaml) | Implementor | Delivered | Callable worker-equivalent preparation report, tested with synthetic overlapping members |
 | [044](../../tasks/done/044-add-bounded-sizing-command_DONE.yaml) | Implementor | Delivered | Manifest-based CLI and Linux isolation recipe with synthetic proof. Real-run follow-ups are 061–064. |
-| [045](../../tasks/todo/045-verify-candidate-offline-wheel.yaml) | Implementor executes the approved verification | `G-B07` and accepted 095 ownership repair on the delivered 086 bootstrap | Passing structured isolated-wheel report or bounded failure evidence |
+| [097](../../tasks/todo/097-approve-b07-verification-candidate.yaml) | Codex | DV2-5 accepted | Approved B07 run authorization (`G-B07`) |
+| [045](../../tasks/todo/045-verify-candidate-offline-wheel.yaml) | Implementor executes the approved verification | 097 approved and 095 accepted | Passing structured isolated-wheel report or bounded failure evidence |
 | [046](../../tasks/todo/046-verify-b07-api-worker-parity.yaml) | Implementor executes the approved verification | 045 accepted, 076 delivered | Passing pinned role comparison, paired cross-role staging evidence and verified container settlement |
-| [047](../../tasks/todo/047-measure-theiss-sizing-inventory.yaml) | Implementor executes the approved verification | `G-INSTALLED` passed, 080 delivered | Full sanitized sizing report, or typed stop evidence, and an unsigned decision record |
-| `G-SIZING` | Codex | 047 delivered a complete run | Approved bounds manifest with exact settings, measured headroom and an owned override path |
-| [028](../../tasks/todo/028-apply-approved-import-bounds.yaml) | Implementor | `G-SIZING` passed | Apply approved values and verify resolved Compose configuration |
+| [047](../../tasks/todo/047-measure-theiss-sizing-inventory.yaml) | Implementor executes the approved verification | 045 and 046 accepted for the same candidate (`G-INSTALLED`), 080 delivered | Full sanitized sizing report, or typed stop evidence, and an unsigned decision record |
+| [098](../../tasks/todo/098-approve-measured-import-bounds.yaml) | Codex | 047 delivered a complete run | Approved bounds manifest with exact settings, measured headroom and an owned override path (`G-SIZING`) |
+| [028](../../tasks/todo/028-apply-approved-import-bounds.yaml) | Implementor | 098 approved | Apply approved values and verify resolved Compose configuration |
 
-Tasks 042–044 use synthetic data. Under `G-B07`, Codex records the approved candidate commit, artifact ID, pinned API and worker images, lock and platform, wheelhouse source, owned Compose project and staging, authorized read-only inventory, and a finite resource envelope. Tasks 045–047 can then run within that authorization. Codex reviews the installed reports and opens `G-INSTALLED` before real sizing. Codex owns all setting decisions and changes to run ceilings.
+Tasks 042–044 use synthetic data. Task 097 records the approved candidate commit, artifact ID, pinned API and worker images, lock and platform, wheelhouse source, owned Compose project and staging, authorized read-only inventory, and a finite resource envelope. When Codex accepts 046 against the accepted 045 report for that candidate, it records `G-INSTALLED` and releases 047. Task 098 turns the 047 measurements into the approved values consumed by 028. Codex owns setting decisions and changes to run ceilings.
 
-086 delivers the derived tools image and offline bootstrap. 095 addresses cleanup ownership before 045 uses that path. 087 provides private inventory preparation and 089 corrects test startup. Real inventory execution and bounds still require candidate approval and measurement. [Batch 2 acceptance](41-theiss-batch-2-acceptance.md).
+086 delivers the derived tools image and offline bootstrap. The 095 cleanup ownership repair is complete. 087 provides private inventory preparation and 089 corrects test startup. Real inventory execution and bounds still require candidate approval and measurement. [095 evidence](../../tasks/done/095-protect-offline-bootstrap-container-ownership_DONE.yaml).
 
 ## Acceptance evidence
 
