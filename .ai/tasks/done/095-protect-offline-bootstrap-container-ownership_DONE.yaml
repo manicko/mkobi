@@ -3,7 +3,7 @@ title: Verify offline bootstrap container ownership before cleanup
 roadmap_milestone: B07
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: ['086']
 source_reference: .ai/plans/codex/41-theiss-batch-2-acceptance.md
@@ -22,3 +22,86 @@ acceptance_criteria:
   - Successful and refused offline preflights still produce their existing sanitized reports.
 tests_to_run:
   - Run focused bootstrap, timeout and ownership tests and the two command-parity tests. Use a disposable sentinel for any real Docker collision proof.
+# --- Evidence addendum (implemented 2026-11-12 by the implementor agent) ------
+implementation:
+  ownership_scheme: >-
+    Container name is mkobi-release-bootstrap-<artifact slug>.inv-<8 hex invocation
+    token>, with the slug truncated so the whole name fits Docker's 128-character
+    limit. The token is fresh per invocation (secrets.token_hex(4)) and may be pinned
+    with bootstrap_container_name(..., invocation=...) so the documented command and
+    its producer agree. The container carries two labels written by `docker run`
+    itself: mkobi.bootstrap.ownership=mkobi-release-bootstrap and
+    mkobi.bootstrap.invocation=<token>. Ownership is proved by reading those labels
+    back, and only a container whose labels match this invocation's is removed.
+  settle: >-
+    bootstrap_settle_script emits a POSIX-sh settle after the bound: it captures
+    rc=$?, reads the container's labels with docker inspect --format
+    '[{{index .Config.Labels "<key>"}}|...]', and either leaves the holder untouched
+    (not owned -> exit "$rc"), removes it (removed -> exit "$rc"), or exits with the
+    failure's own code when the removal fails or absence cannot be proved. The
+    086 GNU timeout deadline is untouched.
+  client_without_shell: >-
+    run_bootstrap/run_bootstrap_shell settle through the in-process DockerClient
+    (bounded, argv-only, no shell); a failed inspect maps to UNPROVED, never to an
+    assumed absence.
+  audit_note_wrong_assumption: >-
+    The audit's plan assumed `docker inspect --filter` would select by label. Docker
+    inspect has NO --filter flag (verified on the live daemon: "unknown flag:
+    --filter"). Ownership is therefore read with `--format
+    '{{index .Config.Labels "<key>"}}'`; do not reintroduce --filter.
+acceptance_evidence:
+  ac1_name_conflict:
+    before: >-
+      On the live daemon with the recorded image, a sentinel held the target name;
+      docker run failed with "Conflict. The container name ... is already in use"
+      (exit 125) and produced no container, yet the old tail (`docker rm -f <NAME>
+      ... || true`) removed the sentinel (docker ps -a filter -> 0 rows).
+    after: >-
+      Same live conflict: docker run exit 125, settle read labels "[|]" != the
+      invocation's, ownership test skipped the removal, holder still present
+      (holder_still_present=True). Unit test
+      test_a_name_conflict_leaves_the_pre_existing_container_untouched asserts the
+      holder is untouched and cleanup is NOT_OWNED.
+  ac2_failed_removal:
+    before: >-
+      A real docker rm failure was suppressed: `docker rm -f "" ... || true; exit
+      $rc` exited 0 with the bound's code (BEFORE_statement_exit_with_failed_removal=0).
+    after: >-
+      settle exits with the removal's own non-zero code and the run reports
+      BootstrapCleanup.UNPROVED, so BootstrapRun.ok is False.
+      test_a_failed_removal_is_a_failing_result_not_the_bound and
+      test_an_absence_that_cannot_be_proved_is_a_failing_result cover both.
+  ac2_parallel_invocations:
+    names: bootstrap_container_name(artifact) called twice yields the same artifact
+      part and different .inv- tokens.
+    run: test_parallel_invocations_cannot_settle_each_other creates two containers
+      and proves daemon.removed == [first, second] and both gone.
+  ac2_timeout_owned_only: >-
+    test_a_timed_out_run_settles_only_its_own_container keeps a parallel run's
+    container, removes only this invocation's, and keeps exit 124 / TIMEOUT.
+  ac3_reports: The existing sanitised-report and refusal tests remain green.
+  posix_sh: >-
+    The recorded image's /bin/sh is dash (readlink -f). The documented settle was
+    run verbatim under dash with a stub docker for three cases (owned/foreign/
+    failing) and produced exit 0/0/1. An earlier draft used `[ ... ] && exit` as the
+    second-to-last line, which dash rejects ("end of file unexpected"); it was
+    replaced with an if-block and test_the_documented_settle_is_posix_sh now parses
+    both documented blocks with `dash -n`.
+  doc_parity: >-
+    Both documented invocations were updated in the same commit (BOOT_NAME now
+    includes .inv-$INVOCATION, both statements carry the ownership labels and the
+    ownership-aware settle). The argv is still compared token for token with a
+    pinned token; the settle is compared by decision (_settle_decisions), and
+    test_the_settle_comparison_rejects_a_degraded_documented_statement proves the
+    comparison fails for no pre-check, removal-before-the-read, and a suppressed
+    removal. The >=086 image identity, --mount specs and PYTHONPATH=/opt/mkobi are
+    unchanged.
+test_results:
+  installed_release_or_wheelhouse: 224 passed (baseline 212 + 12 new)
+  bootstrap_selection: 14 passed
+  ruff: clean (tests/dashboard_packages)
+  mypy: module reports its 4 pre-existing errors and nothing new; test module
+    reports its 17 pre-existing errors; none in the added lines.
+  container_cleanup: >-
+    After the live proofs, docker ps -a --filter name=mkobi-release-bootstrap-
+    reports 0 containers (dangling=0, all_bootstrap=0).
