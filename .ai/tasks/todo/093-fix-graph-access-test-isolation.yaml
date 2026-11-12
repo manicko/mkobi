@@ -3,7 +3,7 @@ title: Fix admin graph access verification under suite ordering
 roadmap_milestone: D01/V01
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: done
+status: done-pending-059-recheck
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/41-theiss-batch-2-acceptance.md
@@ -67,3 +67,38 @@ agent_notes:
     Implemented by DeepSeek V4.1 Flash (implementor agent) for task 093, from the
     verified defect in .ai/tmp/audit-batch3-028-096.md and the spec in
     .ai/plans/42-theiss-batch-3-quality-gates-028-096.md section 3.1.
+follow_up_059:
+  status: reopened
+  reopened_by: task 059 gate
+  residual: >-
+    Task 059 ran the full suite three times on a clean database with byte-identical
+    order: run 1 passed, run 2 failed, run 3 passed on identical code. The failure
+    was test_admin_role_caller_sees_every_graph at its primary assertion. The
+    first 093 change drained the browser-targets leak (teardown cycles 0 to 22 to
+    0) but left that assertion reading page 1 of GET /graphs/ through the default
+    limit=100. GraphRepository.get_all has no ORDER BY, so with 260 committed graphs
+    LIMIT 100 returns an arbitrary 100 rows and the two fresh graphs sometimes fall
+    outside the page. The first change fixed only the sibling test that 093 added.
+  fix: >-
+    The original assertion now reads the whole collection through _all_graph_ids,
+    the same page-by-page traversal as the added test. It is a tightening: the
+    superset is asserted over every row, so it still fails when a graph is absent
+    or its dashboard is ungranted. src/mkobi/api/routes/graphs.py is untouched and
+    no ORDER BY was added in production. The same latent flake class was audited in
+    the whole file and fixed at four sites: the admin graphs assertion, the
+    non-admin graphs assertion, the admin layouts assertion and the non-admin
+    layouts assertion, all now traversing their collection. The empty-collection
+    tests and the added negative control were left on the default page because
+    their result cannot depend on which page is answered.
+  evidence:
+    full_run_1: "3170 passed, 13 skipped, 1 deselected in 1100.72s."
+    full_run_2: "3170 passed, 13 skipped, 1 deselected in 1041.30s."
+    prefix_ordering: >-
+      tests/dashboard_packages then tests/test_accessible_dashboard_filter.py,
+      -p no:randomly: 1246 passed, 3 skipped, 1 deselected in 658.94s.
+    isolated: "-k accessible_dashboard_filter: 10 passed, 3174 deselected."
+    lint: "ruff check tests/test_accessible_dashboard_filter.py: All checks passed."
+  attribution: >-
+    Recorded by DeepSeek V4.1 Flash (implementor agent) for the 093 follow-up,
+    from the residual reported in the task 059 record and .ai/tmp/059-full-run2.log.
+

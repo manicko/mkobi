@@ -57,16 +57,18 @@ def _default_page_size(endpoint: Any) -> int:
     return int(getattr(default, "default", default))
 
 
-async def _default_page_ids(client: AsyncClient) -> set[str]:
+async def _default_page_ids(client: AsyncClient, path: str = "/graphs/") -> set[str]:
     """The ids the collection answers through its default page, as a test reads it."""
-    response = await client.get("/graphs/")
+    response = await client.get(path)
     assert response.status_code == status.HTTP_200_OK
     return {item["id"] for item in response.json()}
 
 
-async def _all_graph_ids(client: AsyncClient) -> set[str]:
-    """Every graph id the collection answers, traversed page by page.
+async def _all_ids(client: AsyncClient, path: str) -> set[str]:
+    """Every id a collection answers, traversed page by page.
 
+    Both collections are unordered and default to ``limit=100``, so a single
+    page-1 read observes an arbitrary subset once the table outgrows one page.
     The traversal asks for ``limit=1`` until a page comes back short, so crossing
     the default page size is exercised by the route's own pagination rather than
     bypassed with one large request. The route answers ``200`` and an empty page
@@ -75,7 +77,7 @@ async def _all_graph_ids(client: AsyncClient) -> set[str]:
     ids: set[str] = set()
     skip = 0
     for _ in range(_MAX_PAGES):
-        response = await client.get("/graphs/", params={"skip": skip, "limit": 1})
+        response = await client.get(path, params={"skip": skip, "limit": 1})
         assert response.status_code == status.HTTP_200_OK
         page = response.json()
         assert len(page) <= 1
@@ -83,7 +85,17 @@ async def _all_graph_ids(client: AsyncClient) -> set[str]:
         if len(page) < 1:
             return ids
         skip += len(page)
-    raise AssertionError(f"the graphs collection did not terminate within {_MAX_PAGES} pages")
+    raise AssertionError(f"{path} did not terminate within {_MAX_PAGES} pages")
+
+
+async def _all_graph_ids(client: AsyncClient) -> set[str]:
+    """Every graph id the collection answers, traversed page by page."""
+    return await _all_ids(client, "/graphs/")
+
+
+async def _all_layout_ids(client: AsyncClient) -> set[str]:
+    """Every layout id the collection answers, traversed page by page."""
+    return await _all_ids(client, "/layouts")
 
 
 def _user_read(user_id: UUID, role: UserRole) -> UserRead:
@@ -185,7 +197,13 @@ class TestGraphsListAccessScope:
     async def test_admin_role_caller_sees_every_graph(
         self, async_client: AsyncClient, async_db_session
     ) -> None:
-        """An admin with no grant rows still sees every graph."""
+        """An admin with no grant rows still sees every graph.
+
+        The assertion reads the whole collection through the route's pagination,
+        never its default page: ``GET /graphs/`` is unordered and defaults to
+        ``limit=100``, so a page-1 read observes an arbitrary subset once other
+        modules have committed graphs, and then cannot prove a superset.
+        """
         user_repo = UserRepository()
         await user_repo.create(
             db=async_db_session,
@@ -227,10 +245,8 @@ class TestGraphsListAccessScope:
         assert graph_a is not None and graph_b is not None
 
         _authenticate(async_client, admin)
-        response = await async_client.get("/graphs/")
+        returned = await _all_graph_ids(async_client)
 
-        assert response.status_code == status.HTTP_200_OK
-        returned = {item["id"] for item in response.json()}
         assert returned >= {str(graph_a.id), str(graph_b.id)}
 
     async def test_admin_superset_holds_when_the_population_exceeds_one_page(
@@ -381,10 +397,8 @@ class TestGraphsListAccessScope:
         await async_db_session.flush()
 
         _authenticate(async_client, editor)
-        response = await async_client.get("/graphs/")
+        returned = await _all_graph_ids(async_client)
 
-        assert response.status_code == status.HTTP_200_OK
-        returned = {item["id"] for item in response.json()}
         assert returned == {str(graph_a.id)}
 
     async def test_non_admin_without_grants_sees_empty_collection(
@@ -477,10 +491,8 @@ class TestLayoutsListAccessScope:
         await async_db_session.flush()
 
         _authenticate(async_client, admin)
-        response = await async_client.get("/layouts")
+        returned = await _all_layout_ids(async_client)
 
-        assert response.status_code == status.HTTP_200_OK
-        returned = {item["id"] for item in response.json()}
         assert returned >= {str(layout_l1.id), str(layout_l2.id)}
 
     async def test_non_admin_sees_only_layouts_bound_to_granted_dashboards(
@@ -534,10 +546,8 @@ class TestLayoutsListAccessScope:
         await async_db_session.flush()
 
         _authenticate(async_client, editor)
-        response = await async_client.get("/layouts")
+        returned = await _all_layout_ids(async_client)
 
-        assert response.status_code == status.HTTP_200_OK
-        returned = {item["id"] for item in response.json()}
         assert returned == {str(layout_l1.id)}
 
     async def test_non_admin_without_grants_sees_empty_collection(
