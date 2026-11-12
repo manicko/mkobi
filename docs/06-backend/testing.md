@@ -397,8 +397,10 @@ For changed API, database or worker contracts, start the test stack with
 `.\Makefile.ps1 test-shadow` converts the paths a branch changed into a small,
 reviewed **selection** and prints the exact command for each one. It is advisory:
 it never changes the default suite scope, and the complete gate (`test` /
-`test-all`) stays a separate command the plan only names. Hosted adoption and
-representative paired outcomes are not yet evidenced.
+`test-all`) stays a separate command the plan only names. The target's SSOT entry —
+flags, selection route and the reviewed map — lives in
+[`commands.md`](../../.kilo/rules/commands.md); this section covers what an
+operator needs to know before trusting a run.
 
 ```powershell
 .\Makefile.ps1 test-shadow --plan           # print the plan, run nothing
@@ -407,15 +409,57 @@ representative paired outcomes are not yet evidenced.
 ```
 
 The first two invocations print the plan only. The last one prints the plan and
-then runs each selection, stopping at the first non-zero exit.
+then runs each selection, stopping at the first non-zero exit and propagating that
+selection's own exit code.
 
-The plan records the candidate, the merge base, the changed paths (a rename
-contributes **both** its old and new path), the mapped selection, the escalation
-reasons and the complete commands. Each selection names its runner: `host` uses
-`uv run --no-sync pytest`, `container` uses the same one-shot `test-select` invokes.
-The container route exists because the Windows host has no `libmagic`: a
-selection whose import graph reaches `services/file_processing.py` must run in
-`test-app`.
+The plan records the candidate and its resolved **commit**, the merge base, the
+changed paths (a rename contributes **both** its old and new path), the mapped
+selection, the escalation reasons and the complete commands. Each selection names
+its runner: `host` uses `uv run --no-sync pytest`, `container` uses the same one-shot
+`test-select` invokes. The container route exists because the Windows host has no
+`libmagic`: a selection whose import graph reaches `services/file_processing.py`
+must run in `test-app`. Each selection also records its `env` overrides: a host
+selection carries `COVERAGE_FILE` pointing at a temporary file, so a shadow run
+never writes the repository's own coverage data.
+
+#### Execution is bound to this checkout
+
+Every Git call the plan makes runs as `git -C $PSScriptRoot`, so the plan describes,
+and an executing run grades, the repository that holds `Makefile.ps1` — the shell's
+current directory does not matter. The plan JSON records those inputs:
+`checkout_root` (that repository), `checkout_head` (its `HEAD` commit),
+`candidate_commit` (the candidate ref's commit in that repository) and
+`selection_source` (`explicit` for a `--paths` plan, `reviewed-map` otherwise). A ref
+name can move between the plan and the run, so the **commit**, not the ref string, is
+the binding key.
+
+`--plan` may inspect **any** ref in that checkout; it runs nothing, so it never
+refuses. An executing run (without `--plan`) proves it is testing the revision it
+claims before any selection starts. It refuses with **exit 3** and prints
+`shadow:binding=refused`, running nothing, when:
+
+- the directory holding `Makefile.ps1` is not inside a Git repository, or its `HEAD`
+  (or the candidate) does not resolve to a commit;
+- the checkout `HEAD` is not the candidate commit — a `--candidate` that names an
+  older commit than `HEAD` is refused, and so is a `HEAD` that moved after the plan;
+- the working tree has staged, unstaged or untracked changes outside the Git ignore
+  rules. The message lists every offending path, tagged with its kind, so a refusal
+  names exactly what to commit or stash.
+
+**Operational consequence: one clean checkout, one participant.** The refusal is
+checked against the whole checkout, so uncommitted work by anyone in it — a peer's
+in-progress edit as much as your own, documentation included — makes `test-shadow`
+refuse the entire checkout, covering every selection, not just those touching the
+changed files. Treat the target as a single-participant tool: commit or stash all
+work, run it alone, then resume. The refusal is deliberate — a selection grading a
+tree that was never committed would report on a revision that does not exist.
+
+The published `command` is the exact run. A host selection's line is replayable
+verbatim in PowerShell: `COVERAGE_FILE` is assigned first
+(`${env:COVERAGE_FILE}='…'; uv run …`) and every argument is quoted for that shell.
+It carries the same `env` and `argv` the runner applies, so the printed line and the
+executed one cannot drift. The former POSIX `KEY=value cmd` form is not a PowerShell
+command and is no longer published.
 
 An unresolved scope returns **`full-required`** and exits `2`, running nothing:
 an unknown path, a missing merge base, an empty changed-path set, or a
@@ -424,6 +468,12 @@ cross-cutting change (`tests/conftest.py`, `tests/test_config.py`, the root
 `package.json` and `package-lock.json`, or anything under `docker/**`,
 `src/mkobi/**`, `alembic/**`, `frontend/**`). Add a reviewed entry to
 `$ShadowSelections` in `Makefile.ps1` when a new module earns a lane.
+
+The exit codes are therefore: **0** the plan was printed (and, without `--plan`,
+every selection succeeded), **2** unresolved scope, **3** checkout-binding refusal,
+otherwise the first failing selection's own non-zero code. Hosted adoption and
+representative paired outcomes are not yet evidenced, and the plan's
+`evidence_status` says so.
 
 ### Complete and integration checks
 
