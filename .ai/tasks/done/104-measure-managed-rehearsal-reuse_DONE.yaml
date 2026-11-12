@@ -1,4 +1,55 @@
+id: '104'
+title: Measure reuse of owned managed rehearsal observations
 status: done
+status_note: >-
+  The dispatched text carried `status: pending`; the task moved todo -> done.
+  That line is kept verbatim inside `original_requirements` and is the only
+  contract line whose meaning changed.
+original_requirements:
+  preserved_verbatim: true
+  restored_from: 'git show 9afa8a1e^:.ai/tasks/todo/104-measure-managed-rehearsal-reuse.yaml'
+  restored_by: Implementor (Kilo), 2026-11-12 — batch-4 Validator Required Fix 1
+  restoration_note: >-
+    The pre-move contract is reproduced below, indented by two spaces and otherwise
+    byte-identical. The `id`, `title` and `status` keys also appear at top level;
+    inside this block they are the dispatched values and are history. The
+    `files:` list below is the dispatched contract; see `files_correction` for the
+    actual changed paths.
+  id: '104'
+  title: Measure reuse of owned managed rehearsal observations
+  status: pending
+  roadmap_milestone: TQ-03
+  priority: high
+  depends_on: ['100', '101']
+  source_reference: .ai/audit/tests/08-test-improvement-plan.md
+  source_section: Phase 3C
+  description: >
+    Test whether the read-only assertions can share a completed real
+    rehearsal without sharing mutable behavior or changing individual
+    test selection. Keep the reconciliation mutation independent.
+  files:
+    - path: tests/dashboard_packages/test_theiss_v2_managed_batch_rehearsal.py
+  acceptance_criteria:
+    - Every selected case still executes the same assertions against live owned state and can run by itself.
+    - Mutable reconciliation remains independently provisioned, and snapshots are detached per case.
+    - Cleanup works after setup and assertion failures and affects only owned resources.
+    - TQ-03 evidence reports matched baseline and candidate timings, with outcome and selection parity before promotion.
+  files_correction:
+    attributed_to: Implementor (Kilo), 2026-11-12 — batch-4 Validator Required Fix 1
+    actual_changed_paths:
+      - path: tests/dashboard_packages/test_theiss_v2_managed_batch_rehearsal.py
+        note: In the dispatched contract.
+      - path: docs/06-backend/testing.md
+        note: >-
+          Not in the dispatched contract. Added because rule 14 (documentation stays
+          current) names docs/06-backend/testing.md as the documented home for the
+          suite's testing behavior; the read-only-observation note belongs there.
+      - path: .ai/tasks/done/104-measure-managed-rehearsal-reuse_DONE.yaml
+        note: The record itself (todo -> done rename).
+    justification: >-
+      Rule 14 — the testing doc is the documented home for this behavior, so the
+      documentation change is part of the delivery, not scope creep. The contract's
+      `files:` list was reconciled after the fact.
 completed: '2026-11-12'
 implemented_by: Implementor (Kilo)
 evidence_addendum:

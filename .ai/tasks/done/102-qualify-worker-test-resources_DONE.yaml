@@ -74,9 +74,49 @@ evidence_addendum:
     - command: >-
         broker check: `redis-cli --scan --pattern mkobi_test_*` returned nothing
         and `llen rq:queue:default` was 0 after the runs
-      result: clean
+      result: >
+        Queues clean, results retained. Corrected below (corrections.broker_cleanup_precision):
+        the QUEUES are clean, but RQ keeps one permanent rq:finished:<id> result key
+        per run, so the scan does not return nothing and this "clean" claim as
+        originally worded is not reproducible.
   unchanged: >
     src/mkobi/core/task_queue.py (production queue name) unchanged; per-run
     database (bidb_test_<token><worker_id>) and staging root
     (mkobi_test_uploads_<token>) unchanged; foreign mkobi-test-tqpilot-* stack
     not touched.
+corrections:
+  attributed_to: Implementor (Kilo), 2026-11-12 — from the batch-4 Validator report (.ai/tmp/validate-batch4-096-104.md)
+  files_correction:
+    supersedes: the `files:` list above
+    actual_changed_paths_from_commit: 'git show --stat c401142a'
+    missing_from_contract:
+      - path: tests/test_task_queue.py
+        note: >
+          The lane and the three ownership tests live here; the task cannot deliver
+          without touching it. Delivered as required; the contract was stale.
+      - path: docs/06-backend/testing.md
+        note: >
+          Rule 14 (documentation stays current): this doc is the documented home for
+          the suite's testing behavior, so the testing note belongs there.
+    unchanged_from_contract:
+      - path: tests/conftest.py
+    justification: >-
+      Rule 14 — the testing doc and the command SSOT are the documented homes for
+      this behavior, so the documentation change is part of the delivery. The contract's
+      `files:` list omitted tests/test_task_queue.py and docs/06-backend/testing.md
+      and was reconciled after the fact.
+  broker_cleanup_precision:
+    supersedes_claim: >-
+      The earlier verification line said `redis-cli --scan --pattern mkobi_test_*`
+      returned nothing. That wording is corrected here.
+    corrected_claim: >-
+      The QUEUES are clean: no pending jobs and no mkobi_test_* queue keys remain
+      (rq:queue:default is not drained and its backlog is untouched; no
+      rq:job:<id> leaked). RQ nevertheless retains one rq:finished:<queue> result key
+      per run BY DESIGN (the Validator observed 11 permanent
+      rq:finished:mkobi_test_<token> keys, TTL = -1). These are bounded, per-run-keyed
+      and do not break isolation, but the broker is not literally empty afterwards.
+    justification: >-
+      _drain_owned_jobs deletes rq:job:<id> and rq:results:<id>; RQ 2.9 records the
+      outcome in rq:finished:<queue>, which nothing removes. The claim is restated
+      to match observable state rather than the ideal state.

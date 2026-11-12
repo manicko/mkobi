@@ -139,3 +139,26 @@ evidence_addendum:
   unchanged: >
     test, test-all, test-fresh and test-select are unchanged; src/mkobi/** is
     untouched; no test module was edited to accommodate the runner.
+corrections:
+  attributed_to: Implementor (Kilo), 2026-11-12 — from the batch-4 Validator report (.ai/tmp/validate-batch4-096-104.md)
+  files_correction:
+    supersedes: the `files:` list above
+    actual_changed_paths_from_commit: 'git show --stat 8b149cc1'
+    missing_from_contract:
+      - path: docs/06-backend/testing.md
+        note: >
+          Rule 14 (documentation stays current): the testing doc is the documented
+          home for the runner's host/container routing and its advisory status.
+      - path: .kilo/rules/commands.md
+        note: >
+          The command SSOT; the new `test-shadow` target must be documented where the
+          project's commands are defined.
+    unchanged_from_contract:
+      - path: Makefile.ps1
+      - path: tests/test_makefile_test_shadow.py
+      - path: .ai/context/commands.md
+    justification: >-
+      Rule 14 — the testing doc and the command SSOT are the documented homes for
+      this behavior, so the two documentation changes are part of the delivery. The
+      contract's `files:` list omitted docs/06-backend/testing.md and
+      .kilo/rules/commands.md and was reconciled after the fact.
