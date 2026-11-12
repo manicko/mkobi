@@ -3,7 +3,7 @@ title: Fix admin graph access verification under suite ordering
 roadmap_milestone: D01/V01
 type: implementation
 executor: DeepSeek V4.1 Flash
-status: done-pending-059-recheck
+status: done
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/41-theiss-batch-2-acceptance.md
@@ -166,3 +166,23 @@ follow_up_059:
       acceptance is conclusively recheck-confirmed; its promotion depends on 059 passing
       every gate. See 059 -> final_gate_22c8c7e7.
 
+
+  recheck_by_059_a911e54b:
+    recorded_by: Implementor (task 059, gate on a911e54b)
+    recorded_at: '2026-11-12T11:09:12Z'
+    rechecked_revision: a911e54b126df8d767d8b6bda6b4d35a1195eb1a
+    result: CONFIRMED
+    evidence:
+      full_run_1: '3170 passed, 13 skipped, 1 deselected, 0 failed in 1566.40s (0:26:06), exit 0 (shared the host with a concurrent pytest).'
+      full_run_2: '3170 passed, 13 skipped, 1 deselected, 0 failed in 1443.19s (0:24:03), exit 0 (quiet host).'
+      prefix_ordering: >-
+        .\Makefile.ps1 test-select tests/dashboard_packages
+        "tests/test_accessible_dashboard_filter.py::TestGraphsListAccessScope::test_admin_role_caller_sees_every_graph"
+        -q -p no:randomly: 1237 passed, 3 skipped, 1 deselected in 774.21s, exit 0.
+      gate_outcome: 'task 059 final gate PASS on this candidate.'
+    placement: >-
+      PROMOTED to done/. The 059 gate passed every gate on a911e54b, including three
+      consecutive green full frontend runs, so the condition that held 093 in todo/ is met.
+      d8117951 (the follow-up fix) has now held across five candidate revisions: 10 green full
+      backend runs in total, with the ordering case green every time and the intermittent
+      failure unreproduced since the fix.

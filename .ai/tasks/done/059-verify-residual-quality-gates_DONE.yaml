@@ -3,7 +3,7 @@ title: Independently verify the recovered quality gates
 roadmap_milestone: D01/V01
 type: verification
 executor: Codex
-status: blocked
+status: done
 blocked_by: ['093', '094', '095']
 priority: high
 depends_on: ['048', '049', '050', '051', '052', '053', '054', '055', '056', '057', '068', '081', '085', '086', '088', '089', '090', '091', '092', '093', '094', '095']
@@ -692,3 +692,115 @@ final_gate_22c8c7e7:
     "all three must be green", so quality acceptance stays open. Nothing was changed to make
     the gate pass: 059 and 093 both remain in todo/, 093 still done-pending-059-recheck, and
     no task file was moved or committed.
+
+final_gate_a911e54b:
+  recorded_by: Implementor (task 059, final gate on a911e54b)
+  recorded_at: '2026-11-12T11:09:12Z'
+  candidate_revision: a911e54b126df8d767d8b6bda6b4d35a1195eb1a
+  candidate_note: >-
+    a911e54b gives every async frontend file whose measured in-gate maximum was >= 1404 ms
+    a file-level SUITE_TIMEOUT_MS = 8_000 (17 files, worst case 5369 ms, 1.49x headroom).
+    The 15 s calendar and 80 s heavy-view per-case constants stay and win where set, and the
+    global testTimeout stays removed so neither layer can shadow the other. No assertion,
+    mock or coverage threshold changed (verified from the diff).
+  environment:
+    dev_stack: mkobi up and healthy
+    test_stack: mkobi-test up and healthy
+    concurrent_runs: >-
+      Another agent's plain pytest (MKOBI_TEST_RUN_ID=17ae6af4) was running when backend run 1
+      started. It was left alone; its database dropped when it exited. Backend run 1 therefore
+      took 1566.40s against 1443.19s for the quiet run 2. All three fe-test runs were taken with
+      no concurrent pytest container and with CPU load 8%.
+  gates:
+    - name: full backend suite (run 1, shared the host with a concurrent pytest)
+      command: .\Makefile.ps1 test -q
+      result: PASS
+      counts: 3170 passed, 13 skipped, 1 deselected, 0 failed
+      elapsed: 1566.40s (0:26:06)
+      exit: 0
+      log: .ai/tmp/059e-full-run1.log
+    - name: full backend suite (run 2, quiet host)
+      command: .\Makefile.ps1 test -q
+      result: PASS
+      counts: 3170 passed, 13 skipped, 1 deselected, 0 failed
+      elapsed: 1443.19s (0:24:03)
+      exit: 0
+      log: .ai/tmp/059e-full-run2.log
+      note: 'The intermittent 093 failure appears in neither run.'
+    - name: 093 ordering case - dashboard_packages prefix then the filter test
+      command: .\Makefile.ps1 test-select tests/dashboard_packages "tests/test_accessible_dashboard_filter.py::TestGraphsListAccessScope::test_admin_role_caller_sees_every_graph" -q -p no:randomly
+      result: PASS
+      counts: 1237 passed, 3 skipped, 1 deselected
+      elapsed: 774.21s (0:12:54)
+      exit: 0
+      log: .ai/tmp/059e-093-prefix.log
+    - name: 094/095 surface - installed_release or wheelhouse
+      command: .\Makefile.ps1 test-select -k "installed_release or wheelhouse" -q
+      result: PASS
+      counts: 224 passed, 2960 deselected (224 expected)
+      elapsed: 64.62s
+      exit: 0
+    - name: 095 surface - bootstrap
+      command: .\Makefile.ps1 test-select -k bootstrap -q
+      result: PASS
+      counts: 14 passed, 3170 deselected (14 expected)
+      elapsed: 41.54s
+      exit: 0
+    - name: lint
+      command: .\Makefile.ps1 lint
+      result: PASS
+      detail: 'All checks passed!'
+      exit: 0
+    - name: typecheck
+      command: .\Makefile.ps1 typecheck
+      result: PASS
+      detail: 'Success: no issues found in 144 source files (strictness unchanged)'
+      exit: 0
+    - name: frontend lint
+      command: .\Makefile.ps1 fe-lint
+      result: PASS
+      detail: 'eslint . - exit 0'
+      elapsed: 42s
+    - name: frontend build
+      command: npm --prefix frontend run build
+      result: PASS
+      detail: 'tsc -b && vite build - built in 8.65s, exit 0'
+    - name: frontend tests (required run 1 of 3)
+      command: .\Makefile.ps1 fe-test
+      result: PASS
+      counts: 1182 passed, 73 files, 0 failed
+      elapsed: 145.14s
+      exit: 0
+      log: .ai/tmp/059e-fe-test-run1.log
+    - name: frontend tests (required run 2 of 3)
+      command: .\Makefile.ps1 fe-test
+      result: PASS
+      counts: 1182 passed, 73 files, 0 failed
+      elapsed: 132.29s
+      exit: 0
+      log: .ai/tmp/059e-fe-test-run2.log
+    - name: frontend tests (required run 3 of 3)
+      command: .\Makefile.ps1 fe-test
+      result: PASS
+      counts: 1182 passed, 73 files, 0 failed
+      elapsed: 122.07s
+      exit: 0
+      log: .ai/tmp/059e-fe-test-run3.log
+      note: 'Three consecutive green full frontend runs with no concurrent pytest and CPU load 8% - the evidence earlier attempts could not produce.'
+  leftover_state_proof:
+    bidb_test_databases: 0
+    bidb_test_detail: 'set is bidb_test, postgres, template0, template1'
+    bootstrap_containers: 'none (`docker ps -a --filter name=mkobi-release-bootstrap-` empty)'
+    disposable_projects: 'none (mkobi-082/088/candidate/stage/probe empty)'
+    test_app_run_containers: 'none after the gate'
+    dev_stack: 'mkobi up and healthy'
+    test_stack: 'mkobi-test up and healthy'
+    foreign_projects: 'mko-bazuna-* (5 containers) and qdrant still up; never touched'
+  verdict: PASS
+  verdict_reason: >-
+    Both full backend runs are green (3170 / 13 skipped / 0 failed each), all three required
+    full frontend runs are green (1182 / 1182 each at 145.14s, 132.29s and 122.07s), the 093
+    ordering case is green, both 094/095 surfaces match their expected selections (224 and 14),
+    and lint, typecheck, fe-lint and the frontend build all pass. Leftover state is clean.
+    Both suites exited successfully at least twice with nonzero collection, so every gate in
+    pass_criteria is satisfied on one candidate. Task 059 is done.
