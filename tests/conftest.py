@@ -1,5 +1,6 @@
 """Common fixtures for tests."""
 import os
+import re
 import tempfile
 from collections.abc import AsyncIterator, Callable, Coroutine
 from pathlib import Path
@@ -7,34 +8,50 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
 from sqlalchemy.pool import NullPool
 
+_WORKER_ID_PATTERN = re.compile(r"gw[0-9]+\Z")
+_POSTGRES_IDENTIFIER_MAX_BYTES = 63
+
+
+def _resolve_run_token(explicit_token: str | None) -> str:
+    """Validate an explicit token before it can name any test resource."""
+    if explicit_token is None:
+        return uuid4().hex[:8]
+    if not explicit_token.isascii() or not explicit_token.isalnum():
+        raise ValueError("MKOBI_TEST_RUN_ID must contain only ASCII letters and digits.")
+    if _WORKER_ID_PATTERN.search(explicit_token.lower()):
+        raise ValueError("MKOBI_TEST_RUN_ID cannot end with an xdist worker identifier.")
+    return explicit_token
+
 
 def _get_worker_suffix() -> str:
     """Return an xdist worker segment or an empty segment for the controller."""
     worker_id = os.environ.get("PYTEST_XDIST_WORKER", "")
-    if worker_id:
-        return f"_{worker_id}"
-    return ""
+    if not worker_id:
+        return ""
+    if not _WORKER_ID_PATTERN.fullmatch(worker_id):
+        raise ValueError("PYTEST_XDIST_WORKER must use the local xdist form gw<number>.")
+    return f"_{worker_id}"
 
 
 # Resolve ownership once at import. A caller-supplied run token can be shared
 # by the controller and workers, so each worker appends its own segment.
-RUN_TOKEN = os.environ.get("MKOBI_TEST_RUN_ID") or uuid4().hex[:8]
+RUN_TOKEN = _resolve_run_token(os.environ.get("MKOBI_TEST_RUN_ID"))
 WORKER_SUFFIX = _get_worker_suffix()
 
 
-def _compute_test_db_name() -> str:
+def _compute_test_db_name(run_token: str, worker_suffix: str) -> str:
     """Compute this process's isolated test database name.
 
     The name is ``bidb_test_`` plus a per-run token plus the xdist worker id.
     The run token comes from ``MKOBI_TEST_RUN_ID`` when the caller supplies one
-    (never sanitised - an invalid token must fail the starter's name guard
-    loudly rather than be silently repaired), otherwise from a fresh uuid4.
+    (validated at import), otherwise from a fresh uuid4.
     The worker id is concatenated into the same single token with its leading
     underscore stripped, never joined with ``_``: the production guard accepts
     exactly one optional ``_[A-Za-z0-9]+`` segment, so a second segment would
@@ -51,20 +68,29 @@ def _compute_test_db_name() -> str:
     the teardown guard proves only that this process created the database, not
     that it is the sole user. Give concurrent runs distinct tokens.
     """
-    run_token = RUN_TOKEN
-    worker_id = WORKER_SUFFIX.lstrip("_")
-    return f"bidb_test_{run_token}{worker_id}"
+    database_name = f"bidb_test_{run_token}{worker_suffix.removeprefix('_')}"
+    if len(database_name) > _POSTGRES_IDENTIFIER_MAX_BYTES:
+        raise ValueError("The test database name exceeds PostgreSQL's 63-byte limit.")
+    return database_name
+
+
+def _staging_directory_name(run_token: str, worker_suffix: str) -> str:
+    """Keep tokens distinct on case-insensitive staging filesystems."""
+    if run_token != run_token.lower():
+        # The marker cannot occur in a raw token and separates the encodings.
+        run_token = f"_{run_token.encode('ascii').hex()}"
+    return f"mkobi_test_uploads_{run_token}{worker_suffix}"
 
 
 # Resolved once at import time; reused by the hook and every fixture below.
-TEST_DB_NAME = _compute_test_db_name()
+TEST_DB_NAME = _compute_test_db_name(RUN_TOKEN, WORKER_SUFFIX)
 
 # Per-run root for every upload staging path the harness resolves. It lives in
 # the system temp directory, so it is scratch space by construction and never
 # the developer's real application directories. The session-end sweep and every
 # upload test read paths under it, which is what stops a host-side pytest run
 # from deleting files the running dev app staged for upload.
-TEST_RUN_ROOT = Path(tempfile.gettempdir()) / f"mkobi_test_uploads_{RUN_TOKEN}{WORKER_SUFFIX}"
+TEST_RUN_ROOT = Path(tempfile.gettempdir()) / _staging_directory_name(RUN_TOKEN, WORKER_SUFFIX)
 
 # Per-run broker queue the real-broker tests enqueue onto. The production queue
 # name (`DEFAULT_QUEUE_NAME`) is shared by every process on the broker, so a
@@ -747,7 +773,7 @@ async def setup_test_database() -> AsyncIterator[str]:
 
 
 @pytest.fixture(scope="session")
-async def async_test_engine(setup_test_database):
+async def async_test_engine(setup_test_database: str) -> AsyncIterator[AsyncEngine]:
     """Fixture for creating async test DB engine.
     
     Uses NullPool to prevent connection pooling issues in tests:
@@ -757,7 +783,7 @@ async def async_test_engine(setup_test_database):
     - Reduces intermittent CI failures
     """
     engine = create_async_engine(
-        TEST_ASYNC_DB_URL,
+        setup_test_database,
         echo=False,
         pool_pre_ping=True,
         poolclass=NullPool,

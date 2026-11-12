@@ -11,6 +11,8 @@ Tests:
 import logging
 import os
 import re
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -532,6 +534,91 @@ class TestUploadSettings(TestSettingsBase):
         assert not resolved.startswith(str(TEST_RUN_ROOT))
         assert Path(resolved).is_absolute()
         assert not resolved.endswith("data/tmp_uploads")
+
+
+class TestHarnessRunToken:
+    """The harness rejects ambiguous resource identities before setup."""
+
+    @pytest.mark.parametrize("token", ["", "../outside", "a/b", "a\\b", "a_b", "é1"])
+    def test_explicit_token_requires_ascii_alphanumeric(self, token: str) -> None:
+        from tests import conftest as harness
+
+        with pytest.raises(ValueError, match="only ASCII letters and digits"):
+            harness._resolve_run_token(token)
+
+    def test_worker_database_cannot_be_named_by_a_serial_token(self) -> None:
+        from tests import conftest as harness
+
+        token = harness._resolve_run_token("Case")
+        assert harness._compute_test_db_name(token, "_gw0") == "bidb_test_Casegw0"
+        assert harness._compute_test_db_name(token, "") == "bidb_test_Case"
+        for collision in ("Casegw0", "CaseGW0", "Casegw42"):
+            with pytest.raises(ValueError, match="cannot end with an xdist worker"):
+                harness._resolve_run_token(collision)
+
+    def test_generated_token_keeps_its_eight_hex_digit_form(self) -> None:
+        from tests import conftest as harness
+
+        assert re.fullmatch("[0-9a-f]{8}", harness._resolve_run_token(None))
+
+    @pytest.mark.parametrize("worker_suffix", ["", "_gw0"])
+    def test_staging_names_distinguish_case_insensitive_tokens(
+        self, worker_suffix: str
+    ) -> None:
+        from tests import conftest as harness
+
+        assert harness._staging_directory_name("case", worker_suffix) == (
+            f"mkobi_test_uploads_case{worker_suffix}"
+        )
+        tokens = ("case", "Case", "CASE", "43617365")
+        names = {
+            harness._staging_directory_name(token, worker_suffix).casefold()
+            for token in tokens
+        }
+        assert len(names) == len(tokens)
+
+    @pytest.mark.parametrize("worker_suffix", ["", "_gw0", "_gw10"])
+    def test_database_length_counts_the_worker_suffix(self, worker_suffix: str) -> None:
+        from tests import conftest as harness
+
+        token = "a" * (63 - len("bidb_test_") - len(worker_suffix.removeprefix("_")))
+        assert len(harness._compute_test_db_name(token, worker_suffix)) == 63
+        with pytest.raises(ValueError, match="63-byte limit"):
+            harness._compute_test_db_name(token + "a", worker_suffix)
+
+    @pytest.mark.parametrize(
+        ("token", "worker_id", "error"),
+        [
+            ("../outside", "", "only ASCII letters and digits"),
+            ("casegw0", "", "cannot end with an xdist worker"),
+            ("a" * 51, "gw0", "63-byte limit"),
+            ("case", "named", "must use the local xdist form"),
+        ],
+    )
+    def test_harness_rejects_invalid_identity_before_creating_staging(
+        self, tmp_path: Path, token: str, worker_id: str, error: str
+    ) -> None:
+        env = {
+            **os.environ,
+            "MKOBI_TEST_RUN_ID": token,
+            "PYTEST_XDIST_WORKER": worker_id,
+            "TMPDIR": str(tmp_path),
+            "TEMP": str(tmp_path),
+            "TMP": str(tmp_path),
+        }
+        result = subprocess.run(
+            [sys.executable, "-c", "import runpy; runpy.run_path('tests/conftest.py')"],
+            cwd=_REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+
+        assert result.returncode != 0
+        assert error in result.stderr
+        assert not list(tmp_path.iterdir())
 
 
 class TestUploadSweepContainment:
