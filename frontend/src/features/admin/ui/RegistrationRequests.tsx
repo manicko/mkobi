@@ -2,7 +2,10 @@ import { useState, useMemo, useCallback } from 'react'
 import { DataGrid, GridActionsCellItem, type GridRenderCellParams } from '@mui/x-data-grid'
 import type { GridColDef } from '@mui/x-data-grid'
 import { Box, Chip, Dialog, DialogTitle, DialogContent, DialogContentText, DialogActions, Button, Typography } from '@mui/material'
-import { Check as ApproveIcon, Close as RejectIcon } from '@mui/icons-material'
+// Deep imports, not the `@mui/icons-material` barrel: the barrel resolves every
+// icon module and costs ~100 s of test-module graph in this environment.
+import ApproveIcon from '@mui/icons-material/Check'
+import RejectIcon from '@mui/icons-material/Close'
 import { getRegistrationRequests, approveRequest, rejectRequest, retrieveTempPassword } from '../api/adminApi'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ConfirmDialog } from '../../../shared/components/ConfirmDialog'

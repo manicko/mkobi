@@ -17,7 +17,12 @@ import {
   MenuItem,
   Alert,
 } from '@mui/material'
-import { Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon, ManageAccounts as AccessIcon } from '@mui/icons-material'
+// Deep imports, not the `@mui/icons-material` barrel: the barrel resolves every
+// icon module and costs ~100 s of test-module graph in this environment.
+import AddIcon from '@mui/icons-material/Add'
+import EditIcon from '@mui/icons-material/Edit'
+import DeleteIcon from '@mui/icons-material/Delete'
+import AccessIcon from '@mui/icons-material/ManageAccounts'
 import { getDashboardsAdmin, createDashboard, updateDashboard, deleteDashboard } from '../api/adminApi'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useConfirmDialog } from '../../../shared/hooks/useConfirmDialog'

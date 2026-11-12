@@ -26,7 +26,9 @@
  */
 
 import { Paper, Stack, Typography, Chip, IconButton, Tooltip } from '@mui/material'
-import { FileDownload as DownloadIcon } from '@mui/icons-material'
+// Deep import, not the `@mui/icons-material` barrel: the barrel resolves every
+// icon module and costs ~100 s of test-module graph in this environment.
+import DownloadIcon from '@mui/icons-material/FileDownload'
 import type {
   PackageChartDefinition,
 } from '../../../../shared/types/api.types'

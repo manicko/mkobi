@@ -2,7 +2,10 @@ import { useState, useMemo, useCallback } from 'react'
 import { DataGrid, GridActionsCellItem, type GridRowId, type GridRenderCellParams } from '@mui/x-data-grid'
 import type { GridColDef, GridRowClassNameParams } from '@mui/x-data-grid'
 import { Box, Dialog, DialogTitle, DialogContent, DialogContentText, DialogActions, Button } from '@mui/material'
-import { Delete as DeleteIcon, Key as ResetPasswordIcon } from '@mui/icons-material'
+// Deep imports, not the `@mui/icons-material` barrel: the barrel resolves every
+// icon module and costs ~100 s of test-module graph in this environment.
+import DeleteIcon from '@mui/icons-material/Delete'
+import ResetPasswordIcon from '@mui/icons-material/Key'
 import { getUsers, changeUserRole, deleteUser, resetUserPassword, retrieveTempPassword } from '../api/adminApi'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useConfirmDialog } from '../../../shared/hooks/useConfirmDialog'
