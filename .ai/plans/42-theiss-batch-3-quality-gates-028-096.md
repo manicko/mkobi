@@ -406,3 +406,13 @@ Runnable scope delivered in this session: **093, 094, 095, 059**. 082 awaits a c
 | 059 | `35a2518d` | Gate green: backend 3170/13/0 twice, frontend 1182/1182 three times, lint/typecheck/build clean. |
 
 Supporting commits outside the task set: `ceccac84` (barrel import, 384 s → 109 s), `8d747543` / `c2868c85` / `22c8c7e7` / `a911e54b` (frontend budgets).
+
+## 9. Post-gate integration events
+
+Another agent's commit `f4a44139` landed **after** the gate and removed `_admin_token` from the hardened stage module while the 082 targets module still imported it, breaking collection of `tests/dashboard_packages`. Repaired in `fe2b9c39` (targets adapted to the `stage_actor` contract; the 093 teardown and all assertions preserved). `f4a44139` + `fe2b9c39` are a single revert unit.
+
+The docs pass then found three accuracy defects in the 095 surface — the `dash` test parsed the whole block instead of the settle tail, a parity docstring contradicted its code, and a source docstring described a non-existent `--filter` — plus two wrong figures in the docs. Fixed and committed in `7e90d5b1`; the earlier claim that dash rejects `&& exit` was itself wrong (a CRLF artifact), and the docs now record the forms dash genuinely rejects.
+
+Final integration check on `7e90d5b1`: collection 3184 items with no errors; full backend suite 3170 / 13 skipped / 1 deselected / 0 failed; frontend 1181/1181 (the 1182 → 1181 delta is another agent's `e6e3086a`, which also raised coverage); `-k "installed_release or wheelhouse"` 229; `-k bootstrap` 14; lint and typecheck clean; no leftover containers or disposable projects. One orphan `bidb_test_6feb761e` from `f4a44139` was dropped.
+
+**Open, non-blocking, not owned by this batch:** D-3 (Codex must review the production-affecting frontend commits), R-1 (the hardened `live_db_override` can skip the session-end drop, leaving an orphan test database), R-2 (one `testing.md` paragraph still frames the settle as a single conditional removal).
