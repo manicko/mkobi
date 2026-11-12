@@ -1,13 +1,16 @@
 """Durable batch transitions are exercised with independent root sessions."""
 
 import asyncio
-from datetime import date, timedelta
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import delete, func, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mkobi.config import ManagedBatchSettings
 from mkobi.db.models.dashboard import Dashboard
@@ -37,6 +40,53 @@ from mkobi.models.ingestion_batch import (
 from tests.dashboard_packages import test_package_lifecycle as lifecycle
 
 package_env = lifecycle.package_env
+
+
+@asynccontextmanager
+async def _blocked_contender[ResultT](
+    maker: async_sessionmaker[AsyncSession],
+    holder: AsyncSession,
+    contender: AsyncSession,
+    operation: Callable[[], Awaitable[ResultT]],
+) -> AsyncIterator[asyncio.Future[ResultT]]:
+    """Yield after a third PostgreSQL connection observes the expected blocker."""
+    holder_pid = await holder.scalar(select(func.pg_backend_pid()))
+    contender_pid = await contender.scalar(select(func.pg_backend_pid()))
+    assert holder_pid is not None and contender_pid is not None
+    assert holder_pid != contender_pid
+    pending = asyncio.ensure_future(operation())
+    try:
+        async with maker() as observer:
+            try:
+                async with asyncio.timeout(5):
+                    while True:
+                        if pending.done():
+                            await pending
+                            pytest.fail("The contender completed before blocking")
+                        blockers = await observer.scalar(
+                            select(func.pg_blocking_pids(contender_pid))
+                        )
+                        if blockers is not None and holder_pid in blockers:
+                            break
+                        await asyncio.sleep(0.01)
+            except TimeoutError:
+                pytest.fail(
+                    f"PostgreSQL did not report {contender_pid} blocked by {holder_pid}"
+                )
+        yield pending
+    finally:
+        if not pending.done():
+            pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+
+
+async def _wait_for_database_deadline(
+    maker: async_sessionmaker[AsyncSession], deadline: datetime,
+) -> None:
+    """Wait until the database clock reaches the old committed lease deadline."""
+    async with maker() as observer, asyncio.timeout(5):
+        while not await observer.scalar(select(func.clock_timestamp() >= deadline)):
+            await asyncio.sleep(0.01)
 
 
 @pytest.fixture
@@ -160,22 +210,19 @@ async def test_two_sessions_claim_exactly_once(batch_case):
     maker, repo, admission, settings = batch_case
     async with maker() as first, maker() as second:
         winner = await repo.claim_execution(admission.id, 1, settings, first)
-        task = asyncio.create_task(
-            repo.claim_execution(admission.id, 1, settings, second)
-        )
-        try:
-            await asyncio.sleep(0.03)
-            assert not task.done()
+        assert winner is not None
+        async with _blocked_contender(
+            maker, first, second,
+            lambda: repo.claim_execution(admission.id, 1, settings, second),
+        ) as task:
             await first.commit()
             assert await asyncio.wait_for(task, 5) is None
             await second.commit()
-        finally:
-            if not task.done():
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
-        assert winner is not None
     async with maker() as db:
-        assert (await repo.get(admission.id, db)).attempts == 1
+        stored = await repo.get(admission.id, db)
+        assert stored is not None
+        assert stored.attempts == 1
+        assert stored.execution_token == winner.token
 
 
 async def test_old_state_observation_cannot_fail_or_requeue_same_generation(batch_case):
@@ -273,44 +320,58 @@ async def test_renewal_defeats_stale_revoke_then_revocation_defeats_late_renewal
 ):
     claim = await claimed(batch_case)
     maker, repo, admission, settings = batch_case
-    async with maker() as observer:
-        stale = observation(await repo.get(admission.id, observer))
     async with maker() as renewer, maker() as reconciler:
-        assert await repo.renew_execution(claim, 300, renewer)
-        task = asyncio.create_task(
-            repo.revoke_and_redeliver(stale, settings, reconciler)
+        old_row = await renewer.scalar(
+            update(Batch)
+            .where(Batch.id == admission.id)
+            .values(lease_deadline=func.clock_timestamp() + timedelta(seconds=2))
+            .returning(Batch)
         )
-        try:
-            await asyncio.sleep(0.03)
+        assert old_row is not None
+        stale = observation(old_row)
+        assert stale.lease_deadline is not None
+        await renewer.commit()
+        assert await repo.renew_execution(claim, 300, renewer)
+        await _wait_for_database_deadline(maker, stale.lease_deadline)
+        async with _blocked_contender(
+            maker, renewer, reconciler,
+            lambda: repo.revoke_and_redeliver(stale, settings, reconciler),
+        ) as task:
             await renewer.commit()
             assert not await asyncio.wait_for(task, 5)
             await reconciler.commit()
-        finally:
-            if not task.done():
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
-    async with maker() as db:
-        await db.execute(
+
+    async with maker() as observer:
+        renewed = await repo.get(admission.id, observer)
+        assert renewed is not None
+        assert renewed.execution_token == claim.token
+        assert renewed.lease_deadline is not None
+        assert renewed.lease_deadline > stale.lease_deadline
+
+    async with maker() as reconciler, maker() as renewer:
+        expired_row = await reconciler.scalar(
             update(Batch)
             .where(Batch.id == admission.id)
             .values(lease_deadline=func.clock_timestamp() - timedelta(seconds=1))
+            .returning(Batch)
         )
-        await db.commit()
-    async with maker() as observer:
-        expired = observation(await repo.get(admission.id, observer))
-    async with maker() as reconciler, maker() as renewer:
-        assert await repo.revoke_and_redeliver(expired, settings, reconciler)
-        task = asyncio.create_task(repo.renew_execution(claim, 300, renewer))
-        try:
-            await asyncio.sleep(0.03)
+        assert expired_row is not None
+        expired = observation(expired_row)
+        # The contender sees the last committed live lease and waits on this lock.
+        async with _blocked_contender(
+            maker, reconciler, renewer,
+            lambda: repo.renew_execution(claim, 300, renewer),
+        ) as task:
+            assert await repo.revoke_and_redeliver(expired, settings, reconciler)
             await reconciler.commit()
             assert not await asyncio.wait_for(task, 5)
             await renewer.commit()
-        finally:
-            if not task.done():
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
     async with maker() as db:
+        stored = await repo.get(admission.id, db)
+        assert stored is not None
+        assert stored.status == State.QUEUED
+        assert stored.generation == 2
+        assert stored.execution_token is None
         assert not await repo.start_member(claim, admission.members[0].id, db)
         assert await repo.claim_execution(admission.id, 1, settings, db) is None
         assert await repo.claim_execution(admission.id, 2, settings, db) is not None
