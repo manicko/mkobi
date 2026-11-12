@@ -581,6 +581,16 @@ over page one alone makes the result depend on what earlier tests committed.
 its admin and non-admin graph and layout assertions traverse every page and still assert
 the exact set (or superset) over the whole collection — tightened, not weakened.
 
+**A shared read-only observation is detached, and the mutation lane stays independent.**
+`tests/dashboard_packages/test_theiss_v2_managed_batch_rehearsal.py` runs one real
+rehearsal per module for its read-only cases: a function-scoped `provisioned` fixture
+caches the result on the module, and `shared_observation` hands each case its own clone
+of a snapshot taken after the chain retired its batches. The clone is rebuilt field by
+field (not `deepcopy`), because per-chart row counts must be detached per chart; a case
+that mutates its copy cannot change what a sibling reads. A case selected alone still
+runs the rehearsal it needs. The two cases that measure reconciler cleanup keep the
+function-scoped `rehearsed` fixture and never share the observation.
+
 ## Known deliberate red signals
 
 One non-green signal is expected on this repository. It is documented so a

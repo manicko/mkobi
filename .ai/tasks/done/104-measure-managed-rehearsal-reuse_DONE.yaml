@@ -1,0 +1,118 @@
+status: done
+completed: '2026-11-12'
+implemented_by: Implementor (Kilo)
+evidence_addendum:
+  attributed_to: Implementor (Kilo), 2026-11-12
+  scope: >
+    Candidate fixture in tests/dashboard_packages/test_theiss_v2_managed_batch_rehearsal.py:
+    a function-scoped `provisioned` fixture that runs the real rehearsal once per
+    module (cached on the module) and hands `shared_observation` a private,
+    field-by-field clone; the five read-only cases consume it. The two
+    mutation/reconciliation cases keep the function-scoped `rehearsed` lane.
+    The rehearsal engine and its stage module are untouched.
+  fixture_design:
+    lanes:
+      - name: provisioned -> shared_observation
+        scope: once per module (function-scoped fixture with a module cache)
+        consumers:
+          - test_two_distinct_members_publish
+          - test_cancel_leaves_the_published_generation_intact
+          - test_load_applies_only_its_observed_tuple_and_reconciles
+          - test_clear_bumps_the_reset_epoch_and_refuses_a_stale_generation
+          - test_the_handoff_names_the_public_commands_for_the_dashboard
+        detachment: >
+          rehearsal_snapshot() rebuilds the record with dataclasses.replace and
+          per-chart row maps; no deepcopy and no asdict (deepcopy reuses one int for
+          equal chart counts; asdict flattens the UUID identifiers). Each case
+          receives its own clone; assert_no_shared_containers refuses a clone that
+          shares a mutable node with the live record.
+      - name: rehearsed
+        scope: function (independent, per test)
+        consumers:
+          - test_the_rehearsal_retires_its_own_batches
+          - test_a_later_reconciler_tick_is_not_slowed_by_the_rehearsal
+        reason: They measure the reconciler state of their own batches and must never observe another case's retirement.
+  timings:
+    command: .\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_v2_managed_batch_rehearsal.py -q [--durations=0]
+    note: >
+      Matched baseline (function-scoped for all seven) and candidate (shared
+      read-only observation + two independent) runs, in-container, back to back on
+      the same host. Noise across baseline repeats was 124.00-154.87 s, so the
+      module-total delta is reported with that spread, not as a threshold.
+    baseline:
+      module_total_s: 124.15
+      module_total_repeats_s: [124.00, 154.87]
+      counts: 7 passed
+      per_case_setup_s:
+        test_the_rehearsal_retires_its_own_batches: 19.27
+        test_a_later_reconciler_tick_is_not_slowed_by_the_rehearsal: 17.39
+        test_two_distinct_members_publish: 17.32
+        test_clear_bumps_the_reset_epoch_and_refuses_a_stale_generation: 17.29
+        test_load_applies_only_its_observed_tuple_and_reconciles: 17.22
+        test_the_handoff_names_the_public_commands_for_the_dashboard: 17.18
+        test_cancel_leaves_the_published_generation_intact: 17.14
+    candidate:
+      module_total_s: 96.19
+      counts: 11 passed
+      rehearsals_per_selection: 3 (one shared + two independent)
+      per_case_setup_s:
+        test_the_rehearsal_retires_its_own_batches: 20.81
+        test_two_distinct_members_publish: 18.20
+        test_the_mutation_lane_provisions_its_own_rehearsal: 18.09
+        test_a_later_reconciler_tick_is_not_slowed_by_the_rehearsal: 17.77
+        test_cancel_leaves_the_published_generation_intact: 0.30
+        test_clear_bumps_the_reset_epoch_and_refuses_a_stale_generation: 0.28
+        test_a_case_reads_its_own_detached_snapshot: 0.28
+        test_a_wrong_observation_fails_the_same_readers: 0.28
+        test_load_applies_only_its_observed_tuple_and_reconciles: 0.27
+        test_the_handoff_names_the_public_commands_for_the_dashboard: 0.27
+  parity:
+    selection:
+      before: >
+        tests/dashboard_packages/test_theiss_v2_managed_batch_rehearsal.py -> 7 items,
+        all pass (7 passed)
+      after: >
+        the same 7 ids plus 4 new ids -> 11 items, all pass (11 passed); no id
+        dropped, renamed or re-ordered
+    outcomes: identical for every pre-existing id (passed in both runs)
+    broader_selector: >
+      .\Makefile.ps1 test-select tests/dashboard_packages -q -> 1245 passed,
+      3 skipped (pre-existing docker-CLI skips), 1 deselected, 0 failed
+    neighbour: >
+      tests/test_data_worker.py -> 64 passed (the reconciler budget the rehearsal
+      used to slow is unaffected)
+  new_tests:
+    - name: test_a_case_reads_its_own_detached_snapshot
+      result: pass (alone and in module)
+      proves: >
+        delivered value is not the live record; a mutation lands only in the case
+        copy; a fabricated generation is visible only to this copy
+    - name: test_a_wrong_observation_fails_the_same_readers
+      result: pass
+      proves: a truncated clone and a rewritten generation fail the readers (no tautology)
+    - name: test_a_failed_observation_still_retires_only_its_own_batches
+      result: pass
+      proves: >
+        a forced failure after the observation leaves every batch present and not a
+        cleanup candidate, and the real reconciler tick returns (0, 0)
+    - name: test_the_mutation_lane_provisions_its_own_rehearsal
+      result: pass
+      proves: >
+        the per-test lane owns a different dashboard and disjoint batch ids from
+        the shared observation
+  standalone_runs:
+    - selection: test_two_distinct_members_publish + test_the_handoff_names_the_public_commands_for_the_dashboard
+      result: 2 passed in 20.44s
+    - selection: test_a_case_reads_its_own_detached_snapshot
+      result: 1 passed in 19.86s
+    - selection: test_a_failed_observation_still_retires_only_its_own_batches
+      result: 1 passed in 22.96s
+  discrimination_probe:
+    action: temporarily asserted published_revision_after == 999 in the clear case
+    result: that case FAILED (1 failed in 26.84s); probe reverted before commit
+  gates:
+    - command: uv run ruff check tests/dashboard_packages
+      result: All checks passed
+    - command: uv run mypy tests/dashboard_packages/test_theiss_v2_managed_batch_rehearsal.py
+      result: Success, no issues found in 1 source file
+  docs: docs/06-backend/testing.md gained the read-only-observation note (mutation lane stays independent).

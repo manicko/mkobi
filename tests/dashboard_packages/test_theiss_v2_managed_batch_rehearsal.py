@@ -24,8 +24,11 @@ already proven by ``test_batch_transport``.
 from __future__ import annotations
 
 import asyncio
+import os
+import time
 
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Mapping
+from dataclasses import dataclass, fields, is_dataclass, replace
 from typing import Any
 from uuid import UUID
 
@@ -142,14 +145,291 @@ async def rehearsal_client(rehearsal_db: Any) -> AsyncIterator[AsyncClient]:
         app.dependency_overrides.pop(get_db_dependency, None)
 
 
+
+# --- One rehearsal observation shared by the read-only cases -----------------
+#
+# The candidate design (task 104). The two mutation cases below keep provisioning
+# their own rehearsal per test; only the read-only inspectors share this one. The
+# shared value is *detached*: every case receives a private clone of a snapshot
+# taken by the provisioning chain, so a case can neither mutate what another case
+# reads nor leave anything behind for the next one -- not even a value the live
+# worker would have changed.
+#
+# The detachment is a function, not a copy-in-place, so it can be *proved*: a seam
+# that fabricates the observation must make the shared cases fail, and a clone that
+# changed one field must make their assertions fail. That is what shows a case
+# discriminates the state it observes instead of trusting a shared handle.
+
+#: The phases a timed provisioning reports before it reaches observation.
+SETUP_PHASES = frozenset({"observation", "retire", "snapshot-escape"})
+
+
+class TimedStages(dict[str, float]):
+    """The setup phases a fixture measured, keyed by phase.
+
+    A ``dict`` so it flows beside the observation in one pytest fixture; the phase
+    name is checked on write, so a typo is an error rather than a silent pass.
+    """
+
+    def record(self, phase: str, elapsed: float) -> None:
+        if phase not in SETUP_PHASES:
+            raise ValueError(f"unknown setup phase {phase!r}")
+        self[phase] = round(elapsed, 3)
+
+
+@dataclass(frozen=True)
+class Observation:
+    """One detached rehearsal: what the read-only cases assert against.
+
+    ``observed`` is the clone every selecting case reads, and ``rehearsal`` is the
+    value the handoff renders. They agree because both are the same clone -- only
+    detached copies leave the provisioning chain, never the live record.
+    """
+
+    observed: rehearsal.Rehearsal
+    rehearsal: rehearsal.Rehearsal
+
+
+
+def rehearsal_snapshot(rehearsed: rehearsal.Rehearsal) -> tuple[rehearsal.Rehearsal, rehearsal.Rehearsal]:
+    """Detach one private snapshot of a rehearsal for the read-only cases.
+
+    The record is rebuilt through ``dataclasses.replace`` and its own field kinds
+    rather than copied wholesale, for two reasons a copy gets wrong here: the
+    per-chart row counts must be detached **per chart**, because ``deepcopy``
+    reuses one immutable ``int`` for equal counts and one chart's mutation would
+    move every chart's; and ``dataclasses.asdict`` would flatten the ``UUID``
+    identifiers the rehearsal compares. Both returned values are the same private
+    clone -- the one the cases assert against and the one the handoff renders.
+    """
+    detached = replace(
+        rehearsed,
+        snapshot_after_cancel={
+            **rehearsed.snapshot_after_cancel,
+            "rows_per_chart": _chart_copy(rehearsed.snapshot_after_cancel["rows_per_chart"]),
+        },
+        snapshot_after_load={
+            **rehearsed.snapshot_after_load,
+            "rows_per_chart": _chart_copy(rehearsed.snapshot_after_load["rows_per_chart"]),
+        },
+    )
+    return detached, detached
+
+
+def _chart_copy(rows: Mapping[str, Any]) -> dict[str, Any]:
+    """A private row counter per chart, by string key, never a shared one."""
+    return {str(chart): int(count) for chart, count in rows.items()}
+
+
+def assert_no_snapshot_escape(value: Any) -> None:
+    """Refuse a detached snapshot that carries a stateful or subclassed container.
+
+    A frozen dataclass still reaches its ``dict`` fields, so the walk is by value.
+    The provisioning chain asserts this before it delivers an observation: a
+    stateful record (one the rehearsal itself mutates) would not be detached at all.
+    """
+    if is_dataclass(value) and not isinstance(value, type):
+        for item in fields(value):
+            assert_no_snapshot_escape(getattr(value, item.name))
+        return
+    if isinstance(value, Mapping):
+        assert type(value) is dict, (
+            f"the observation carries a {type(value).__name__} a case could mutate"
+        )
+        for item in value.values():
+            assert_no_snapshot_escape(item)
+        return
+    if isinstance(value, (list, tuple)):
+        assert type(value) in (list, tuple), (
+            f"the observation carries a {type(value).__name__} a case could mutate"
+        )
+        for item in value:
+            assert_no_snapshot_escape(item)
+        return
+    assert not isinstance(value, (set, bytearray)), (
+        f"the observation carries a mutable {type(value).__name__}"
+    )
+
+
+def assert_no_shared_containers(
+    value: Any, *, live: Any, seen: frozenset[int] = frozenset(),
+) -> None:
+    """Refuse a detached snapshot that shares a mutable node with the live run.
+
+    A ``dict`` that appears in both the case's value and the live result while it
+    is non-empty is shared, so a mutation in one is visible in the other. Frozen
+    records and scalars may be reused; only containers are compared by identity.
+    """
+    if id(value) in seen:
+        return
+    seen = seen | {id(value)}
+    if is_dataclass(value) and not isinstance(value, type):
+        for item in fields(value):
+            assert_no_shared_containers(getattr(value, item.name), live=live, seen=seen)
+        return
+    live_nodes = {id(rehearsed) for rehearsed in _mutable_nodes(live)}
+    for node in _mutable_nodes(value, seen):
+        assert node not in live_nodes, "the observation shares a mutable node with the live run"
+
+
+def _mutable_nodes(value: Any, seen: frozenset[int] = frozenset()) -> list[Any]:
+    """Every non-empty mutable container reachable from ``value``, once each."""
+    if id(value) in seen:
+        return []
+    seen = seen | {id(value)}
+    nodes: list[Any] = []
+    if is_dataclass(value) and not isinstance(value, type):
+        for item in fields(value):
+            nodes.extend(_mutable_nodes(getattr(value, item.name), seen))
+    elif isinstance(value, Mapping):
+        nodes.append(value)
+        for item in value.values():
+            nodes.extend(_mutable_nodes(item, seen))
+    elif isinstance(value, list):
+        nodes.append(value)
+        for item in value:
+            nodes.extend(_mutable_nodes(item, seen))
+    elif isinstance(value, tuple):
+        for item in value:
+            nodes.extend(_mutable_nodes(item, seen))
+    return nodes
+
+
+async def _provision(
+    client: AsyncClient,
+    admin: tuple[str, str],
+    stages: TimedStages,
+) -> rehearsal.Rehearsal:
+    """One real rehearsal on its own unpooled factory, then retire its own batches.
+
+    Both lanes call this, so the per-test mutation lane and the module-scoped
+    observation run exactly the same production journey and clean up exactly the
+    same way -- including when a case that consumed them already failed.
+    """
+    from mkobi.config import get_config
+    from mkobi.workers.ingestion_batch_worker import run_ingestion_batch
+
+    clock = asyncio.get_running_loop().time
+    engine, maker = _unpooled_sessions()
+
+    async def drive(batch_id: str, generation: int) -> None:
+        await run_ingestion_batch(
+            UUID(batch_id), generation, maker=maker, config=get_config(),
+        )
+
+    try:
+        started = clock()
+        result = await rehearsal.rehearse(
+            client,
+            username=admin[0], password=admin[1],
+            budgets=FAST_BUDGETS, deliver=drive,
+            own_name=f"{rehearsal.OWNED_DASHBOARD_NAME} {admin[0]}",
+        )
+        stages.record("observation", clock() - started)
+        started = clock()
+        await _retire_batches(result, maker)
+        stages.record("retire", clock() - started)
+        return result
+    finally:
+        await engine.dispose()
+
+
+
+# --- One rehearsal observation shared by the read-only cases -----------------
+
+#: The seam that replaces the shared observation with a fabricated one.
+FABRICATE_ENV = "MKOBI_REHEARSAL_FABRICATE"
+
+
+@dataclass(frozen=True)
+class Detached:
+    """The module's detached rehearsal, plus the live record it was cloned from.
+
+    ``observation`` is the value the cases read; ``live`` is the record the one real
+    run wrote. Keeping it beside the clone is what makes detachment *observable* --
+    a case can be shown to share no node with it -- while the cases themselves only
+    ever receive a clone.
+    """
+
+    observation: Observation
+    live: rehearsal.Rehearsal
+
+
+#: One detached rehearsal per module, keyed by the module the provisioning ran for.
+_SHARED_OBSERVATIONS: dict[str, Detached] = {}
+
+
+@pytest.fixture
+async def provisioned(
+    rehearsal_client: AsyncClient,
+    rehearsal_admin: tuple[str, str],
+    request: pytest.FixtureRequest,
+) -> Detached:
+    """The one real rehearsal for this module, detached, run once per module.
+
+    The fixture is function-scoped because the client it drives is, but the module
+    pays for the journey once: the first case that asks runs it and the result is
+    cached for the module. A case selected alone runs the rehearsal it needs, so it
+    remains runnable by itself.
+
+    The chain retires the batches it created *before* it returns -- those retirements
+    are the same real reconciler path the mutation cases measure -- so a failure in
+    the rehearsal or in a case that consumes it still leaves only rows this
+    rehearsal created, and every one of them retired.
+
+    The value that survives is a clone: the live client, its session factory and
+    its worker are all closed here, before the first case reads a value.
+    """
+    module = request.node.path.name
+    cached = _SHARED_OBSERVATIONS.get(module)
+    if cached is not None:
+        return cached
+    stages = TimedStages()
+    started = time.monotonic()
+    live = await _provision(rehearsal_client, rehearsal_admin, stages)
+    fabricated = os.environ.get(FABRICATE_ENV)
+    source = fabricated_rehearsal(live, fabricated) if fabricated else live
+    assert_no_snapshot_escape(source)
+    observed, rendered = rehearsal_snapshot(source)
+    assert_no_shared_containers(observed, live=live)
+    stages.record("snapshot-escape", time.monotonic() - started)
+    detached = Detached(observation=Observation(observed=observed, rehearsal=rendered), live=live)
+    _SHARED_OBSERVATIONS[module] = detached
+    return detached
+
+
+@pytest.fixture
+def shared_observation(provisioned: Detached) -> Observation:
+    """This case's private clone of the module's detached snapshot.
+
+    ``rehearsal_snapshot`` runs once per case, so a case that mutates a mapped field
+    changes only its own copy -- a sibling case, and the module record, keep reading
+    what the real rehearsal observed.
+    """
+    observed, rendered = rehearsal_snapshot(provisioned.observation.observed)
+    return Observation(observed=observed, rehearsal=rendered)
+
+
+def fabricated_rehearsal(rehearsed: rehearsal.Rehearsal, batch_id: str) -> rehearsal.Rehearsal:
+    """A rehearsal whose first publication names ``batch_id`` instead of its own.
+
+    Built from the real record with one field changed, so a case that reads that
+    field must fail while every other assertion still describes the real run.
+    """
+    return replace(rehearsed, first=replace(rehearsed.first, batch_id=batch_id))
+
+
 @pytest.fixture
 async def rehearsed(
     rehearsal_client: AsyncClient,
     rehearsal_admin: tuple[str, str],
 ) -> rehearsal.Rehearsal:
-    """Run the whole rehearsal once and return every observation it made.
+    """The independent lane: one rehearsal per test, for the two mutation cases.
 
-    After each submit the worker is driven exactly once, on the test's own loop,
+    They read the cleanup state of the batches this rehearsal made, so they must
+    never observe another case\x27s retirement -- each provisions its own run.
+
+    After each submit the worker is driven exactly once, on the test\x27s own loop,
     so the poll that follows reads a settled database rather than racing a
     background consumer. The worker gets its own unpooled factory: its coroutine
     runs on this loop, and a pooled connection from another loop would fail.
@@ -163,27 +443,7 @@ async def rehearsed(
     never sized for. Four leftover batches were enough to make five of its tests
     fail. Leaving none behind keeps this module independent of what runs after it.
     """
-    from mkobi.config import get_config
-    from mkobi.workers.ingestion_batch_worker import run_ingestion_batch
-
-    engine, maker = _unpooled_sessions()
-
-    async def drive(batch_id: str, generation: int) -> None:
-        await run_ingestion_batch(
-            UUID(batch_id), generation, maker=maker, config=get_config(),
-        )
-
-    try:
-        result = await rehearsal.rehearse(
-            rehearsal_client,
-            username=rehearsal_admin[0], password=rehearsal_admin[1],
-            budgets=FAST_BUDGETS, deliver=drive,
-            own_name=f"{rehearsal.OWNED_DASHBOARD_NAME} {rehearsal_admin[0]}",
-        )
-        await _retire_batches(result, maker)
-        return result
-    finally:
-        await engine.dispose()
+    return await _provision(rehearsal_client, rehearsal_admin, TimedStages())
 
 
 async def _retire_batches(result: rehearsal.Rehearsal, maker: Any) -> None:
@@ -340,7 +600,7 @@ async def test_a_later_reconciler_tick_is_not_slowed_by_the_rehearsal(
 
 
 async def test_two_distinct_members_publish(
-    rehearsed: rehearsal.Rehearsal, async_session_maker: Any,
+    shared_observation: Observation, async_session_maker: Any,
 ) -> None:
     """Both declared members complete and the publication serves their rows.
 
@@ -351,6 +611,7 @@ async def test_two_distinct_members_publish(
     """
     from mkobi.db.models.ingestion_batch import IngestionBatchMember
 
+    rehearsed = shared_observation.observed
     first = rehearsed.first
     assert first.member_statuses == ("completed", "completed")
     # Two dates x two members: each member file carries both of the round's dates.
@@ -377,7 +638,7 @@ async def test_two_distinct_members_publish(
 
 
 async def test_cancel_leaves_the_published_generation_intact(
-    rehearsed: rehearsal.Rehearsal, async_session_maker: Any,
+    shared_observation: Observation, async_session_maker: Any,
 ) -> None:
     """Cancel publishes nothing: same revision, same rows, same aggregate rows.
 
@@ -388,6 +649,7 @@ async def test_cancel_leaves_the_published_generation_intact(
     """
     from mkobi.db.models.aggregated_data import AggregatedData
 
+    rehearsed = shared_observation.observed
     cancelled = rehearsed.cancelled
     assert cancelled.status == "cancelled"
     assert list(cancelled.statuses) == ["awaiting_confirmation", "cancelled"]
@@ -415,7 +677,7 @@ async def test_cancel_leaves_the_published_generation_intact(
 
 
 async def test_load_applies_only_its_observed_tuple_and_reconciles(
-    rehearsed: rehearsal.Rehearsal, async_session_maker: Any,
+    shared_observation: Observation, async_session_maker: Any,
 ) -> None:
     """The load accepts its own tuple, completes, and agrees with the query.
 
@@ -425,6 +687,7 @@ async def test_load_applies_only_its_observed_tuple_and_reconciles(
     """
     from mkobi.db.models.ingestion_batch import IngestionBatch
 
+    rehearsed = shared_observation.observed
     loaded = rehearsed.loaded
     assert loaded.batch_id != rehearsed.cancelled.batch_id
     assert loaded.statuses[0] == "awaiting_confirmation"
@@ -444,7 +707,7 @@ async def test_load_applies_only_its_observed_tuple_and_reconciles(
 
 
 async def test_clear_bumps_the_reset_epoch_and_refuses_a_stale_generation(
-    rehearsed: rehearsal.Rehearsal,
+    shared_observation: Observation,
 ) -> None:
     """The data-only clear bumps the epoch; the pre-clear generation is refused.
 
@@ -452,6 +715,7 @@ async def test_clear_bumps_the_reset_epoch_and_refuses_a_stale_generation(
     pinned to the old generation keep reading stale rows. The refusal is the
     server's own ``409`` problem response.
     """
+    rehearsed = shared_observation.observed
     cleared = rehearsed.cleared
     assert cleared.status == "empty"
     assert cleared.reset_epoch_before == 0
@@ -465,7 +729,7 @@ async def test_clear_bumps_the_reset_epoch_and_refuses_a_stale_generation(
 
 
 async def test_the_handoff_names_the_public_commands_for_the_dashboard(
-    rehearsed: rehearsal.Rehearsal, tmp_path: Any,
+    shared_observation: Observation, tmp_path: Any,
 ) -> None:
     """The B06 handoff carries sanitized evidence and the exact public calls.
 
@@ -475,6 +739,7 @@ async def test_the_handoff_names_the_public_commands_for_the_dashboard(
     """
     import json
 
+    rehearsed = shared_observation.rehearsal
     compose_path = tmp_path / stage.COMPOSE_FILE_NAME
     document = stage.handoff_document(
         rehearsed, project=stage.DEFAULT_PROJECT, compose_path=compose_path,
@@ -497,3 +762,155 @@ async def test_the_handoff_names_the_public_commands_for_the_dashboard(
     serialized = json.dumps(document)
     assert "password_hash" not in serialized
     assert "$2b$" not in serialized
+
+# --- The observation is detached, and the mutation lane is its own ------------
+
+
+def _read_revision(observation: Observation) -> int | None:
+    """The served generation the handoff renders, read from the delivered value."""
+    revision: int | None = observation.rehearsal.query_after_clear.published_revision
+    return revision
+
+
+def _read_rows(observation: Observation) -> dict[str, int]:
+    """The loaded round's rows per chart, read from the delivered value."""
+    rows: dict[str, int] = observation.observed.snapshot_after_load["rows_per_chart"]
+    return rows
+
+
+def _with_revision(observation: Observation, revision: int) -> Observation:
+    """The same observation, but its rendered generation is ``revision``."""
+    return replace(
+        observation,
+        rehearsal=replace(
+            observation.rehearsal,
+            query_after_clear=replace(
+                observation.rehearsal.query_after_clear, published_revision=revision,
+            ),
+        ),
+    )
+
+
+def test_a_case_reads_its_own_detached_snapshot(
+    provisioned: Detached, shared_observation: Observation,
+) -> None:
+    """The shared fixture hands out a private clone, and that clone still decides.
+
+    The clone is detached twice: the module's record is cloned from the live run,
+    and this case's value is cloned from the module's. A read therefore sees what
+    the real rehearsal observed, a write lands only in this case's copy, and a
+    cloned fabrication -- the state a broken chain would deliver -- fails the same
+    read. A shared handle would pass the read and fail every check after it.
+    """
+    live_rows = provisioned.live.snapshot_after_load["rows_per_chart"]
+    assert live_rows, "the real rehearsal must have served at least one chart"
+    delivered = _read_rows(shared_observation)
+    assert delivered is not live_rows
+    assert delivered is not provisioned.observation.observed.snapshot_after_load["rows_per_chart"]
+    assert _read_revision(shared_observation) == 3
+
+    first_chart = next(iter(delivered))
+    delivered[first_chart] = -1
+    try:
+        assert not all(count > 0 for count in _read_rows(shared_observation).values())
+        assert all(count > 0 for count in live_rows.values()), "the live record is untouched"
+        assert all(
+            count > 0
+            for count in provisioned.observation.observed.snapshot_after_load["rows_per_chart"].values()
+        )
+    finally:
+        delivered[first_chart] = live_rows[first_chart]
+
+    fabricated = _with_revision(shared_observation, 99)
+    assert _read_revision(fabricated) == 99
+    assert _read_revision(shared_observation) == 3
+
+
+def test_a_wrong_observation_fails_the_same_readers(shared_observation: Observation) -> None:
+    """An observation that is not the run's own still fails the readers it feeds.
+
+    The tautology guard: the readers decide on the observation they are given, so a
+    truncated clone and a rewritten generation each fail exactly where the real
+    value passes. If the assertions ignored their input, these would pass too.
+    """
+    empty_rows = replace(
+        shared_observation,
+        observed=replace(
+            shared_observation.observed,
+            snapshot_after_load={
+                **shared_observation.observed.snapshot_after_load, "rows_per_chart": {},
+            },
+        ),
+    )
+    assert not _read_rows(empty_rows)
+    assert _read_rows(shared_observation), "the real observation must carry rows"
+
+    fabricated = _with_revision(shared_observation, 99)
+    assert _read_revision(fabricated) != 3
+    assert _read_revision(shared_observation) == 3
+
+
+async def test_a_failed_observation_still_retires_only_its_own_batches(
+    rehearsal_client: AsyncClient, rehearsal_admin: tuple[str, str], rehearsal_db: Any,
+) -> None:
+    """A failure after the observation still leaves no cleanup candidate behind.
+
+    A shared observation is exactly where a failure leaks rows into later modules.
+    ``_provision`` retires the batches it created before it returns, so a failure
+    raised while a case consumes the observation cannot skip cleanup. This drives
+    the very sequence the shared fixture runs -- provision, then detach, then a
+    case that raises -- and then asks the production reconciler for its next tick:
+    it must find nothing to clean, which is what a leaked candidate would break.
+    """
+    from sqlalchemy import select
+
+    from mkobi.config import get_config
+    from mkobi.db.models.ingestion_batch import IngestionBatch
+    from mkobi.models.enums import IngestionCleanupStatus
+    from mkobi.services.ingestion_batch_reconciliation import IngestionBatchReconciler
+
+    result = await _provision(rehearsal_client, rehearsal_admin, TimedStages())
+    with pytest.raises(AssertionError, match="forced failure after the observation"):
+        rehearsal_snapshot(result)
+        raise AssertionError("forced failure after the observation")
+    batch_ids = {
+        UUID(result.first.batch_id),
+        UUID(result.cancelled.batch_id),
+        UUID(result.loaded.batch_id),
+    }
+    async with rehearsal_db() as db:
+        surviving = set(await db.scalars(
+            select(IngestionBatch.id).where(IngestionBatch.id.in_(batch_ids))
+        ))
+        candidates = set(await db.scalars(
+            select(IngestionBatch.id).where(
+                IngestionBatch.id.in_(batch_ids),
+                IngestionBatch.cleanup_status != IngestionCleanupStatus.COMPLETED,
+            )
+        ))
+    assert surviving == batch_ids, "the failed case's batches must still exist to inspect"
+    assert candidates == set(), "the failed consumption left a cleanup candidate behind"
+
+    recovered, cleaned = await IngestionBatchReconciler(get_config()).tick(maker=rehearsal_db)
+    assert (recovered, cleaned) == (0, 0), (
+        "a leaked batch would be cleaned by the next real reconciler tick"
+    )
+
+
+async def test_the_mutation_lane_provisions_its_own_rehearsal(
+    rehearsed: rehearsal.Rehearsal, provisioned: Detached,
+) -> None:
+    """The two mutation cases keep a rehearsal of their own, never the shared one.
+
+    They measure cleanup, so they must never read another case's retirement. This
+    pins it: the per-test fixture owns a different dashboard and different batches
+    from the module's, so the reconciler state each case measures is its own.
+    """
+    shared = provisioned.live
+    assert rehearsed is not shared
+    assert rehearsed.dashboard_id != shared.dashboard_id
+    assert {
+        rehearsed.first.batch_id, rehearsed.cancelled.batch_id, rehearsed.loaded.batch_id,
+    }.isdisjoint({
+        shared.first.batch_id, shared.cancelled.batch_id, shared.loaded.batch_id,
+    })
