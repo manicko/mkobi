@@ -158,13 +158,23 @@ docker-compose up -d --build
 - `GET /api/v1/admin/registration-requests` - заявки на регистрацию
 - `GET /api/v1/admin/logs` - логи обработки
 
-## Тестирование
+## Testing
 
-```bash
-uv run pytest
+```powershell
+.\Makefile.ps1 uv-sync
+.\Makefile.ps1 fe-install
+.\Makefile.ps1 test-fast
+.\Makefile.ps1 fe-test-fast
 ```
 
-Покрытие включает API, обработку данных и аутентификацию.
+The fast commands run host-native smoke checks without coverage or services.
+Use `fe-test-fast <file-filter>` for a frontend change and
+`test-up` followed by `test-select <pytest-args>` for backend integration checks.
+
+Before handing off a candidate, run `test-all` for the full backend coverage gate,
+`check` for lint, typecheck, frontend coverage and migration drift, and
+`npm --prefix frontend run build` for the production build. See the
+[testing guide](docs/06-backend/testing.md#running-tests) for prerequisites and scope.
 
 ## Лицензия
 

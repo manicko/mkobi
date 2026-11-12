@@ -268,10 +268,11 @@ exactly one optional suffix segment, so a two-segment name such as
 
 `setup_test_database` requests `recreate_test_database()` against this run's name. The
 starter terminates connections to that name, drops it, recreates it and applies the
-Alembic chain. The entire sequence is guarded by a Redis-based recreation lock
-(`db/test_database_lock.py::acquire_test_database_recreate_lock`) held across
-`_apply_migrations`, so two xdist workers resolving the same database name cannot
-interleave drop/create/migrate. Because the name is per-run, the sequence cannot
+Alembic chain. A PostgreSQL session advisory lock keyed by the test database name
+guards the entire sequence. The admin connection holds it across `_apply_migrations`
+so two xdist workers resolving the same name cannot interleave drop/create/migrate.
+See `db/test_database_lock.py::acquire_test_database_recreate_lock`. Because the
+name is per-run, the sequence cannot
 terminate another process's connections or drop another process's database — which is
 precisely what it used to do when every process resolved the same `bidb_test`.
 
@@ -345,7 +346,27 @@ asserts.
 
 ## Running Tests
 
-On the host, with the test stack up (see the constraints below):
+### Fast local checks
+
+Run `.\Makefile.ps1 uv-sync` once to install the locked Python dependencies and
+`.\Makefile.ps1 fe-install` once to install frontend dependencies. Run the commands
+below for edit-loop feedback without Docker, PostgreSQL, Redis or coverage.
+
+```powershell
+.\Makefile.ps1 test-fast
+.\Makefile.ps1 fe-test-fast
+.\Makefile.ps1 fe-test-fast src/shared/types/__tests__/enums.test.ts
+```
+
+`test-fast` runs the reviewed files for time utilities, validators, Pydantic models,
+graph services and layout services. `fe-test-fast` defaults to the shared enum tests
+and accepts Vitest filename filters. An unmatched selection fails.
+For changed API, database or worker contracts, start the test stack with
+`.\Makefile.ps1 test-up` and use `.\Makefile.ps1 test-select <pytest-args>`.
+
+### Complete and integration checks
+
+Run individual selections on the host when the selected tests' prerequisites are met.
 
 ```bash
 # Full suite
@@ -371,12 +392,20 @@ is graded without an image rebuild. The mounts are writes-through: any stray art
 test leaves behind in `src/` or `tests/` can appear on the host. See
 [Docker Guide](../11-guides/docker.md#testing) for the stack.
 
+For complete candidate verification, the reviewer records the exact revision,
+commands, results and skips. Run `.\Makefile.ps1 test-all` for the backend suite with
+the 65% coverage floor. Coverage data lives under `/tmp` in the one-shot container.
+Run `.\Makefile.ps1 check` for lint, typecheck, full frontend coverage and migration
+drift, and `npm --prefix frontend run build` for the production build. Run separate
+platform or release checks when the candidate requires them. Theiss task 059 retains
+its own candidate-specific evidence.
+
 A host-side `uv run pytest` is no longer excluded for safety reasons: each process
 owns its own test database, so a host run and a container run — or two host runs — can
 no longer drop each other's database. It is still not the gate, and it is not available
 for every module:
 
-- The test stack must be up (`.\Makefile.ps1 test-up`), because `tests/conftest.py`
+- For service-backed tests, bring up the test stack (`.\Makefile.ps1 test-up`). `tests/conftest.py`
   points a host run at the `test-db` container's published port,
   `localhost:${TEST_DB_HOST_PORT:-15434}`. An explicit `DATABASE__PORT` always
   wins over that resolution.

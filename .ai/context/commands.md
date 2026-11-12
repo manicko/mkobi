@@ -29,6 +29,7 @@ elsewhere. Run it from the repo root by convention.
 | Dev up (app :8010 + Vite :5173) | `.\Makefile.ps1 up` |
 | Stop dev stack | `.\Makefile.ps1 down` |
 | Start test services (test-db :15434, test-redis :6381) | `.\Makefile.ps1 test-up` |
+| Fast backend smoke checks without services or coverage | `.\Makefile.ps1 test-fast` |
 | Full test suite | `.\Makefile.ps1 test` |
 | Full suite with live coverage gate | `.\Makefile.ps1 test-all` |
 | Fresh test schema (after migration changes) | `.\Makefile.ps1 test-fresh` |
@@ -51,6 +52,11 @@ elsewhere. Run it from the repo root by convention.
 
 ## Tests
 
+Start with `.\Makefile.ps1 test-fast` after `.\Makefile.ps1 uv-sync`. It runs the
+reviewed host-native Python smoke selection without coverage or services. Use
+`test-select` for the tests that exercise the changed contract. Start the test stack
+first when that selection requires PostgreSQL or Redis.
+
 `.\Makefile.ps1 test` — the canonical gate — runs the suite through the `test-app`
 service of the `mkobi-test` Compose project (`docker/docker-compose.test.yml`,
 PostgreSQL on host port 15434).
@@ -60,7 +66,7 @@ resolves its own test database name, `bidb_test_<run token>`, so a host run and 
 container run — or two host runs — can no longer drop each other's database. Two
 limits are left, and both are real:
 
-- The test stack must be up (`.\Makefile.ps1 test-up`), because `tests/conftest.py`
+- For service-backed tests, bring up the test stack (`.\Makefile.ps1 test-up`). `tests/conftest.py`
   points a host run at the `test-db` container's published port, `localhost:${TEST_DB_HOST_PORT:-15434}`.
 - The image installs `libmagic1`; the Windows host does not have it. Any module whose
   import graph reaches `src/mkobi/services/file_processing.py` therefore fails to
@@ -73,12 +79,17 @@ limits are left, and both are real:
 
 ```powershell
 .\Makefile.ps1 test                 # full suite, schema recreated by conftest
+.\Makefile.ps1 test-all             # full suite with the 65% coverage floor
 .\Makefile.ps1 test-select -k some_test -v   # forward args to pytest verbatim
 .\Makefile.ps1 test-shell           # interactive bash inside the test image
 ```
 
 The `test-select` target forwards every argument after the target name to
 `pytest` unchanged.
+
+For complete candidate verification, record the revision and results for `test-all`,
+`check` and the production frontend build. Keep any applicable platform or release
+checks separate. Theiss task 059 retains its own verification record.
 
 **How the schema is created.** `tests/conftest.py` recreates and migrates the test
 database itself (session-scoped `setup_test_database` fixture), so there is no
@@ -139,11 +150,14 @@ output. `backup` writes the dump inside the container and copies it out itself.
 | Auto-fix (ruff) | `.\Makefile.ps1 format` |
 | Typecheck (mypy) | `.\Makefile.ps1 typecheck` |
 | Frontend lint (eslint) | `.\Makefile.ps1 fe-lint` |
+| Focused frontend tests without coverage | `.\Makefile.ps1 fe-test-fast [file-filter ...]` |
 | Frontend tests (vitest) | `.\Makefile.ps1 fe-test` |
-| All of the above | `.\Makefile.ps1 check` |
+| Aggregate lint, typecheck, full frontend coverage and migration drift | `.\Makefile.ps1 check` |
+| Production frontend build | `npm --prefix frontend run build` |
 
-`fe-lint` and `fe-test` are host-native and require `.\Makefile.ps1 fe-install`
-to have been run once.
+The frontend commands are host-native and require `.\Makefile.ps1 fe-install` once.
+`fe-test-fast` defaults to the shared enum tests and fails when no file matches the
+supplied filters.
 
 ## Diagnostics and cleanup
 
