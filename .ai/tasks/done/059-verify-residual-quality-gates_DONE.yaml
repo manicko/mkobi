@@ -5,7 +5,73 @@ type: verification
 executor: Codex
 status: done
 accepted_evidence: final_gate_a911e54b
-attempt_history: Four earlier attempts were blocked. The final PASS applies to a911e54b.
+attempt_history_recorded_by: Validator correction (batch-3 Validator, findings D-1/D-2)
+attempt_history_recorded_at: '2026-11-12T13:26:39Z'
+attempt_history:
+  - attempt: 1
+    evidence_section: evidence (candidate e1007c80)
+    outcome: BLOCKED
+    summary: >-
+      Backend was intermittent (1 failure in 3 runs: test_admin_role_caller_sees_every_graph,
+      the 093 residual) and the frontend suite was red on two per-test timeouts. Neither suite
+      exited successfully twice.
+  - attempt: 2
+    evidence_section: recheck (candidate 8d747543)
+    outcome: BLOCKED
+    summary: >-
+      Backend fixed and green twice, so the 093 residual was confirmed closed. The frontend
+      still failed 5 of 6 runs, each on a different case at the 5000 ms default.
+  - attempt: 3
+    evidence_section: final_gate (candidate c2868c85)
+    outcome: BLOCKED
+    summary: >-
+      The barrel-import root cause (ceccac84) cut the suite from 384 s to 100-145 s, but the
+      global 30 s default was shadowed by the case-level 30 s, so the heavy view case still
+      failed at 31-33 s on 5 of 6 runs.
+  - attempt: 4
+    evidence_section: final_gate_22c8c7e7 (candidate 22c8c7e7)
+    outcome: BLOCKED
+    summary: >-
+      Removing the global default fixed the shadowing and the heavy view cases held at 80 s,
+      but it also un-budgeted the lighter cases; the DashboardManagement form case then failed
+      at 5065 ms against the restored 5000 ms default on run 2 of 3.
+  - attempt: 5
+    evidence_section: final_gate_a911e54b (candidate a911e54b)
+    outcome: PASS
+    summary: >-
+      File-level budgets closed the last gap. Both full backend runs green and all three
+      required frontend runs green, which is the only PASS in this record.
+attempt_history_note: >-
+  This record holds five gate attempts. Every section before final_gate_a911e54b ends BLOCKED
+  and none of them is a PASS. Read the ordered list above before the summary; each BLOCKED
+  section is preserved verbatim below with the failing case ids and timings of that attempt.
+  Recorded by the batch-3 Validator correction (D-1) because the four-section layout made a
+  five-attempt history read like a one-shot PASS.
+final_verdict:
+  recorded_by: Validator correction (batch-3 Validator, D-1)
+  recorded_at: '2026-11-12T13:26:39Z'
+  verdict: PASS
+  applies_to_revision: a911e54b126df8d767d8b6bda6b4d35a1195eb1a
+  evidence_section: final_gate_a911e54b
+  scope: >-
+    PASS applies only to a911e54b, and only through the final_gate_a911e54b Evidence block. It
+    does not apply to e1007c80, 8d747543, c2868c85 or 22c8c7e7, all of which are BLOCKED.
+a911e54b_subject_correction:
+  recorded_by: Validator correction (batch-3 Validator, D-2)
+  recorded_at: '2026-11-12T13:26:39Z'
+  commit: a911e54b126df8d767d8b6bda6b4d35a1195eb1a
+  subject_as_committed: 'test(dashboard): give every async frontend case a measured budget'
+  defect: >-
+    The subject overstates the commit scope. It does not give every async case a budget and it
+    does not dress the per-case constants.
+  actual_content: >-
+    a911e54b EXTENDS a file-level SUITE_TIMEOUT_MS = 8_000 to the remaining 17 async test
+    files. The per-case timeouts it references were introduced earlier: the 15 s calendar
+    constant by 8d747543 and the 80 s heavy-view constant by 22c8c7e7. The commit itself leaves
+    those constants as they were and adds the new file-level layer.
+  action_taken: >-
+    Recorded here only. The commit is not rewritten; history is immutable and a follow-up record
+    is the correct place to correct scope claims.
 priority: high
 depends_on: ['048', '049', '050', '051', '052', '053', '054', '055', '056', '057', '068', '081', '085', '086', '088', '089', '090', '091', '092', '093', '094', '095']
 verifies: ['048', '049', '050', '051', '052', '053', '054', '055', '056', '057', '068']
@@ -33,6 +99,55 @@ evidence:
     test-app/tools images built from HEAD, and the frontend gates run on committed frontend/
     sources. 093/094/095 touched zero frontend files (verified: `git diff --name-only
     603c8ca6~1 e1007c80` has no `frontend/` entry).
+  candidate_note_correction_production_scope:
+    recorded_by: Validator correction (batch-3 Validator, finding D-3)
+    recorded_at: '2026-11-12T13:26:39Z'
+    correction: >-
+      The note above is accurate for THIS attempt (e1007c80), which touched no frontend file.
+      It does not describe the batch as a whole, and the batch must not be read as test-only.
+    production_affecting_changes_in_the_batch:
+      - commit: ceccac84ea1d1224538e818789cedff352b20e00
+        paths: >-
+          frontend/src/features/admin/ui/DashboardManagement.tsx,
+          frontend/src/features/admin/ui/RegistrationRequests.tsx,
+          frontend/src/features/admin/ui/UserManagement.tsx,
+          frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+        classification: PRODUCTION SOURCE
+        change: >-
+          The @mui/icons-material barrel import is replaced by per-icon deep imports. Only the
+          import path changes: the same named icons are bound, so component behaviour, props and
+          rendered output are unchanged.
+        requires_review: >-
+          Yes. These are production components and must be reviewed as production changes on
+          their own merits.
+        independent_value: >-
+          This is a genuine production improvement independent of the test timeouts: it removes
+          a measured ~118 s per-worker module-resolution cost from the build/test graph. The
+          suite wall time collapsed from 384 s to 100-145 s because of it, not because of any
+          timeout change. The later budget commits are layered on top of this fix; they do not
+          replace it.
+      - commit: c2868c85b9f4ac4eaa33531f33117b2701fbfa73
+        paths: frontend/vite.config.ts
+        classification: TEST-ONLY CONFIGURATION (not shipped)
+        change: 'Adds a global `testTimeout: 30_000` inside the `test` block.'
+        requires_review: >-
+          Reviewed as a build-config change, but it is test-only: vite.config.ts's `test` block
+          configures Vitest and is not part of the production bundle.
+      - commit: 22c8c7e72d9cb8d0fa4f58b3dbae6db8a1887925
+        paths: frontend/vite.config.ts
+        classification: TEST-ONLY CONFIGURATION (not shipped)
+        change: Removes the global `testTimeout` added by c2868c85 (the shadowing hazard).
+        requires_review: >-
+          Same classification as c2868c85: a build-config change, test-only, not shipped.
+    net_statement: >-
+      The batch therefore contains two kinds of change with different review obligations: four
+      production components (import path only, behaviour unchanged) that must be reviewed as
+      production changes, and frontend/vite.config.ts changes that are test-only configuration
+      and are not shipped. Everything else in the batch is test-only.
+    what_was_not_weakened: >-
+      No test assertion, mock, coverage threshold, worker configuration or coverage block was
+      changed in any of these commits. That claim is about test strength; it is not a claim that
+      the batch is production-neutral, which is what this correction fixes.
   environment:
     dev_stack: mkobi up and healthy (:8010) - `mkobi-app-1`, `mkobi-rq-worker-1`, `mkobi-db-1`, `mkobi-redis-1`
     test_stack: mkobi-test up and healthy (:15434, :6381) - `mkobi-test-test-db-1`, `mkobi-test-test-redis-1`
@@ -391,6 +506,17 @@ final_gate:
     plumbing so the deferred-cancellation group can take a budget. No assertion, mock or
     coverage threshold changed (verified from the diff). Working tree carries only other
     agents' dirty files.
+  candidate_note_correction:
+    recorded_by: Validator correction (batch-3 Validator, finding D-3)
+    recorded_at: '2026-11-12T13:26:39Z'
+    correction: >-
+      "No assertion, mock or coverage threshold changed" is correct but incomplete: this
+      attempt DID change frontend/vite.config.ts. That file is test-only configuration (the
+      Vitest `test` block) and is not part of the production bundle, so the change is
+      production-inert, but it is a shared build-config change that must be reviewed as such
+      rather than described as touching tests only. The batch as a whole also contains four
+      production component changes (ceccac84, import path only) - see the
+      candidate_note_correction_production_scope on the evidence section above.
   environment:
     dev_stack: mkobi up and healthy (app, rq-worker, db, redis)
     test_stack: mkobi-test up and healthy (test-db, test-redis)
@@ -705,6 +831,24 @@ final_gate_a911e54b:
     ceccac84 commit changes icon imports in four production components. The final
     Vite config diff from the batch baseline contains comments only. The batch
     preserves test assertions, mocks and coverage thresholds.
+  candidate_note_correction:
+    recorded_by: Validator correction (batch-3 Validator, findings D-2 and D-3)
+    recorded_at: '2026-11-12T13:26:39Z'
+    corrections:
+      - finding: D-2
+        correction: >-
+          The note understates a911e54b's own contribution and overstates what it inherited.
+          a911e54b EXTENDS file-level budgets to the remaining 17 async files. The per-case
+          constants came from earlier commits (8d747543 for 15 s, 22c8c7e7 for 80 s); a911e54b
+          did not introduce or re-dress them.
+      - finding: D-3
+        correction: >-
+          "The earlier ceccac84 commit changes icon imports in four production components" is
+          stated, but this section must not be read as test-only. ceccac84 is a
+          PRODUCTION-SOURCE change (import path only, behaviour unchanged) that requires review
+          as a production change and is a genuine production improvement independent of the
+          timeouts. The frontend/vite.config.ts changes (c2868c85, 22c8c7e7) are test-only
+          configuration and are not shipped.
   environment:
     dev_stack: mkobi up and healthy
     test_stack: mkobi-test up and healthy

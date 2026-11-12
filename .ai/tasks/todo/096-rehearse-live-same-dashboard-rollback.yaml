@@ -3,8 +3,40 @@ title: Rehearse same-dashboard rollback through the deployed HTTP path
 roadmap_milestone: DV2-5
 type: verification
 executor: DeepSeek V4.1 Flash
-status: pending
+status: blocked
 priority: high
+blocked_reason:
+  recorded_by: Validator correction (batch-3 Validator, finding D-8)
+  recorded_at: '2026-11-12T13:26:39Z'
+  status_before: pending
+  status_after: blocked
+  mismatch: >-
+    This task was recorded as `status: pending` while the batch-3 roadmap classifies it
+    `blocked (wording)`. `pending` and `blocked on its own wording` are different states: the
+    first says the task is ready to dispatch, the second says it cannot be dispatched until its
+    own contract changes. The status line was stale.
+  reason: >-
+    As written, the task presumes a runtime package-registry switch: it asks to "package the
+    committed frozen V1 resource in one and the distributed V2 resource in the other at the
+    existing registry anchor." The registry does not support that.
+    src/mkobi/dashboard_packages/registry.py:30 (`load_dashboard_package`) rejects any key
+    other than the fixed literal "theiss" with ValueError("Unknown dashboard package"), and the
+    package anchor is read from the installed module (files("mkobi.dashboard_packages.theiss")).
+    There is no seam to select V1 vs V2 at runtime.
+  consequence: >-
+    A live reverse is achievable only as a two-image deploy switch: each image ships a
+    different installed package resource and the same fixed "theiss" key, and the rollback
+    recreates the API and worker with the previous pinned image. That is what makes the
+    rehearsal possible at all.
+  why_not_resolved_here: >-
+    Re-scoping the task to the two-image switch changes the task contract: it changes what
+    "the existing registry anchor" means in the verification steps and what the acceptance
+    criteria can prove. The Validator fixes the status only and does not rewrite the
+    requirements. Choosing between re-scoping to the two-image switch and withdrawing the task
+    is a decision for the user or Codex.
+  preserved: >-
+    verification_steps, pass_criteria and failure_action below are unchanged from the dispatched
+    text.
 depends_on: ['088']
 source_reference: .ai/plans/codex/44-theiss-batch-3-acceptance.md
 source_section: Next dispatch

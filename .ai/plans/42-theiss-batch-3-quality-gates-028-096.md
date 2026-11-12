@@ -391,6 +391,8 @@ empty and lives in the task YAML**.
 - 2026-11-11 — `a911e54b`: measured layered budgets; five consecutive green `fe-test` runs plus one under a concurrent Python suite — [Implementor]
 - 2026-11-11 — 059 `35a2518d`: all gates green; 059 and 093 promoted to `done/` — [Implementor]
 - 2026-11-11 — batch Validator gate next — [Tech Lead]
+- 2026-11-12 — batch Validator: **PASS-WITH-NOTES**; nine defects, none a release blocker; D-3 escalated to Codex as production-affecting — [Validator]
+- 2026-11-12 — record corrections applied per `.ai/tmp/validate-batch3-093-059.md`: D-1/D-2 (059 attempt history is five ordered attempts, PASS only for `a911e54b`; `a911e54b` subject scope noted), D-3 (059 notes now state the batch's production-affecting frontend changes and that `vite.config.ts` is test-only config), D-8 (096 `status: blocked` with reason; requirements preserved) — [Implementor]
 
 ## 8. Batch outcome
 
