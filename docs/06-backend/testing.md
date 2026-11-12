@@ -279,6 +279,19 @@ worker over that queue alone. The production `DEFAULT_QUEUE_NAME` is never
 drained, so a concurrent run's job on it survives. Queue names differ whenever
 run tokens differ, so two concurrent processes cannot settle each other's jobs.
 
+The drain is not a broker wipe, but a run leaves no key of its own.
+Removing the job ids deletes each job's hash (`rq:job:<id>`) and its per-job
+result stream (`rq:results:<id>`). RQ 2.9 additionally records every completed
+job in a **queue-scoped** registry sorted set, `rq:finished:<queue>` (here
+`rq:finished:mkobi_test_<run token>`, one key per queue). RQ writes it without an
+expiry, scores the member ahead of the current time, and prunes it only through
+`FinishedJobRegistry.cleanup()`, which no worker calls — and that score-based
+prune would not remove the member anyway. The drain therefore removes the owned
+id from the owned registry by member, then deletes the now-empty owned key. A
+neighbour queue's `rq:finished:<queue>` key is never touched, so a
+`redis-cli --scan` after a run finds no `rq:finished:mkobi_test_<run token>` of
+that run's own.
+
 ### Recreation and the Session-End Drop
 
 `setup_test_database` requests `recreate_test_database()` against this run's name. The
@@ -406,10 +419,11 @@ selection whose import graph reaches `services/file_processing.py` must run in
 
 An unresolved scope returns **`full-required`** and exits `2`, running nothing:
 an unknown path, a missing merge base, an empty changed-path set, or a
-cross-cutting change (`tests/conftest.py`, the root `pyproject.toml` and
-`uv.lock`, the root `Makefile.ps1`, `docker/**`, `src/mkobi/**`, `alembic/**`,
-`frontend/**`). Add a reviewed entry to `$ShadowSelections` in `Makefile.ps1`
-when a new module earns a lane.
+cross-cutting change (`tests/conftest.py`, `tests/test_config.py`, the root
+`pyproject.toml`, `uv.lock`, `Makefile.ps1` and `alembic.ini`, the root
+`package.json` and `package-lock.json`, or anything under `docker/**`,
+`src/mkobi/**`, `alembic/**`, `frontend/**`). Add a reviewed entry to
+`$ShadowSelections` in `Makefile.ps1` when a new module earns a lane.
 
 ### Complete and integration checks
 

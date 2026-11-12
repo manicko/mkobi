@@ -120,3 +120,32 @@ corrections:
       _drain_owned_jobs deletes rq:job:<id> and rq:results:<id>; RQ 2.9 records the
       outcome in rq:finished:<queue>, which nothing removes. The claim is restated
       to match observable state rather than the ideal state.
+  finished_registry_correction:
+    attributed_to: >-
+      Implementor (Kilo), 2026-11-12 — acting on the batch-4 Validator finding W-2
+      (.ai/tmp/validate-batch4-096-104.md), confirmed by the docs review. Supersedes
+      corrections.broker_cleanup_precision; that block is preserved above as written.
+    key_form_correction: >-
+      broker_cleanup_precision.corrected_claim says the residue is "one
+      rq:finished:<queue> result key per run". The key form is rq:finished:<queue>
+      (RQ 2.9: FinishedJobRegistry.key_template = 'rq:finished:{0}', one key per
+      QUEUE), not a per-job rq:finished:<id> key. The earlier "one key per run"
+      count was an observation that happened to equal the number of queues a run
+      touched, not the key's shape.
+    behaviour_correction: >-
+      broker_cleanup_precision says "these are bounded, per-run-keyed and do not
+      break isolation, but the broker is not literally empty afterwards" — i.e.
+      the residue was retained by design. That is no longer true. _drain_owned_jobs
+      now removes each owned id from the owned rq:finished:<queue> by member (zrem,
+      not by score: RQ scores the member ahead of now, so the score-based
+      FinishedJobRegistry.cleanup() could not remove it either) and then deletes
+      the now-empty owned key. A run leaves no rq:finished:mkobi_test_<token> key
+      of its own; a neighbour queue's rq:finished:<queue> key is never deleted.
+    evidence: >-
+      test_drain_clears_the_owned_finished_registry_and_spares_the_neighbour
+      (tests/test_task_queue.py) observes the real registry: the owned key is
+      written by a burst worker, then absent from the scan after the drain, while
+      the neighbour's key (TTL -1) and member survive. Fail-before-fix confirmed:
+      with the registry clearing removed, the same assertion failed with
+      `assert 1 == 0` (zcard of the owned key). After the fix, 12 passed and
+      `redis-cli --scan --pattern "rq:finished:*"` returned zero keys.

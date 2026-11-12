@@ -82,17 +82,38 @@ def _drain_owned_jobs(
     the same list; ``rpop`` would remove its newest job. Instead each id this
     run created is removed from the lists that may hold it: this run's owned
     queue and any per-test queue it enqueued into. The job's hash is deleted so
-    no ``rq:job:<id>`` outlives the test.
+    no ``rq:job:<id>`` outlives the test, and the id is removed from every
+    touched queue's finished registry so the run leaves no key of its own.
+
+    The finished registry is queue-scoped (``rq:finished:<queue>``, one key per
+    queue) and never expires on its own: RQ 2.9 scores each member with the
+    result TTL in the future and only ``FinishedJobRegistry.cleanup()``, which
+    no worker calls, removes it. The id is removed by member, not by score, so
+    the future-scored member cannot survive; once emptied, the touched key is
+    deleted, because an empty sorted set is itself the per-run residue.
     """
     owned_keys = [queue.key, *(f"rq:queue:{name}" for name in extra_queue_names)]
+    finished_keys = [
+        f"rq:finished:{queue.name}",
+        *(f"rq:finished:{name}" for name in extra_queue_names),
+    ]
     for job_id in job_ids:
-        with queue.connection.pipeline() as pipeline:
+        with queue.connection.pipeline() as connection:
             for queue_key in owned_keys:
-                pipeline.lrem(queue_key, 0, job_id)
-            pipeline.delete(f"rq:job:{job_id}")
+                connection.lrem(queue_key, 0, job_id)
+            for finished_key in finished_keys:
+                connection.zrem(finished_key, job_id)
+            connection.delete(f"rq:job:{job_id}")
             # RQ 2.9 records the outcome in a per-job result stream.
-            pipeline.delete(f"rq:results:{job_id}")
-            pipeline.execute()
+            connection.delete(f"rq:results:{job_id}")
+            connection.execute()
+    # Drop the touched keys once they are empty. An empty sorted set is itself
+    # the per-run residue, and RQ never expires the key.
+    with queue.connection.pipeline() as connection:
+        for finished_key in finished_keys:
+            connection.zremrangebyscore(finished_key, "-inf", "+inf")
+            connection.delete(finished_key)
+        connection.execute()
 
 
 @pytest.mark.asyncio
@@ -331,6 +352,64 @@ def test_neighbour_job_on_shared_queue_survives_this_runs_drain(coherent_config)
         )
         owned.connection.close()
         shared.connection.close()
+
+
+def test_drain_clears_the_owned_finished_registry_and_spares_the_neighbour(
+    coherent_config,
+):
+    """The drain removes this run's finished-registry key, never another run's.
+
+    RQ 2.9 adds every processed job to the queue-scoped ``rq:finished:<queue>``
+    registry and never expires the key (TTL -1; no worker calls
+    ``FinishedJobRegistry.cleanup()``), so without an explicit removal a run
+    leaves one permanent key per queue it touched. This test observes the real
+    registry: after a burst worker processes the owned job, the owned key
+    exists; after the drain it is gone. A neighbour's queue has its own job
+    processed and keeps its own finished key, which the drain must not touch.
+    """
+    owned = _test_redis_connection()
+    neighbour_name = _foreign_queue_name()
+    neighbour = _test_redis_connection(neighbour_name)
+    owned_finished = f"rq:finished:{owned.name}"
+    neighbour_finished = f"rq:finished:{neighbour.name}"
+    assert owned_finished != neighbour_finished
+
+    owned_job = owned.enqueue(_dummy_job, width=7, label="owned")
+    neighbour_job = neighbour.enqueue(_dummy_job, width=9, label="neighbour")
+
+    try:
+        # Both queues process their own job; RQ writes both registries.
+        assert _run_burst(owned) is True
+        assert _run_burst(neighbour) is True
+        assert owned.connection.zscore(owned_finished, owned_job.id) is not None
+        assert (
+            neighbour.connection.zscore(neighbour_finished, neighbour_job.id)
+            is not None
+        )
+        # The key is permanent: RQ never puts a TTL on it.
+        assert owned.connection.ttl(owned_finished) == -1
+
+        _drain_owned_jobs(owned, [owned_job.id])
+
+        # The owned key is gone entirely; its member alone would not do, since
+        # the empty sorted set is itself the residue that accumulated per run.
+        assert owned.connection.zcard(owned_finished) == 0
+
+        # The neighbour's key and member survive: this run deletes no key it
+        # does not own.
+        assert neighbour.connection.ttl(neighbour_finished) == -1
+        assert (
+            neighbour.connection.zscore(neighbour_finished, neighbour_job.id)
+            is not None
+        )
+    finally:
+        _drain_owned_jobs(owned, [owned_job.id])
+        _drain_owned_jobs(neighbour, [neighbour_job.id])
+        # Emptying a registry leaves an empty zset behind; the neighbour job
+        # belongs to this test, so its now-empty key is this test's residue too.
+        neighbour.connection.delete(neighbour_finished)
+        owned.connection.close()
+        neighbour.connection.close()
 
 
 def test_two_tokens_interleaved_cannot_settle_each_others_jobs(coherent_config):
