@@ -1,0 +1,236 @@
+id: '096'
+title: Rehearse same-dashboard rollback through the deployed HTTP path
+roadmap_milestone: DV2-5
+type: verification
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+addendum:
+  recorded_by: Implementor (task 096 dispatch)
+  recorded_at: '2026-11-12T16:35:45Z'
+  recorded_under: >-
+    The user's explicit direction to implement this task, and plan 44 §1.2
+    ("096 is dispatchable (attributed addendum supersedes the stale blocked_reason)").
+  supersedes: blocked_reason (below, preserved verbatim)
+  contract: >-
+    The verification_steps, pass_criteria and failure_action below ARE the
+    two-image deploy contract. Step 1 already says "Build two disposable image
+    variants from the same application revision and runtime dependencies ...
+    Package the committed frozen V1 resource in one and the distributed V2
+    resource in the other at the existing registry anchor", and step 2 says
+    "Recreate only the API and worker with the next pinned image variant". Read
+    "the existing registry anchor" as THE IMAGE'S OWN installed resource package
+    (mkobi/dashboard_packages/theiss behind the fixed "theiss" key), not as a
+    runtime registry switch — the latter does not exist and is not required.
+  feasibility:
+    registry: >-
+      src/mkobi/dashboard_packages/registry.py:30-31 accepts only the fixed key
+      "theiss"; the anchor is files("mkobi.dashboard_packages.theiss"). No
+      src/mkobi/** change is made by this task.
+    image_overlay: >-
+      The image carries its own /app/src/mkobi/dashboard_packages/theiss, and
+      the 088 stage mounts host src/ at /opt/mkobi-src:ro — never over /app/src
+      — so the image's own packaged resource is what HTTP serves. The variant is
+      therefore an image-build overlay in a disposable workspace.
+    reverse_ack_free: >-
+      V1 and V2 share the data-contract fingerprint
+      (dashboard_package_service.py:226-262), so V2 -> V1 applies without
+      acknowledgement.
+    only_live_route: >-
+      The in-process reverse relies on a monkeypatch of
+      DashboardPackageService._load_definition that no HTTP client can
+      reproduce; the two-image switch is the only live route.
+  resolved_by: >-
+    This addendum changes only the task's status (blocked -> pending) and records
+    the contract reading above. The blocked_reason block is kept verbatim for the
+    record.
+blocked_reason:
+  recorded_by: Validator correction (batch-3 Validator, finding D-8)
+  recorded_at: '2026-11-12T13:26:39Z'
+  status_before: pending
+  status_after: blocked
+  mismatch: >-
+    This task was recorded as `status: done` while the batch-3 roadmap classifies it
+    `blocked (wording)`. `pending` and `blocked on its own wording` are different states: the
+    first says the task is ready to dispatch, the second says it cannot be dispatched until its
+    own contract changes. The status line was stale.
+  reason: >-
+    As written, the task presumes a runtime package-registry switch: it asks to "package the
+    committed frozen V1 resource in one and the distributed V2 resource in the other at the
+    existing registry anchor." The registry does not support that.
+    src/mkobi/dashboard_packages/registry.py:30 (`load_dashboard_package`) rejects any key
+    other than the fixed literal "theiss" with ValueError("Unknown dashboard package"), and the
+    package anchor is read from the installed module (files("mkobi.dashboard_packages.theiss")).
+    There is no seam to select V1 vs V2 at runtime.
+  consequence: >-
+    A live reverse is achievable only as a two-image deploy switch: each image ships a
+    different installed package resource and the same fixed "theiss" key, and the rollback
+    recreates the API and worker with the previous pinned image. That is what makes the
+    rehearsal possible at all.
+  why_not_resolved_here: >-
+    Re-scoping the task to the two-image switch changes the task contract: it changes what
+    "the existing registry anchor" means in the verification steps and what the acceptance
+    criteria can prove. The Validator fixes the status only and does not rewrite the
+    requirements. Choosing between re-scoping to the two-image switch and withdrawing the task
+    is a decision for the user or Codex.
+  preserved: >-
+    verification_steps, pass_criteria and failure_action below are unchanged from the dispatched
+    text.
+depends_on: ['088']
+source_reference: .ai/plans/codex/44-theiss-batch-3-acceptance.md
+source_section: Next dispatch
+verification_steps:
+  - Build two disposable image variants from the same application revision and runtime dependencies. Package the committed frozen V1 resource in one and the distributed V2 resource in the other at the existing registry anchor. Record immutable image identities and verify the complete resource fingerprints. Keep the fixed package key and registry code.
+  - Reuse the 088 disposable Compose project pattern with an owned database, broker and staging. Provision one V1 dashboard and publish synthetic data through the API and worker. Before each switch, settle the active worker work. Recreate only the API and worker with the next pinned image variant, retaining the database and owned volumes.
+  - Use the public preview and apply endpoints on the same dashboard after each deployment switch. Capture the application revision, image and resource identities, API origin, requests and outcomes. Exercise V1 to V2 to V1 and recheck stale-generation refusals after both transitions.
+  - Verify stable dashboard, graph and layout IDs, retained rows and fingerprint, access, publication revision, reset epoch and restored V1 query. Record live prepared-batch fence evidence where supported and cite the existing 088 rehearsal for any in-process-only fence.
+pass_criteria:
+  - The same binding advances 1 to 2 to 3 through live preview and apply against the pinned image variants, with the expected resource fingerprint and data preservation after each switch.
+  - The evidence traces every transition to the deployed image, exact HTTP outcomes and scoped cleanup. Production release approval remains a separate milestone.
+failure_action: Record the first observed incompatibility or missing fixture prerequisite with its reproduction.
+evidence:
+  completed_at: '2026-11-12'
+  implementation: >-
+    tests/dashboard_packages/theiss_v2_live_rollback_stage.py owns the daemon-free
+    contract (variant build plan, in-image resource probe and verification, the switch
+    that recreates only app+rq-worker, the fixed V1 -> V2 -> V1 sequence, the transition
+    and fence verdicts, and the EI-2 evidence document) and the live driver that builds,
+    starts, publishes, switches, drives the public preview/apply routes over HTTP,
+    records the evidence and tears the project down.
+    tests/dashboard_packages/test_theiss_v2_live_rollback_stage.py pins that contract
+    (written first: the suite failed with ImportError before the module existed).
+    src/mkobi/** is unchanged and the 088 in-process rehearsal is untouched.
+  run:
+    command: >-
+      $env:PYTHONPATH="<repo>"; uv run --no-sync python -m
+      tests.dashboard_packages.theiss_v2_live_rollback_stage
+    where: host shell (the test-app container has no Docker CLI)
+    project: mkobi-088-candidate
+    api_origin: http://127.0.0.1:18196
+    application_revision: 9afa8a1e745f22d60b3e2a4243aada9d5e4f130d
+    base_image:
+      tag: 'mkobi/app:local'
+      id: 'sha256:a30effae6f89a1d99e51a4a99d2682094331dcfc4d6678d8ab72ce957bcb7c7a'
+      repo_digests:
+        - 'mkobi/app@sha256:a30effae6f89a1d99e51a4a99d2682094331dcfc4d6678d8ab72ce957bcb7c7a'
+    images:
+      v1:
+        tag: 'mkobi/theiss-rollback:v1'
+        id: 'sha256:3337247e2bfe7d8361e95917dc8584b3bcb258aaca84dcf90141d34530d4fce3'
+        built_from: 'sha256:a30effae6f89a1d99e51a4a99d2682094331dcfc4d6678d8ab72ce957bcb7c7a'
+        overlay: 'tests/dashboard_packages/fixtures/theiss_frozen_v1 (all five roles)'
+        dockerfile: |
+          FROM mkobi/app:local
+          COPY . /app/src/mkobi/dashboard_packages/theiss
+      v2:
+        tag: 'mkobi/theiss-rollback:v2'
+        id: 'sha256:b48c4c3d747e47a7a2038f1cd3d8238c30e545221c0d012b40f7e94deefc6634'
+        built_from: 'sha256:a30effae6f89a1d99e51a4a99d2682094331dcfc4d6678d8ab72ce957bcb7c7a'
+        overlay: none (the base image's own distributed resource)
+        dockerfile: |
+          FROM mkobi/app:local
+  resource_fingerprints:
+    method: >-
+      The probe ran inside each built image
+      (/app/.venv/bin/python -c load_dashboard_package('theiss')) and reported the
+      manifest version, capabilities and both complete fingerprints; both matched the
+      recorded identities (verify_variants -> true).
+    v1:
+      manifest_version: '1.0.0'
+      definition_fingerprint: dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57
+      data_contract_fingerprint: 51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0
+      capabilities: 11 (no entity_scope_v2)
+    v2:
+      manifest_version: '2.0.0'
+      definition_fingerprint: 70493eade6f713797b0cdcac10e455558f307da87660c4edd0fd6c6bedf6e570
+      data_contract_fingerprint: 51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0
+      capabilities: 12 (adds entity_scope_v2)
+  observed_revisions: '1 -> 2 -> 3 (one dashboard, one binding)'
+  transitions:
+    - transition: baseline
+      served_by_image: 'v1 sha256:3337247e2bfe'
+      definition_revision: 1
+      fingerprint: 'frozen V1 dfb63b…'
+      published_revision: 1
+      reset_epoch: 0
+      retained: '22 rows (synthetic publication through the API and the real worker; result counts source 2, eligible 2, aggregate 22)'
+      restored_v1_query: 'HTTP 200 for the V1-shaped request (chart_ids + audience)'
+    - transition: forward (V1 -> V2)
+      preview: 'HTTP 200, 16 changes, requires_acknowledgement false, definition_revision 2'
+      apply: 'HTTP 200, changed true'
+      served_by_image: 'v2 sha256:b48c4c3d747e'
+      definition_revision: 2
+      fingerprint: 'packaged V2 70493e…'
+      published_revision: '1 (unchanged)'
+      reset_epoch: '0 (unchanged)'
+      preserved: 'dashboard id, data_contract_fingerprint, published_revision, reset_epoch'
+      scoped_query: 'HTTP 200 with entity_scope under V2, same four market chart ids'
+    - transition: reverse (V2 -> V1)
+      preview: 'HTTP 200, 16 changes, requires_acknowledgement false (ack-free), definition_revision 3'
+      apply: 'HTTP 200, changed true'
+      served_by_image: 'v1 sha256:3337247e2bfe'
+      definition_revision: 3
+      fingerprint: 'frozen V1 dfb63b…'
+      published_revision: '1 (unchanged)'
+      reset_epoch: '0 (unchanged)'
+      restored_v1_query: 'HTTP 200 again with the V1-shaped request'
+  switch_evidence:
+    services_recreated: 'app and rq-worker (up -d --no-deps --wait --force-recreate app rq-worker)'
+    untouched_containers: >-
+      db (sha256:3725f4e2… postgres digest), redis (sha256:858f009f… redis digest) and
+      migrate (the v1 variant image) kept the same image ids across both switches.
+    settled_before_switch: >-
+      pending=0 scheduled=0 started=0, read through the deployed worker's own RQ queue
+      (rq:queue:default) inside the rq-worker container.
+    volumes_retained: 'postgres_data, app_data, redis_data (named and never recreated)'
+  fences:
+    stale_generation_after_upgrade:
+      status: 409
+      code: DASHBOARD_PACKAGE_GENERATION_CONFLICT
+      expected: 'definition_revision 1, frozen V1 fingerprint, published 1, epoch 0'
+      actual: 'definition_revision 2, packaged V2 fingerprint, published 1, epoch 0'
+      definition_only: true
+    stale_generation_after_rollback:
+      status: 409
+      code: DASHBOARD_PACKAGE_GENERATION_CONFLICT
+      expected: 'definition_revision 2, packaged V2 fingerprint, published 1, epoch 0'
+      actual: 'definition_revision 3, frozen V1 fingerprint, published 1, epoch 0'
+      definition_only: true
+    prepared_batch:
+      live: false
+      reason: >-
+        The live path queues every batch straight to the real worker, which consumes it
+        before a switch can move the binding underneath it, so no prepared batch can be
+        held across the deploy. Cited from the 088 in-process rehearsal on one dashboard:
+        test_a_batch_prepared_under_the_old_binding_cannot_publish and
+        test_a_batch_prepared_under_the_v2_binding_cannot_publish_after_the_reverse (both
+        settle failed with INVALID_TRANSITION, result null, published revision and the
+        retained rows/digest unchanged; the module is 14/14 green).
+  teardown:
+    command: >-
+      docker compose -p mkobi-088-candidate
+      -f <workdir>/v1-docker-compose.rollback.yml down -v --remove-orphans
+    containers_after: none (docker ps -a --filter name=mkobi-088 returned nothing)
+    networks_after: none (project_networks -> [], require_absent_network passed)
+    volumes_after: none (docker volume ls --filter name=mkobi-088 returned nothing)
+    foreign_stacks_untouched: [mkobi, mkobi-test, mkobi-test-tqpilot-*, mko-bazuna-*, qdrant]
+  scope_statements:
+    synthetic_only: true
+    production_activation: false
+    release_authorization_inferred: false
+    closed_gates: []
+    production_release_approval: >-
+      Production release approval remains a separate milestone (EI-2). This rehearsal is
+      release-adjacent DV2-5 evidence and closes no acceptance gate.
+  artifact: '.ai/tmp/096-live-rollback/live-rollback-evidence.json (sanitized; not committed)'
+  checks:
+    - "test-select -k 'package or rollback or theiss_v2' baseline (before the change): 1247 passed, 3 skipped"
+    - "test-select -k 'package or rollback or theiss_v2' with the new tests: 1269 passed, 3 skipped (+22)"
+    - 'new module alone: 22 passed'
+    - 'ruff check tests/dashboard_packages: clean'
+    - 'mypy on both new modules: clean'
+  boundaries:
+    src_changed: false
+    in_process_rehearsal_changed: false
+    owned_dashboard: 'one synthetic dashboard created, published, upgraded, reversed and torn down'
+  commit_subject: 'test(theiss): rehearse a live same-dashboard rollback across two image variants (096)'
