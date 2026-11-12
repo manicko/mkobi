@@ -1,0 +1,17 @@
+id: '108'
+title: Measure bounded Vitest worker counts on the covered frontend suite
+status: pending
+roadmap_milestone: TQ-03
+executor: DeepSeek V4.1 Flash
+priority: normal
+depends_on: ['059']
+source_reference: .ai/audit/tests/08-test-improvement-plan.md
+source_section: Phase 3B
+description: >-
+  Compare the existing worker configuration with explicit worker limits of
+  two, four and eight on one pinned revision and host. Use the full covered
+  frontend suite with the existing browser-heavy and Poppler cases.
+acceptance_criteria:
+  - Use an isolated checkout and the same Node, lock, suite, coverage floors, timeout settings and tool availability for all variants. Record commands, effective settings and host load. Preflight Poppler and record any environment blocker before treating the workload as representative.
+  - Collect at least three comparable samples per configuration. Report wall time, spread, slow tests, coverage results and pass, skip and failure parity by test ID. Treat transform, setup and test timings as worker aggregates.
+  - Attach a concise TQ-03 evidence record with the tested revision, retained logs and a recommendation grounded in the measurements. Leave test defaults and timeout budgets unchanged for Codex review.
