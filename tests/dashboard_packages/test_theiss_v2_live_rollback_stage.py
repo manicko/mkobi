@@ -246,8 +246,8 @@ def test_the_resource_tree_digest_notices_a_changed_role(tmp_path: Path) -> None
     assert live.resource_tree_digest(copied) != before
 
 
-def test_the_overlay_context_is_the_resource_tree_itself() -> None:
-    """The build context is the resource directory, which holds all five roles."""
+def test_the_frozen_fixture_holds_every_declared_role_file() -> None:
+    """The frozen V1 resource ships every role file the overlay requires."""
     assert set(live.overlay_context_members(FROZEN_V1_RESOURCE)) >= set(ROLES)
 
 
@@ -541,7 +541,7 @@ def test_the_executed_build_arguments_are_rehearsal_scoped(tmp_path: Path) -> No
     )
     rehearsal = live.prepare_rehearsal(
         project=live.DEFAULT_PROJECT, workdir=workdir, repository=repo, token="run1",
-        port=18196, docker="docker", base_image="mkobi/app:local", runner=runner,
+        port=18196, base_image="mkobi/app:local", runner=runner,
     )
     live.build_and_probe(
         rehearsal, runner=runner, prober=_probe_from_sources({
@@ -606,7 +606,7 @@ def test_the_base_image_is_resolved_once_and_recorded(tmp_path: Path) -> None:
     runner = _RecordingRunner(base_id="sha256:" + "b" * 64, anchor_counts={})
     rehearsal = live.prepare_rehearsal(
         project=live.DEFAULT_PROJECT, workdir=workdir, repository=repo, token="run1",
-        port=18196, docker="docker", base_image="mkobi/app:local", runner=runner,
+        port=18196, base_image="mkobi/app:local", runner=runner,
     )
     pinned = live.load_pinned_base(rehearsal.staging.pinned_base)
     assert pinned["source_revision"] == revision
@@ -678,20 +678,45 @@ def test_the_former_wiring_is_reproduced_and_refused(tmp_path: Path) -> None:
     """The exact former plan -- V2 from the repository root -- is refused.
 
     Task 096's wiring built each variant with ``docker build ... <repo>`` through
-    a repository-root Dockerfile. Its V2 context is the repository itself, and the
-    conductor refuses that by construction: V2 has no build and the V1 build is
-    checked to stay inside the rehearsal workspace.
+    a repository-root Dockerfile. Its V2 context is the repository itself, so the
+    protection is structural, not a callable guard: the conductor builds V2 by
+    retagging the base (no repository context) and keeps the V1 context inside the
+    rehearsal workspace. Driving the real ``build_and_probe`` proves both: no
+    executed vector names the repository, and V2 has no build, context or
+    Dockerfile at all.
     """
-    former_v2_context = REPOSITORY
-    assert Path(former_v2_context) == REPOSITORY
-    assert "COPY . " in f"COPY . {live.REGISTRY_ANCHOR}"
-    with pytest.raises(live.LiveRollbackRefused):
-        live._guard_rehearsal_dockerfile(
-            repository=REPOSITORY, dockerfile=REPOSITORY / live.V1_DOCKERFILE_NAME,
-        )
+    workdir = (tmp_path / "rehearsal").resolve()
+    repo = tmp_path / "repo"
+    (repo / "src" / "mkobi").mkdir(parents=True)
+    _git(repo, "init")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "t")
+    (repo / "src" / "mkobi" / "marker.txt").write_text("x", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "init")
+
+    runner = _RecordingRunner(
+        base_id="sha256:" + "b" * 64,
+        anchor_counts={live.variant_tag("v2", token="run1"): 15},
+    )
+    rehearsal = live.prepare_rehearsal(
+        project=live.DEFAULT_PROJECT, workdir=workdir, repository=repo, token="run1",
+        port=18196, base_image="mkobi/app:local", runner=runner,
+    )
+    built = live.build_and_probe(
+        rehearsal, runner=runner, prober=_probe_from_sources({
+            variant: _facts_for(variant) for variant in live.VARIANTS
+        }),
+    )
+
+    assert "COPY . " not in built["build_records"]["v1"]["dockerfile"]
+    assert runner.builds, "the V1 overlay is still built from its scratch context"
+    assert all(
+        not Path(vector[-1]).resolve().is_relative_to(repo) for vector in runner.builds
+    ), "no executed build uses the repository as its context"
     plan = live.variant_build_plan(
         base_image="mkobi/app:local",
-        staging=live.BuildStaging((tmp_path / "rehearsal").resolve()),
+        staging=rehearsal.staging,
         base_identity={"id": "b"}, source_revision="0" * 40, token="run1",
     )
     v2 = {variant["name"]: variant for variant in plan["variants"]}["v2"]

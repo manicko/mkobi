@@ -429,17 +429,6 @@ def build_variants(
     return records
 
 
-
-def _guard_rehearsal_dockerfile(*, repository: Path, dockerfile: Path) -> None:
-    """Refuse to build from any Dockerfile inside the repository tree."""
-    resolved = Path(dockerfile).resolve()
-    if resolved.is_relative_to(Path(repository).resolve()):
-        raise LiveRollbackRefused(
-            f"the variant Dockerfile {resolved} is inside the repository; a "
-            "rehearsal builds from its own scratch context"
-        )
-
-
 def stage_runtime(
     workdir: Path, repository: Path, *, token: str, port: int, project: str,
 ) -> BuildStaging:
@@ -1476,7 +1465,7 @@ class Rehearsal:
 
 def prepare_rehearsal(
     *, project: str, workdir: Path, repository: Path, token: str, port: int,
-    docker: str, base_image: str, runner: Callable[..., str] = _run,
+    base_image: str, runner: Callable[..., str] = _run,
 ) -> Rehearsal:
     """Resolve the one base image and stage the resource-only build inputs.
 
@@ -1489,7 +1478,7 @@ def prepare_rehearsal(
     workdir.mkdir(parents=True, exist_ok=True)
     if not repo.joinpath("src", "mkobi").is_dir():
         raise LiveRollbackRefused(f"{repo} is not the repository root")
-    if stage.project_networks(project, executable=docker):
+    if stage.project_networks(project, executable=_require_docker()):
         raise LiveRollbackRefused(
             f"project {project} already exists; a rehearsal needs a clean project"
         )
@@ -1556,7 +1545,6 @@ def run(
     repository: Path | None = None,
 ) -> dict[str, Any]:
     """Resolve one base, build both variants from scratch, run the trail, tear down."""
-    docker = _require_docker()
     repo = Path(repository or Path(__file__).resolve().parents[2]).resolve()
     workdir = Path(workdir).resolve()
     token = run_token()
@@ -1564,7 +1552,7 @@ def run(
     base_image = os.environ.get(APP_IMAGE_ENV, DEFAULT_APP_IMAGE)
     rehearsal = prepare_rehearsal(
         project=project, workdir=workdir, repository=repo, token=token,
-        port=port, docker=docker, base_image=base_image,
+        port=port, base_image=base_image,
     )
     compose_path = rehearsal.compose_path
     evidence: dict[str, Any] = {
