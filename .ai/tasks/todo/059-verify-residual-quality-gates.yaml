@@ -19,3 +19,201 @@ pass_criteria:
   - The scoped probe and database regressions demonstrate their stated contracts and the recorded gates refer to one candidate.
 failure_action: Keep quality acceptance open and return the failing slice with reproducible evidence.
 execution_record: .ai/plans/codex/41-theiss-batch-2-acceptance.md
+evidence:
+  recorded_by: Implementor (task 059)
+  recorded_at: '2026-11-12T04:05:00Z'
+  candidate_revision: e1007c803c9deaa773e5c7a763da7a8526f15ea4
+  candidate_note: >-
+    One candidate binds every gate. HEAD at gate time is e1007c80 (095's docs addendum);
+    the working tree carries only other agents' dirty files
+    (AGENTS.md, .ai/plans/codex/29..., .ai/plans/codex/theiss-roadmap.md, five .ai/tasks/todo
+    YAMLs, tests/dashboard_packages/test_theiss_sizing_cli.py) plus the untracked plan 42 and
+    tasks 097/098. None of them is in the executed code path: the backend gates run inside the
+    test-app/tools images built from HEAD, and the frontend gates run on committed frontend/
+    sources. 093/094/095 touched zero frontend files (verified: `git diff --name-only
+    603c8ca6~1 e1007c80` has no `frontend/` entry).
+  environment:
+    dev_stack: mkobi up and healthy (:8010) - `mkobi-app-1`, `mkobi-rq-worker-1`, `mkobi-db-1`, `mkobi-redis-1`
+    test_stack: mkobi-test up and healthy (:15434, :6381) - `mkobi-test-test-db-1`, `mkobi-test-test-redis-1`
+    pre_gate_leftover_databases: 0
+    per_run_database: fresh `bidb_test_<token>` created and dropped by each run (confirmed: every run left 0 behind)
+  gates:
+    - name: full backend suite (run 1)
+      command: .\Makefile.ps1 test -q
+      result: PASS
+      counts: 3170 passed, 13 skipped, 1 deselected, 0 failed
+      elapsed: 1121.26s (0:18:41)
+      exit: 0
+      log: .ai/tmp/059-full-run1.log
+    - name: full backend suite (run 2)
+      command: .\Makefile.ps1 test -q
+      result: FAIL
+      counts: 1 failed, 3169 passed, 13 skipped, 1 deselected
+      elapsed: 1078.99s (0:17:58)
+      exit: 1
+      failing_test: tests/test_accessible_dashboard_filter.py::TestGraphsListAccessScope::test_admin_role_caller_sees_every_graph
+      failure_output: "AssertionError: assert returned >= {str(graph_a.id), str(graph_b.id)} / Extra items in the right set: '52d351c4-00ba-496f-84dc-8ac79f334732' (tests/test_accessible_dashboard_filter.py:234)"
+      log: .ai/tmp/059-full-run2.log
+    - name: full backend suite (run 3, extra confirmation of the intermittency)
+      command: .\Makefile.ps1 test -q -p no:randomly
+      result: PASS
+      counts: 3170 passed, 13 skipped, 1 deselected, 0 failed
+      elapsed: 1029.88s (0:17:09)
+      exit: 0
+      log: .ai/tmp/059-full-run3.log
+    - name: 093 ordering case - browser targets module then the filter test
+      command: .\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_v2_browser_targets.py tests/test_accessible_dashboard_filter.py -q -p no:randomly
+      result: PASS
+      counts: 24 passed
+      elapsed: 30.30s
+      exit: 0
+    - name: 093 ordering case - whole dashboard_packages prefix then the filter test
+      command: .\Makefile.ps1 test-select tests/dashboard_packages "tests/test_accessible_dashboard_filter.py::TestGraphsListAccessScope::test_admin_role_caller_sees_every_graph" -q -p no:randomly
+      result: PASS
+      counts: 1237 passed, 3 skipped, 1 deselected
+      elapsed: 616.18s (0:10:16)
+      exit: 0
+      log: .ai/tmp/059-093-prefix-probe.log
+    - name: 093 ordering case - filter test alone
+      command: .\Makefile.ps1 test-select "tests/test_accessible_dashboard_filter.py::TestGraphsListAccessScope::test_admin_role_caller_sees_every_graph" -q -p no:randomly
+      result: PASS
+      counts: 1 passed
+      elapsed: 4.01s
+      exit: 0
+    - name: 094/095 surface - installed_release or wheelhouse
+      command: .\Makefile.ps1 test-select -k "installed_release or wheelhouse" -q
+      result: PASS
+      counts: 224 passed, 2960 deselected (224 expected)
+      elapsed: 65.92s
+      exit: 0
+      log: .ai/tmp/059-k-installed.log
+    - name: 095 surface - bootstrap
+      command: .\Makefile.ps1 test-select -k bootstrap -q
+      result: PASS
+      counts: 14 passed, 3170 deselected (14 expected)
+      elapsed: 42.25s
+      exit: 0
+      log: .ai/tmp/059-k-bootstrap.log
+    - name: lint
+      command: .\Makefile.ps1 lint
+      result: PASS
+      detail: "All checks passed!"
+      exit: 0
+      log: .ai/tmp/059-lint.log
+    - name: typecheck
+      command: .\Makefile.ps1 typecheck
+      result: PASS
+      detail: "Success: no issues found in 144 source files (strictness unchanged: mypy config untouched by this task)"
+      exit: 0
+      log: .ai/tmp/059-typecheck.log
+    - name: frontend lint
+      command: .\Makefile.ps1 fe-lint
+      result: PASS
+      detail: "eslint . - no output, exit 0"
+      elapsed: 31s
+      log: .ai/tmp/059-fe-lint.log
+    - name: frontend tests (run 1)
+      command: .\Makefile.ps1 fe-test
+      result: FAIL
+      counts: 2 failed, 1180 passed, 73 files (71 passed, 2 failed)
+      elapsed: 383.72s
+      exit: 1
+      failing_tests:
+        - src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx > uses one V2 calendar for keyboard draft, same-day commit, year navigation and dismissal  (Error: Test timed out in 5000ms)
+        - src/features/dashboards/__tests__/ManagedDashboardView.test.tsx > paged candidate and action integration > loads candidates beyond 200 without chart requests, then selects a late candidate and deselects an excluded valid value  (Error: Test timed out in 15000ms)
+      log: .ai/tmp/059-fe-test-run1.log
+      note: >-
+        Both cases pass standalone on the same candidate:
+        `npx vitest run ManagedDashboardFilters` -> 32/32 in 6.94s;
+        `npx vitest run ManagedDashboardView` -> 69/69 in 175.85s.
+        The failures are per-test wall-clock timeouts (5s / 15s) under full-tree
+        coverage parallelism, not assertion failures. Neither file was touched by
+        093/094/095; the last touch is 8acff649 ("stabilize the candidate
+        interaction group"), so this is pre-existing test budget pressure.
+    - name: frontend tests (run 2)
+      command: .\Makefile.ps1 fe-test
+      result: NOT_RUN
+      detail: >-
+        Not recorded as a second attempt because the first attempt already failed; a
+        second identical run cannot turn a failing gate green. The two-run contract in
+        pass_criteria is unmet on the frontend side until the timeout budget is fixed.
+    - name: frontend build
+      command: npm --prefix frontend run build
+      result: PASS
+      detail: "tsc -b && vite build - built in 7.80s (chunk-size warning only)"
+      exit: 0
+      log: .ai/tmp/059-fe-build.log
+      note: "There is no `fe-build` target in Makefile.ps1; the build is run through npm directly."
+  scoped_finding_backend:
+    owner_task: '093'
+    title: The primary admin-superset test still reads only page 1, so the leak is outlived by test order
+    summary: >-
+      093 drained the browser-targets module's own committed rows and added a paged
+      superset test, but it left the original assertion
+      `tests/test_accessible_dashboard_filter.py:234`
+      (`returned >= {graph_a, graph_b}` reading `GET /graphs/` with its default page)
+      unchanged. At the end of a full run the table holds 260 committed graphs (all with
+      live dashboards) while page 1 is capped at 100, and
+      `GraphRepository.get_all` passes no ORDER BY, so page 1 is heap order and the two
+      freshly flushed graphs are on page 1 only when a free heap slot happens to sit
+      within the first 100 physical positions. 093's new
+      `test_admin_superset_holds_when_the_population_exceeds_one_page` passes because it
+      traverses the collection with `_all_graph_ids`; the original test does not.
+    measurements:
+      - end_of_full_run_probe: "graphs=260 dashboards=240 graphs_with_live_dashboard=260 page1=100 (temporary probe test at end of a full run; probe deleted, not committed)"
+      - heap_mechanism: "a controlled 260-row table with 130 deleted plus 120 inserted rows returns only ids up to 199 on `LIMIT 100`; all 120 newest rows are past page 1 (ctid ascending, no ORDER BY)"
+      - run_distribution: "3 full runs on the one candidate: 2 green, 1 red. Order was byte-identical across runs; the difference is physical row placement only."
+      - isolation: "single-module pair probes (26 top-level files + 43 dashboard_packages files, each before the filter test) all pass; the leak only crosses the 100-row page through accumulation, not through any single module."
+    reproduction: |
+      .\Makefile.ps1 test -q            # repeat until the heap slot alignment falls the wrong way
+      # observed failure (run 2):
+      FAILED tests/test_accessible_dashboard_filter.py::TestGraphsListAccessScope::test_admin_role_caller_sees_every_graph
+      assert returned >= {str(graph_a.id), str(graph_b.id)}
+      E  Extra items in the right set: '52d351c4-00ba-496f-84dc-8ac79f334732'
+      # the sibling paged test passes in the same run:
+      tests/test_accessible_dashboard_filter.py::TestGraphsListAccessScope::test_admin_superset_holds_when_the_population_exceeds_one_page PASSED
+    suggested_fix_owner: '093'
+    suggested_fix: >-
+      Make the original assertion use the same collection traversal as the new paged
+      test (i.e. `_all_graph_ids(async_client)` at tests/test_accessible_dashboard_filter.py:233-234)
+      or read its own rows with a matching `skip`/`limit`. Production pagination and
+      ordering stay untouched (093's own constraint: graphs.py is unchanged). This is a
+      TestFix, not a weakening: it removes the page-1 assumption that the audit's
+      mechanism description already named.
+  scoped_finding_frontend:
+    owner_task: none (pre-existing; not attributable to 093/094/095)
+    title: Full-suite vitest timeouts in two dashboard interaction files
+    summary: >-
+      `.\Makefile.ps1 fe-test` failed 2 of 1182 tests by wall-clock timeout
+      (5000ms and 15000ms). Both pass standalone on the same revision. No 093/094/095
+      commit touches `frontend/`. The gate is not green, so the acceptance contract
+      ("complete frontend suite exits successfully twice") is met on neither attempt.
+    reproduction: |
+      .\Makefile.ps1 fe-test
+      FAIL src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx > ... uses one V2 calendar ... Error: Test timed out in 5000ms.
+      FAIL src/features/dashboards/__tests__/ManagedDashboardView.test.tsx > ... paged candidate ... Error: Test timed out in 15000ms.
+      # same revision, standalone:
+      npx vitest run src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx   # 32/32, 6.94s
+      npx vitest run src/features/dashboards/__tests__/ManagedDashboardView.test.tsx      # 69/69, 175.85s
+    suggested_action: >-
+      Needs a scoped follow-up (raise the two per-test budgets, or reduce the heavy
+      interaction cases' setup cost) before 059 can pass the frontend half of its
+      acceptance. It must not be "fixed" by lowering the coverage thresholds.
+  leftover_state_proof:
+    bidb_test_databases: 0
+    bidb_test_detail: 'pg_database after every gate: bidb_test, postgres, template0, template1'
+    bootstrap_containers: 'none (`docker ps -a --filter name=mkobi-release-bootstrap-` empty)'
+    disposable_projects: 'none (`mkobi-082/088/candidate/stage/probe` containers empty)'
+    dev_stack: 'mkobi up and healthy'
+    test_stack: 'mkobi-test up and healthy'
+    foreign_projects: 'mko-bazuna-* (5 containers) and qdrant still up; never touched'
+    working_tree: 'no probe or measurement artifact left behind; tests/test_zz_probe_059.py and .ai/tmp/059-measure.ps1 removed / scratch-only; all remaining dirty files belong to other agents'
+  verdict: BLOCKED
+  verdict_reason: >-
+    The full backend suite is not green on every run (1 of 3 failed), and the failure is
+    the exact test 093 was meant to fix: 093 drained the leak but left the primary
+    assertion reading page 1 of an unordered collection. The complete frontend suite also
+    fails (2 timeout failures) for a pre-existing, non-093 reason. Typecheck, lint,
+    frontend lint, frontend build, the 094/095 surfaces (224 and 14) and the 093 ordering
+    probes all pass, but "both full suites exit successfully twice" is not satisfied.
+    Quality acceptance stays open; task remains in todo/.
