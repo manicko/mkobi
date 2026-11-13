@@ -1,0 +1,21 @@
+id: '112'
+title: Resolve live dashboard PNG and PDF export timeouts
+status: pending
+roadmap_milestone: DV2-4
+executor: DeepSeek V4.1 Flash
+priority: high
+depends_on: ['082', '084', '085']
+source_reference: .ai/plans/codex/49-b07-approval-readiness.md
+source_section: Browser preview
+description: >-
+  The isolated production bundle returned the typed export timeout on two PNG
+  attempts and one PDF attempt with 11 populated figures. Identify the first
+  stalled stage and establish whether the failure is in the application or
+  the browser environment. Apply the smallest shared-path repair if required.
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartExportRenderer.ts
+  - path: frontend/src/features/dashboards/ui/charts/managedChartExportRenderer.test.ts
+acceptance_criteria:
+  - Reproduce on a pinned synthetic stage. Record browser, bundle, chart and the failing stage. Compare a second supported browser if the first browser alone reproduces the timeout.
+  - Trace the shared renderer before adjusting any deadline. Preserve current bounds, snapshot authority and the callable command shared with the UI. Cover a confirmed regression with a focused test at the failing boundary.
+  - Obtain actual PNG and full-dashboard PDF downloads from a built production preview. Verify both with the existing independent inspectors and record identity, duration, outcomes and owned cleanup for DV2-4. Keep full export gate acceptance with Codex.

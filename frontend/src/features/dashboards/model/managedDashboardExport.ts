@@ -204,7 +204,14 @@ export interface ManagedExportPorts {
   encode: (request: ManagedExportPdfRequest) => Promise<Blob>
   /** The live authenticated session authority. */
   authority: () => AuthenticatedSessionAuthority
-  /** A monotonic clock in milliseconds. */
+  /**
+   * The clock the job deadlines are measured with.
+   *
+   * Production supplies `Date.now()`, an absolute epoch value, so this is a
+   * time *source*, not an elapsed count: every deadline is compared against
+   * `now() - context.start`, never against `now()` itself. A test injects a fake
+   * clock at the same magnitude, so a raw comparison fails there too.
+   */
   now: () => number
   /** Schedule a callback; returns a handle for `clearTimeout`. */
   setTimeout: (fn: () => void, ms: number) => unknown
@@ -284,14 +291,42 @@ export type ManagedExportJobRefusalReason =
 /** The orchestrator's reasons plus every projection reason 004 can return. */
 export type ManagedExportRefusalCode = ManagedExportJobRefusalReason | ManagedExportRefusalReason
 
+/** The phase of a job a deadline refusal was raised from. */
+export type ManagedExportJobStage = 'render' | 'encode'
+
+/**
+ * Which bound ended a job.
+ *
+ * `per_call` is the adapter's own budget; `job_total` is the cumulative ceiling
+ * every figure of one job shares. A timeout names exactly one of them, so a
+ * starved figure can never be reported as a whole job that ran too long.
+ */
+export type ManagedExportJobDeadline = 'per_call' | 'job_total'
+
+/** Where a job stopped, appended to a timeout refusal. */
+export interface ManagedExportJobStageRefusal {
+  /** The phase that was running when the bound fired. */
+  stage: ManagedExportJobStage
+  /** The zero-based render position; `0` for a single chart PNG. */
+  figureIndex: number
+  /** The bound that fired. */
+  deadline: ManagedExportJobDeadline
+}
+
 /**
  * A refusal from any export path.
  *
  * 004's {@link ManagedExportRefusal} describes the projection reasons; the
  * orchestrator adds scheduling and budget reasons to the same shape, so a caller
  * matches one object and never learns which layer refused.
+ *
+ * A `timeout` additionally carries {@link ManagedExportJobStageRefusal}: the
+ * human message stays the same for every bound, and the appended fields are what
+ * identify the first stalled stage in evidence and tests.
  */
-export type ManagedExportJobRefusal = Omit<ManagedExportRefusal, 'reason'> & { reason: ManagedExportRefusalCode }
+export type ManagedExportJobRefusal = Omit<ManagedExportRefusal, 'reason'> & {
+  reason: ManagedExportRefusalCode
+} & Partial<ManagedExportJobStageRefusal>
 
 const JOB_REFUSAL_MESSAGES: Record<ManagedExportRefusalCode, string> = {
   busy: 'Another export is already being prepared. Wait for it to finish and try again.',
@@ -326,14 +361,36 @@ const JOB_REFUSAL_MESSAGES: Record<ManagedExportRefusalCode, string> = {
  * {@link ManagedExportRefusal} shape, so a caller never branches on the source.
  * A refusal 004 already produced is returned unchanged, so its own message is
  * never replaced.
+ *
+ * `stage` is appended only to a `timeout`: the message of every bound stays the
+ * same, while the identity of the bound rides on the same frozen object.
  */
-function jobRefusal(reason: ManagedExportRefusalCode): ManagedExportJobRefusal {
+function jobRefusal(
+  reason: ManagedExportRefusalCode,
+  stage?: ManagedExportJobStageRefusal,
+): ManagedExportJobRefusal {
   return Object.freeze({
     ok: false as const,
     reason,
     chartIds: Object.freeze([]),
     message: JOB_REFUSAL_MESSAGES[reason],
+    ...(stage ?? {}),
   })
+}
+
+/**
+ * A deadline refusal that names the bound which fired and the work it stopped.
+ *
+ * The cumulative ceiling and an adapter's own budget are different mechanisms
+ * with different repairs, so they are never collapsed into one unlabelled
+ * "too long" any more.
+ */
+function deadlineRefusal(
+  stage: ManagedExportJobStage,
+  figureIndex: number,
+  deadline: ManagedExportJobDeadline,
+): ManagedExportJobRefusal {
+  return jobRefusal('timeout', { stage, figureIndex, deadline })
 }
 
 // ---------------------------------------------------------------------------
@@ -622,6 +679,9 @@ function remainingFor(context: JobContext, adapterMs: number): number {
   return Math.min(adapterMs, MANAGED_EXPORT_JOBS.total - (context.ports.now() - context.start))
 }
 
+/** Where a job currently stands; the stage a boundary check would stop. */
+type ManagedExportJobPosition = Pick<ManagedExportJobStageRefusal, 'stage' | 'figureIndex'>
+
 /**
  * The refusal that must end this job right now, or `null` to continue.
  *
@@ -629,15 +689,24 @@ function remainingFor(context: JobContext, adapterMs: number): number {
  * job; a superseded live session or a different actor means any bytes produced
  * from now on are stale and must be discarded. Re-run before the first adapter
  * call, after every await and immediately before release.
+ *
+ * The position of the work in progress is supplied by the caller, because only
+ * it knows which figure — or whether it was already encoding — the bound
+ * stopped. The cumulative ceiling and the caller's own stop signal are reported
+ * separately from an adapter's per-call budget: the ceiling is `job_total` and
+ * an expired adapter budget is `per_call`.
  */
 function boundary(
   context: JobContext,
+  position: ManagedExportJobPosition,
   deadline: Deadline = { expired: false, cancel: () => undefined },
 ): ManagedExportJobRefusal | null {
   const { ports, identity, input } = context
   if (input.signal.aborted) return jobRefusal('abort_requested')
-  if (deadline.expired) return jobRefusal('timeout')
-  if (ports.now() - context.start >= MANAGED_EXPORT_JOBS.total) return jobRefusal('timeout')
+  if (deadline.expired) return deadlineRefusal(position.stage, position.figureIndex, 'per_call')
+  if (ports.now() - context.start >= MANAGED_EXPORT_JOBS.total) {
+    return deadlineRefusal(position.stage, position.figureIndex, 'job_total')
+  }
   const live = ports.authority()
   if (live.revoked || live.revision !== identity.sessionRevision) return jobRefusal('authority')
   return null
@@ -739,7 +808,9 @@ async function renderImage(
   context: JobContext,
   figure: ManagedChartFigure,
   chartId: string,
+  figureIndex: number,
 ): Promise<RenderedImage | ManagedExportJobRefusal> {
+  const position: ManagedExportJobPosition = { stage: 'render', figureIndex }
   const timer = deadlineSignal(context.ports, remainingFor(context, MANAGED_EXPORT_JOBS.png), context.input.signal)
   let work: Promise<string>
   try {
@@ -762,9 +833,9 @@ async function renderImage(
   timer.cancel()
   if (outcome.kind === 'failed') return jobRefusal('render_failed')
   // A stop returns the refusal now; the reservation waits for `pending`.
-  if (outcome.kind === 'expired') return boundary(context) ?? jobRefusal('timeout')
+  if (outcome.kind === 'expired') return boundary(context, position) ?? deadlineRefusal('render', figureIndex, 'per_call')
 
-  const afterRender = boundary(context)
+  const afterRender = boundary(context, position)
   if (afterRender) return afterRender
 
   const dataUrl = outcome.value
@@ -818,12 +889,12 @@ async function runPng(context: JobContext): Promise<ManagedExportCommandResult> 
   )
   if (!figure) return jobRefusal('not_drawable')
 
-  const beforeRender = boundary(context)
+  const beforeRender = boundary(context, { stage: 'render', figureIndex: 0 })
   if (beforeRender) return beforeRender
-  const rendered = await renderImage(context, figure, position.chartId)
+  const rendered = await renderImage(context, figure, position.chartId, 0)
   if (!('dataUrl' in rendered)) return rendered
 
-  const beforeRelease = boundary(context)
+  const beforeRelease = boundary(context, { stage: 'render', figureIndex: 0 })
   if (beforeRelease) return beforeRelease
   let bytes: Uint8Array
   try {
@@ -848,19 +919,20 @@ async function runPng(context: JobContext): Promise<ManagedExportCommandResult> 
  */
 async function runPdf(context: JobContext): Promise<ManagedExportCommandResult> {
   const images: ManagedExportPdfImage[] = []
-  for (const position of drawablePositions(context.snapshot)) {
-    const stopped = boundary(context)
+  const positions = drawablePositions(context.snapshot)
+  for (const [figureIndex, position] of positions.entries()) {
+    const stopped = boundary(context, { stage: 'render', figureIndex })
     if (stopped) return stopped
     const figure = figureFor(
       context.binding, context.snapshot, position, context.paletteId, context.dimensionMode, figureTypeFor(context.kind),
     )
     if (!figure) continue
-    const rendered = await renderImage(context, figure, position.chartId)
+    const rendered = await renderImage(context, figure, position.chartId, figureIndex)
     if (!('dataUrl' in rendered)) return rendered
     images.push({ chartId: rendered.chartId, dataUrl: rendered.dataUrl })
   }
 
-  const beforeEncode = boundary(context)
+  const beforeEncode = boundary(context, { stage: 'encode', figureIndex: positions.length })
   if (beforeEncode) return beforeEncode
 
   const timer = deadlineSignal(context.ports, remainingFor(context, MANAGED_EXPORT_JOBS.pdf), context.input.signal)
@@ -876,9 +948,12 @@ async function runPdf(context: JobContext): Promise<ManagedExportCommandResult> 
   const outcome = await settleOrExpire(work, timer.promise).catch(() => ({ kind: 'failed' as const }))
   timer.cancel()
   if (outcome.kind === 'failed') return jobRefusal('encode_failed')
-  if (outcome.kind === 'expired') return boundary(context) ?? jobRefusal('timeout')
+  if (outcome.kind === 'expired') {
+    return boundary(context, { stage: 'encode', figureIndex: positions.length }) ??
+      deadlineRefusal('encode', positions.length, 'per_call')
+  }
 
-  const final = boundary(context)
+  const final = boundary(context, { stage: 'encode', figureIndex: positions.length })
   if (final) return final
   let bytes: Uint8Array
   try {
@@ -932,7 +1007,6 @@ async function execute(
   onJob: (job: { pending: Set<Promise<unknown>> }) => void,
 ): Promise<ManagedExportCommandResult> {
   if (input.signal.aborted) return jobRefusal('abort_requested')
-  if (ports.now() >= MANAGED_EXPORT_JOBS.total) return jobRefusal('timeout')
   if (kind === 'png' && !input.chartId) return jobRefusal('unknown_target')
 
   const plan = planFor(kind, input)
@@ -956,7 +1030,9 @@ async function execute(
     pending: new Set(),
   }
   onJob(context)
-  const started = boundary(context)
+  // The job has not rendered anything yet, so a stop here concerns its first
+  // figure; only a caller abort or an authority loss can refuse without a stage.
+  const started = boundary(context, { stage: 'render', figureIndex: 0 })
   if (started) return started
   return plan.run(context)
 }
