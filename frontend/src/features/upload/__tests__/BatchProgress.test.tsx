@@ -40,6 +40,7 @@ import type {
   BatchViewResult,
   BatchViewSuccess,
 } from '../model/managedBatchState'
+import { UNESTABLISHED_TRANSFER_LABEL } from '../model/managedBatchState'
 import type { BatchWriteIntentResolution } from '../model/managedBatchPersistence'
 import type {
   ManagedBatchApiPort,
@@ -155,15 +156,19 @@ function view(overrides: ViewOverrides): BatchViewSuccess {
     status === IngestionBatchStatus.CANCELLED ||
     status === IngestionBatchStatus.EXPIRED
   const completed = status === IngestionBatchStatus.COMPLETED
+  // A committed result is present whenever the case supplies one, whatever the
+  // terminal state that settled over it.
+  const hasResult = rest.result !== undefined && rest.result !== null
   const unestablished = status === IngestionBatchStatus.CANCELLED ||
-    status === IngestionBatchStatus.EXPIRED
+    (status === IngestionBatchStatus.EXPIRED && !hasResult)
   const transferPercent = rest.transfer?.mode === 'local'
     ? rest.transfer.percent
     : (completed ? 100 : 0)
   const serverPercent = rest.server?.percent ?? 0
   // The local channel is modelled exactly as the core does: a reported byte
   // percentage is always `complete: false`, so byte 100 is not completion.
-  // A cancelled or expired batch has no transfer percentage at all.
+  // A cancelled batch, or an expired batch that never published, has no
+  // transfer percentage at all.
   const transfer: BatchViewSuccess['transfer'] = rest.transfer?.mode === 'local'
     ? { mode: 'local', percent: rest.transfer.percent, complete: false }
     : unestablished
@@ -184,8 +189,9 @@ function view(overrides: ViewOverrides): BatchViewSuccess {
     completed,
     transfer,
     server: { percent: serverPercent, uploaded: 2, prepared: 0, total: 2 },
+    // Derived from the projection's own constant, so the fixture cannot drift.
     progressLabel: unestablished
-      ? 'Transfer not established, server progress unavailable.'
+      ? UNESTABLISHED_TRANSFER_LABEL
       : `Transfer ${String(transferPercent)}% \u00b7 server ${String(serverPercent)}%`,
     counts: COUNTS,
     members: [],
@@ -370,7 +376,10 @@ describe('distinguishable recovery states', { timeout: SUITE_TIMEOUT_MS }, () =>
     // No transfer percentage is invented: a cancelled batch has no transfer evidence.
     expect(within(region).queryByLabelText(/transfer progress/i)).toBeNull()
     expect(within(region).queryByLabelText(/server progress/i)).toBeNull()
-    expect(within(region).getByText(/transfer not established/i)).toBeInTheDocument()
+    expect(within(region).getByText(UNESTABLISHED_TRANSFER_LABEL)).toBeInTheDocument()
+    // The line states only the absence, never "server progress unavailable"
+    // alongside a real value.
+    expect(within(region).queryByText(/server progress unavailable/i)).toBeNull()
     expect(within(region).queryByText(/\d+%/)).toBeNull()
     expect(within(region).queryByText(/100% complete/i)).toBeNull()
     // No write is offered and no publication result is presented.
@@ -384,6 +393,72 @@ describe('distinguishable recovery states', { timeout: SUITE_TIMEOUT_MS }, () =>
     expect(within(region).queryByText(/the server reported this batch as failed/i)).toBeNull()
     expect(spies.cancel).not.toHaveBeenCalled()
     expect(spies.refreshStatus).not.toHaveBeenCalled()
+  })
+
+  it('names an expired batch that never published and claims no server progress', () => {
+    const { controller, spies } = createControllerDouble(snapshot({
+      phase: 'idle',
+      view: view({
+        status: IngestionBatchStatus.EXPIRED,
+        phase: 'expired',
+        code: 'expired',
+        server: { percent: 50, uploaded: 1, prepared: 0, total: 2 },
+        result: null,
+        members: [memberView(0, 'a.csv')],
+      }),
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    // The expired terminal outcome is named, not left as a silent gap.
+    expect(within(region).getByRole('alert'))
+      .toHaveTextContent(/the batch expired before it was published, so no data was published/i)
+    expect(within(region).getByText(/1 of 1 files transferred to the server/i)).toBeInTheDocument()
+    // Unpublished: no transfer percentage and no server bar, and no invented number.
+    expect(within(region).queryByLabelText(/transfer progress/i)).toBeNull()
+    expect(within(region).queryByLabelText(/server progress/i)).toBeNull()
+    expect(within(region).getByText(UNESTABLISHED_TRANSFER_LABEL)).toBeInTheDocument()
+    expect(within(region).queryByText(/\d+%/)).toBeNull()
+    // No result exists, so no publication block and no write.
+    expect(within(region).queryByRole('list', { name: /publication counts/i })).toBeNull()
+    expect(within(region).queryByText(/publication revision/i)).toBeNull()
+    expect(within(region).queryByRole('button', { name: /refresh status/i })).toBeNull()
+    expect(within(region).queryByRole('button', { name: /^cancel$/i })).toBeNull()
+    expect(within(region).queryByRole('button', { name: /^load$/i })).toBeNull()
+    expect(spies.cancel).not.toHaveBeenCalled()
+  })
+
+  it('keeps the committed publication and authoritative server progress of an expired-then-published batch', () => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'idle',
+      view: view({
+        status: IngestionBatchStatus.EXPIRED,
+        phase: 'expired',
+        code: 'expired',
+        // The backend can expire a row that already committed a publication.
+        server: { percent: 100, uploaded: 2, prepared: 2, total: 2 },
+        result: {
+          counts: { source_rows: 120, eligible_rows: 100, excluded_rows: 20, aggregate_rows: 40 },
+          published_revision: 7,
+          incoming_dates: ['2025-01-06'],
+        },
+      }),
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    // The expired outcome is named without denying the publication it holds.
+    expect(within(region).getByRole('alert'))
+      .toHaveTextContent(/the batch expired after its publication was committed/i)
+    expect(within(region).queryByText(/no data was published/i)).toBeNull()
+    // The committed result is still presented, and the server bar is not invented away.
+    const counts = within(region).getByRole('list', { name: /publication counts/i })
+    expect(within(counts).getByText(/eligible rows/i).parentElement).toHaveTextContent('100')
+    expect(within(region).getByText(/publication revision 7/i)).toBeInTheDocument()
+    expect(within(region).getByLabelText(/server progress/i)).toHaveAttribute('aria-valuenow', '100')
+    // The batch never completed on its own terms: it is not claimed as completed.
+    expect(within(region).queryByText(/batch completed/i)).toBeNull()
+    expect(within(region).queryByText(/server progress unavailable/i)).toBeNull()
   })
 
   it('renders a server FAILED batch with its reviewed failure detail and no write', () => {

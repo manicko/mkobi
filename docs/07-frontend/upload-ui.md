@@ -249,6 +249,12 @@ Behaviour that is deliberate and must not be "improved":
 - **Unknown outcome is surfaced, not hidden.** A create or clear whose response
   was lost shows an explicit "could not confirm" state with no retry and no
   second Cancel; recovery is a fresh status read (`refreshStatus`).
+- **A terminal outcome is always named.** A cancelled batch, and an expired
+  batch that never published, show that outcome explicitly and keep the recorded
+  *"N of M files transferred"* count; the progress line states that no transfer
+  percentage is established instead of inventing `0 %`. An expired batch that
+  already committed its publication keeps its publication counts and the
+  producer's own server percentage, and is still not labelled "completed".
 - **No implicit writes.** Hiding or navigating away never issues Load or Cancel.
   Clear requires an explicit confirmation in `ClearDashboardDataDialog.tsx` and
   is gated to dashboard permissions EDIT or ADMIN (`canMutateDashboardData` in

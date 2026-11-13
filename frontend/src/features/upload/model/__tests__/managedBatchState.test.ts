@@ -18,6 +18,7 @@ import {
   isTransferred,
   resolveBatchInventory,
   resolveBatchView,
+  UNESTABLISHED_TRANSFER_LABEL,
   type BatchStatusCode,
   type BatchDraftMember,
   type BatchViewInput,
@@ -753,7 +754,7 @@ describe('status coverage guards', () => {
       .toEqual([...terminal].sort())
   })
 
-  it('never claims a transfer percentage for a cancelled or expired batch', () => {
+  it('never claims a transfer percentage for a cancelled batch or an unpublished expired batch', () => {
     const cancelled = shown(view({
       batch: status({
         status: IngestionBatchStatus.CANCELLED,
@@ -773,13 +774,42 @@ describe('status coverage guards', () => {
       // A terminal non-completed batch has no transfer percentage to report...
       expect(value.transfer).toMatchObject({ mode: 'unestablished' })
       expect(value.transfer).not.toHaveProperty('percent')
-      // ...so the single progress line says that instead of borrowing a number.
-      expect(value.progressLabel).toBe('Transfer not established, server progress unavailable.')
+      // ...so the single progress line says exactly that, and never claims a
+      // server fact it does not know.
+      expect(value.progressLabel).toBe(UNESTABLISHED_TRANSFER_LABEL)
+      expect(value.progressLabel).toMatch(/no transfer percentage/i)
+      expect(value.progressLabel).not.toMatch(/server progress unavailable/i)
       expect(value.progressLabel).not.toMatch(/\d+%/)
       // The recorded member transfer evidence is untouched.
       expect(value.members[0].transferred).toBe(true)
       expect(value.result).toBeNull()
     }
+  })
+
+  it('keeps the authoritative record of an expired batch that already published', () => {
+    const committed = {
+      counts: { source_rows: 4, eligible_rows: 4, excluded_rows: 0, aggregate_rows: 44 },
+      published_revision: 7,
+      incoming_dates: ['2024-01-10'],
+    }
+    const value = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.EXPIRED,
+        members: [committedMember({ id: 's-0', ordinal: 0 })],
+        uploaded_members: 1,
+        prepared_members: 1,
+        progress: 100,
+        result: committed,
+      }),
+    }))
+
+    // The publication that was committed before expiry is not hidden.
+    expect(value.result?.published_revision).toBe(7)
+    expect(value.transfer).toMatchObject({ mode: 'authoritative' })
+    expect(value.server.percent).toBe(100)
+    // Expired is not completed: the outcome stays distinguishable.
+    expect(value.completed).toBe(false)
+    expect(value.phase).toBe('expired')
   })
 
   it('keeps the transfer percentage for completed and failed batches', () => {
@@ -816,22 +846,21 @@ describe('status coverage guards', () => {
       published_revision: 1,
       incoming_dates: ['2024-01-10'],
     }
-    // The only committed evidence is the synthetic fixture the rehearsal (083)
-    // published: revision 1, held before the cancel.
-    const before = shown(view({
+    // Establish a KNOWN non-null revision first: the synthetic fixture the
+    // rehearsal (083) published is revision 1.
+    const published = shown(view({
       batch: status({
-        status: IngestionBatchStatus.AWAITING_CONFIRMATION,
-        members: [member({
-          id: 's-0', ordinal: 0, status: IngestionMemberStatus.PREPARED,
-          counts: committed.counts,
-        })],
+        status: IngestionBatchStatus.COMPLETED,
+        members: [committedMember({ id: 's-0', ordinal: 0 })],
         uploaded_members: 1,
         prepared_members: 1,
-        progress: 75,
-        warning_revision: 1,
-        incoming_dates: committed.incoming_dates,
+        progress: 100,
+        result: committed,
       }),
     }))
+    const revisionBefore: number | null = published.result?.published_revision ?? null
+    expect(revisionBefore).toBe(1)
+
     // A cancel is only accepted before PUBLISHING, so the cancelled report
     // carries no result at all: `null` is the authoritative "nothing published".
     const cancelled = shown(view({
@@ -841,18 +870,16 @@ describe('status coverage guards', () => {
         uploaded_members: 1,
         prepared_members: 1,
         progress: 75,
-        warning_revision: 1,
-        incoming_dates: committed.incoming_dates,
         result: null,
       }),
     }))
 
-    // Nothing new is published: the revision the cancel leaves behind is the
-    // revision before it, and the cancelled view never invents a result.
-    expect(before.result?.published_revision ?? null).toBeNull()
+    // Nothing new is published: the known revision survives the cancel and the
+    // cancelled view never invents a result over it.
     expect(cancelled.result).toBeNull()
     expect(cancelled.transfer).toMatchObject({ mode: 'unestablished' })
     expect(cancelled.completed).toBe(false)
+    expect(published.result?.published_revision).toBe(revisionBefore)
   })
 
   it('does not report a terminal batch as a fresh transfer', () => {

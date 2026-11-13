@@ -160,10 +160,14 @@ function CleanupWarning({ view }: { view: BatchViewSuccess }) {
 }
 
 function CompletedResult({ view }: { view: BatchViewSuccess }) {
-  if (view.completed !== true) return null
+  // A publication that was committed is shown whatever terminal state the batch
+  // settled in: an expired-after-publication batch still committed this result.
+  if (view.result === null) return null
   return (
     <Box>
-      <Typography variant="subtitle2" component="p">Batch completed</Typography>
+      <Typography variant="subtitle2" component="p">
+        {view.completed === true ? 'Batch completed' : 'Publication result'}
+      </Typography>
       <PublicationCounts view={view} />
     </Box>
   )
@@ -207,6 +211,23 @@ function Cancelled({ view }: { view: BatchViewSuccess }) {
   return (
     <Alert severity="warning">
       The batch was cancelled before it was published, so no data was published.
+    </Alert>
+  )
+}
+
+/**
+ * The batch ran out of time before it could be published.
+ *
+ * An expired batch that had already committed a publication (the backend can
+ * expire a completed row) says so instead of claiming nothing happened.
+ */
+function Expired({ view }: { view: BatchViewSuccess }) {
+  if (view.status !== IngestionBatchStatus.EXPIRED) return null
+  return (
+    <Alert severity="warning">
+      {view.result === null
+        ? 'The batch expired before it was published, so no data was published.'
+        : 'The batch expired after its publication was committed.'}
     </Alert>
   )
 }
@@ -291,10 +312,13 @@ export function BatchProgress({ controller, readWriteIntent }: BatchProgressProp
   const transferPercent = view === null || view.transfer.mode === 'unestablished'
     ? null
     : view.transfer.percent
-  // A terminal batch has settled: its recorded `progress` is a leftover row
-  // value, not live server progress, so the server bar is only shown while the
-  // batch can still move.
-  const serverPercent = view === null || view.terminal ? null : view.server.percent
+  // Only the terminal outcomes that genuinely have no authoritative progress
+  // (a cancelled batch, or an expired batch that never published) suppress the
+  // server bar. A failed, completed or published-then-expired batch keeps the
+  // producer's own percentage.
+  const serverProgressKnown = view !== null &&
+    !(view.transfer.mode === 'unestablished' && view.result === null)
+  const serverPercent = serverProgressKnown ? view.server.percent : null
   const canRefresh = view !== null &&
     !snapshot.disposed &&
     !snapshot.revoked &&
@@ -353,6 +377,7 @@ export function BatchProgress({ controller, readWriteIntent }: BatchProgressProp
               <CompletedResult view={view} />
               <ServerFailed view={view} />
               <Cancelled view={view} />
+              <Expired view={view} />
               <MemberStatusList view={view} />
             </>
           )}
