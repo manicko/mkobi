@@ -275,9 +275,11 @@ The measured pilot ran `--dist loadfile` over four files on an isolated test sta
 - `tests/dashboard_packages/test_dashboard_query_options.py`
 - `tests/dashboard_packages/test_dashboard_query_entity_scope.py`
 
-The four files collect 170 tests and are independent: each is DB-backed through
-`setup_test_database`, and none needs a sibling in the set to run first. Every worker
-database was removed at session end in every configuration measured.
+The four files collect 170 tests and are independent. `test_batch_repository.py` is
+DB-backed through its `package_env` fixture, which depends on `setup_test_database`.
+The other three declare `pytestmark = pytest.mark.usefixtures("setup_test_database")`.
+No file needs a sibling in the set to run first. Every worker database was removed at
+session end in every configuration measured.
 
 Three samples per setting gave these means (whole `docker compose run`, wall time):
 
@@ -293,6 +295,11 @@ service is capped at one CPU and reaches that ceiling. The evidence covers these
 files only. It does not extend to the complete suite or the real-broker lane, which
 still run serially by default, and it changes no `addopts`, CI, or compose setting.
 The full record is `.ai/plans/codex/51-tq03-postgresql-worker-evidence.md`.
+
+Earlier, task 106 ran a narrower two-worker pilot over `test_batch_repository.py` and
+`test_dashboard_query_calculations.py`; that pair is recorded in
+`.ai/tasks/done/106-isolate-explicit-token-worker-staging_DONE.yaml` and is superseded
+here by the four-file run.
 
 ### The Real-Broker Queue Is Per-Run
 

@@ -22,11 +22,12 @@ configuration change is made by this task.
 
 - Status: **evidence complete, scope representative**.
 - No source, test, or configuration file was changed. `pyproject.toml`, the test
-  compose file, and every one of the four scoped test files are byte-identical to
-  the pinned revision (`git status --porcelain -- docker tests pyproject.toml src
-  alembic` empty before and after).
-- All 9 timing samples exited `0` with **170 passed** each. The two verification
-  runs (`-n 2` and `-n 4` verbose) also exited `0` with 170 tests.
+  compose file, and every one of the four scoped test files match `bc97a348`
+  byte-for-byte (after line-ending normalisation; see §2.2 for the two snapshot
+  files that do not).
+- All 9 timing samples exited `0` with **170 passed** each. The four verification
+  runs (two `-v` participation runs, the scope collection, and the A3 independence
+  re-run) also exited `0`.
 - The measured scope is the task's declared four files, run with `--dist loadfile`
   and `-q --no-cov`.
 
@@ -36,29 +37,54 @@ configuration change is made by this task.
 |---|---|
 | Repository | `C:\py_dev\mkobi` |
 | Branch at measurement | `feat/react` |
-| Pinned revision | `bc97a3481e5617601799381cb2633709d1cb9c2d` — `docs(task): correct the 113 skip-cause evidence note` |
-| Isolated checkout | `.ai\tmp\task111-postgresql-workers\source` |
-| Checkout state during measurement | clean for the measured trees — `git status --porcelain -- docker tests pyproject.toml src alembic` empty before and after; the only diffs are other participants' `.ai/`, `AGENTS.md`, `.codex/` files |
+| Measured test bytes at revision | `bc97a3481e5617601799381cb2633709d1cb9c2d` — `docs(task): correct the 113 skip-cause evidence note` |
+| Isolated checkout | `.ai\tmp\task111-postgresql-workers\source` — an **extracted snapshot**, not a `git worktree` (it has no `.git` of its own) |
+| Checkout provenance (see §2.2) | the four measured test files, `tests/conftest.py`, `pyproject.toml`, and `docker/docker-compose.test.yml` match `bc97a348`; `docker/Dockerfile` predates `85657b30` and `Makefile.ps1` is an older revision |
 | Compose project | `mkobi-test-tq111`, isolated from the shared `mkobi-test` |
 | Host ports | `TEST_DB_HOST_PORT=25434`, `TEST_REDIS_HOST_PORT=26381`, `TEST_APP_HOST_PORT=28001` |
-| Image | `mkobi-test-test-app:latest` → `b8ea91c51c1c` (one image for every sample; see §4.2) |
+| Image | `mkobi-test-test-app:latest` → `b8ea91c51c1c` (one image for every sample; see §2.1) |
 | Runtime in image | Python 3.12.15, pytest 9.1.0, pytest-xdist 3.8.0, pytest-cov 7.1.0 |
 | `test-db` limits | `NanoCpus=1000000000` (1 CPU), `Memory=1073741824` (1 GiB) — read from the container |
 
-Isolation caveat, recorded honestly: the isolated checkout materialises the same
-tracked bytes with `core.autocrlf=true`, so files are CRLF where the working copy
-is LF. Tracked content is identical (`git diff` on the measured trees is empty) and
-the executed command is constructed from those paths, not from line endings.
+Isolation caveat, recorded honestly: the snapshot materialises the same tracked
+bytes with `core.autocrlf=true`, so files are CRLF where the working copy is LF.
+Content is identical after line-ending normalisation for the files listed in §2.2,
+and the executed command is constructed from those paths, not from line endings.
 
 ### 2.1 First run rebuilt the image
 
-The first `docker compose run` rebuilt `mkobi-test-test-app` from the checkout's
-`docker/Dockerfile` (`test` target) at the pinned revision, replacing the previously
-tagged `026e011fb4d1` with `b8ea91c51c1c`. A second run did **not** rebuild (warm
-build cache), so every one of the nine timing samples and both verification runs
-used the single, identical image `b8ea91c51c1c`. The runtime versions are unchanged
-from the pre-rebuild image (pytest 9.1.0, xdist 3.8.0). The image ID is recorded in
-every `*.meta.json`.
+The first `docker compose run` rebuilt `mkobi-test-test-app` from the snapshot's
+`docker/Dockerfile` (`test` target), replacing the previously tagged `026e011fb4d1`
+with `b8ea91c51c1c`. A second run did **not** rebuild (warm build cache), so every
+one of the nine timing samples and the verification runs used the single, identical
+image `b8ea91c51c1c`. The runtime versions are unchanged from the pre-rebuild image
+(pytest 9.1.0, xdist 3.8.0).
+
+The `*.meta.json` files do **not** carry an image field. The single-image claim rests
+on two independently checkable facts: the build timestamp (`b8ea91c51c1c` created
+13:50:00) precedes the first sample, and `b8ea91c51c1c` is still the surviving
+`:latest` tag after the matrix with no rebuild between samples.
+
+### 2.2 Checkout provenance, narrowed to what was verified
+
+The record does not claim the whole snapshot is at `bc97a348`. Verified directly
+against the revision:
+
+| File | Relation to `bc97a348` |
+|---|---|
+| the four measured test files | identical (after line-ending normalisation) |
+| `tests/conftest.py` | identical |
+| `pyproject.toml` | byte-identical |
+| `docker/docker-compose.test.yml` | byte-identical |
+| `docker/Dockerfile` | **predates `85657b30`** (no Git install in the test stage) |
+| `Makefile.ps1` | **an older revision** (no `Get-ShadowCheckoutRoot`, 1774 lines vs 1978) |
+
+Neither mismatch affects the matrix: `Dockerfile` influences only the build, and the
+measured commands were constructed by `measure.ps1`, not by `Makefile.ps1`. None of
+the 170 measured tests imports anything from the two differing files. The claim this
+record supports is therefore: **the measured test bytes and the pytest/compose
+configuration are at `bc97a348`; the image was built from a snapshot whose
+`docker/Dockerfile` predates `85657b30`.**
 
 ## 3. Quiet-host gate
 
@@ -74,9 +100,12 @@ the foreign `mko-bazuna` stacks and the stale `mkobi-test-tqpilot` stack.
 | Dominant containers | `mkobi-frontend-1` 62–68% (Vite HMR/watchers), `mkobi-app-1` 24–28%, `mkobi-rq-worker-1` 0–50% (periodic `BLMOVE`) |
 | Host load (10×3 s) | avg **47.4%**, max **60%** |
 
-`mkobi-frontend-1` was variable, not steady-state — the exact condition the protocol
-excludes. The user's instruction for this window explicitly authorised stopping the
-`mkobi` dev containers.
+`mkobi-frontend-1` was variable, not steady-state. The record's own quiet-host gate —
+no competing CPU load during sampling, so wall times are attributable to worker count
+— was therefore not met at this point. (This is a statement about the state observed
+in this window; it does not claim anything about the plan-47 pre-flight condition,
+which recorded an in-flight `com.docker.build` at audit time.) The user's instruction
+for this window explicitly authorised stopping the `mkobi` dev containers.
 
 ### 3.2 Action taken (exact commands)
 
@@ -167,7 +196,10 @@ Wall time in seconds, measured around the whole `docker compose run`.
 | `-n 4` vs serial | 20.30 s | 25.9% | 1.35× |
 
 - **`-n 2` is the best configuration**: fastest mean, by far the tightest spread
-  (0.16 s), and only one sample per configuration sits outside the others' range.
+  (0.16 s). There is no outlier in any sample: every `-n 2` sample (53.25–53.41 s)
+  is faster than every `-n 4` sample (57.06–58.41 s), and every `-n 4` sample is in
+  turn faster than every serial sample (77.96–78.79 s). The three configuration
+  ranges are disjoint.
 - **`-n 4` is slower than `-n 2`** despite twice the parallelism. This is not noise —
   all three `-n 4` samples exceed all three `-n 2` samples. See §7 for the mechanism
   (the database is the bottleneck).
@@ -229,6 +261,18 @@ the same 170 tests. Beyond `-n 2` the added workers queue on the single database
 core, so they add connection and context-switch overhead without adding throughput.
 Memory stays comfortable at every configuration (< 123 MiB of 1 GiB).
 
+The engine-versus-wall contrast makes the same point checkable at a glance (pytest's
+own `in <n>s` duration inside the measured wall time):
+
+| Configuration | pytest-reported duration | Wall time | Overhead |
+|---|---|---|---|
+| `-n 2` | ~48 s (48.02 s) | ~53 s (53.26 s) | ~5.2 s |
+| `-n 4` | ~53 s (53.17 s) | ~58 s (58.41 s) | ~5.2 s |
+
+The container overhead is the same, so the entire ~5 s difference is engine time.
+A second worker pair should have bought throughput; instead it bought nothing,
+because the single `test-db` CPU was already saturated.
+
 Connection counts never exceed 3 (one per worker plus the session's own), far below
 `max_connections = 100`. Worker databases are per-process
 (`bidb_test_<token><gwn>`), so each worker's count is its own.
@@ -237,17 +281,24 @@ Connection counts never exceed 3 (one per worker plus the session's own), far be
 
 Every sample and every verification run left **no run-owned database**:
 
-| Check | Result |
-|---|---|
-| `SELECT datname FROM pg_database WHERE datname LIKE 'bidb_test%'` after all runs | `bidb_test` only — the bare provisioning database created by the compose file (`POSTGRES_DB`), never used by a test run |
-| `bidb_test_<token>*` (serial) | none |
-| `bidb_test_<token>gw0…gw3` (`-n 2`, `-n 4`) | none |
-| Explicit token check (`indep111`) | `count(*) = 0` |
-| Redis `rq:*` keys after the matrix | none |
+| Check | Result | Evidence |
+|---|---|---|
+| `SELECT datname FROM pg_database WHERE datname LIKE 'bidb_test%'` after all runs | `bidb_test` only — the bare provisioning database created by the compose file (`POSTGRES_DB`), never used by a test run | every sample's `*.meta.json` `leftover_dbs` |
+| `bidb_test_<token>*` (serial) | none | every sample's `*.meta.json` `leftover_dbs` |
+| `bidb_test_<token>gw0…gw3` (`-n 2`, `-n 4`) | none | every sample's `*.meta.json` `leftover_dbs` |
+| Explicit token check (`indep111`) | `count(*) = 0` | `logs/a3-independence-rerun.log` |
+| Redis `rq:*` keys after the matrix | none (`DBSIZE 0`) | `logs/a3-independence-rerun.log` |
 
 Each worker's session-scoped `setup_test_database` registered its own guarded drop
 and executed it at `pytest_sessionfinish`; the controller registered none, as
 documented in `docs/06-backend/testing.md`.
+
+The `indep111` and Redis checks were originally run as ad-hoc commands whose output
+was not captured. They were **re-run with logging** against a fresh
+`mkobi-test-tq111` stack on 2026-11-13T13:25:48Z: 45 tests on `-n 2 --dist loadfile`,
+exit 0, then `bidb_test` the only remaining database, `count(*) = 0` for `indep111`,
+no `rq:*` keys, `DBSIZE 0`. Full before/after capture in
+`logs/a3-independence-rerun.log`. The stack was removed with its volumes afterwards.
 
 ## 9. Teardown and restoration
 
@@ -269,9 +320,9 @@ Both were verified:
 
 | Check | Evidence |
 |---|---|
-| DB-backed, not mocked | both declare `pytestmark = pytest.mark.usefixtures("setup_test_database")` |
+| DB-backed, not mocked | `test_dashboard_query_calculations.py`, `test_dashboard_query_options.py` and `test_dashboard_query_entity_scope.py` declare `pytestmark = pytest.mark.usefixtures("setup_test_database")`; `test_batch_repository.py` is DB-backed through its `package_env` fixture, which itself depends on `setup_test_database` |
 | No dependency on a sibling file in the set running first | they import shared helper modules (`tests.dashboard_packages.query_fixtures`, `tests.dashboard_packages.test_package_lifecycle.package_env`), never another scoped test file |
-| Independent under parallelism | run alone as a pair with `-n 2 --dist loadfile` under a distinct token (`indep111`): 45 passed (15 + 30), exit 0, both token databases dropped |
+| Independent under parallelism | run alone as a pair with `-n 2 --dist loadfile` under a distinct token (`indep111`): 45 passed (15 + 30), exit 0, both token databases dropped (`logs/a3-independence-rerun.log`) |
 | Expected participation | options = 15 tests, entity_scope = 30 tests, each assigned wholesale to one worker by `loadfile` (§7.1) |
 | All four together | 170 passed in every configuration, with no cross-file interference |
 
@@ -301,14 +352,17 @@ Draft follow-up for the roadmap (not created here): an opt-in `test-select -n 2`
 convenience flag would expose the measured-better setting without changing the
 default, keeping the Agent-First rule satisfied (the same callable logic via a flag).
 
+**Open for Codex: adopt `-n 2 --dist loadfile` as a per-PR opt-in for this four-file
+scope — yes/no.**
+
 ## 12. Checks run
 
 | Check | Result |
 |---|---|
-| `git status --porcelain -- docker tests pyproject.toml src alembic` in the checkout, before and after | empty |
+| Measured test bytes vs `bc97a348` | the four test files, `tests/conftest.py`, `pyproject.toml`, `docker/docker-compose.test.yml` match (§2.2); `docker/Dockerfile` predates `85657b30`, `Makefile.ps1` is older — neither is in the measured import graph |
 | Image ID before and after the matrix | `b8ea91c51c1c`, unchanged after the first build |
 | 9/9 timing samples | exit 0 |
-| 3/3 verification runs | exit 0 |
+| 4/4 verification runs (including the A3 re-run) | exit 0 |
 | ruff / mypy | **not run — no Python file was created or modified**; the deliverables are this record and a Markdown documentation section |
 | Scope collection | 170 tests |
 
@@ -321,9 +375,14 @@ default, keeping the Agent-First rule satisfied (the same callable logic via a f
 - The dev stack was stopped for the window. Every configuration shared the same
   quiet state, so the comparison is internally consistent; absolute wall times on a
   busy host would be higher for all three.
-- The first `run` rebuilt the image (§2.1). The rebuild is from the pinned revision,
-  used the cached layers afterwards, and is the single image for all nine samples.
-  Absolute times are therefore for image `b8ea91c51c1c`, not the earlier tag.
+- The first `run` rebuilt the image (§2.1). The rebuild used the snapshot's
+  `docker/Dockerfile`, which predates `85657b30` (§2.2); the cached layers were reused
+  afterwards and it is the single image for all nine samples. Absolute times are
+  therefore for image `b8ea91c51c1c`, not the earlier tag.
+- The snapshot's `docker/Dockerfile` and `Makefile.ps1` are not at `bc97a348`. Neither
+  is in the measured import graph, and the measured commands came from `measure.ps1`,
+  but the build context of the image is therefore not the pinned revision as a whole
+  (§2.2).
 - Wall time includes `docker compose run` container start and teardown, so it is an
   upper bound on pytest's own duration (which the logs report: e.g. 72.55 s inside a
   77.95 s sample). The overhead is the same shape in every configuration.
@@ -341,16 +400,17 @@ All under `.ai/tmp/task111-postgresql-workers/` (git-ignored, not committed):
 | Path | Content |
 |---|---|
 | `logs/{serial,w2,w4}-s{1,2,3}.console.log` | full console output of each timing sample |
-| `logs/{serial,w2,w4}-s{1,2,3}.meta.json` | per-sample metadata: command, exit code, wall seconds, load before/after, connection counts, leftover databases, image-era `db_stats` |
+| `logs/{serial,w2,w4}-s{1,2,3}.meta.json` | per-sample metadata: command, exit code, wall seconds, load before/after, connection counts, leftover databases, `db_stats`. **No image field** — the single-image claim rests on the tag history and build timestamp (§2.1) |
 | `logs/participation-w2-v.log`, `logs/participation-w4-v.log` | full `-v` participation runs |
 | `logs/parity-w2.txt`, `logs/parity-w4.txt` | `file::nodeid|status` maps used for §6 |
 | `logs/resources-{serial,w2,w4}.json` | per-poll `test-db` CPU/memory and connection counts for §7.2 |
+| `logs/a3-independence-rerun.log` | logged re-run of the `indep111` independence check with before/after database, `rq:*` and `DBSIZE` capture (§8, §10) |
 | `logs/collection.txt` | `--co` output, 170 tests |
 | `logs/wall-summary.json` | derived wall-time table |
 | `logs/host-state-before-stop.txt`, `logs/host-state-after-stop.txt` | host state around the dev-stack stop (§3) |
 | `measure.ps1`, `poll-resources.ps1` | the harnesses used |
 | `reuse-image.yml` | the image pin for the isolated stack |
-| `source/` | the isolated checkout at the pinned revision |
+| `source/` | the extracted snapshot used for the run (§2, §2.2) |
 
 `logs/wall-summary.json` and the `*.meta.json` files are the machine-checkable
 source for every table above; the human tables were produced from them.
