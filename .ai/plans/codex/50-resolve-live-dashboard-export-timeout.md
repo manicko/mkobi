@@ -621,3 +621,13 @@ This plan does **not** close `DV2-4`; it provides the evidence Codex needs for t
   page load, and a reload mid-export is a development-only event that surfaces as
   a visible refusal. If it ever matters operationally, the follow-up is a
   `capture.fingerprint` check in the encode guard, not a longer lifetime.
+
+- **Tech Lead — 2026-11-13:** Task 112 closed. Validator verdict **PASS**
+  (`.ai/tmp/validation-112.md`), no required fixes; advisories 1–3 and 5 closed in
+  `cb947264`, advisory 4 retracted as a validator misread, advisory 6 accepted
+  above. Accepted commits: `e4df270a` (raw-clock admission), `ab68757e` (snapshot
+  lifetime), `7b87bcd0` (binding handoff), `cb947264` (guard assertions + notes).
+  Final evidence: PDF 6 949 610 B / 11 pages / A3 landscape, `inspect:pdf` 9/9
+  checks; PNG 278 764 B / 1920×1080, `inspect:png` pass; bundle `477794f0…`; stage
+  `mkobi-082-112-final2` torn down with no leftovers. `DV2-4` and `G-EXPORT`
+  remain Codex-owned — this plan closes no gate and authorises no release.
