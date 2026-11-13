@@ -264,7 +264,7 @@ docker/.env.production` instead.
 | `base` | python:3.12-slim-bookworm | System + build tools | — | Shared base for dev/test |
 | `prod-base` | python:3.12-slim-bookworm | Runtime only (libpq5, libmagic1) | — | Minimal base for prod |
 | `dev` | base | All (incl. dev) | 1 (--reload) | Local dev |
-| `test` | base | All (incl. dev) | 1 (pytest) | CI/CD |
+| `test` | base | All (incl. dev) + git (test-only) | 1 (pytest) | CI/CD |
 | `prod` | prod-base | Production only | 4 | Production |
 | `frontend-nginx` | nginx:1.27-alpine | The built SPA only | — | Production edge (see [The client bundle ships inside the edge image](#the-client-bundle-ships-inside-the-edge-image)) |
 

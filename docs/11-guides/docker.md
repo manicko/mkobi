@@ -674,16 +674,26 @@ not changed here.
 
 **test**
 - Extends `base`; installs all dependencies including dev
+- System package beyond `base`, test-only: `git` — the rollback conductor
+  contract tests build a real scratch Git repository, so the Linux runner needs
+  the binary
 - Copies tests and source, sets `ENV=test`
 - Default command runs pytest
 - The copies are a fallback only: at run time `test-app` bind-mounts `src/`,
   `tests/` and `docker/` over them, so the suite reads the working tree (see
   [The Test Stack Runs the Working Tree](#the-test-stack-runs-the-working-tree))
+- The `tests/test_makefile_test_shadow.py` skip gate is coupled to this image:
+  its cases skip when `pwsh` or `git` is missing, so dropping `git` from this
+  stage would silently turn 24 tests back into skips. Those cases are not
+  executed in the image today regardless — the image also lacks `pwsh`.
 
 **prod-base**
 - Python 3.12-slim-bookworm with runtime dependencies only: `libpq5`,
   `libmagic1`, `curl`
 - No build tools — smaller attack surface
+- Git-free: `git` is installed in the `test` stage only, so `prod-base` and
+  `prod` carry no VCS binary. The boundary is verified with
+  `command -v git || echo no-git` in the built image, which prints `no-git`
 
 **prod** (default target)
 - Extends **prod-base**
