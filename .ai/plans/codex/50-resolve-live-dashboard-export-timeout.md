@@ -591,3 +591,33 @@ This plan does **not** close `DV2-4`; it provides the evidence Codex needs for t
   --lifetime-minutes` options and `down -v --remove-orphans` teardown, and the
   path-based inspectors. Recorded the D1 scope addendum (`managedDashboardExport.ts`
   enters scope). No task YAML modified.
+
+- **Tech Lead — 2026-11-13:** Second scope addendum (§13): the snapshot lifetime
+  inside `createProductionPorts`. Basis: the live stage rendered figure 0 and threw
+  "The export snapshot was not frozen for this render." on figure 1, with all eleven
+  figures rendering standalone in 133–607 ms, so the fault was the port's single-shot
+  slot, not timing. Scope: that file plus the seam test; deadlines, the snapshot
+  projection, the renderer port signature and the callable command stay unchanged.
+  Implemented in `ab68757e` (`fix(dashboard): keep the export snapshot for every
+  render of a job`), which also exported `createProductionPorts` for the seam test
+  and added `useManagedChartPngAction.ports.test.ts`.
+
+- **Tech Lead — 2026-11-13:** Third scope addendum (§13): the captured binding in
+  the PDF encode path. Basis: with the snapshot fixed, all eleven figures rendered
+  and the encode port still failed, because `dashboardPdfPort` never passed the
+  trusted binding and `planFromSnapshot` returns `null` without it
+  (`plan_refused` → `encode_failed`). Scope: the same file; a private
+  `ProductionPdfEncoder(request, binding)` seam so the public
+  `ManagedExportPorts` contract and the serialized snapshot stay untouched.
+  Implemented in `7b87bcd0` (`fix(dashboard): hand the captured binding to the PDF
+  encoder`); AC3 artifacts then passed both inspectors on bundle `477794f0…`.
+
+- **Accepted edge note (advisory 6, task 112 validation) — 2026-11-13:** the port
+  remembers the binding and snapshot for the current capture. A hot module reload
+  *between* a capture and its encode creates a fresh module whose memory is empty,
+  so that encode fails loudly with "The export binding was not captured for this
+  encode." (or the snapshot equivalent) instead of encoding stale data. Accepted as
+  documented: the shared reservation plus capture-first invariant cover a single
+  page load, and a reload mid-export is a development-only event that surfaces as
+  a visible refusal. If it ever matters operationally, the follow-up is a
+  `capture.fingerprint` check in the encode guard, not a longer lifetime.

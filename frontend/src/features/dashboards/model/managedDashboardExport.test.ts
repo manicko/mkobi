@@ -15,6 +15,7 @@ import {
   marketVolume,
   structureDuration,
   structureScatter,
+  wideCaptureInput,
 } from '../../../test/managedExportFixture'
 import {
   MANAGED_EXPORT_JOBS,
@@ -645,16 +646,20 @@ describe('deadlines', { timeout: SUITE_TIMEOUT_MS }, () => {
     expect(commands.isBusy()).toBe(false)
   })
 
-  it('stops before the next figure when the 120-second ceiling has already elapsed', async () => {
+  it('stops before the next figure when the 120-second ceiling elapses mid-run', async () => {
     // A job has no elapsed time at admission, so the ceiling is enforced by the
-    // boundary check that guards each figure inside the run: once the clock has
-    // passed it, no further figure is rendered. (A job cannot be refused from the
-    // raw clock value — the production clock is an epoch, not an elapsed count;
-    // the deadline suite at an epoch clock covers that.)
+    // boundary check that guards each figure inside the run. The wide capture has
+    // ten drawable figures; the clock passes the ceiling while the FIRST figure is
+    // in flight, so the run must refuse at the next boundary without rendering a
+    // second figure. (A job cannot be refused from the raw clock value — the
+    // production clock is an epoch, not an elapsed count; the deadline suite at an
+    // epoch clock covers that.)
     let now = 0
     const h = harness({ now: () => now })
     const commands = createManagedExportCommands(h.ports)
-    const run = commands.exportManagedDashboardPdf(pdfInput())
+    const run = commands.exportManagedDashboardPdf(
+      pdfInput({ capture: wideCaptureInput() }),
+    )
     for (let attempt = 0; attempt < 500 && h.renderDeferreds.length === 0; attempt += 1) await flush(1)
     expect(h.renderDeferreds).toHaveLength(1)
 
@@ -662,8 +667,16 @@ describe('deadlines', { timeout: SUITE_TIMEOUT_MS }, () => {
     h.renderDeferreds[0].resolve(PNG_URL)
     await flush()
 
-    expect(refusalReason(await run)).toBe('timeout')
+    const stopped = refusal(await run)
+    expect(stopped.reason).toBe('timeout')
+    expect(stopped.deadline).toBe('job_total')
+    expect(stopped.stage).toBe('render')
+    // The stop lands on the post-render boundary of the figure that was in
+    // flight, so it names figure 0; figure 1 is never entered.
+    expect(stopped.figureIndex).toBe(0)
+    // Exactly one figure rendered, and the second never started.
     expect(h.renders).toHaveLength(1)
+    expect(h.renderDeferreds).toHaveLength(1)
   })
 
   it('stops a PDF encode that outlives its 30-second deadline without releasing bytes', async () => {

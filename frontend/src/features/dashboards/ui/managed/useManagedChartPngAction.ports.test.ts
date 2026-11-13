@@ -123,6 +123,23 @@ async function settle<T>(promise: Promise<T>): Promise<T> {
   return value as T
 }
 
+/**
+ * The message a promise rejects with, or a failure if it resolved.
+ *
+ * Guard cases assert this exact string instead of `toThrow(matcher)`: several
+ * distinct failures can share a substring, and a case that passes on the wrong
+ * error is worse than no case. Returning the message also lets the assertion name
+ * what actually happened.
+ */
+async function rejectionMessage(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise
+  } catch (error) {
+    return error instanceof Error ? error.message : `non-Error rejection: ${String(error)}`
+  }
+  throw new Error('expected the port to reject, but it resolved')
+}
+
 describe('production export ports: one capture serves every render of a job', () => {
   it('keeps the frozen snapshot for every figure of a dashboard PDF', async () => {
     const { renderer, figures } = rendererSpy()
@@ -176,10 +193,14 @@ describe('production export ports: one capture serves every render of a job', ()
 
   it('refuses a render that no job captured first', async () => {
     // The lifetime is "until the next capture", not "forever": a bare render on a
-    // fresh port has no snapshot and must keep failing loudly.
+    // fresh port has no snapshot and must keep failing loudly. The message is
+    // asserted exactly, so the case cannot pass on some other failure — the
+    // single-shot port threw this string for a *consumed* snapshot, a different
+    // condition from "never captured".
     const { renderer } = rendererSpy()
     const ports = createProductionPorts(renderer, encoder().port)
-    await expect(ports.render({} as never)).rejects.toThrow(
+
+    expect(await rejectionMessage(ports.render({} as never))).toBe(
       'The export snapshot was not frozen for this render.',
     )
   })
@@ -264,12 +285,14 @@ describe('production export ports: the captured binding reaches the PDF encoder'
   it('refuses an encode that no job captured first', async () => {
     // The capture-scoped guard, the same shape as the snapshot guard: a bare
     // encode on a fresh port must fail loudly instead of encoding without a
-    // trusted binding.
+    // trusted binding. Asserted exactly, and distinct from the render guard, so a
+    // port that reused a consumed snapshot could not satisfy it.
     const { renderer } = rendererSpy()
     const ports = createProductionPorts(renderer, encoder().port)
-    await expect(ports.encode({ snapshot: {} as never, images: [], viewport: VIEWPORT })).rejects.toThrow(
-      'The export binding was not captured for this encode.',
-    )
+
+    expect(
+      await rejectionMessage(ports.encode({ snapshot: {} as never, images: [], viewport: VIEWPORT })),
+    ).toBe('The export binding was not captured for this encode.')
   })
 })
 

@@ -209,8 +209,12 @@ export interface ManagedExportPorts {
    *
    * Production supplies `Date.now()`, an absolute epoch value, so this is a
    * time *source*, not an elapsed count: every deadline is compared against
-   * `now() - context.start`, never against `now()` itself. A test injects a fake
-   * clock at the same magnitude, so a raw comparison fails there too.
+   * `now() - context.start`, never against `now()` itself.
+   *
+   * `managedDashboardExport.deadlines.test.ts` injects a fake clock at an epoch
+   * magnitude for exactly that reason: a raw-clock comparison would fail there.
+   * The other suites start their fake clock at `0`, which is a valid elapsed
+   * counter and cannot catch a unit mix-up on its own.
    */
   now: () => number
   /** Schedule a callback; returns a handle for `clearTimeout`. */
