@@ -872,6 +872,28 @@ describe('status coverage guards', () => {
     expect(failed.progressLabel).toBe('Transfer 0% \u00b7 server 0%')
   })
 
+  it('keeps the recorded progress of a failed batch that stopped below 100', () => {
+    // No local byte sample: the recorded producer progress is the only evidence.
+    const value = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.FAILED,
+        progress: 50,
+        uploaded_members: 1,
+        error: { code: 'PROCESSING_FAILED', detail: 'Batch preparation failed' },
+      }),
+    }))
+
+    // A failed batch is authoritative from its own progress, not flattened to 0%.
+    expect(value.transfer).toMatchObject({ mode: 'authoritative', percent: 50, complete: false })
+    expect(value.server.percent).toBe(50)
+    expect(value.progressLabel).toBe('Transfer 50% \u00b7 server 50%')
+    // The failure itself is unchanged: a server failure is not a completion.
+    expect(value.phase).toBe('failed')
+    expect(value.code).toBe('failed')
+    expect(value.completed).toBe(false)
+    expect(value.failure.detail).toBe('Batch preparation failed')
+  })
+
   it('keeps the committed publication revision untouched when a batch is cancelled', () => {
     const committed = {
       counts: { source_rows: 4, eligible_rows: 4, excluded_rows: 0, aggregate_rows: 44 },

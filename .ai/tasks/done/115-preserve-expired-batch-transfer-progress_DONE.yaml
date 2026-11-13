@@ -20,3 +20,27 @@ acceptance_criteria:
   - With no local byte sample, an expired response with a committed result uses the recorded producer percentage for the transfer display. Assert the exact percentage and progress label through the shared model and UI, using a sub-100 sample.
   - Preserve the committed revision and counts and the terminal expired outcome. Keep the controls disabled and retain the existing behavior of canceled, unpublished expired, failed and completed batches.
   - Run focused model and UI tests. Record the contract evidence for B06. Use the typed response fixture for this case.
+evidence_addendum:
+  commit: 7ae15a6b
+  # The FAILED-contract pin and this addendum land in the follow-up commit after 7ae15a6b.
+  follow_up_commit: 2cf8dd91
+  focused_tests: 65
+  covered_frontend_tests: 1201
+  focused_files: 2
+  covered_frontend_files: 75
+  sub_100_contract: >-
+    EXPIRED, progress: 75, result: committed -> transfer = {mode: authoritative,
+    percent: 75}, progressLabel = "Transfer 75% · server 75%", transfer and server
+    bars at 75, expired outcome preserved, publication counts and revision 7
+    preserved, no Load/Cancel/Refresh offered.
+  failed_contract: >-
+    FAILED, progress: 50, no local sample -> transfer = {mode: authoritative,
+    percent: 50, complete: false}, progressLabel = "Transfer 50% · server 50%";
+    the failed phase and failure detail are unchanged.
+  negative_control: >-
+    4 failed / 60 passed against 7ae15a6b^ for the expired cases; the follow-up
+    FAILED case run against 7ae15a6b^ (detached scratch worktree at a5c9bf70)
+    failed with percent: 0 where the contract requires 50.
+  docs: >-
+    docs/07-frontend/upload-ui.md expiry bullet now names the recorded transfer
+    percentage ("the progress it was expired at, not 0 %").
