@@ -538,6 +538,22 @@ This plan does **not** close `DV2-4`; it provides the evidence Codex needs for t
 > `inspect:pdf` evidence and an `evidence_addendum` in the DONE YAML recording
 > the two phases. The task YAML itself stays unchanged.
 
+> Addendum (Tech Lead, 2026-11-13) — **third wiring defect: the captured binding
+> never reaches the PDF encoder.** With the snapshot lifetime fixed
+> (`ab68757e`), the PDF now renders all eleven figures but still fails at encode:
+> `dashboardPdfPort` calls `encoder.encode({ ...request, charts })` and
+> `planFromSnapshot` returns `null` when `binding` is absent, so the job ends as
+> `encode_failed` ("The export file could not be written."). The binding is
+> already present in `ManagedExportCaptureInput.binding`; it is per-dashboard and
+> only known at capture time, so it must follow the same capture-scoped lifetime
+> as the frozen snapshot. Authorized repair: `createProductionPorts` remembers
+> the captured binding and hands it to the encode port (explicit second argument
+> or an equivalent typed seam — do not widen the public `ManagedExportPorts`
+> contract and do not add the binding to the serialized snapshot). The port test
+> must assert the encoder receives the capture's binding, and the live run must
+> produce the real full-dashboard PDF for `inspect:pdf`. This is the same file
+> and the same scope decision as the snapshot-lifetime addendum above.
+
 ## 14. Agent assignment
 
 | Step | Agent | Reason (one line) |

@@ -21,9 +21,19 @@ acceptance_criteria:
   - Obtain actual PNG and full-dashboard PDF downloads from a built production preview. Verify both with the existing independent inspectors and record identity, duration, outcomes and owned cleanup for DV2-4. Keep full export gate acceptance with Codex.
 evidence_addendum:
   note: >-
-    Two phases. Original requirements above are unchanged. Commit e4df270a
-    (phase 1) and this follow-up commit (phase 2) are recorded here because
-    AC3 completed only across both.
+    Three sequential wiring defects in one export path, repaired across three
+    commits. The original requirements above are unchanged. AC3 completed only
+    with phase 3, which produced the real PDF and PNG from one final bundle.
+  defects_found:
+    - id: 1
+      what: raw production clock compared against a millisecond duration
+      commit: e4df270a
+    - id: 2
+      what: the frozen snapshot was consumed by the first render of a multi-figure job
+      commit: ab68757e
+    - id: 3
+      what: the captured binding never reached the PDF encoder
+      commit: phase 3 (this commit)
   phase_1_timeout:
     commit: e4df270a
     finding: >-
@@ -43,10 +53,8 @@ evidence_addendum:
     negative_control: >-
       3 of 3 cases failed on the pre-repair source (renderer never called); all
       passed after.
-    png_artifact: >-
-      mkobi-g01.png, 278764 bytes, inspect:png pass (1920x1080, one iTXt,
-      snapshot_matches=true) - evidence/inspect-png.log.
-  phase_2_pdf_port:
+  phase_2_snapshot_lifetime:
+    commit: ab68757e
     scope: plan 50 section 13 second scope addendum (Tech Lead, 2026-11-13)
     finding: >-
       The production port createProductionPorts kept the frozen snapshot in a
@@ -56,7 +64,7 @@ evidence_addendum:
     repair: >-
       The snapshot now lives for the job and is replaced only by the next
       capture; the doc comment records the lifetime and why it is safe (the
-      shared reservation serializes jobs and every job captures first);
+      shared reservation serializes jobs and every job captures first).
       boundary() still enforces authority around every render. The factory is
       exported for the seam test. No deadline, snapshot projection, renderer
       port signature or callable command changed.
@@ -64,50 +72,102 @@ evidence_addendum:
     negative_control: >-
       With the pre-fix lifetime the suite failed 2 of 4 with
       "dashboard PDF refused: render_failed - A chart could not be rendered for
-      export."; all 4 pass after
+      export."; all cases pass after
       (evidence/ports-test-negative-control-final.log, ports-test-fixed.log).
+    live_effect: >-
+      The dashboard PDF then rendered all 11 figures (4732 ms) but still failed
+      at encode, which exposed defect 3.
+  phase_3_binding_handoff:
+    scope: >-
+      plan 50 section 13 third wiring defect addendum (Tech Lead, 2026-11-13),
+      same file and same scope decision as the snapshot-lifetime addendum.
+    finding: >-
+      dashboardPdfPort called encoder.encode({ ...request, charts }) without
+      binding; managedDashboardPdf.planFromSnapshot returns null when binding is
+      absent, so every dashboard PDF ended as plan_refused -> encode_failed
+      ("The export file could not be written."). The binding is per-dashboard
+      and known only at capture time, because 005's request deliberately carries
+      none.
+    repair: >-
+      createProductionPorts now remembers the captured binding on the same
+      capture-scoped lifetime as the frozen snapshot and hands it to the encoder
+      through an explicit private seam (ProductionPdfEncoder takes
+      (request, binding)). The public ManagedExportPorts contract is unchanged
+      at encode: (request) => Promise<Blob>; the binding is not added to the
+      request and not added to the serialized snapshot. An encode with no
+      preceding capture now throws "The export binding was not captured for this
+      encode." instead of encoding without a trusted binding. No deadline value,
+      snapshot projection, renderer port signature or callable command changed.
+    test: frontend/src/features/dashboards/ui/managed/useManagedChartPngAction.ports.test.ts
+    test_contracts: >-
+      The encoder double enforces 010's contract (no binding -> plan refusal), so
+      a port that stops handing the binding over fails exactly as production
+      does. Cases: the encoder receives the exact captured binding and the
+      request still carries no binding; each of two sequential jobs hands over
+      its own binding; the binding survives until the next capture; a bare
+      encode with no capture fails loudly.
+    binding_negative_control: >-
+      With the pre-fix wiring restored (encodePdf(request) with no binding) 6 of
+      8 cases failed with "dashboard PDF refused: encode_failed - The export file
+      could not be written."; 8 of 8 pass after
+      (evidence/binding-negative-control.log).
     final_bundle:
-      sha256: 9bd13b7b10258638279db917261ed49fad90864779520960a480d410f6e5b85f
+      sha256: 477794f0dab06321b563cee01ba17d3acf82f2948f2a3e03f16a7b03e5fd518b
+      rebuild_check: >-
+        the working tree rebuilt after the run produces the identical digest,
+        so the artifacts provably come from the committed source
       image: mkobi/app:local sha256:a30effae6f89a1d99e51a4a99d2682094331dcfc4d6678d8ab72ce957bcb7c7a
-      stage: mkobi-082-112-final (origin http://127.0.0.1:18200)
-      browser: Microsoft Edge Edg/157.0.4341.46 headless, CDP 127.0.0.1:9334
+      stage: mkobi-082-112-final2 (origin http://127.0.0.1:18300)
+      browser: Microsoft Edge Edg/157.0.4341.46 headless, CDP 127.0.0.1:9335
       viewport: 1920x1080 stage; PNG/PDF figures rendered 960x540 at 2x
       charts: 11 drawable positions, all ready
       second_browser: >-
-        not compared - the failing mechanisms were deterministic integer and
-        request-shape defects, not browser-dependent timing
-    png_artifact: >-
-      evidence/downloads-final/mkobi-g01.png, 278764 bytes, downloaded from the
-      card action in 594 ms; inspect:png pass (evidence/inspect-png-final.log).
-    pdf_artifact: NOT PRODUCED
-    ac3_status: >-
-      UNMET for the PDF half. With the port fix the live run renders all 11
-      figures (4732 ms) but the encode port refuses: dashboardPdfPort calls the
-      encoder with {snapshot, images, viewport, charts} and never sets
-      binding; managedDashboardPdf.planFromSnapshot returns null when binding
-      is absent, so the job returns encode_failed ("The export file could not
-      be written."). The same snapshot plans to 11 pages when planned directly,
-      and the encoder produces a valid %PDF-1.3 when given a complete request
-      (evidence/final-ui-pdf-command.json, final-encode.json, final-plan.json).
-      This third defect is outside the section 13 addendum, so it was not
-      repaired; a ruling was requested on main.
+        not compared - the three defects were deterministic clock, lifetime and
+        request-shape wiring faults, not browser-dependent timing
+    pdf_artifact:
+      file: .ai/tmp/112-live/evidence/downloads/mkobi-dashboard.pdf
+      bytes: 6949610
+      sha256: ea0098a3b3a774e88f354a06bae18b5e4219775e3c915e1b0398f64024d913c8
+      duration_ms: 9438
+      path: >-
+        the header PDF action in the production build: capture -> 11 sequential
+        renderPng calls -> encode -> mkobi-dashboard.pdf download completed
+      inspector: >-
+        inspect:pdf pass - pdf_version 1.3, 11 pages, box 1190.55x841.89 (A3
+        landscape), checks 9/9 (page_count, page_geometry, fonts_embedded,
+        fonts_declared, fonts_set, text, labels, clipping, snapshot); embedded
+        snapshot matches the planned snapshot
+        (evidence/inspect-pdf-final2.log, pdf-inspection-final2.json)
+      expectation: >-
+        built by the production planner over the live dashboard's own trusted
+        binding and frozen snapshot, then projected by the inspection's own
+        pdfExpectation module (fixture side only, the same route as
+        generate-managed-pdf-fixture.mjs)
+    png_artifact:
+      file: .ai/tmp/112-live/evidence/downloads/mkobi-g01.png
+      bytes: 278764
+      sha256: da367fb5ac4473ecd7636f9dda020ae70593b94f505036b83dbc30f28b5da5d0
+      duration_ms: 655
+      inspector: >-
+        inspect:png pass - 1920x1080, bit depth 8, colour type 6, one
+        mkobi.export.snapshot.v1 iTXt, snapshot_matches=true,
+        chart_id_matches=true (evidence/inspect-png-final2.log)
   rejection_not_claim:
     gates: >-
       DV2-4 and G-EXPORT are Codex-owned; this record closes no gate and
       authorizes no release.
   stage_lifetime:
-    started_at: '2026-11-13T09:14:27Z'
-    expires_at: '2026-11-13T10:14:27Z'
+    final2:
+      started_at: '2026-11-13T09:44:28Z'
+      expires_at: '2026-11-13T10:44:28Z'
     torn_down: >-
       before expiry, down -v --remove-orphans; no mkobi-082-112 containers,
-      networks or volumes remain (evidence/teardown-proof-final.json); owned
+      networks or volumes remain (evidence/teardown-proof-final2.json); owned
       Edge stopped (CDP down); dev and test stacks untouched.
   checks:
     fe_lint: clean
-    fe_test: 75 files / 1188 tests passed
-    focused: useManagedChartPngAction.ports 4/4, managedDashboardExport.deadlines 3/3
-    build: npm --prefix frontend run build succeeded
-    note: >-
-      A first full-suite run hit two 8 s timeouts in the real-Poppler
-      inspector suite under load; that file passes 52/52 alone and the full
-      suite re-run passed 1188/1188.
+    fe_test: 75 files / 1192 tests passed
+    focused: >-
+      managedDashboardExport.deadlines 3/3 and useManagedChartPngAction.ports 8/8
+      (11 total)
+    build: npm --prefix frontend run build succeeded; rebuilt digest unchanged

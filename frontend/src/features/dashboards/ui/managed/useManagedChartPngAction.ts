@@ -30,7 +30,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getAuthenticatedSessionAuthority } from '../../../../shared/auth/tokenStore'
-import type { PackageChartDefinition } from '../../../../shared/types/api.types'
+import type { PackageChartDefinition, DashboardPackageBinding } from '../../../../shared/types/api.types'
 import type { ChartResult } from '../../../../shared/types/managedDashboard.types'
 import type { ManagedV2FigureInput } from '../charts/managedChartPalette'
 import { classifyManagedChart, isManagedChartDrawable } from '../charts/managedChartConversion'
@@ -45,6 +45,7 @@ import {
   type ManagedExportCommandResult,
   type ManagedExportCommands,
   type ManagedExportJobRefusal,
+  type ManagedExportPdfRequest,
   type ManagedExportPorts,
 } from '../../model/managedDashboardExport'
 import { captureManagedExportSnapshot, type ManagedExportSnapshotV1 } from '../../model/managedDashboardExportSnapshot'
@@ -96,6 +97,20 @@ function chartExportRenderer(loadPlotly?: () => Promise<ManagedPlotlyImageApi>):
 }
 
 /**
+ * The production PDF encoder seam: 005's request plus the job's captured binding.
+ *
+ * 005's public `encode` port stays `(request) => Promise<Blob>`: its request
+ * deliberately carries no binding, because the binding is per-dashboard and is
+ * known only at capture time. The port factory therefore receives this wider
+ * private shape and closes the gap inside itself, so nothing about the shared
+ * contract — or the serialized snapshot — changes.
+ */
+export type ProductionPdfEncoder = (
+  request: ManagedExportPdfRequest,
+  binding: DashboardPackageBinding,
+) => Promise<Blob>
+
+/**
  * Create the production command set over one renderer and one PDF encoder.
  *
  * `render` is 007's adapter followed by 006's writer, so the data URL 005
@@ -108,30 +123,32 @@ function chartExportRenderer(loadPlotly?: () => Promise<ManagedPlotlyImageApi>):
  *
  * 005's `capture` port receives no PNG request, so the frozen projection is
  * remembered from the capture call and read by every `render` call of that job.
+ * The **trusted binding** is remembered the same way and handed to the encoder:
+ * 010 cannot plan a document without it, and 005's request never carries it.
  *
- * Its lifetime is **the job, replaced by the next capture**, not one render:
+ * Both lifetimes are **the job, replaced by the next capture**, not one call:
  * 005 admits one job at a time through its shared reservation, and every job
- * begins with its own `capture`, so the snapshot a render reads is always the
- * one its own job froze. A dashboard PDF renders one image per drawable figure
- * (eleven on the live layout) and would otherwise lose the snapshot on the
- * second figure. `boundary()` still enforces authority and staleness around
- * every render; a render that no capture preceded — impossible through the
- * command, possible only on a bare port — keeps failing loudly rather than
- * borrowing someone else's projection.
+ * begins with its own `capture`, so a render or an encode always reads the
+ * projection and binding its own job froze. A dashboard PDF renders one image per
+ * drawable figure (eleven on the live layout) and encodes afterwards, so both
+ * values must outlive every call of the job. `boundary()` still enforces
+ * authority and staleness around every render; work that no capture preceded —
+ * impossible through the command, possible only on a bare port — keeps failing
+ * loudly rather than borrowing someone else's projection.
  */
 export function createProductionPorts(
   exportRenderer: ManagedChartExportRenderer,
-  encodePdf: ManagedExportPorts['encode'],
+  encodePdf: ProductionPdfEncoder,
 ): ManagedExportPorts {
-  let frozen: ManagedExportSnapshotV1 | null = null
+  let captured: { snapshot: ManagedExportSnapshotV1; binding: DashboardPackageBinding } | null = null
   return {
     capture: (input, target) => {
       const result = captureManagedExportSnapshot(input, target)
-      frozen = result.ok ? result.snapshot : null
+      captured = result.ok ? { snapshot: result.snapshot, binding: input.binding } : null
       return result
     },
     render: async (request) => {
-      const snapshot = frozen
+      const snapshot = captured?.snapshot
       if (!snapshot) throw new Error('The export snapshot was not frozen for this render.')
       // The command compiles the figure at the request's own profile (screen for a
       // PNG, PDF profile for the dashboard document), so the adapter never picks
@@ -146,7 +163,11 @@ export function createProductionPorts(
       if (!embedded.ok) throw new Error(embedded.message)
       return embedded.dataUrl
     },
-    encode: encodePdf,
+    encode: async (request) => {
+      const binding = captured?.binding
+      if (!binding) throw new Error('The export binding was not captured for this encode.')
+      return encodePdf(request, binding)
+    },
     authority: () => getAuthenticatedSessionAuthority(),
     now: () => Date.now(),
     setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
@@ -172,21 +193,21 @@ function dashboardPdfEncoder(): ManagedDashboardPdfEncoder {
 /**
  * The encode port for the dashboard PDF.
  *
- * 010's encoder plans from the request's own frozen snapshot and trusted
- * binding when no plan is supplied, so this is exactly 005's `encode` shape.
- * 011's preflight plan is an admission input only (the page count 005 checks);
- * planning twice from the same pure input yields the same plan. The request
- * carries only the snapshot, images and viewport, so the port re-derives the
- * plan from the PDF typography geometry — the same numbers 011 preflighted
- * against, never a second measurement (task 038).
+ * 010's encoder plans from the request's own frozen snapshot **and** the trusted
+ * binding when no plan is supplied. 005's request carries neither the binding nor
+ * the measured geometry, so the port supplies both: the binding its own job
+ * captured, and the geometry derived from the PDF typography profile — the same
+ * numbers 011 preflighted against, never a second measurement (task 038). Omitting
+ * the binding made `planFromSnapshot` return `null`, so every dashboard PDF ended
+ * as `plan_refused` → `encode_failed`.
  */
-function dashboardPdfPort(): ManagedExportPorts['encode'] {
+function dashboardPdfPort(): ProductionPdfEncoder {
   const encoder = dashboardPdfEncoder()
-  return (request) => {
+  return (request, binding) => {
     // The geometry is keyed by the frozen snapshot's own drawable positions and
     // measured from the PDF typography profile, exactly as 011 preflighted.
     const geometry = managedDashboardPdfGeometry(request.snapshot)
-    return encoder.encode({ ...request, charts: geometry }).then(
+    return encoder.encode({ ...request, binding, charts: geometry }).then(
       (outcome) => {
         if (outcome.ok) return outcome.blob
         throw new ManagedPdfRefusalError(outcome)

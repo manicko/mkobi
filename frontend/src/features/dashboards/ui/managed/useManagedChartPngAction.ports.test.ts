@@ -1,27 +1,30 @@
 /**
- * Regression contract for the production export port: one capture, many renders
- * (task 112 second scope addendum).
+ * Regression contract for the production export port (task 112 addenda).
  *
- * `createProductionPorts` is the seam between 005's orchestrator and 007's
- * renderer. 005's `capture` port runs once per job and its `render` port runs
- * once per drawable figure — eleven times for a dashboard PDF. The port must
- * therefore keep the frozen snapshot for the whole job and replace it only when
- * the next job calls `capture`.
+ * `createProductionPorts` is the seam between 005's orchestrator, 007's renderer
+ * and 010's PDF encoder.
  *
- * The failure this guards is deterministic, not a timing effect: a port that
- * consumed its snapshot on the first render threw
- * "The export snapshot was not frozen for this render." on the second figure and
- * the command reported `render_failed`, so no dashboard PDF could ever be
- * produced.
+ * **Snapshot lifetime.** 005's `capture` port runs once per job while `render`
+ * runs once per drawable figure — eleven times for a dashboard PDF — so the port
+ * keeps the frozen snapshot for the whole job and replaces it only when the next
+ * job calls `capture`. A port that consumed it on the first render threw
+ * "The export snapshot was not frozen for this render." and the command reported
+ * `render_failed`.
+ *
+ * **Binding handoff.** 010's encoder refuses a request without a trusted binding
+ * (`plan_refused` → `encode_failed`), and 005's request deliberately carries no
+ * binding: it is per-dashboard and known only at capture time. The port therefore
+ * remembers the captured binding on the same lifetime and hands it to the encoder
+ * beside the unchanged request, never inside it.
  *
  * The test runs the REAL command over the REAL port factory with a fake renderer
  * that returns a valid 1×1 PNG, so 006's writer (`insertManagedPngSnapshotMetadata`)
  * really runs and a missing snapshot surfaces as a throw rather than passing
- * silently. The fake renderer records the figure it was handed, which is the only
- * thing the port itself decides.
+ * silently. The fake encoder records exactly what the port hands it.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { beginAuthenticatedSession } from '../../../../shared/auth/tokenStore'
+import type { DashboardPackageBinding } from '../../../../shared/types/api.types'
 import {
   WIDE_DRAWABLE_CHARTS,
   wideCaptureInput,
@@ -29,11 +32,11 @@ import {
 import {
   MANAGED_EXPORT_JOBS,
   createManagedExportCommands,
+  type ManagedExportCaptureInput,
   type ManagedExportPdfRequest,
-  type ManagedExportPorts,
 } from '../../model/managedDashboardExport'
 import type { ManagedChartExportRenderer } from '../charts/managedChartExportRenderer'
-import { createProductionPorts } from './useManagedChartPngAction'
+import { createProductionPorts, type ProductionPdfEncoder } from './useManagedChartPngAction'
 
 /**
  * A real 1×1 PNG. 006's writer validates the signature, the chunk table and
@@ -64,16 +67,27 @@ function rendererSpy(): RendererSpy {
   return { renderer, figures }
 }
 
-/** The encoder port: a dashboard PDF is one blob built from the rendered images. */
-function encoder(): { port: ManagedExportPorts['encode']; requests: ManagedExportPdfRequest[] } {
-  const requests: ManagedExportPdfRequest[] = []
-  return {
-    requests,
-    port: (request) => {
-      requests.push(request)
-      return Promise.resolve(new Blob([new Uint8Array(PDF_BYTES)], { type: 'application/pdf' }))
-    },
+/**
+ * The encode seam: one record per encode, carrying the request the command sent
+ * and the binding the port handed over.
+ *
+ * The real encoder requires a binding; the double enforces the same contract, so
+ * a port that stops handing it over fails here exactly as 010 fails in production
+ * (`plan_refused` → `encode_failed`) instead of silently encoding without it.
+ */
+interface EncodeRecord {
+  request: ManagedExportPdfRequest
+  binding: DashboardPackageBinding
+}
+
+function encoder(): { port: ProductionPdfEncoder; records: EncodeRecord[] } {
+  const records: EncodeRecord[] = []
+  const port: ProductionPdfEncoder = (request, binding) => {
+    if (!binding) throw new Error('The dashboard layout cannot be placed on readable export pages.')
+    records.push({ request, binding })
+    return Promise.resolve(new Blob([new Uint8Array(PDF_BYTES)], { type: 'application/pdf' }))
   }
+  return { port, records }
 }
 
 async function flush(times = 8): Promise<void> {
@@ -130,9 +144,9 @@ describe('production export ports: one capture serves every render of a job', ()
     expect(figures.every((figure) => figure.traceCount > 0)).toBe(true)
 
     // The encoder received every rendered image, all metadata-bearing.
-    expect(encode.requests).toHaveLength(1)
-    expect(encode.requests[0].images).toHaveLength(WIDE_DRAWABLE_CHARTS)
-    for (const image of encode.requests[0].images) {
+    expect(encode.records).toHaveLength(1)
+    expect(encode.records[0].request.images).toHaveLength(WIDE_DRAWABLE_CHARTS)
+    for (const image of encode.records[0].request.images) {
       expect(image.dataUrl.startsWith('data:image/png;base64,')).toBe(true)
     }
   })
@@ -157,7 +171,7 @@ describe('production export ports: one capture serves every render of a job', ()
     }))
 
     expect(first.ok && second.ok).toBe(true)
-    expect(encode.requests).toHaveLength(2)
+    expect(encode.records).toHaveLength(2)
   })
 
   it('refuses a render that no job captured first', async () => {
@@ -167,6 +181,94 @@ describe('production export ports: one capture serves every render of a job', ()
     const ports = createProductionPorts(renderer, encoder().port)
     await expect(ports.render({} as never)).rejects.toThrow(
       'The export snapshot was not frozen for this render.',
+    )
+  })
+})
+
+describe('production export ports: the captured binding reaches the PDF encoder', () => {
+  it('hands the encoder the binding its own job captured', async () => {
+    // 010's encoder refuses (`plan_refused`, surfaced as `encode_failed`) whenever
+    // the request carries no trusted binding, and 005's request deliberately does
+    // not: the binding is per-dashboard and only known at capture time. The port
+    // must therefore remember it and pass it alongside the unchanged request.
+    const { renderer } = rendererSpy()
+    const encode = encoder()
+    const commands = createManagedExportCommands(createProductionPorts(renderer, encode.port))
+    const capture = wideCaptureInput()
+
+    const result = await settle(commands.exportManagedDashboardPdf({
+      capture,
+      viewport: VIEWPORT,
+      signal: new AbortController().signal,
+    }))
+
+    if (!result.ok) throw new Error(`dashboard PDF refused: ${result.reason} — ${result.message}`)
+    expect(encode.records).toHaveLength(1)
+    // The exact captured binding, not a copy the port rebuilt.
+    expect(encode.records[0].binding).toBe(capture.binding)
+    // 005's request contract is untouched: no binding was added to it.
+    expect('binding' in encode.records[0].request).toBe(false)
+  })
+
+  it('replaces the binding when the next job captures its own', async () => {
+    // Two jobs with different bindings on one port set: each encode must carry
+    // its own job's binding, never the previous one.
+    const { renderer } = rendererSpy()
+    const encode = encoder()
+    const ports = createProductionPorts(renderer, encode.port)
+    const commands = createManagedExportCommands(ports)
+    const firstCapture = wideCaptureInput()
+    const secondCapture: ManagedExportCaptureInput = {
+      ...wideCaptureInput(),
+      binding: { ...firstCapture.binding, fingerprint: 'fp-second' },
+    }
+
+    const first = await settle(commands.exportManagedDashboardPdf({
+      capture: firstCapture,
+      viewport: VIEWPORT,
+      signal: new AbortController().signal,
+    }))
+    const second = await settle(commands.exportManagedDashboardPdf({
+      capture: secondCapture,
+      viewport: VIEWPORT,
+      signal: new AbortController().signal,
+    }))
+
+    expect(first.ok && second.ok).toBe(true)
+    expect(encode.records).toHaveLength(2)
+    expect(encode.records[0].binding).toBe(firstCapture.binding)
+    expect(encode.records[1].binding).toBe(secondCapture.binding)
+    expect(encode.records[1].binding?.fingerprint).toBe('fp-second')
+  })
+
+  it('remembers the binding until the next capture, like the snapshot', async () => {
+    // Rendering a PNG consumes one render but must not consume the binding: a
+    // later PDF encode of the same job still receives it.
+    const { renderer } = rendererSpy()
+    const encode = encoder()
+    const ports = createProductionPorts(renderer, encode.port)
+    const capture = wideCaptureInput()
+    const captured = ports.capture(capture, { kind: 'pdf' })
+    expect(captured.ok).toBe(true)
+
+    const result = await settle(createManagedExportCommands(ports).exportManagedDashboardPdf({
+      capture,
+      viewport: VIEWPORT,
+      signal: new AbortController().signal,
+    }))
+
+    expect(result.ok).toBe(true)
+    expect(encode.records[0].binding).toBe(capture.binding)
+  })
+
+  it('refuses an encode that no job captured first', async () => {
+    // The capture-scoped guard, the same shape as the snapshot guard: a bare
+    // encode on a fresh port must fail loudly instead of encoding without a
+    // trusted binding.
+    const { renderer } = rendererSpy()
+    const ports = createProductionPorts(renderer, encoder().port)
+    await expect(ports.encode({ snapshot: {} as never, images: [], viewport: VIEWPORT })).rejects.toThrow(
+      'The export binding was not captured for this encode.',
     )
   })
 })
