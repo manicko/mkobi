@@ -127,7 +127,7 @@ Foreign projects were **not** touched: `code_base` and `qdrant` ran throughout.
 |---|---|
 | Running containers | `qdrant` only (1–2% CPU), plus `code_base` |
 | Host load (12×3 s) | avg **7.9%**, max **17%**, min **3%** |
-| Per-sample load (`load_before` → `load_after`) | recorded in every `*.meta.json`; range 2–13% throughout |
+| Per-sample load (`load_before` → `load_after`) | recorded in every `*.meta.json`; range 1–13% throughout |
 
 The remaining load is the agent environment (VS Code, Kilo, Docker Desktop) which
 cannot be stopped and is steady across every configuration. Gate **passed**.
