@@ -23,7 +23,7 @@ acceptance_criteria:
 evidence_addendum:
   commit: 7ae15a6b
   # The FAILED-contract pin and this addendum land in the follow-up commit after 7ae15a6b.
-  follow_up_commit: 2cf8dd91
+  follow_up_commit: 65795c19
   focused_tests: 65
   covered_frontend_tests: 1201
   focused_files: 2
