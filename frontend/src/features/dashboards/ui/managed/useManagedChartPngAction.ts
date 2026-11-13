@@ -107,24 +107,31 @@ function chartExportRenderer(loadPlotly?: () => Promise<ManagedPlotlyImageApi>):
  * PNG.
  *
  * 005's `capture` port receives no PNG request, so the frozen projection is
- * remembered from the capture call and consumed by the `render` call that
- * belongs to the same job. The two run in order inside one job's synchronous
- * prologue, and the value is cleared before any await.
+ * remembered from the capture call and read by every `render` call of that job.
+ *
+ * Its lifetime is **the job, replaced by the next capture**, not one render:
+ * 005 admits one job at a time through its shared reservation, and every job
+ * begins with its own `capture`, so the snapshot a render reads is always the
+ * one its own job froze. A dashboard PDF renders one image per drawable figure
+ * (eleven on the live layout) and would otherwise lose the snapshot on the
+ * second figure. `boundary()` still enforces authority and staleness around
+ * every render; a render that no capture preceded — impossible through the
+ * command, possible only on a bare port — keeps failing loudly rather than
+ * borrowing someone else's projection.
  */
-function createProductionPorts(
+export function createProductionPorts(
   exportRenderer: ManagedChartExportRenderer,
   encodePdf: ManagedExportPorts['encode'],
 ): ManagedExportPorts {
-  let pending: ManagedExportSnapshotV1 | null = null
+  let frozen: ManagedExportSnapshotV1 | null = null
   return {
     capture: (input, target) => {
       const result = captureManagedExportSnapshot(input, target)
-      pending = result.ok ? result.snapshot : null
+      frozen = result.ok ? result.snapshot : null
       return result
     },
     render: async (request) => {
-      const snapshot = pending
-      pending = null
+      const snapshot = frozen
       if (!snapshot) throw new Error('The export snapshot was not frozen for this render.')
       // The command compiles the figure at the request's own profile (screen for a
       // PNG, PDF profile for the dashboard document), so the adapter never picks

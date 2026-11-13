@@ -19,3 +19,95 @@ acceptance_criteria:
   - Reproduce on a pinned synthetic stage. Record browser, bundle, chart and the failing stage. Compare a second supported browser if the first browser alone reproduces the timeout.
   - Trace the shared renderer before adjusting any deadline. Preserve current bounds, snapshot authority and the callable command shared with the UI. Cover a confirmed regression with a focused test at the failing boundary.
   - Obtain actual PNG and full-dashboard PDF downloads from a built production preview. Verify both with the existing independent inspectors and record identity, duration, outcomes and owned cleanup for DV2-4. Keep full export gate acceptance with Codex.
+evidence_addendum:
+  note: >-
+    Two phases. Original requirements above are unchanged. Commit e4df270a
+    (phase 1) and this follow-up commit (phase 2) are recorded here because
+    AC3 completed only across both.
+  phase_1_timeout:
+    commit: e4df270a
+    finding: >-
+      execute() compared the raw production clock (Date.now(), an absolute
+      epoch ~1.79e12) against the 120-second job deadline, so every PNG and PDF
+      was refused before any render with the flat timeout.
+    evidence: >-
+      Instrumented stage runs refused in 0.2-0.4 ms with zero renderer calls
+      (.ai/tmp/112-live/evidence/run-1-png-instrumented.json,
+      run-1-pdf-instrumented.json); the unmodified bundle reproduced the same
+      user-facing timeout (console-baseline-png.json, console-baseline-pdf.json).
+    repair: >-
+      Removed the admission-time raw-clock check; the cumulative ceiling stays
+      enforced on elapsed time by boundary(). MANAGED_EXPORT_JOBS values
+      unchanged. Timeout refusals now name stage, figureIndex and deadline.
+    test: frontend/src/features/dashboards/model/managedDashboardExport.deadlines.test.ts
+    negative_control: >-
+      3 of 3 cases failed on the pre-repair source (renderer never called); all
+      passed after.
+    png_artifact: >-
+      mkobi-g01.png, 278764 bytes, inspect:png pass (1920x1080, one iTXt,
+      snapshot_matches=true) - evidence/inspect-png.log.
+  phase_2_pdf_port:
+    scope: plan 50 section 13 second scope addendum (Tech Lead, 2026-11-13)
+    finding: >-
+      The production port createProductionPorts kept the frozen snapshot in a
+      single-shot slot cleared inside render, so a dashboard PDF threw
+      "The export snapshot was not frozen for this render." on its second
+      figure and returned render_failed. Present in HEAD, deterministic.
+    repair: >-
+      The snapshot now lives for the job and is replaced only by the next
+      capture; the doc comment records the lifetime and why it is safe (the
+      shared reservation serializes jobs and every job captures first);
+      boundary() still enforces authority around every render. The factory is
+      exported for the seam test. No deadline, snapshot projection, renderer
+      port signature or callable command changed.
+    test: frontend/src/features/dashboards/ui/managed/useManagedChartPngAction.ports.test.ts
+    negative_control: >-
+      With the pre-fix lifetime the suite failed 2 of 4 with
+      "dashboard PDF refused: render_failed - A chart could not be rendered for
+      export."; all 4 pass after
+      (evidence/ports-test-negative-control-final.log, ports-test-fixed.log).
+    final_bundle:
+      sha256: 9bd13b7b10258638279db917261ed49fad90864779520960a480d410f6e5b85f
+      image: mkobi/app:local sha256:a30effae6f89a1d99e51a4a99d2682094331dcfc4d6678d8ab72ce957bcb7c7a
+      stage: mkobi-082-112-final (origin http://127.0.0.1:18200)
+      browser: Microsoft Edge Edg/157.0.4341.46 headless, CDP 127.0.0.1:9334
+      viewport: 1920x1080 stage; PNG/PDF figures rendered 960x540 at 2x
+      charts: 11 drawable positions, all ready
+      second_browser: >-
+        not compared - the failing mechanisms were deterministic integer and
+        request-shape defects, not browser-dependent timing
+    png_artifact: >-
+      evidence/downloads-final/mkobi-g01.png, 278764 bytes, downloaded from the
+      card action in 594 ms; inspect:png pass (evidence/inspect-png-final.log).
+    pdf_artifact: NOT PRODUCED
+    ac3_status: >-
+      UNMET for the PDF half. With the port fix the live run renders all 11
+      figures (4732 ms) but the encode port refuses: dashboardPdfPort calls the
+      encoder with {snapshot, images, viewport, charts} and never sets
+      binding; managedDashboardPdf.planFromSnapshot returns null when binding
+      is absent, so the job returns encode_failed ("The export file could not
+      be written."). The same snapshot plans to 11 pages when planned directly,
+      and the encoder produces a valid %PDF-1.3 when given a complete request
+      (evidence/final-ui-pdf-command.json, final-encode.json, final-plan.json).
+      This third defect is outside the section 13 addendum, so it was not
+      repaired; a ruling was requested on main.
+  rejection_not_claim:
+    gates: >-
+      DV2-4 and G-EXPORT are Codex-owned; this record closes no gate and
+      authorizes no release.
+  stage_lifetime:
+    started_at: '2026-11-13T09:14:27Z'
+    expires_at: '2026-11-13T10:14:27Z'
+    torn_down: >-
+      before expiry, down -v --remove-orphans; no mkobi-082-112 containers,
+      networks or volumes remain (evidence/teardown-proof-final.json); owned
+      Edge stopped (CDP down); dev and test stacks untouched.
+  checks:
+    fe_lint: clean
+    fe_test: 75 files / 1188 tests passed
+    focused: useManagedChartPngAction.ports 4/4, managedDashboardExport.deadlines 3/3
+    build: npm --prefix frontend run build succeeded
+    note: >-
+      A first full-suite run hit two 8 s timeouts in the real-Poppler
+      inspector suite under load; that file passes 52/52 alone and the full
+      suite re-run passed 1188/1188.
