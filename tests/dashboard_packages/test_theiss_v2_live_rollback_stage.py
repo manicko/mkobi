@@ -681,9 +681,12 @@ def test_the_former_wiring_is_reproduced_and_refused(tmp_path: Path) -> None:
     a repository-root Dockerfile. Its V2 context is the repository itself, so the
     protection is structural, not a callable guard: the conductor builds V2 by
     retagging the base (no repository context) and keeps the V1 context inside the
-    rehearsal workspace. Driving the real ``build_and_probe`` proves both: no
-    executed vector names the repository, and V2 has no build, context or
-    Dockerfile at all.
+    rehearsal workspace.
+
+    Every executed build's context and Dockerfile path are checked against **both**
+    the scratch repository the conductor was handed *and* the real repository root
+    (``REPOSITORY``), so a build that reaches either tree fails here -- 096's actual
+    wiring (``-f <real repo>/Dockerfile.theiss-rollback <real repo>``) included.
     """
     workdir = (tmp_path / "rehearsal").resolve()
     repo = tmp_path / "repo"
@@ -711,9 +714,21 @@ def test_the_former_wiring_is_reproduced_and_refused(tmp_path: Path) -> None:
 
     assert "COPY . " not in built["build_records"]["v1"]["dockerfile"]
     assert runner.builds, "the V1 overlay is still built from its scratch context"
-    assert all(
-        not Path(vector[-1]).resolve().is_relative_to(repo) for vector in runner.builds
-    ), "no executed build uses the repository as its context"
+    # The context the conductor was given, and the real repository root, are both
+    # forbidden as build inputs. Checking only the scratch repo would make the
+    # predicate blind to 096's former repository-root build.
+    forbidden_roots = (rehearsal.repository, REPOSITORY.resolve())
+    for vector in runner.builds:
+        assert vector[:2] == ["docker", "build"], f"unexpected non-build vector {vector}"
+        paths = [vector[-1]]
+        if "-f" in vector:
+            paths.append(vector[vector.index("-f") + 1])
+        for candidate in paths:
+            resolved = Path(candidate).resolve()
+            for root in forbidden_roots:
+                assert not resolved.is_relative_to(root), (
+                    f"build input {resolved} is inside the repository {root}"
+                )
     plan = live.variant_build_plan(
         base_image="mkobi/app:local",
         staging=rehearsal.staging,
