@@ -805,11 +805,43 @@ describe('status coverage guards', () => {
 
     // The publication that was committed before expiry is not hidden.
     expect(value.result?.published_revision).toBe(7)
-    expect(value.transfer).toMatchObject({ mode: 'authoritative' })
+    expect(value.transfer).toMatchObject({ mode: 'authoritative', percent: 100, complete: true })
     expect(value.server.percent).toBe(100)
     // Expired is not completed: the outcome stays distinguishable.
     expect(value.completed).toBe(false)
     expect(value.phase).toBe('expired')
+  })
+
+  it('uses the recorded progress of an expired batch that already published below 100', () => {
+    const committed = {
+      counts: { source_rows: 4, eligible_rows: 4, excluded_rows: 0, aggregate_rows: 44 },
+      published_revision: 7,
+      incoming_dates: ['2024-01-10'],
+    }
+    // No local byte sample: the only transfer evidence is the recorded progress.
+    const value = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.EXPIRED,
+        members: [committedMember({ id: 's-0', ordinal: 0 })],
+        uploaded_members: 1,
+        prepared_members: 1,
+        progress: 75,
+        result: committed,
+      }),
+    }))
+
+    // The recorded producer percentage is kept, not flattened to the generic
+    // terminal 0% the batch never reported.
+    expect(value.transfer).toMatchObject({ mode: 'authoritative', percent: 75 })
+    expect(value.transfer).not.toHaveProperty('mode', 'unestablished')
+    expect(value.server.percent).toBe(75)
+    expect(value.progressLabel).toBe('Transfer 75% \u00b7 server 75%')
+    // The committed evidence and the terminal expired outcome survive.
+    expect(value.result?.counts.eligible_rows).toBe(4)
+    expect(value.result?.published_revision).toBe(7)
+    expect(value.completed).toBe(false)
+    expect(value.phase).toBe('expired')
+    expect(value.terminal).toBe(true)
   })
 
   it('keeps the transfer percentage for completed and failed batches', () => {

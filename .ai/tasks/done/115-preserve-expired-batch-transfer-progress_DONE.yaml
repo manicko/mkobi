@@ -1,0 +1,22 @@
+id: '115'
+title: Preserve recorded progress for expired batches with a publication result
+roadmap_milestone: B06
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: normal
+depends_on: ['114']
+source_reference: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md
+source_section: Follow-up at a5c9bf70
+description: >-
+  For an expired status that includes a committed result, transferFor uses the
+  generic terminal fallback of zero. The UI then shows zero despite the recorded
+  producer progress and publication result. Task 114 added support for displaying
+  this response shape.
+files:
+  - path: frontend/src/features/upload/model/managedBatchState.ts
+  - path: frontend/src/features/upload/model/__tests__/managedBatchState.test.ts
+  - path: frontend/src/features/upload/__tests__/BatchProgress.test.tsx
+acceptance_criteria:
+  - With no local byte sample, an expired response with a committed result uses the recorded producer percentage for the transfer display. Assert the exact percentage and progress label through the shared model and UI, using a sub-100 sample.
+  - Preserve the committed revision and counts and the terminal expired outcome. Keep the controls disabled and retain the existing behavior of canceled, unpublished expired, failed and completed batches.
+  - Run focused model and UI tests. Record the contract evidence for B06. Use the typed response fixture for this case.

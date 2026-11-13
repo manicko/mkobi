@@ -161,10 +161,12 @@ function view(overrides: ViewOverrides): BatchViewSuccess {
   const hasResult = rest.result !== undefined && rest.result !== null
   const unestablished = status === IngestionBatchStatus.CANCELLED ||
     (status === IngestionBatchStatus.EXPIRED && !hasResult)
+  const serverPercent = rest.server?.percent ?? 0
+  // Mirrors the core: only a completed batch is a fixed 100%, and every other
+  // batch keeps its recorded percentage instead of a generic 0%.
   const transferPercent = rest.transfer?.mode === 'local'
     ? rest.transfer.percent
-    : (completed ? 100 : 0)
-  const serverPercent = rest.server?.percent ?? 0
+    : (completed ? 100 : serverPercent)
   // The local channel is modelled exactly as the core does: a reported byte
   // percentage is always `complete: false`, so byte 100 is not completion.
   // A cancelled batch, or an expired batch that never published, has no
@@ -456,9 +458,93 @@ describe('distinguishable recovery states', { timeout: SUITE_TIMEOUT_MS }, () =>
     expect(within(counts).getByText(/eligible rows/i).parentElement).toHaveTextContent('100')
     expect(within(region).getByText(/publication revision 7/i)).toBeInTheDocument()
     expect(within(region).getByLabelText(/server progress/i)).toHaveAttribute('aria-valuenow', '100')
+    expect(within(region).getByLabelText(/transfer progress/i)).toHaveAttribute('aria-valuenow', '100')
     // The batch never completed on its own terms: it is not claimed as completed.
     expect(within(region).queryByText(/batch completed/i)).toBeNull()
     expect(within(region).queryByText(/server progress unavailable/i)).toBeNull()
+  })
+
+  it('shows the recorded transfer percentage of an expired-then-published batch below 100', async () => {
+    const { createManagedBatchController } = await import('../model/useManagedBatchController')
+    const memory = new Map<string, string>()
+    // The backend expires a row that already committed a publication without
+    // resetting its recorded progress; this client holds no byte sample.
+    const expired = realStatus({
+      status: IngestionBatchStatus.EXPIRED,
+      progress: 75,
+      uploaded_members: 2,
+      prepared_members: 2,
+      members: [
+        { id: 'm-0', ordinal: 0, filename: 'a.csv', extension: FileExtensionEnum.CSV, status: IngestionMemberStatus.COMPLETED, counts: null, error: null },
+        { id: 'm-1', ordinal: 1, filename: 'b.csv', extension: FileExtensionEnum.CSV, status: IngestionMemberStatus.COMPLETED, counts: null, error: null },
+      ],
+      result: {
+        counts: { source_rows: 120, eligible_rows: 100, excluded_rows: 20, aggregate_rows: 40 },
+        published_revision: 7,
+        incoming_dates: ['2025-01-06'],
+      },
+    })
+    const api: ManagedBatchApiPort = {
+      create: () => Promise.resolve(expired),
+      uploadMember: () => Promise.resolve(expired),
+      finalize: () => Promise.resolve(expired),
+      getStatus: () => Promise.resolve(expired),
+      load: () => Promise.resolve(expired),
+      cancel: () => Promise.resolve(expired),
+      clearData: () => Promise.resolve({
+        dashboard_id: DASHBOARD_ID,
+        data_state: {
+          published_revision: null,
+          reset_epoch: 1,
+          published_contract_fingerprint: null,
+          status: 'empty',
+        },
+      }),
+    }
+    const created = createManagedBatchController({
+      api,
+      storage: {
+        getItem: (key) => memory.get(key) ?? null,
+        setItem: (key, value) => { memory.set(key, value) },
+        removeItem: (key) => { memory.delete(key) },
+      },
+      identity: () => ({
+        actorId: 'actor-1',
+        dashboardId: DASHBOARD_ID,
+        sessionRevision: getAuthenticatedSessionAuthority().revision,
+      }),
+      clock: () => 1_000,
+    })
+    if (created.ok !== true) throw new Error('expected an owned lane')
+    try {
+      created.setFiles([new File(['a'], 'a.csv'), new File(['b'], 'b.csv')])
+      await created.start(getAuthenticatedSessionAuthority().revision)
+      const published: BatchViewResult | null = created.getSnapshot().view
+      if (published?.ok !== true) throw new Error('expected a published view')
+
+      render(<BatchProgress controller={created} />)
+
+      const region = screen.getByRole('region', { name: /batch progress/i })
+      // Both channels report the recorded value: no invented 0% line beside a 75% bar.
+      expect(published.transfer).toMatchObject({ mode: 'authoritative', percent: 75 })
+      expect(within(region).getByText('Transfer 75% \u00b7 server 75%')).toBeInTheDocument()
+      expect(within(region).getByLabelText(/transfer progress/i)).toHaveAttribute('aria-valuenow', '75')
+      expect(within(region).getByLabelText(/server progress/i)).toHaveAttribute('aria-valuenow', '75')
+      // The terminal expired outcome and the committed publication are preserved.
+      expect(within(region).getByRole('alert'))
+        .toHaveTextContent(/the batch expired after its publication was committed/i)
+      const counts = within(region).getByRole('list', { name: /publication counts/i })
+      expect(within(counts).getByText(/eligible rows/i).parentElement).toHaveTextContent('100')
+      expect(within(region).getByText(/publication revision 7/i)).toBeInTheDocument()
+      expect(published.result?.published_revision).toBe(7)
+      expect(within(region).queryByText(/batch completed/i)).toBeNull()
+      // A terminal batch offers no write: no Load, Cancel or Refresh.
+      expect(within(region).queryByRole('button', { name: /^load$/i })).toBeNull()
+      expect(within(region).queryByRole('button', { name: /^cancel$/i })).toBeNull()
+      expect(within(region).queryByRole('button', { name: /refresh status/i })).toBeNull()
+    } finally {
+      created.dispose()
+    }
   })
 
   it('renders a server FAILED batch with its reviewed failure detail and no write', () => {

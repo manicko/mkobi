@@ -769,10 +769,12 @@ function transferFor(batch: BatchStatus, local: { percent: number } | undefined)
   if (withoutPublication) {
     return Object.freeze({ mode: 'unestablished' as const, complete: false })
   }
-  // The smallest server percentage sits at 0, so a terminal batch is only at
-  // 100% when the producer itself reports a completed publication.
-  const percent = isBatchTerminal(batch.status)
-    ? (batch.status === IngestionBatchStatus.COMPLETED ? 100 : 0)
+  // A completed batch is the only terminal state that proves 100%. Every other
+  // terminal batch keeps the producer's recorded percentage: an expired batch
+  // that already committed its result was expired at that recorded progress,
+  // and a failed one is authoritative from its own progress too.
+  const percent = batch.status === IngestionBatchStatus.COMPLETED
+    ? 100
     : clampPercent(batch.progress)
   return Object.freeze({ mode: 'authoritative' as const, percent, complete: percent === 100 })
 }

@@ -253,8 +253,10 @@ Behaviour that is deliberate and must not be "improved":
   batch that never published, show that outcome explicitly and keep the recorded
   *"N of M files transferred"* count; the progress line states that no transfer
   percentage is established instead of inventing `0 %`. An expired batch that
-  already committed its publication keeps its publication counts and the
-  producer's own server percentage, and is still not labelled "completed".
+  already committed its publication keeps its publication counts, the producer's
+  own server percentage *and* its recorded transfer percentage (the progress it
+  was expired at, not `0 %`), and is still not labelled "completed". A completed
+  batch is the only terminal state shown at 100 % transfer.
 - **No implicit writes.** Hiding or navigating away never issues Load or Cancel.
   Clear requires an explicit confirmation in `ClearDashboardDataDialog.tsx` and
   is gated to dashboard permissions EDIT or ADMIN (`canMutateDashboardData` in
