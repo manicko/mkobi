@@ -23,13 +23,15 @@ import io
 import json
 import re
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 
 from tests.dashboard_packages import theiss_v2_live_rollback_stage as live
+from tests.dashboard_packages import theiss_v2_package_rollback_stage as stage
 
 #: The repository root: the variant images are built from this working tree.
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -51,6 +53,10 @@ V2_ANCHOR_FILES_096 = 1979
 _REAL_RUN = live._run
 _REAL_PROBE = live.probe_image_resource
 
+#: The executable the tests inject for the clean-project probe. It is never
+#: spawned: the probe itself is stubbed, so any value proves the seam is wired.
+DOCKER_CLI_SEAM = "docker"
+
 
 def _git(repo: Path, *arguments: str) -> str:
     """Run one git command in a scratch repository and return its stdout."""
@@ -59,6 +65,35 @@ def _git(repo: Path, *arguments: str) -> str:
         capture_output=True, text=True,
     )
     return completed.stdout.strip()
+
+
+@contextlib.contextmanager
+def _pretend_project_is_clean(project: str) -> Iterator[list[str]]:
+    """Answer the clean-project probe without a Docker CLI or a daemon.
+
+    ``prepare_rehearsal`` proves the disposable project owns no network before
+    anything is staged. That proof is one ``stage.project_networks`` call whose
+    CLI can be injected; the daemon-free contract tests drive that call through
+    the seam -- ``docker="docker"`` for the executable, and the network listing
+    stubbed to empty -- instead of spawning a real binary, the same way
+    ``test_theiss_v2_browser_stage`` exercises ``project_networks``. Every other
+    Docker-touching call in a rehearsal is already injected through ``runner``,
+    so the whole preparation stays as daemon-free as the rest of this module.
+
+    Yields a one-element list recording the executable the probe received, so a
+    caller can assert the check ran against its own project.
+    """
+    calls: list[str] = []
+
+    def _project_networks(name: str, *, executable: str | None = None) -> list[str]:
+        assert name == project, f"the clean-project probe names another project: {name}"
+        assert executable is DOCKER_CLI_SEAM, "the probe must receive the injected CLI seam"
+        calls.append(executable)
+        return []
+
+    with mock.patch.object(stage, "project_networks", _project_networks):
+        yield calls
+    assert calls == [DOCKER_CLI_SEAM], f"the clean-project check never ran for {project}"
 
 
 def resource_fingerprints(root: Path) -> tuple[str, str]:
@@ -539,10 +574,11 @@ def test_the_executed_build_arguments_are_rehearsal_scoped(tmp_path: Path) -> No
         base_id="sha256:" + "b" * 64,
         anchor_counts={live.variant_tag("v2", token="run1"): 15},
     )
-    rehearsal = live.prepare_rehearsal(
-        project=live.DEFAULT_PROJECT, workdir=workdir, repository=repo, token="run1",
-        port=18196, base_image="mkobi/app:local", runner=runner,
-    )
+    with _pretend_project_is_clean(live.DEFAULT_PROJECT):
+        rehearsal = live.prepare_rehearsal(
+            project=live.DEFAULT_PROJECT, workdir=workdir, repository=repo, token="run1",
+            port=18196, base_image="mkobi/app:local", runner=runner, docker=DOCKER_CLI_SEAM,
+        )
     live.build_and_probe(
         rehearsal, runner=runner, prober=_probe_from_sources({
             variant: _facts_for(variant) for variant in live.VARIANTS
@@ -604,10 +640,11 @@ def test_the_base_image_is_resolved_once_and_recorded(tmp_path: Path) -> None:
     revision = _git(repo, "rev-parse", "HEAD")
 
     runner = _RecordingRunner(base_id="sha256:" + "b" * 64, anchor_counts={})
-    rehearsal = live.prepare_rehearsal(
-        project=live.DEFAULT_PROJECT, workdir=workdir, repository=repo, token="run1",
-        port=18196, base_image="mkobi/app:local", runner=runner,
-    )
+    with _pretend_project_is_clean(live.DEFAULT_PROJECT):
+        rehearsal = live.prepare_rehearsal(
+            project=live.DEFAULT_PROJECT, workdir=workdir, repository=repo, token="run1",
+            port=18196, base_image="mkobi/app:local", runner=runner, docker=DOCKER_CLI_SEAM,
+        )
     pinned = live.load_pinned_base(rehearsal.staging.pinned_base)
     assert pinned["source_revision"] == revision
     assert pinned["id"] == "sha256:" + "b" * 64
@@ -687,6 +724,10 @@ def test_the_former_wiring_is_reproduced_and_refused(tmp_path: Path) -> None:
     the scratch repository the conductor was handed *and* the real repository root
     (``REPOSITORY``), so a build that reaches either tree fails here -- 096's actual
     wiring (``-f <real repo>/Dockerfile.theiss-rollback <real repo>``) included.
+
+    The clean-project probe is answered by the stubbed ``stage.project_networks``
+    through the injected CLI seam, so the negative control keeps running on a
+    runner without a Docker binary or a daemon.
     """
     workdir = (tmp_path / "rehearsal").resolve()
     repo = tmp_path / "repo"
@@ -702,10 +743,11 @@ def test_the_former_wiring_is_reproduced_and_refused(tmp_path: Path) -> None:
         base_id="sha256:" + "b" * 64,
         anchor_counts={live.variant_tag("v2", token="run1"): 15},
     )
-    rehearsal = live.prepare_rehearsal(
-        project=live.DEFAULT_PROJECT, workdir=workdir, repository=repo, token="run1",
-        port=18196, base_image="mkobi/app:local", runner=runner,
-    )
+    with _pretend_project_is_clean(live.DEFAULT_PROJECT):
+        rehearsal = live.prepare_rehearsal(
+            project=live.DEFAULT_PROJECT, workdir=workdir, repository=repo, token="run1",
+            port=18196, base_image="mkobi/app:local", runner=runner, docker=DOCKER_CLI_SEAM,
+        )
     built = live.build_and_probe(
         rehearsal, runner=runner, prober=_probe_from_sources({
             variant: _facts_for(variant) for variant in live.VARIANTS

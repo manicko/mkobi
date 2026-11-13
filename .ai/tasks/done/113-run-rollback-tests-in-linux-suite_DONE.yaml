@@ -1,0 +1,107 @@
+id: '113'
+title: Run rollback conductor tests in the default Linux suite
+roadmap_milestone: TQ-01
+executor: DeepSeek V4.1 Flash
+status: done
+priority: normal
+depends_on: ['099', '109']
+source_reference: .ai/plans/codex/49-b07-approval-readiness.md
+source_section: Candidate and sizing
+description: >-
+  Three rollback conductor cases added by 109 create a real temporary Git
+  repository. They pass on the host and fail in the default Linux test image
+  because Git is absent. Supply Git in the test stage so the cases run under
+  the complete covered backend command.
+files:
+  - path: docker/Dockerfile
+acceptance_criteria:
+  - Rebuild the test stage using the project Dockerfile and run the rollback module through the default Linux test entry point. All 28 cases pass without skips. Retain the former-wiring negative control.
+  - Git is available in the test stage. Keep the dependency out of the production stage and verify the image boundary.
+  - Record the tested image and exact command for the Codex TQ-01 full gate.
+
+
+evidence_addendum:
+  recorded_by: Implementor (Kilo), 2026-11-13
+  root_cause: >-
+    Two independent missing capabilities, not one. (1) Git: the `test` stage
+    derived from `base` (build-essential, libpq-dev, libmagic1, curl) carried no
+    `git`, so the three cases that build a scratch repository via
+    `subprocess.run(["git", ...])` failed with
+    `PermissionError: [Errno 13] Permission denied: 'git'` (measured baseline in
+    the container: `3 failed, 25 passed`). (2) Docker CLI: 109 (`b1b785e3`)
+    removed the `docker` parameter from `prepare_rehearsal` and replaced the
+    injected seam with `_require_docker()`. The daemon-free contract tests had
+    driven the clean-project probe through `docker="docker"` since 096, so after
+    109 the same three cases additionally required a `docker` binary on PATH;
+    the image has none (and the conductor module documents that it "is never run
+    inside the test container (which has no Docker CLI)"). Installing Git alone
+    therefore still failed: `3 failed, 25 passed`, now with
+    `LiveRollbackRefused: no docker CLI on PATH; the live rehearsal needs the host shell`.
+  change_test_stage: >-
+    docker/Dockerfile, `test` stage only: `USER root` +
+    `apt-get update && apt-get install -y --no-install-recommends git` with the
+    same pattern as `base`, then the pre-existing `USER app` keeps the container
+    non-root. `base`, `dev` and `prod-base`/`prod` are untouched. The `dev`
+    stage was checked and has no Git requirement (the shadow/checkout tooling runs
+    on the host), so `test`-only is the sharpest boundary.
+  change_seam: >-
+    tests/dashboard_packages/theiss_v2_live_rollback_stage.py: `prepare_rehearsal`
+    regains the injected `docker: str | None = None` seam that 109 dropped and
+    passes it to `_require_docker(docker)`; omitted, it resolves from PATH as the
+    live driver relies on. tests/dashboard_packages/test_theiss_v2_live_rollback_stage.py:
+    a module-local `_pretend_project_is_clean(project)` context manager stubs
+    `stage.project_networks` for the one clean-project probe (the same seam
+    `test_theiss_v2_browser_stage` exercises), asserts it received
+    `DOCKER_CLI_SEAM`, asserts it ran, and the three call sites pass
+    `docker=DOCKER_CLI_SEAM`. The former-wiring negative control is intact: both
+    forbidden roots (`rehearsal.repository` and the real `REPOSITORY`) are still
+    asserted as build inputs, and the V2 retag/no-context assertions are unchanged.
+  no_production_change: >-
+    `docker/Dockerfile` `prod-base` and `prod` stages are unmodified; the seam is
+    test-conductor code only. `src/mkobi/**` is untouched.
+  tested_image:
+    coordinate: mkobi-test-test-app:latest
+    id: sha256:026e011fb4d16ee313bb75233ef86031ca0a7f4f02c7fb9cf6e700114bf93125
+    build_command: docker compose -p mkobi-test -f docker/docker-compose.test.yml build test-app
+  prod_boundary_image:
+    coordinate: mkobi/app:local
+    id: sha256:a30effae6f89a1d99e51a4a99d2682094331dcfc4d6678d8ab72ce957bcb7c7a
+  commands_and_results:
+    - command: .\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_v2_live_rollback_stage.py
+      result: 28 passed, 0 skipped, 0 failed (linux container, Python 3.12.15)
+    - command: docker compose -p mkobi-test -f docker/docker-compose.test.yml run --rm --no-deps -e COVERAGE_FILE=/tmp/.coverage test-app pytest --cache-clear tests/dashboard_packages/test_theiss_v2_live_rollback_stage.py -q --no-cov
+      result: 28 passed, 1 warning, 0 skipped
+    - command: .\Makefile.ps1 test-all
+      result: exit 0 - 3226 passed, 37 skipped, 1 deselected, 41 warnings in 1299.90s (0:21:39); coverage 84.10% against the 65% floor; zero FAILED/ERROR lines; all 28 rollback cases PASSED inside the run
+    - command: uv run --no-sync pytest tests/dashboard_packages/test_theiss_v2_live_rollback_stage.py -q --no-cov   (host)
+      result: 28 passed
+    - command: uv run ruff check tests/dashboard_packages/test_theiss_v2_live_rollback_stage.py tests/dashboard_packages/theiss_v2_live_rollback_stage.py
+      result: All checks passed!
+    - command: uv run mypy tests/dashboard_packages/test_theiss_v2_live_rollback_stage.py tests/dashboard_packages/theiss_v2_live_rollback_stage.py
+      result: Success - no issues found in 2 source files
+  image_boundary:
+    - command: docker run --rm --entrypoint /bin/sh mkobi-test-test-app:latest -c "git --version"
+      result: git version 2.39.5
+    - command: docker run --rm --entrypoint /bin/sh mkobi/app:local -c "command -v git || echo no-git"
+      result: no-git
+  package_footprint: >-
+    Adds git 1:2.39.5-0+deb12u3, git-man and liberror-perl to the test image
+    (~23M under /usr/lib/git-core, ~4M binary and docs).
+  mutation_check: >-
+    Feeding the stubbed probe a non-empty listing
+    (`mkobi-088-candidate_default`) makes `prepare_rehearsal` raise
+    `LiveRollbackRefused: project mkobi-088-candidate already exists; a rehearsal
+    needs a clean project`, proving the clean-project check is still executed and
+    not bypassed by the stub.
+  pre_existing_skips_not_in_scope: >-
+    The full gate reports 37 skips unrelated to this change: 3 live-stage tests
+    skip because no docker CLI exists inside the image (by design), 10
+    tests/test_makefile_dev_env_guard.py and 24 tests/test_makefile_test_shadow.py
+    tests skip because the image has no `pwsh`. Installing the real PowerShell
+    7.4 LTS tarball (plus `ncurses`, `fontconfig`, `tzdata`, `localedef`) in the
+    test stage would flip those 34 skips into executed cases; that is a separate
+    decision, not required by task 113, and was deliberately not bundled here.
+  no_new_tests: >-
+    Per the audit: the evidence is the suite selection itself, not a new test.
+    No test was added; the three existing cases now run unchanged in behaviour
+    inside the default Linux entry point.

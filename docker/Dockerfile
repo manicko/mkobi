@@ -168,6 +168,18 @@ CMD ["uvicorn", "src.mkobi.main:app", "--host", "0.0.0.0", "--port", "8000"]
 # -----------------------------------------------------------------------------
 FROM base AS test
 
+# Git is a test-only system dependency. The rollback conductor contract tests
+# (tests/dashboard_packages/test_theiss_v2_live_rollback_stage.py) build a real
+# scratch repository with `git init`/`add`/`commit`, so the default Linux runner
+# must carry the binary or those cases fail at the subprocess spawn. The dev
+# stage has no Git requirement (the shadow/checkout tooling runs on the host),
+# and the production stage must stay Git-free, so the package is installed here
+# and nowhere else. Same apt pattern as the ``base`` stage.
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY pyproject.toml uv.lock README.md ./
 COPY src/ ./src/
 RUN uv sync --frozen

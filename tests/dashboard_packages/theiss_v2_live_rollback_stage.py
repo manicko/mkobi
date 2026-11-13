@@ -1465,20 +1465,28 @@ class Rehearsal:
 
 def prepare_rehearsal(
     *, project: str, workdir: Path, repository: Path, token: str, port: int,
-    base_image: str, runner: Callable[..., str] = _run,
+    base_image: str, runner: Callable[..., str] = _run, docker: str | None = None,
 ) -> Rehearsal:
     """Resolve the one base image and stage the resource-only build inputs.
 
     The base image, its identity and its source revision are resolved here, once,
     and written to the pinned-base record; every later step reads that record
     rather than resolving the image again.
+
+    ``docker`` is the CLI the clean-project check queries. It follows the same
+    injected-seam shape the ``runner`` argument already uses for every build and
+    probe call: the daemon-free contract tests pass the stand-in name ``"docker"``
+    and stub ``project_networks`` for that one check, exactly as
+    ``test_theiss_v2_browser_stage`` exercises ``project_networks``, so the check
+    needs neither a real Docker binary on PATH nor a running daemon. Omitted, the
+    CLI is resolved from PATH, which is what the live driver relies on.
     """
     repo = Path(repository).resolve()
     workdir = Path(workdir).resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     if not repo.joinpath("src", "mkobi").is_dir():
         raise LiveRollbackRefused(f"{repo} is not the repository root")
-    if stage.project_networks(project, executable=_require_docker()):
+    if stage.project_networks(project, executable=_require_docker(docker)):
         raise LiveRollbackRefused(
             f"project {project} already exists; a rehearsal needs a clean project"
         )
