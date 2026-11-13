@@ -1,0 +1,53 @@
+id: '111'
+title: Compare bounded PostgreSQL test worker counts
+status: done
+roadmap_milestone: TQ-03
+executor: DeepSeek V4.1 Flash
+priority: normal
+depends_on: ['106', '110']
+source_reference: .ai/audit/tests/08-test-improvement-plan.md
+source_section: Phase 3A
+description: >
+  Compare serial and two- and four-worker loadfile runs on an isolated,
+  explicit PostgreSQL-only subset. Keep the repository default serial.
+files:
+  - path: tests/dashboard_packages/test_batch_repository.py
+  - path: tests/dashboard_packages/test_dashboard_query_calculations.py
+  - path: tests/dashboard_packages/test_dashboard_query_options.py
+  - path: tests/dashboard_packages/test_dashboard_query_entity_scope.py
+acceptance_criteria:
+  - Verify scope independence, expected worker participation, and matching test identity and outcome.
+  - Capture three comparable samples per worker setting, with one image and coverage mode.
+  - Record process wall time, variability, representative resource use and per-run database cleanup.
+  - TQ-03 evidence qualifies only the measured scope and recommends any further covered pilot separately.
+evidence_addendum:
+  record: .ai/plans/codex/51-tq03-postgresql-worker-evidence.md
+  revision: bc97a3481e5617601799381cb2633709d1cb9c2d
+  image: mkobi-test-test-app:b8ea91c51c1c
+  environment: >
+    Isolated mkobi-test-tq111 stack on ports 25434/26381/28001, one image, -q --no-cov
+    throughout. The mkobi dev containers were stopped for the window and restored
+    afterwards; foreign projects were untouched.
+  scope_independence:
+    result: both added files are DB-backed via setup_test_database and need no sibling to run first
+    proof: options + entity_scope ran alone with -n 2 under token indep111 for 45 passed, both token databases removed
+  wall_time_seconds:
+    serial: [77.96, 78.05, 78.79]
+    two_workers: [53.26, 53.41, 53.25]
+    four_workers: [58.41, 57.06, 58.41]
+  means_seconds: { serial: 78.26, two_workers: 53.30, four_workers: 57.96 }
+  parity: 170 tests passed in every sample; -n 2 and -n 4 test ID and status maps are identical
+  participation:
+    two_workers: { workers_created: 2, per_worker: [104, 66] }
+    four_workers: { workers_created: 4, per_worker: [30, 104, 21, 15] }
+  resources:
+    database_cpu_peak: { serial: '44.9%', two_workers: '74.9%', four_workers: '101.4%' }
+    database_memory_peak_mib: { serial: 100.6, two_workers: 107.8, four_workers: 122.9 }
+    max_connections_observed: 3
+  cleanup: >
+    Every run dropped its own database. Only the bare bidb_test provisioning database
+    remained, and no rq keys were left. The isolated stack was removed with its volumes.
+  recommendation: >
+    -n 2 --dist loadfile is an advisory opt-in for this four-file scope only
+    (31.9% faster, spread 0.3%). -n 4 is slower because test-db is capped at one CPU.
+    Serial stays the repository default; no addopts, CI, or compose change was made.

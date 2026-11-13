@@ -268,11 +268,31 @@ the database starter's name guard. Staging uses
 and encodes tokens with uppercase letters as an underscore followed by their
 ASCII hex bytes. This keeps paths distinct on case-insensitive filesystems.
 
-The two-worker pilot used `--dist loadfile` with
-`tests/dashboard_packages/test_batch_repository.py` and
-`tests/dashboard_packages/test_dashboard_query_calculations.py` on an isolated test
-stack. Both worker databases were removed at session end. This evidence covers those
-two files. The complete suite and real-broker lane still run serially by default.
+The measured pilot ran `--dist loadfile` over four files on an isolated test stack:
+
+- `tests/dashboard_packages/test_batch_repository.py`
+- `tests/dashboard_packages/test_dashboard_query_calculations.py`
+- `tests/dashboard_packages/test_dashboard_query_options.py`
+- `tests/dashboard_packages/test_dashboard_query_entity_scope.py`
+
+The four files collect 170 tests and are independent: each is DB-backed through
+`setup_test_database`, and none needs a sibling in the set to run first. Every worker
+database was removed at session end in every configuration measured.
+
+Three samples per setting gave these means (whole `docker compose run`, wall time):
+
+| Setting | Mean | Spread | Relative |
+|---|---|---|---|
+| serial | 78.26 s | 1.1% | baseline |
+| `-n 2` | 53.30 s | 0.3% | 31.9% faster |
+| `-n 4` | 57.96 s | 2.3% | 25.9% faster |
+
+All three settings produced `170 passed` with the same test IDs. Two workers is the
+fastest setting measured for this scope; four is slower because the test database
+service is capped at one CPU and reaches that ceiling. The evidence covers these four
+files only. It does not extend to the complete suite or the real-broker lane, which
+still run serially by default, and it changes no `addopts`, CI, or compose setting.
+The full record is `.ai/plans/codex/51-tq03-postgresql-worker-evidence.md`.
 
 ### The Real-Broker Queue Is Per-Run
 
