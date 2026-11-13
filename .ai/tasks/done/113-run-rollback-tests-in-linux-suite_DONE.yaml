@@ -95,12 +95,22 @@ evidence_addendum:
     not bypassed by the stub.
   pre_existing_skips_not_in_scope: >-
     The full gate reports 37 skips unrelated to this change: 3 live-stage tests
-    skip because no docker CLI exists inside the image (by design), 10
-    tests/test_makefile_dev_env_guard.py and 24 tests/test_makefile_test_shadow.py
-    tests skip because the image has no `pwsh`. Installing the real PowerShell
-    7.4 LTS tarball (plus `ncurses`, `fontconfig`, `tzdata`, `localedef`) in the
-    test stage would flip those 34 skips into executed cases; that is a separate
-    decision, not required by task 113, and was deliberately not bundled here.
+    skip because no docker CLI exists inside the image (by design), and all 34
+    makefile-suite cases skip solely because the image has no `pwsh` -- 10 in
+    tests/test_makefile_dev_env_guard.py
+    (`skipif(shutil.which("pwsh") is None)`) and 24 in
+    tests/test_makefile_test_shadow.py, whose gate is
+    `skipif(shutil.which("pwsh") is None or shutil.which("git") is None)`. Since
+    this task installs `git`, the second half of that shadow gate is satisfied
+    and its 24 cases remain skipped only for the absent `pwsh`. Note the
+    coupling the other way: that gate is now tied to the image's `git` package,
+    so removing `git` from the `test` stage in a future image edit would silently
+    turn those 24 cases back into skips (recorded in
+    docs/11-guides/docker.md next to the `git` bullet). Installing the real
+    PowerShell 7.4 LTS tarball (plus `ncurses`, `fontconfig`, `tzdata`,
+    `localedef`) in the test stage would flip all 34 skips into executed cases;
+    that is a separate decision, not required by task 113, and was deliberately
+    not bundled here.
   no_new_tests: >-
     Per the audit: the evidence is the suite selection itself, not a new test.
     No test was added; the three existing cases now run unchanged in behaviour
