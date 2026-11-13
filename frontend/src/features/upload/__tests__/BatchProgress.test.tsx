@@ -155,9 +155,20 @@ function view(overrides: ViewOverrides): BatchViewSuccess {
     status === IngestionBatchStatus.CANCELLED ||
     status === IngestionBatchStatus.EXPIRED
   const completed = status === IngestionBatchStatus.COMPLETED
-  const local = rest.transfer?.mode === 'local'
-  const transferPercent = local ? rest.transfer!.percent : (completed ? 100 : 0)
+  const unestablished = status === IngestionBatchStatus.CANCELLED ||
+    status === IngestionBatchStatus.EXPIRED
+  const transferPercent = rest.transfer?.mode === 'local'
+    ? rest.transfer.percent
+    : (completed ? 100 : 0)
   const serverPercent = rest.server?.percent ?? 0
+  // The local channel is modelled exactly as the core does: a reported byte
+  // percentage is always `complete: false`, so byte 100 is not completion.
+  // A cancelled or expired batch has no transfer percentage at all.
+  const transfer: BatchViewSuccess['transfer'] = rest.transfer?.mode === 'local'
+    ? { mode: 'local', percent: rest.transfer.percent, complete: false }
+    : unestablished
+      ? { mode: 'unestablished', complete: false }
+      : { mode: 'authoritative', percent: transferPercent, complete: completed }
   return {
     ok: true,
     batchId: BATCH_ID,
@@ -171,13 +182,11 @@ function view(overrides: ViewOverrides): BatchViewSuccess {
     stopEnabled: !terminal,
     retryable: terminal,
     completed,
-    // The local channel is modelled exactly as the core does: a reported byte
-    // percentage is always `complete: false`, so byte 100 is not completion.
-    transfer: local
-      ? { mode: 'local', percent: transferPercent, complete: false }
-      : { mode: 'authoritative', percent: transferPercent, complete: completed },
+    transfer,
     server: { percent: serverPercent, uploaded: 2, prepared: 0, total: 2 },
-    progressLabel: `Transfer ${String(transferPercent)}% \u00b7 server ${String(serverPercent)}%`,
+    progressLabel: unestablished
+      ? 'Transfer not established, server progress unavailable.'
+      : `Transfer ${String(transferPercent)}% \u00b7 server ${String(serverPercent)}%`,
     counts: COUNTS,
     members: [],
     result: null,
@@ -336,6 +345,45 @@ describe('distinguishable recovery states', { timeout: SUITE_TIMEOUT_MS }, () =>
     expect(within(region).getByRole('progressbar', { name: /server progress/i }))
       .toHaveAttribute('aria-valuenow', '50')
     expect(within(region).getByRole('button', { name: /refresh status/i })).toBeEnabled()
+  })
+
+  it('names a cancelled terminal outcome and keeps the recorded transfer count without an invented percentage', () => {
+    const { controller, spies } = createControllerDouble(snapshot({
+      phase: 'idle',
+      view: view({
+        status: IngestionBatchStatus.CANCELLED,
+        phase: 'cancelled',
+        code: 'cancelled',
+        // A pre-publication cancel leaves the result null: nothing was published.
+        result: null,
+        members: [memberView(0, 'a.csv')],
+      }),
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    // The terminal outcome is named, so the region never ends on a silent gap.
+    expect(within(region).getByRole('alert')).toHaveTextContent(/the batch was cancelled before it was published/i)
+    expect(within(region).getByText(/the batch was cancelled/i)).toBeInTheDocument()
+    // The recorded member transfer count is truthful evidence and stays visible.
+    expect(within(region).getByText(/1 of 1 files transferred to the server/i)).toBeInTheDocument()
+    // No transfer percentage is invented: a cancelled batch has no transfer evidence.
+    expect(within(region).queryByLabelText(/transfer progress/i)).toBeNull()
+    expect(within(region).queryByLabelText(/server progress/i)).toBeNull()
+    expect(within(region).getByText(/transfer not established/i)).toBeInTheDocument()
+    expect(within(region).queryByText(/\d+%/)).toBeNull()
+    expect(within(region).queryByText(/100% complete/i)).toBeNull()
+    // No write is offered and no publication result is presented.
+    expect(within(region).queryByRole('button', { name: /refresh status/i })).toBeNull()
+    expect(within(region).queryByRole('button', { name: /^cancel$/i })).toBeNull()
+    expect(within(region).queryByRole('button', { name: /^load$/i })).toBeNull()
+    expect(within(region).queryByText(/batch completed/i)).toBeNull()
+    expect(within(region).queryByRole('list', { name: /publication counts/i })).toBeNull()
+    expect(within(region).queryByText(/publication revision/i)).toBeNull()
+    // A cancelled batch is not a reviewed server failure either.
+    expect(within(region).queryByText(/the server reported this batch as failed/i)).toBeNull()
+    expect(spies.cancel).not.toHaveBeenCalled()
+    expect(spies.refreshStatus).not.toHaveBeenCalled()
   })
 
   it('renders a server FAILED batch with its reviewed failure detail and no write', () => {

@@ -533,11 +533,15 @@ export function resolveOverlapReport(input: BatchOverlapInput): BatchOverlapView
  * `local` is a per-member byte percentage observed by the upload client. It is
  * never a batch percentage and never implies completion. `authoritative` is the
  * producer's own `progress` used when no local byte count exists (for example
- * after a reload), so no percentage is ever invented here.
+ * after a reload), so no percentage is ever invented here. `unestablished` is a
+ * terminal batch the producer never completed (cancelled, expired): no
+ * transfer percentage exists for it, and reporting 0% would contradict the
+ * members the producer actually holds.
  */
 export type BatchTransfer =
   | { mode: 'local'; percent: number; complete: boolean }
   | { mode: 'authoritative'; percent: number; complete: boolean }
+  | { mode: 'unestablished'; complete: false }
 
 /**
  * The server-progress channel: the whole-percent value the producer reports
@@ -749,6 +753,12 @@ function transferFor(batch: BatchStatus, local: { percent: number } | undefined)
     // Byte 100 is a delivery milestone, not completion; only the server decides.
     return Object.freeze({ mode: 'local' as const, percent, complete: false })
   }
+  // A cancelled or expired batch published nothing, so no transfer percentage
+  // can be established. The recorded member evidence stays the only transfer
+  // fact, and 0% is not invented for it.
+  if (batch.status === IngestionBatchStatus.CANCELLED || batch.status === IngestionBatchStatus.EXPIRED) {
+    return Object.freeze({ mode: 'unestablished' as const, complete: false })
+  }
   // The smallest server percentage sits at 0, so a terminal batch is only at
   // 100% when the producer itself reports a completed publication.
   const percent = isBatchTerminal(batch.status)
@@ -757,8 +767,14 @@ function transferFor(batch: BatchStatus, local: { percent: number } | undefined)
   return Object.freeze({ mode: 'authoritative' as const, percent, complete: percent === 100 })
 }
 
-/** A single progress line that keeps the two channels visibly distinct. */
+/**
+ * A single progress line that keeps the two channels visibly distinct.
+ *
+ * An unestablished transfer has no percentage of its own, so the line names
+ * that instead of borrowing the server channel or inventing 0%.
+ */
 function progressLabel(transfer: BatchTransfer, server: BatchServerProgress): string {
+  if (transfer.mode === 'unestablished') return 'Transfer not established, server progress unavailable.'
   return `Transfer ${transfer.percent}% \u00b7 server ${server.percent}%`
 }
 

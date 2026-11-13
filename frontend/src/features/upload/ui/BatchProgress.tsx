@@ -196,6 +196,22 @@ function ServerFailed({ view }: { view: BatchViewSuccess }) {
 }
 
 /**
+ * The batch ended without publishing on the user's or the server's initiative.
+ *
+ * A cancelled batch is not a failure: nothing was published, the result is
+ * `null`, and the recorded member transfer count above stays the truthful
+ * evidence of what the server holds.
+ */
+function Cancelled({ view }: { view: BatchViewSuccess }) {
+  if (view.status !== IngestionBatchStatus.CANCELLED) return null
+  return (
+    <Alert severity="warning">
+      The batch was cancelled before it was published, so no data was published.
+    </Alert>
+  )
+}
+
+/**
  * The read channel could not be reconciled with the server.
  *
  * A lost read keeps the last published view in place and says only that the
@@ -272,8 +288,13 @@ export function BatchProgress({ controller, readWriteIntent }: BatchProgressProp
   const view = snapshot.view !== null && snapshot.view.ok === true ? snapshot.view : null
   const intent = snapshot.uncertain && readWriteIntent !== undefined ? readWriteIntent() : null
 
-  const transferPercent = view?.transfer.percent ?? null
-  const serverPercent = view?.server.percent ?? null
+  const transferPercent = view === null || view.transfer.mode === 'unestablished'
+    ? null
+    : view.transfer.percent
+  // A terminal batch has settled: its recorded `progress` is a leftover row
+  // value, not live server progress, so the server bar is only shown while the
+  // batch can still move.
+  const serverPercent = view === null || view.terminal ? null : view.server.percent
   const canRefresh = view !== null &&
     !snapshot.disposed &&
     !snapshot.revoked &&
@@ -309,11 +330,11 @@ export function BatchProgress({ controller, readWriteIntent }: BatchProgressProp
               {transferPercent !== null && (
                 <LinearProgress
                   variant="determinate"
-                  value={view.transfer.percent}
+                  value={transferPercent}
                   aria-label="Transfer progress"
                   aria-valuemin={0}
                   aria-valuemax={100}
-                  aria-valuenow={view.transfer.percent}
+                  aria-valuenow={transferPercent}
                 />
               )}
               {serverPercent !== null && (
@@ -331,6 +352,7 @@ export function BatchProgress({ controller, readWriteIntent }: BatchProgressProp
               <WarningTuple view={view} />
               <CompletedResult view={view} />
               <ServerFailed view={view} />
+              <Cancelled view={view} />
               <MemberStatusList view={view} />
             </>
           )}

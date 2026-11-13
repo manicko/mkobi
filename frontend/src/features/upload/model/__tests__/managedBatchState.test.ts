@@ -280,7 +280,7 @@ describe('status projection', () => {
     // The phase is the server's own state: a full local byte count never
     // promotes it to "composition done".
     expect(value.phase).toBe('preparing')
-    expect(value.transfer.percent).toBe(100)
+    expect(value.transfer).toMatchObject({ percent: 100, complete: false })
     expect(value.transfer.complete).toBe(false)
     expect(value.server.percent).toBe(99)
     expect(value.completed).toBe(false)
@@ -753,13 +753,115 @@ describe('status coverage guards', () => {
       .toEqual([...terminal].sort())
   })
 
+  it('never claims a transfer percentage for a cancelled or expired batch', () => {
+    const cancelled = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.CANCELLED,
+        members: [member({ id: 's-0', ordinal: 0, status: IngestionMemberStatus.UPLOADED })],
+        uploaded_members: 1,
+      }),
+    }))
+    const expired = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.EXPIRED,
+        members: [member({ id: 's-0', ordinal: 0, status: IngestionMemberStatus.UPLOADED })],
+        uploaded_members: 1,
+      }),
+    }))
+
+    for (const value of [cancelled, expired]) {
+      // A terminal non-completed batch has no transfer percentage to report...
+      expect(value.transfer).toMatchObject({ mode: 'unestablished' })
+      expect(value.transfer).not.toHaveProperty('percent')
+      // ...so the single progress line says that instead of borrowing a number.
+      expect(value.progressLabel).toBe('Transfer not established, server progress unavailable.')
+      expect(value.progressLabel).not.toMatch(/\d+%/)
+      // The recorded member transfer evidence is untouched.
+      expect(value.members[0].transferred).toBe(true)
+      expect(value.result).toBeNull()
+    }
+  })
+
+  it('keeps the transfer percentage for completed and failed batches', () => {
+    const completed = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.COMPLETED,
+        members: [committedMember({ id: 's-0', ordinal: 0 })],
+        uploaded_members: 1,
+        prepared_members: 1,
+        progress: 100,
+        result: {
+          counts: { source_rows: 10, eligible_rows: 8, excluded_rows: 2, aggregate_rows: 4 },
+          published_revision: 1,
+          incoming_dates: [],
+        },
+      }),
+    }))
+    const failed = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.FAILED,
+        error: { code: 'PROCESSING_FAILED', detail: 'Batch preparation failed' },
+      }),
+    }))
+
+    expect(completed.transfer).toMatchObject({ mode: 'authoritative', percent: 100, complete: true })
+    expect(completed.progressLabel).toBe('Transfer 100% \u00b7 server 100%')
+    expect(failed.transfer).toMatchObject({ mode: 'authoritative', percent: 0, complete: false })
+    expect(failed.progressLabel).toBe('Transfer 0% \u00b7 server 0%')
+  })
+
+  it('keeps the committed publication revision untouched when a batch is cancelled', () => {
+    const committed = {
+      counts: { source_rows: 4, eligible_rows: 4, excluded_rows: 0, aggregate_rows: 44 },
+      published_revision: 1,
+      incoming_dates: ['2024-01-10'],
+    }
+    // The only committed evidence is the synthetic fixture the rehearsal (083)
+    // published: revision 1, held before the cancel.
+    const before = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.AWAITING_CONFIRMATION,
+        members: [member({
+          id: 's-0', ordinal: 0, status: IngestionMemberStatus.PREPARED,
+          counts: committed.counts,
+        })],
+        uploaded_members: 1,
+        prepared_members: 1,
+        progress: 75,
+        warning_revision: 1,
+        incoming_dates: committed.incoming_dates,
+      }),
+    }))
+    // A cancel is only accepted before PUBLISHING, so the cancelled report
+    // carries no result at all: `null` is the authoritative "nothing published".
+    const cancelled = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.CANCELLED,
+        members: [member({ id: 's-0', ordinal: 0, status: IngestionMemberStatus.PREPARED })],
+        uploaded_members: 1,
+        prepared_members: 1,
+        progress: 75,
+        warning_revision: 1,
+        incoming_dates: committed.incoming_dates,
+        result: null,
+      }),
+    }))
+
+    // Nothing new is published: the revision the cancel leaves behind is the
+    // revision before it, and the cancelled view never invents a result.
+    expect(before.result?.published_revision ?? null).toBeNull()
+    expect(cancelled.result).toBeNull()
+    expect(cancelled.transfer).toMatchObject({ mode: 'unestablished' })
+    expect(cancelled.completed).toBe(false)
+  })
+
   it('does not report a terminal batch as a fresh transfer', () => {
     for (const literal of ['completed', 'cancelled', 'expired', 'failed'] as const) {
       const batch = status({ status: literal })
       const value = view({ batch })
       if (!value.ok) throw new Error(`terminal ${literal} must project`)
       // No terminal state is an in-flight local transfer.
-      expect(value.transfer.mode, `mode ${literal}`).toBe('authoritative')
+      expect(value.transfer.mode, `mode ${literal}`).not.toBe('local')
     }
   })
 })

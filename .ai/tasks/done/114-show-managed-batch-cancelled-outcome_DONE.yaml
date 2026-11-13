@@ -1,0 +1,22 @@
+id: '114'
+title: Show the authoritative canceled batch outcome and transfer count
+roadmap_milestone: B06
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['021', '083']
+source_reference: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md
+source_section: Follow-up at c94db53b
+description: >-
+  After canceling a prepared overlapping batch, the API returns cancelled with
+  a null result and the modal hides the terminal outcome. It also shows Transfer
+  0% beside a completed member transfer count. Make the canceled outcome and
+  recorded transfer state clear using the existing batch state and UI.
+files:
+  - path: frontend/src/features/upload/model/managedBatchState.ts
+  - path: frontend/src/features/upload/ui/BatchProgress.tsx
+  - path: frontend/src/features/upload/__tests__/BatchProgress.test.tsx
+acceptance_criteria:
+  - When the server reports cancelled, the progress region visibly names the terminal outcome and keeps the recorded transferred-member count. Omit the transfer percentage if it cannot be established from known transfer evidence.
+  - The modal offers no Load, Cancel or Refresh for the canceled batch and presents no publication result. Preserve the existing completed and failed paths.
+  - Add a regression covering the observed canceled status and null result. Reproduce with the existing isolated synthetic fixture and verify that publication revision remains unchanged.
