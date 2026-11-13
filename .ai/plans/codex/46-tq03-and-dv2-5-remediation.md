@@ -451,10 +451,16 @@ _(Reserved. Signed progress entries only.)_
   single-participant `test-shadow`, reported-not-re-executed live rollback).
   Report: `.ai/tmp/validation-107-108-109.md`.
 
-- Tech Lead — 2026-11-12: accepted the batch. Disposition of advisories: (a) dead
-  `_guard_rehearsal_dockerfile`, (c) unused `docker` argument and (d) stale test
-  name are fixed in the follow-up cleanup commit (109 surface); (b) the stale
-  `docs/06-backend/testing.md` section is rewritten by docs-specialist and committed
-  separately; (e) the dirty-checkout refusal stays as designed — documented as a
-  single-participant, clean-checkout tool; (f) the 109 live rollback is accepted as
-  producing-run evidence that a read-only validation cannot re-execute.
+- Tech Lead — 2026-11-13: batch closed. Cleanup landed in `b1b785e3` (dead
+  `_guard_rehearsal_dockerfile` removed, `prepare_rehearsal` `docker` argument
+  dropped with the executable resolution preserved via `_require_docker`, stale
+  test renamed) and docs in `77a5ae57`. The first cleanup attempt weakened the
+  former-wiring regression (its predicate was bound only to the scratch repo), so
+  the Validator's recheck rejected it; `a465c51d` binds every build context and
+  `-f` Dockerfile path to both the conductor repository and the real repository
+  root, and both negative controls now fail. Final Validator verdict: **PASS on
+  all three tasks, no required fixes**. Accepted commits: `7f5d20d2`,
+  `47689708`, `fe3bf3d7`, `b1b785e3`, `77a5ae57`, `a465c51d`. Residual,
+  non-blocking: 109's live rollback stays producing-run evidence;
+  `test-shadow` remains a single-participant clean-checkout tool; plan 45 and
+  `theiss-roadmap.md` remain another participant's uncommitted batch-4 work.
