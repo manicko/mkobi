@@ -427,3 +427,38 @@ overflow", and the G05 bar/rail visual check on an isolated production bundle.
 - 2026-11-14 — implementor (Kilo) — U1–U4 landed per R1 option (b): text-only 0.7 em estimate sizes the G05 gutter; root cause (a) was estimatedLineWidth counting the whole wrapped tick as one line (evidence: GUTTER_IN W=[[72,60,504]] on a tick already wrapped to 14-char lines); shared/categorical widths parameterized, G05=18 and G11=20 with per-point textposition; focused 4 files 111 passed, lint 0, build ok, full suite 1212 passed; Codex browser pixel/clip evidence still outstanding.
 - 2026-11-14 — implementor (Kilo) — review fixes after 24275042: restored the original task 116 record verbatim above the addendum; removed the profile-scaled shared width so the default stays a single 25-character constant in both profiles (only the G05 gutter scales), with a blast-radius test that fails if any profile rescales it; recorded D3-vs-pointTextPosition as an accepted conservative deviation (M1). Focused 4 files 114 passed, lint 0, build ok, full suite 1215 passed.
 - Codex browser review of `4af949b6` passed G05 and the original centred G11 case. The G11 high point still clips vertically in the browser and PDF. The reopened task adds vertical placement within the plot clip and a check for collision with native axis titles. [Browser evidence](48-theiss-browser-handoff-acceptance.md#task-116-browser-review).
+- 2026-11-14 — planner (Kilo) — Reopened-116 rework sequenced as §10 below; P2/P3 rule and title-collision predicate fixed in plan 53; tests re-pointed; browser/PDF evidence left to Codex.
+
+---
+
+## 10. Reopened-116 rework addendum (appended 2026-11-14 by Kilo, planner)
+
+> Append-only addendum. This does **not** rewrite anything above; it sequences the
+> Codex-reopened rework for the same file and the same tests. The authoritative rule
+> and decisions are in plan 53 (`53-theiss-v2-labels-and-batch-recovery-roadmap.md`);
+> this section only binds them to this plan's file. Decisions here are attributed
+> planner rulings, not task edits.
+
+The `codex_review: verdict: reopened` rework maps onto the existing units:
+
+- **U1 extended (R1):** `profileScatterAxes` already computes `x`/`y` via
+  `paddedRange` and discards them. Return them so `profileScatterFigure` reuses the
+  **same** padded domains for placement instead of recomputing from raw observed
+  values (removes the accepted M1 deviation; matches plan 52 D3).
+- **U3 replaced (R2/R3/R4/R5):** the horizontal-only `pointTextPosition` becomes a
+  **both-axis** rule (plan 53 P2) with a downward `bottom *` placement at the upper
+  edge, inward left/right tokens preserved, and a deterministic axis-title collision
+  flip (plan 53 P3). New constant `ESTIMATED_LINE_HEIGHT_EM = 1.2` sits beside
+  `AVERAGE_CHARACTER_EM`, documented identically (direction only, never a bounds
+  claim); `EDGE_FRACTION` is reused. The rule is a pure function of the padded
+  domains, the wrapped line count and `type.labelPx` — no viewport width.
+- **U4 tests:** the assertions that change are the three-point `textposition` array
+  and the single-centred recompute; new vertical-edge, two-axis-recomputed,
+  title-collision and both-profile assertions are required, owned by
+  `managedChartConversion.test.ts` (renderer pass-through in
+  `ManagedChartRenderer.test.tsx`). `managedChartExportRenderer.test.ts` stays a
+  pure pass-through guard.
+- **Preserved (R6):** G05 (line length, gutter, Av rail), the shared 25-char default,
+  native axes, marker clipping, centres, inputs, hover, both typography profiles.
+- **Evidence:** the browser pixel/clip at 390×844 and 1920×1080 and the PDF page-11
+  raster remain **Codex-owned** and are recorded as outstanding, never claimed.

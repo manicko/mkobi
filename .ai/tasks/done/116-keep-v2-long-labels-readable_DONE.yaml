@@ -163,3 +163,138 @@ codex_review:
     - Keep G05 and the shared default wrap unchanged. In the G11 figure builder compute the padded domains once, then choose label alignment in both axes from normalized point positions and wrapped line height. Use a downward placement at the upper edge and preserve the existing inward alignment at the left and right edges. Move text away from the axis titles when those placements collide. Keep the native axes, marker clipping, centres, input points, hover and both typography profiles.
     - Use the three-point browser fixture (1 week / 50 AWW, 4 / 75, 8 / 100) as the negative control, then verify complete labels inside the actual translated plot clip at 390x844 and 1920x1080. Preserve the centred fixture and verify native hover with the full name, weeks, total rating and AWW. Rasterize the actual dashboard PDF G11 page and confirm no lost lines or title overlap. Record the geometry and preserve the PDF font floor.
     - Run focused figure, renderer and export tests, lint and build. Codex independently retests before accepting the gate.
+
+# ---------------------------------------------------------------------------
+# Reopened-116 rework completion — attributed, appended 2026-11-14 by Kilo
+# ---------------------------------------------------------------------------
+rework_completion:
+  agent: Kilo (senior implementation agent)
+  completed_on: 2026-11-14
+  base_revision: 33ea108f
+  status: >-
+    Implemented and validated on the focused tests, lint, the production build and the
+    whole frontend suite. The Codex-owned browser geometry and PDF rasterization remain
+    outstanding and are not claimed here.
+  scope_note: >-
+    G05 (G05_LINE_LENGTH, durationGutter, the Av rail) and DEFAULT_LABEL_WIDTH = 25 are
+    unchanged. Only the G11 path (profileScatterGeometry, pointTextPosition,
+    profileScatterFigure) changed. Prior work in 24275042 and 4af949b6 was not reverted.
+
+  placement_rule:
+    summary: >-
+      The padded x and y domains are computed once by an internal geometry helper and
+      reused for both the native axes and every normalized label position. The exported
+      profileScatterAxes signature is preserved and delegates to that helper;
+      profileScatterFigure calls it once.
+    constants:
+      EDGE_FRACTION: 0.15  # existing, now applied to both axes
+      ESTIMATED_LINE_HEIGHT_EM: 1.2  # new; direction only, never a pixel-bound claim
+      SCATTER_PLOT_HEIGHT_PX: "420 - 48 - 48 = 324"  # the G11 plot-draw height
+    per_point:
+      fx: "(observed_weeks - x0) / (x1 - x0) over the padded x domain; a degenerate domain reads 0.5"
+      fy: "(aww - y0) / (y1 - y0) over the padded y domain; a degenerate domain reads 0.5"
+      block_fraction: "lines(text) * ESTIMATED_LINE_HEIGHT_EM * type.labelPx / SCATTER_PLOT_HEIGHT_PX"
+    horizontal:
+      rule: >-
+        fx <= EDGE_FRACTION -> 'right' (inward near the left edge); fx >= 1 - EDGE_FRACTION
+        -> 'left' (inward near the right edge); else 'center'.
+    vertical:
+      rule: "fy >= 1 - EDGE_FRACTION -> 'bottom', else 'top'."
+      effect: >-
+        The direct fix for the 37 px top overhang: the whole multi-line block moves below
+        the marker instead of above it. The wrapped block height only chooses this
+        direction; no pixel bound is claimed.
+
+  title_collision_predicate:
+    premise: >-
+      freeAxis draws both axes at the supplied centre lines, so the titles 'Weeks on air'
+      (x) and 'AWW' (y) sit at the axis intersection, i.e. the middle of the plot.
+    predicate: >-
+      A label collides when it is placed with a horizontal token of 'center' (its block
+      straddles the intersection), the plot has more than one point, and
+      abs(fy - 0.5) <= EDGE_FRACTION + block_fraction. A colliding 'top' token flips to
+      'bottom', keeping the horizontal token.
+    threshold: >-
+      EDGE_FRACTION (0.15) plus the wrapped block's estimated height as a fraction of the
+      plot; for a three-line 11 px label this is about 0.218, i.e. a band of roughly
+      0.28..0.72 of the padded y domain.
+    width_independence: >-
+      Pure function of the normalized position, the wrapped line count and the profile's
+      label size only. No viewport width, no DOM read, identical for the same label text
+      at any width, and deterministic across both typography profiles.
+    single_point_guard: >-
+      A single-point plot keeps its simple centred placement (checksTitles = false), so
+      the centred fixture Codex passed is unchanged.
+
+  preserved:
+    - "Native axes: anchor 'free', domain [0, 1], free positions, automargin, titles 'Weeks on air' and 'AWW'."
+    - "Marker clipping: cliponaxis left at Plotly's default; markers and text share the plot clip group."
+    - "Centre computation, input x/y, customdata and hovertemplate."
+    - "Both typography profiles: MANAGED_SCREEN_FIGURE_TYPE {axisPx 12, labelPx 11} and MANAGED_PDF_FIGURE_TYPE {axisPx 17, labelPx 17}."
+    - "G05 line length, gutter and Av rail; DEFAULT_LABEL_WIDTH = 25 for every other caller."
+
+  files_changed:
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+    - .ai/tasks/done/116-keep-v2-long-labels-readable_DONE.yaml
+    - .ai/plans/codex/53-theiss-v2-labels-and-batch-recovery-roadmap.md
+    - .ai/plans/codex/52-theiss-v2-narrow-label-readability.md
+
+  pre_fix_evidence:
+    fixture: >-
+      Codex three-point control: (1 week, 50 AWW), (4, 75), (8, 100); x_center 7.5,
+      y_center 100; padded domains x [0.3, 8.7], y [45, 105].
+    failures_recorded:
+      - >-
+        managedChartConversion.test.ts > places the reopened three-point control:
+        AssertionError expected 'top left' to match /^bottom / — the high point was placed
+        ABOVE its marker, the reopened defect.
+      - >-
+        managedChartConversion.test.ts > recomputes every placement from the padded
+        domains: received ['top right', 'top center', 'top left'] vs expected
+        ['top right', 'bottom center', 'bottom left'].
+      - >-
+        managedChartConversion.test.ts > preserves the native axes and both profiles
+        (PDF): received ['top right', 'top center', 'top left'] vs the independently
+        recomputed PDF placement.
+    unchanged_during_pre_fix:
+      - >-
+        The single centred fixture already passed with 'top center' before the change, as
+        Codex recorded, and still passes afterwards.
+
+  verification:
+    exact_results:
+      - command: npx vitest run src/features/dashboards/ui/charts/managedChartConversion.test.ts
+        result: "1 file passed; 57 tests passed"
+      - command: npx vitest run src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+        result: "1 file passed; 30 tests passed"
+      - command: npx vitest run src/features/dashboards/ui/charts/managedChartExportRenderer.test.ts
+        result: "1 file passed; 24 tests passed"
+      - command: npx vitest run src/features/dashboards/ui/managed/managedDashboardPdfTypography.test.ts
+        result: "1 file passed; 6 tests passed"
+      - command: npx vitest run (the four files above in one run)
+        result: "4 files passed; 117 tests passed"
+      - command: npm run lint
+        result: "exit 0, no findings"
+      - command: npm run build
+        result: "passed (tsc -b + vite build; only chunk-size warnings)"
+      - command: npm run test
+        result: "75 files passed; 1234 tests passed"
+
+  outstanding:
+    owner: Codex
+    status: not produced, not claimed
+    items:
+      - >-
+        Browser geometry at 390x844 and 1920x1080 for the three-point fixture
+        (1/50, 4/75, 8/100): the high label's placement relative to the translated plot
+        clip. No browser framework exists in this repository, so no geometry was measured.
+      - >-
+        The centred fixture re-checked in the browser and the native hover (full name,
+        weeks, total rating, AWW).
+      - >-
+        PDF page 11 rasterization: no lost lines on the high point and no overlap of the
+        middle label with the axis titles. Poppler is not installed in any repository
+        image, so no raster was produced.
+      - "No horizontal page overflow with the corrected bundle."

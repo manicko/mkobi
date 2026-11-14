@@ -697,10 +697,23 @@ describe('ManagedChartRenderer — long labels', () => {
     const { figure } = renderFigureV2(definition, fixture)
     const expected = convertManagedChartPresentation(definition, fixture, v2).figure
 
+    // The builder's figure reaches the Plotly boundary byte-for-byte unchanged.
     expect(figure.data).toEqual(expected.data)
     const trace = figure.data[0] as unknown as { text: string[]; textposition: string[] }
     expect(trace.text[0].replaceAll('<br>', '')).toBe(label)
-    expect(trace.textposition).toEqual(['top right', 'top center', 'top left'])
+
+    // Recompute the placement independently from the padded domain the figure draws and the
+    // reference wrap — the renderer must not rewrite it.
+    const [xLow, xHigh] = (figure.layout.xaxis?.range ?? []).map(Number)
+    const horizontalOf = (weeks: number) => {
+      const fraction = (weeks - xLow) / (xHigh - xLow)
+      return fraction <= 0.15 ? 'right' : fraction >= 0.85 ? 'left' : 'center'
+    }
+    expect([1, 7.5, 14].map(horizontalOf)).toEqual(['right', 'center', 'left'])
+    // One shared AWW makes the y domain nearly degenerate, so every point reads as centred: the
+    // centred middle label sits on the free axes' titles and moves below them, the inward
+    // edge labels keep their top token.
+    expect(trace.textposition).toEqual(['top right', 'bottom center', 'top left'])
   })
 })
 

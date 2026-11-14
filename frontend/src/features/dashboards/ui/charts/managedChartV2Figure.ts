@@ -451,11 +451,24 @@ function freeAxis(title: string, range: [number, number], position: number, type
   }
 }
 
-/** Build native axes from supplied centres and padded display ranges. */
-export function profileScatterAxes(
+/**
+ * The padded domains and the native free axes that draw them.
+ *
+ * Both are produced together because the axes' free positions are fractions of
+ * the opposite domain, and the point labels must be placed against the **same**
+ * padded ranges the axes draw. Computing them once here is what keeps the drawn
+ * axes, the centre intersection and the label placement in one consistent frame.
+ */
+interface ProfileScatterGeometry {
+  xDomain: readonly [number, number]
+  yDomain: readonly [number, number]
+  axes: Pick<Partial<Layout>, 'xaxis' | 'yaxis'>
+}
+
+function profileScatterGeometry(
   scatter: ProfileScatter,
-  type: ManagedFigureTypography = MANAGED_SCREEN_FIGURE_TYPE,
-): Pick<Partial<Layout>, 'xaxis' | 'yaxis'> | null {
+  type: ManagedFigureTypography,
+): ProfileScatterGeometry | null {
   const xCenter = numericValue(scatter.x_center)
   const yCenter = numericValue(scatter.y_center)
   if (xCenter === null || yCenter === null) return null
@@ -464,9 +477,21 @@ export function profileScatterAxes(
   if (!x || !y) return null
   // Both domains span the unit paper interval, so each position is the opposite centre's fraction of its range.
   return {
-    xaxis: freeAxis('Weeks on air', x, (yCenter - y[0]) / (y[1] - y[0]), type),
-    yaxis: freeAxis('AWW', y, (xCenter - x[0]) / (x[1] - x[0]), type),
+    xDomain: x,
+    yDomain: y,
+    axes: {
+      xaxis: freeAxis('Weeks on air', x, (yCenter - y[0]) / (y[1] - y[0]), type),
+      yaxis: freeAxis('AWW', y, (xCenter - x[0]) / (x[1] - x[0]), type),
+    },
   }
+}
+
+/** Build native axes from supplied centres and padded display ranges. */
+export function profileScatterAxes(
+  scatter: ProfileScatter,
+  type: ManagedFigureTypography = MANAGED_SCREEN_FIGURE_TYPE,
+): Pick<Partial<Layout>, 'xaxis' | 'yaxis'> | null {
+  return profileScatterGeometry(scatter, type)?.axes ?? null
 }
 
 /**
@@ -479,28 +504,85 @@ const G11_LINE_LENGTH = 20
 /** The plot fraction within which a point label is pushed away from the edge it sits near. */
 const EDGE_FRACTION = 0.15
 
+/**
+ * The estimated line height of one wrapped label line, as a multiple of the
+ * label font size. A conservative leading for the figure's sans-serif stack,
+ * documented exactly like {@link AVERAGE_CHARACTER_EM}: the figure layer has no
+ * font engine, so this is an estimate, used only to choose a placement
+ * **direction** and never to claim a pixel bound.
+ */
+const ESTIMATED_LINE_HEIGHT_EM = 1.2
+
+/** The G11 plot's drawn height: the 420 px layout minus its 48 px top and bottom margins. */
+const SCATTER_PLOT_HEIGHT_PX = 420 - 48 - 48
+
 type TextPosition = PlotData['textposition']
 
-/** A point carries the plotted inputs only; its label is already wrapped. */
-type ScatterPointInput = Pick<ProfileScatter['points'][number], 'observed_weeks'>
+/** One label's normalized position within the padded domains and its estimated block height. */
+interface LabelGeometry {
+  /** The point's fraction of the padded x domain. */
+  fx: number
+  /** The point's fraction of the padded y domain. */
+  fy: number
+  /** The estimated wrapped block height, as a fraction of the plot's drawn height. */
+  blockFraction: number
+  /**
+   * Whether the axis-intersection band is checked: only a plot with more than one
+   * point can collide with the titles, and a single point keeps its placement.
+   */
+  checksTitles: boolean
+}
+
+/** Where along one padded domain a value sits, as a 0..1 fraction (a degenerate domain reads as centred). */
+function domainFraction(value: number, [start, end]: readonly [number, number]): number {
+  return end === start ? 0.5 : (value - start) / (end - start)
+}
+
+/** The normalized geometry of one point label, from the padded domains and the wrapped line count only. */
+function labelGeometry(
+  point: ProfileScatter['points'][number],
+  xDomain: readonly [number, number],
+  yDomain: readonly [number, number],
+  lines: number,
+  type: ManagedFigureTypography,
+  checksTitles: boolean,
+): LabelGeometry {
+  return {
+    fx: domainFraction(point.observed_weeks, xDomain),
+    fy: domainFraction(point.aww, yDomain),
+    blockFraction: lines * ESTIMATED_LINE_HEIGHT_EM * type.labelPx / SCATTER_PLOT_HEIGHT_PX,
+    checksTitles,
+  }
+}
 
 /**
- * The `textposition` of one point label, from the supplied coordinates and the
- * plotted x range only — no measurement is involved.
+ * The `textposition` of one point label, from the padded domains and the
+ * wrapped line count only — no measurement, no viewport width.
  *
- * A label centred on a marker near the left edge would cross the plot clip to
- * the left, so it extends rightward instead (`top right`); near the right edge
- * it extends leftward (`top left`). Interior labels keep `top center`, so the
- * current single centred point is unchanged.
+ * Horizontal: a label centred on a marker near a side edge would cross the plot
+ * clip, so it extends inward instead (`right` near the left edge, `left` near
+ * the right edge); interior labels stay centred. Vertical: a `top` block climbs
+ * above its marker, so a point near the top of the padded domain is placed
+ * `bottom` instead, which moves the whole block below the marker.
+ *
+ * Title collision: the two free axes are drawn at the supplied centre lines, so
+ * both of their titles ('Weeks on air', 'AWW') sit at the axis intersection —
+ * the middle of the plot. A centred `top` block on a marker inside the reserved
+ * band around that intersection would land on them, so it flips to `bottom`
+ * too. The band is {@link EDGE_FRACTION} plus the block's estimated height; it
+ * is pure and identical at every width.
  */
-function pointTextPosition(point: ScatterPointInput, points: readonly ScatterPointInput[]): TextPosition {
-  const xLow = Math.min(...points.map((entry) => entry.observed_weeks))
-  const xHigh = Math.max(...points.map((entry) => entry.observed_weeks))
-  if (xHigh === xLow) return 'top center'
-  const fraction = (point.observed_weeks - xLow) / (xHigh - xLow)
-  if (fraction <= EDGE_FRACTION) return 'top right'
-  if (fraction >= 1 - EDGE_FRACTION) return 'top left'
-  return 'top center'
+function pointTextPosition(label: LabelGeometry): TextPosition {
+  const horizontal = label.fx <= EDGE_FRACTION ? 'right' : label.fx >= 1 - EDGE_FRACTION ? 'left' : 'center'
+  const nearTop = label.fy >= 1 - EDGE_FRACTION
+  // A centred block straddles the axis intersection; an inward label already sits beside it.
+  const onAxisTitles = label.checksTitles && horizontal === 'center'
+    && Math.abs(label.fy - 0.5) <= EDGE_FRACTION + label.blockFraction
+  return nearTop || onAxisTitles ? `bottom ${horizontal}` : `top ${horizontal}`
+}
+
+function profileScatterLines(point: ProfileScatter['points'][number]): number {
+  return wrapPlotlyLabel(point.group.label, G11_LINE_LENGTH).split('<br>').length
 }
 
 function profileScatterFigure(
@@ -508,10 +590,14 @@ function profileScatterFigure(
 ): ManagedChartFigure {
   const points = scatter.points
   const styles = points.map((point) => entitySeriesStyle(input, point.group))
+  // One geometry for the axes and the placement, so labels are placed in the frame the axes draw.
+  const geometry = profileScatterGeometry(scatter, type)
   const data: PlotTrace[] = points.length > 0 ? [{
     type: 'scatter', mode: 'markers+text', x: points.map((point) => point.observed_weeks),
     y: points.map((point) => point.aww), text: points.map((point) => wrapPlotlyLabel(point.group.label, G11_LINE_LENGTH)),
-    textposition: points.map((point) => pointTextPosition(point, scatter.points)),
+    textposition: geometry === null ? 'top center' : points.map((point) => pointTextPosition(labelGeometry(
+      point, geometry.xDomain, geometry.yDomain, profileScatterLines(point), type, points.length > 1,
+    ))),
     textfont: { size: type.labelPx, color: PLOT_TEXT_COLOR },
     marker: { size: 10, color: styles.map((style) => style.color), symbol: styles.map((style) => style.symbol),
       line: { color: '#ffffff', width: 1 } },
@@ -521,7 +607,7 @@ function profileScatterFigure(
   }] : []
 
   return figure(chart, data, {
-    ...profileScatterAxes(scatter, type), height: 420, showlegend: false, dragmode: false,
+    ...geometry?.axes, height: 420, showlegend: false, dragmode: false,
     margin: { t: 48, r: 40, b: 48, l: 54 },
   }, type)
 }

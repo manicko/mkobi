@@ -829,8 +829,12 @@ const DEFAULT_LABEL_CHARS = 25
 const AVERAGE_CHARACTER_EM = 0.7
 /** Breathing room the reserved gutter keeps beyond the estimated text width, in logical pixels. */
 const GUTTER_ROOM_PX = 16
-/** A point within this fraction of either end of the plotted x range extends away from that edge. */
+/** A point within this fraction of either end of the padded domain extends away from that edge. */
 const EDGE_FRACTION = 0.15
+/** The documented leading multiple used to estimate a wrapped block's height (1.2 em per line). */
+const ESTIMATED_LINE_HEIGHT_EM = 1.2
+/** The G11 figure's plot-draw height, from its declared 420 px layout height and 48 px top/bottom margins. */
+const PLOT_DRAW_HEIGHT_PX = 420 - 48 - 48
 
 /** The lines of one wrapped Plotly text entry, as `<br>` separates them. */
 function linesOf(wrapped: string): string[] {
@@ -1088,6 +1092,181 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
   const traceOf = (figure: ReturnType<typeof convertManagedChart>): PointTrace =>
     figure.data[0] as unknown as PointTrace
 
+  // -------------------------------------------------------------------------
+  // Independent expectation helpers.
+  //
+  // These recompute the placement from the figure's OWN native axes (the padded
+  // ranges reach Plotly as `xaxis.range` / `yaxis.range`) and a reference wrap —
+  // they never call the production placement function, so a broken rule cannot
+  // agree with its own expectation.
+  // -------------------------------------------------------------------------
+
+  /** The reference wrap: the same greedy word-aware split, reimplemented here on purpose. */
+  function referenceLines(label: string, width: number): string[] {
+    const characters = Array.from(label)
+    const lines: string[] = []
+    for (let start = 0; start < characters.length;) {
+      let end = Math.min(start + width, characters.length)
+      if (end < characters.length) {
+        const whitespace = characters.slice(start, end).lastIndexOf(' ')
+        if (whitespace > 0) end = start + whitespace + 1
+      }
+      lines.push(escapeHtml(characters.slice(start, end).join('')))
+      start = end
+    }
+    return lines
+  }
+
+  function rangeOf(figure: ReturnType<typeof convertManagedChart>): { xs: number[]; ys: number[] } {
+    const { xaxis, yaxis } = figure.layout
+    return { xs: (xaxis?.range ?? []).map(Number), ys: (yaxis?.range ?? []).map(Number) }
+  }
+
+  function fractionOf(value: number, [low, high]: number[]): number {
+    return high === low ? 0.5 : (value - low) / (high - low)
+  }
+
+  /** The documented rule: horizontal inward tokens, a generous downward upper edge, then title collision. */
+  function expectedPosition(
+    x: number, y: number, label: string, xs: number[], ys: number[], labelPx: number, multiPoint = true,
+  ): string {
+    const fx = fractionOf(x, xs)
+    const fy = fractionOf(y, ys)
+    const horizontal = fx <= EDGE_FRACTION ? 'right' : fx >= 1 - EDGE_FRACTION ? 'left' : 'center'
+    const vertical = fy >= 1 - EDGE_FRACTION ? 'bottom' : 'top'
+    if (vertical === 'top' && multiPoint) {
+      // The wrapped block's height in plot fractions; the reserved band is the edge band plus it.
+      const blockFraction = referenceLines(label, G11_MAX_LINE_CHARS).length * ESTIMATED_LINE_HEIGHT_EM * labelPx
+        / PLOT_DRAW_HEIGHT_PX / (ys[1] - ys[0])
+      const band = EDGE_FRACTION + blockFraction
+      // Both free axes sit at the supplied centres, so the band is centred on fy = 0.5.
+      // A centred block straddles it; an inward label already sits beside the axis titles.
+      // A single point keeps its simple centred placement.
+      if (horizontal === 'center' && Math.abs(fy - 0.5) <= band) return `bottom ${horizontal}`
+    }
+    return `${vertical} ${horizontal}`
+  }
+
+  const threePointGroups = {
+    low: { ...BRAND_B, label: 'Low edge brand with a long synthetic name' },
+    middle: { ...BRAND_A, label: 'Middle brand with a long synthetic name here' },
+    high: { ...BRAND_A, label: 'High edge brand with a very long synthetic name' },
+  }
+
+  /** Codex's reopened control: (1 week, 50 AWW), (4, 75), (8, 100). */
+  function threePointScatter(): ProfileScatter {
+    return {
+      year: 2025,
+      x_center: known(7.5),
+      y_center: known(100),
+      points: [
+        { group: threePointGroups.low, observed_weeks: 1, total_rating: 50, aww: 50 },
+        { group: threePointGroups.middle, observed_weeks: 4, total_rating: 300, aww: 75 },
+        { group: threePointGroups.high, observed_weeks: 8, total_rating: 800, aww: 100 },
+      ],
+    }
+  }
+
+  it('places the reopened three-point control with a downward high label and inward low label', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const figure = convertManagedChart(definition, result({ profile_scatter: threePointScatter() }), v2)
+    const trace = traceOf(figure)
+
+    expect(trace.x).toEqual([1, 4, 8])
+    expect(trace.y).toEqual([50, 75, 100])
+
+    const positions = trace.textposition ?? []
+    expect(positions).toHaveLength(3)
+    // The reopened defect: the high point was placed ABOVE its marker and crossed the top plot clip.
+    expect(String(positions[2])).toMatch(/^bottom /)
+    // Inward horizontal alignment at the left and right edges is preserved.
+    expect(String(positions[0])).toMatch(/ right$/)
+    expect(String(positions[2])).toMatch(/ left$/)
+    // The middle point sits inside the reserved title band, so it is moved off the axis titles.
+    expect(String(positions[1])).toMatch(/^bottom /)
+
+    const { xs, ys } = rangeOf(figure)
+    const labels = [threePointGroups.low.label, threePointGroups.middle.label, threePointGroups.high.label]
+    const points = [[1, 50], [4, 75], [8, 100]]
+    const expected = points.map(([x, y], index) =>
+      expectedPosition(x, y, labels[index], xs, ys, MANAGED_SCREEN_FIGURE_TYPE.labelPx))
+    expect(positions).toEqual(expected)
+  })
+
+  it('recomputes every placement from the padded domains without calling the production rule', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const figure = convertManagedChart(definition, result({ profile_scatter: threePointScatter() }), v2)
+    const { xs, ys } = rangeOf(figure)
+
+    // The padded domains are the ones the figure itself draws, not a raw data range.
+    expect(xs[0]).toBeCloseTo(0.3)
+    expect(xs[1]).toBeCloseTo(8.7)
+    expect(ys[0]).toBeCloseTo(45)
+    expect(ys[1]).toBeCloseTo(105)
+    expect(fractionOf(100, ys)).toBeCloseTo((100 - 45) / (105 - 45))
+
+    const expected = [
+      expectedPosition(1, 50, threePointGroups.low.label, xs, ys, MANAGED_SCREEN_FIGURE_TYPE.labelPx),
+      expectedPosition(4, 75, threePointGroups.middle.label, xs, ys, MANAGED_SCREEN_FIGURE_TYPE.labelPx),
+      expectedPosition(8, 100, threePointGroups.high.label, xs, ys, MANAGED_SCREEN_FIGURE_TYPE.labelPx),
+    ]
+    expect(traceOf(figure).textposition).toEqual(expected)
+    // The middle point sits inside the reserved band around the free axes' titles, so its
+    // downward token moves the wrapped block off 'Weeks on air' / 'AWW' without touching them.
+    expect(expected[1]).toBe('bottom center')
+    expect(traceOf(figure).textposition?.[2]).toBe('bottom left')
+    expect(figure.layout.xaxis?.title).toEqual({ text: 'Weeks on air' })
+    expect(figure.layout.yaxis?.title).toEqual({ text: 'AWW' })
+  })
+
+  it('preserves the native axes, centre intersection, hover and both typography profiles', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const screen = convertManagedChartPresentation(definition, result({ profile_scatter: threePointScatter() }), v2)
+    const pdf = convertManagedChartPresentation(
+      definition, result({ profile_scatter: threePointScatter() }), v2, MANAGED_PDF_FIGURE_TYPE,
+    )
+
+    for (const { figure } of [screen, pdf]) {
+      const { xaxis, yaxis, shapes } = figure.layout
+      for (const axis of [xaxis, yaxis]) expect(axis).toMatchObject({
+        type: 'linear', domain: [0, 1], anchor: 'free', fixedrange: true, autorange: false, automargin: true,
+      })
+      const { xs, ys } = rangeOf(figure)
+      expect(xs[0] + (yaxis?.position ?? 0) * (xs[1] - xs[0])).toBeCloseTo(7.5)
+      expect(ys[0] + (xaxis?.position ?? 0) * (ys[1] - ys[0])).toBeCloseTo(100)
+      expect(shapes).toBeUndefined()
+    }
+
+    const screenTrace = traceOf(screen.figure)
+    const pdfTrace = traceOf(pdf.figure)
+    expect(screenTrace.x).toEqual([1, 4, 8])
+    expect(screenTrace.y).toEqual([50, 75, 100])
+    expect(screenTrace.customdata).toEqual([
+      `${escapeHtml(threePointGroups.low.label)}<br>Weeks 1<br>Total rating 50<br>AWW 50`,
+      `${escapeHtml(threePointGroups.middle.label)}<br>Weeks 4<br>Total rating 300<br>AWW 75`,
+      `${escapeHtml(threePointGroups.high.label)}<br>Weeks 8<br>Total rating 800<br>AWW 100`,
+    ])
+    expect(screenTrace.hovertemplate).toBe('%{customdata}<extra></extra>')
+    expect(screenTrace.cliponaxis).toBeUndefined()
+    expect(pdfTrace.text).toEqual(screenTrace.text)
+    expect(pdfTrace.textposition).toEqual(screenTrace.textposition)
+    expect(screenTrace.textfont?.size).toBe(MANAGED_SCREEN_FIGURE_TYPE.labelPx)
+    expect(pdfTrace.textfont?.size).toBe(MANAGED_PDF_FIGURE_TYPE.labelPx)
+    expect(pdfTrace.customdata).toEqual(screenTrace.customdata)
+    expect(pdfTrace.cliponaxis).toBeUndefined()
+    // Typography sizes are unchanged by the placement rework.
+    expect(MANAGED_SCREEN_FIGURE_TYPE).toEqual({ axisPx: 12, labelPx: 11 })
+    expect(MANAGED_PDF_FIGURE_TYPE).toEqual({ axisPx: 17, labelPx: 17 })
+
+    // The PDF profile draws taller lines, so its block estimate may take the smallest path.
+    const { xs, ys } = rangeOf(screen.figure)
+    const pdfExpected = [[1, 50], [4, 75], [8, 100]].map(([x, y], index) => expectedPosition(
+      x, y, [threePointGroups.low.label, threePointGroups.middle.label, threePointGroups.high.label][index],
+      xs, ys, MANAGED_PDF_FIGURE_TYPE.labelPx,
+    ))
+    expect(pdfTrace.textposition).toEqual(pdfExpected)
+  })
+
   it('wraps every point label within the G11 rule without touching the plotted inputs', () => {
     const figure = convertManagedChart(profileScatterChart, result({ profile_scatter: narrowScatter() }), v2)
     const trace = traceOf(figure)
@@ -1122,7 +1301,7 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     expect(trace.marker).toMatchObject({ size: 10, line: { color: '#ffffff', width: 1 } })
   })
 
-  it('places each label away from the edge it would cross and keeps the centre top-centre', () => {
+  it('keeps the inward left and right tokens and leaves the single centred point unchanged', () => {
     const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
     const figure = convertManagedChart(definition, result({ profile_scatter: narrowScatter() }), v2)
     const positions = traceOf(figure).textposition ?? []
@@ -1134,20 +1313,21 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     ])
     for (const position of positions) expect(documented.has(position)).toBe(true)
 
-    // The documented edge rule, recomputed from the plotted x values only.
-    const weeks = [1, 5, 14]
-    const low = Math.min(...weeks)
-    const high = Math.max(...weeks)
-    const expected = weeks.map((value) => {
-      const fraction = (value - low) / (high - low)
-      if (fraction <= EDGE_FRACTION) return 'top right'
-      if (fraction >= 1 - EDGE_FRACTION) return 'top left'
-      return 'top center'
-    })
-    expect(positions).toEqual(expected)
-    expect(positions).toEqual(['top right', 'top center', 'top left'])
+    // Independent recompute from the padded domains the figure draws.
+    const { xs, ys } = rangeOf(figure)
+    const labels = [nearLeft.label, middle.label, nearRight.label]
+    const points = [[1, 100], [5, 100], [14, 100]]
+    expect(positions).toEqual(points.map(([x, y], index) =>
+      expectedPosition(x, y, labels[index], xs, ys, MANAGED_SCREEN_FIGURE_TYPE.labelPx)))
 
-    // A single point has no horizontal spread: it is centred under the same rule.
+    // The vertical rule never changes the inward horizontal tokens.
+    expect(positions[0]).toMatch(/ right$/)
+    expect(positions[1]).toMatch(/ center$/)
+    expect(positions[2]).toMatch(/ left$/)
+    // Every point shares one AWW, so all three sit on the same fraction of the padded y domain.
+    expect(ys[0] + 0.5 * (ys[1] - ys[0])).toBeCloseTo(100)
+
+    // A single point has no horizontal spread: it stays top-centre under the same rule.
     const single = { group: LONG_BRAND, observed_weeks: 7, total_rating: 700, aww: 700 }
     const centred = convertManagedChart(definition, result({ profile_scatter: {
       ...narrowScatter(), points: [single], x_center: known(7), y_center: known(700),
