@@ -12,6 +12,7 @@ import {
   revokeAuthenticatedSession,
 } from '../../../../shared/auth/tokenStore'
 import type { BatchWriteIntentStorage } from '../managedBatchPersistence'
+import { resolveBatchWriteIntent } from '../managedBatchPersistence'
 import type { BatchViewSuccess } from '../managedBatchState'
 import {
   OBSERVATION_LIMITS,
@@ -176,6 +177,36 @@ function createScheduler(start = 10_000) {
       }
     },
   }
+}
+
+/**
+ * A port whose one finalize is forwarded and then loses its answer.
+ *
+ * That is exactly what a dropped HTTP 202 looks like to the client: the proxy
+ * logged one finalize, and this lane never saw the acknowledgment.
+ */
+function lostFinalizePort() {
+  const api = createApiPort()
+  const forwarded = api.api.finalize
+  const port: ManagedBatchApiPort = {
+    ...api.api,
+    finalize: async (dashboardId, batchId, options) => {
+      await forwarded(dashboardId, batchId, options)
+      throw networkFault('ECONNABORTED')
+    },
+  }
+  return { ...api, api: port }
+}
+
+/** The persisted uncertainty of this lane's write intent; `null` when absent. */
+function resolvedIntent() {
+  const resolution = resolveBatchWriteIntent(storage, {
+    actorId: ACTOR_ID,
+    dashboardId: DASHBOARD_ID,
+    sessionRevision: REVISION(),
+  })
+  // After a settlement the whole record is gone, which is `kind: 'absent'`.
+  return resolution.kind === 'current' ? resolution.uncertain : null
 }
 
 type Answer = { kind: 'resolve'; value: BatchStatus } | { kind: 'reject'; error: unknown }
@@ -732,12 +763,203 @@ describe('read-only recovery of an unconfirmed write', { timeout: SUITE_TIMEOUT_
       status: IngestionBatchStatus.COMPLETED,
       terminal: true,
     })
+    // The accepted read proved the write went through worker preparation and
+    // publication, so the uncertain finalize is settled: no left-over warning.
+    expect(recovered.uncertain).toBe(false)
     // A terminal view is history: it is never read again.
     expect(recovered.readReconciliationAvailable).toBe(false)
     expect(recovered.observation.uncertainReadsRemaining).toBe(OBSERVATION_LIMITS.uncertainReads - 1)
     // One finalize crossed the wire for the whole recovery, and no write was
     // dispatched after it.
     expect(api.calls).toEqual(['create', 'upload', 'finalize', 'getStatus'])
+  })
+
+  /**
+   * The original Codex terminal-failure case: one finalize whose HTTP 202 the
+   * proxy withheld, then one read-only status read that answers with the
+   * worker's terminal failure. The read settles the uncertain finalize.
+   */
+  it('settles a lost finalize on an accepted terminal FAILED carrying preparation evidence', async () => {
+    const api = lostFinalizePort()
+    const { lane } = createLane({ api })
+    lane.setFiles([csv('part.csv')])
+    await expect(lane.start(REVISION())).resolves.toMatchObject({ ok: false })
+    expect(lane.getSnapshot().uncertain).toBe(true)
+
+    const recovery = lane.refreshStatus(REVISION())
+    await settle()
+    const failed = status({
+      id: BATCH_ID,
+      status: IngestionBatchStatus.FAILED,
+      progress: 49,
+      uploaded_members: 1,
+      prepared_members: 0,
+      members: [member({ id: 'm-0', ordinal: 0, status: IngestionMemberStatus.FAILED })],
+      error: { code: 'VALIDATION_ERROR', detail: 'A member did not prepare.' },
+    })
+    api.reads[0].answer({ kind: 'resolve', value: failed })
+    await expect(recovery).resolves.toMatchObject({ ok: true })
+
+    const snapshot = lane.getSnapshot()
+    expect(snapshot.view).toMatchObject({ ok: true, status: IngestionBatchStatus.FAILED, terminal: true })
+    // Batch `failed` is worker-token gated, so the accepted status proves the
+    // worker processed this batch and the finalize is no longer unresolved.
+    expect(snapshot.uncertain).toBe(false)
+    expect(snapshot.readReconciliationAvailable).toBe(false)
+    expect(snapshot.observation.uncertainReadsRemaining).toBe(OBSERVATION_LIMITS.uncertainReads - 1)
+    expect(api.calls).toEqual(['create', 'upload', 'finalize', 'getStatus'])
+    expect(resolvedIntent()).toBeNull()
+  })
+
+  it('settles a lost finalize on a non-terminal status that proves worker preparation', async () => {
+    const api = lostFinalizePort()
+    const { lane } = createLane({ api })
+    lane.setFiles([csv('part.csv')])
+    await expect(lane.start(REVISION())).resolves.toMatchObject({ ok: false })
+
+    const recovery = lane.refreshStatus(REVISION())
+    await settle()
+    api.reads[0].answer({
+      kind: 'resolve',
+      value: status({
+        id: BATCH_ID,
+        status: IngestionBatchStatus.PREPARING,
+        progress: 40,
+        uploaded_members: 1,
+        prepared_members: 1,
+        members: [member({ id: 'm-0', ordinal: 0, status: IngestionMemberStatus.PREPARED })],
+      }),
+    })
+    await expect(recovery).resolves.toMatchObject({ ok: true })
+
+    // A worker-owned member state is proof enough: the finalize reached the worker.
+    expect(lane.getSnapshot().uncertain).toBe(false)
+    expect(lane.getSnapshot().view).toMatchObject({ ok: true, status: IngestionBatchStatus.PREPARING })
+    expect(resolvedIntent()).toBeNull()
+  })
+
+  it('keeps a lost finalize unresolved when the accepted status proves no worker processing', async () => {
+    const api = lostFinalizePort()
+    const { lane } = createLane({ api })
+    lane.setFiles([csv('part.csv')])
+    await expect(lane.start(REVISION())).resolves.toMatchObject({ ok: false })
+    expect(lane.getSnapshot().uncertain).toBe(true)
+
+    const recovery = lane.refreshStatus(REVISION())
+    await settle()
+    // Still merely queued: the client's own finalize explains this status, and
+    // nothing proves the worker has claimed the batch.
+    api.reads[0].answer({
+      kind: 'resolve',
+      value: status({
+        id: BATCH_ID,
+        status: IngestionBatchStatus.QUEUED,
+        progress: 10,
+        uploaded_members: 1,
+        prepared_members: 0,
+        members: [member({ id: 'm-0', ordinal: 0, status: IngestionMemberStatus.UPLOADED })],
+      }),
+    })
+    await expect(recovery).resolves.toMatchObject({ ok: true })
+
+    expect(lane.getSnapshot().uncertain).toBe(true)
+    // Both holds survive: the in-memory warning and the persisted finalize sentinel.
+    expect(lane.getSnapshot().readReconciliationAvailable).toBe(true)
+    expect(resolvedIntent()).toMatchObject({ finalize: true })
+  })
+
+  it('keeps a lost finalize unresolved for a bare terminal status with no preparation evidence', async () => {
+    const api = lostFinalizePort()
+    const { lane } = createLane({ api })
+    lane.setFiles([csv('part.csv')])
+    await expect(lane.start(REVISION())).resolves.toMatchObject({ ok: false })
+
+    const recovery = lane.refreshStatus(REVISION())
+    await settle()
+    // A terminal outcome is not, on its own, evidence about THIS finalize.
+    api.reads[0].answer({
+      kind: 'resolve',
+      value: status({
+        id: BATCH_ID,
+        status: IngestionBatchStatus.EXPIRED,
+        progress: 10,
+        uploaded_members: 1,
+        prepared_members: 0,
+        members: [member({ id: 'm-0', ordinal: 0, status: IngestionMemberStatus.UPLOADED })],
+      }),
+    })
+    await expect(recovery).resolves.toMatchObject({ ok: true })
+
+    expect(lane.getSnapshot().uncertain).toBe(true)
+    expect(resolvedIntent()).toMatchObject({ finalize: true })
+  })
+
+  it('does not revive the unknown-write warning after settlement on reopen', async () => {
+    const api = lostFinalizePort()
+    const first = createLane({ api })
+    first.lane.setFiles([csv('part.csv')])
+    await expect(first.lane.start(REVISION())).resolves.toMatchObject({ ok: false })
+
+    const recovery = first.lane.refreshStatus(REVISION())
+    await settle()
+    api.reads[0].answer({
+      kind: 'resolve',
+      value: status({
+        id: BATCH_ID,
+        status: IngestionBatchStatus.PREPARING,
+        uploaded_members: 1,
+        prepared_members: 1,
+        members: [member({ id: 'm-0', ordinal: 0, status: IngestionMemberStatus.PREPARED })],
+      }),
+    })
+    await expect(recovery).resolves.toMatchObject({ ok: true })
+    expect(first.lane.getSnapshot().uncertain).toBe(false)
+    first.lane.dispose()
+
+    // A fresh lane over the same storage: the cleared intent must not come back.
+    const reopened = createLane()
+    expect(reopened.lane.getSnapshot().uncertain).toBe(false)
+    expect(resolvedIntent()).toBeNull()
+  })
+
+  it('preserves both holds when the persisted intent cannot be cleared', async () => {
+    const api = lostFinalizePort()
+    // The intent clear fails: nothing may be forgotten by accident. The store
+    // keeps the record (a removal that never happened must not look like one).
+    const failing = createStorage()
+    failing.removeItem = (): void => {
+      throw new Error('storage unavailable')
+    }
+    storage = failing
+    const { lane } = createLane({ api })
+    lane.setFiles([csv('part.csv')])
+    await expect(lane.start(REVISION())).resolves.toMatchObject({ ok: false })
+
+    const recovery = lane.refreshStatus(REVISION())
+    await settle()
+    api.reads[0].answer({
+      kind: 'resolve',
+      value: status({
+        id: BATCH_ID,
+        status: IngestionBatchStatus.COMPLETED,
+        progress: 100,
+        uploaded_members: 1,
+        prepared_members: 1,
+        members: [member({ id: 'm-0', ordinal: 0, status: IngestionMemberStatus.COMPLETED })],
+        result: {
+          counts: { source_rows: 2, eligible_rows: 2, excluded_rows: 0, aggregate_rows: 1 },
+          published_revision: 5,
+          incoming_dates: [],
+        },
+      }),
+    })
+    await expect(recovery).resolves.toMatchObject({ ok: true })
+
+    // The view is still published, but the unsettled write is never silently
+    // forgotten: the warning stays and the sentinel remains on disk.
+    expect(lane.getSnapshot().view).toMatchObject({ ok: true, terminal: true })
+    expect(lane.getSnapshot().uncertain).toBe(true)
+    expect(resolvedIntent()).toMatchObject({ finalize: true })
   })
 
   it('stops offering a reconciliation read once the unknown-write budget is spent', async () => {

@@ -984,6 +984,45 @@ describe('read-only recovery of an unconfirmed write', { timeout: SUITE_TIMEOUT_
     expect(within(region).queryByRole('button', { name: /^cancel$/i })).toBeNull()
     expect(spies.refreshStatus).not.toHaveBeenCalled()
   })
+
+  it('renders the unknown-write warning while the write is still unresolved', () => {
+    const { controller } = createControllerDouble(uncertainOwned())
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByText(/its outcome is unknown/i)).toBeInTheDocument()
+    // The controller's own `uncertain` is what disables Reset upstream; here the
+    // region proves the same flag still draws the warning.
+    expect(controller.getSnapshot().uncertain).toBe(true)
+  })
+
+  it('drops the unknown-write warning once the controller settles the finalize', () => {
+    // The settled snapshot the controller publishes after an accepted read that
+    // proved worker processing: uncertain false, no read left to offer.
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'observing',
+      uncertain: false,
+      readReconciliationAvailable: false,
+      view: view({
+        status: IngestionBatchStatus.PREPARING,
+        phase: 'preparing',
+        server: { percent: 49, uploaded: 1, prepared: 0, total: 1 },
+      }),
+      observation: {
+        active: true,
+        signal: 'healthy',
+        retries: 0,
+        reads: 1,
+        stop: null,
+        uncertainReadsRemaining: 2,
+      },
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).queryByText(/its outcome is unknown/i)).toBeNull()
+    expect(within(region).queryByRole('button', { name: /refresh status/i })).toBeNull()
+  })
 })
 
 // ---------------------------------------------------------------------------

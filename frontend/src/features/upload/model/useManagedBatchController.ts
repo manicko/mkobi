@@ -813,6 +813,45 @@ function contractFailure(message: string, cause: unknown): ManagedBatchFailure {
   return Object.freeze({ kind: 'invalid_response', status: null, message, cause })
 }
 
+/**
+ * The member states only the worker produces.
+ *
+ * `uploaded` is the client's own PUT path and `declared` is the create, so
+ * neither explains what happened to a finalize whose answer was lost.
+ */
+const WORKER_MEMBER_STATES: readonly string[] = Object.freeze([
+  IngestionMemberStatus.PREPARING,
+  IngestionMemberStatus.PREPARED,
+  IngestionMemberStatus.COMPLETED,
+])
+
+/** The batch states that exist only after the worker claimed the batch. */
+const WORKER_BATCH_STATES: readonly string[] = Object.freeze([
+  IngestionBatchStatus.PREPARING,
+  IngestionBatchStatus.AWAITING_CONFIRMATION,
+  IngestionBatchStatus.PUBLISHING,
+  IngestionBatchStatus.COMPLETED,
+  // A `failed` batch is written through the worker's own execution token, so
+  // the batch status itself proves the claim even when no member progressed.
+  IngestionBatchStatus.FAILED,
+])
+
+/**
+ * Whether an accepted status proves the worker processed THIS batch.
+ *
+ * The wire DTO carries no timestamp or execution token, so the proof has to be
+ * state the worker alone can produce. `queued`/`admitting` do not qualify: the
+ * client's own finalize produces them, so they say nothing about the worker.
+ * `cancelled`/`expired` do not qualify either: a bare terminal outcome is not
+ * evidence about one particular lost write.
+ */
+function provesWorkerProcessing(batch: BatchStatus): boolean {
+  if (WORKER_BATCH_STATES.includes(batch.status)) return true
+  if (batch.prepared_members > 0) return true
+  if (batch.result !== null) return true
+  return batch.members.some((member) => WORKER_MEMBER_STATES.includes(member.status))
+}
+
 function refusal(reason: ManagedBatchRefusalReason): ManagedBatchCommandResult {
   return Object.freeze({ ok: false as const, reason })
 }
@@ -1288,6 +1327,33 @@ export function createManagedBatchController(
     } catch {
       // The record is conservative and stays in place; nothing is sent.
     }
+  }
+
+  /**
+   * Settle an uncertain FINALIZE once an accepted status proves the worker ran.
+   *
+   * An accepted read is authoritative about the batch, but it is not by itself
+   * an acknowledgment of the finalize: this lands only when the ambiguous stage
+   * is exactly `finalize`, a batch id is known, and the status carries worker
+   * evidence (see {@link provesWorkerProcessing}). An unknown create, an
+   * unresolved PUT and a batch still awaiting finalize never settle here.
+   *
+   * The persisted clear happens FIRST and is the one write; the in-memory
+   * uncertainty is released only after it succeeded. A storage failure leaves
+   * BOTH holds in place, which is the conservative state the sentinel exists
+   * for. Nothing is dispatched, so the no-replay guarantee is untouched.
+   */
+  function settleProvenFinalize(batch: BatchStatus): void {
+    if (admission.ambiguous !== 'finalize') return
+    if (state.batchId === null) return
+    if (!provesWorkerProcessing(batch)) return
+    try {
+      intentStore.clearBatchWriteIntent(ports.storage, writeIdentity())
+    } catch {
+      // Both holds are preserved: an uncertain write is never forgotten.
+      return
+    }
+    admission.ambiguous = null
   }
 
   // -- Draft commands ------------------------------------------------------
@@ -1855,6 +1921,9 @@ export function createManagedBatchController(
 
     const published = publishResponse(operationId, read.value)
     if (published) return failOperation(operationId, published)
+    // The accepted read may be the only acknowledgment a lost finalize gets;
+    // it settles the intent before the guard below publishes a terminal view.
+    settleProvenFinalize(read.value)
     observation.signal = 'healthy'
     observation.retries = 0
     observation.foreground = null

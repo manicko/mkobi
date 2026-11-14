@@ -4,7 +4,7 @@ roadmap_milestone: B06
 executor: DeepSeek V4.1 Flash
 status: pending
 priority: high
-depends_on: ['115']
+depends_on: ['115', '117']
 source_reference: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#task-116-browser-review
 description: After a lost finalize response, BatchProgress advises Refresh but hides it. The controller already supports bounded read-only reconciliation for an owned batch ID.
 files:
@@ -22,6 +22,17 @@ acceptance_criteria:
   - Cover owned uncertain state, unknown create without an ID, exhausted read budget, and revoked or hidden views. Keep Load, Cancel and Start unavailable while unresolved. Record B06 evidence and run focused UI and controller tests.
 
 # ---------------------------------------------------------------------------
+
+codex_review:
+  verdict: reopened
+  revision: cea3ab7d
+  evidence: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#batch-116118-recheck
+  passed: One finalize and one successful GET recovered the terminal failure. Refresh was available only while reconciliation could run.
+  failed: The terminal view still showed the unknown-write warning and kept Reset disabled in the session that sent finalize.
+  rework:
+    - On accepting an authority-current status for the exact owned batch, settle an uncertain finalize when the returned status proves it progressed through worker preparation or publication. For a terminal failure, require evidence of worker processing before settling the finalize; a transport error or an unrelated failure is insufficient. Preserve recovery for unknown create, outstanding PUT, and a batch still awaiting finalize.
+    - Update the persisted intent and in-memory uncertainty in the controller's accepted-read path. Verify reopen does not revive the warning and that a storage failure preserves the existing conservative behavior. Keep the read budget and no-replay guarantee.
+    - Reuse the dropped-202 browser case. A single finalize and read-only recovery must show the worker failure and transfer count once, clear the unknown-write warning, and restore Reset eligibility. Add a controller test for the original terminal failure and one negative status case that must keep the intent unresolved.
 # Addendum — implementation record (DeepSeek V4.1 Flash, 2026-11-14)
 #
 # Predecessor: 117 committed at 9d81aac6. `TransferredMilestone` and the
@@ -127,4 +138,108 @@ acceptance_criteria:
 #   the focused UI assertions. The live browser/staged artifact remains
 #   outstanding for the B06 gate.
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# settlement_rework_completion — 2026-11-14, DeepSeek V4.1 Flash
+#
+# Reopened by Codex at cea3ab7d. Commit 33ea108f (read-only Refresh) remains
+# correct and unchanged: `readReconciliationAvailable` and `canRefresh` are
+# untouched. The rework settles the TWO holds that the accepted-read path left
+# in place, which made the terminal view keep the unknown-write warning and
+# keep Reset disabled in the session that sent finalize.
+#
+# The two holds (both confirmed in code at cea3ab7d):
+#   1. in-memory `admission.ambiguous` — set by `markUncertain`, and nothing in
+#      the module ever reset it;
+#   2. the persisted `finalize` sentinel — written by `recordStage('finalize')`,
+#      resolved only by `resolveIntent()` on a PROVEN write.
+#
+# Evidence predicate `provesWorkerProcessing(batch)` — the accepted status
+# proves the worker processed THIS batch when ANY holds (DTO has no timestamps
+# or execution token, so only worker-only state can prove it):
+#   - batch.status in { preparing, awaiting_confirmation, publishing,
+#     completed, failed }        (all downstream of the worker claim; `failed`
+#                                 is written through the worker execution token)
+#   - batch.prepared_members > 0
+#   - batch.result !== null      (committed publication)
+#   - any member.status in { preparing, prepared, completed }
+# States that do NOT qualify: `admitting` and `queued` (produced by the
+# client's own finalize), and a bare `cancelled`/`expired` terminal.
+#
+# Settlement preconditions (all required; `settleProvenFinalize`):
+#   - admission.ambiguous === 'finalize'   (an unknown create, an unresolved
+#     PUT and a batch still awaiting finalize never settle here)
+#   - state.batchId !== null
+#   - provesWorkerProcessing(accepted status)
+#   - reached only through the accepted-read branch of `readOnce`, behind the
+#     existing `isOperationCurrent`/`publishResponse` authority gates.
+#
+# Settlement ordering (one write, no partial state):
+#   1. intentStore.clearBatchWriteIntent(ports.storage, writeIdentity())
+#   2. only if (1) succeeded: admission.ambiguous = null
+#   3. the surrounding readOnce branch calls publish() as before
+#   A storage failure returns before step 2, so BOTH holds survive. Nothing is
+#   dispatched; `ambiguityRefusal`/`start` are unchanged, so no replay.
+#
+# Files changed (this rework):
+#   frontend/src/features/upload/model/useManagedBatchController.ts
+#     - WORKER_MEMBER_STATES / WORKER_BATCH_STATES + provesWorkerProcessing()
+#     - settleProvenFinalize(): one persisted clear, then in-memory release
+#     - readOnce accepted branch: settleProvenFinalize(read.value) after
+#       publishResponse returns null
+#   frontend/src/features/upload/model/__tests__/managedBatchObservation.test.ts
+#     - helpers lostFinalizePort() and resolvedIntent()
+#     - strengthened the COMPLETED case with `expect(uncertain).toBe(false)`
+#     - new: terminal FAILED + worker evidence settles (+ uncertain false)
+#     - new: non-terminal PREPARING/PREPARED settles
+#     - new: still-queued status keeps BOTH holds (uncertain true, sentinel)
+#     - new: bare terminal EXPIRED keeps both holds
+#     - new: reopen after settlement does not revive the warning
+#     - new: storage failure preserves both holds
+#   frontend/src/features/upload/__tests__/BatchProgress.test.tsx
+#     - new: the unknown-write warning is absent once the controller publishes
+#       a settled (uncertain false) snapshot
+#   Task moved todo/ -> done/ (all prior content preserved).
+# NOT touched: TransferredMilestone / transfer counts (117), .ai/plans/**,
+# readReconciliationAvailable / canRefresh, managedBatchPersistence.ts,
+# managedBatchState.ts, the intent record version or schema.
+#
+# Pre-fix failure evidence (tests written FIRST, run against cea3ab7d):
+#   4 failed | 7 passed | 24 skipped in the `read-only recovery` describe.
+#   All four failures were `AssertionError: expected true to be false`:
+#     - strengthened COMPLETED case: uncertain stayed true after the read
+#     - terminal FAILED + evidence: uncertain stayed true
+#     - non-terminal PREPARING/PREPARED: uncertain stayed true
+#     - reopen after settlement: uncertain stayed true on the fresh lane
+#   The 2 negative cases and the storage-failure case already passed because
+#   the defect left everything unresolved; they were confirmed load-bearing by
+#   mutation: removing the evidence gate and clearing in-memory on storage
+#   failure fails exactly those 3 cases (35 tests, 3 failed). The controller
+#   was then restored byte-for-byte.
+#
+# Exact check results (final):
+#   npm --prefix frontend run test -- --coverage.enabled=false \
+#     src/features/upload/model/__tests__/managedBatchObservation.test.ts
+#     -> Test Files 1 passed (1); Tests 35 passed (35)   (1.82 s)
+#   npm --prefix frontend run test -- --coverage.enabled=false \
+#     src/features/upload/__tests__/BatchProgress.test.tsx \
+#     src/features/upload/model/__tests__/managedBatchObservation.test.ts
+#     -> Test Files 2 passed (2); Tests 64 passed (64)   (2.65 s)
+#   npm run lint  (frontend/, eslint .)  -> exit 0, no diagnostics
+#   npm run build (frontend/, tsc -b && vite build) -> built in 5.01 s, no errors
+#   Adjacent suites: ManagedBatchUploadModal + managedDashboardActions
+#     -> Test Files 2 passed (2); Tests 44 passed (44)
+#
+# outstanding:
+#   NOT produced and NOT claimed — Codex-owned live dropped-202 browser
+#   evidence (task AC-1 / B06). The reworked live case must show: the proxy
+#   forwards one finalize and withholds its HTTP 202, one Refresh issues one
+#   GET, the browser shows the worker failure and the transfer count ONCE,
+#   the unknown-write warning is CLEARED, and Reset becomes eligible again.
+#   Repo-side proof only: the real-controller cases above (settlement of a
+#   lost finalize on terminal FAILED and on non-terminal preparation evidence,
+#   non-settling negative statuses, reopen not reviving the warning,
+#   storage-failure conservatism) plus the UI warning removal.
+# ---------------------------------------------------------------------------
+
 
