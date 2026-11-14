@@ -3,8 +3,7 @@ title: Stage the owned presentation target for browser acceptance
 roadmap_milestone: DV2-3-VERIFY
 type: verification
 executor: DeepSeek V4.1 Flash
-status: pending
-dispatch_condition: Stage the target in the agreed Codex browser run window.
+status: done
 priority: high
 depends_on: ['079']
 verifies: ['079']
@@ -342,4 +341,19 @@ handoff_recheck:
     - Record the actual mounted source and built bundle identities. Verify health and populated V1 and V2 query results at the exact handoff origin.
     - Supply the sanitized handoff and teardown command. Use the same UTC clock for start, expiry and retirement. Keep the stage until recorded consumption or expiry.
   acceptance: A usable, attributable handoff survives until consumption or its recorded expiry. Browser acceptance remains Codex-owned.
+
+codex_acceptance:
+  verdict: accepted
+  date: '2026-11-13'
+  candidate: f50300d2ad7d5408e82eea5a2d210e0ce69974b4
+  checkout_scope: The handoff lists documentation and planning changes under .ai/ only.
+  project: mkobi-082-stage
+  workspace: .ai/tmp/082-live-run9
+  origin: http://127.0.0.1:18100
+  bundle_sha256: a79ccbb77c45c8cadcbde0cf321993b1e8e3453711bd1b660f0ad5914f6e0bd6
+  image_id: sha256:a30effae6f89a1d99e51a4a99d2682094331dcfc4d6678d8ab72ce957bcb7c7a
+  consumed_at: '2026-11-13T06:38:22Z'
+  expires_at: '2026-11-13T08:06:04Z'
+  teardown: Verified no containers, volumes or network remained under the exact project label.
+  evidence: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md
 

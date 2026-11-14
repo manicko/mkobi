@@ -1,12 +1,12 @@
 # Plan 50 — Resolve live dashboard PNG and PDF export timeouts (task 112)
 
-Status: planned
-Owner: Planner
+Status: accepted by Codex
+Owner: Codex for acceptance
 Created: 2026-11-13
-Source task: `.ai/tasks/todo/112-resolve-live-dashboard-export-timeout.yaml`
+Source task: [112](../../tasks/done/112-resolve-live-dashboard-export-timeout_DONE.yaml)
 Source audit: `.ai/tmp/audit-112.md` (Auditor, 2026-11-13T07:20:00Z)
 Source research: `.ai/tmp/research-112-export-timeout.md` (Researcher, 2026-11-13T07:12:08Z)
-Roadmap milestone: `DV2-4` — PNG and full-dashboard PDF (row status **Blocked**)
+Roadmap milestone: `DV2-4` — PNG and full-dashboard PDF
 
 ## 0. Directory and numbering confirmation
 
@@ -631,3 +631,18 @@ This plan does **not** close `DV2-4`; it provides the evidence Codex needs for t
   checks; PNG 278 764 B / 1920×1080, `inspect:png` pass; bundle `477794f0…`; stage
   `mkobi-082-112-final2` torn down with no leftovers. `DV2-4` and `G-EXPORT`
   remain Codex-owned — this plan closes no gate and authorises no release.
+## Codex acceptance review
+
+Codex accepted 112 on `d6207951`. The task archive still said `pending` after phase 3, so the accepted task record now says `done`. The reported first-figure failure was on the second render, after the first render consumed the captured snapshot. The three fixes address the raw clock comparison, per-job snapshot lifetime and missing encoder binding.
+
+- **Export.** The independent review passed 250 focused tests. The existing inspectors reproduced a passing G01 PNG at 1920×1080 with matching chart and snapshot and a passing 11-page A3 PDF with nine checks. The fresh stage rebuilt the same bundle digest `477794f0dab06321b563cee01ba17d3acf82f2948f2a3e03f16a7b03e5fd518b`. Both browser downloads succeeded again on that stage. The fresh PDF also measured 11 A3 pages via `pdfinfo`. Development parity, the remaining edge-case artifacts, runtime bounds, authority loss and legacy export regression are Codex checks before `G-EXPORT` can pass.
+- **Presentation and V1.** The structure year switched to 2024 and the market chart IDs stayed present. That observation does not establish unchanged market results. V1 `Cat Paging` with audience `A20-54` expanded from 100 to 200 brand options through the live API. The remaining interaction checks are in the [roadmap](theiss-roadmap.md).
+- **Batch.** Two synthetic members reached the overlap warning on the real worker. Load published revision 2 and the UI showed 100% with 474 source rows, 466 eligible, eight excluded and 2,563 aggregate rows. The terminal view was confirmed through Refresh status. Canceling the reset confirmation returned to the dashboard, then confirming reset removed all V2 plots and the retained V1 still rendered 11 plots. Another 291 focused batch and dashboard tests passed. The live overlap Cancel, permission, uncertain writes and stale-read suppression still require separate browser evidence.
+- **Cleanup.** Codex recorded consumption and removed the isolated `mkobi-082-codex112` project. The exact project label returned zero containers, volumes and networks afterward.
+- **Candidate checks.** The complete covered frontend run passed all 1,192 tests in 75 files at `d6207951`. Coverage was 86.07% statements, 79.77% branches, 85.92% functions and 88.84% lines. An independent rollback replay on the same checkout verified resource identity, binding revisions 1→2→3 and both stale-generation 409 responses. The prepared-batch fence still relies on the earlier in-process evidence. The replay removed its owned containers, volumes, network and image tags.
+
+### Workflow correction
+
+The 082 handoff was previously staged separately from browser verification and retired unconsumed. The roadmap described Codex-owned presentation and V1 work as blocked while the driver and browser were available. The first B07 review then found a real export defect but left independent browser and batch checks as waits. Task 112 also reached the archive before its final artifact criterion, with `pending` left in the completed record. These were failures to distinguish who had the next action and to keep task delivery and gate acceptance current.
+
+The existing roadmap now names the next Codex checks and records presentation, V1, export and batch as in progress. The validation skill requires Codex to trace each dependency branch, execute ready checks and consume expiring handoffs in the same session. DV2-5 still needs the same-candidate acceptance evidence from those gates. Codex owns 097, DeepSeek produces the wheel, role and sizing evidence, and Codex owns 098 after 047. The implementor delivered the Linux runner fix in [113](../../tasks/done/113-run-rollback-tests-in-linux-suite_DONE.yaml).

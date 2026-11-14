@@ -1,6 +1,6 @@
 id: '112'
 title: Resolve live dashboard PNG and PDF export timeouts
-status: pending
+status: done
 roadmap_milestone: DV2-4
 executor: DeepSeek V4.1 Flash
 priority: high
@@ -33,7 +33,7 @@ evidence_addendum:
       commit: ab68757e
     - id: 3
       what: the captured binding never reached the PDF encoder
-      commit: phase 3 (this commit)
+      commit: 7b87bcd0
   phase_1_timeout:
     commit: e4df270a
     finding: >-
@@ -171,3 +171,8 @@ evidence_addendum:
       managedDashboardExport.deadlines 3/3 and useManagedChartPngAction.ports 8/8
       (11 total)
     build: npm --prefix frontend run build succeeded; rebuilt digest unchanged
+codex_review:
+  verdict: accepted
+  revision: d6207951
+  evidence: .ai/plans/codex/50-resolve-live-dashboard-export-timeout.md#codex-acceptance-review
+  checks: 250 focused export tests, both independent inspectors, and fresh production PNG and PDF downloads

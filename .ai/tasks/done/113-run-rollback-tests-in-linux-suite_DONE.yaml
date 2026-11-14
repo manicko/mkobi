@@ -115,3 +115,9 @@ evidence_addendum:
     Per the audit: the evidence is the suite selection itself, not a new test.
     No test was added; the three existing cases now run unchanged in behaviour
     inside the default Linux entry point.
+codex_review:
+  verdict: accepted
+  covered_run_revision: '85657b30'
+  reviewed_revision: c94db53b
+  evidence: .ai/plans/43-test-improvement-execution.md#candidate-verification
+  verification: Reviewed the Linux coverage log and reran 28 rollback and 34 PowerShell cases on the host.

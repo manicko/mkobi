@@ -17,8 +17,8 @@ The 059 record distinguishes the four blocked attempts from its final PASS and a
 
 ## Next dispatch
 
-- [096](../../tasks/todo/096-rehearse-live-same-dashboard-rollback.yaml) is ready with the two-image deployment sequence. The fixed registry resolves the trusted resource packaged in the deployed image. Use the same source revision for both image variants and one retained synthetic dashboard.
-- [082](../../tasks/todo/082-stage-owned-browser-acceptance-fixture.yaml) awaits the coordinated Codex browser window. It can run independently of 096 in a separate Docker project.
+- [096](../../tasks/done/096-rehearse-live-same-dashboard-rollback_DONE.yaml) was dispatched with the two-image deployment sequence. See the [batch 4 review](45-theiss-batch-4-acceptance.md) for the live result and image build follow-up.
+- [082](../../tasks/done/082-stage-owned-browser-acceptance-fixture_DONE.yaml) awaited a coordinated Codex browser window at this review. [Subsequent handoff acceptance](48-theiss-browser-handoff-acceptance.md).
 - Test workflow work continues separately. 099 delivered its entry points and awaits complete covered-run evidence. 100 and 101 have independent scopes, and 102 awaits 101. [Test improvement execution](../43-test-improvement-execution.md).
 
 095 is cleared from the 045 blockers. Candidate approval 097 still awaits DV2-5, including live presentation, V1 regression, export, batch and integrated rollback evidence. 045 supplies the wheel evidence for 046, and accepted reports from both unlock 047. Codex approves the measured bounds in 098 before 028. Theiss remains at nine accepted milestones of sixteen.

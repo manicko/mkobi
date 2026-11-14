@@ -2,7 +2,7 @@ id: '115'
 title: Preserve recorded progress for expired batches with a publication result
 roadmap_milestone: B06
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: normal
 depends_on: ['114']
 source_reference: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md
@@ -38,9 +38,14 @@ evidence_addendum:
     percent: 50, complete: false}, progressLabel = "Transfer 50% · server 50%";
     the failed phase and failure detail are unchanged.
   negative_control: >-
-    4 failed / 60 passed against 7ae15a6b^ for the expired cases; the follow-up
-    FAILED case run against 7ae15a6b^ (detached scratch worktree at a5c9bf70)
+    4 failed / 60 passed against the parent a5c9bf70 for the expired cases. The
+    follow-up FAILED test was also run against that parent in a scratch worktree and
     failed with percent: 0 where the contract requires 50.
   docs: >-
     docs/07-frontend/upload-ui.md expiry bullet now names the recorded transfer
     percentage ("the progress it was expired at, not 0 %").
+codex_review:
+  verdict: accepted
+  revision: 8120387a
+  focused_tests: 207 passed
+  evidence: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#follow-up-at-8120387a

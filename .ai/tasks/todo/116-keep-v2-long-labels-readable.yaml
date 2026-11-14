@@ -152,3 +152,14 @@ implementation:
         - Full hover name, weeks, total rating and AWW preserved.
         - G05 percentage, bar and Av rail retained.
         - No horizontal page overflow on the dashboard.
+
+codex_review:
+  verdict: reopened
+  revision: 4af949b6
+  evidence: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#task-116-browser-review
+  passed: G05 and the original centred G11 case, production build, 237 focused tests.
+  failed: The high G11 label exceeds the top plot clip by 37 px at both tested widths. PDF page 11 loses two lines on that point and the middle label overlaps axis titles.
+  rework:
+    - Keep G05 and the shared default wrap unchanged. In the G11 figure builder compute the padded domains once, then choose label alignment in both axes from normalized point positions and wrapped line height. Use a downward placement at the upper edge and preserve the existing inward alignment at the left and right edges. Move text away from the axis titles when those placements collide. Keep the native axes, marker clipping, centres, input points, hover and both typography profiles.
+    - Use the three-point browser fixture (1 week / 50 AWW, 4 / 75, 8 / 100) as the negative control, then verify complete labels inside the actual translated plot clip at 390x844 and 1920x1080. Preserve the centred fixture and verify native hover with the full name, weeks, total rating and AWW. Rasterize the actual dashboard PDF G11 page and confirm no lost lines or title overlap. Record the geometry and preserve the PDF font floor.
+    - Run focused figure, renderer and export tests, lint and build. Codex independently retests before accepting the gate.

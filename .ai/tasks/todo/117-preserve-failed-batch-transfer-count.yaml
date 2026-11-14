@@ -1,0 +1,18 @@
+id: '117'
+title: Preserve the server's transferred-file count after preparation fails
+roadmap_milestone: B06
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['115']
+source_reference: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#task-116-browser-review
+description: A failed member loses its UI transferred flag even when the API confirms it was received. The summary incorrectly falls from 1 of 1 to 0 of 1 after the worker rejects an invalid date.
+files:
+  - path: frontend/src/features/upload/ui/BatchProgress.tsx
+    targets: [TransferredMilestone]
+  - path: frontend/src/features/upload/__tests__/BatchProgress.test.tsx
+changes:
+  - Render the aggregate transferred and total counts from the existing view counts, which use BatchStatus.uploaded_members. Keep member failure details and the separate held-by-server label tied to member state. Leave recovery controls to 118.
+acceptance_criteria:
+  - A failed one-member response with uploaded_members 1 and no result shows 1 of 1 transferred, the recorded progress and the failure. A response with no uploaded members shows zero. Cover both with focused UI assertions.
+  - In the synthetic browser/API flow, submit invalid-date.csv and compare the queued and failed status. Transfer count stays at one, failure stays visible and dashboard publication revision stays unchanged. Record B06 evidence.

@@ -51,3 +51,7 @@ evidence_addendum:
     -n 2 --dist loadfile is an advisory opt-in for this four-file scope only
     (31.9% faster, spread 0.3%). -n 4 is slower because test-db is capped at one CPU.
     Serial stays the repository default; no addopts, CI, or compose change was made.
+codex_review:
+  verdict: accepted
+  scope: Two-worker advisory runs for the four measured PostgreSQL test files.
+  evidence: .ai/plans/codex/51-tq03-postgresql-worker-evidence.md

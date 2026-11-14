@@ -2,7 +2,7 @@ id: '114'
 title: Show the authoritative canceled batch outcome and transfer count
 roadmap_milestone: B06
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: ['021', '083']
 source_reference: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md
@@ -20,3 +20,10 @@ acceptance_criteria:
   - When the server reports cancelled, the progress region visibly names the terminal outcome and keeps the recorded transferred-member count. Omit the transfer percentage if it cannot be established from known transfer evidence.
   - The modal offers no Load, Cancel or Refresh for the canceled batch and presents no publication result. Preserve the existing completed and failed paths.
   - Add a regression covering the observed canceled status and null result. Reproduce with the existing isolated synthetic fixture and verify that publication revision remains unchanged.
+codex_review:
+  verdict: accepted
+  revision: a5c9bf70
+  focused_tests: 76 passed
+  covered_frontend_tests: 1199 passed across 75 files
+  evidence: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#follow-up-at-a5c9bf70
+  follow_up: '115'

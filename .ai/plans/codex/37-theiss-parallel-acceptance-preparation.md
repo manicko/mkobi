@@ -19,7 +19,7 @@ The following table records the original assignment scopes. Reopened tasks now c
 | Task | Work independent of the blocked release gates |
 | --- | --- |
 | [081](../../tasks/done/081-verify-effective-presentation-row-budget_DONE.yaml) | Bind and verify the secondary's actual row caps and counts. |
-| [082](../../tasks/todo/082-stage-owned-browser-acceptance-fixture.yaml) | Recreate the owned synthetic browser target and hand it to Codex. |
+| [082](../../tasks/done/082-stage-owned-browser-acceptance-fixture_DONE.yaml) | Recreate the owned synthetic browser target and hand it to Codex. |
 | [083](../../tasks/done/083-rehearse-managed-batch-api-acceptance_DONE.yaml) | Run the two-member, overlap, Cancel, Load and Clear scenarios through the public API on a separate synthetic target. |
 | [084](../../tasks/done/084-inspect-dashboard-png-acceptance-artifacts_DONE.yaml) | Prepare independent PNG artifact inspection for G-EXPORT. |
 | [085](../../tasks/done/085-inspect-dashboard-pdf-acceptance-artifacts_DONE.yaml) | Prepare independent PDF artifact and geometry inspection for G-EXPORT. |

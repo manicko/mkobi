@@ -38,7 +38,7 @@ Earlier records also describe Auditor, Researcher, Planner, Implementor and Vali
 
 ## Numbered implementation queue
 
-Use the [active YAML queue](../../tasks/todo/) for task contracts and the [archive](../../tasks/done/) for task delivery records and Codex acceptance annotations. The [roadmap](theiss-roadmap.md) maps open tasks to milestones and controls dispatch priorities. The [current batch review](44-theiss-batch-3-acceptance.md) records evidence, gate decisions and dispatch.
+Use the [active YAML queue](../../tasks/todo/) for task contracts and the [archive](../../tasks/done/) for task delivery records and Codex acceptance annotations. The [roadmap](theiss-roadmap.md) maps open tasks to milestones and controls dispatch priorities. The [current acceptance review](50-resolve-live-dashboard-export-timeout.md#codex-acceptance-review) records live export and batch evidence.
 
 ### Codex gate register
 
@@ -627,6 +627,7 @@ depends_on: [THEISS-B06-A0, DV2-3-VERIFY, DV2-4, G-BATCH-ACCEPT, '025']
 failure_action: Return the scoped failure to its owner before activation or B07 real-data acceptance.
 ```
 
+- The 096 rehearsal supplies deployed same-dashboard rollback evidence. [109](../../tasks/done/109-scope-rollback-variant-build_DONE.yaml) verified the resource-only image overlay and repeated the HTTP sequence. [Current candidate gaps](49-b07-approval-readiness.md).
 - Reconcile compatible B05 browser evidence with DV2-3 and retain the accepted C/B03 producer proof for the [B06 batch gate](#codex-gate-register). This integration gate follows independent B06 acceptance. Exercise same-actor logout/relogin during delayed metadata, chart, option and export work. Retain anonymous current-revision `POST /client-errors` through `VAL-B06-02`. Prove upload/reset's awaited barrier removes only old owned data, suppresses stale completions and refreshes the current authority.
 - Verify exact export chart coverage, captured palette and resolved year, labelled empty and unavailable results, refusal on incomplete or limited PDF and no PNG for a nondrawable chart. Recheck authority across deferred rendering. Apply the existing release and rollback steps only after this gate and on authorized compatible preview. Preserve saved V1 and queued publication fences. Hand the accepted candidate and evidence to B07 for installed/deployed and real-data acceptance under [Plan 23](23-theiss-dashboard-implementation-execution.md). Update the API capability inventory and verification playbook for the actual V2 request scopes and per-request limits.
 

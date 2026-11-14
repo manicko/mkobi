@@ -39,7 +39,7 @@ All entries below can start against existing source and synthetic inputs. Reopen
 | Task | Roadmap milestone | Scoped outcome |
 | --- | --- | --- |
 | [081](../../tasks/done/081-verify-effective-presentation-row-budget_DONE.yaml) | DV2-3-VERIFY | Run the missing fresh two-origin proof and record actual effective caps and returned totals. |
-| [082](../../tasks/todo/082-stage-owned-browser-acceptance-fixture.yaml) | DV2-3-VERIFY | Repair and stage a populated V2, genuinely retained V1 and unmanaged browser target. |
+| [082](../../tasks/done/082-stage-owned-browser-acceptance-fixture_DONE.yaml) | DV2-3-VERIFY | Repair and stage a populated V2, genuinely retained V1 and unmanaged browser target. |
 | [085](../../tasks/done/085-inspect-dashboard-pdf-acceptance-artifacts_DONE.yaml) | DV2-4 | Validate the inspector against actual Poppler output and simplify snapshot extraction. |
 | [086](../../tasks/done/086-make-offline-wheel-verification-bootstrap-runnable_DONE.yaml) | B07 | Use a real derived tools image identity and reproduce the offline bootstrap. |
 | [088](../../tasks/done/088-rehearse-compatible-package-rollback_DONE.yaml) | DV2-5 | Rehearse a real reverse transition on the upgraded dashboard. |

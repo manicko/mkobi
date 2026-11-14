@@ -26,10 +26,10 @@ Independent Linux checks passed 214 tests with one Docker-dependent skip across 
 
 | Task | Outcome |
 | --- | --- |
-| [082](../../tasks/todo/082-stage-owned-browser-acceptance-fixture.yaml) | Recreate and verify the populated target for a coordinated Codex browser session. |
+| [082](../../tasks/done/082-stage-owned-browser-acceptance-fixture_DONE.yaml) | Recreate and verify the populated target for a coordinated Codex browser session. |
 | [093](../../tasks/done/093-fix-graph-access-test-isolation_DONE.yaml) | Preserve the admin access assertion across paginated results and suite ordering. |
 | [094](../../tasks/done/094-stabilize-parity-deadline-regression_DONE.yaml) | Make the existing late-writer regression independent of thread startup timing. |
 | [095](../../tasks/done/095-protect-offline-bootstrap-container-ownership_DONE.yaml) | Settle and verify only the offline container created by the current run. |
-| [096](../../tasks/todo/096-rehearse-live-same-dashboard-rollback.yaml) | Exercise the trusted resource switch over live HTTP on isolated synthetic data. |
+| [096](../../tasks/done/096-rehearse-live-same-dashboard-rollback_DONE.yaml) | Exercise the trusted resource switch over live HTTP on isolated synthetic data. |
 
 093–095 have no pending prerequisites. 094 and 095 touch the same test file. 082 and 096 need separate owned Docker projects or separate run windows. The live browser checks remain Codex-owned.
