@@ -443,12 +443,62 @@ function paddedRange(center: number, values: readonly number[]): [number, number
     ? [start, end] : null
 }
 
-function freeAxis(title: string, range: [number, number], position: number, type: ManagedFigureTypography): Partial<Axis> {
+/**
+ * A free axis carries no title: its caption is drawn outside the plot instead.
+ *
+ * `anchor: 'free'` plus `position` keep the axis line (the mean crossing) and
+ * its ticks at the supplied fraction. A caption drawn here would sit on that
+ * line, i.e. inside the data plot, where it collides with point labels.
+ */
+function freeAxis(range: [number, number], position: number, type: ManagedFigureTypography): Partial<Axis> {
   return {
     type: 'linear', domain: [0, 1], range, autorange: false, anchor: 'free', position,
     showline: true, showgrid: false, zeroline: false, fixedrange: true, visible: true,
-    linecolor: '#526373', linewidth: 1, tickfont: { ...themeOf(type).plotFont }, automargin: true, title: { text: title },
+    linecolor: '#526373', linewidth: 1, tickfont: { ...themeOf(type).plotFont }, automargin: true,
   }
+}
+
+/** The G11 captions, drawn in the reserved margin bands outside the data plot. */
+const SCATTER_X_CAPTION = 'Weeks on air'
+const SCATTER_Y_CAPTION = 'AWW'
+
+/**
+ * The two picture-edge caption bands, in logical pixels.
+ *
+ * Plotly pushes margins for legends, never for annotations, so the bands that
+ * hold the captions must be reserved explicitly. The layout height grows by the
+ * same amount the bands add, which keeps the plot draw area at
+ * `420 - 48 - 48` pixels: `460 - 64 - 72`.
+ */
+const SCATTER_BASE_TOP_PX = 48
+const SCATTER_BASE_BOTTOM_PX = 48
+const SCATTER_TOP_BAND_PX = 64
+const SCATTER_BOTTOM_BAND_PX = 72
+const SCATTER_HEIGHT_PX = 420 + (SCATTER_TOP_BAND_PX - SCATTER_BASE_TOP_PX) + (SCATTER_BOTTOM_BAND_PX - SCATTER_BASE_BOTTOM_PX)
+
+/** The distance the x caption keeps below the plot bottom, inside the reserved bottom band. */
+const SCATTER_CAPTION_GAP_PX = 40
+
+/**
+ * The G11 captions as paper-coordinate annotations.
+ *
+ * Paper coordinates span the plotting area only, so each caption is pinned to a
+ * plot edge and pushed into the band reserved for it: 'AWW' sits just above the
+ * top-left corner, 'Weeks on air' just below the plot bottom. Neither depends on
+ * the data domains, so a point label can never land on them.
+ */
+function scatterCaptions(type: ManagedFigureTypography): Annotation[] {
+  const font = { size: type.labelPx }
+  return [
+    {
+      text: SCATTER_X_CAPTION, xref: 'paper', yref: 'paper', x: 0.5, y: 0,
+      xanchor: 'center', yanchor: 'top', yshift: -SCATTER_CAPTION_GAP_PX, showarrow: false, font,
+    },
+    {
+      text: SCATTER_Y_CAPTION, xref: 'paper', yref: 'paper', x: 0, y: 1,
+      xanchor: 'left', yanchor: 'bottom', showarrow: false, font,
+    },
+  ]
 }
 
 /**
@@ -480,8 +530,8 @@ function profileScatterGeometry(
     xDomain: x,
     yDomain: y,
     axes: {
-      xaxis: freeAxis('Weeks on air', x, (yCenter - y[0]) / (y[1] - y[0]), type),
-      yaxis: freeAxis('AWW', y, (xCenter - x[0]) / (x[1] - x[0]), type),
+      xaxis: freeAxis(x, (yCenter - y[0]) / (y[1] - y[0]), type),
+      yaxis: freeAxis(y, (xCenter - x[0]) / (x[1] - x[0]), type),
     },
   }
 }
@@ -504,33 +554,14 @@ const G11_LINE_LENGTH = 20
 /** The plot fraction within which a point label is pushed away from the edge it sits near. */
 const EDGE_FRACTION = 0.15
 
-/**
- * The estimated line height of one wrapped label line, as a multiple of the
- * label font size. A conservative leading for the figure's sans-serif stack,
- * documented exactly like {@link AVERAGE_CHARACTER_EM}: the figure layer has no
- * font engine, so this is an estimate, used only to choose a placement
- * **direction** and never to claim a pixel bound.
- */
-const ESTIMATED_LINE_HEIGHT_EM = 1.2
-
-/** The G11 plot's drawn height: the 420 px layout minus its 48 px top and bottom margins. */
-const SCATTER_PLOT_HEIGHT_PX = 420 - 48 - 48
-
 type TextPosition = PlotData['textposition']
 
-/** One label's normalized position within the padded domains and its estimated block height. */
+/** One label's normalized position within the padded domains. */
 interface LabelGeometry {
   /** The point's fraction of the padded x domain. */
   fx: number
   /** The point's fraction of the padded y domain. */
   fy: number
-  /** The estimated wrapped block height, as a fraction of the plot's drawn height. */
-  blockFraction: number
-  /**
-   * Whether the axis-intersection band is checked: only a plot with more than one
-   * point can collide with the titles, and a single point keeps its placement.
-   */
-  checksTitles: boolean
 }
 
 /** Where along one padded domain a value sits, as a 0..1 fraction (a degenerate domain reads as centred). */
@@ -538,26 +569,21 @@ function domainFraction(value: number, [start, end]: readonly [number, number]):
   return end === start ? 0.5 : (value - start) / (end - start)
 }
 
-/** The normalized geometry of one point label, from the padded domains and the wrapped line count only. */
+/** The normalized geometry of one point label, from the padded domains only. */
 function labelGeometry(
   point: ProfileScatter['points'][number],
   xDomain: readonly [number, number],
   yDomain: readonly [number, number],
-  lines: number,
-  type: ManagedFigureTypography,
-  checksTitles: boolean,
 ): LabelGeometry {
   return {
     fx: domainFraction(point.observed_weeks, xDomain),
     fy: domainFraction(point.aww, yDomain),
-    blockFraction: lines * ESTIMATED_LINE_HEIGHT_EM * type.labelPx / SCATTER_PLOT_HEIGHT_PX,
-    checksTitles,
   }
 }
 
 /**
- * The `textposition` of one point label, from the padded domains and the
- * wrapped line count only — no measurement, no viewport width.
+ * The `textposition` of one point label, from its normalized position only —
+ * no measurement, no viewport width.
  *
  * Horizontal: a label centred on a marker near a side edge would cross the plot
  * clip, so it extends inward instead (`right` near the left edge, `left` near
@@ -565,24 +591,13 @@ function labelGeometry(
  * above its marker, so a point near the top of the padded domain is placed
  * `bottom` instead, which moves the whole block below the marker.
  *
- * Title collision: the two free axes are drawn at the supplied centre lines, so
- * both of their titles ('Weeks on air', 'AWW') sit at the axis intersection —
- * the middle of the plot. A centred `top` block on a marker inside the reserved
- * band around that intersection would land on them, so it flips to `bottom`
- * too. The band is {@link EDGE_FRACTION} plus the block's estimated height; it
- * is pure and identical at every width.
+ * The axis captions are drawn outside the plot (see {@link scatterCaptions}),
+ * so no placement has to avoid them.
  */
 function pointTextPosition(label: LabelGeometry): TextPosition {
   const horizontal = label.fx <= EDGE_FRACTION ? 'right' : label.fx >= 1 - EDGE_FRACTION ? 'left' : 'center'
-  const nearTop = label.fy >= 1 - EDGE_FRACTION
-  // A centred block straddles the axis intersection; an inward label already sits beside it.
-  const onAxisTitles = label.checksTitles && horizontal === 'center'
-    && Math.abs(label.fy - 0.5) <= EDGE_FRACTION + label.blockFraction
-  return nearTop || onAxisTitles ? `bottom ${horizontal}` : `top ${horizontal}`
-}
-
-function profileScatterLines(point: ProfileScatter['points'][number]): number {
-  return wrapPlotlyLabel(point.group.label, G11_LINE_LENGTH).split('<br>').length
+  const vertical = label.fy >= 1 - EDGE_FRACTION ? 'bottom' : 'top'
+  return `${vertical} ${horizontal}`
 }
 
 function profileScatterFigure(
@@ -595,9 +610,9 @@ function profileScatterFigure(
   const data: PlotTrace[] = points.length > 0 ? [{
     type: 'scatter', mode: 'markers+text', x: points.map((point) => point.observed_weeks),
     y: points.map((point) => point.aww), text: points.map((point) => wrapPlotlyLabel(point.group.label, G11_LINE_LENGTH)),
-    textposition: geometry === null ? 'top center' : points.map((point) => pointTextPosition(labelGeometry(
-      point, geometry.xDomain, geometry.yDomain, profileScatterLines(point), type, points.length > 1,
-    ))),
+    textposition: geometry === null ? 'top center' : points.map((point) => pointTextPosition(
+      labelGeometry(point, geometry.xDomain, geometry.yDomain),
+    )),
     textfont: { size: type.labelPx, color: PLOT_TEXT_COLOR },
     marker: { size: 10, color: styles.map((style) => style.color), symbol: styles.map((style) => style.symbol),
       line: { color: '#ffffff', width: 1 } },
@@ -607,8 +622,9 @@ function profileScatterFigure(
   }] : []
 
   return figure(chart, data, {
-    ...geometry?.axes, height: 420, showlegend: false, dragmode: false,
-    margin: { t: 48, r: 40, b: 48, l: 54 },
+    ...geometry?.axes, height: SCATTER_HEIGHT_PX, showlegend: false, dragmode: false,
+    margin: { t: SCATTER_TOP_BAND_PX, r: 40, b: SCATTER_BOTTOM_BAND_PX, l: 54 },
+    annotations: scatterCaptions(type),
   }, type)
 }
 

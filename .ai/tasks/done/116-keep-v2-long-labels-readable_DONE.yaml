@@ -164,6 +164,14 @@ codex_review:
     - Use the three-point browser fixture (1 week / 50 AWW, 4 / 75, 8 / 100) as the negative control, then verify complete labels inside the actual translated plot clip at 390x844 and 1920x1080. Preserve the centred fixture and verify native hover with the full name, weeks, total rating and AWW. Rasterize the actual dashboard PDF G11 page and confirm no lost lines or title overlap. Record the geometry and preserve the PDF font floor.
     - Run focused figure, renderer and export tests, lint and build. Codex independently retests before accepting the gate.
 
+codex_recheck:
+  verdict: reopened
+  revision: cea3ab7d
+  evidence: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#batch-116118-recheck
+  remaining_work:
+    - Keep the two axis captions in dedicated chart margins outside the data plot. Use paper coordinates and explicit margin space for Weeks on air and AWW. Keep the mean-crossing lines, ticks, point coordinates, wrapped labels, clipping and native hover on the existing Plotly axes and traces. Remove the intersection-band flip once caption separation replaces it. Keep the vertical edge placement that fixed the top clip.
+    - Verify the centred and three-point fixtures at 390x844 and 1920x1080. Assert against the translated plot clip and actual rendered caption rectangles. At the middle marker, trigger native hover and check the full label, weeks, total rating and AWW. Repeat the title clearance and all-label-lines check on rasterized PDF page 11.
+
 # ---------------------------------------------------------------------------
 # Reopened-116 rework completion — attributed, appended 2026-11-14 by Kilo
 # ---------------------------------------------------------------------------
@@ -298,3 +306,149 @@ rework_completion:
         middle label with the axis titles. Poppler is not installed in any repository
         image, so no raster was produced.
       - "No horizontal page overflow with the corrected bundle."
+
+# ---------------------------------------------------------------------------
+# Caption rework completion — attributed, appended 2026-11-14 by Kilo
+# ---------------------------------------------------------------------------
+caption_rework_completion:
+  agent: Kilo (senior implementation agent)
+  completed_on: 2026-11-14
+  base_revision: cea3ab7d
+  addresses: codex_recheck (reopened #2)
+  status: >-
+    Implemented and validated on the focused tests, lint, the production build and the whole
+    frontend suite. The Codex-owned browser geometry and PDF page-11 rasterization remain
+    outstanding and are not claimed here.
+
+  caption_mechanism:
+    change: >-
+      Both axis captions left the free axes and are now paper-coordinate layout annotations
+      drawn in reserved margin bands outside the data plot. freeAxis no longer takes or sets a
+      title, so the caption cannot be drawn twice, and anchor/position (the mean-crossing
+      lines), ticks, ranges, showline, automargin and fixedrange are unchanged.
+    annotations:
+      - text: Weeks on air
+        xref: paper
+        yref: paper
+        x: 0.5
+        y: 0
+        xanchor: center
+        yanchor: top
+        yshift: -40
+        showarrow: false
+        note: "Pinned to the plot's bottom-centre and pushed 40 px into the reserved bottom band."
+      - text: AWW
+        xref: paper
+        yref: paper
+        x: 0
+        y: 1
+        xanchor: left
+        yanchor: bottom
+        showarrow: false
+        note: "Pinned to the plot's top-left corner, just above it inside the reserved top band."
+    font: >-
+      Each caption is drawn at the profile's labelPx (11 on screen, 17 on the PDF), like every
+      other figure annotation, so both profiles keep their typography sizes.
+    removed_band_flip: >-
+      The intersection-band flip is deleted in full: onAxisTitles, checksTitles, blockFraction,
+      LabelGeometry.blockFraction, labelGeometry's line/type/title arguments, profileScatterLines,
+      ESTIMATED_LINE_HEIGHT_EM and SCATTER_PLOT_HEIGHT_PX. pointTextPosition is now the pure
+      two-axis edge rule: fx drives the inward left/right tokens and fy >= 1 - EDGE_FRACTION
+      drives the bottom token. The vertical edge placement that fixed the top clip is kept.
+
+  margin_height_decision:
+    audits_recommendation: "height 468, margin { t: 64, r: 40, b: 72, l: 54 }"
+    adopted: "margin { t: 64, r: 40, b: 72, l: 54 } with height 460"
+    deviation: >-
+      The audit's 468 adds a further 8 px of slack on top of the two bands. That extra 8 px would
+      grow the plot draw area from 324 to 332 px, so it was dropped: height is exactly
+      420 + (64 - 48) + (72 - 48) = 460, which keeps the plot draw area byte-stable at
+      420 - 48 - 48 = 324 even though the plot-draw constant itself was removed with the flip.
+    constants:
+      SCATTER_TOP_BAND_PX: 64
+      SCATTER_BOTTOM_BAND_PX: 72
+      SCATTER_BASE_TOP_PX: 48
+      SCATTER_BASE_BOTTOM_PX: 48
+      SCATTER_HEIGHT_PX: "420 + (64 - 48) + (72 - 48) = 460"
+      SCATTER_CAPTION_GAP_PX: 40
+    pdf_safety_check: >-
+      Verified before adopting: the dashboard-PDF planner renders every chart at the fixed
+      1600x650 MANAGED_PDF_VIEWPORT (managedDashboardPdfPlan.ts geometry), independent of the
+      figure's layout.height, and the export adapter replaces layout.width/height with the
+      request size. Growing the G11 layout height therefore cannot move the PDF pagination or
+      the 9 pt floor; only the on-screen/PNG figure is taller by exactly the two caption bands.
+      The plot draw area, and with it every normalized position, is unchanged.
+
+  preserved:
+    - "Point coordinates x/y, wrapped labels at G11_LINE_LENGTH = 20."
+    - "Marker clipping: cliponaxis left at Plotly's default; markers and text share the plot clip group."
+    - "Native hover: customdata and hovertemplate unchanged."
+    - "Centres and the free axis positions that draw the mean-crossing lines."
+    - "Both typography profiles: MANAGED_SCREEN_FIGURE_TYPE {axisPx 12, labelPx 11} and MANAGED_PDF_FIGURE_TYPE {axisPx 17, labelPx 17}."
+    - "G05: G05_LINE_LENGTH, durationGutter and the Av rail; DEFAULT_LABEL_WIDTH = 25 for every other caller."
+    - "profileScatterAxes exported signature and return shape (consumed by the profile_range_unavailable guard)."
+
+  files_changed:
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+    - .ai/tasks/done/116-keep-v2-long-labels-readable_DONE.yaml
+
+  pre_fix_evidence:
+    fixture: >-
+      Codex three-point control: (1 week, 50 AWW), (4, 75), (8, 100); x_center 7.5, y_center 100;
+      padded domains x [0.3, 8.7], y [45, 105].
+    failures_recorded:
+      - >-
+        places the reopened three-point control: AssertionError expected 'bottom center' to be
+        'top center' — the intersection-band flip was still forcing the middle point downward.
+      - >-
+        keeps both axis captions outside the plot: AssertionError expected { text: 'Weeks on air' }
+        to be undefined — the caption was still the x-axis title, drawn inside the plot.
+      - >-
+        recomputes every placement from the padded domains: received
+        ['top right', 'bottom center', 'top left'] vs expected ['top right', 'top center', 'bottom left'].
+      - >-
+        preserves the native axes and both profiles (PDF): the same middle-point mismatch.
+      - >-
+        keeps the inward left and right tokens and leaves the single centred point unchanged:
+        received a flipped middle point where the plain rule keeps 'top center'.
+      - >-
+        ManagedChartRenderer.test.tsx pass-through: received ['top right', 'bottom center', 'top left']
+        vs expected ['top right', 'top center', 'top left'].
+
+  verification:
+    exact_results:
+      - command: npx vitest run src/features/dashboards/ui/charts/managedChartConversion.test.ts
+        result: "1 file passed; 58 tests passed"
+      - command: npx vitest run src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+        result: "1 file passed; 30 tests passed"
+      - command: npx vitest run src/features/dashboards/ui/charts/managedChartExportRenderer.test.ts
+        result: "1 file passed; 24 tests passed"
+      - command: npx vitest run src/features/dashboards/ui/managed/managedDashboardPdfTypography.test.ts
+        result: "1 file passed; 6 tests passed"
+      - command: npx vitest run (the four files above in one run)
+        result: "4 files passed; 118 tests passed"
+      - command: npm run lint
+        result: "exit 0, no findings"
+      - command: npm run build
+        result: "passed (tsc -b + vite build; only chunk-size warnings)"
+      - command: npm run test
+        result: "75 files passed; 1235 tests passed"
+
+  outstanding:
+    owner: Codex
+    status: not produced, not claimed
+    items:
+      - >-
+        Browser geometry at 390x844 and 1920x1080 for both fixtures, asserted against the
+        translated plot clip. No browser framework exists in this repository.
+      - >-
+        Rendered caption rectangles at both widths: the 'AWW' box in the top band and the
+        'Weeks on air' box in the bottom band, and no label overlapping either.
+      - >-
+        Middle-marker native hover (full label, weeks, total rating, AWW) and the centred fixture
+        re-check.
+      - >-
+        PDF page 11 rasterization: every label line present and no caption overlap. Poppler is
+        not installed in any repository image, so no raster was produced.

@@ -697,23 +697,33 @@ describe('ManagedChartRenderer — long labels', () => {
     const { figure } = renderFigureV2(definition, fixture)
     const expected = convertManagedChartPresentation(definition, fixture, v2).figure
 
-    // The builder's figure reaches the Plotly boundary byte-for-byte unchanged.
+    // The builder's figure reaches the Plotly boundary byte-for-byte unchanged, captions included.
     expect(figure.data).toEqual(expected.data)
+    expect(figure.layout.annotations).toEqual(expected.layout.annotations)
     const trace = figure.data[0] as unknown as { text: string[]; textposition: string[] }
     expect(trace.text[0].replaceAll('<br>', '')).toBe(label)
 
-    // Recompute the placement independently from the padded domain the figure draws and the
-    // reference wrap — the renderer must not rewrite it.
+    // Recompute the placement independently from the padded domains the figure draws.
     const [xLow, xHigh] = (figure.layout.xaxis?.range ?? []).map(Number)
-    const horizontalOf = (weeks: number) => {
-      const fraction = (weeks - xLow) / (xHigh - xLow)
-      return fraction <= 0.15 ? 'right' : fraction >= 0.85 ? 'left' : 'center'
+    const [yLow, yHigh] = (figure.layout.yaxis?.range ?? []).map(Number)
+    const positionOf = (weeks: number) => {
+      const fx = (weeks - xLow) / (xHigh - xLow)
+      const fy = yHigh === yLow ? 0.5 : 0
+      const horizontal = fx <= 0.15 ? 'right' : fx >= 0.85 ? 'left' : 'center'
+      return `${fy >= 0.85 ? 'bottom' : 'top'} ${horizontal}`
     }
-    expect([1, 7.5, 14].map(horizontalOf)).toEqual(['right', 'center', 'left'])
-    // One shared AWW makes the y domain nearly degenerate, so every point reads as centred: the
-    // centred middle label sits on the free axes' titles and moves below them, the inward
-    // edge labels keep their top token.
-    expect(trace.textposition).toEqual(['top right', 'bottom center', 'top left'])
+    expect([1, 7.5, 14].map(positionOf)).toEqual(['top right', 'top center', 'top left'])
+    // One shared AWW means no point is near the top edge, so nothing flips downward.
+    expect(trace.textposition).toEqual(['top right', 'top center', 'top left'])
+
+    // The captions are paper annotations in reserved bands, and the axes carry no title.
+    expect(figure.layout.annotations).toMatchObject([
+      { text: 'Weeks on air', xref: 'paper', yref: 'paper', xanchor: 'center', yanchor: 'top', showarrow: false },
+      { text: 'AWW', xref: 'paper', yref: 'paper', xanchor: 'left', yanchor: 'bottom', showarrow: false },
+    ])
+    expect(figure.layout.xaxis?.title).toBeUndefined()
+    expect(figure.layout.yaxis?.title).toBeUndefined()
+    expect(figure.layout.margin).toMatchObject({ t: 64, b: 72 })
   })
 })
 

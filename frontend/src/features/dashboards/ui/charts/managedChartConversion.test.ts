@@ -831,10 +831,11 @@ const AVERAGE_CHARACTER_EM = 0.7
 const GUTTER_ROOM_PX = 16
 /** A point within this fraction of either end of the padded domain extends away from that edge. */
 const EDGE_FRACTION = 0.15
-/** The documented leading multiple used to estimate a wrapped block's height (1.2 em per line). */
-const ESTIMATED_LINE_HEIGHT_EM = 1.2
-/** The G11 figure's plot-draw height, from its declared 420 px layout height and 48 px top/bottom margins. */
-const PLOT_DRAW_HEIGHT_PX = 420 - 48 - 48
+/** The G11 caption bands: the top band holds 'AWW', the bottom band holds 'Weeks on air'. */
+const SCATTER_TOP_MARGIN = 64
+const SCATTER_BOTTOM_MARGIN = 72
+/** The G11 layout height keeps the plot draw area stable while the two caption bands are reserved. */
+const SCATTER_HEIGHT = 420 + (SCATTER_TOP_MARGIN - 48) + (SCATTER_BOTTOM_MARGIN - 48)
 
 /** The lines of one wrapped Plotly text entry, as `<br>` separates them. */
 function linesOf(wrapped: string): string[] {
@@ -1096,26 +1097,10 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
   // Independent expectation helpers.
   //
   // These recompute the placement from the figure's OWN native axes (the padded
-  // ranges reach Plotly as `xaxis.range` / `yaxis.range`) and a reference wrap —
-  // they never call the production placement function, so a broken rule cannot
-  // agree with its own expectation.
+  // ranges reach Plotly as `xaxis.range` / `yaxis.range`) — they never call the
+  // production placement function, so a broken rule cannot agree with its own
+  // expectation.
   // -------------------------------------------------------------------------
-
-  /** The reference wrap: the same greedy word-aware split, reimplemented here on purpose. */
-  function referenceLines(label: string, width: number): string[] {
-    const characters = Array.from(label)
-    const lines: string[] = []
-    for (let start = 0; start < characters.length;) {
-      let end = Math.min(start + width, characters.length)
-      if (end < characters.length) {
-        const whitespace = characters.slice(start, end).lastIndexOf(' ')
-        if (whitespace > 0) end = start + whitespace + 1
-      }
-      lines.push(escapeHtml(characters.slice(start, end).join('')))
-      start = end
-    }
-    return lines
-  }
 
   function rangeOf(figure: ReturnType<typeof convertManagedChart>): { xs: number[]; ys: number[] } {
     const { xaxis, yaxis } = figure.layout
@@ -1126,24 +1111,12 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     return high === low ? 0.5 : (value - low) / (high - low)
   }
 
-  /** The documented rule: horizontal inward tokens, a generous downward upper edge, then title collision. */
-  function expectedPosition(
-    x: number, y: number, label: string, xs: number[], ys: number[], labelPx: number, multiPoint = true,
-  ): string {
+  /** The documented rule: horizontal inward tokens plus a generous downward upper edge. */
+  function expectedPosition(x: number, y: number, xs: number[], ys: number[]): string {
     const fx = fractionOf(x, xs)
     const fy = fractionOf(y, ys)
     const horizontal = fx <= EDGE_FRACTION ? 'right' : fx >= 1 - EDGE_FRACTION ? 'left' : 'center'
     const vertical = fy >= 1 - EDGE_FRACTION ? 'bottom' : 'top'
-    if (vertical === 'top' && multiPoint) {
-      // The wrapped block's height in plot fractions; the reserved band is the edge band plus it.
-      const blockFraction = referenceLines(label, G11_MAX_LINE_CHARS).length * ESTIMATED_LINE_HEIGHT_EM * labelPx
-        / PLOT_DRAW_HEIGHT_PX / (ys[1] - ys[0])
-      const band = EDGE_FRACTION + blockFraction
-      // Both free axes sit at the supplied centres, so the band is centred on fy = 0.5.
-      // A centred block straddles it; an inward label already sits beside the axis titles.
-      // A single point keeps its simple centred placement.
-      if (horizontal === 'center' && Math.abs(fy - 0.5) <= band) return `bottom ${horizontal}`
-    }
     return `${vertical} ${horizontal}`
   }
 
@@ -1167,7 +1140,7 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     }
   }
 
-  it('places the reopened three-point control with a downward high label and inward low label', () => {
+  it('places the reopened three-point control with a downward high label and no middle flip', () => {
     const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
     const figure = convertManagedChart(definition, result({ profile_scatter: threePointScatter() }), v2)
     const trace = traceOf(figure)
@@ -1182,15 +1155,46 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     // Inward horizontal alignment at the left and right edges is preserved.
     expect(String(positions[0])).toMatch(/ right$/)
     expect(String(positions[2])).toMatch(/ left$/)
-    // The middle point sits inside the reserved title band, so it is moved off the axis titles.
-    expect(String(positions[1])).toMatch(/^bottom /)
+    // The middle point no longer flips for the old intersection band: the captions left the plot.
+    expect(positions[1]).toBe('top center')
 
     const { xs, ys } = rangeOf(figure)
-    const labels = [threePointGroups.low.label, threePointGroups.middle.label, threePointGroups.high.label]
     const points = [[1, 50], [4, 75], [8, 100]]
-    const expected = points.map(([x, y], index) =>
-      expectedPosition(x, y, labels[index], xs, ys, MANAGED_SCREEN_FIGURE_TYPE.labelPx))
-    expect(positions).toEqual(expected)
+    expect(positions).toEqual(points.map(([x, y]) => expectedPosition(x, y, xs, ys)))
+    expect(positions).toEqual(['top right', 'top center', 'bottom left'])
+  })
+
+  it('keeps both axis captions outside the plot as paper annotations and reserves their bands', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const figure = convertManagedChart(definition, result({ profile_scatter: threePointScatter() }), v2)
+    const { xaxis, yaxis, annotations, margin, height } = figure.layout
+
+    // The caption is no longer drawn on the axis, so it cannot sit at the intersection.
+    expect(xaxis?.title).toBeUndefined()
+    expect(yaxis?.title).toBeUndefined()
+
+    // Exactly the two captions, in paper coordinates, in the reserved bands.
+    expect(annotations).toHaveLength(2)
+    expect(annotations).toMatchObject([
+      { text: 'Weeks on air', xref: 'paper', yref: 'paper', x: 0.5, y: 0, xanchor: 'center', yanchor: 'top', yshift: -40, showarrow: false },
+      { text: 'AWW', xref: 'paper', yref: 'paper', x: 0, y: 1, xanchor: 'left', yanchor: 'bottom', showarrow: false },
+    ])
+    // The x caption is drawn at the plot label size, like every other figure annotation.
+    for (const caption of annotations ?? []) expect(caption).toMatchObject({ font: { size: MANAGED_SCREEN_FIGURE_TYPE.labelPx } })
+
+    // The bands are reserved explicitly: annotations never push Plotly's own margins.
+    expect(margin).toMatchObject({ t: SCATTER_TOP_MARGIN, r: 40, b: SCATTER_BOTTOM_MARGIN, l: 54 })
+    // The layout grew by the two bands, so the plot draw area is unchanged at 420 - 48 - 48.
+    expect(height).toBe(SCATTER_HEIGHT)
+    expect(SCATTER_HEIGHT - SCATTER_TOP_MARGIN - SCATTER_BOTTOM_MARGIN).toBe(420 - 48 - 48)
+
+    // The axes themselves are untouched: the mean-crossing lines, ticks and free positions stay.
+    for (const axis of [xaxis, yaxis]) {
+      expect(axis).toMatchObject({
+        type: 'linear', domain: [0, 1], anchor: 'free', showline: true, fixedrange: true, automargin: true,
+      })
+      expect(typeof axis?.position).toBe('number')
+    }
   })
 
   it('recomputes every placement from the padded domains without calling the production rule', () => {
@@ -1206,17 +1210,12 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     expect(fractionOf(100, ys)).toBeCloseTo((100 - 45) / (105 - 45))
 
     const expected = [
-      expectedPosition(1, 50, threePointGroups.low.label, xs, ys, MANAGED_SCREEN_FIGURE_TYPE.labelPx),
-      expectedPosition(4, 75, threePointGroups.middle.label, xs, ys, MANAGED_SCREEN_FIGURE_TYPE.labelPx),
-      expectedPosition(8, 100, threePointGroups.high.label, xs, ys, MANAGED_SCREEN_FIGURE_TYPE.labelPx),
+      expectedPosition(1, 50, xs, ys),
+      expectedPosition(4, 75, xs, ys),
+      expectedPosition(8, 100, xs, ys),
     ]
     expect(traceOf(figure).textposition).toEqual(expected)
-    // The middle point sits inside the reserved band around the free axes' titles, so its
-    // downward token moves the wrapped block off 'Weeks on air' / 'AWW' without touching them.
-    expect(expected[1]).toBe('bottom center')
-    expect(traceOf(figure).textposition?.[2]).toBe('bottom left')
-    expect(figure.layout.xaxis?.title).toEqual({ text: 'Weeks on air' })
-    expect(figure.layout.yaxis?.title).toEqual({ text: 'AWW' })
+    expect(expected).toEqual(['top right', 'top center', 'bottom left'])
   })
 
   it('preserves the native axes, centre intersection, hover and both typography profiles', () => {
@@ -1258,13 +1257,19 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     expect(MANAGED_SCREEN_FIGURE_TYPE).toEqual({ axisPx: 12, labelPx: 11 })
     expect(MANAGED_PDF_FIGURE_TYPE).toEqual({ axisPx: 17, labelPx: 17 })
 
-    // The PDF profile draws taller lines, so its block estimate may take the smallest path.
+    // The same rule and the same caption placement in both profiles: only text sizes differ.
     const { xs, ys } = rangeOf(screen.figure)
-    const pdfExpected = [[1, 50], [4, 75], [8, 100]].map(([x, y], index) => expectedPosition(
-      x, y, [threePointGroups.low.label, threePointGroups.middle.label, threePointGroups.high.label][index],
-      xs, ys, MANAGED_PDF_FIGURE_TYPE.labelPx,
-    ))
-    expect(pdfTrace.textposition).toEqual(pdfExpected)
+    expect(pdfTrace.textposition).toEqual([[1, 50], [4, 75], [8, 100]].map(([x, y]) =>
+      expectedPosition(x, y, xs, ys)))
+    const captionsOf = (figure: ReturnType<typeof convertManagedChart>) =>
+      (figure.layout.annotations ?? []).map(({ text, font, ...rest }) => ({ text, ...rest, font: font?.size }))
+    expect(captionsOf(pdf.figure)).toEqual(captionsOf(screen.figure).map((caption) => ({
+      ...caption, font: MANAGED_PDF_FIGURE_TYPE.labelPx,
+    })))
+    expect(pdf.figure.layout.margin).toEqual(screen.figure.layout.margin)
+    expect(pdf.figure.layout.height).toBe(SCATTER_HEIGHT)
+    expect(pdf.figure.layout.xaxis?.title).toBeUndefined()
+    expect(pdf.figure.layout.yaxis?.title).toBeUndefined()
   })
 
   it('wraps every point label within the G11 rule without touching the plotted inputs', () => {
@@ -1315,17 +1320,17 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
 
     // Independent recompute from the padded domains the figure draws.
     const { xs, ys } = rangeOf(figure)
-    const labels = [nearLeft.label, middle.label, nearRight.label]
     const points = [[1, 100], [5, 100], [14, 100]]
-    expect(positions).toEqual(points.map(([x, y], index) =>
-      expectedPosition(x, y, labels[index], xs, ys, MANAGED_SCREEN_FIGURE_TYPE.labelPx)))
+    expect(positions).toEqual(points.map(([x, y]) => expectedPosition(x, y, xs, ys)))
+    // Every point shares one AWW, so all three sit on the same fraction of the padded y domain,
+    // and the shared AWW is the supplied centre: no point is near the top edge.
+    expect(ys[0] + 0.5 * (ys[1] - ys[0])).toBeCloseTo(100)
+    expect(positions[1]).toBe('top center')
 
     // The vertical rule never changes the inward horizontal tokens.
     expect(positions[0]).toMatch(/ right$/)
     expect(positions[1]).toMatch(/ center$/)
     expect(positions[2]).toMatch(/ left$/)
-    // Every point shares one AWW, so all three sit on the same fraction of the padded y domain.
-    expect(ys[0] + 0.5 * (ys[1] - ys[0])).toBeCloseTo(100)
 
     // A single point has no horizontal spread: it stays top-centre under the same rule.
     const single = { group: LONG_BRAND, observed_weeks: 7, total_rating: 700, aww: 700 }
@@ -1333,6 +1338,10 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
       ...narrowScatter(), points: [single], x_center: known(7), y_center: known(700),
     } }), v2)
     expect(traceOf(centred).textposition).toEqual(['top center'])
+    // A single point carries the same two captions in the same reserved bands.
+    expect(centred.layout.annotations).toHaveLength(2)
+    expect(centred.layout.xaxis?.title).toBeUndefined()
+    expect(centred.layout.yaxis?.title).toBeUndefined()
   })
 
   it('preserves the native axes and the centre intersection under the wrapped labels', () => {
