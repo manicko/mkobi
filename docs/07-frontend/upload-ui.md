@@ -264,6 +264,19 @@ Behaviour that is deliberate and must not be "improved":
   or no read budget left, the region says that no status read can reconcile it and
   offers no Refresh. Load, Cancel and Start all stay unavailable while the write is
   unresolved.
+  - **The warning clears when a status read settles it.** An alerted finalize is
+    settled only by an authority-current status for the exact owned batch, and only
+    when it proves the worker processed that batch: a worker-only batch state
+    (`preparing`, `awaiting_confirmation`, `publishing`, `completed`), preparation
+    evidence (`prepared_members` above zero, a member `preparing`/`prepared`/`completed`,
+    or a committed `result`), or `failed` carrying a processing error code other than
+    `INVALID_TRANSITION` (`provesWorkerProcessing`). Settlement clears the persisted
+    write-intent record first and releases the in-memory uncertainty only after that
+    write succeeded; if the storage write fails, both holds remain, so an uncertain
+    write is never forgotten. No status read settles the write while the batch is
+    `admitting` or `queued`, `cancelled`, `expired`, `failed` with no error at all
+    (the reaper's shape), or `failed` with `INVALID_TRANSITION` (a delivery identity
+    mismatch): the warning stays and the Refresh action is the only recourse.
 - **A terminal outcome is always named.** A cancelled batch, and an expired
   batch that never published, show that outcome explicitly and keep the recorded
   *"N of M files transferred"* count; the progress line states that no transfer
