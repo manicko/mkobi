@@ -318,5 +318,34 @@ codex_review:
 #   live dropped-202 browser evidence was NOT produced and is NOT claimed.
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# predicate_documentation_correction — 2026-11-14, DeepSeek V4.1 Flash
+#
+# Validator finding R-6: the comment around `provesWorkerProcessing` /
+# `isWorkerFailure` overstated the discriminator. Corrected wording (comments
+# only; no code, signature or behaviour change):
+#   - the worker's fail path requires its execution token and always writes a
+#     BatchFailure (an AppException code, else PROCESSING_FAILED, which also
+#     covers an abort);
+#   - the worker can itself write INVALID_TRANSITION through
+#     `require_transition` (services/ingestion_batch_service.py:87-92), so
+#     `failed` + INVALID_TRANSITION is HELD CONSERVATIVELY, not settled;
+#   - `revoke_and_redeliver` writes FAILED with no error (reaper);
+#   - the reconciliation service writes INVALID_TRANSITION for a delivery
+#     identity mismatch.
+# Therefore `failed && error !== null && error.code !== 'INVALID_TRANSITION'`
+# is a sound INCLUSIVE discriminator, with a safe false-negative class: a
+# worker abort or a worker transition failure leaves the write unresolved (the
+# warning stays, Refresh remains the recourse) instead of settling on weaker
+# evidence. Preparation evidence still settles regardless of the error.
+#
+# Files changed: frontend/src/features/upload/model/useManagedBatchController.ts
+#   (docstrings of provesWorkerProcessing and isWorkerFailure only).
+# Checks: managedBatchObservation.test.ts 38/38; BatchProgress +
+#   managedBatchObservation 67/67; npm run lint exit 0; npm run build ok.
+# outstanding: unchanged (Codex-owned live dropped-202 evidence not claimed).
+# ---------------------------------------------------------------------------
+
+
 
 

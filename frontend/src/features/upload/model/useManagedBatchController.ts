@@ -843,12 +843,22 @@ const WORKER_BATCH_STATES: readonly string[] = Object.freeze([
  * `cancelled`/`expired` do not qualify either: a bare terminal outcome is not
  * evidence about one particular lost write.
  *
- * Terminal `failed` needs its own rule. The batch status alone is NOT proof:
- * `revoke_and_redeliver` retires a batch at the attempt limit with no error
- * (a reaper), and the reconciliation service fails one on a delivery identity
- * mismatch (`INVALID_TRANSITION`); neither is worker processing. Only the
- * worker's own path writes a failure with a processing code, so a present error
- * other than `INVALID_TRANSITION` proves it — as does any preparation evidence.
+ * Terminal `failed` needs its own rule, because the batch status alone is NOT
+ * proof. Three different writers reach `failed`:
+ * - the worker's own fail path requires its execution token and always writes a
+ *   BatchFailure (an AppException code, else `PROCESSING_FAILED`, which also
+ *   covers an abort);
+ * - `revoke_and_redeliver` retires a batch at the attempt limit with NO error
+ *   (a reaper outcome);
+ * - the reconciliation service writes `INVALID_TRANSITION` for a delivery
+ *   identity mismatch.
+ * The worker can also write `INVALID_TRANSITION` itself through
+ * `require_transition`, so `failed` + `INVALID_TRANSITION` is held
+ * conservatively rather than settled. That makes
+ * `failed && error !== null && error.code !== INVALID_TRANSITION` a sound
+ * inclusive discriminator, with a safe false-negative class: a worker abort or
+ * transition failure stays unresolved (the warning remains) instead of being
+ * settled on weaker evidence. Preparation evidence settles regardless.
  */
 function provesWorkerProcessing(batch: BatchStatus): boolean {
   if (WORKER_BATCH_STATES.includes(batch.status)) return true
@@ -858,7 +868,13 @@ function provesWorkerProcessing(batch: BatchStatus): boolean {
   return batch.status === IngestionBatchStatus.FAILED && isWorkerFailure(batch.error)
 }
 
-/** Whether a terminal failure carries the worker's own processing code. */
+/**
+ * Whether a terminal failure carries a processing error code.
+ *
+ * An absent error is the reaper's shape; `INVALID_TRANSITION` is written both by
+ * the reconciliation service and by the worker's own `require_transition`, so
+ * neither is discriminating.
+ */
 function isWorkerFailure(failure: BatchStatus['error']): boolean {
   if (failure === null) return false
   return failure.code !== ErrorCode.INVALID_TRANSITION
