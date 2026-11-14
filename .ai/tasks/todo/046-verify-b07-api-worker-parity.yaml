@@ -18,3 +18,175 @@ pass_criteria:
   - The comparator accepts both roles against the manifest and the wheel evidence. Both images resolve the expected installed or baked resources, and the isolated staging handshake passes.
   - Codex can trace the passing wheel and both image results to one candidate before opening G-INSTALLED.
 failure_action: Return the named mismatch and the sanitized comparison to Codex. Keep G-INSTALLED blocked.
+
+# Appended 2026-11-14 — DeepSeek V4.1 Flash (implementor), the blocked role-parity run.
+# All prior content above is preserved unchanged. The task stays in todo/ and
+# G-INSTALLED stays blocked; both causes are follow-ups for Codex and were not
+# fixed here.
+verification_blocked:
+  outcome: blocked
+  gate: G-INSTALLED
+  gate_state: blocked
+  attributed_to: implementor (DeepSeek V4.1 Flash), task 046
+  recorded_at: '2026-11-14T22:49:00Z'
+  trigger: >-
+    Rerun of the 067 role-parity comparator after 045 passed (commit 2f8b3ee8).
+    The comparator started both roles and refused; nothing was fabricated and the
+    task was not moved to done.
+  refusal:
+    outcome: parity_failed
+    preflight: null
+    preflight_note: >-
+      Every preflight check passed (null refusal), so Docker was invoked and the
+      refusal is a comparison verdict, not an input rejection.
+    reasons:
+      - migration_mismatch
+      - staging_mismatch
+      - staging_handoff_missing
+    settlement:
+      container_cleanup:
+        api: not_present
+        worker: not_present
+      handshake_cleanup: cleaned
+    comparison:
+      path: .ai/tmp/theiss-b07/d28dc1a3/parity-20261114T224303Z/role-parity.json
+      sha256: 82f27cb2b1c2accf3c28e20e6d4bdc2fb561f93a557e2e2dc6a4c3e8b5fda02b
+    run_record:
+      path: .ai/tmp/theiss-b07/d28dc1a3/parity-20261114T224303Z/run-record.md
+      sha256: d08e83026ebf2f5963f6b7943ac8bce2ac0a24a51aa0926b1ab99735afed2c36
+  inputs:
+    api_image: 'mkobi/b07-candidate:d28dc1a3@sha256:5bde66630e95eb60b55a0eea9019ee72a8c3560ed11a58c5252e9f7f82bd8c79'
+    worker_image: 'mkobi/b07-candidate:d28dc1a3@sha256:5bde66630e95eb60b55a0eea9019ee72a8c3560ed11a58c5252e9f7f82bd8c79'
+    image_note: >-
+      API and worker are the same approved local production image; only the role
+      commands differ. linux/amd64, CPython 3.12.15.
+    artifact_id: theiss-b07-d28dc1a3
+    candidate_revision: d28dc1a3232f5c4c43e93eb0d916d0b3f4e48742
+    lock_sha256: 3fe1a9ffef47f69d17de3882af9df98ce5851dcf00fc323634dd7d8a91485171
+    wheel_sha256: 1f4d7e3c8c290a589d02001e3a1e1880f1a837619057accf7c26765b804d7237
+    report_045:
+      path: .ai/tmp/theiss-b07/d28dc1a3/evidence-20261114T223043Z/installed-release.json
+      sha256: f5146a807eb899ad365028280e3e39b5bb3bbf90ccfb1df386b4f3f8148d3fef
+      passing: true
+    manifest_source: >-
+      Derived by parity_preflight from the accepted 045 evidence; the role
+      manifest is never hand-typed.
+    network: mkobi-b07-d28dc1a3_default
+    staging_volume: mkobi-b07-d28dc1a3_staging
+    staging_root: /app/data/tmp_uploads
+    database: b07_046_synthetic (fresh, migrated to 000000000002)
+    timeout_s: 120
+  blockers:
+    H1:
+      owner: this harness (pre-existing at d28dc1a3 and 2ebb19b6; not introduced by 120)
+      file: tests/dashboard_packages/theiss_installed_release_check.py
+      symbol: ROLE_SCRIPT
+      summary: >-
+        ROLE_SCRIPT calls time.monotonic() and time.sleep() in staged_handshake but
+        imports only hashlib, json, os, subprocess, sys and uuid. The probe runs in
+        its own interpreter, so the name is unbound and the handshake cannot run.
+      observed:
+        - File "role", line 194, in main
+        - File "role", line 98, in staged_handshake
+        - "NameError: name 'time' is not defined. Did you forget to import 'time'"
+      effect: >-
+        Both roles report staging ok=false with detail NameError, which yields
+        staging_mismatch and staging_handoff_missing.
+      test_masking:
+        file: tests/dashboard_packages/test_theiss_installed_release_check.py
+        symbol: _handshake_function
+        detail: >-
+          It compiles the extracted function with exec("import hashlib, os, time,
+          uuid" + ...), supplying the very import the script omits, so a missing
+          import can never fail a test. The focused suite is 236 passed while every
+          real operator run crashes.
+      proof:
+        method: >-
+          A scratch copy with only time added to the import line ran an API+worker
+          pair against the owned volume; both roles passed.
+        evidence_path: .ai/tmp/theiss-b07/d28dc1a3/parity-20261114T224303Z/diagnostic-pair-with-time-import.json
+        evidence_sha256: bb0941819b89b8453bc62cbb3583a23a07f21903fa0e69ac27a95bb81eb75f26
+        results:
+          staging: 'ok=true (challenge read and answered under the staging lock)'
+          migration: 'head=000000000002, reachable=true'
+          exit_codes: 'api=0, worker=0'
+    H2:
+      owner: the candidate image build (not source drift)
+      image: 'mkobi/b07-candidate:d28dc1a3@sha256:5bde66630e95eb60b55a0eea9019ee72a8c3560ed11a58c5252e9f7f82bd8c79'
+      summary: >-
+        The image imports mkobi from /app/src/mkobi (an editable source install) and
+        4 of 6 package resources differ from the 045 wheel. Every difference is
+        line endings only: the files are byte-identical after CRLF to LF.
+      evidence:
+        - resource: charts.json
+          image_sha256: 45352d896416b6bf374b8de688f77934e820a137d3f28992b247d876573ee83a
+          wheel_sha256: 51cc0022ee745a39d5fc5a34b345ee82cbdeaa14334c0e65647ccbaa579f46d0
+          image_crlf_pairs: 144
+        - resource: filters.json
+          image_sha256: 0481daf1e5b52e00fe48ecdf4f7c4d1c880dec7123d5970710e7f6ce2f0c6469
+          wheel_sha256: bc030a138bf18f8c1fe37b8c43f2285f231c55f9b91061cd24736a10f64b0858
+          image_crlf_pairs: 84
+        - resource: layout.json
+          image_sha256: 569e4c89600a5abd71720f7f60f2017ad83e5806803b2797e4858acdacca0991
+          wheel_sha256: 4cfe9b932c3e4103b368ca454fa7649cb76ea2171873651e8075eaf55b4bdc74
+          image_crlf_pairs: 14
+        - resource: manifest.json
+          image_sha256: 6aee0235bf1ff8c1bc4355d37df7e8749bd162e53e2d1c1ada243a8f49e25277
+          wheel_sha256: 9d6fd7457955bde2a844f5e5214df7ec6f1425d6f87143391016a32f770db9cb
+          image_crlf_pairs: 29
+        - resource: metrics.json
+          image_sha256: aba2e725ab74da56cd80a5876aeccb2d39faf02a64342d13abc20d0264cd946d
+          wheel_sha256: aba2e725ab74da56cd80a5876aeccb2d39faf02a64342d13abc20d0264cd946d
+          image_crlf_pairs: 0
+        - resource: processing.json
+          image_sha256: 1a899983b79daa3d6db98e0dda6b481cb3663268644279223869cc8656c8f348
+          wheel_sha256: 1a899983b79daa3d6db98e0dda6b481cb3663268644279223869cc8656c8f348
+          image_crlf_pairs: 0
+      proof:
+        - 'Each mismatched image resource equals the 045 digest after CRLF to LF normalisation.'
+        - 'The candidate tree at d28dc1a3 has 0 CRLF pairs, consistent with .gitattributes eol=lf.'
+      effect: >-
+        The comparator compares raw digests, so it can never see these equal. The
+        image must be rebuilt from LF sources so its baked digests equal the 045
+        wheel; the approved source is unchanged.
+  operator_correction:
+    finding: >-
+      migration_mismatch was caused by the request, not the candidate: the database
+      coordinates omitted DATABASE__PASSWORD, so the role could not build
+      DATABASE_URL and reported an unreachable head with detail ValueError
+      (DATABASE_URL is not configured).
+    resolution: >-
+      With the credential supplied, both roles read head 000000000002, which matches
+      PINNED_MIGRATION_HEAD. Recorded as an operator-input correction for the rerun;
+      it is not a candidate finding.
+  owned_resources_left_for_rerun:
+    network: mkobi-b07-d28dc1a3_default
+    staging_volume: mkobi-b07-d28dc1a3_staging
+    database: b07_046_synthetic on mkobi-db-1, at migration head 000000000002
+    containers: none left behind (container_cleanup api=not_present, worker=not_present)
+    evidence: >-
+      Every earlier directory under .ai/tmp/theiss-b07/d28dc1a3/ is untouched; no
+      recursive delete was used.
+  tech_lead_ruling:
+    decision: >-
+      Both causes are follow-ups for Codex and are not fixed under 046. 046 is a
+      verification task: it may not repair the harness it runs on, and it may not
+      rebuild the image it is verifying, because either change would make the
+      evidence describe something other than the approved candidate.
+    required_follow_ups:
+      - >-
+        Add time to ROLE_SCRIPT's imports AND remove the masking exec("import ...,
+        time, ...") from _handshake_function, so the suite fails on a missing import.
+      - >-
+        Rebuild mkobi/b07-candidate from LF sources so its baked resource digests
+        equal the 045 wheel, and record the new image digest.
+      - >-
+        Rerun 046 unchanged otherwise, supplying DATABASE__PASSWORD through the
+        approved env file.
+    not_fixed_here:
+      - 'The harness ROLE_SCRIPT import and the masking test were not modified.'
+      - 'The candidate image was not rebuilt or retagged.'
+  consumer_note: >-
+    047 must not consume this run. There is no accepted 046 comparison: outcome
+    parity_failed with no parity_ok. 047 needs a passing role-parity comparison
+    produced after both follow-ups above.
