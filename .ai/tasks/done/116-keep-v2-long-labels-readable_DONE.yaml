@@ -801,3 +801,161 @@ rail_trace_completion:
         The real dashboard PDF page 11 itself: the local fixture generator cannot represent
         G11, so page 11 must be confirmed on the Codex stage. The faithful chart-in-PDF
         evidence above is provided instead.
+
+# ---------------------------------------------------------------------------
+# Rail evidence correction — attributed, appended 2026-11-14 by Kilo
+# ---------------------------------------------------------------------------
+rail_evidence_correction:
+  agent: Kilo (senior implementation agent)
+  completed_on: 2026-11-14
+  base_revision: 960dc39c
+  addressed: "validator MAJOR gaps U-4 (tick-mark attribution) and U-5 (viewport fidelity)"
+  code_changed: false
+  code_change_reason: >-
+    GAP 1 resolved to case (b): the marks ARE on the mean-crossing lines and the earlier
+    screenshots/attribution were wrong. No production or test file changed; 960dc39c stands.
+
+  verdict_gap1:
+    result: b
+    statement: >-
+      Every main-axis tick mark anchors on its free axis line, not on the plot edge. The x marks
+      start at y ~92 against a rendered mean line at y 91.5 (delta 0.5 px, the half stroke), and
+      the y marks end at x ~307.7 against a rendered mean line at x 308.21 (delta -0.5 px).
+      The nearest mark is 291 px above the plot bottom and 249 px right of the plot left at
+      390 px. Nothing lies on the plot edge.
+    measurement_note: >-
+      xaxis._position / yaxis._position were undefined in _fullLayout, and the earlier attempt
+      to recover them through l2p was wrong, so the first diagnostics pass reported
+      marks-not-on-line. The corrected harness reads the AUTHORITATIVE rendered axis path
+      (.xlines-above / .ylines-above, whose `d` is the drawn mean line) and every
+      `path.xtick` / `path.ytick` bounding rect, and compares the mark's anchored end to that
+      path. The figures, not the attribution, are unchanged.
+    diagnostics:
+      three_point_390x844:
+        plot: "x 54, y 64, right 350, bottom 388"
+        xaxis: { offset: 54, length: 296, position_undefined: true, line_path: "M54,91.5h296" }
+        yaxis: { offset: 64, length: 324, position_undefined: true, line_path: "M308.2142857142858,64v324" }
+        x_marks: { count: 4, anchors_y: 92, delta_px: 0.5, edge_delta_px: -291, on_line: true, on_edge: false }
+        y_marks: { count: 6, anchors_x: 307.71, delta_px: -0.5, edge_delta_px: 248.71, on_line: true, on_edge: false }
+      three_point_1920x1080:
+        plot: "x 54, y 64, right 1880, bottom 388"
+        xaxis: { offset: 54, length: 1826, line_path: "M54,91.5h1826" }
+        yaxis: { offset: 64, length: 324, line_path: "M1619.6428571428576,64v324" }
+        x_marks: { count: 8, anchors_y: 92, delta_px: 0.5, edge_delta_px: -291, on_line: true, on_edge: false }
+        y_marks: { count: 6, anchors_x: 1619.14, delta_px: -0.5, edge_delta_px: 1560.14, on_line: true, on_edge: false }
+      centred_390x844:
+        xaxis: { line_path: "M54,361.5h296" }
+        yaxis: { line_path: "M325.8333333333334,64v324" }
+        x_marks: { count: 3, anchors_y: 362, delta_px: 0.5, edge_delta_px: -21, on_line: true, on_edge: false }
+        y_marks: { count: 7, anchors_x: 325.33, delta_px: -0.5, edge_delta_px: 266.33, on_line: true, on_edge: false }
+      centred_1920x1080:
+        xaxis: { line_path: "M54,361.5h1826" }
+        yaxis: { line_path: "M1728.333333333334,64v324" }
+        x_marks: { count: 6, anchors_y: 362, delta_px: 0.5, edge_delta_px: -21, on_line: true, on_edge: false }
+        y_marks: { count: 7, anchors_x: 1727.83, delta_px: -0.5, edge_delta_px: 1668.83, on_line: true, on_edge: false }
+
+  gap2_viewport_correction:
+    cause: >-
+      Headless Chrome clamps its window, so window.innerWidth/innerHeight reported the clamped
+      512x746 and 1898x982 values and the requested 844/1080 heights were never measured. The
+      previous harness recorded only that clamped value.
+    fix: >-
+      The page body is now pinned to exactly the requested viewport (390x844 / 1920x1080) and
+      the figure container to the requested width and the figure's declared 460 px height. The
+      result JSON records viewportRequested, the actual window.innerWidth/innerHeight, the
+      measured body box and the measured container box, so the clamp is visible rather than
+      hidden.
+    measured:
+      - requested: [390, 844]
+        inner: [512, 746]
+        body_box: { w: 390, h: 844 }
+        container: { w: 390, h: 460 }
+      - requested: [1920, 1080]
+        inner: [1898, 982]
+        body_box: { w: 1920, h: 1080 }
+        container: { w: 1920, h: 460 }
+    note: >-
+      innerWidth/innerHeight remain Chrome's clamped window figures; the page CONTENT is laid out
+      at exactly the requested viewport, which is what the figure and its measurements use.
+
+  re_run_results:
+    three_point_390x844:
+      plot: "296x324"
+      x_rail: ["2", "4", "6", "8"]
+      y_rail: ["50", "60", "70", "80", "90", "100"]
+      aww_80_present: true
+      monotonic: true
+      finite: true
+      rails_exterior: true
+      tick_vs_brand_intersections: 0
+      tick_vs_caption_intersections: 0
+    three_point_1920x1080:
+      plot: "1826x324"
+      x_rail: ["1", "2", "3", "4", "5", "6", "7", "8"]
+      y_rail: ["50", "60", "70", "80", "90", "100"]
+      aww_80_present: true
+      monotonic: true
+      finite: true
+      rails_exterior: true
+      tick_vs_brand_intersections: 0
+      tick_vs_caption_intersections: 0
+    centred_390x844:
+      x_rail: ["7", "7.2", "7.4"]
+      y_rail: ["100", "200", "300", "400", "500", "600", "700"]
+      placement: "top center (unchanged)"
+      monotonic: true
+      rails_exterior: true
+      tick_vs_brand_intersections: 0
+      tick_vs_caption_intersections: 0
+    centred_1920x1080:
+      x_rail: ["7", "7.1", "7.2", "7.3", "7.4", "7.5"]
+      y_rail: ["100", "200", "300", "400", "500", "600", "700"]
+      placement: "top center (unchanged)"
+      monotonic: true
+      rails_exterior: true
+      tick_vs_brand_intersections: 0
+      tick_vs_caption_intersections: 0
+    native_hover:
+      390x844: "Middle brand with a long synthetic name here | Weeks 4 | Total rating 300 | AWW 75"
+      1920x1080: "Middle brand with a long synthetic name here | Weeks 4 | Total rating 300 | AWW 75"
+
+  corrected_artifacts:
+    diagnostics_json:
+      - .ai/tmp/116-rail-check/g11-screen-three-390x844.json
+      - .ai/tmp/116-rail-check/g11-screen-three-1920x1080.json
+      - .ai/tmp/116-rail-check/g11-screen-centred-390x844.json
+      - .ai/tmp/116-rail-check/g11-screen-centred-1920x1080.json
+    hover_json:
+      - .ai/tmp/116-rail-check/g11-screen-three-390x844-hover.json
+      - .ai/tmp/116-rail-check/g11-screen-three-1920x1080-hover.json
+    screenshots:
+      - .ai/tmp/116-rail-check/shot-three-390.png
+      - .ai/tmp/116-rail-check/shot-three-1920.png
+      - .ai/tmp/116-rail-check/shot-pdf-1600x650.png
+    pdf:
+      - .ai/tmp/116-rail-check/g11-page11-evidence.pdf
+      - .ai/tmp/116-rail-check/pdf-page11-1.png
+    harness:
+      - .ai/tmp/116-rail-check/check.html
+      - .ai/tmp/116-rail-check/run-check.mjs
+      - .ai/tmp/116-rail-check/pdf-check.html
+      - .ai/tmp/116-rail-check/make-pdf.mjs
+
+  verification:
+    exact_results:
+      - command: npx vitest run (four focused files)
+        result: "4 files passed; 120 tests passed"
+      - command: npm run lint
+        result: "exit 0, no findings"
+      - command: npm run test
+        result: "75 files passed; 1248 tests passed (unchanged)"
+    build: "not re-run: no production or test file changed"
+
+  outstanding:
+    owner: Codex
+    status: not produced, not claimed
+    items:
+      - >-
+        The real dashboard PDF page 11 itself. The local fixture generator cannot represent
+        G11, so page 11 must be confirmed on the Codex stage; the faithful chart-in-PDF
+        evidence above stands in for it.
