@@ -1,8 +1,4 @@
 """Contract and acceptance tests for the installed Theiss release smoke check.
-        assert "python:3.12-slim-bookworm@" not in block, block
-    for block in _fenced_blocks(section, "bash"):
-    assert _settle_decisions(documented) == _settle_decisions(expected)
-    assert _settle_decisions(documented) == _SETTLE_DECISIONS
 
 Two independent groups live here on purpose, because the release artefact must
 stay isolated and obvious:
@@ -24,6 +20,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import re
 import shlex
 import shutil
@@ -34,7 +31,7 @@ import threading
 import time
 import uuid
 import zipfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -151,8 +148,31 @@ def _write_wheel(
 SYNTHETIC_INSTALLED_ROOT = "/release/installed/lib/python3.12/site-packages/mkobi"
 
 
+@pytest.fixture
+def owned_run_root(tmp_path: Path) -> Iterator[Path]:
+    """A run root this test owns, so the report's sanitiser can redact it.
+
+    :func:`check.sanitize_text` redacts the roots the caller names — the real
+    invocation names the checkout, the wheelhouse and the home directory — and
+    nothing else. A test therefore has to *own* the root it points the run at,
+    or it is proving that an unrelated path is left alone (which is also true,
+    and is tested separately). ``tmp_path`` is such a root: it is under the
+    session's ``basetemp``, which is the checkout's ``.ai/tmp`` on the host and
+    ``/tmp/pytest-of-…`` in the Linux container. The checkout itself is mounted
+    read-only there, so the report's own root never has to be written.
+    """
+    root = tmp_path / "owned-run"
+    root.mkdir(parents=True)
+    yield root
+
+
 def _synthetic_probe(installed: Path) -> tuple[dict[str, object], dict[Path, check.SubprocessResult], Path]:
-    """A probe pair that reports the installed venv and a contained base."""
+    """A probe pair that reports the installed venv and a contained base.
+
+    The run root is part of what the probe reports, so it is also the root the
+    report's sanitiser must own: the real invocation installs into its own run
+    root, and the report redacts exactly that root.
+    """
     venv = installed / "bin" / "python"
     site_packages = str(installed / "lib" / "python3.12" / "site-packages" / "mkobi")
     facts: dict[str, object] = {
@@ -189,7 +209,7 @@ def _synthetic_probe(installed: Path) -> tuple[dict[str, object], dict[Path, che
 
 
 def test_release_report_carries_every_stage_and_the_artifact_identity(
-    tmp_path: Path, monkeypatch: MonkeyPatch
+    owned_run_root: Path, monkeypatch: MonkeyPatch
 ) -> None:
     """A successful run reports all four stages, the evidence and an identity.
 
@@ -197,7 +217,7 @@ def test_release_report_carries_every_stage_and_the_artifact_identity(
     pins the *report contract* only; the real build and install belong to the
     explicit release check.
     """
-    run_root = tmp_path / "run"
+    run_root = owned_run_root / "run"
     facts, results, installed = _synthetic_probe(run_root / "release" / "installed")
     monkeypatch.setattr(check, "_probe", lambda *_: (facts, results))
     monkeypatch.setattr(
@@ -206,7 +226,7 @@ def test_release_report_carries_every_stage_and_the_artifact_identity(
         lambda _: list(zip(check.SYNTHETIC_MEMBERS, check.PINNED_MIME_TYPES, strict=True)),
     )
     wheel_path = _write_wheel(
-        tmp_path / "staged" / "wheels",
+        owned_run_root / "staged" / "wheels",
         [
             ("mkobi-1.0.8.dist-info/METADATA", b"Name: mkobi\nVersion: 1.0.8\n"),
             ("mkobi/app.py", b""),
@@ -235,10 +255,17 @@ def test_release_report_carries_every_stage_and_the_artifact_identity(
     assert (wheel["python_members"], wheel["json_members"]) == (1, 1)
     assert wheel["version"] == check.PINNED_DISTRIBUTION_VERSION
     guard = _stage(report, check.ReleaseStage.SOURCE_GUARD)
-    # The report is sanitised, so the run's own root is a fixed marker and the
-    # owned venv layout survives it.
-    assert _text(guard, "imported_from").startswith(check.REDACTED)
-    assert _text(guard, "imported_from").endswith("/release/installed/lib/python3.12/site-packages/mkobi")
+    # The report is sanitised: the marker replaces the run's own root and nothing
+    # else, so the owned venv layout after it survives the second pass.
+    assert _text(guard, "imported_from") == (
+        f"{check.REDACTED}/installed/lib/python3.12/site-packages/mkobi"
+    )
+    assert _text(guard, "imported_from").endswith(
+        "/installed/lib/python3.12/site-packages/mkobi"
+    )
+    assert _text(guard, "installed_site_packages") == (
+        f"{check.REDACTED}/installed/lib/python3.12/site-packages/mkobi"
+    )
     probe = _stage(report, check.ReleaseStage.IMPORT_PROBE)
     assert probe["mime_verdict"] == "ok"
     assert _texts(probe, "mime_types") == list(check.PINNED_MIME_TYPES)
@@ -733,6 +760,41 @@ def test_report_is_sanitized_and_serializable(tmp_path: Path) -> None:
     assert check.error_name(ValueError("secret detail")) == "ValueError"
 
 
+def test_sanitizer_redacts_only_paths_that_descend_from_the_run_root() -> None:
+    """The last pass is anchored on the run root, never on a directory name.
+
+    Docker's scratch mount is ``/tmp`` (``--tmpfs /tmp:rw,exec``), so a path the
+    run itself produced under it — the installed venv the probe reports — must
+    survive the report intact. Redaction is a property of the run's own root, so
+    an unrelated ``/tmp`` component is not mistaken for a host location; this
+    holds on the Windows host and in the Linux container alike, which is what
+    the earlier ``/tmp``-by-name rule could not do.
+
+    The home directory is the second trap, and the container proves it: this
+    repo's test image sets ``HOME=/tmp``, so a home pass taken as a root in its
+    own right would redact every scratch path. The home is therefore honoured
+    only when it does not cover the run root.
+    """
+    scratch = "/tmp/mkobi-release-777/release/installed/lib/python3.12/site-packages/mkobi"
+    assert check.sanitize_text(scratch, REPOSITORY_ROOT) == scratch
+    # A container may set ``HOME=/tmp`` (this repo's test image does). The home
+    # pass must not then turn every scratch path into the marker.
+    assert check._home_covers_run(Path("/tmp"), REPOSITORY_ROOT) is True
+    assert check._home_covers_run(Path("/root"), Path("/root/run")) is True
+    assert check._home_covers_run(Path("/home/app"), REPOSITORY_ROOT) is False
+    # The run's own root, by contrast, is redacted to its marker.
+    assert check.sanitize_text(
+        f"{REPOSITORY_ROOT}/.ai/tmp/run/release/installed", REPOSITORY_ROOT
+    ) == f"{check.REDACTED}/.ai/tmp/run/release/installed"
+    # No absolute host path survives: the checkout itself is replaced, and the
+    # pass is idempotent because the marker is never re-matched.
+    redacted = check.sanitize_text(str(REPOSITORY_ROOT), REPOSITORY_ROOT)
+    assert redacted == check.REDACTED
+    assert check.sanitize_text(redacted, REPOSITORY_ROOT) == redacted
+    # A caller that names no root has nothing to redact and is not guessed at.
+    assert check.sanitize_text(scratch) == scratch
+
+
 def test_failed_stage_detail_is_sanitized(tmp_path: Path) -> None:
     evidence = check.stage_evidence(
         check.ReleaseStage.BUILD_WHEEL,
@@ -1134,6 +1196,163 @@ def test_offline_release_commands_install_from_wheels_only(tmp_path: Path) -> No
 
 def test_interpreter_python_tag_is_the_release_tag() -> None:
     assert check.interpreter_python_tag() == "cp312"
+
+
+# The pinned verifier interpreter is CPython 3.12 on linux/amd64; the acceptance
+# cases below name wheels whose applicability depends on that interpreter's tags.
+LINUX_CPYTHON_312 = pytest.mark.skipif(
+    sys.platform != "linux" or platform.machine() != "x86_64",
+    reason="the pinned verifier interpreter is CPython 3.12 on linux/amd64",
+)
+
+
+def _wheel_member(
+    wheel_filename: str, payload: bytes, *, name: str | None = None
+) -> str:
+    """A lock member carrying one exact wheel file name and its real digest."""
+    distribution = name if name is not None else wheel_filename.split("-", 1)[0]
+    digest = hashlib.sha256(payload).hexdigest()
+    return (
+        "[[package]]\n"
+        f'name = "{distribution}"\n'
+        'version = "5.0.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        f'wheels = [{{ url = "https://example.invalid/{wheel_filename}", '
+        f'hash = "sha256:{digest}", size = {len(payload)} }}]\n'
+        'requires-python = ">=3.12"\n'
+        "\n"
+    )
+
+
+def test_wheel_applies_here_uses_the_verifier_tag_set() -> None:
+    """Compatibility is the pinned interpreter's tag set, not a host literal."""
+    assert check.wheel_applies_here("synthetic_dependency-1.0-py3-none-any.whl") is True
+    assert check.wheel_applies_here("synthetic_dependency-1.0-py2.py3-none-any.whl") is True
+    # A native tag derived from the verifier's own tag set applies here; the test
+    # never hard-codes the host platform.
+    native = next(
+        tag
+        for tag in sorted(
+            check.supported_tags(),
+            key=lambda tag: (tag.interpreter, tag.abi, tag.platform),
+        )
+        if tag.platform != "any"
+    )
+    native_name = (
+        f"synthetic_dependency-1.0-{native.interpreter}-{native.abi}-{native.platform}.whl"
+    )
+    assert check.wheel_applies_here(native_name) is True
+    # A malformed file name declares no tags and never applies.
+    for malformed in ("not-a-wheel", "foo.whl", ""):
+        assert check.wheel_applies_here(malformed) is False
+
+
+@LINUX_CPYTHON_312
+def test_wheel_applies_here_pins_the_abi3_acceptance_cases() -> None:
+    """The exact acceptance cases from the offline wheel failure review."""
+    assert check.interpreter_python_tag() == "cp312"
+    assert check.wheel_applies_here("bcrypt-5.0.0-cp38-abi3-manylinux_2_28_x86_64.whl") is True
+    assert check.wheel_applies_here("bcrypt-5.0.0-cp39-abi3-manylinux_2_28_x86_64.whl") is True
+    # A future-ABI wheel is not installable on CPython 3.12.
+    assert check.wheel_applies_here("bcrypt-5.0.0-cp313-cp313t-manylinux_2_28_x86_64.whl") is False
+    # An older interpreter-specific native wheel does not apply here.
+    assert check.wheel_applies_here("bcrypt-5.0.0-cp39-cp39-manylinux_2_28_x86_64.whl") is False
+    # A wheel for another platform/architecture does not apply here.
+    assert check.wheel_applies_here("asyncpg-0.31.0-cp312-cp312-win_amd64.whl") is False
+    # A matching native wheel still applies.
+    assert (
+        check.wheel_applies_here("asyncpg-0.31.0-cp312-cp312-manylinux_2_28_x86_64.whl")
+        is True
+    )
+    # A malformed file name declares no tags.
+    assert check.wheel_applies_here("bcrypt-not-a-wheel.whl") is False
+
+
+@LINUX_CPYTHON_312
+def test_wheelhouse_requirements_are_the_shared_compatibility_result(tmp_path: Path) -> None:
+    """The preparation list is exactly what the verifier checks consume."""
+    bcrypt38 = "bcrypt-5.0.0-cp38-abi3-manylinux_2_28_x86_64.whl"
+    bcrypt39 = "bcrypt-5.0.0-cp39-abi3-manylinux_2_28_x86_64.whl"
+    payload38 = b"synthetic-bcrypt-abi3-cp38-bytes"
+    payload39 = b"synthetic-bcrypt-abi3-cp39-bytes"
+    lock = _write_lock(
+        tmp_path / "uv.lock",
+        _wheel_member(bcrypt38, payload38, name="bcrypt"),
+        _wheel_member(bcrypt39, payload39, name="bcrypt"),
+    )
+    requirements = check.wheelhouse_requirements(lock)
+    # Both abi3 wheels are selected, in lock order, then the pinned toolchain.
+    assert requirements[:2] == (bcrypt38, bcrypt39)
+    assert requirements[2:] == check.BUILD_TOOLCHAIN
+    assert tuple(requirements[-len(check.BUILD_TOOLCHAIN):]) == check.BUILD_TOOLCHAIN
+
+    # The empty wheelhouse names exactly those two wheels as the typed gap.
+    empty = tmp_path / "empty-house"
+    empty.mkdir()
+    with pytest.raises(check.ReleaseCheckError) as raised:
+        check.preflight_wheelhouse(lock, empty)
+    assert raised.value.missing == (bcrypt38, bcrypt39)
+    # A tampered entry under one of those names is refused by the digest check.
+    house = tmp_path / "wheelhouse"
+    house.mkdir()
+    (house / bcrypt38).write_bytes(payload38)
+    (house / bcrypt39).write_bytes(b"tampered-bytes")
+    with pytest.raises(check.ReleaseCheckError, match=bcrypt39):
+        check.verify_wheelhouse_digests(lock, house)
+    # With both present and matching, the preflight reports no gap.
+    (house / bcrypt39).write_bytes(payload39)
+    assert check.preflight_wheelhouse(lock, house) == ()
+
+
+def test_build_wheel_script_pins_the_build_toolchain(tmp_path: Path) -> None:
+    """The isolated build installs exactly the pinned build-tool versions."""
+    script = check.build_wheel_script(
+        tmp_path / "candidate", tmp_path / "wheels", tmp_path / "wheelhouse", tmp_path / "cache"
+    )
+    for spec in check.BUILD_TOOLCHAIN:
+        assert check.shell_quote(spec) in script
+    assert check.shell_quote("setuptools==84.2.1") in script
+    assert check.shell_quote("wheel==0.48.0") in script
+    assert "--no-index" in script and "--find-links" in script
+
+
+def test_wheelhouse_plan_is_offline_and_lists_the_compatibility_result(tmp_path: Path) -> None:
+    """The plan publishes the preparation list and spawns nothing."""
+    lock = _write_lock(
+        tmp_path / "uv.lock",
+        _locked_member("beta_dependency", version="2.0"),
+        _locked_member("alpha_dependency", version="1.0"),
+    )
+    stream = io.StringIO()
+    code = check.run_wheelhouse_plan(
+        repository_root=REPOSITORY_ROOT,
+        stream=stream,
+        environment={check.RELEASE_LOCK_ENV: str(lock)},
+    )
+    document = json.loads(stream.getvalue())
+    assert code == 0
+    assert document["schema_version"] == check.WHEELHOUSE_PLAN_SCHEMA_VERSION
+    assert document["interpreter_tag"] == check.interpreter_python_tag()
+    assert document["toolchain"] == list(check.BUILD_TOOLCHAIN)
+    assert document["locked_wheels"] == [
+        "beta_dependency-2.0-py3-none-any.whl",
+        "alpha_dependency-1.0-py3-none-any.whl",
+    ]
+    assert document["requirements"] == document["locked_wheels"] + document["toolchain"]
+    assert document["offline"] is True and document["network"] == "none"
+    assert document["sanitized"] is True
+    assert document["wheelhouse"] == check.RELEASE_WHEELHOUSE_MARKER
+    assert "codes" not in document
+    # A lock that selects no wheel is refused with the stable code, exit 2.
+    refused_stream = io.StringIO()
+    refused = check.run_wheelhouse_plan(
+        repository_root=REPOSITORY_ROOT,
+        stream=refused_stream,
+        environment={check.RELEASE_LOCK_ENV: str(tmp_path / "absent.lock")},
+    )
+    refused_document = json.loads(refused_stream.getvalue())
+    assert refused == 2
+    assert refused_document["codes"] == [check.DryRunPreflight.LOCK_UNUSABLE.value]
 
 
 def test_release_command_reads_the_artifact_identity_from_the_report(tmp_path: Path) -> None:
@@ -4011,9 +4230,19 @@ def _mount_pairs(command: Sequence[str]) -> list[dict[str, str]]:
     return pairs
 
 
-def test_bootstrap_command_is_the_documented_offline_invocation() -> None:
-    """The argv the doc prints is exact, pinned and unreachable from the network."""
-    checkout = BOOTSTRAP_CHECKOUT
+def test_bootstrap_command_is_the_documented_offline_invocation(tmp_path: Path) -> None:
+    """The argv the doc prints is exact, pinned and unreachable from the network.
+
+    The checkout is a **distinct** host path from the in-container workdir. When
+    the checkout is the repository root itself, a run inside the Linux container
+    makes the two strings equal (``/opt/mkobi``), and the ``PYTHONPATH``
+    assertion below would compare a value with itself; a separate path states the
+    contract in both environments — the host path is never exported, and the
+    container's import root is the mount target, which is not the source.
+    """
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    assert str(checkout) != check.BOOTSTRAP_WORKDIR
     wheelhouse = BOOTSTRAP_WHEELHOUSE
     evidence = BOOTSTRAP_EVIDENCE
     command = check.bootstrap_command(
@@ -4031,17 +4260,20 @@ def test_bootstrap_command_is_the_documented_offline_invocation() -> None:
     assert argv.count("--network") == 1
     assert argv[argv.index("--network") + 1] == "none"
     assert argv[argv.index("--read-only") + 0] == "--read-only"
-    assert argv[argv.index("--tmpfs") + 1] == f"{check.BOOTSTRAP_TMPFS_DIR}:rw"
     assert BOOTSTRAP_IMAGE in argv
-    # Explicit workdir, and the derived image's interpreter as the entry.
+    # Explicit workdir and the derived image's interpreter as the entry.
     assert argv[argv.index("--workdir") + 1] == check.BOOTSTRAP_WORKDIR
-    assert argv[argv.index("--user") + 1] == "1000:1000"
     entry = argv.index("--entrypoint")
     assert (argv[entry], argv[entry + 1]) == ("--entrypoint", check.BOOTSTRAP_ENTRY)
     # ``--stop-timeout`` is shutdown grace, not a running deadline: the bounded
     # command must not present it as a timeout.
     assert "--stop-timeout" not in argv
     mounts = {entry["target"]: entry for entry in _mount_pairs(argv)}
+    # The workdir is the *container* import root, and the source mount is the
+    # caller's host checkout: they are separate namespaces, never one path.
+    workdir = argv[argv.index("--workdir") + 1]
+    assert workdir == check.BOOTSTRAP_WORKDIR
+    assert workdir != str(checkout)
     source = mounts[check.BOOTSTRAP_WORKDIR]
     assert (source["type"], source["source"]) == (
         check.BOOTSTRAP_BIND_MOUNT,
@@ -4053,6 +4285,14 @@ def test_bootstrap_command_is_the_documented_offline_invocation() -> None:
     assert house["source"] == str(wheelhouse) and house["readonly"] == "true"
     writable = mounts[check.BOOTSTRAP_EVIDENCE_TARGET]
     assert (writable["source"], writable.get("readonly")) == (str(evidence), None)
+    # The scratch mount is writable *and* executable, because Docker's default
+    # ``noexec`` tmpfs refuses an interpreter a run stages there.
+    scratch = argv[argv.index("--tmpfs") + 1]
+    assert scratch == f"{check.BOOTSTRAP_TMPFS_DIR}:rw,exec"
+    assert check.BOOTSTRAP_TMPFS_OPTIONS == "rw,exec"
+    # Non-root, and the entry is the derived image's own interpreter.
+    assert argv[argv.index("--user") + 1] == "1000:1000"
+    assert argv[argv.index("--entrypoint") + 1] == check.BOOTSTRAP_ENTRY
     # The module is the entry: the runner names it, and the checkout is its path.
     assert check.BOOTSTRAP_RUNNER in argv
     assert "tests.dashboard_packages.theiss_installed_release_check" in check.BOOTSTRAP_RUNNER
@@ -4064,6 +4304,12 @@ def test_bootstrap_command_is_the_documented_offline_invocation() -> None:
     env = {argv[i + 1] for i, token in enumerate(argv) if token == "--env"}
     assert f"PYTHONPATH={check.BOOTSTRAP_WORKDIR}" in env
     assert f"PYTHONPATH={checkout}" not in env
+    # The deadline is finite and lives on the wrapper statement, not on the argv.
+    owned_name = argv[argv.index("--name") + 1]
+    shell = check.bootstrap_shell_command(command, timeout_s=900.0)
+    assert shell.startswith(f"name={check.shell_quote(owned_name)}\n")
+    assert f"--kill-after={check.BOOTSTRAP_KILL_AFTER_S}s 900 " in shell
+    assert "--signal=TERM" in shell
     # No credential is ever placed on the command line.
     assert not any("PASSWORD" in token for token in argv)
 
@@ -4767,6 +5013,11 @@ def test_dispatcher_options_distinguish_dry_run_and_full_check() -> None:
     assert full.json_output is True
     assert full.artifact_id == ""
     assert full.command == check.ReleaseCommand.FULL_CHECK
+    plan = check.dispatcher_options(["--wheelhouse-plan"])
+    assert plan.command == check.ReleaseCommand.WHEELHOUSE_PLAN
+    assert plan.dry_run is False
+    with pytest.raises(check.ReleaseCheckError, match="mutually exclusive"):
+        check.dispatcher_options(["--dry-run", "--wheelhouse-plan"])
 
 
 def _documented_bootstrap_statement(
@@ -5339,6 +5590,30 @@ def test_the_settle_comparison_rejects_a_degraded_documented_statement(
     """
     with pytest.raises(AssertionError, match=reason):
         _settle_decisions(mutation)
+
+
+def test_the_settle_outcome_file_expands_the_name_explicitly() -> None:
+    """The removal's outcome file is ``${name}<suffix>``, not a bare expansion.
+
+    ``$name.rm.outcome`` is one ``name`` expansion with literal dots, so a reader
+    cannot tell it from a reference to a second variable, and a future suffix that
+    is not a literal would change meaning. The braced form is the contract, and it
+    is what both shells this repo runs (``dash`` in the image, ``bash``) parse.
+    """
+    script = check.bootstrap_settle_script(
+        {
+            check.BOOTSTRAP_OWNER_LABEL: check.BOOTSTRAP_OWNER_VALUE,
+            check.BOOTSTRAP_INVOCATION_LABEL: "45ca418a",
+        }
+    )
+    outcome = f"${{name}}{check.BOOTSTRAP_SETTLE_OUTCOME_SUFFIX}"
+    assert f"2>{outcome}" in script
+    assert f" {outcome} 2>/dev/null" in script
+    assert "$name.rm.outcome" not in script
+    # The settle only ever addresses the one owned name it was given.
+    assert script.count('"$name"') >= 1
+    assert " rm -f " in script
+    assert "inspect" in script
 
 
 def _documented_settle_tail(block: str) -> str:

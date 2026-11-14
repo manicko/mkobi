@@ -1,0 +1,135 @@
+id: '120'
+title: Align offline wheel preflight and bootstrap with the release installer
+roadmap_milestone: B07
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: ['086', '095']
+source_reference: .ai/plans/codex/49-b07-approval-readiness.md
+source_section: Offline wheel failure review
+description: >-
+  Task 045 passed preflight with no compatible bcrypt wheel and failed offline
+  installation. A separate run with bcrypt present exposed a second failure when
+  the default Docker scratch mount prevented the installed probe from running.
+files:
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+    targets: [wheel_applies_here, parse_lock_wheels, bootstrap_command]
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+  - path: docs/06-backend/testing.md
+changes:
+  - Use packaging.utils.parse_wheel_filename and packaging.tags.sys_tags from the pinned Linux verifier interpreter. A wheel applies when its parsed tags intersect the interpreter's supported tags. Reuse the selected lock entries for wheelhouse preparation, preflight and digest checks through a callable path. Replace the ad hoc filename filter in the operator recipe with that path. Prepare a fresh wheelhouse from those entries and the two explicitly pinned build tools only.
+  - Make the existing disposable scratch mount explicitly executable for the virtual environment and align the generated and documented Docker commands. Preserve network none, a read-only root and source/wheelhouse mounts, non-root execution, the deadline and invocation-owned cleanup.
+  - Document separate verifier and candidate identities. For the rerun, use an owned staged checkout of d28dc1a3 with only verifier files under tests/ overlaid from the accepted repair. Verify packaged build inputs are byte-identical to d28dc1a3. Record the verifier revision and tools image, candidate revision and lock digest, exact build toolchain versions and hashes, and the compatible wheelhouse manifest. Preserve both prior evidence directories and avoid recursive deletion of shared paths.
+acceptance_criteria:
+  - On CPython 3.12 Linux x86_64, the preflight and preparation list include the locked bcrypt cp38/cp39 abi3 wheels when available for the target. Future abi3 tags, old interpreter-specific native tags, wrong platform/architecture and malformed filenames are rejected. Compatible universal, compressed-tag and native wheels still pass.
+  - Missing and tampered compatible abi3 entries produce the existing typed refusal before build. The published preparation list and both verifier checks consume the same compatibility result.
+  - Run the focused installed-verifier suite in Linux. Exercise the generated bootstrap command without manual argv changes using a pinned interpreter and an attributable offline fixture. Show that the installed interpreter can run on the scratch mount and that the container settles. Leave candidate acceptance to task 045.
+failure_action: Report the exact fixture, stage and failure. Keep 045 blocked until Codex accepts the harness repair.
+
+# Appended 2026-11-14 — DeepSeek V4.1 Flash (implementor), audit-120 repair
+implementation_evidence:
+  attribution: 'DeepSeek V4.1 Flash (implementor), 2026-11-14'
+  scope: >-
+    Repair of the three audit findings on the pre-existing uncommitted patch
+    (BLK-1 container-degenerate bootstrap test, BLK-2 sanitizer over-redaction,
+    BLK-3 identity scope). The patch itself was built on, not reverted.
+  compatibility_predicate:
+    function: tests/dashboard_packages/theiss_installed_release_check.py::wheel_applies_here
+    implementation: >-
+      bool(wheel_tags(filename) & supported_tags()) — the frozen set of
+      packaging.tags.sys_tags() of the verifier interpreter intersected with the
+      frozen set from packaging.utils.parse_wheel_filename (which expands a
+      compressed tag set such as py2.py3-none-any).
+    helpers_added:
+      - supported_tags() — functools.lru_cache(maxsize=1) over sys_tags()
+      - wheel_tags(filename) — frozenset() on InvalidWheelFilename/ValueError
+    accepted_on_cp312: [cp38-abi3, cp39-abi3, py3-none-any, py2.py3-none-any (compressed), cp312-cp312-manylinux_2_28_x86_64]
+    rejected_on_cp312: [cp313-abi3, cp313-cp313t, cp39-cp39, cp312-cp312-win_amd64, not-a-wheel, foo.whl, '']
+    replaced: >-
+      The ad hoc split('-') filter that matched only a literal 'py3' or the exact
+      interpreter tag, which is why the bcrypt cp38/cp39-abi3 wheels were missed.
+  single_selection_seam:
+    entry_point: parse_lock_wheels / wheelhouse_requirements
+    consumers:
+      - wheelhouse_requirements(lock) → the published --wheelhouse-plan document
+      - preflight_wheelhouse(lock, wheelhouse) → missing-wheel refusal before build
+      - verify_wheelhouse_digests(lock, wheelhouse) → tampered-wheel refusal before build
+    guarantee: >-
+      All three call the one compatibility result and the same lock selection, so
+      the preparation list and both checks cannot disagree. The operator recipe
+      consumes --wheelhouse-plan instead of hand-rolling a filename filter.
+    build_toolchain: 'setuptools==84.2.1 and wheel==0.48.0 (BUILD_TOOLCHAIN), appended to the list and pinned in build_wheel_script'
+  scratch_mount_change:
+    constant: 'BOOTSTRAP_TMPFS_OPTIONS = "rw,exec"'
+    emitted: 'bootstrap_command emits --tmpfs /tmp:rw,exec instead of /tmp:rw'
+    reason: >-
+      Docker mounts --tmpfs noexec by default, so the isolated venv's interpreter
+      and pip could not execute. Network none, --read-only, the read-only
+      source/wheelhouse mounts, the non-root user, the finite deadline and the
+      ownership settle are all unchanged.
+    doc_parity: the documented invocation keeps --tmpfs /tmp:rw,exec and is compared token for token
+  identity_scope_decision:
+    evidence_schema: 'mkobi.installed-release-evidence/v1 — UNCHANGED; its identity block remains the candidate artefact identity only'
+    verifier_identity_recorded_in: >-
+      the per-invocation run record under .ai/tmp/theiss-b07/<candidate-id>/<new-invocation-dir>/
+      (verifier revision, tools image content id, build-toolchain versions and
+      hashes, compatible-wheelhouse manifest)
+    doc_correction: >-
+      docs/06-backend/testing.md no longer cites 3b00974d as the verifier revision.
+      That id is the 045 blocked-record commit and does not contain the verifier
+      files. The verifier revision is now described as the commit that ships this
+      check, resolved at run time with git rev-parse HEAD and written to the run
+      record. The build-toolchain table and the --wheelhouse-plan interpreter
+      requirement were labelled against the verifier interpreter.
+  blockers_fixed:
+    BLK-1: >-
+      test_bootstrap_command_is_the_documented_offline_invocation now builds a
+      distinct checkout under tmp_path and asserts --workdir (the container import
+      root) differs from the checkout, so PYTHONPATH={checkout} not in env is a
+      meaningful negative assertion on both host and container.
+    BLK-2: >-
+      sanitize_text no longer uses the _LOCAL_ROOT /tmp-by-name rule. It redacts
+      owned roots whole-prefix, then collapses only paths descending from the run
+      root, and honours the home directory only when it does not cover the run
+      root (the test image sets HOME=/tmp, which the broad home pass would
+      otherwise turn into blanket /tmp redaction). _sanitize_report now owns the
+      run's work directory. Dead _LOCAL_ROOT removed.
+    BLK-3: 'see identity_scope_decision'
+  incidental_defect_found_and_fixed:
+    defect: 'bootstrap_settle_script emitted $name.rm.outcome, a single expansion of name with literal dots'
+    fix: 'emits ${name} + suffix, braced, pinned by test_the_settle_outcome_file_expands_the_name_explicitly'
+    note: >-
+      It parsed under dash, so it was latent, but it read as a reference to a
+      second variable. Found while running the live acceptance.
+  files_changed:
+    - tests/dashboard_packages/theiss_installed_release_check.py
+    - tests/dashboard_packages/test_theiss_installed_release_check.py
+    - docs/06-backend/testing.md
+  check_results:
+    - command: .\Makefile.ps1 test-select -k theiss_installed_release_check -q
+      environment: 'Linux container mkobi-test, Python 3.12.15'
+      result: '236 passed, 3035 deselected, 0 failed'
+      pre_fix: '2 failed, 232 passed (BLK-1 container-degenerate PYTHONPATH assertion; BLK-2 /tmp redaction defeating the endswith assertion)'
+    - command: uv run ruff check tests/dashboard_packages/theiss_installed_release_check.py tests/dashboard_packages/test_theiss_installed_release_check.py
+      result: 'All checks passed!'
+    - command: uv run mypy tests/dashboard_packages/theiss_installed_release_check.py
+      result: 'Found 4 errors in 1 file — all pre-existing at HEAD (compare_role_reports/_role_checks), reproduced identically on the HEAD copy; no new error in any touched hunk'
+    - command: dash -n bootstrap-statement.sh
+      result: 'DASH_PARSE_OK (statement generated with LF)'
+  live_bootstrap_evidence:
+    path: .ai/tmp/theiss-b07/d28dc1a3/bootstrap-live-20261114T231804Z-908b53
+    command: 'the generated bootstrap_command + bootstrap_shell_command output, run verbatim with no argv edits'
+    fixture: 'live_fixture-1.0-py3-none-any.whl sha256 14ecb9659a897faa9e2fe32a74c0cd59e84b65514a523c6a167d21dc8bbeaded, pinned by fixture/uv.lock'
+    tools_image: 'sha256:757ef1a0b2fb5c0510f21f39e8353a194a0dff1c685d05d38a767ad65bb532f5 (CPython 3.12.15 linux/amd64)'
+    result: 'exit 0, verdict ok, locked_wheels 1, missing_wheels [], settle cleanup=not_owned, no container left behind'
+    scratch_mount: 'generated /tmp:rw,exec executes a probe (exit 0); default /tmp:rw is noexec and refuses (exit 126)'
+    prior_evidence: '.ai/tmp/theiss-b07/d28dc1a3/bootstrap-live-20261114T225517Z-54bb6f and all other existing directories preserved untouched'
+  outstanding:
+    - >-
+      045 stays blocked until Codex accepts this repair. This task does not accept
+      the candidate; it repairs the verifier so the candidate can be graded.
+    - >-
+      The verifier revision is recorded in the live run record after this commit;
+      it is deliberately not cited here, because the value does not exist until the
+      commit that ships the check exists.

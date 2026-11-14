@@ -60,6 +60,7 @@ opens a database, imports a real export or emits a credential.
 
 from __future__ import annotations
 
+import functools
 import gzip
 import hashlib
 import json
@@ -84,6 +85,8 @@ from typing import Final, Protocol, TextIO
 
 from mkobi.models.enums import ErrorCode
 from mkobi.utils.exceptions import AppException
+from packaging.tags import Tag, sys_tags
+from packaging.utils import InvalidWheelFilename, parse_wheel_filename
 import secrets
 import shlex
 
@@ -135,6 +138,9 @@ MISSING_WHEELS_LIMIT = 10
 # stage a consumer reads to tell "refused before any build" from a stage failure.
 DRY_RUN_SCHEMA_VERSION = "mkobi.release-dry-run/v1"
 DRY_RUN_STAGE = "wheelhouse"
+# The published preparation list's document: the operator recipe consumes this
+# callable path instead of hand-rolling a filename filter.
+WHEELHOUSE_PLAN_SCHEMA_VERSION = "mkobi.wheelhouse-plan/v1"
 # A dry run never builds, installs or copies: it waits for nothing but its own
 # digest read. The bound still exists, so an unreadable wheelhouse cannot hang.
 TIMEOUT_DRY_RUN_S = 300.0
@@ -186,6 +192,11 @@ BOOTSTRAP_WORKDIR = "/opt/mkobi"
 BOOTSTRAP_WHEELHOUSE_TARGET = "/opt/wheelhouse"
 BOOTSTRAP_EVIDENCE_TARGET = "/opt/evidence"
 BOOTSTRAP_TMPFS_DIR = "/tmp"
+# Docker mounts a ``--tmpfs`` ``noexec`` by default, so the isolated venv/pip cannot
+# execute anything under it; ``exec`` is required. The read-only root, ``--network
+# none``, the mounts, the non-root user, the deadline and the ownership settle are
+# all unchanged.
+BOOTSTRAP_TMPFS_OPTIONS = "rw,exec"
 BOOTSTRAP_BIND_MOUNT = "bind"
 BOOTSTRAP_SOURCE_MOUNT = BOOTSTRAP_BIND_MOUNT
 BOOTSTRAP_EVIDENCE_MOUNT = BOOTSTRAP_BIND_MOUNT
@@ -414,11 +425,6 @@ evidence = {
 }
 sys.stdout.write("@@RELEASE_PROBE@@" + json.dumps(evidence) + "\\n")
 """
-
-# A local absolutepath that starts a token: `/app/...`, `/tmp/...`, `/home/...`
-# or `/root/...`. Only the leading slash may be preceded by a non-path
-# character; the marker itself never starts with a slash, so marking is stable.
-_LOCAL_ROOT = re.compile(r"(?<![\w<>])/(?:app|tmp|home|root)/[^\s'\"]*")
 
 
 class ReleaseCheckError(RuntimeError):
@@ -744,21 +750,72 @@ def role_container_name(run_id: str, role: str) -> str:
 def sanitize_text(text: str, *roots: Path | None) -> str:
     """Replace the run's own local locations with a fixed marker.
 
+    Redaction is a property of the **run**, not of a directory name:
+
+    * Each owned root (the checkout the caller names, the run's work directory,
+      the approved wheelhouse) is replaced whole-prefix, because it is known to
+      belong to this run.
+    * Any local path that **descends from** the run root — the first owned root —
+      is collapsed to the marker in its entirety.
+    * The home directory is a root only while it is not an ancestor of a path
+      the run produced. A container may set ``HOME=/tmp`` (this repo's test
+      image does), and a broad pass on such a home would redact the scratch mount
+      the probe runs on. So a home that *contains* the run root, or equals the
+      scratch directory, is skipped; the run's own paths are already covered by
+      their own roots.
+
     A root only matches as a whole path prefix: the character before it cannot
     be a path character and the character after it must be a separator or a
     token boundary. So `/app/app.py` becomes `<redacted>/app.py`, `/app2` and
     `/application` are left alone, and the marker is never re-matched, which
-    makes the function idempotent.
+    makes the function idempotent. Without any owned root nothing is redacted:
+    a caller that owns no root has nothing to redact, and no fallback guesses a
+    directory name.
     """
-    for root in (*roots, Path.home()):
-        if root is not None and str(root):
-            text = re.sub(_root_pattern(str(root)), REDACTED, text)
-    return _LOCAL_ROOT.sub(REDACTED, text)
+    owned = tuple(root for root in roots if root is not None and str(root))
+    for root in owned:
+        text = re.sub(_root_pattern(str(root)), REDACTED, text)
+    if not owned:
+        return text
+    run_root = owned[0]
+    home = Path.home()
+    if not _home_covers_run(home, run_root):
+        text = re.sub(_root_pattern(str(home)), REDACTED, text)
+    return re.sub(_run_root_pattern(str(run_root)), REDACTED, text)
+
+
+def _home_covers_run(home: Path, run_root: Path) -> bool:
+    """True when the home directory is the run root's ancestor or its scratch.
+
+    Such a home is not a location this run owns separately: redacting it whole
+    would swallow the run's scratch mount (``HOME=/tmp`` in a container), and the
+    run's own paths are redacted through their own roots anyway.
+    """
+    home_text = str(home).rstrip("/\\")
+    root_text = str(run_root).rstrip("/\\")
+    if not home_text or home_text == root_text:
+        return True
+    if home_text in {"/tmp", "/var/tmp", "/dev/shm"}:
+        return True
+    separator = r"[\\/]"
+    return re.match(rf"^{re.escape(home_text)}{separator}", root_text) is not None
 
 
 def _root_pattern(root: str) -> str:
     """A whole-prefix matcher for one owned root path."""
     return rf"(?<![\w<>-]){re.escape(root)}(?=[/\\\s'\"]|$)"
+
+
+def _run_root_pattern(root: str) -> str:
+    """A matcher for any local path that descends from the run's own root.
+
+    Unlike :func:`_root_pattern`, this anchors on the run root and consumes the
+    whole path that follows it, so the redaction is a property of the run — not
+    of a directory name. A path that does not descend from ``root`` is never
+    touched, however many ``tmp`` components it carries.
+    """
+    separator = r"[\\/]"
+    return rf"(?<![\w<>-]){re.escape(root)}{separator}[^\s'\"<>]*"
 
 
 def serialize_report(report: Mapping[str, object]) -> str:
@@ -848,21 +905,54 @@ def interpreter_python_tag() -> str:
     return f"cp{major}{minor}"
 
 
-def wheel_applies_here(filename: str) -> bool:
-    """True when an interpreter with the release tag could install this wheel.
+@functools.lru_cache(maxsize=1)
+def supported_tags() -> frozenset[Tag]:
+    """The tags the verifier interpreter can install; computed once."""
+    return frozenset(sys_tags())
 
-    A universal wheel (``py3-...-any``) applies to every pure-Python install,
-    and so does one that declares this interpreter's ``cpXY`` tag. A wheel for
-    another compiled interpreter (for example a ``cp313`` build) is not a gap
-    for the release venv, so the preflight must not demand it. The release venv
-    is Linux, so the platform component is not evaluated here; the installer
-    remains the final authority.
+
+def wheel_tags(filename: str) -> frozenset[Tag]:
+    """The tags a wheel filename declares; empty for a malformed name."""
+    try:
+        _name, _version, _build, tags = parse_wheel_filename(filename)
+    except (InvalidWheelFilename, ValueError):
+        return frozenset()
+    return frozenset(tags)
+
+
+def wheel_applies_here(filename: str) -> bool:
+    """True when the verifier interpreter's supported tags intersect the wheel's tags.
+
+    Compatibility is decided by the pinned Linux verifier interpreter's own tag set
+    (``packaging.tags.sys_tags``) intersected with the tags parsed from the file name
+    (``packaging.utils.parse_wheel_filename``, which expands a compressed tag set).
+    A ``cp38-abi3``/``cp39-abi3`` wheel therefore applies on CPython 3.12 while a
+    future-ABI ``cp313-abi3`` wheel, an older interpreter-specific native wheel, a
+    wheel for another platform/architecture, a compressed tag set with no shared tag,
+    and a malformed file name do not. Universal (``py3-none-any``) and matching native
+    wheels still apply. This is the one compatibility result the preparation list,
+    the preflight and the digest check all consume.
     """
-    parts = filename.split("-")
-    if len(parts) not in (5, 6) or not parts[-1].endswith(".whl"):
-        return False
-    python_tag = parts[-3].split(".")
-    return "py3" in python_tag or interpreter_python_tag() in python_tag
+    return bool(wheel_tags(filename) & supported_tags())
+
+
+# The two build tools the isolated build installs from the wheelhouse. They are the
+# project's `build-system.requires` and are *not* candidate distributions in
+# `uv.lock`, so they are pinned here. `setuptools>=77` is required to read the
+# project's PEP 639 SPDX `license = "MIT"` string.
+BUILD_TOOLCHAIN: Final[tuple[str, ...]] = ("setuptools==84.2.1", "wheel==0.48.0")
+
+
+def wheelhouse_requirements(lock_file: Path) -> tuple[str, ...]:
+    """The ordered wheel file names a complete wheelhouse must hold.
+
+    The selected locked wheels in lock order — the same compatibility result
+    :func:`preflight_wheelhouse` and :func:`verify_wheelhouse_digests` consume through
+    :func:`parse_lock_wheels` — followed by the two pinned build tools. A wheelhouse
+    prepared from this list is complete by construction, so preparation and
+    verification can never disagree.
+    """
+    return (*(wheel.filename for wheel in parse_lock_wheels(lock_file)), *BUILD_TOOLCHAIN)
 
 
 def _requires_python_accepts(requires_python: str) -> bool:
@@ -1191,6 +1281,77 @@ def _refused_document(artifact_id: str, refusal: ReleaseCheckError) -> dict[str,
         "mismatched_wheels": [],
         "detail": sanitize_text(str(refusal)),
     }
+
+
+def run_wheelhouse_plan(
+    *,
+    repository_root: Path,
+    stream: TextIO | None = None,
+    environment: Mapping[str, str] | None = None,
+) -> int:
+    """Publish the wheelhouse preparation list as one machine-readable document.
+
+    The list is the module's own compatibility result —
+    :func:`wheelhouse_requirements` — so the operator recipe consumes this callable
+    path instead of hand-rolling a filename filter, and a wheelhouse prepared from
+    the list is complete by construction. It spawns **no subprocess** and touches
+    **no wheelhouse**: it reads the lock and reports the ordered file names. When
+    the lock is missing or selects no wheel, it emits a refused document carrying
+    :data:`DryRunPreflight.LOCK_UNUSABLE` and returns ``2``.
+    """
+    source = os.environ if environment is None else environment
+    destination = stream if stream is not None else sys.stdout
+    lock = lock_file_from_environment(source, repository_root)
+    try:
+        if not lock.is_file():
+            raise ReleaseCheckError(f"lock file is missing: {lock.name}")
+        requirements = wheelhouse_requirements(lock)
+    except ReleaseCheckError as refusal:
+        document = _wheelhouse_plan_document(
+            locked_wheels=(),
+            requirements=(),
+            codes=[DryRunPreflight.LOCK_UNUSABLE.value],
+        )
+        logger.error("the wheelhouse plan is refused: %s", refusal)
+        _emit_json(destination, document)
+        return 2
+    locked_wheels = requirements[: len(requirements) - len(BUILD_TOOLCHAIN)]
+    document = _wheelhouse_plan_document(
+        locked_wheels=locked_wheels,
+        requirements=requirements,
+        codes=[],
+    )
+    logger.info(
+        "wheelhouse plan locked_wheels=%d requirements=%d",
+        len(locked_wheels),
+        len(requirements),
+    )
+    _emit_json(destination, document)
+    return 0
+
+
+def _wheelhouse_plan_document(
+    *,
+    locked_wheels: Sequence[str],
+    requirements: Sequence[str],
+    codes: Sequence[str],
+) -> dict[str, object]:
+    """The preparation list's one document, sanitised like every other document."""
+    document: dict[str, object] = {
+        "schema_version": WHEELHOUSE_PLAN_SCHEMA_VERSION,
+        "sanitized": True,
+        "offline": True,
+        "network": "none",
+        "wheelhouse": RELEASE_WHEELHOUSE_MARKER,
+        "interpreter_tag": interpreter_python_tag(),
+        "toolchain": list(BUILD_TOOLCHAIN),
+        "locked_wheels": list(locked_wheels),
+        "requirements": list(requirements),
+    }
+    if codes:
+        document["codes"] = list(codes)
+    return document
+
 
 def release_artifact_identity(report: Mapping[str, object]) -> ReleaseArtifactIdentity:
     """The artefact identity a successful build stage recorded, in typed form."""
@@ -2541,7 +2702,7 @@ def bootstrap_command(
         "none",
         "--read-only",
         "--tmpfs",
-        f"{BOOTSTRAP_TMPFS_DIR}:rw",
+        f"{BOOTSTRAP_TMPFS_DIR}:{BOOTSTRAP_TMPFS_OPTIONS}",
         "--user",
         f"{uid}:{gid}",
         "--workdir",
@@ -2691,10 +2852,15 @@ def bootstrap_settle_script(owned: Mapping[str, str]) -> str:
     that a redirected program that also names arguments expands into them; it is
     assigned only by the statement, never by a caller's free text. On the operator
     path it is unset, and the default program is ``docker``.
+
+    The outcome file is spelled ``${name}<suffix>``, braced: ``$name.rm.outcome``
+    is one expansion of ``name`` (the ``.rm.outcome`` is literal), which is easy to
+    misread as the ``name`` of a second variable and is not what a reader checks.
+    Braces state the expansion explicitly.
     """
     marker = BOOTSTRAP_SETTLE_MARKER
     docker = "${docker:-docker}"
-    outcome = f"$name{BOOTSTRAP_SETTLE_OUTCOME_SUFFIX}"
+    outcome = "${name}" + BOOTSTRAP_SETTLE_OUTCOME_SUFFIX
     inspect = " ".join(
         (
             docker,
@@ -3256,7 +3422,7 @@ def check_installed_release(
             python_members=0,
             json_members=0,
         )
-        return _finish(repository_root, artifact_id, stages, project, wheelhouse)
+        return _finish(repository_root, artifact_id, stages, project, wheelhouse, workspace_root)
 
     # 1. Build the wheel from a synthetic copy of the candidate.
     started = time.monotonic()
@@ -3283,7 +3449,7 @@ def check_installed_release(
         json_members=wheel.json_members if wheel is not None else 0,
     )
     if wheel is None:
-        return _finish(repository_root, artifact_id, stages, project, wheelhouse)
+        return _finish(repository_root, artifact_id, stages, project, wheelhouse, workspace_root)
 
     # 2. Install the wheel into a fresh venv from the wheelhouse only.
     started = time.monotonic()
@@ -3299,7 +3465,7 @@ def check_installed_release(
         installed_version=wheel.version,
     )
     if not install_result.ok:
-        return _finish(repository_root, artifact_id, stages, project, wheelhouse)
+        return _finish(repository_root, artifact_id, stages, project, wheelhouse, workspace_root)
 
     # 3. Prove the source tree is unreachable from the installed interpreter.
     #    This stage judges isolation only. Whether ``mkobi`` itself imports is
@@ -3322,7 +3488,7 @@ def check_installed_release(
         base_interpreter_imports_mkobi=not probe_ok_by_base_import(probes, repository_root),
     )
     if not guard_ok:
-        return _finish(repository_root, artifact_id, stages, project, wheelhouse)
+        return _finish(repository_root, artifact_id, stages, project, wheelhouse, workspace_root)
 
     # 4. Ask the installed distribution to load its own resources.
     started = time.monotonic()
@@ -3353,7 +3519,7 @@ def check_installed_release(
         mime_verdict=verdict,
         resource_sha256=facts.get("resource_sha256", {}),
     )
-    return _finish(repository_root, artifact_id, stages, project, wheelhouse)
+    return _finish(repository_root, artifact_id, stages, project, wheelhouse, workspace_root)
 
 
 def _ensure_empty(directory: Path) -> Path:
@@ -3370,6 +3536,7 @@ def _finish(
     stages: dict[str, dict[str, object]],
     project: Mapping[str, str],
     wheelhouse: Path,
+    workspace_root: Path,
 ) -> dict[str, object]:
     """Fill unreachable stages as ``skipped`` and return the sanitised report."""
     for stage in ReleaseStage:
@@ -3393,7 +3560,7 @@ def _finish(
         "stages": ordered,
         "verdict": "ok" if all(stage["status"] == "ok" for stage in ordered.values()) else "failed",
     }
-    sanitized = _sanitize_report(report, repository_root, wheelhouse)
+    sanitized = _sanitize_report(report, repository_root, workspace_root, wheelhouse)
     logger.info(
         "installed release check artifact=%s verdict=%s stages=%s",
         artifact_id,
@@ -3404,15 +3571,20 @@ def _finish(
 
 
 def _sanitize_report(
-    report: Mapping[str, object], repository_root: Path, *roots: Path
+    report: Mapping[str, object], repository_root: Path, workspace_root: Path, wheelhouse: Path
 ) -> dict[str, object]:
     """Apply the sanitiser to every string leaf exactly once.
 
-    The approved wheelhouse is one of the owned roots, and the report names it
-    by marker, so no operator path survives into the evidence.
+    Three roots are owned by this run: the checkout the caller names, the run's
+    own work directory (where the venv and the probe live) and the approved
+    wheelhouse. Every host location the report could name is therefore a
+    descendant of one of them, and the report names the wheelhouse by marker, so
+    no operator path survives into the evidence. Nothing else is redacted by
+    name: a ``/tmp`` component inside a path the run produced is not a host
+    location, so the scratch mount the probe runs on survives intact.
     """
-    cleaned = sanitize_text(serialize_report(report), repository_root, *roots)
-    cleaned = cleaned.replace(str(roots[0]) if roots else "", RELEASE_WHEELHOUSE_MARKER)
+    cleaned = sanitize_text(serialize_report(report), repository_root, workspace_root, wheelhouse)
+    cleaned = cleaned.replace(str(wheelhouse), RELEASE_WHEELHOUSE_MARKER)
     parsed: dict[str, object] = json.loads(cleaned)
     return parsed
 
@@ -3447,7 +3619,8 @@ def build_wheel_script(
             f"{BASE_INTERPRETER} -m venv {shell_quote(str(toolchain))}",
             f"{toolchain_python} -m pip install -q --disable-pip-version-check"
             " --no-index --find-links"
-            f" {shell_quote(str(wheelhouse))} 'setuptools>=61.0' 'wheel>=0.37.1'",
+            f" {shell_quote(str(wheelhouse))}"
+            f" {' '.join(shell_quote(spec) for spec in BUILD_TOOLCHAIN)}",
             f"mkdir -p {shell_quote(str(cache))}",
             f"cp -R {shell_quote(str(wheelhouse))}/. {shell_quote(str(cache))}/",
             "export UV_NO_CACHE=0",
@@ -3784,6 +3957,8 @@ class ReleaseCommand(StrEnum):
     FULL_CHECK = "full_check"
     # The digest preflight alone: report the wheelhouse verdict, acquire nothing.
     DRY_RUN = "dry_run"
+    # The published preparation list: the wheelhouse a complete install needs.
+    WHEELHOUSE_PLAN = "wheelhouse_plan"
 
 
 @dataclass(frozen=True)
@@ -3802,11 +3977,15 @@ class DispatcherOptions:
 def dispatcher_options(arguments: Sequence[str]) -> DispatcherOptions:
     """Parse the entry's flags without a third-party parser.
 
-    ``--dry-run`` selects the preflight; ``--json`` selects the one-document
-    output; ``--artifact-id`` supplies the release identity the document echoes,
-    so the documented command never depends on an exported variable.
+    ``--dry-run`` selects the preflight; ``--wheelhouse-plan`` selects the
+    preparation list; the two acquire nothing and are mutually exclusive.
+    ``--json`` selects the one-document output; ``--artifact-id`` supplies the
+    release identity the document echoes, so the documented command never depends
+    on an exported variable.
     """
     tokens = list(arguments)
+    if "--dry-run" in tokens and "--wheelhouse-plan" in tokens:
+        raise ReleaseCheckError("--dry-run and --wheelhouse-plan are mutually exclusive")
     artifact_id = ""
     for index, token in enumerate(tokens):
         if token == "--artifact-id":
@@ -3816,8 +3995,14 @@ def dispatcher_options(arguments: Sequence[str]) -> DispatcherOptions:
             artifact_id = following
         elif token.startswith("--artifact-id="):
             artifact_id = token.split("=", 1)[1]
+    if "--wheelhouse-plan" in tokens:
+        command = ReleaseCommand.WHEELHOUSE_PLAN
+    elif "--dry-run" in tokens:
+        command = ReleaseCommand.DRY_RUN
+    else:
+        command = ReleaseCommand.FULL_CHECK
     return DispatcherOptions(
-        command=ReleaseCommand.DRY_RUN if "--dry-run" in tokens else ReleaseCommand.FULL_CHECK,
+        command=command,
         json_output="--json" in tokens,
         artifact_id=artifact_id,
     )
@@ -3834,6 +4019,11 @@ def run_entry(arguments: Sequence[str]) -> int:
     if options.artifact_id:
         os.environ[RELEASE_ARTIFACT_ID_ENV] = options.artifact_id
     root = Path(__file__).resolve().parents[2]
+    if options.command is ReleaseCommand.WHEELHOUSE_PLAN:
+        # The plan only ever writes its one JSON document, so logging stays on
+        # stderr and stdout remains parseable.
+        _configure_logging(json_output=True)
+        return run_wheelhouse_plan(repository_root=root, stream=sys.stdout)
     if options.dry_run:
         # A dry run only ever writes its one JSON document, so logging stays on
         # stderr and stdout remains parseable.
@@ -3851,6 +4041,7 @@ __all__ = [
     "API_ROLE",
     "BAKED_SOURCE_PINS",
     "build_wheel_script",
+    "BUILD_TOOLCHAIN",
     "check_installed_release",
     "collect_role_evidence",
     "compare_role_reports",
@@ -3943,15 +4134,20 @@ __all__ = [
     "RoleTransport",
     "run_release_check",
     "run_subprocess",
+    "run_wheelhouse_plan",
     "sanitize_text",
     "serialize_report",
     "stage_evidence",
     "SubprocessResult",
+    "supported_tags",
     "synthetic_csv_bytes",
     "synthetic_member_bytes",
     "verify_wheelhouse_digests",
     "wheel_applies_here",
+    "wheel_tags",
     "wheelhouse_from_environment",
+    "wheelhouse_requirements",
+    "WHEELHOUSE_PLAN_SCHEMA_VERSION",
     "WheelInspection",
     "WORKER_ROLE",
 ]

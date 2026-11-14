@@ -805,7 +805,11 @@ docker image inspect --format '{{.Id}}' mkobi-tools:latest                    # 
 ```
 
 ```bash
-# 1. Provide the approved wheelhouse: uv.lock-resolved wheels for cp312.
+# 1. Provide the approved wheelhouse. The preparation list is the verifier's own
+#    callable result, not a hand-rolled filename filter: the locked wheels the
+#    pinned interpreter's tag set selects, plus the two pinned build tools
+#    (setuptools==84.2.1, wheel==0.48.0). See "Prepare the wheelhouse" below for
+#    the exact command that prints it.
 WHEELHOUSE=/opt/mkobi-wheelhouse        # operator-owned, outside the checkout
 ARTIFACT_ID="mkobi-1.0.8-$(git rev-parse --short HEAD)"
 IMAGE=mkobi-tools@sha256:b73389d3cdaa2eccdbb0d088b924514f1c5c84b4468525a496648ec624c1be86
@@ -848,7 +852,7 @@ timeout --foreground --signal=TERM --kill-after=30s 1800 \
   docker run --rm --name "$BOOT_NAME" \
     --label "mkobi.bootstrap.ownership=mkobi-release-bootstrap" \
     --label "mkobi.bootstrap.invocation=$INVOCATION" \
-    --network none --read-only --tmpfs /tmp:rw \
+    --network none --read-only --tmpfs /tmp:rw,exec \
     --user "$(id -u):$(id -g)" \
     --workdir /opt/mkobi --entrypoint /app/.venv/bin/python \
     --mount "type=bind,source=$PWD,target=/opt/mkobi,readonly=true" \
@@ -880,6 +884,15 @@ printf '%s\n' "$settle_output" >&2
 exit "$settle"
 ```
 
+
+**The scratch mount is executable.** Docker mounts a `--tmpfs` **`noexec`** by
+default, so an isolated build/probe that writes a script or a seed interpreter
+under `/tmp` and runs it fails with "Permission denied" unless the mount carries
+`exec`. Both documented blocks therefore use `--tmpfs /tmp:rw,exec`: the mount is
+writable **and** executable. Nothing else about the invocation changes — the
+read-only root (`--read-only`), `--network none`, the read-only source and
+wheelhouse mounts, the non-root `--user`, the `timeout` wall deadline and the
+ownership settle are all unchanged.
 
 `tests.dashboard_packages.theiss_installed_release_check.bootstrap_command`
 builds exactly this `docker run` argv from the checkout, the wheelhouse, the evidence
@@ -961,7 +974,7 @@ timeout --foreground --signal=TERM --kill-after=30s 1800 \
   docker run --rm --name "$BOOT_NAME" \
     --label "mkobi.bootstrap.ownership=mkobi-release-bootstrap" \
     --label "mkobi.bootstrap.invocation=$INVOCATION" \
-    --network none --read-only --tmpfs /tmp:rw \
+    --network none --read-only --tmpfs /tmp:rw,exec \
     --user "$(id -u):$(id -g)" \
     --workdir /opt/mkobi --entrypoint /app/.venv/bin/python \
     --mount "type=bind,source=$PWD,target=/opt/mkobi,readonly=true" \
@@ -1016,6 +1029,38 @@ documented commands above leave that variable unset, so the release run always
 reads the checkout's own `uv.lock`; a rehearsal sets it so a synthetic cache can
 be proved `ok`, `wheels_missing` and `wheels_mismatched` without acquiring any
 package.
+
+**Prepare the wheelhouse.** The preparation list is the verifier's own
+compatibility result, not a hand-rolled filename filter. The module prints it as
+one JSON document (`mkobi.wheelhouse-plan/v1`) and acquires nothing:
+
+```bash
+# The preparation list is the verifier's own compatibility result: the locked wheels
+# selected by the pinned interpreter's tag set, plus the two pinned build tools. The
+# preflight and the digest check consume the same result, so they cannot disagree.
+uv run python -m tests.dashboard_packages.theiss_installed_release_check --wheelhouse-plan
+```
+
+The chosen interpreter's tag set is what decides the list, so run the plan with the
+**verifier interpreter** — the tools image's `/app/.venv/bin/python`, not whatever
+`uv run` resolves on the host. A host interpreter (for example Python 3.14 on a
+developer machine) has a different `sys_tags()` and would publish a different list
+than the one the offline check actually consumes.
+
+The document's `requirements` are exactly `locked_wheels + toolchain`: the locked
+wheels the pinned `cp312` interpreter can install (the same selection
+`preflight_wheelhouse` and `verify_wheelhouse_digests` consume through
+`parse_lock_wheels`), followed by the two pinned build tools **`setuptools==84.2.1`**
+and **`wheel==0.48.0`** (the project's `build-system.requires`, pinned here because
+they are not candidate distributions in `uv.lock`). A wheelhouse prepared from
+`requirements` holds every wheel the offline run needs: the locked-wheel selection,
+which is exactly what `preflight_wheelhouse` and `verify_wheelhouse_digests` consume
+through `parse_lock_wheels`, plus the two build tools the isolated build installs
+from the same wheelhouse. Preparation and verification therefore read one
+compatibility result and cannot disagree about the locked wheels. When the lock is
+missing or selects no wheel, the command emits a refused document with
+`"codes": ["lock_unusable"]` and exits `2`; it spawns no subprocess and touches no
+wheelhouse.
 
 The command prints the sanitised report through the module logger and exits `0`
 only when every stage is `ok`; `2` means the configuration was refused (no
@@ -1185,6 +1230,80 @@ the operator's file.
 Candidate provisioning and authorization remain with Codex; this command
 verifies only what an operator supplies.
 
+### Verifier and candidate identities
+
+The offline wheel preflight, the bootstrap command and the candidate it grades are
+**separate** identities. They are recorded separately here and never confused: the
+verifier is the harness that does the checking, the candidate is the release under
+check.
+
+**Verifier (infrastructure).** The **verifier revision** is the revision of the
+checkout that **ships this check** — the commit that contains
+`tests/dashboard_packages/theiss_installed_release_check.py` with the
+tag-intersection predicate and the executable scratch mount. It is resolved at run
+time (`git rev-parse HEAD` in the verifier checkout) and recorded in that run's
+evidence; this document does **not** pin a revision number, because a revision is
+a property of one run, not of the recipe. Do not read a repair-record commit id
+(nor any other id that predates this check) as the verifier revision.
+
+The tools image is the derived build the invocation pins; the upstream `python`
+base digest is not it (it carries no `/app/.venv`).
+
+| Verifier identity | How it is recorded |
+|---|---|
+| Verifier revision | `git rev-parse HEAD` in the verifier checkout; written to the run record |
+| Tools image (content id) | `docker image inspect --format '{{.Id}}'`; the value the bootstrap pins |
+| Tools interpreter | `python -V` and `platform.machine()` inside the tools image |
+| Tools base `FROM` | the image's Dockerfile `FROM` line — the base only, **not** the verifier |
+| Build toolchain versions and hashes | the two pinned tools and their wheel SHA-256 (table below), written to the run record |
+| Compatible wheelhouse manifest | one `filename` + `sha256` entry per wheel, written to the run record |
+
+**Candidate.** The pinned release the verifier grades. Its lock digest is the
+contract the wheelhouse preparation and the preflight both read.
+
+| Candidate identity | Value |
+|---|---|
+| Candidate id | `theiss-b07-d28dc1a3` |
+| Candidate revision | `d28dc1a3232f5c4c43e93eb0d916d0b3f4e48742` |
+| Lock | `uv.lock` sha256 `3fe1a9ffef47f69d17de3882af9df98ce5851dcf00fc323634dd7d8a91485171` |
+
+**Build toolchain.** The two build tools the isolated build installs from the
+wheelhouse (the project's `build-system.requires`, pinned because they are not
+candidate distributions in `uv.lock`). `BUILD_TOOLCHAIN` in the module is the one
+source for the versions; the hashes below are the registry digests the wheelhouse
+preparation records.
+
+| Tool | Version | Wheel sha256 |
+|---|---|---|
+| `setuptools` | `84.2.1` | `ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2` |
+| `wheel` | `0.48.0` | `3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab` |
+
+**The compatible wheelhouse.** It must be prepared from the module's own
+preparation list (`--wheelhouse-plan`) and recorded as a **manifest**: one entry per
+wheel, `filename` plus `sha256`. A wheelhouse prepared from `requirements` is
+complete by construction, so the preflight, the digest check and the preparation
+list consume one compatibility result and cannot disagree.
+
+**Where each identity is recorded.** The evidence document
+(`mkobi.installed-release-evidence/v1`) carries the **candidate** identity only —
+`identity.artifact_id`, `identity.wheel_sha256`, `identity.version`,
+`identity.distribution` and `identity.resource_sha256`. Its schema is unchanged: it
+is a statement about the artefact under check, and adding verifier fields to it
+would let a consumer mistake infrastructure for the candidate.
+
+The **verifier** identity travels beside it, in the run record under the evidence
+root of the invocation (`.ai/tmp/theiss-b07/<candidate-id>/<new-invocation-dir>/`):
+the verifier revision, the tools image content id, the build-toolchain versions and
+hashes, and the compatible-wheelhouse manifest. The record is written by the
+operator from the commands in the table above; the check never emits it, because
+the running process cannot know the image it was started in.
+
+**The rerun procedure.** A rerun stages an **owned** checkout of `d28dc1a3`, overlays
+**only** the verifier files under `tests/` from the accepted repair, and verifies
+that the packaged build inputs (`pyproject.toml`, `README.md`, `src/mkobi`,
+`uv.lock`) are **byte-identical** to `d28dc1a3`. Both prior evidence directories are
+preserved; a shared path is never recursively deleted. The rerun result is recorded
+after the run; it is not asserted here.
 
 ### Worker sizing run is a bounded, manifest-validated CLI
 
