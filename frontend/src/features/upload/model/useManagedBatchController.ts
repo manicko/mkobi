@@ -41,6 +41,7 @@ import type {
   DashboardPackageDataState,
 } from '../../../shared/types/ingestionBatch.types'
 import {
+  ErrorCode,
   IngestionBatchStatus,
   IngestionMemberStatus,
   PackageDataStatus,
@@ -831,9 +832,6 @@ const WORKER_BATCH_STATES: readonly string[] = Object.freeze([
   IngestionBatchStatus.AWAITING_CONFIRMATION,
   IngestionBatchStatus.PUBLISHING,
   IngestionBatchStatus.COMPLETED,
-  // A `failed` batch is written through the worker's own execution token, so
-  // the batch status itself proves the claim even when no member progressed.
-  IngestionBatchStatus.FAILED,
 ])
 
 /**
@@ -844,12 +842,26 @@ const WORKER_BATCH_STATES: readonly string[] = Object.freeze([
  * client's own finalize produces them, so they say nothing about the worker.
  * `cancelled`/`expired` do not qualify either: a bare terminal outcome is not
  * evidence about one particular lost write.
+ *
+ * Terminal `failed` needs its own rule. The batch status alone is NOT proof:
+ * `revoke_and_redeliver` retires a batch at the attempt limit with no error
+ * (a reaper), and the reconciliation service fails one on a delivery identity
+ * mismatch (`INVALID_TRANSITION`); neither is worker processing. Only the
+ * worker's own path writes a failure with a processing code, so a present error
+ * other than `INVALID_TRANSITION` proves it — as does any preparation evidence.
  */
 function provesWorkerProcessing(batch: BatchStatus): boolean {
   if (WORKER_BATCH_STATES.includes(batch.status)) return true
   if (batch.prepared_members > 0) return true
   if (batch.result !== null) return true
-  return batch.members.some((member) => WORKER_MEMBER_STATES.includes(member.status))
+  if (batch.members.some((member) => WORKER_MEMBER_STATES.includes(member.status))) return true
+  return batch.status === IngestionBatchStatus.FAILED && isWorkerFailure(batch.error)
+}
+
+/** Whether a terminal failure carries the worker's own processing code. */
+function isWorkerFailure(failure: BatchStatus['error']): boolean {
+  if (failure === null) return false
+  return failure.code !== ErrorCode.INVALID_TRANSITION
 }
 
 function refusal(reason: ManagedBatchRefusalReason): ManagedBatchCommandResult {

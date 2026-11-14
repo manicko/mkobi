@@ -242,4 +242,81 @@ codex_review:
 #   storage-failure conservatism) plus the UI warning removal.
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# predicate_correction — 2026-11-14, DeepSeek V4.1 Flash (after 36e6a517)
+#
+# The settlement predicate in 36e6a517 was wrong for terminal `failed`: it
+# listed FAILED in WORKER_BATCH_STATES, claiming a failed batch is written
+# through the worker's execution token. That claim is FALSE and is corrected
+# here. Corrected predicate `provesWorkerProcessing(batch)`, ANY of:
+#   1. batch.status in { preparing, awaiting_confirmation, publishing,
+#      completed }
+#   2. batch.prepared_members > 0
+#   3. batch.result !== null
+#   4. any member.status in { preparing, prepared, completed }
+#   5. batch.status === failed AND error !== null AND
+#      error.code !== INVALID_TRANSITION
+# `cancelled` and `expired` remain non-evidence. `queued`/`admitting` remain
+# non-evidence (the client's own finalize produces them).
+#
+# Backend evidence for each branch (read at HEAD, src/mkobi):
+#   - Branch 5 is the ONLY worker signal for `failed`. The worker's own path
+#     (workers/ingestion_batch_worker.py:451-463) requires
+#     batch.execution_token == claim.token and always writes a BatchFailure
+#     (exc.code when an AppException, otherwise PROCESSING_FAILED).
+#   - `failed` + error === null is a REAPER outcome, not worker processing:
+#     db/repositories/ingestion_batch_repo.py::revoke_and_redeliver:557-564
+#     sets State.FAILED when attempts >= max_attempts with no error at all.
+#   - `failed` + INVALID_TRANSITION is SERVER bookkeeping:
+#     services/ingestion_batch_reconciliation.py:258-268 calls repo.fail with
+#     BatchFailure(code=ErrorCode.INVALID_TRANSITION,
+#     detail="Managed batch delivery identity mismatch").
+#   - Why status alone cannot prove it: repo._terminal:515-520 applies the
+#     lease predicate only when observation.token is not None, so a tokenless
+#     observation can set FAILED. A bare `failed` is therefore not evidence.
+#   - Branches 1-4 are worker-only state (PREPARING requires the worker claim;
+#     PREPARED/member COMPLETED require worker preparation; result requires
+#     complete_publication).
+# Unchanged by this correction: settlement ordering (persist-clear first, then
+# release admission.ambiguous, both holds on storage failure), the `finalize`
+# + known-batch preconditions, the read budget, the no-replay guarantee,
+# readReconciliationAvailable/canRefresh, transfer counts (117) and
+# .ai/plans/**.
+#
+# Files changed (this correction):
+#   frontend/src/features/upload/model/useManagedBatchController.ts
+#     - FAILED removed from WORKER_BATCH_STATES
+#     - new isWorkerFailure(): error present and not INVALID_TRANSITION
+#     - provesWorkerProcessing(): terminal-failure branch added
+#     - comments rewritten to the real backend semantics
+#     - ErrorCode added to the shared enums import
+#   frontend/src/features/upload/model/__tests__/managedBatchObservation.test.ts
+#     - new positive: FAILED + PROCESSING_FAILED, prepared_members 0 settles
+#     - new negative: FAILED + error null (reaper) keeps both holds
+#     - new negative: FAILED + INVALID_TRANSITION keeps both holds
+#     - corrected the stale "worker-token gated" comment on the existing case
+#
+# Pre-fix failure evidence (run against 36e6a517's predicate, tests first):
+#   2 failed | 12 passed | 24 skipped in the `read-only recovery` describe.
+#     - "keeps a lost finalize unresolved for a reaper FAILED with no error"
+#       -> AssertionError: expected false to be true   (uncertain was cleared)
+#     - "keeps a lost finalize unresolved for a server-side INVALID_TRANSITION
+#       failure" -> AssertionError: expected false to be true (cleared)
+#   The positive worker-code case passed pre-fix only by accident; it was
+#   confirmed load-bearing by mutation (isWorkerFailure forced to `true` fails
+#   the INVALID_TRANSITION case: 38 tests, 1 failed). Controller restored.
+#
+# Exact check results (final):
+#   managedBatchObservation.test.ts
+#     -> Test Files 1 passed (1); Tests 38 passed (38)   (1.83 s)
+#   BatchProgress.test.tsx + managedBatchObservation.test.ts
+#     -> Test Files 2 passed (2); Tests 67 passed (67)   (2.58 s)
+#   npm run lint  (frontend/, eslint .)  -> exit 0, no diagnostics
+#   npm run build (frontend/, tsc -b && vite build) -> built in 4.96 s, no errors
+#
+# outstanding: unchanged from settlement_rework_completion — the Codex-owned
+#   live dropped-202 browser evidence was NOT produced and is NOT claimed.
+# ---------------------------------------------------------------------------
+
+
 

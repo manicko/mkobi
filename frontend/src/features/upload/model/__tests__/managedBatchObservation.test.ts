@@ -802,13 +802,99 @@ describe('read-only recovery of an unconfirmed write', { timeout: SUITE_TIMEOUT_
 
     const snapshot = lane.getSnapshot()
     expect(snapshot.view).toMatchObject({ ok: true, status: IngestionBatchStatus.FAILED, terminal: true })
-    // Batch `failed` is worker-token gated, so the accepted status proves the
-    // worker processed this batch and the finalize is no longer unresolved.
+    // `failed` alone is not proof: this one carries the worker's own failure
+    // code, so the finalize is no longer unresolved.
     expect(snapshot.uncertain).toBe(false)
     expect(snapshot.readReconciliationAvailable).toBe(false)
     expect(snapshot.observation.uncertainReadsRemaining).toBe(OBSERVATION_LIMITS.uncertainReads - 1)
     expect(api.calls).toEqual(['create', 'upload', 'finalize', 'getStatus'])
     expect(resolvedIntent()).toBeNull()
+  })
+
+  it('settles a lost finalize on a terminal FAILED carrying only a worker error code', async () => {
+    // The invalid-date worker shape: the worker failed while reading rows, so no
+    // member ever reached preparation and the batch carries the worker's code.
+    const api = lostFinalizePort()
+    const { lane } = createLane({ api })
+    lane.setFiles([csv('part.csv')])
+    await expect(lane.start(REVISION())).resolves.toMatchObject({ ok: false })
+
+    const recovery = lane.refreshStatus(REVISION())
+    await settle()
+    api.reads[0].answer({
+      kind: 'resolve',
+      value: status({
+        id: BATCH_ID,
+        status: IngestionBatchStatus.FAILED,
+        progress: 25,
+        uploaded_members: 1,
+        prepared_members: 0,
+        members: [member({ id: 'm-0', ordinal: 0, status: IngestionMemberStatus.UPLOADED })],
+        error: { code: 'PROCESSING_FAILED', detail: 'Managed batch could not be processed' },
+      }),
+    })
+    await expect(recovery).resolves.toMatchObject({ ok: true })
+
+    // No preparation evidence at all: the error field is the only signal, and a
+    // worker-written failure is exactly what the settlement requires.
+    expect(lane.getSnapshot().uncertain).toBe(false)
+    expect(resolvedIntent()).toBeNull()
+  })
+
+  it('keeps a lost finalize unresolved for a reaper FAILED with no error', async () => {
+    // `revoke_and_redeliver` retires a batch at the attempt limit with NO error:
+    // a reaper outcome, never evidence that the worker processed this batch.
+    const api = lostFinalizePort()
+    const { lane } = createLane({ api })
+    lane.setFiles([csv('part.csv')])
+    await expect(lane.start(REVISION())).resolves.toMatchObject({ ok: false })
+
+    const recovery = lane.refreshStatus(REVISION())
+    await settle()
+    api.reads[0].answer({
+      kind: 'resolve',
+      value: status({
+        id: BATCH_ID,
+        status: IngestionBatchStatus.FAILED,
+        progress: 10,
+        uploaded_members: 1,
+        prepared_members: 0,
+        members: [member({ id: 'm-0', ordinal: 0, status: IngestionMemberStatus.UPLOADED })],
+        error: null,
+      }),
+    })
+    await expect(recovery).resolves.toMatchObject({ ok: true })
+
+    expect(lane.getSnapshot().uncertain).toBe(true)
+    expect(resolvedIntent()).toMatchObject({ finalize: true })
+  })
+
+  it('keeps a lost finalize unresolved for a server-side INVALID_TRANSITION failure', async () => {
+    // The reconciliation service fails a batch on a delivery identity mismatch;
+    // that is server bookkeeping, not worker processing of this finalize.
+    const api = lostFinalizePort()
+    const { lane } = createLane({ api })
+    lane.setFiles([csv('part.csv')])
+    await expect(lane.start(REVISION())).resolves.toMatchObject({ ok: false })
+
+    const recovery = lane.refreshStatus(REVISION())
+    await settle()
+    api.reads[0].answer({
+      kind: 'resolve',
+      value: status({
+        id: BATCH_ID,
+        status: IngestionBatchStatus.FAILED,
+        progress: 10,
+        uploaded_members: 1,
+        prepared_members: 0,
+        members: [member({ id: 'm-0', ordinal: 0, status: IngestionMemberStatus.UPLOADED })],
+        error: { code: 'INVALID_TRANSITION', detail: 'Managed batch delivery identity mismatch' },
+      }),
+    })
+    await expect(recovery).resolves.toMatchObject({ ok: true })
+
+    expect(lane.getSnapshot().uncertain).toBe(true)
+    expect(resolvedIntent()).toMatchObject({ finalize: true })
   })
 
   it('settles a lost finalize on a non-terminal status that proves worker preparation', async () => {
