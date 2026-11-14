@@ -57,5 +57,4 @@ alwaysApply: true
 18. **Agent-First / API Parity Rule**
     Every user-facing action must be accessible programmatically via an API, CLI, or callable function, sharing the same business logic as the UI. All filters, sorting, pagination, and search must be testable without browser automation. 
 
-19. **Roadmap Alignment and Batch Validation**
-    Before dispatch, link each new roadmap task to an existing milestone with `roadmap_milestone` in its YAML and list the task under that milestone. The task's acceptance criteria must identify the evidence it contributes. Update the roadmap first when the task changes its scope. After validating each batch, Codex updates the affected milestones, blockers, next actions and evidence before dispatching more work. Count a milestone toward progress once its outcome passes acceptance. The [Theiss roadmap](.ai/plans/codex/theiss-roadmap.md) owns current milestone status.
+
