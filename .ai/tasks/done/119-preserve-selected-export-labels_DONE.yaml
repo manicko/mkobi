@@ -2,15 +2,15 @@ id: '119'
 title: Preserve selected category and audience labels in managed export
 roadmap_milestone: DV2-4
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md
 source_section: Export gate follow-up
 codex_review:
-  verdict: changes_required
-  evidence: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#task-119-first-review
-  remaining: Bind display option labels to the accepted generation and request scope. Prove stale labels are ignored and a valid opaque ID without label evidence stays unavailable.
+  verdict: accepted
+  revision: d28dc1a3
+  evidence: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#task-119-acceptance-and-integrated-candidate
 description: >-
   Production PDF and PNG snapshots replace selected labels with control names.
   With Cat Export Zero and A20-54 selected, the PDF context prints

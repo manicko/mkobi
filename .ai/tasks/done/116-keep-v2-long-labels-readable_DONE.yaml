@@ -2,7 +2,12 @@ id: '116'
 title: Keep V2 duration and scatter labels readable on narrow screens
 roadmap_milestone: DV2-3-VERIFY
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
+codex_acceptance:
+  verdict: accepted
+  revision: 76f07579
+  evidence: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#rail-acceptance-on-76f07579
+  result: Both fixtures rendered numeric rails without label collisions at 390x844 and 1920x1080. AWW 80 was visible, native hover passed, and the actual dashboard PDF page 11 retained the ticks and complete point labels.
 rail_codex_review:
   verdict: reopened
   revision: 62b24336

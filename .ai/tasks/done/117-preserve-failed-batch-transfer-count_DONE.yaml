@@ -2,7 +2,7 @@ id: '117'
 title: Preserve the server's transferred-file count after preparation fails
 roadmap_milestone: B06
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: high
 depends_on: ['115']
 source_reference: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#task-116-browser-review
@@ -81,5 +81,7 @@ evidence_addendum:
         Not produced by the implementor. Live staged/browser evidence is Codex-owned
         per roadmap 53 P5; only focused UI assertions, lint and build were produced here.
 validate_gate:
-  status: pending
-  note: Awaiting Codex review and the live B06 evidence listed under outstanding.
+  status: accepted
+  revision: cea3ab7d
+  evidence: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#batch-116118-recheck
+  note: Browser showed 1 of 1 both while queued and after failure. Owned database confirmed null result, publication revision 2 and reset epoch 0 after the failures.

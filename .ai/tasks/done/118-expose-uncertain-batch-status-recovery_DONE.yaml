@@ -2,7 +2,12 @@ id: '118'
 title: Expose read-only recovery for an unconfirmed batch write
 roadmap_milestone: B06
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
+latest_codex_review:
+  verdict: accepted
+  revision: e2643364
+  evidence: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#caption-and-finalize-retest
+  result: One finalize returned 202 upstream. After the proxy dropped the response, Refresh recovered the terminal failure, cleared the warning and restored Reset. Reopening the dialog kept the warning cleared. Reset succeeded on the same origin.
 priority: high
 depends_on: ['115', '117']
 source_reference: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#task-116-browser-review

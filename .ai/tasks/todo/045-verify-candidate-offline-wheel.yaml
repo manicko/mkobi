@@ -3,13 +3,13 @@ title: Verify the pinned B07 wheel in an offline environment
 roadmap_milestone: B07
 type: verification
 executor: DeepSeek V4.1 Flash
-status: blocked
-blocked_by: ['097']
+status: pending
 priority: high
 depends_on: ['030', '035', '065', '086', '095', '097']
 verifies: ['030', '035']
 source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
 source_section: Dispatch and ownership
+candidate_authorization: .ai/plans/codex/49-b07-approval-readiness.md#approved-b07-verification-run
 description: Produce the installed-wheel half of G-INSTALLED evidence.
 verification_steps:
   - Read the approved B07 run authorization from 097. Prepare the operator-owned wheelhouse from the approved package source or artifact cache for the candidate lock and interpreter. Keep downloads within the approved access and the subsequent check offline.
