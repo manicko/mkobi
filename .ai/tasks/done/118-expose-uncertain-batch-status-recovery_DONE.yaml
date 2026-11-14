@@ -1,0 +1,130 @@
+id: '118'
+title: Expose read-only recovery for an unconfirmed batch write
+roadmap_milestone: B06
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['115']
+source_reference: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#task-116-browser-review
+description: After a lost finalize response, BatchProgress advises Refresh but hides it. The controller already supports bounded read-only reconciliation for an owned batch ID.
+files:
+  - path: frontend/src/features/upload/ui/BatchProgress.tsx
+    targets: [UnknownWrite, BatchProgress]
+  - path: frontend/src/features/upload/model/useManagedBatchController.ts
+    targets: [readAdmission, refreshStatus]
+  - path: frontend/src/features/upload/__tests__/BatchProgress.test.tsx
+  - path: frontend/src/features/upload/model/__tests__/managedBatchObservation.test.ts
+changes:
+  - Use the controller's existing refresh admission and budget to expose a truthful Refresh status action while an authorized known batch is uncertain and the visible surface can reconcile. Derive eligibility from the controller if the current snapshot lacks it. Keep the action read-only and preserve authority, observation limits and disabled mutations. Explain the unresolved state when no batch ID or read budget exists.
+  - Keep transfer counts outside this task. Coordinate the shared UI and test files with 117 using separate hunks and file-scoped review before integrating.
+acceptance_criteria:
+  - On a staged upload, forward finalize once, drop its HTTP 202 response and refresh from the live browser. Record one finalize and read-only status recovery through the real API. Verify the terminal status becomes visible and no write replays.
+  - Cover owned uncertain state, unknown create without an ID, exhausted read budget, and revoked or hidden views. Keep Load, Cancel and Start unavailable while unresolved. Record B06 evidence and run focused UI and controller tests.
+
+# ---------------------------------------------------------------------------
+# Addendum — implementation record (DeepSeek V4.1 Flash, 2026-11-14)
+#
+# Predecessor: 117 committed at 9d81aac6. `TransferredMilestone` and the
+# transfer-count rendering were NOT touched (117 boundary, settled).
+#
+# Design ruling P1 was followed literally: a controller-derived snapshot field,
+# not a UI-only predicate.
+#
+# The field `ManagedBatchSnapshot.readReconciliationAvailable: boolean` is
+# computed in `buildSnapshot` by `isReadReconciliationAvailable()`, which is a
+# PURE predicate placed beside `uncertainRemaining()` in the same lane-state
+# position as `readAdmission`. It does NOT call `readAdmission`.
+#
+# Exact truth conditions (ALL must hold; otherwise false):
+#   1. state.disposed === false
+#   2. state.revoked === false
+#   3. isAuthorityCurrent() === true
+#   4. state.inFlight === null || isReadInFlight()
+#   5. state.batchId !== null                  (known owned id)
+#   6. observation.visible === true
+#   7. NOT (state.view?.ok === true && state.view.terminal === true)
+#         (only a PRESENT terminal view is refused; a null view with a known
+#          id stays readable, exactly as readAdmission does)
+#   8. uncertainRemaining() > 0
+#
+# UI consumption: `UnknownWrite` states whether a read is available and why it
+# is not; the action row shows Refresh when the controller-derived field is
+# true, and the click calls the existing `controller.refreshStatus(rev)`.
+# `readAdmission` and `refreshStatus` semantics are UNCHANGED; no mutation was
+# added; Load / Cancel / Start stay unavailable while the write is unresolved
+# (`canCancel`/`canLoad` still require `!snapshot.uncertain`, `start` is refused
+# by `ambiguityRefusal`).
+#
+# Files changed:
+#   frontend/src/features/upload/model/useManagedBatchController.ts
+#     - ManagedBatchSnapshot.readReconciliationAvailable (documented field)
+#     - isReadReconciliationAvailable() (pure predicate)
+#     - buildSnapshot() publishes the field
+#   frontend/src/features/upload/ui/BatchProgress.tsx
+#     - UnknownWrite: distinct no-id / no-budget / actionable messages
+#     - BatchProgress: canRefresh derives from the controller field
+#   frontend/src/features/upload/__tests__/BatchProgress.test.tsx
+#     - fixture gains a coherent default (true for an owned, visible,
+#       non-terminal lane with budget; false stated explicitly where not)
+#     - new describe "read-only recovery of an unconfirmed write" (7 cases)
+#   frontend/src/features/upload/model/__tests__/managedBatchObservation.test.ts
+#     - new describe "read-only recovery of an unconfirmed write" (5 cases,
+#       real controller)
+#   frontend/src/features/upload/__tests__/ManagedBatchUploadModal.test.tsx
+#     - snapshot fixture default for the new required field (mechanical)
+#   frontend/src/features/dashboards/__tests__/managedDashboardActions.test.tsx
+#     - idle snapshot fixture field set to false (mechanical)
+#
+# Pre-fix failure evidence (tests written FIRST, run against HEAD 9d81aac6):
+#   - `BatchProgress.test.tsx`: 4 failed / 23 passed. Failures:
+#       * actionable Refresh for owned uncertain batch (known id + budget):
+#         "Unable to find an accessible element with the role "button" and
+#         name /refresh status/i"
+#       * "offers no write beside the recovery action": same missing Refresh
+#       * "offers no load or cancel ... without its own view": same missing
+#         Refresh (and the row was absent entirely)
+#       * "explains an owned uncertain batch with no read budget left":
+#         "Unable to find an element with the text: /no status read can
+#         reconcile it right now/i" (old copy said "reconciled by reading the
+#         server")
+#   - `managedBatchObservation.test.ts`: 5 failed / 24 passed. Failures:
+#       * "expected to match object { uncertain: false, ...(2) }" — the new
+#         field is absent (undefined)
+#       * "expected undefined to be true" / "expected undefined to be false" —
+#         field absent before any write and on the recovery path
+#       * "Cannot read properties of undefined (reading 'answer')" in the
+#         lost-finalize cases, caused by the same absent field short-circuiting
+#         the scenario setup.
+#   Load-bearing check: disabling the UI wiring (canRefresh forced false) fails
+#   5 UI cases; publishing constant `false` from the controller fails 4
+#   controller cases. Both files were then restored byte-for-byte.
+#
+# Exact check results (final):
+#   npm --prefix frontend run test -- --coverage.enabled=false \
+#     src/features/upload/__tests__/BatchProgress.test.tsx
+#     -> Test Files 1 passed (1); Tests 27 passed (27)   (2.78 s)
+#   npm --prefix frontend run test -- --coverage.enabled=false \
+#     src/features/upload/model/__tests__/managedBatchObservation.test.ts
+#     -> Test Files 1 passed (1); Tests 29 passed (29)   (1.73 s)
+#   npm --prefix frontend run test -- --coverage.enabled=false \
+#     <both files>
+#     -> Test Files 2 passed (2); Tests 56 passed (56)   (2.65 s)
+#   npm --prefix frontend run lint  (eslint .)  -> exit 0, no diagnostics
+#   npm --prefix frontend run build (tsc -b && vite build) -> built, no errors
+#   Adjacent suites re-run after the fixture change:
+#     ManagedBatchUploadModal.test.tsx + managedDashboardActions.test.tsx
+#     -> Test Files 2 passed (2); Tests 44 passed (44)
+#
+# outstanding:
+#   NOT produced and NOT claimed — Codex-owned live staged evidence (P5):
+#   a staged upload where one finalize is forwarded and its HTTP 202 is
+#   dropped, read-only recovery performed through the real API from the live
+#   browser, the terminal status becoming visible, and no write replaying.
+#   This implementor produced only the in-repo substitutes: a real-controller
+#   lost-finalize unit scenario (`api.finalize` rejects as a dropped answer ->
+#   `uncertain === true`, `finalize` called exactly once, `refreshStatus`
+#   spends one budget unit, terminal view published, no write replayed) and
+#   the focused UI assertions. The live browser/staged artifact remains
+#   outstanding for the B06 gate.
+# ---------------------------------------------------------------------------
+

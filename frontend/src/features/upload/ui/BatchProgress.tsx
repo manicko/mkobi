@@ -260,7 +260,9 @@ function TransportUnknown({ observation }: { observation: ManagedBatchObservatio
  * A dispatched write whose outcome was never observed.
  *
  * An unacknowledged create has no batch id at all, so the region says exactly
- * that instead of naming a batch, and never offers a replay.
+ * that instead of naming a batch, and never offers a replay. An owned batch
+ * whose id is known can still be read, so the message says whether one
+ * read-only status read is available right now or why it is not.
  */
 function UnknownWrite({
   snapshot,
@@ -271,13 +273,26 @@ function UnknownWrite({
 }) {
   if (!snapshot.uncertain) return null
   const unknownCreate = intent?.kind === 'current' && intent.uncertain.create !== null
+  if (snapshot.batchId === null || unknownCreate) {
+    return (
+      <Alert severity="warning">
+        {'The upload could not confirm whether this batch was created. No batch was observed, ' +
+          'so nothing was sent again; no status read can reconcile it because no batch id was received.'}
+      </Alert>
+    )
+  }
+  if (!snapshot.readReconciliationAvailable) {
+    return (
+      <Alert severity="warning">
+        {'The last request was sent without a confirmed answer, so its outcome is unknown. ' +
+          'Nothing was sent again; no status read can reconcile it right now, so check back later or start a new upload.'}
+      </Alert>
+    )
+  }
   return (
     <Alert severity="warning">
-      {snapshot.batchId === null || unknownCreate
-        ? 'The upload could not confirm whether this batch was created. No batch was observed, ' +
-          'so nothing was sent again; the outcome is reconciled by reading the server.'
-        : 'The last request was sent without a confirmed answer, so its outcome is unknown. ' +
-          'Nothing was sent again; refresh to read the server.'}
+      {'The last request was sent without a confirmed answer, so its outcome is unknown. ' +
+        'Nothing was sent again; refresh to read the server.'}
     </Alert>
   )
 }
@@ -327,12 +342,15 @@ export function BatchProgress({ controller, readWriteIntent }: BatchProgressProp
   const serverProgressKnown = view !== null &&
     !(view.transfer.mode === 'unestablished' && view.result === null)
   const serverPercent = serverProgressKnown ? view.server.percent : null
-  const canRefresh = view !== null &&
-    !snapshot.disposed &&
-    !snapshot.revoked &&
-    !isBatchTerminal(view.status) &&
-    !snapshot.uncertain &&
-    snapshot.phase === 'observing'
+  // A read-only Refresh is offered whenever the controller says one is
+  // admissible. While a write is unresolved that is the recovery action; every
+  // mutation (Load, Cancel, a start) stays frozen by the same state.
+  const canRefresh = snapshot.readReconciliationAvailable &&
+    (snapshot.uncertain || (
+      view !== null &&
+      !isBatchTerminal(view.status) &&
+      snapshot.phase === 'observing'
+    ))
   const canCancel = view !== null &&
     view.stopEnabled &&
     !snapshot.disposed &&

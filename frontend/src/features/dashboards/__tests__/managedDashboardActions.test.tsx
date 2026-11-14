@@ -111,7 +111,9 @@ function idleSnapshot(): ManagedBatchSnapshot {
   return {
     actorId: 'actor-1', dashboardId: 'dashboard-1', sessionRevision: 1, phase: 'idle',
     draft: [], batchId: null, view: null, fault: null, progress: {}, visible: true, epoch: 0,
-    transfer: [], uncertain: false, overlap: null, disposed: false, revoked: false,
+    // An idle lane owns no batch id, so no read-only reconciliation is available.
+    transfer: [], uncertain: false, readReconciliationAvailable: false, overlap: null,
+    disposed: false, revoked: false,
     observation: { active: false, signal: null, retries: 0, reads: 0, stop: null, uncertainReadsRemaining: 0 },
   }
 }

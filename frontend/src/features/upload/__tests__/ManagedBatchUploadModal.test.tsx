@@ -118,6 +118,11 @@ function snapshot(overrides: Partial<ManagedBatchSnapshot> = {}): ManagedBatchSn
     epoch: 0,
     transfer: [],
     uncertain: false,
+    // Derived from this fixture's own lane shape: only a known, owned, visible,
+    // non-terminal batch with a read budget left may be read back. A case that
+    // models an unavailable read states it explicitly.
+    readReconciliationAvailable: overrides.readReconciliationAvailable ??
+      (overrides.batchId != null && overrides.visible !== false),
     overlap: null,
     disposed: false,
     revoked: false,

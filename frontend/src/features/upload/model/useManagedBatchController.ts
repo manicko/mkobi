@@ -427,6 +427,19 @@ export interface ManagedBatchSnapshot {
    * the Load fence; it never authorizes a write on its own.
    */
   readonly overlap: BatchOverlapView | null
+  /**
+   * Whether ONE read-only status read may dispatch right now for this lane.
+   *
+   * This is the reconciliation affordance of an unconfirmed write, derived by
+   * the controller from the same lane state {@link readAdmission} reads (never
+   * a bypass of it): the lane is neither disposed nor revoked, its authority is
+   * current, it owns a known batch id, its surface is visible, the batch is not
+   * present terminal history, no write holds the busy slot, and the finite
+   * unknown-write budget has a read left. A surface shows its recovery action
+   * from this field alone, so a read-only path needs no duplicated admission
+   * logic; the command still re-admits and may refuse.
+   */
+  readonly readReconciliationAvailable: boolean
   readonly disposed: boolean
   readonly revoked: boolean
 }
@@ -913,6 +926,26 @@ export function createManagedBatchController(
     })
   }
 
+  /**
+   * Whether one read-only reconciliation read is admissible right now.
+   *
+   * Mirrors {@link readAdmission} for the `refresh` caller as a pure predicate
+   * instead of calling it: a write holding the busy slot blocks the read, a read
+   * already in flight does not. Only a PRESENT terminal view is refused — a
+   * known batch that was never observed is still readable.
+   */
+  function isReadReconciliationAvailable(): boolean {
+    if (state.disposed) return false
+    if (state.revoked) return false
+    if (!isAuthorityCurrent()) return false
+    if (state.inFlight && !isReadInFlight()) return false
+    if (state.batchId === null) return false
+    if (!observation.visible) return false
+    const current = state.view
+    if (current?.ok === true && current.terminal) return false
+    return uncertainRemaining() > 0
+  }
+
   function buildSnapshot(): ManagedBatchSnapshot {
     return Object.freeze({
       actorId: identity.actorId,
@@ -929,6 +962,7 @@ export function createManagedBatchController(
       epoch: state.epoch,
       transfer: state.transfer,
       uncertain: admission.ambiguous !== null,
+      readReconciliationAvailable: isReadReconciliationAvailable(),
       overlap: state.overlap,
       disposed: state.disposed,
       revoked: state.revoked,

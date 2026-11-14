@@ -136,6 +136,10 @@ function snapshot(overrides: Partial<ManagedBatchSnapshot> = {}): ManagedBatchSn
     epoch: 1,
     transfer: [],
     uncertain: false,
+    // The coherent default for this fixture: an owned, visible, non-terminal
+    // lane with a full read budget may read. A case that models a lane which
+    // cannot read states `readReconciliationAvailable: false` itself.
+    readReconciliationAvailable: true,
     overlap: null,
     disposed: false,
     revoked: false,
@@ -791,6 +795,7 @@ describe('offered actions', { timeout: SUITE_TIMEOUT_MS }, () => {
     const { controller } = createControllerDouble(snapshot({
       phase: 'revoked',
       revoked: true,
+      readReconciliationAvailable: false,
       observation: {
         active: false,
         signal: null,
@@ -805,6 +810,179 @@ describe('offered actions', { timeout: SUITE_TIMEOUT_MS }, () => {
     const region = screen.getByRole('region', { name: /batch progress/i })
     expect(within(region).getByText(/session changed/i)).toBeInTheDocument()
     expect(within(region).queryByRole('button')).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Read-only recovery of an unconfirmed write.
+//
+// The region offers exactly one read-only action while a dispatched write is
+// unresolved, and only when the controller's own derived availability says a
+// reconciliation read may dispatch. It never offers Load, Cancel or a replay,
+// and it explains why no reconciliation is available when one is not.
+// ---------------------------------------------------------------------------
+
+/** An owned batch whose finalize was dispatched without a proven answer. */
+function uncertainOwned(overrides: Partial<ManagedBatchSnapshot> = {}): ManagedBatchSnapshot {
+  return snapshot({
+    phase: 'finalizing',
+    uncertain: true,
+    readReconciliationAvailable: true,
+    observation: {
+      active: false,
+      signal: 'transport_unknown',
+      retries: 0,
+      reads: 1,
+      stop: null,
+      uncertainReadsRemaining: 3,
+    },
+    view: view({ status: IngestionBatchStatus.QUEUED, phase: 'queued', stopEnabled: true }),
+    ...overrides,
+  })
+}
+
+const UNKNOWN_CREATE_INTENT: BatchWriteIntentResolution = {
+  kind: 'current',
+  record: {
+    version: 1,
+    actorId: 'actor-1',
+    sessionRevision: 3,
+    dashboardId: DASHBOARD_ID,
+    known: { batchId: null, memberIds: ['d0', 'd1'], load: null },
+    stages: null,
+  },
+  pending: ['create'],
+  uncertain: {
+    create: { batchId: null, memberIds: ['d0', 'd1'] },
+    load: null,
+    clear: null,
+    upload: false,
+    finalize: false,
+    cancel: false,
+  },
+}
+
+describe('read-only recovery of an unconfirmed write', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('offers an actionable Refresh status for an owned uncertain batch with a known id and read budget', async () => {
+    const user = userEvent.setup()
+    const { controller, spies } = createControllerDouble(uncertainOwned({ sessionRevision: 12 }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByText(/its outcome is unknown/i)).toBeInTheDocument()
+    expect(within(region).getByText(/refresh to read the server/i)).toBeInTheDocument()
+
+    const refresh = within(region).getByRole('button', { name: /refresh status/i })
+    expect(refresh).toBeEnabled()
+    await user.click(refresh)
+
+    // The click is the controller's existing read-only command, never a replay.
+    expect(spies.refreshStatus).toHaveBeenCalledTimes(1)
+    expect(spies.refreshStatus).toHaveBeenCalledWith(12)
+    expect(spies.cancel).not.toHaveBeenCalled()
+    expect(spies.loadObservedWarning).not.toHaveBeenCalled()
+  })
+
+  it('offers no write beside the recovery action while the write is unresolved', () => {
+    // Even a view whose own flags would enable Stop or Load offers neither: the
+    // unresolved write is the leading freeze.
+    const { controller } = createControllerDouble(uncertainOwned({
+      view: view({
+        status: IngestionBatchStatus.AWAITING_CONFIRMATION,
+        phase: 'awaiting_confirmation',
+        stopEnabled: true,
+        loadEnabled: true,
+        load: { generation: 1, warning_revision: 2 },
+      }),
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByRole('button', { name: /refresh status/i })).toBeInTheDocument()
+    expect(within(region).queryByRole('button', { name: /^load$/i })).toBeNull()
+    expect(within(region).queryByRole('button', { name: /^cancel$/i })).toBeNull()
+    expect(within(region).queryByRole('button', { name: /retry|start/i })).toBeNull()
+  })
+
+  it('offers no load or cancel beside an uncertain batch without its own view', () => {
+    const { controller } = createControllerDouble(uncertainOwned({ view: null }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByRole('button', { name: /refresh status/i })).toBeInTheDocument()
+    expect(within(region).queryByRole('button', { name: /^load$/i })).toBeNull()
+    expect(within(region).queryByRole('button', { name: /^cancel$/i })).toBeNull()
+  })
+
+  it('explains an unknown create without a batch id instead of offering a read', () => {
+    const { controller, spies } = createControllerDouble(snapshot({
+      phase: 'draft',
+      batchId: null,
+      view: null,
+      uncertain: true,
+      readReconciliationAvailable: false,
+      observation: {
+        active: false,
+        signal: 'transport_unknown',
+        retries: 0,
+        reads: 0,
+        stop: null,
+        uncertainReadsRemaining: 3,
+      },
+    }))
+    renderProgress(controller, () => UNKNOWN_CREATE_INTENT)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByText(/could not confirm whether this batch was created/i)).toBeInTheDocument()
+    // No id names a batch to read: the surface says so and offers no read.
+    expect(within(region).getByText(/no batch was observed/i)).toBeInTheDocument()
+    expect(within(region).queryByRole('button', { name: /refresh status/i })).toBeNull()
+    expect(within(region).queryByRole('button')).toBeNull()
+    expect(spies.refreshStatus).not.toHaveBeenCalled()
+  })
+
+  it('explains an owned uncertain batch with no read budget left instead of offering a read', () => {
+    const { controller, spies } = createControllerDouble(uncertainOwned({
+      readReconciliationAvailable: false,
+      observation: {
+        active: false,
+        signal: 'transport_unknown',
+        retries: 0,
+        reads: 4,
+        stop: 'budget',
+        uncertainReadsRemaining: 0,
+      },
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByText(/its outcome is unknown/i)).toBeInTheDocument()
+    expect(within(region).getByText(/no status read can reconcile it right now/i)).toBeInTheDocument()
+    expect(within(region).queryByRole('button', { name: /refresh status/i })).toBeNull()
+    expect(within(region).queryByRole('button', { name: /^load$/i })).toBeNull()
+    expect(within(region).queryByRole('button', { name: /^cancel$/i })).toBeNull()
+    expect(spies.refreshStatus).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['revoked', { phase: 'revoked' as const, revoked: true }],
+    ['disposed', { phase: 'disposed' as const, disposed: true }],
+    ['hidden', { visible: false }],
+    ['terminal', { view: view({ status: IngestionBatchStatus.COMPLETED, server: { percent: 100, uploaded: 2, prepared: 2, total: 2 } }) }],
+  ])('offers no recovery read for a %s lane', (_label, overrides) => {
+    // The double states the controller's coherence: a lane that cannot read
+    // publishes `readReconciliationAvailable: false`.
+    const { controller, spies } = createControllerDouble(uncertainOwned({
+      readReconciliationAvailable: false,
+      ...overrides,
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).queryByRole('button', { name: /refresh status/i })).toBeNull()
+    expect(within(region).queryByRole('button', { name: /^load$/i })).toBeNull()
+    expect(within(region).queryByRole('button', { name: /^cancel$/i })).toBeNull()
+    expect(spies.refreshStatus).not.toHaveBeenCalled()
   })
 })
 

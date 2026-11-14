@@ -650,6 +650,159 @@ describe('bounded reconciliation', { timeout: SUITE_TIMEOUT_MS }, () => {
   })
 })
 
+// ---------------------------------------------------------------------------
+// The read-only recovery an unconfirmed batch write exposes to its surface.
+//
+// The snapshot publishes a derived availability beside the read budget, so a
+// surface never re-derives admission. A lost finalize is recovered by ONE
+// budgeted status read: no write is replayed and the terminal status becomes
+// visible.
+// ---------------------------------------------------------------------------
+
+describe('read-only recovery of an unconfirmed write', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('publishes no reconciliation availability before any write is unconfirmed', async () => {
+    const owned = await ownedBatch()
+
+    // An owned, visible, non-terminal batch with a full budget is the one shape
+    // that may read; a proven outcome alone never marks a write unresolved.
+    expect(owned.lane.getSnapshot()).toMatchObject({
+      uncertain: false,
+      batchId: BATCH_ID,
+      readReconciliationAvailable: true,
+    })
+    expect(owned.lane.getSnapshot().observation.uncertainReadsRemaining).toBe(
+      OBSERVATION_LIMITS.uncertainReads,
+    )
+  })
+  it('spends one budget unit to make a lost finalize terminal, and replays no write', async () => {
+    const api = createApiPort()
+    // The migration forwarded the finalize once and dropped its HTTP 202. To the
+    // client that act is indistinguishable from a lost answer, so the port
+    // rejects the one finalize it was asked to send.
+    const forwarded = api.api.finalize
+    const port: ManagedBatchApiPort = {
+      ...api.api,
+      finalize: async (dashboardId, batchId, options) => {
+        await forwarded(dashboardId, batchId, options)
+        throw networkFault('ECONNABORTED')
+      },
+    }
+    const { lane } = createLane({ api: { ...api, api: port } })
+    lane.setFiles([csv('part.csv')])
+    await expect(lane.start(REVISION())).resolves.toMatchObject({ ok: false })
+    expect(api.calls.filter((call) => call === 'finalize')).toHaveLength(1)
+    expect(api.reads).toHaveLength(0)
+
+    const unresolved = lane.getSnapshot()
+    expect(unresolved.uncertain).toBe(true)
+    expect(unresolved.batchId).toBe(BATCH_ID)
+    expect(unresolved.view).toMatchObject({ ok: true, terminal: false })
+    // The known, owned batch may still be read: that is the whole recovery.
+    expect(unresolved.readReconciliationAvailable).toBe(true)
+    expect(unresolved.observation.uncertainReadsRemaining).toBe(OBSERVATION_LIMITS.uncertainReads)
+
+    // The write itself is never replayed: the next admission is refused before
+    // it dispatches anything.
+    await expect(lane.start(REVISION())).resolves.toEqual({ ok: false, reason: 'uncertain' })
+    expect(api.calls.filter((call) => call === 'finalize')).toHaveLength(1)
+    expect(api.calls).toEqual(['create', 'upload', 'finalize'])
+
+    // Exactly one read-only status read recovers the producer's terminal state.
+    const recovery = lane.refreshStatus(REVISION())
+    await settle()
+    expect(api.calls.filter((call) => call === 'getStatus')).toHaveLength(1)
+    const terminal = status({
+      id: BATCH_ID,
+      status: IngestionBatchStatus.COMPLETED,
+      progress: 100,
+      prepared_members: 1,
+      members: [member({ id: 'm-0', ordinal: 0, status: IngestionMemberStatus.COMPLETED })],
+      result: {
+        counts: { source_rows: 2, eligible_rows: 2, excluded_rows: 0, aggregate_rows: 1 },
+        published_revision: 5,
+        incoming_dates: [],
+      },
+    })
+    api.reads[0].answer({ kind: 'resolve', value: terminal })
+    await expect(recovery).resolves.toMatchObject({ ok: true })
+
+    const recovered = lane.getSnapshot()
+    expect(recovered.view).toMatchObject({
+      ok: true,
+      status: IngestionBatchStatus.COMPLETED,
+      terminal: true,
+    })
+    // A terminal view is history: it is never read again.
+    expect(recovered.readReconciliationAvailable).toBe(false)
+    expect(recovered.observation.uncertainReadsRemaining).toBe(OBSERVATION_LIMITS.uncertainReads - 1)
+    // One finalize crossed the wire for the whole recovery, and no write was
+    // dispatched after it.
+    expect(api.calls).toEqual(['create', 'upload', 'finalize', 'getStatus'])
+  })
+
+  it('stops offering a reconciliation read once the unknown-write budget is spent', async () => {
+    const owned = await ownedBatch()
+    const { lane, api } = owned
+    lane.beginUncertainWrite(REVISION())
+    expect(lane.getSnapshot().uncertain).toBe(false)
+    expect(lane.getSnapshot().readReconciliationAvailable).toBe(true)
+
+    // A refresh that is itself never answered spends a unit without proving the
+    // outcome: the surface keeps offering only the remaining budget.
+    for (let spent = 1; spent <= OBSERVATION_LIMITS.uncertainReads; spent += 1) {
+      const attempt = lane.refreshStatus(REVISION())
+      await settle()
+      api.reads[owned.reads + spent - 1].answer({ kind: 'reject', error: networkFault('ECONNABORTED') })
+      await expect(attempt).resolves.toMatchObject({ ok: false })
+      expect(lane.getSnapshot().observation.uncertainReadsRemaining).toBe(
+        OBSERVATION_LIMITS.uncertainReads - spent,
+      )
+      expect(lane.getSnapshot().readReconciliationAvailable).toBe(spent < OBSERVATION_LIMITS.uncertainReads)
+    }
+
+    expect(lane.getSnapshot().observation.uncertainReadsRemaining).toBe(0)
+    expect(lane.getSnapshot().readReconciliationAvailable).toBe(false)
+    await expect(lane.refreshStatus(REVISION())).resolves.toEqual({ ok: false, reason: 'budget' })
+  })
+
+  it('offers no reconciliation read for an unknown create that observed no batch', async () => {
+    const api = createApiPort()
+    // The create is the admission's first write, so its own lost answer is the
+    // unknown-create outcome: no batch id was ever observed and no read follows.
+    const port: ManagedBatchApiPort = {
+      ...api.api,
+      create: async (dashboardId, members, options) => {
+        await api.api.create(dashboardId, members, options)
+        throw networkFault('ECONNABORTED')
+      },
+    }
+    const { lane } = createLane({ api: { ...api, api: port } })
+    lane.setFiles([csv('part.csv')])
+    const created = lane.start(REVISION())
+    await settle()
+    await expect(created).resolves.toMatchObject({ ok: false })
+    expect(api.calls).toEqual(['create'])
+
+    // No id was observed, so no batch is named and nothing can be read.
+    expect(lane.getSnapshot()).toMatchObject({ uncertain: true, batchId: null })
+    expect(lane.getSnapshot().readReconciliationAvailable).toBe(false)
+    await expect(lane.refreshStatus(REVISION())).resolves.toEqual({ ok: false, reason: 'zero_owner' })
+  })
+
+  it('offers no reconciliation read while the batch surface is hidden', async () => {
+    const owned = await ownedBatch()
+    const { lane } = owned
+    expect(lane.beginUncertainWrite(REVISION())).toBe(true)
+    expect(lane.getSnapshot().readReconciliationAvailable).toBe(true)
+
+    lane.setVisible(false)
+
+    expect(lane.getSnapshot().visible).toBe(false)
+    expect(lane.getSnapshot().readReconciliationAvailable).toBe(false)
+    await expect(lane.refreshStatus(REVISION())).resolves.toEqual({ ok: false, reason: 'budget' })
+  })
+})
+
 describe('lost responses and lost requests', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('surfaces transport_unknown (not FAILED) when a read times out, and replays nothing', async () => {
     const owned = await ownedBatch()
