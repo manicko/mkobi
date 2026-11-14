@@ -823,6 +823,8 @@ describe('marked native scatter axes', () => {
 /** The published narrowing rules this task fixes; the tests assert against them, not internals. */
 const G05_MAX_LINE_CHARS = 18
 const G11_MAX_LINE_CHARS = 20
+/** The default line length every non-G05 caller keeps, unchanged from the hard-coded 25. */
+const DEFAULT_LABEL_CHARS = 25
 /** The documented per-character advance used to turn a line into logical pixels (0.7 em). */
 const AVERAGE_CHARACTER_EM = 0.7
 /** Breathing room the reserved gutter keeps beyond the estimated text width, in logical pixels. */
@@ -963,6 +965,92 @@ describe('narrow-screen labels — G05 duration tick (task 116)', () => {
     )
     expect(pdfGutter).toBeGreaterThanOrEqual(screenGutter)
     expect((pdf.figure.layout.margin as MarginContract).r).toBe(96)
+  })
+})
+
+describe('narrow-screen labels — default blast radius (task 116, H3)', () => {
+  // Plan 52 U1 requires the new default line length to equal the previous
+  // hard-coded width, so every non-G05 caller must be byte-identical to the
+  // pre-change output in BOTH typography profiles. This task must therefore
+  // change no other V2 chart's screen or PDF wrapping.
+  const wideBrand: GroupIdentity = {
+    kind: 'brand',
+    value: 'wide-brand',
+    id: brandGroupId('wide-brand'),
+    label: 'Синтетический бренд с очень длинным названием для проверки переноса',
+  }
+
+  /** An independent reference wrap at the historical width, for comparison only. */
+  function referenceWrap(label: string, width: number): string[] {
+    const characters = Array.from(label)
+    const lines: string[] = []
+    for (let start = 0; start < characters.length;) {
+      let end = Math.min(start + width, characters.length)
+      if (end < characters.length) {
+        const whitespace = characters.slice(start, end).lastIndexOf(' ')
+        if (whitespace > 0) end = start + whitespace + 1
+      }
+      lines.push(escapeHtml(characters.slice(start, end).join('')))
+      start = end
+    }
+    return lines
+  }
+
+  it('wraps a non-G05 tick identically to the historical 25-character wrap in both profiles', () => {
+    const definition = chart({
+      code: 'G06', kind: 'share_bar', orientation: 'h', period: 'profile_year',
+      denominator: 'display_group', segment_field: 'ad_type', segment_labels: 'percent',
+    })
+    const fixture = result({ groups: [wideBrand], rows: [row({ group: wideBrand.id, segment: 'A' }, { share: known(1) })] })
+
+    const screen = convertManagedChartPresentation(definition, fixture, v2).figure
+    const pdf = convertManagedChartPresentation(definition, fixture, v2, MANAGED_PDF_FIGURE_TYPE).figure
+    const screenTick = ((screen.layout.yaxis as AxisContract).ticktext ?? [''])[0]
+    const pdfTick = ((pdf.layout.yaxis as AxisContract).ticktext ?? [''])[0]
+
+    // Byte-identical across profiles: the default no longer scales with the axis size.
+    expect(pdfTick).toBe(screenTick)
+    expectRoundTrip(screenTick, wideBrand.label)
+    // Exactly the historical 25-character lines, not merely "fits in 25".
+    expect(linesOf(screenTick)).toEqual(referenceWrap(wideBrand.label, DEFAULT_LABEL_CHARS))
+    expect(linesOf(screenTick).length).toBeGreaterThan(1)
+  })
+
+  it('wraps a non-G05 legend name identically to the historical 25-character wrap in both profiles', () => {
+    const definition = chart({
+      code: 'G07', kind: 'grouped_bar', orientation: 'v', period: 'calendar_year',
+      denominator: 'none', segment_labels: 'absolute',
+    })
+    const fixture = result({ groups: [wideBrand], rows: [row({ year: 2026, group: wideBrand.id }, { value: known(100) })] })
+
+    const screen = convertManagedChartPresentation(definition, fixture, v2).figure
+    const pdf = convertManagedChartPresentation(definition, fixture, v2, MANAGED_PDF_FIGURE_TYPE).figure
+    const screenName = (screen.data[0] as unknown as { name?: string }).name ?? ''
+    const pdfName = (pdf.data[0] as unknown as { name?: string }).name ?? ''
+
+    expect(pdfName).toBe(screenName)
+    expectRoundTrip(screenName, wideBrand.label)
+    expect(linesOf(screenName)).toEqual(referenceWrap(wideBrand.label, DEFAULT_LABEL_CHARS))
+    expect(linesOf(screenName).length).toBeGreaterThan(1)
+  })
+
+  it('wraps a profile-stack segment name identically to the historical 25-character wrap in both profiles', () => {
+    const longSegment = 'Длительное значение сегмента для проверки переноса'
+    const definition = chart({
+      code: 'G08', kind: 'share_bar', orientation: 'h', period: 'profile_year',
+      denominator: 'display_group', segment_field: 'ad_type', segment_labels: 'percent',
+    })
+    const fixture = result({ groups: [BRAND_A], rows: [row({ group: BRAND_A.id, segment: longSegment }, { share: known(1) })] })
+
+    const screen = convertManagedChartPresentation(definition, fixture, v2).figure
+    const pdf = convertManagedChartPresentation(definition, fixture, v2, MANAGED_PDF_FIGURE_TYPE).figure
+    const screenName = (screen.data[0] as unknown as { name?: string }).name ?? ''
+    const pdfName = (pdf.data[0] as unknown as { name?: string }).name ?? ''
+
+    expect(pdfName).toBe(screenName)
+    expectRoundTrip(screenName, longSegment)
+    expect(linesOf(screenName)).toEqual(referenceWrap(longSegment, DEFAULT_LABEL_CHARS))
+    expect(linesOf(screenName).length).toBeGreaterThan(1)
   })
 })
 

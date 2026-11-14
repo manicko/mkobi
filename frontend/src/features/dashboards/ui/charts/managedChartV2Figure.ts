@@ -84,8 +84,8 @@ function themeOf(type: ManagedFigureTypography): FigureTheme {
 
 const hiddenValueAxis = { visible: false, showgrid: false, zeroline: false } as const
 
-/** The shared categorical-axis line length at the screen axis size (task 038's approved wrap). */
-const SCREEN_LABEL_WIDTH = 25
+/** The shared categorical-axis line length for every caller and profile (task 038's approved wrap). */
+const DEFAULT_LABEL_WIDTH = 25
 
 /** The figure builder shared by the screen, the PNG and the PDF paths. */
 function figure(
@@ -131,22 +131,13 @@ function categoricalAxis(
   ids: readonly string[],
   labels = ids,
   type: ManagedFigureTypography = MANAGED_SCREEN_FIGURE_TYPE,
-  width = sharedLabelWidth(type),
+  width = DEFAULT_LABEL_WIDTH,
 ): Partial<Axis> {
   return {
     type: 'category', categoryorder: 'array', categoryarray: [...ids],
     tickmode: 'array', tickvals: [...ids], ticktext: labels.map((label) => wrapPlotlyLabel(label, width)),
     automargin: true, showgrid: false, zeroline: false, tickfont: { ...themeOf(type).plotFont },
   }
-}
-
-/**
- * Characters per tick line for the shared categorical axis: 25 at the screen
- * axis size, and proportionally fewer at the PDF size so a line never needs more
- * room than an axis it shares space with.
- */
-function sharedLabelWidth(type: ManagedFigureTypography): number {
-  return Math.floor(SCREEN_LABEL_WIDTH * MANAGED_SCREEN_FIGURE_TYPE.axisPx / themeOf(type).plotFont.size)
 }
 
 /** The G05 duration group axis: a narrower line so the tick column can fit a phone. */
@@ -304,7 +295,7 @@ function marketStack(
   const bars = result.groups.flatMap((group, index) => {
     const seriesRows = rows.get(group.id)
     return seriesRows ? [barTrace({
-      name: wrapPlotlyLabel(entityLabel(group), sharedLabelWidth(type)), style: entitySeriesStyle(input, group), rows: seriesRows,
+      name: wrapPlotlyLabel(entityLabel(group), DEFAULT_LABEL_WIDTH), style: entitySeriesStyle(input, group), rows: seriesRows,
       category: categoryFor, label: (category) => `${category} · ${entityHoverLabel(group, group.id)}`, shareWidth: share, shareLabel: share,
       verticalText: weekly, legendRank: result.groups.length - index,
     }, type)] : []
@@ -406,7 +397,7 @@ function profileStack(
     if (!rows) return []
     const segmentLabel = field === 'duration_seconds' ? `${segment} s` : segment
     return [barTrace({
-      name: wrapPlotlyLabel(segmentLabel, sharedLabelWidth(type)),
+      name: wrapPlotlyLabel(segmentLabel, DEFAULT_LABEL_WIDTH),
       style: segmentSeriesStyle(input.paletteId, field, segment), rows,
       category: (key) => rowDimension(key, 'group'), label: (id) => `${entityHoverLabel(groups.get(id), id)} · ${segmentLabel}`,
       horizontal, shareWidth: share, shareLabel: true, legendRank: horizontal ? index : segments.length - index,
@@ -414,7 +405,7 @@ function profileStack(
   })
 
   const namesAxis = categoricalAxis(
-    ids, result.groups.map(entityLabel), type, duration ? G05_LINE_LENGTH : sharedLabelWidth(type),
+    ids, result.groups.map(entityLabel), type, duration ? G05_LINE_LENGTH : DEFAULT_LABEL_WIDTH,
   )
   const valueAxis: Partial<Axis> = share
     ? { ticksuffix: '%', range: [0, 100], showgrid: false, zeroline: false }

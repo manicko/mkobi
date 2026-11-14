@@ -1,3 +1,30 @@
+id: '116'
+title: Keep V2 duration and scatter labels readable on narrow screens
+roadmap_milestone: DV2-3-VERIFY
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md
+source_section: Long-label check on 2026-11-14
+description: >-
+  At 390 px the G05 duration y-axis tick extends 14 px past the left edge of
+  its SVG. The G11 point label extends 44 px left and 58 px right of its SVG
+  and sits inside the clipped plot layer. Both render within their SVG at
+  1920 px. Reproduce using the synthetic row described in the source section.
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets: [profileStack, profileScatterFigure]
+  - path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+  - path: frontend/src/features/dashboards/ui/charts/managedChartExportRenderer.test.ts
+changes:
+  - Keep the full G05 duration tick. Use the existing label wrapper with a narrower line length for G05 and reserve a left gutter for those lines. Preserve the right-side Av seconds rail and the bar scale.
+  - Wrap G11 point text with the same escaped-label helper. Allow its text to extend beyond the data clip where needed and keep it inside the chart, with placement based on available room near the plot edges. Preserve full hover and the existing points, axes, and centre calculations.
+  - Apply layout changes through the existing figure path used by the screen and exports. Preserve typography sizes, the PDF readability floor, and the legacy charts. Keep this task out of upload, query, and API code.
+acceptance_criteria:
+  - On an isolated production bundle, reproduce both old overflows with the recorded label at 390x844. On the corrected bundle the full G05 tick and G11 point text are visibly readable inside their SVGs at 390x844 and 1920x1080, including the G11 plot clip check. Record the revision, dimensions, chart IDs and bounds in the delivery evidence for G-PRESENTATION.
+  - At narrow width verify a G11 point near the plot edge as well as the single centred point. The full hover name, weeks, total rating and AWW are preserved. G05 retains its percentage, bar and Av rail. The dashboard has no horizontal page overflow.
+  - Add focused figure assertions for full escaped labels, unchanged scatter inputs and native axes, and preserved screen and export typography. Run the focused renderer and export tests, frontend lint and production build. Leave final gate acceptance to Codex.
 
 # ---------------------------------------------------------------------------
 # Implementation addendum — attributed, appended 2026-11-14 by Kilo (implementor)
@@ -22,6 +49,16 @@ implementation:
       ceil(length * 0.7 em * axis-font px), adding a fixed 16 px of breathing
       room. The cost is that 0.7 em is an approximation, not a measurement, so
       pixel-exact bounds remain a browser gate.
+    scope_note: >-
+      The text-only estimate is used only where a width must be derived: the
+      G05 gutter and, through durationGutter, nothing else. Line lengths remain
+      ordinary constants. The shared default is a single 25-character constant
+      for every caller and both profiles (plan 52 U1), so no other V2 chart's
+      wrapping changed; only the G05 gutter scales with the profile's axis font
+      size. An earlier revision scaled the shared default by the axis font size,
+      which changed other charts' PDF wrapping to 17 characters; that was
+      removed. The blast-radius tests assert the default is byte-identical
+      across profiles and equal to an independent 25-character wrap.
 
   root_cause:
     class: a
@@ -61,17 +98,36 @@ implementation:
       cliponaxis is left at its default so markers and text share the plot clip
       group (Tech Lead ruling R2). V1 builders, typography sizes and backend
       code are untouched.
+    - >-
+      DEFAULT_LABEL_WIDTH = 25 is the single default for every caller in both
+      typography profiles (plan 52 U1), byte-identical to the previous
+      hard-coded width; only G05 (18) and G11 (20) override it.
+
+  accepted_deviations:
+    - finding: M1
+      subject: pointTextPosition edge rule
+      deviation: >-
+        Placement is computed from the plotted observed-weeks data range
+        (min..max of the points) rather than the paddedRange domain named in
+        plan D3.
+      classification: >-
+        Conservative and deterministic. Because the data range is narrower than
+        the padded domain, the edge band covers a larger share of the plot, so
+        labels move away from the edge earlier than the padded rule would.
+      gate: >-
+        The Codex browser gate must confirm the labels stay inside their SVG at
+        both widths; containment is not claimed here.
 
   checks:
     command_results:
       - command: npx vitest run src/features/dashboards/ui/charts/managedChartConversion.test.ts src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx src/features/dashboards/ui/charts/managedChartExportRenderer.test.ts src/features/dashboards/ui/managed/managedDashboardPdfTypography.test.ts
-        result: 4 test files passed, 111 tests passed
+        result: 4 test files passed, 114 tests passed
       - command: npm run lint
         result: exit 0, no findings
       - command: npm run build
         result: passed (tsc -b + vite build; only chunk-size and plugin-timing warnings)
       - command: npm run test
-        result: 75 test files passed, 1212 tests passed
+        result: 75 test files passed, 1215 tests passed
 
   pre_fix_evidence:
     - >-
