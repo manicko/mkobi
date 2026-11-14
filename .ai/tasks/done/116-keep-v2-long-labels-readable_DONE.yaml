@@ -3,6 +3,14 @@ title: Keep V2 duration and scatter labels readable on narrow screens
 roadmap_milestone: DV2-3-VERIFY
 executor: DeepSeek V4.1 Flash
 status: pending
+latest_codex_review:
+  verdict: reopened
+  revision: e2643364
+  evidence: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#caption-and-finalize-retest
+  passed: Both fixtures fit the translated clip and clear both captions. Native hover and PDF caption separation passed.
+  remaining_work:
+    - Keep numeric ticks readable when long point labels cross the mean axes. Prefer placing numeric tick labels in dedicated outer rails while keeping the native mean-crossing axis lines and marker geometry. Use Plotly axis configuration and a shared figure path for screen, PNG and PDF. Preserve the numeric scales, captions, full point names and native hover.
+    - Use the recorded three-point fixture and TVR. At 390x844 and 1920x1080, check the actual rendered numeric tick text rectangles against point-label rectangles as well as the plot clip and caption bounds. Verify PDF page 11 has readable ticks and complete labels, including the prior collision at 80. The earlier caption fix and centred fixture must still pass.
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md
@@ -452,3 +460,153 @@ caption_rework_completion:
       - >-
         PDF page 11 rasterization: every label line present and no caption overlap. Poppler is
         not installed in any repository image, so no raster was produced.
+
+# ---------------------------------------------------------------------------
+# Tick rail completion — attributed, appended 2026-11-14 by Kilo
+# ---------------------------------------------------------------------------
+tick_rail_completion:
+  agent: Kilo (senior implementation agent)
+  completed_on: 2026-11-14
+  base_revision: e2643364
+  addresses: latest_codex_review (reopened #3)
+  status: >-
+    Implemented and validated on the focused tests, lint, the production build and the whole
+    frontend suite. The Codex-owned rendered tick/label rectangles and PDF page-11
+    rasterization remain outstanding and are not claimed here.
+
+  problem: >-
+    The free axes sat at the mean-crossing fractions with showticklabels defaulting to true,
+    so Plotly drew the numeric tick labels on the mean lines inside the data plot. The
+    three-point middle label crossed '4' and '80' at desktop width and Poppler confirmed the
+    '80' collision on PDF page 11.
+
+  axis_configuration:
+    free_axis_change:
+      added:
+        showticklabels: false
+        ticks: outside
+      unchanged:
+        - "anchor: 'free'"
+        - "numeric position (the mean crossing)"
+        - "domain: [0, 1], range, autorange: false"
+        - "showline: true, showgrid: false, zeroline: false"
+        - "fixedrange: true, visible: true, linecolor, linewidth: 1"
+        - "tickfont: themeOf(type).plotFont"
+        - "automargin: true"
+        - "no axis title (the captions are paper annotations)"
+    rails:
+      xaxis2:
+        type: linear
+        overlaying: x
+        anchor: y
+        side: bottom
+        position: 0
+        domain: "[0, 1]"
+        range: "the same padded xDomain array as xaxis.range"
+        autorange: false
+        fixedrange: true
+        showline: false
+        showgrid: false
+        zeroline: false
+        ticks: "''"
+        showticklabels: true
+        automargin: true
+        tickfont: "themeOf(type).plotFont (12 px screen, 17 px PDF)"
+      yaxis2:
+        type: linear
+        overlaying: y
+        anchor: x
+        side: left
+        position: 0
+        domain: "[0, 1]"
+        range: "the same padded yDomain array as yaxis.range"
+        autorange: false
+        fixedrange: true
+        showline: false
+        showgrid: false
+        zeroline: false
+        ticks: "''"
+        showticklabels: true
+        automargin: true
+        tickfont: "themeOf(type).plotFont (12 px screen, 17 px PDF)"
+    critical_details:
+      - "The rail anchor is the OPPOSITE axis id, which is what resolves its line to the plot edge; a 'free' anchor would collapse it back onto the mean line."
+      - "tickmode is omitted: an overlaying non-categorical axis defaults to syncing the main axis' tick values."
+      - "matches is omitted: the shared range array is the single source of the numeric scale."
+      - "The rail keeps its automargin inside the reserved bands: margin stays { t: 64, r: 40, b: 72, l: 54 } and height 460, so the bottom rail gutter cannot overrun SCATTER_BOTTOM_BAND_PX. autoshift is not enabled."
+
+  signature_change:
+    before: "profileScatterAxes(scatter, type?): Pick<Partial<Layout>, 'xaxis' | 'yaxis'> | null"
+    after: "profileScatterAxes(scatter, type?): Pick<Partial<Layout>, 'xaxis' | 'yaxis' | 'xaxis2' | 'yaxis2'> | null"
+    parameters: unchanged
+    null_semantics: unchanged
+    consumer: >-
+      The sole external consumer, managedChartConversion.ts (the profile_range_unavailable
+      guard), tests the result for truthiness only, so the widened return type is compatible.
+      The production build type-checks, which proves the consumer still compiles.
+
+  preserved:
+    - "Numeric scale: the rail range is exactly the free axis range."
+    - "The native mean-crossing axis lines, their tick marks and their free positions."
+    - "Marker geometry, cliponaxis default, customdata and hovertemplate."
+    - "Point placement: ['top right','top center','bottom left']; the single centred point stays 'top center'."
+    - "Captions (paper annotations) and the reserved margins/height (t: 64, b: 72; 460)."
+    - "Both typography profiles: MANAGED_SCREEN_FIGURE_TYPE {12, 11} and MANAGED_PDF_FIGURE_TYPE {17, 17}."
+    - "G05: G05_LINE_LENGTH, durationGutter and the Av rail; DEFAULT_LABEL_WIDTH = 25."
+
+  files_changed:
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+    - .ai/tasks/done/116-keep-v2-long-labels-readable_DONE.yaml
+
+  pre_fix_evidence:
+    fixture: >-
+      Codex three-point control: (1 week, 50 AWW), (4, 75), (8, 100); x_center 7.5, y_center 100;
+      padded domains x [0.3, 8.7], y [45, 105].
+    failures_recorded:
+      - >-
+        keeps both axis captions outside the plot: expected { type: 'linear', ... } to match
+        object — the free axes had no showticklabels:false / ticks:'outside', so Plotly kept
+        the numbers on the mean lines.
+      - >-
+        draws the numeric ticks on dedicated outer rails: expected undefined to match object
+        { type: 'linear', ... } — xaxis2 was absent.
+      - >-
+        preserves the native axes, centre intersection, hover and both typography profiles:
+        the same showticklabels mismatch in both profiles.
+      - >-
+        ManagedChartRenderer.test.tsx pass-through: expected { type: 'linear', ... } to match
+        object { anchor: 'free', ... } — the renderer received no rails.
+
+  verification:
+    exact_results:
+      - command: npx vitest run src/features/dashboards/ui/charts/managedChartConversion.test.ts
+        result: "1 file passed; 59 tests passed"
+      - command: npx vitest run src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+        result: "1 file passed; 30 tests passed"
+      - command: npx vitest run src/features/dashboards/ui/charts/managedChartExportRenderer.test.ts
+        result: "1 file passed; 24 tests passed"
+      - command: npx vitest run src/features/dashboards/ui/managed/managedDashboardPdfTypography.test.ts
+        result: "1 file passed; 6 tests passed"
+      - command: npx vitest run (the four files above in one run)
+        result: "4 files passed; 119 tests passed"
+      - command: npm run lint
+        result: "exit 0, no findings"
+      - command: npm run build
+        result: "passed (tsc -b + vite build; only chunk-size warnings)"
+      - command: npm run test
+        result: "75 files passed; 1247 tests passed"
+
+  outstanding:
+    owner: Codex
+    status: not produced, not claimed
+    items:
+      - >-
+        Rendered numeric tick text rectangles at 390x844 and 1920x1080, compared against the
+        point-label rectangles, the translated plot clip and the caption bounds, including the
+        prior collision at 80. No browser framework exists in this repository.
+      - >-
+        PDF page 11 rasterization: readable ticks, complete labels and no tick/label overlap.
+        Poppler is not installed in any repository image.
+      - "The earlier caption fix and the centred fixture still passing in the browser."

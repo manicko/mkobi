@@ -724,6 +724,14 @@ describe('ManagedChartRenderer — long labels', () => {
     expect(figure.layout.xaxis?.title).toBeUndefined()
     expect(figure.layout.yaxis?.title).toBeUndefined()
     expect(figure.layout.margin).toMatchObject({ t: 64, b: 72 })
+
+    // The numeric ticks reach Plotly on the outer rails, and the free axes keep only the line.
+    expect(figure.layout.xaxis).toMatchObject({ anchor: 'free', showticklabels: false, showline: true })
+    expect(figure.layout.yaxis).toMatchObject({ anchor: 'free', showticklabels: false, showline: true })
+    expect(figure.layout.xaxis2).toMatchObject({ overlaying: 'x', anchor: 'y', side: 'bottom', showticklabels: true })
+    expect(figure.layout.yaxis2).toMatchObject({ overlaying: 'y', anchor: 'x', side: 'left', showticklabels: true })
+    expect(figure.layout.xaxis2?.range).toEqual(figure.layout.xaxis?.range)
+    expect(figure.layout.yaxis2?.range).toEqual(figure.layout.yaxis?.range)
   })
 })
 

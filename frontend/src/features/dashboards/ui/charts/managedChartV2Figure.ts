@@ -447,14 +447,41 @@ function paddedRange(center: number, values: readonly number[]): [number, number
  * A free axis carries no title: its caption is drawn outside the plot instead.
  *
  * `anchor: 'free'` plus `position` keep the axis line (the mean crossing) and
- * its ticks at the supplied fraction. A caption drawn here would sit on that
- * line, i.e. inside the data plot, where it collides with point labels.
+ * its tick marks at the supplied fraction. The numbers are NOT drawn here: a
+ * label on the mean line sits in the middle of the data plot, where the wrapped
+ * point labels run. They are drawn by the edge rails instead ({@link railAxis}).
  */
 function freeAxis(range: [number, number], position: number, type: ManagedFigureTypography): Partial<Axis> {
   return {
     type: 'linear', domain: [0, 1], range, autorange: false, anchor: 'free', position,
     showline: true, showgrid: false, zeroline: false, fixedrange: true, visible: true,
     linecolor: '#526373', linewidth: 1, tickfont: { ...themeOf(type).plotFont }, automargin: true,
+    showticklabels: false, ticks: 'outside',
+  }
+}
+
+/**
+ * A numeric tick rail: the numbers of a free axis, drawn at the plot's edge.
+ *
+ * `overlaying` makes the rail a secondary axis of the free one, so it shares
+ * that subplot and its plot clip. `anchor` is the OPPOSITE axis id — `y` for an
+ * x rail, `x` for a y rail — and that is what resolves the line to the plot
+ * edge; a `free` anchor would drop the rail back onto the mean-crossing line.
+ * The rail declares no `tickmode` (an overlaying non-categorical axis defaults
+ * to syncing the main axis' tick values) and no `matches`; it shares the free
+ * axis' `range` array, which is the single source of the numeric scale.
+ */
+function railAxis(
+  range: [number, number],
+  side: 'bottom' | 'left',
+  overlaying: 'x' | 'y',
+  anchor: 'x' | 'y',
+  type: ManagedFigureTypography,
+): Partial<Axis> {
+  return {
+    type: 'linear', overlaying, anchor, side, position: 0, domain: [0, 1], range,
+    autorange: false, fixedrange: true, showline: false, showgrid: false, zeroline: false,
+    ticks: '', showticklabels: true, automargin: true, tickfont: { ...themeOf(type).plotFont },
   }
 }
 
@@ -512,7 +539,7 @@ function scatterCaptions(type: ManagedFigureTypography): Annotation[] {
 interface ProfileScatterGeometry {
   xDomain: readonly [number, number]
   yDomain: readonly [number, number]
-  axes: Pick<Partial<Layout>, 'xaxis' | 'yaxis'>
+  axes: Pick<Partial<Layout>, 'xaxis' | 'yaxis' | 'xaxis2' | 'yaxis2'>
 }
 
 function profileScatterGeometry(
@@ -532,15 +559,24 @@ function profileScatterGeometry(
     axes: {
       xaxis: freeAxis(x, (yCenter - y[0]) / (y[1] - y[0]), type),
       yaxis: freeAxis(y, (xCenter - x[0]) / (x[1] - x[0]), type),
+      // The numbers live on the outer rails so they never cross the in-plot point labels.
+      xaxis2: railAxis(x, 'bottom', 'x', 'y', type),
+      yaxis2: railAxis(y, 'left', 'y', 'x', type),
     },
   }
 }
 
-/** Build native axes from supplied centres and padded display ranges. */
+/**
+ * Build native axes from supplied centres and padded display ranges.
+ *
+ * The axes carry the mean-crossing free axes and the two numeric tick rails;
+ * the return type only widened to name the rails, so the `profile_range_unavailable`
+ * guard that tests the result for null is unaffected.
+ */
 export function profileScatterAxes(
   scatter: ProfileScatter,
   type: ManagedFigureTypography = MANAGED_SCREEN_FIGURE_TYPE,
-): Pick<Partial<Layout>, 'xaxis' | 'yaxis'> | null {
+): Pick<Partial<Layout>, 'xaxis' | 'yaxis' | 'xaxis2' | 'yaxis2'> | null {
   return profileScatterGeometry(scatter, type)?.axes ?? null
 }
 

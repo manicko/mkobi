@@ -1188,12 +1188,54 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     expect(height).toBe(SCATTER_HEIGHT)
     expect(SCATTER_HEIGHT - SCATTER_TOP_MARGIN - SCATTER_BOTTOM_MARGIN).toBe(420 - 48 - 48)
 
-    // The axes themselves are untouched: the mean-crossing lines, ticks and free positions stay.
+    // The axes keep the mean-crossing line, the small tick marks and the free positions —
+    // but they no longer draw numbers there, because the point labels run through the middle.
     for (const axis of [xaxis, yaxis]) {
       expect(axis).toMatchObject({
         type: 'linear', domain: [0, 1], anchor: 'free', showline: true, fixedrange: true, automargin: true,
+        showticklabels: false, ticks: 'outside',
       })
       expect(typeof axis?.position).toBe('number')
+    }
+  })
+
+  it('draws the numeric ticks on dedicated outer rails that share each free axis scale', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const figure = convertManagedChart(definition, result({ profile_scatter: threePointScatter() }), v2)
+    const { xaxis, yaxis, xaxis2, yaxis2 } = figure.layout
+
+    // The rails sit at the plot's outer edges: the anchor is the OPPOSITE axis id, which is
+    // what moves them off the free (mean-crossing) position and onto the plot edge.
+    expect(xaxis2).toMatchObject({
+      type: 'linear', overlaying: 'x', anchor: 'y', side: 'bottom', position: 0, domain: [0, 1],
+      autorange: false, fixedrange: true, showline: false, showgrid: false, zeroline: false,
+      ticks: '', showticklabels: true, automargin: true,
+    })
+    expect(yaxis2).toMatchObject({
+      type: 'linear', overlaying: 'y', anchor: 'x', side: 'left', position: 0, domain: [0, 1],
+      autorange: false, fixedrange: true, showline: false, showgrid: false, zeroline: false,
+      ticks: '', showticklabels: true, automargin: true,
+    })
+    // The rail must not be free, or it would collapse back onto the mean line.
+    expect(xaxis2?.anchor).not.toBe('free')
+    expect(yaxis2?.anchor).not.toBe('free')
+
+    // One numeric scale: the rail range is exactly the free axis range.
+    expect(xaxis2?.range).toEqual(xaxis?.range)
+    expect(yaxis2?.range).toEqual(yaxis?.range)
+    expect(xaxis2?.range?.[0]).toBeCloseTo(0.3)
+    expect(xaxis2?.range?.[1]).toBeCloseTo(8.7)
+    expect(yaxis2?.range).toEqual([45, 105])
+    // The mean-crossing geometry itself is untouched by the rails.
+    expect(xaxis?.position).toBeCloseTo((100 - 45) / (105 - 45))
+    expect(yaxis?.position).toBeCloseTo((7.5 - 0.3) / (8.7 - 0.3))
+    expect(xaxis2?.tickfont).toEqual(xaxis?.tickfont)
+    expect(yaxis2?.tickfont).toEqual(yaxis?.tickfont)
+
+    // A rail never gains a tick mode or a match group: the shared range is the single source.
+    for (const rail of [xaxis2, yaxis2]) {
+      expect(rail?.tickmode).toBeUndefined()
+      expect(rail?.matches).toBeUndefined()
     }
   })
 
@@ -1226,10 +1268,19 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     )
 
     for (const { figure } of [screen, pdf]) {
-      const { xaxis, yaxis, shapes } = figure.layout
+      const { xaxis, yaxis, xaxis2, yaxis2, shapes } = figure.layout
       for (const axis of [xaxis, yaxis]) expect(axis).toMatchObject({
         type: 'linear', domain: [0, 1], anchor: 'free', fixedrange: true, autorange: false, automargin: true,
+        showticklabels: false,
       })
+      // The rails exist identically in both profiles, anchored at the plot edges.
+      for (const rail of [xaxis2, yaxis2]) expect(rail).toMatchObject({
+        type: 'linear', showticklabels: true, showline: false, showgrid: false, automargin: true,
+      })
+      expect(xaxis2?.anchor).toBe('y')
+      expect(yaxis2?.anchor).toBe('x')
+      expect(xaxis2?.range).toEqual(xaxis?.range)
+      expect(yaxis2?.range).toEqual(yaxis?.range)
       const { xs, ys } = rangeOf(figure)
       expect(xs[0] + (yaxis?.position ?? 0) * (xs[1] - xs[0])).toBeCloseTo(7.5)
       expect(ys[0] + (xaxis?.position ?? 0) * (ys[1] - ys[0])).toBeCloseTo(100)
@@ -1270,6 +1321,12 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     expect(pdf.figure.layout.height).toBe(SCATTER_HEIGHT)
     expect(pdf.figure.layout.xaxis?.title).toBeUndefined()
     expect(pdf.figure.layout.yaxis?.title).toBeUndefined()
+
+    // The rail numbers follow each profile's plot font: 12 px on screen, 17 px on the PDF.
+    expect(screen.figure.layout.xaxis2?.tickfont?.size).toBe(MANAGED_SCREEN_FIGURE_TYPE.axisPx)
+    expect(pdf.figure.layout.xaxis2?.tickfont?.size).toBe(MANAGED_PDF_FIGURE_TYPE.axisPx)
+    expect(screen.figure.layout.yaxis2?.tickfont?.size).toBe(12)
+    expect(pdf.figure.layout.yaxis2?.tickfont?.size).toBe(17)
   })
 
   it('wraps every point label within the G11 rule without touching the plotted inputs', () => {
