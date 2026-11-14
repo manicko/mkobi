@@ -443,6 +443,11 @@ Notes:
 - Option pages carry `offset`/`limit` (≤200), `total_count`, and `validity`
   (`valid`/`invalid` selected values). Send `chart_ids: []` to avoid chart
   calculations during discovery.
+- Theiss V2 sends separate market and structure chart requests with the same
+  applied scope and expected generation. The structure request also carries its
+  profile year. Each request gets its own deadline and row budget. A combined
+  request can hit the running total limit even when both separate requests pass.
+  Verify the exact chart IDs, generation and limit flags of each response.
 - Project exactly `published_revision`, `reset_epoch`, `definition_revision` and
   `fingerprint` from the response's `generation` into `expected_generation` on the
   next request. Preserve the actual nullable `published_revision`; do not assume
