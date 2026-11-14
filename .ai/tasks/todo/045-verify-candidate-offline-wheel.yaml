@@ -19,3 +19,114 @@ pass_criteria:
   - The isolated install exits successfully. All package resource, processor, MIME and source-shadowing checks pass for the pinned candidate.
   - The report identifies the tested artifact and can be consumed by the existing role comparator.
 failure_action: Return the failed stage and missing or mismatched candidate input to Codex. Keep G-INSTALLED blocked.
+
+# Appended by the implementor after the approved B07 offline run (2026-11-14).
+# The verification did not pass: the install stage failed on a harness platform-tag
+# gap, so this task stays in todo and G-INSTALLED stays blocked.
+verification_blocked:
+  outcome: blocked
+  gate: G-INSTALLED
+  gate_state: blocked
+  attributed_to: implementor (DeepSeek V4.1 Flash), task 045
+  recorded_at: '2026-11-14T20:22:29Z'
+  typed_failure:
+    verdict: failed
+    passing: false
+    identity: null
+    exit_code: 1
+    duration_seconds: 20.431
+    failed_stage: install_wheel
+    stages:
+      build_wheel: ok
+      install_wheel: failed
+      source_guard: skipped
+      import_probe: skipped
+    error: >-
+      ERROR: Could not find a version that satisfies the requirement bcrypt>=5.0.0
+      (from mkobi) (from versions: none)
+      ERROR: No matching distribution found for bcrypt>=5.0.0
+    report_path: .ai/tmp/theiss-b07/d28dc1a3/evidence-20261114T194537Z/installed-release.json
+    report_sha256: ece99ec1a225efc7c4936bcaf8d99a60c31eb065256b6d46dfd60d3d2d6c1d2e
+    run_record_path: .ai/tmp/theiss-b07/d28dc1a3/evidence-20261114T194537Z/run-record.md
+    schema_version: mkobi.installed-release-evidence/v1
+  inputs:
+    artifact_id: theiss-b07-d28dc1a3
+    source_revision: d28dc1a3232f5c4c43e93eb0d916d0b3f4e48742
+    lock_sha256: 3fe1a9ffef47f69d17de3882af9df98ce5851dcf00fc323634dd7d8a91485171
+    image_tag: mkobi-b07-tools-build-tools:latest
+    image_digest: 'sha256:757ef1a0b2fb5c0510f21f39e8353a194a0dff1c685d05d38a767ad65bb532f5'
+    image_target: dev (docker/docker-compose.override.yml, docs/06-backend/testing.md L802)
+    image_base: 'python:3.12-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3'
+    image_retagged_as_documented_tools: false
+    image_substitution_note: >-
+      The documented mkobi-tools@sha256:b73389d3... identity is absent on this host. The derived
+      tools image was rebuilt from the documented dev target with the pinned base and recorded
+      under its new identity above. It was not retagged. The artifact under test (wheel, artifact
+      ID, lock) is unchanged; only operator infrastructure was rebuilt. The approved candidate
+      image mkobi/b07-candidate:d28dc1a3 was not usable: it is the prod stage with no uv binary,
+      and /root/.local/bin is mode 0700 while it runs as uid 100.
+    interpreter: /app/.venv/bin/python (CPython 3.12.15, linux/amd64)
+    wheelhouse_path: .ai/tmp/theiss-b07/d28dc1a3/wheelhouse-20261114T194537Z
+    wheelhouse_wheels: 222
+    wheelhouse_bytes: 426706886
+    wheelhouse_contents: 220 locked wheels plus setuptools 84.2.1 and wheel 0.48.0
+    wheelhouse_manifest_path: .ai/tmp/theiss-b07/d28dc1a3/wheelhouse-sha256.txt
+    wheelhouse_manifest_sha256: 26aa22a932f7e882871f6de13870a779b13559541523f741e323ac6e3213e768
+    isolation: '--network none, read-only source and wheelhouse mounts, 900 s bound, ownership settle'
+  harness_defect:
+    file: tests/dashboard_packages/theiss_installed_release_check.py
+    function: wheel_applies_here
+    summary: >-
+      Accepts a wheel only when its python tag contains py3 or the interpreter tag cp312, so
+      ABI3 wheels tagged cp38-abi3 / cp39-abi3 are rejected even though ABI3 is
+      forward-compatible with CPython 3.12.
+    consequence: >-
+      bcrypt 5.0.0 ships only cp38-abi3 and cp39-abi3 wheels on linux x86_64 (58 wheels; python
+      tags cp313, cp314, cp38, cp39; no cp312 and no py3). bcrypt is therefore never counted as
+      required: the dry run reports locked_wheels=220, missing_wheels=[], mismatched_wheels=[],
+      verdict=ok, and the real install then has no candidate wheel and fails.
+    proof: >-
+      Probed in the tools image with interpreter_python_tag() = cp312: bcrypt-5.0.0-cp38-abi3-...
+      -> False, bcrypt-5.0.0-cp39-abi3-... -> False, bcrypt-5.0.0-cp312-... -> True. Installing
+      the locked bcrypt-5.0.0-cp39-abi3-manylinux_2_28_x86_64.whl (sha256
+      f8429e1c410b4073944f03bd778a9e066e7fad723564a52ff91841d278dfc822, matching uv.lock) into
+      CPython 3.12 succeeds and reports bcrypt ok 5.0.0. The lock is sound; only the filter is wrong.
+    resolved_here: false
+  earlier_finding_resolved:
+    summary: >-
+      The first build_wheel attempt failed with ValueError: invalid pyproject.toml config:
+      project.license. The candidate uses the PEP 639 SPDX string license = "MIT", which needs
+      setuptools>=77, while the initial toolchain pin was setuptools 75.6.0. Resolving the current
+      toolchain (setuptools 84.2.1, wheel 0.48.0) made build_wheel pass with wheel bytes 418872.
+  tech_lead_ruling:
+    decision: >-
+      Do not fix wheel_applies_here under 045. A follow-up implementation task for cp3X-abi3
+      support is the correct path and is not authorized here. Return BLOCKED citing the typed
+      install_wheel failure and the harness defect as the missing input.
+    source: Tech Lead board reply to the 045 HOLD (2026-11-14)
+    follow_up_task: not yet created (cp3X-abi3 support in wheel_applies_here and the wheel enumerator)
+  operator_notes:
+    concurrent_writer:
+      detail: >-
+        A second writer populated .ai/tmp/theiss-b07/d28dc1a3/wheelhouse (454 files including 75
+        cp313 and 114 cp314 wheels that this task's downloader cannot produce) and overwrote
+        .ai/tmp/theiss-b07/d28dc1a3/evidence/installed-release.json at 21:14 with a foreign run
+        (digest 18f027a9..., import_probe failed). The Tech Lead confirmed this writer was not
+        authorized. Its files were left untouched; this task isolated its work in the
+        uniquely named sibling directories wheelhouse-20261114T194537Z and
+        evidence-20261114T194537Z, which are the approved evidence.
+    scratch_deletion:
+      detail: >-
+        An early probe command unexpectedly contained Remove-Item -Recurse -Force on
+        .ai/tmp/theiss-b07/d28dc1a3 and executed. Deleted content was git-untracked
+        (.gitignore:259): required-wheels-cp312.json, download_wheelhouse.py, enumerate_wheels.py,
+        a 34-wheel partial wheelhouse (20299845 B) and empty evidence and staging directories.
+        No tracked or approved artifact was lost: the 097 preflight inventory
+        (.ai/tmp/theiss-b07/097-preflight/sizing-inventory-draft.json) is intact and the audit
+        recorded the wheelhouse at 0 files. The helpers were re-derived; the enumerator
+        reproduces exactly 220 wheels and the same platform histogram as
+        .ai/tmp/codex-b07-045-dispatch.log. No recursive delete was used again.
+  consumer_note: >-
+    046 must not consume this run as an accepted wheel identity: there is none (passing false,
+    identity null). It needs a passing installed-release.json produced after wheel_applies_here
+    accepts cp3X-abi3 wheels.
