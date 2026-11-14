@@ -636,6 +636,28 @@ function pointTextPosition(label: LabelGeometry): TextPosition {
   return `${vertical} ${horizontal}`
 }
 
+/**
+ * The invisible trace that registers the two rail subplots.
+ *
+ * Plotly builds its cartesian axis list from the traces, not from the layout, so
+ * a rail axis that no trace references is dropped and draws no numeric labels at
+ * all. A zero-width fully transparent line across each padded domain registers
+ * `x2`/`y2` and draws nothing visible. `hoverinfo: 'skip'` and
+ * `showlegend: false` keep it out of hover and the legend; both axes are
+ * `autorange: false` with explicit ranges, so it cannot move any scale.
+ */
+function scatterRailTrace(geometry: ProfileScatterGeometry): PlotTrace {
+  return {
+    type: 'scatter', mode: 'lines',
+    x: [geometry.xDomain[0], geometry.xDomain[1]],
+    y: [geometry.yDomain[0], geometry.yDomain[1]],
+    xaxis: 'x2', yaxis: 'y2',
+    line: { width: 0, color: 'rgba(0,0,0,0)' },
+    hoverinfo: 'skip',
+    showlegend: false,
+  } as unknown as PlotTrace
+}
+
 function profileScatterFigure(
   chart: PackageChartDefinition, scatter: ProfileScatter, input: ManagedV2FigureInput, type: ManagedFigureTypography,
 ): ManagedChartFigure {
@@ -655,7 +677,7 @@ function profileScatterFigure(
     customdata: points.map((point) => [escapeHtml(point.group.label), `Weeks ${point.observed_weeks}`,
       `Total rating ${point.total_rating}`, `AWW ${point.aww}`].join('<br>')),
     hovertemplate: '%{customdata}<extra></extra>',
-  }] : []
+  }, ...(geometry === null ? [] : [scatterRailTrace(geometry)])] : []
 
   return figure(chart, data, {
     ...geometry?.axes, height: SCATTER_HEIGHT_PX, showlegend: false, dragmode: false,

@@ -769,10 +769,13 @@ describe('marked native scatter axes', () => {
 
   it('uses supplied weighted centres and retains exact observed point order, marks and hover', () => {
     const figure = convertManagedChart(profileScatterChart, result({ profile_scatter: scatter }), v2)
-    expect(figure.data).toMatchObject([{
+    // The business scatter stays first; the invisible rail-registration trace follows it.
+    expect(figure.data[0]).toMatchObject({
       type: 'scatter', mode: 'markers+text', x: [10, 5], y: [80, 100], text: ['B', 'A'],
       customdata: ['B<br>Weeks 10<br>Total rating 800<br>AWW 80', 'A<br>Weeks 5<br>Total rating 500<br>AWW 100'],
-    }])
+    })
+    expect(figure.data).toHaveLength(2)
+    expect(figure.data[1]).toMatchObject({ xaxis: 'x2', yaxis: 'y2', hoverinfo: 'skip', showlegend: false })
     expect(figure.layout.showlegend).toBe(false)
     expectIntersection(figure, 7.5, 1300 / 15)
   })
@@ -1088,6 +1091,9 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     cliponaxis?: unknown
     marker?: unknown
     textfont?: { size?: number }
+    /** Set only on the invisible rail-registration trace (never on the business scatter). */
+    showlegend?: boolean
+    hoverinfo?: string
   }
 
   const traceOf = (figure: ReturnType<typeof convertManagedChart>): PointTrace =>
@@ -1237,6 +1243,65 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
       expect(rail?.tickmode).toBeUndefined()
       expect(rail?.matches).toBeUndefined()
     }
+  })
+
+  it('registers both rails with an invisible trace that cannot join hover or the legend', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const screen = convertManagedChartPresentation(definition, result({ profile_scatter: threePointScatter() }), v2)
+    const pdf = convertManagedChartPresentation(
+      definition, result({ profile_scatter: threePointScatter() }), v2, MANAGED_PDF_FIGURE_TYPE,
+    )
+
+    // Plotly builds its cartesian axes from TRACES, not from the layout: a rail axis that no
+    // trace references is dropped and draws nothing. This linkage is the assertion that matters.
+    interface RailTrace {
+      type?: string
+      mode?: string
+      xaxis?: string
+      yaxis?: string
+      x?: number[]
+      y?: number[]
+      showlegend?: boolean
+      hoverinfo?: string
+      line?: { width?: number; color?: string }
+      visible?: unknown
+    }
+    const railOf = (figure: ReturnType<typeof convertManagedChart>): RailTrace | undefined =>
+      (figure.data as unknown as RailTrace[]).find((trace) => trace.xaxis === 'x2')
+
+    for (const { figure } of [screen, pdf]) {
+      const rail = railOf(figure)
+      expect(rail).toBeDefined()
+      expect(rail).toMatchObject({
+        type: 'scatter', mode: 'lines', xaxis: 'x2', yaxis: 'y2',
+        showlegend: false, hoverinfo: 'skip', line: { width: 0, color: 'rgba(0,0,0,0)' },
+      })
+      // Coordinates are the finite, in-range ends of the padded domains (recomputed from the
+      // fixture, never from the builder): a constant x difference pads 10 % either side, and the
+      // AWW domain pads 5 points around the supplied centre of 100.
+      expect(rail?.x?.[0]).toBeCloseTo(0.3)
+      expect(rail?.x?.[1]).toBeCloseTo(8.7)
+      expect(rail?.y).toEqual([45, 105])
+      for (const value of [...(rail?.x ?? []), ...(rail?.y ?? [])]) expect(Number.isFinite(value)).toBe(true)
+      // The rails register by being visible; a hidden trace is not a supported registration.
+      expect(rail?.visible).toBeUndefined()
+
+      // The business scatter stays first and untouched, so hover and its data are unchanged.
+      const business = traceOf(figure)
+      expect(business.x).toEqual([1, 4, 8])
+      expect(business.y).toEqual([50, 75, 100])
+      expect(business.hovertemplate).toBe('%{customdata}<extra></extra>')
+      expect(business.customdata).toHaveLength(3)
+      expect(business.showlegend).toBeUndefined()
+      expect(business.hoverinfo).toBeUndefined()
+      expect(figure.data).toHaveLength(2)
+    }
+
+    // Both profiles carry the same rail geometry; only the axis tick font differs.
+    expect(railOf(pdf.figure)?.x).toEqual(railOf(screen.figure)?.x)
+    expect(railOf(pdf.figure)?.y).toEqual(railOf(screen.figure)?.y)
+    expect(screen.figure.layout.xaxis2?.tickfont?.size).toBe(MANAGED_SCREEN_FIGURE_TYPE.axisPx)
+    expect(pdf.figure.layout.xaxis2?.tickfont?.size).toBe(MANAGED_PDF_FIGURE_TYPE.axisPx)
   })
 
   it('recomputes every placement from the padded domains without calling the production rule', () => {

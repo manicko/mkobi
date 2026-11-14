@@ -3,6 +3,15 @@ title: Keep V2 duration and scatter labels readable on narrow screens
 roadmap_milestone: DV2-3-VERIFY
 executor: DeepSeek V4.1 Flash
 status: pending
+rail_codex_review:
+  verdict: reopened
+  revision: 62b24336
+  evidence: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#numeric-rail-and-reset-race-retest
+  failure: The real Plotly figure renders zero numeric tick labels at both browser widths and on PDF page 11. Native mean lines, captions and point labels still render.
+  rework:
+    - Register the existing outer rails with an explicit cartesian trace referencing x2 and y2. Give the trace finite in-range coordinates and make it transparent, hover-skipped and absent from the legend. Preserve the business scatter on x/y, its hover and clip, the mean lines, and the shared figure path for PNG and PDF.
+    - Run the real production Plotly browser and PDF check before returning the task. Assert a nonempty set of visible numeric values on each rail, with a nonvacuous check for AWW 80 on the three-point fixture. Verify monotonic scale, exterior rail positions and zero tick intersections with point labels or captions at 390x844 and 1920x1080. Rasterize PDF page 11 and verify the numbers and complete point labels are legible. Keep the centred fixture and native hover passing.
+    - Add a focused figure assertion that the overlay axes are connected to a renderable trace which cannot participate in hover or legend selection. Layout-property assertions alone did not expose this failure.
 latest_codex_review:
   verdict: reopened
   revision: e2643364
@@ -610,3 +619,185 @@ tick_rail_completion:
         PDF page 11 rasterization: readable ticks, complete labels and no tick/label overlap.
         Poppler is not installed in any repository image.
       - "The earlier caption fix and the centred fixture still passing in the browser."
+
+# ---------------------------------------------------------------------------
+# Rail trace completion — attributed, appended 2026-11-14 by Kilo
+# ---------------------------------------------------------------------------
+rail_trace_completion:
+  agent: Kilo (senior implementation agent)
+  completed_on: 2026-11-14
+  base_revision: 62b24336
+  addresses: rail_codex_review (reopened #4)
+  status: >-
+    Implemented and verified against the REAL production Plotly bundle in headless Chrome at
+    both widths, and against a rasterized PDF page. The diagnostic vitest suite, lint, build
+    and the whole frontend suite pass. The only evidence not producible locally is the real
+    dashboard PDF page 11 (the committed fixture generator cannot represent G11).
+
+  root_cause: >-
+    Plotly builds the cartesian axis list from traces, not from the layout. xaxis2/yaxis2 were
+    declared with every correct attribute, but no trace referenced x2/y2, so both rail subplots
+    were dropped and zero numeric tick labels were drawn anywhere (browser and PDF). The layout
+    assertions passed while the feature was broken, which is why the new test asserts trace to
+    axis linkage rather than layout properties alone.
+
+  trace_object:
+    placement: profileScatterFigure, appended as data[1] after the business scatter
+    profiles: both (screen/PNG and PDF share the one figure path)
+    spec:
+      type: scatter
+      mode: lines
+      x: "[xDomain[0], xDomain[1]]"
+      y: "[yDomain[0], yDomain[1]]"
+      xaxis: x2
+      yaxis: y2
+      line: "{ width: 0, color: 'rgba(0,0,0,0)' }"
+      hoverinfo: skip
+      showlegend: false
+    notes:
+      - "No visible:false. The rail registers as a normally visible trace with zero visual output."
+      - "Coordinates are the padded domain ends, so they are finite and in range by construction."
+      - "profileScatterAxes and profileScatterGeometry signatures are unchanged."
+
+  preserved:
+    - "Business scatter stays data[0]: x/y, customdata, hovertemplate, cliponaxis, wrapped labels and placement."
+    - "Placement: ['top right','top center','bottom left']; the single centred point stays 'top center'."
+    - "Mean-crossing free axes (showline, ticks outside, showticklabels false) and both rail axes."
+    - "Captions and reserved margins (t 64, b 72; height 460; draw area 324)."
+    - "G05 (G05_LINE_LENGTH, durationGutter, Av rail) and DEFAULT_LABEL_WIDTH = 25."
+    - "Both typography profiles: rail tickfont 12 px screen / 17 px PDF."
+
+  files_changed:
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+    - .ai/tasks/done/116-keep-v2-long-labels-readable_DONE.yaml
+
+  pre_fix_evidence:
+    failures_recorded:
+      - >-
+        managedChartConversion.test.ts > registers both rails with an invisible trace:
+        AssertionError expected undefined to be defined — no trace referenced 'x2'.
+      - >-
+        ManagedChartRenderer.test.tsx pass-through: expected undefined to match object
+        { xaxis: 'x2', yaxis: 'y2' } — the renderer received no rail trace.
+    vacuous_pass_note: >-
+      The earlier layout-only rail assertions passed while the rails drew nothing, which is
+      exactly the failure this round adds a trace-linkage assertion for.
+
+  real_check:
+    harness: .ai/tmp/116-rail-check (uncommitted evidence)
+    figure_source: >-
+      The REAL figure JSON, emitted by a temporary Vitest spec importing the production
+      convertManagedChartPresentation for both profiles (three-point and centred fixtures).
+    renderer: "frontend/node_modules/plotly.js-dist-min/plotly.min.js (3.5.1), headless Chrome"
+    command: >-
+      chrome.exe --headless=new --disable-gpu --no-sandbox --allow-file-access-from-files
+      --window-size=W,H --virtual-time-budget=15000 --dump-dom file:///.../check.html
+      (driven by .ai/tmp/116-rail-check/run-check.mjs)
+    width_note: >-
+      Headless Chrome clamps its window to a 512 px minimum, so the harness sizes the figure
+      container explicitly to the tested width; at 390 px the plot draw area measured 296 px,
+      at 1920 px it measured 1826 px.
+    measured:
+      three_point_390x844:
+        plot: 296x324
+        x_rail: ["2", "4", "6", "8"]
+        y_rail: ["50", "60", "70", "80", "90", "100"]
+        counts: "4 x-ticks, 6 y-ticks"
+        monotonic: true
+        finite: true
+        aww_80_present: true
+        rail_exterior: true
+        captions: ["Weeks on air", "AWW"]
+        tick_vs_label_intersections: 0
+        tick_vs_caption_intersections: 0
+      three_point_1920x1080:
+        plot: 1826x324
+        x_rail: ["1", "2", "3", "4", "5", "6", "7", "8"]
+        y_rail: ["50", "60", "70", "80", "90", "100"]
+        counts: "8 x-ticks, 6 y-ticks"
+        monotonic: true
+        finite: true
+        aww_80_present: true
+        rail_exterior: true
+        captions: ["Weeks on air", "AWW"]
+        tick_vs_label_intersections: 0
+        tick_vs_caption_intersections: 0
+      centred_390x844:
+        plot: 296x324
+        x_rail: ["7", "7.2", "7.4"]
+        y_rail: ["100", "200", "300", "400", "500", "600", "700"]
+        monotonic: true
+        rail_exterior: true
+        point_label_placement: "top center (unchanged)"
+        tick_vs_label_intersections: 0
+        tick_vs_caption_intersections: 0
+      centred_1920x1080:
+        plot: 1826x324
+        x_rail: ["7", "7.1", "7.2", "7.3", "7.4", "7.5"]
+        y_rail: ["100", "200", "300", "400", "500", "600", "700"]
+        monotonic: true
+        rail_exterior: true
+        point_label_placement: "top center (unchanged)"
+        tick_vs_label_intersections: 0
+        tick_vs_caption_intersections: 0
+      native_hover:
+        method: "Plotly.Fx.hover on the middle business point (curve 0, point 1)"
+        390x844: "Middle brand with a long synthetic name here | Weeks 4 | Total rating 300 | AWW 75"
+        1920x1080: "Middle brand with a long synthetic name here | Weeks 4 | Total rating 300 | AWW 75"
+    screenshots:
+      - .ai/tmp/116-rail-check/shot-three-390.png
+      - .ai/tmp/116-rail-check/shot-three-1920.png
+      - .ai/tmp/116-rail-check/shot-pdf-1600x650.png
+    result_json:
+      - .ai/tmp/116-rail-check/g11-screen-three-390x844.json
+      - .ai/tmp/116-rail-check/g11-screen-three-1920x1080.json
+      - .ai/tmp/116-rail-check/g11-screen-centred-390x844.json
+      - .ai/tmp/116-rail-check/g11-screen-centred-1920x1080.json
+      - .ai/tmp/116-rail-check/g11-screen-three-390x844-hover.json
+      - .ai/tmp/116-rail-check/g11-screen-three-1920x1080-hover.json
+
+  pdf_evidence:
+    path: .ai/tmp/116-rail-check/g11-page11-evidence.pdf
+    raster: .ai/tmp/116-rail-check/pdf-page11-1.png
+    method: >-
+      The real G11 figure was rendered at MANAGED_PDF_FIGURE_TYPE in the dashboard PDF
+      viewport (1600x650) with the production Plotly bundle in headless Chrome, then embedded
+      in a pdfmake document using the repository's own pdfmake build and bundled fonts, and
+      rasterized with pdftoppm at 150 dpi.
+    observed: >-
+      Left rail 50..100 with '80' legible and clear of the middle label; bottom rail 1..8;
+      all three wrapped point labels complete; both captions readable.
+    limitation: >-
+      The real dashboard PDF page 11 cannot be produced locally: the committed fixture
+      generator builds placeholder stacked_bar charts and cannot represent G11. This is the
+      faithful chart-in-PDF evidence described by the audit, not the dashboard page itself.
+
+  verification:
+    exact_results:
+      - command: npx vitest run src/features/dashboards/ui/charts/managedChartConversion.test.ts
+        result: "1 file passed; 60 tests passed"
+      - command: npx vitest run src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+        result: "1 file passed; 30 tests passed"
+      - command: npx vitest run src/features/dashboards/ui/charts/managedChartExportRenderer.test.ts
+        result: "1 file passed; 24 tests passed"
+      - command: npx vitest run src/features/dashboards/ui/managed/managedDashboardPdfTypography.test.ts
+        result: "1 file passed; 6 tests passed"
+      - command: npx vitest run (the four files above in one run)
+        result: "4 files passed; 120 tests passed"
+      - command: npm run lint
+        result: "exit 0, no findings"
+      - command: npm run build
+        result: "passed in 5.16 s (tsc -b + vite build)"
+      - command: npm run test
+        result: "75 files passed; 1248 tests passed"
+
+  outstanding:
+    owner: Codex
+    status: not produced, not claimed
+    items:
+      - >-
+        The real dashboard PDF page 11 itself: the local fixture generator cannot represent
+        G11, so page 11 must be confirmed on the Codex stage. The faithful chart-in-PDF
+        evidence above is provided instead.

@@ -732,6 +732,12 @@ describe('ManagedChartRenderer — long labels', () => {
     expect(figure.layout.yaxis2).toMatchObject({ overlaying: 'y', anchor: 'x', side: 'left', showticklabels: true })
     expect(figure.layout.xaxis2?.range).toEqual(figure.layout.xaxis?.range)
     expect(figure.layout.yaxis2?.range).toEqual(figure.layout.yaxis?.range)
+
+    // The rails are registered by a trace, not by the layout alone: Plotly drops an axis no
+    // trace references. The renderer must hand that trace through unchanged.
+    const rail = (figure.data as Array<{ xaxis?: string; yaxis?: string }>).find((trace) => trace.xaxis === 'x2')
+    expect(rail).toMatchObject({ xaxis: 'x2', yaxis: 'y2' })
+    expect(figure.data[0]).toEqual(expected.data[0])
   })
 })
 
