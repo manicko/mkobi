@@ -8,6 +8,7 @@ import type {
 import type {
   ChartResult,
   DashboardPackageQueryResponse,
+  OptionPage,
   QueryDateInterval,
   QueryEntityScope,
 } from '../../../shared/types/managedDashboard.types'
@@ -27,6 +28,7 @@ import { normalizeManagedV2Context, type ManagedControlSelections } from './mana
 import {
   MANAGED_EXPORT_SNAPSHOT_KEY,
   MANAGED_EXPORT_SNAPSHOT_VERSION,
+  MANAGED_EXPORT_UNAVAILABLE_LABEL,
   captureManagedExportSnapshot,
   type ManagedExportCaptureInput,
   type ManagedExportCaptureTarget,
@@ -164,6 +166,21 @@ function chartResult(chartId: string, overrides: Partial<ChartResult> = {}, scop
   }
 }
 
+/**
+ * The audience control's candidate page.
+ *
+ * A control's own selection is excluded from its own candidate page (the
+ * backend's option context drops the audience field), so the selected value is
+ * evidenced only by the complete-relation `validity.valid` list — exactly the
+ * production shape the export must resolve a label from.
+ */
+function audienceOptionPage(valid: readonly string[] = ['Adults 18+']): OptionPage {
+  return {
+    control_id: 'audience', total_count: 0, offset: 0, limit: 100, values: [],
+    validity: { control_id: 'audience', valid: [...valid], invalid: [] },
+  }
+}
+
 function response(
   requested: readonly string[],
   overrides: Partial<DashboardPackageQueryResponse> = {},
@@ -179,7 +196,7 @@ function response(
       controls: [], business_timezone: 'Europe/Podgorica', reference_date: '2026-01-31',
     },
     charts: requested.map((id) => chartResult(id, chartOverrides(id), id === structureDuration.id ? 2026 : null)),
-    options: [],
+    options: [audienceOptionPage()],
     coverage: { coverage: 'observed_only', observed_start: '2026-01-01', observed_end: '2026-01-31', observed_date_count: 3, observed_gaps: false },
     total_returned_rows: requested.length,
     output_limit_reached: false,
@@ -220,7 +237,6 @@ function input(overrides: Partial<ManagedExportCaptureInput> = {}): ManagedExpor
     marketResponse: withScope(response(market.chart_ids ?? []), market),
     structureResponse: withScope(response(structure.chart_ids ?? []), structure),
     paletteId: 'D',
-    options: { market: [], structure: [] },
     ...overrides,
   }
 }
@@ -283,7 +299,7 @@ describe('captureManagedExportSnapshot — shared metadata projection', () => {
   it('carries full human labels for every declared layout position', () => {
     const result = capture()
     if (!result.ok) throw new Error(`unexpected refusal: ${result.reason}`)
-    expect(result.snapshot.metadata.labels.audience).toBe('Аудитория')
+    expect(result.snapshot.metadata.labels.audience).toBe('Adults 18+')
     expect(result.snapshot.metadata.labels.measure).toBe('Рейтинг')
     expect(result.snapshot.metadata.labels.rating_type).toBe('Рейтинг')
     expect(result.snapshot.metadata.labels.dimension_mode).toBe('brand')
@@ -319,6 +335,194 @@ describe('captureManagedExportSnapshot — shared metadata projection', () => {
     const pdf = capture()
     if (!pdf.ok) throw new Error(`unexpected refusal: ${pdf.reason}`)
     expect(pdf.snapshot.metadata.chart_id).toBeUndefined()
+  })
+})
+
+describe('captureManagedExportSnapshot — selected scope labels', () => {
+  const categoryControl: PackageFilterDefinition = {
+    id: 'category', label: 'Категории', kind: 'multiselect', binding: 'row', field: 'category',
+    scope: 'global', default_policy: 'all', multiple: true, empty_means_all: true, chart_ids: [],
+  }
+  const categoryBinding: DashboardPackageBinding = {
+    ...binding,
+    snapshot: { ...binding.snapshot, filters: [categoryControl, ...binding.snapshot.filters] },
+  }
+
+  function bindingWithCategory(overrides: Partial<PackageFilterDefinition>): DashboardPackageBinding {
+    return {
+      ...binding,
+      snapshot: { ...binding.snapshot, filters: [{ ...categoryControl, ...overrides }, ...binding.snapshot.filters] },
+    }
+  }
+
+  function categoryPage(values: OptionPage['values'], valid: readonly string[]): OptionPage {
+    return {
+      control_id: 'category', total_count: values.length, offset: 0, limit: 100, values,
+      validity: { control_id: 'category', valid: [...valid], invalid: [] },
+    }
+  }
+
+  /**
+   * A page for an arbitrary control, as one response would carry it.
+   *
+   * `page` lets a test place the same control id in the wrong scope, or leave
+   * out the relation evidence, without changing the selection under test.
+   */
+  function pageFor(
+    controlId: string,
+    values: OptionPage['values'],
+    valid: readonly string[] = [],
+  ): OptionPage {
+    return {
+      control_id: controlId, total_count: values.length, offset: 0, limit: 100, values,
+      validity: { control_id: controlId, valid: [...valid], invalid: [] },
+    }
+  }
+
+  /**
+   * Capture against a category selection whose requested scope and accepted
+   * response echoes agree, so only the label projection under test varies.
+   *
+   * `marketPages` and `structurePages` are the page sets the two accepted
+   * responses carry; a test places a page in one scope or the other to prove
+   * which scope may label the selection. `audiencePage` replaces the accepted
+   * market audience page the shared fixture carries.
+   */
+  function captureCategories(
+    categoryIds: readonly string[],
+    marketPages: readonly OptionPage[],
+    config: {
+      binding?: DashboardPackageBinding
+      structurePages?: readonly OptionPage[]
+      audiencePage?: OptionPage | null
+    } = {},
+  ) {
+    const base = input()
+    const market: ManagedV2QueryRequest = {
+      ...base.market, entity_scope: { ...base.market.entity_scope, category_ids: [...categoryIds] },
+    }
+    const structure: ManagedV2QueryRequest = {
+      ...base.structure, entity_scope: { ...base.structure.entity_scope, category_ids: [...categoryIds] },
+    }
+    const audiencePages = config.audiencePage === null ? [] : [config.audiencePage ?? audienceOptionPage()]
+    return captureManagedExportSnapshot(withInputScope({
+      ...base, binding: config.binding ?? categoryBinding, market, structure,
+      marketResponse: response(market.chart_ids ?? [], { options: [...marketPages, ...audiencePages] }),
+      structureResponse: response(structure.chart_ids ?? [], { options: [...(config.structurePages ?? [])] }),
+    }, market, structure), pdfTarget)
+  }
+
+  it('labels a selected multiselect in selection order using current option labels', () => {
+    const pages = [categoryPage([
+      { value: 'cat-alpha', label: 'Alpha Category' },
+      { value: 'cat-beta', label: 'Beta Category' },
+    ], ['cat-alpha', 'cat-beta'])]
+    const result = captureCategories(['cat-beta', 'cat-alpha'], pages)
+    if (!result.ok) throw new Error(`unexpected refusal: ${result.reason}`)
+    expect(result.snapshot.metadata.labels.categories).toBe('Beta Category, Alpha Category')
+  })
+
+  it('prefers a scoped friendly option label that differs from the identifier', () => {
+    const pages = [categoryPage([{ value: 'A20-54', label: 'Adults 20-54' }], ['A20-54'])]
+    const result = captureCategories(['A20-54'], pages)
+    if (!result.ok) throw new Error(`unexpected refusal: ${result.reason}`)
+    expect(result.snapshot.metadata.labels.categories).toBe('Adults 20-54')
+  })
+
+  it('keeps an eligible row-option selection absent from candidates under its canonical label', () => {
+    // A row option control's own selection is excluded from its own candidate
+    // page, so the accepted relation evidences it only through `validity.valid`;
+    // the row option API labels values by themselves, so the value is the label.
+    const result = captureCategories(['Cat Export Zero'], [categoryPage([], ['Cat Export Zero'])])
+    if (!result.ok) throw new Error(`unexpected refusal: ${result.reason}`)
+    expect(result.snapshot.metadata.labels.categories).toBe('Cat Export Zero')
+  })
+
+  it('names a valid audience excluded from candidate options under its canonical label', () => {
+    const result = captureCategories(['Cat Export Zero'], [categoryPage([], ['Cat Export Zero'])])
+    if (!result.ok) throw new Error(`unexpected refusal: ${result.reason}`)
+    expect(result.snapshot.metadata.labels.audience).toBe('Adults 18+')
+    expect(result.snapshot.metadata.labels.audience).not.toBe(audienceControl.label)
+  })
+
+  it('refuses a drifted generation response instead of using its page label', () => {
+    // Authority precedes labels: a response from another generation is refused
+    // outright, so its page can never name the selected value.
+    const { market, structure } = requests()
+    const { market: otherMarket } = requests(selections({ audience: 'Adults 25+' }))
+    const drifted = response(otherMarket.chart_ids ?? [], { generation: generation({ definition_revision: 8 }) })
+    const result = captureManagedExportSnapshot({
+      ...input(),
+      binding: categoryBinding,
+      marketResponse: withScope(drifted, market),
+      structureResponse: withScope(response(structure.chart_ids ?? []), structure),
+    }, pdfTarget)
+    expect(refusalReason(result)).toBe('generation_mismatch')
+  })
+
+  it('marks a selected category unavailable when no accepted page carries a label', () => {
+    // No accepted page names the value and the control's relation does not
+    // evidence it, so there is no label evidence at all: unavailable, never the
+    // control title and never the raw identifier.
+    const result = captureCategories(['A20-54'], [], { audiencePage: null })
+    if (!result.ok) throw new Error(`unexpected refusal: ${result.reason}`)
+    expect(result.snapshot.metadata.labels.categories).toBe(MANAGED_EXPORT_UNAVAILABLE_LABEL)
+    expect(result.snapshot.metadata.labels.categories).not.toBe(categoryControl.label)
+    expect(result.snapshot.metadata.labels.categories).not.toBe('A20-54')
+  })
+
+  it('ignores a label carried by the wrong request scope', () => {
+    // The category control is a market/global slot, so its own accepted relation
+    // evidences the canonical value. A structure-scope page that names the same
+    // value is not evidence for the category control, so the label comes from the
+    // market relation — never the foreign label.
+    const marketEvidence = pageFor('category', [], ['Cat Export Zero'])
+    const foreign = pageFor('category', [{ value: 'Cat Export Zero', label: 'Wrong Scope Label' }], ['Cat Export Zero'])
+    const result = captureCategories(['Cat Export Zero'], [marketEvidence], { structurePages: [foreign] })
+    if (!result.ok) throw new Error(`unexpected refusal: ${result.reason}`)
+    expect(result.snapshot.metadata.labels.categories).toBe('Cat Export Zero')
+    expect(result.snapshot.metadata.labels.categories).not.toBe('Wrong Scope Label')
+  })
+
+  it('ignores the correct-scope page when the evidence only lives in the other scope', () => {
+    // The same control id in the structure scope does not make a friendly label
+    // available to a global control: absent from its own scope, the value falls
+    // back to unavailable rather than borrowing the other scope's label.
+    const result = captureCategories(['opaque-9'], [], {
+      structurePages: [pageFor('category', [{ value: 'opaque-9', label: 'Wrong Scope Label' }], ['opaque-9'])],
+      binding: bindingWithCategory({ options_from_data: false }),
+    })
+    if (!result.ok) throw new Error(`unexpected refusal: ${result.reason}`)
+    expect(result.snapshot.metadata.labels.categories).toBe(MANAGED_EXPORT_UNAVAILABLE_LABEL)
+    expect(result.snapshot.metadata.labels.categories).not.toBe('Wrong Scope Label')
+  })
+
+  it('marks an eligible value with no row option contract unavailable instead of the control title', () => {
+    // A row control with `options_from_data: false` does not use the row option
+    // API, so eligibility alone must not promote its identifier to a label.
+    const result = captureCategories(['opaque-9'], [categoryPage([], ['opaque-9'])], {
+      binding: bindingWithCategory({ options_from_data: false }),
+    })
+    if (!result.ok) throw new Error(`unexpected refusal: ${result.reason}`)
+    expect(result.snapshot.metadata.labels.categories).toBe(MANAGED_EXPORT_UNAVAILABLE_LABEL)
+    expect(result.snapshot.metadata.labels.categories).not.toBe(categoryControl.label)
+  })
+
+  it('marks a valid opaque identifier with no label evidence unavailable', () => {
+    // Not eligible and not named by any page, so there is no label evidence.
+    const result = captureCategories(['opaque-9'], [categoryPage([], [])])
+    if (!result.ok) throw new Error(`unexpected refusal: ${result.reason}`)
+    expect(result.snapshot.metadata.labels.categories).toBe(MANAGED_EXPORT_UNAVAILABLE_LABEL)
+    expect(result.snapshot.metadata.labels.categories).not.toBe(categoryControl.label)
+    expect(result.snapshot.metadata.labels.categories).not.toBe('opaque-9')
+  })
+
+  it('does not borrow a label from the audience page for a category identifier', () => {
+    // The audience page evidences `Adults 18+`; the category value is different,
+    // so the category must not inherit that label.
+    const result = captureCategories(['Adults 18+'], [categoryPage([], [])])
+    if (!result.ok) throw new Error(`unexpected refusal: ${result.reason}`)
+    expect(result.snapshot.metadata.labels.categories).toBe(MANAGED_EXPORT_UNAVAILABLE_LABEL)
   })
 })
 

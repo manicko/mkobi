@@ -222,7 +222,6 @@ export function captureInput(overrides: Partial<ManagedExportCaptureInput> = {})
     marketResponse: withScope(response(market.chart_ids ?? []), market),
     structureResponse: withScope(response(structure.chart_ids ?? []), structure),
     paletteId: 'D',
-    options: { market: [], structure: [] },
     ...overrides,
   }
 }
@@ -336,6 +335,5 @@ export function wideCaptureInput(): ManagedExportCaptureInput {
     marketResponse: withScope(marketResponse, market),
     structureResponse: withScope(structureResponse, structure),
     paletteId: 'D',
-    options: { market: [], structure: [] },
   }
 }

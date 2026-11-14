@@ -224,7 +224,7 @@ function captureInput(): ManagedExportCaptureInput {
     marketResponse: scoped(response(market.chart_ids ?? []), market),
     structureResponse: scoped(response(structure.chart_ids ?? []), structure),
     paletteId: 'D',
-    options: { market: [], structure: [] },
+
   }
 }
 

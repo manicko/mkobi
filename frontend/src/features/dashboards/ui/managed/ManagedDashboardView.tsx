@@ -1100,10 +1100,6 @@ function ManagedV2DashboardView({
         marketResponse: market,
         structureResponse: structure,
         paletteId,
-        options: {
-          market: market.options,
-          structure: structure.options,
-        },
       }
   const measureCatalog = market?.context.measures.catalog ?? binding.snapshot.metrics.measures
   const pdf = useManagedDashboardPdfAction({ binding, capture: exportCapture })

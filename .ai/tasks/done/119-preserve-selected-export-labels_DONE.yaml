@@ -1,0 +1,111 @@
+id: '119'
+title: Preserve selected category and audience labels in managed export
+roadmap_milestone: DV2-4
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md
+source_section: Export gate follow-up
+codex_review:
+  verdict: changes_required
+  evidence: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#task-119-first-review
+  remaining: Bind display option labels to the accepted generation and request scope. Prove stale labels are ignored and a valid opaque ID without label evidence stays unavailable.
+description: >-
+  Production PDF and PNG snapshots replace selected labels with control names.
+  With Cat Export Zero and A20-54 selected, the PDF context prints
+  Категории: Категория and Аудитория: Аудитория. The snapshot's selected IDs
+  are correct. This prevents the reader from identifying the exported scope.
+files:
+  - path: frontend/src/features/dashboards/model/managedDashboardExportSnapshot.ts
+    targets: [captureLabels, optionLabel]
+  - path: frontend/src/features/dashboards/model/managedDashboardExportSnapshot.test.ts
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    targets: [ManagedV2DashboardView]
+changes:
+  - Resolve labels against the exact accepted generation and applied selection. Prefer a current option label; when a selected Theiss category or audience is absent from candidate options, use its existing canonical source label, as the dashboard does for valid selections. For other opaque IDs use an explicit unavailable-label fallback rather than the control title as a selected value.
+  - Keep label projection in the shared snapshot used by the callable export path, PNG and PDF. Reuse the existing selection/option evidence without additional export-triggered requests. Preserve snapshot version, raw IDs, complete labels and authority checks.
+acceptance_criteria:
+  - A known selected category and audience excluded from candidate options or outside the first page still have the same visible labels in the dashboard and exported artifact. Verify a multiselect with labels in selection order, a friendly label that differs from its ID, and missing opaque-label evidence. Never borrow an option label from another generation.
+  - Reproduce on a fresh production stage with a synthetic zero-only category Cat Export Zero, A20-54 and TVR. Before the fix, extract the wrong PDF line with pdftotext. After the fix, compare PDF context and embedded PNG/PDF snapshot labels with the live selection and query metadata. Keep the G01 zero drawable and all six status cards intact. Confirm no new package query is triggered by export. Supply evidence for G-EXPORT.
+  - Run the focused snapshot, dashboard and PDF export tests, lint and production build.
+
+# Appended 2026-11-14 — DeepSeek V4.1 Flash (implementor)
+# Units U1-U4 of .ai/plans/codex/54-task-119-scope-bound-export-labels.md, decisions D1-D4.
+implementation:
+  date: '2026-11-14'
+  attribution: 'DeepSeek V4.1 Flash (implementor); built on the uncommitted first patch, completed its delta'
+  provenance_predicate:
+    name: scopedOptionPages
+    location: frontend/src/features/dashboards/model/managedDashboardExportSnapshot.ts (beside controlFor)
+    rule: >-
+      An OptionPage is label evidence for one selected value of control C only when all
+      three hold: (1) the response that carries the page passed the accepted-generation
+      check enforced by validateIdentity — managedGenerationSignature(response.generation)
+      equals the captured generation signature AND the four-field expected_generation
+      equality (published_revision, reset_epoch, definition_revision, fingerprint) — which
+      validateIdentity refuses the capture without; (2) page.control_id equals C.id; (3) the
+      page is carried by the response whose request scope owns C, derived from
+      controlResponseScope(resolveRequestSlot(C, true)) — profile_year -> structure
+      (profile), measure/audience/category/advertisers/display_brands/dimension_mode/
+      entity_ids/date_interval -> market (global), any other slot -> no owner.
+    never_evidence: >-
+      Display pages (the ManagedExportCaptureInput.options field, now removed) and pages
+      from another generation. A control with no owning scope resolves to no evidence, never
+      to both responses. The former flat [...market.options, ...structure.options] concat is gone.
+    cross_checked_against:
+      - src/mkobi/dashboard_packages/theiss/filters.json (category/audience scope global; profile-year scope profile)
+      - dashboard_query_service.py _option_context/_own_selections (own selection excluded from own candidate page)
+      - ManagedDashboardView.tsx chartRequest (market request asks all global controls; structure asks only profile-year)
+  resolution_order:
+    - '1. Current generation- and scope-qualified option label: a page owned by the control''s response, with values[].value === selected, supplies values[].label.'
+    - '2. Else, for a row-option control (binding === row and options_from_data !== false) whose selection is evidenced by the same qualified page''s validity.valid, the value is its own label — the canonical source label the dashboard shows (ManagedDashboardView patches valid out-of-page selections as {value, label: value}; managedDashboardLayoutState labelFor falls back to value).'
+    - '3. Else MANAGED_EXPORT_UNAVAILABLE_LABEL = "(unavailable)" — never the control title, never a raw opaque ID.'
+  files_changed:
+    - frontend/src/features/dashboards/model/managedDashboardExportSnapshot.ts
+    - frontend/src/features/dashboards/model/managedDashboardExportSnapshot.test.ts
+    - frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    - frontend/src/test/managedExportFixture.ts
+    - frontend/src/features/dashboards/inspection/png/inspectManagedChartPng.test.ts
+    - .ai/tasks/done/119-preserve-selected-export-labels_DONE.yaml (this move)
+  removed_input: >-
+    ManagedExportCaptureInput.options removed (D3). Sole production producer (ManagedDashboardView
+    exportCapture) and every fixture/consumer updated. Snapshot version 1, key, metadata, raw IDs,
+    complete labels, validateIdentity and the no-export-triggered-query invariant unchanged.
+  pre_fix_evidence:
+    command: npx vitest run src/features/dashboards/model/managedDashboardExportSnapshot.test.ts
+    state: delta tests added on the uncommitted first patch, before the provenance predicate
+    result: '2 failed | 40 passed (42)'
+    failures:
+      - test: ignores a label carried by the wrong request scope
+        observed: "expected 'Wrong Scope Label' to be 'Cat Export Zero'"
+        cause: flat market+structure concat matched a structure-scope page for the market control
+      - test: ignores the correct-scope page when the evidence only lives in the other scope
+        observed: "expected 'Wrong Scope Label' to be '(unavailable)'"
+        cause: same flat concat; cross-scope page labelled an options_from_data=false control
+    not_failing_at_pre_fix: >-
+      The valid-opaque-ID-without-evidence case already passed on the first patch (its own
+      (unavailable) fallback existed); it is kept as a guard, plus an explicit not.toBe('opaque-9')
+      assertion. The stale-generation case is refuted before labels by validateIdentity
+      (generation_mismatch), asserted as a refusal.
+  check_results:
+    - command: npx vitest run src/features/dashboards/model/managedDashboardExportSnapshot.test.ts
+      result: 'Test Files 1 passed (1); Tests 42 passed (42)'
+    - command: npx vitest run src/features/dashboards
+      result: 'Test Files 34 passed (34); Tests 731 passed (731)'
+    - command: npx tsc -b --noEmit (frontend)
+      result: 'exit 0'
+    - command: npm run lint (frontend)
+      result: 'eslint . — no findings'
+    - command: npm run build (frontend)
+      result: 'built in 5.83s (pre-existing >500 kB chunk-size warning only)'
+  outstanding:
+    - id: G-EXPORT
+      owner: stage / Codex
+      status: NOT produced and NOT claimed by this implementation
+      required_proof:
+        - fresh production stage with synthetic Cat Export Zero, A20-54 and TVR
+        - pdftotext before/after comparison of the PDF context line
+        - embedded PNG/PDF snapshot labels equal to the live selection and query metadata
+        - G01 zero drawable and all six status cards intact
+        - no new package query triggered by export

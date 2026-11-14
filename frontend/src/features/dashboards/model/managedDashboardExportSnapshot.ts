@@ -28,14 +28,15 @@ import { isAuthenticatedSessionCurrent } from '../../../shared/auth/tokenStore'
 import type {
   DashboardPackageBinding,
   PackageChartDefinition,
+  PackageFilterDefinition,
   PackageLayoutSection,
 } from '../../../shared/types/api.types'
 import type {
   ChartResult,
   DashboardPackageQueryResponse,
   DashboardQueryGeneration,
+  OptionPage,
   QueryEntityScope,
-  QueryOptionControl,
 } from '../../../shared/types/managedDashboard.types'
 import {
   managedDashboardContextSignature,
@@ -64,6 +65,16 @@ export const MANAGED_EXPORT_SNAPSHOT_VERSION = 1 as const
 
 /** The stable key both artifact encoders address the projection by. */
 export const MANAGED_EXPORT_SNAPSHOT_KEY = 'mkobi.export.snapshot.v1' as const
+
+/**
+ * The explicit marker for a selected value the accepted evidence cannot label.
+ *
+ * A selected value with no current option label and no valid-selection evidence
+ * is named as unavailable rather than replaced by its control's title: the
+ * control title describes the field, not the selected value, and would read as a
+ * scope the reader cannot identify.
+ */
+export const MANAGED_EXPORT_UNAVAILABLE_LABEL = '(unavailable)'
 
 /** Every contract breach an export capture can report. */
 export type ManagedExportRefusalReason =
@@ -199,8 +210,6 @@ export interface ManagedExportCaptureInput {
   marketResponse: DashboardPackageQueryResponse | null | undefined
   structureResponse: DashboardPackageQueryResponse | null | undefined
   paletteId: string
-  /** The exact option pages the UI currently displays, used for human labels. */
-  options: { market: readonly QueryOptionControl[]; structure: readonly QueryOptionControl[] }
 }
 
 /** A whole-dashboard PDF or one chart PNG. */
@@ -308,32 +317,139 @@ function scopeResponseFor(
 }
 
 /**
- * The displayed label for a selected value: the exact option label the UI shows,
- * otherwise the control's own label rather than a raw identifier.
+ * The exact option label the accepted candidate page gives a selected value.
+ *
+ * `null` means the control declares no page or its page does not offer the
+ * value, so the caller chooses the right fallback instead of inheriting the
+ * control title.
  */
 function optionLabel(
-  pages: readonly DashboardPackageQueryResponse[],
+  pages: readonly OptionPage[],
   controlId: string | undefined,
   value: string,
-  fallback: string,
-): string {
-  if (!controlId) return fallback
+): string | null {
+  if (!controlId) return null
   for (const page of pages) {
-    const found = page.options.find((entry) => entry.control_id === controlId)
-      ?.values.find((option) => option.value === value)
+    if (page.control_id !== controlId) continue
+    const found = page.values.find((option) => option.value === value)
     if (found) return found.label
   }
-  return fallback
+  return null
 }
 
-function controlIdFor(binding: DashboardPackageBinding, slot: ManagedRequestSlot): string | undefined {
-  return binding.snapshot.filters.find((filter) => resolveRequestSlot(filter, true) === slot)?.id
+/** The two validated scoped responses an export capture is built from. */
+type ManagedV2ResponseScope = 'market' | 'structure'
+
+/**
+ * The declared control that owns one request slot, if any.
+ */
+function controlFor(binding: DashboardPackageBinding, slot: ManagedRequestSlot): PackageFilterDefinition | undefined {
+  return binding.snapshot.filters.find((filter) => resolveRequestSlot(filter, true) === slot)
+}
+
+/**
+ * The request scope whose response carries a control's option pages.
+ *
+ * The scoped chart request asks the market response for every global control and
+ * the structure response only for the profile-year control, so a control's pages
+ * are the pages of the response its own slot was requested from. A slot with no
+ * owning scope (an unsupported or unhandled control) has no page owner at all.
+ */
+function controlResponseScope(slot: ManagedRequestSlot | null): ManagedV2ResponseScope | null {
+  switch (slot) {
+    case ManagedRequestSlot.PROFILE_YEAR:
+      return 'structure'
+    case ManagedRequestSlot.MEASURE:
+    case ManagedRequestSlot.AUDIENCE:
+    case ManagedRequestSlot.CATEGORY:
+    case ManagedRequestSlot.ADVERTISERS:
+    case ManagedRequestSlot.DISPLAY_BRANDS:
+    case ManagedRequestSlot.DIMENSION_MODE:
+    case ManagedRequestSlot.ENTITY_IDS:
+    case ManagedRequestSlot.DATE_INTERVAL:
+      return 'market'
+    default:
+      return null
+  }
+}
+
+/**
+ * The option pages that may evidence a label for one control, and nothing else.
+ *
+ * A page is label evidence only when all three hold: the response that carries
+ * it passed the accepted-generation check, the page names this exact control,
+ * and the response is the scope that owns the control. The two validated
+ * responses are never merged for a lookup, so a page from the other scope — or a
+ * displayed page a caller happened to hold — can never name this control's
+ * selection. A control with no owning scope resolves to no evidence.
+ */
+function scopedOptionPages(
+  control: PackageFilterDefinition | undefined,
+  scope: ManagedV2ResponseScope | null,
+  responses: Readonly<Record<ManagedV2ResponseScope, DashboardPackageQueryResponse>>,
+): readonly OptionPage[] {
+  if (!control || scope === null) return []
+  return responses[scope].options.filter((page) => page.control_id === control.id)
+}
+
+/**
+ * Whether a control's values are named by the row option API itself.
+ *
+ * The row option API enumerates data values and returns every one as its own
+ * label (`label === value`), so a selected row value is a human label by source
+ * contract. A parameter, measure or static control has no such contract: one of
+ * its opaque identifiers is never promoted to a display label.
+ */
+function isRowOptionControl(control: PackageFilterDefinition | undefined): boolean {
+  return control !== undefined && control.binding === 'row' && control.options_from_data !== false
+}
+
+/**
+ * Whether the accepted relation evidences `value` as an eligible selection.
+ *
+ * ``validity.valid`` describes the complete eligible relation, not just the
+ * returned page, so a correct selection the backend excludes from its own
+ * candidate page is still evidenced. The caller passes the pages already
+ * qualified to the control's owning scope, so eligibility is read from the same
+ * accepted evidence as any label. Eligibility alone is not a label contract, so
+ * this only ever confirms the value; it never turns an identifier into a label.
+ */
+function isEligibleSelection(
+  pages: readonly OptionPage[],
+  controlId: string | undefined,
+  value: string,
+): boolean {
+  if (!controlId) return false
+  return pages.some((page) =>
+    page.control_id === controlId && (page.validity?.valid.includes(value) ?? false))
+}
+
+/**
+ * The visible label of one selected value.
+ *
+ * A current option label always wins. Otherwise a value keeps its own label only
+ * when it belongs to a row option control — whose API labels values by
+ * themselves — and the accepted relation evidences it as eligible, exactly as
+ * the dashboard shows that selection. Eligibility alone never promotes an opaque
+ * identifier to a label, and a value with no label evidence is reported
+ * unavailable rather than replaced with the control title. Only the accepted,
+ * generation- and scope-validated option pages are read, so a label is never
+ * borrowed across generations or controls.
+ */
+function selectedValueLabel(
+  pages: readonly OptionPage[],
+  control: PackageFilterDefinition | undefined,
+  value: string,
+): string {
+  const label = optionLabel(pages, control?.id, value)
+  if (label !== null) return label
+  if (isRowOptionControl(control) && isEligibleSelection(pages, control?.id, value)) return value
+  return MANAGED_EXPORT_UNAVAILABLE_LABEL
 }
 
 /** The declared label of one control, or a neutral fallback. */
 function controlLabelFor(binding: DashboardPackageBinding, slot: ManagedRequestSlot, fallback: string): string {
-  const filter = binding.snapshot.filters.find((entry) => resolveRequestSlot(entry, true) === slot)
-  return filter?.label ?? fallback
+  return controlFor(binding, slot)?.label ?? fallback
 }
 
 /** Freeze the palette and every human label from the accepted state. */
@@ -347,7 +463,17 @@ function captureLabels(
 ): ManagedExportLabels {
   const mode = requests.market.entity_scope.dimension_mode
   const categories = requests.market.entity_scope.category_ids
-  const pages = [market, structure]
+  // Only an accepted response that owns the control's scope may evidence a
+  // label, so the two responses are never merged into one lookup list.
+  const responses: Record<ManagedV2ResponseScope, DashboardPackageQueryResponse> = { market, structure }
+  const categoryControl = controlFor(binding, ManagedRequestSlot.CATEGORY)
+  const audienceControl = controlFor(binding, ManagedRequestSlot.AUDIENCE)
+  const categoryPages = scopedOptionPages(
+    categoryControl, controlResponseScope(ManagedRequestSlot.CATEGORY), responses,
+  )
+  const audiencePages = scopedOptionPages(
+    audienceControl, controlResponseScope(ManagedRequestSlot.AUDIENCE), responses,
+  )
   const categoryLabel = controlLabelFor(binding, ManagedRequestSlot.CATEGORY, 'Categories')
   const audienceLabel = controlLabelFor(binding, ManagedRequestSlot.AUDIENCE, 'Audience')
   const measure = market.context.measures.selected_label
@@ -358,10 +484,10 @@ function captureLabels(
     palette: CHART_PALETTES[paletteId]?.name ?? paletteId,
     dimension_mode: mode,
     categories: categories.length > 0
-      ? categories.map((value) => optionLabel(pages, controlIdFor(binding, ManagedRequestSlot.CATEGORY), value, categoryLabel)).join(', ')
+      ? categories.map((value) => selectedValueLabel(categoryPages, categoryControl, value)).join(', ')
       : categoryLabel,
     audience: requests.market.audience
-      ? optionLabel(pages, controlIdFor(binding, ManagedRequestSlot.AUDIENCE), requests.market.audience, audienceLabel)
+      ? selectedValueLabel(audiencePages, audienceControl, requests.market.audience)
       : audienceLabel,
     measure,
     rating_type: ratingType,
