@@ -3,9 +3,10 @@ title: Verify the pinned B07 wheel in an offline environment
 roadmap_milestone: B07
 type: verification
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
+blocked_by: ['120']
 priority: high
-depends_on: ['030', '035', '065', '086', '095', '097']
+depends_on: ['030', '035', '065', '086', '095', '097', '120']
 verifies: ['030', '035']
 source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
 source_section: Dispatch and ownership
@@ -15,6 +16,7 @@ verification_steps:
   - Read the approved B07 run authorization from 097. Prepare the operator-owned wheelhouse from the approved package source or artifact cache for the candidate lock and interpreter. Keep downloads within the approved access and the subsequent check offline.
   - Run the existing theiss_installed_release_check module with the wheelhouse mounted read-only, a pinned interpreter, a finite timeout, and network disabled. Use the existing lock and digest checks. Pin the candidate source revision used by the wheel build.
   - Save the structured sanitized release report from 065 to the owned B07 evidence directory. Include the artifact ID, wheel SHA-256, distribution and resource digests for 046. Record a typed refusal if an approved input is unavailable.
+  - Rerun after Codex accepts 120. Use the repaired verifier with the original candidate source, lock and role images. Record the exact verifier revision and toolchain and use fresh invocation-owned evidence. Leave previous runs intact.
 pass_criteria:
   - The isolated install exits successfully. All package resource, processor, MIME and source-shadowing checks pass for the pinned candidate.
   - The report identifies the tested artifact and can be consumed by the existing role comparator.
@@ -130,3 +132,122 @@ verification_blocked:
     046 must not consume this run as an accepted wheel identity: there is none (passing false,
     identity null). It needs a passing installed-release.json produced after wheel_applies_here
     accepts cp3X-abi3 wheels.
+
+# Appended 2026-11-14 — DeepSeek V4.1 Flash (implementor), rerun after 120 acceptance.
+# Every block above, including verification_blocked, is preserved unchanged.
+verification_evidence:
+  outcome: passed
+  gate: G-INSTALLED
+  gate_state: evidence_produced
+  attributed_to: implementor (DeepSeek V4.1 Flash), task 045 rerun
+  recorded_at: '2026-11-14T23:40:00Z'
+  trigger: >-
+    Rerun authorised once the verifier repair 120 was accepted at 2ebb19b6. This
+    run supersedes the blocked attempt above; that record is kept intact.
+  report:
+    path: .ai/tmp/theiss-b07/d28dc1a3/evidence-20261114T223043Z/installed-release.json
+    sha256: f5146a807eb899ad365028280e3e39b5bb3bbf90ccfb1df386b4f3f8148d3fef
+    bytes: 3218
+    schema_version: mkobi.installed-release-evidence/v1
+    run_record_path: .ai/tmp/theiss-b07/d28dc1a3/evidence-20261114T223043Z/run-record.md
+  verdict:
+    passing: true
+    verdict: ok
+    exit_code: 0
+    duration_seconds: 29
+    deadline_seconds: 900
+    stages:
+      build_wheel: ok
+      install_wheel: ok
+      source_guard: ok
+      import_probe: ok
+    mime_verdict: ok
+    mime_types: [text/csv, application/gzip]
+    source_isolation:
+      sys_path_entries: []
+      base_interpreter_imports_mkobi: false
+    container_settle: cleanup=not_owned
+    host_path_leak: none
+  identities:
+    verifier_revision: 2ebb19b6eda1ae0d9a6aff4d748c7b6afac976ac
+    verifier_overlay: tests/dashboard_packages/theiss_installed_release_check.py from 2ebb19b6 (blob bcddae240522d8e681596d3030ca62d55ad10541)
+    tools_image_tag: mkobi-b07-tools-build-tools:latest
+    tools_image_content_id: 'sha256:757ef1a0b2fb5c0510f21f39e8353a194a0dff1c685d05d38a767ad65bb532f5'
+    tools_interpreter: CPython 3.12.15 linux/amd64
+    candidate_artifact_id: theiss-b07-d28dc1a3
+    candidate_revision: d28dc1a3232f5c4c43e93eb0d916d0b3f4e48742
+    candidate_lock_sha256: 3fe1a9ffef47f69d17de3882af9df98ce5851dcf00fc323634dd7d8a91485171
+    candidate_wheel: mkobi-1.0.8-py3-none-any.whl
+    candidate_wheel_sha256: 1f4d7e3c8c290a589d02001e3a1e1880f1a837619057accf7c26765b804d7237
+    candidate_wheel_bytes: 416654
+    distribution: mkobi==1.0.8
+    identity_separation_note: >-
+      The report's identity block is the candidate only (schema unchanged). The
+      verifier revision, tools image and toolchain live in the run record, because
+      the running check cannot observe the image it was started in.
+  staged_checkout:
+    path: .ai/tmp/theiss-b07/d28dc1a3/20261114T223043Z
+    method: git archive d28dc1a3 piped through tar -x (non-destructive)
+    packaged_inputs_byte_identical:
+      files_checked: 166
+      identical: 166
+      differing: 0
+      scope: [src/, pyproject.toml, uv.lock, docker/]
+      note: >-
+        157 files arrived with CRLF from the Windows tar extraction; each was
+        proven to differ only by CRLF before normalising, then re-verified against
+        the candidate blob ids.
+  wheelhouse:
+    plan_path: .ai/tmp/theiss-b07/d28dc1a3/wheelhouse-plan-20261114T223043Z.json
+    plan_schema: mkobi.wheelhouse-plan/v1
+    interpreter_tag: cp312
+    locked_wheels: 86
+    requirements: 88
+    supersedes: 'the stale 220-wheel figure from the blocked run'
+    bcrypt_abi3_selected:
+      - bcrypt-5.0.0-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+      - bcrypt-5.0.0-cp38-abi3-manylinux_2_28_x86_64.whl
+      - bcrypt-5.0.0-cp38-abi3-manylinux_2_34_x86_64.whl
+      - bcrypt-5.0.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+      - bcrypt-5.0.0-cp39-abi3-manylinux_2_28_x86_64.whl
+      - bcrypt-5.0.0-cp39-abi3-manylinux_2_34_x86_64.whl
+    path: .ai/tmp/theiss-b07/d28dc1a3/wheelhouse-20261114T223043Z
+    wheel_count: 88
+    total_bytes: 121168342
+    manifest_path: .ai/tmp/theiss-b07/d28dc1a3/wheelhouse-manifest-20261114T223043Z.json
+    manifest_sha256: c02683f30beac5915d613b4bf57e8c4c6ff9dccf49d87c9e7543e9c1680fc46a
+    toolchain:
+      setuptools: 84.2.1
+      wheel: 0.48.0
+    hash_check: >-
+      Every locked entry re-hashed and matched against its uv.lock registry digest;
+      assembled from on-disk caches, so this preparation used no network.
+  command:
+    generate_and_run:
+      - .ai/tmp/theiss-b07/d28dc1a3/build_run045.py
+      - .ai/tmp/theiss-b07/d28dc1a3/run045_exec.sh
+    argv_path: .ai/tmp/theiss-b07/d28dc1a3/run045-argv.json
+    statement_path: .ai/tmp/theiss-b07/d28dc1a3/run045-statement.sh
+    edited_by_hand: false
+    validation: 'dash -n reported DASH_PARSE_OK'
+    isolation:
+      network: none
+      root_filesystem: read-only
+      source_mount: read-only bind at /opt/mkobi
+      wheelhouse_mount: read-only bind at /opt/wheelhouse
+      scratch: '--tmpfs /tmp:rw,exec'
+      user: 1000:1000 (non-root)
+      deadline: timeout --foreground --signal=TERM --kill-after=30s 900
+      settle: invocation-owned container, docker rm -f after proving labels
+  prior_art_preserved: >-
+    Every earlier directory under .ai/tmp/theiss-b07/d28dc1a3/ is untouched,
+    including the blocked run's wheelhouse-20261114T194537Z and
+    evidence-20261114T194537Z. No recursive delete was used.
+  handoff_to_046:
+    consume_exactly: .ai/tmp/theiss-b07/d28dc1a3/evidence-20261114T223043Z/installed-release.json
+    consume_sha256: f5146a807eb899ad365028280e3e39b5bb3bbf90ccfb1df386b4f3f8148d3fef
+    supersedes_for_consumption: 'ece99ec1a225efc7c4936bcaf8d99a60c31eb065256b6d46dfd60d3d2d6c1d2e (kept as the historical blocked record only)'
+    verified_wheel_sha256: 1f4d7e3c8c290a589d02001e3a1e1880f1a837619057accf7c26765b804d7237
+    note: >-
+      The role comparator must read this exact document and digest; a different
+      report, even one that also passes, is not this run.
