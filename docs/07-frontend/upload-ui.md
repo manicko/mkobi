@@ -238,7 +238,7 @@ issues no request of its own.
 | `model/managedBatchState.ts` | Pure draft and status rules. At most **64** members; basenames 1–255 characters; extensions `.csv` and `.csv.gz`. `byte 100` of a local transfer is **not** completion. |
 | `model/managedBatchPersistence.ts` | Write-intent record in authenticated session storage, plus separate unknown-create and unknown-clear sentinels so a lost response is reconciled, never re-sent. |
 | `model/useManagedBatchController.ts` | `createManagedBatchController` — the single owner of one actor/dashboard/revision lane. Observation with bounded polling and backoff; admission, one create + sequential member uploads + one finalize; single-send Load and Cancel; confirmed clear. |
-| `ui/BatchProgress.tsx` | Progress and recovery region. Renders server text verbatim (`view.progressLabel`); never derives a percentage or total locally. |
+| `ui/BatchProgress.tsx` | Progress and recovery region. Renders server text verbatim (`view.progressLabel`); never derives a percentage locally, and renders the aggregate transfer count from the server's own counts (`view.counts.uploaded` / `view.counts.total`), never by counting member rows. |
 | `ui/BatchFileDropzone.tsx` | Managed file selector for the draft. |
 
 Behaviour that is deliberate and must not be "improved":
@@ -246,9 +246,24 @@ Behaviour that is deliberate and must not be "improved":
 - **Completion is server-only.** A local transfer at 100 % while the server is
   still preparing is shown as *"N of N files transferred"* and is not success.
   Completion comes only from the committed `BatchStatus`.
+- **The transferred count is the server's.** The aggregate is rendered from
+  `BatchStatus.uploaded_members` (`view.counts.uploaded` of `view.counts.total`),
+  not from counting member rows: a member the server received and then failed to
+  prepare still counts as transferred, so a batch that stopped on an invalid row
+  still shows *1 of 1*. Do not re-derive this count from per-member state. Member
+  failure details and the per-member *"held by the server"* label remain
+  member-derived, because they describe that one member's own state.
 - **Unknown outcome is surfaced, not hidden.** A create or clear whose response
   was lost shows an explicit "could not confirm" state with no retry and no
-  second Cancel; recovery is a fresh status read (`refreshStatus`).
+  second Cancel. When the controller reports that reconciliation is available
+  (`ManagedBatchSnapshot.readReconciliationAvailable` — an owned batch with a known
+  id, the surface visible, a non-terminal status, current authority, neither
+  revoked nor disposed, no write in flight and read budget remaining), the region
+  offers a read-only **Refresh status** action that performs a fresh status read
+  (`refreshStatus`). The action never replays the write. When there is no batch id
+  or no read budget left, the region says that no status read can reconcile it and
+  offers no Refresh. Load, Cancel and Start all stay unavailable while the write is
+  unresolved.
 - **A terminal outcome is always named.** A cancelled batch, and an expired
   batch that never published, show that outcome explicitly and keep the recorded
   *"N of M files transferred"* count; the progress line states that no transfer
