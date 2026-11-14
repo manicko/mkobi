@@ -1,0 +1,85 @@
+id: '117'
+title: Preserve the server's transferred-file count after preparation fails
+roadmap_milestone: B06
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['115']
+source_reference: .ai/plans/codex/48-theiss-browser-handoff-acceptance.md#task-116-browser-review
+description: A failed member loses its UI transferred flag even when the API confirms it was received. The summary incorrectly falls from 1 of 1 to 0 of 1 after the worker rejects an invalid date.
+files:
+  - path: frontend/src/features/upload/ui/BatchProgress.tsx
+    targets: [TransferredMilestone]
+  - path: frontend/src/features/upload/__tests__/BatchProgress.test.tsx
+changes:
+  - Render the aggregate transferred and total counts from the existing view counts, which use BatchStatus.uploaded_members. Keep member failure details and the separate held-by-server label tied to member state. Leave recovery controls to 118.
+acceptance_criteria:
+  - A failed one-member response with uploaded_members 1 and no result shows 1 of 1 transferred, the recorded progress and the failure. A response with no uploaded members shows zero. Cover both with focused UI assertions.
+  - In the synthetic browser/API flow, submit invalid-date.csv and compare the queued and failed status. Transfer count stays at one, failure stays visible and dashboard publication revision stays unchanged. Record B06 evidence.
+
+evidence_addendum:
+  attributed_to: DeepSeek V4.1 Flash (implementor)
+  date: '2026-11-14'
+  base_commit: a1037aa6502a1f6257f5de8510a5d10554ade27d
+  premise_check: >-
+    Verified against the real component before editing. TransferredMilestone counted
+    view.members.filter(member => member.transferred), so a FAILED member (whose
+    MEMBER_CODES entry is transferred: false) dropped the aggregate below the
+    producer's uploaded_members. view.counts.uploaded/total were already projected
+    from BatchStatus.uploaded_members/members.length by resolveBatchView, so no model
+    change was required.
+  files_changed:
+    - path: frontend/src/features/upload/ui/BatchProgress.tsx
+      change: >-
+        TransferredMilestone now renders view.counts.uploaded / view.counts.total with
+        a comment stating that uploaded_members includes a member the server received
+        even when that member then failed. MemberStatusList and its per-member
+        "held by the server" label are unchanged (still member.transferred).
+    - path: frontend/src/features/upload/__tests__/BatchProgress.test.tsx
+      change: >-
+        Added the "transferred aggregate count" describe (FAILED 1-of-1 with failure
+        detail and member-level label; zero-upload 0-of-2) and reconciled the shared
+        view() fixture: counts.total follows members.length and counts.uploaded equals
+        it unless a case states its own counts, so counts can never contradict members.
+        The cancel and expired 1-member cases keep 1 of 1 truthfully.
+  pre_fix_failure_evidence:
+    command: npm --prefix frontend run test -- --coverage.enabled=false src/features/upload/__tests__/BatchProgress.test.tsx
+    result: Test Files 1 failed (1) | Tests 1 failed | 17 passed (18)
+    failure: >-
+      src/features/upload/__tests__/BatchProgress.test.tsx:368 — getByText(/1 of 1
+      files transferred to the server/i) could not find the node. The rendered DOM
+      contained "0 of 1 files transferred to the server." beside the FAILED alert and
+      the member detail "The date could not be parsed.", exactly reproducing the
+      reported 1 of 1 -> 0 of 1 regression. The zero-upload case passed pre-fix because
+      the member-derived and producer-derived counts agreed there.
+  post_fix_checks:
+    focused_target_file:
+      command: npm --prefix frontend run test -- --coverage.enabled=false src/features/upload/__tests__/BatchProgress.test.tsx
+      result: Test Files 1 passed (1) | Tests 18 passed (18)
+    focused_both_files:
+      command: npm --prefix frontend run test -- --coverage.enabled=false src/features/upload/__tests__/BatchProgress.test.tsx src/features/upload/model/__tests__/managedBatchObservation.test.ts
+      result: Test Files 2 passed (2) | Tests 42 passed (42)
+    lint:
+      command: npm run lint (from frontend/)
+      result: exit 0, no findings
+    build:
+      command: npm run build (from frontend/)
+      result: exit 0, built in 6.87s (only the pre-existing chunk-size and plugin-timing warnings)
+  boundary_respected: >-
+    canRefresh, UnknownWrite, the action row, useManagedBatchController and
+    managedBatchState were not modified. Recovery controls remain task 118's.
+  outstanding:
+    codex_owned_live_b06_evidence:
+      produced: false
+      claimed: false
+      items:
+        - Synthetic browser/API flow submitting invalid-date.csv, comparing the queued and the failed status.
+        - Transfer count stays at one after the failure.
+        - Failure stays visible in the live UI.
+        - Dashboard publication revision is unchanged.
+      note: >-
+        Not produced by the implementor. Live staged/browser evidence is Codex-owned
+        per roadmap 53 P5; only focused UI assertions, lint and build were produced here.
+validate_gate:
+  status: pending
+  note: Awaiting Codex review and the live B06 evidence listed under outstanding.

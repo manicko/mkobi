@@ -71,11 +71,19 @@ const PAUSED_LABELS: Readonly<Partial<Record<NonNullable<ManagedBatchObservation
   forbidden: 'You can no longer read this batch in this session.',
 })
 
+/**
+ * The aggregate transfer count, exactly as the producer reported it.
+ *
+ * `uploaded_members` counts a member the server received even when that member
+ * then failed, so this aggregate is read from the view counts rather than
+ * re-derived from per-member `transferred` flags: a batch that stopped on an
+ * invalid row still holds one file. The per-member held-by-server label below
+ * stays member-derived, because it describes that one member's own state.
+ */
 function TransferredMilestone({ view }: { view: BatchViewSuccess }) {
-  const transferred = view.members.filter((member) => member.transferred).length
   return (
     <Typography variant="body2" color="textSecondary" component="p">
-      {`${transferred} of ${view.members.length} files transferred to the server.`}
+      {`${view.counts.uploaded} of ${view.counts.total} files transferred to the server.`}
     </Typography>
   )
 }

@@ -195,7 +195,15 @@ function view(overrides: ViewOverrides): BatchViewSuccess {
     progressLabel: unestablished
       ? UNESTABLISHED_TRANSFER_LABEL
       : `Transfer ${String(transferPercent)}% \u00b7 server ${String(serverPercent)}%`,
-    counts: COUNTS,
+    // The counts never contradict the members a case supplies: `total` is the
+    // member count and `uploaded` equals it unless the case states the
+    // producer's own uploaded count itself (a partial transfer, or a failed
+    // member the server still holds).
+    counts: rest.counts ?? {
+      ...COUNTS,
+      total: rest.members?.length ?? COUNTS.total,
+      uploaded: rest.members?.length ?? COUNTS.total,
+    },
     members: [],
     result: null,
     cleanup: { status: 'pending', terminal: false, failure: null, notice: null },
@@ -324,6 +332,75 @@ describe('truthful transfer and server progress', { timeout: SUITE_TIMEOUT_MS },
     expect(within(region).getByText(/no data was published/i)).toBeInTheDocument()
     expect(within(region).queryByText(/publication revision/i)).toBeNull()
     expect(within(region).getByRole('list', { name: /publication counts/i })).toHaveTextContent('0')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The transferred-file aggregate
+// ---------------------------------------------------------------------------
+
+/**
+ * The aggregate transfer count is the producer's own `uploaded_members`
+ * projection (`view.counts.uploaded` / `view.counts.total`), which counts a
+ * FAILED member as uploaded. The per-member held-by-server label and the
+ * failure detail stay tied to that member's own reported state.
+ */
+describe('transferred aggregate count', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('keeps 1 of 1 transferred after the only member failed, with the failure and member state intact', () => {
+    const { controller } = createControllerDouble(snapshot({
+      phase: 'idle',
+      view: view({
+        status: IngestionBatchStatus.FAILED,
+        code: 'failed',
+        server: { percent: 50, uploaded: 1, prepared: 0, total: 1 },
+        counts: { total: 1, uploaded: 1, prepared: 0, completed: 0, failed: 1 },
+        failureSource: 'member',
+        failure: { code: ErrorCode.PROCESSING_FAILED, detail: 'The date could not be parsed.' },
+        members: [{
+          ...memberView(0, 'invalid-date.csv'),
+          status: IngestionMemberStatus.FAILED,
+          code: 'failed',
+          transferred: false,
+          failure: { code: ErrorCode.PROCESSING_FAILED, detail: 'The date could not be parsed.' },
+        }],
+        result: null,
+      }),
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    // The server confirmed it holds the bytes: the aggregate stays at one.
+    expect(within(region).getByText(/1 of 1 files transferred to the server/i)).toBeInTheDocument()
+    // The failure stays visible, at the batch and at the member.
+    expect(within(region).getByText(/the server reported this batch as failed/i)).toBeInTheDocument()
+    expect(within(region).getByText('The date could not be parsed.')).toBeInTheDocument()
+    expect(within(region).getByText(/^1\. invalid-date\.csv$/)).toBeInTheDocument()
+    // The held-by-server label is per-member state, so the failed member keeps it off.
+    expect(within(region).queryByText(/failed \(held by the server\)/i)).toBeNull()
+    expect(within(region).queryByText(/^failed$/i)).toBeInTheDocument()
+    expect(within(region).queryByText(/batch completed/i)).toBeNull()
+  })
+
+  it('renders 0 of 2 when the producer holds no uploaded members', () => {
+    const { controller } = createControllerDouble(snapshot({
+      view: view({
+        status: IngestionBatchStatus.QUEUED,
+        phase: 'queued',
+        server: { percent: 0, uploaded: 0, prepared: 0, total: 2 },
+        counts: { total: 2, uploaded: 0, prepared: 0, completed: 0, failed: 0 },
+        members: [
+          { ...memberView(0, 'a.csv'), status: IngestionMemberStatus.DECLARED, transferred: false },
+          { ...memberView(1, 'b.csv'), status: IngestionMemberStatus.DECLARED, transferred: false },
+        ],
+      }),
+    }))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByText(/0 of 2 files transferred to the server/i)).toBeInTheDocument()
+    expect(within(region).getByText('Server: queued')).toBeInTheDocument()
+    // Nothing is held by the server yet, so no member carries that label.
+    expect(within(region).queryByText(/held by the server/i)).toBeNull()
   })
 })
 
