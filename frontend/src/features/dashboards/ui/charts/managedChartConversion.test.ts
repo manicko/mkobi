@@ -5,6 +5,7 @@ import type {
 import type {
   ChartResult,
   GroupIdentity,
+  ProfileScatter,
   TypedRow,
 } from '../../../../shared/types/managedDashboard.types'
 import { brandGroupId, POOLED_OTHERS_GROUP_ID } from '../../../../shared/types/managedDashboard.types'
@@ -23,6 +24,8 @@ import {
   readManagedChartPalette, saveManagedChartPalette, segmentSeriesStyle, yearSeriesStyle,
   type ManagedV2FigureInput,
 } from './managedChartPalette'
+import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE } from './managedChartFigureType'
+import { escapeHtml } from './managedChartPlotValues'
 import semanticSlots from './theissV2PaletteSlots.json'
 
 const BRAND_A: GroupIdentity = { kind: 'brand', value: 'A', id: brandGroupId('A'), label: 'A' }
@@ -805,5 +808,289 @@ describe('marked native scatter axes', () => {
     expect(unsupported.state.kind).toBe('profile_range_unavailable')
     expect(isManagedChartDrawable(unsupported.state)).toBe(false)
     expect(unsupported.figure.data).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Narrow-screen readability (task 116): the G05 duration tick keeps its full
+// escaped label inside a reserved left gutter, and the G11 point text is wrapped
+// and placed away from the plot edges without touching any plotted input.
+//
+// These are figure-contract assertions — the pure inputs to Plotly that decide
+// the geometry. Pixel bounds stay a Codex-owned browser gate.
+// ---------------------------------------------------------------------------
+
+/** The published narrowing rules this task fixes; the tests assert against them, not internals. */
+const G05_MAX_LINE_CHARS = 18
+const G11_MAX_LINE_CHARS = 20
+/** The documented per-character advance used to turn a line into logical pixels (0.7 em). */
+const AVERAGE_CHARACTER_EM = 0.7
+/** Breathing room the reserved gutter keeps beyond the estimated text width, in logical pixels. */
+const GUTTER_ROOM_PX = 16
+/** A point within this fraction of either end of the plotted x range extends away from that edge. */
+const EDGE_FRACTION = 0.15
+
+/** The lines of one wrapped Plotly text entry, as `<br>` separates them. */
+function linesOf(wrapped: string): string[] {
+  return wrapped.split('<br>')
+}
+
+/** The longest single line of a wrapped entry, counted in code points. */
+function longestLineLength(wrapped: string): number {
+  return linesOf(wrapped).reduce((longest, line) => Math.max(longest, Array.from(line).length), 0)
+}
+
+/** A wrapped entry is the full escaped source label with only `<br>` line separators added. */
+function expectRoundTrip(wrapped: string, source: string): void {
+  expect(linesOf(wrapped).join('')).toBe(escapeHtml(source))
+}
+
+/** Every line of a wrapped entry fits the published narrowing rule. */
+function expectEveryLineWithin(wrapped: string, maximum: number): void {
+  for (const line of linesOf(wrapped)) expect(Array.from(line).length).toBeLessThanOrEqual(maximum)
+}
+
+/** The estimated logical width of a wrapped entry's longest line, from the published constants only. */
+function estimatedWidthOf(wrapped: string, axisPx: number): number {
+  return Math.ceil(longestLineLength(wrapped) * AVERAGE_CHARACTER_EM * axisPx)
+}
+
+const LONG_BRAND: GroupIdentity = {
+  kind: 'brand',
+  value: 'long-brand',
+  id: brandGroupId('long-brand'),
+  label: 'Синтетический бренд с длинным названием для проверки легенды',
+}
+
+const durationDefinition = chart({
+  code: 'G05', kind: 'stacked_bar', orientation: 'h', period: 'profile_year',
+  denominator: 'display_group', segment_field: 'duration_seconds', segment_labels: 'percent',
+  show_duration_average: true,
+})
+
+function durationResult(): ChartResult {
+  return result({
+    groups: [LONG_BRAND],
+    rows: [
+      row({ group: LONG_BRAND.id, segment: '10' }, { value: known(100), share: known(0.25) }),
+      row({ group: LONG_BRAND.id, segment: '20' }, { value: known(300), share: known(0.75) }),
+    ],
+    annotations: [{ key: LONG_BRAND.id, kind: 'duration_average', dimensions: { group: LONG_BRAND.id }, value: known(17.5) }],
+  })
+}
+
+interface AxisContract {
+  ticktext?: string[]
+  automargin?: unknown
+  type?: string
+  tickfont?: { size?: number }
+}
+
+interface MarginContract {
+  l?: number
+  r?: number
+  b?: number
+}
+
+describe('narrow-screen labels — G05 duration tick (task 116)', () => {
+  it('wraps the full group tick within the G05 rule and reserves a gutter sized from its longest line', () => {
+    const figure = convertManagedChart(durationDefinition, durationResult(), v2)
+    const namesAxis = figure.layout.yaxis as AxisContract
+    const ticktext = namesAxis.ticktext ?? []
+
+    expect(ticktext).toHaveLength(1)
+    // Round trip: no dropped, duplicated or reordered character.
+    expectRoundTrip(ticktext[0], LONG_BRAND.label)
+    // The G05 axis wraps narrower than the shared 25-character default.
+    expectEveryLineWithin(ticktext[0], G05_MAX_LINE_CHARS)
+    expect(longestLineLength(ticktext[0])).toBeLessThan(25)
+
+    // The gutter clears the longest line's estimated width plus the documented breathing room.
+    const margin = figure.layout.margin as MarginContract
+    expect(margin.l ?? 0).toBeGreaterThanOrEqual(
+      estimatedWidthOf(ticktext[0], MANAGED_SCREEN_FIGURE_TYPE.axisPx) + GUTTER_ROOM_PX,
+    )
+    expect(margin.l ?? 0).toBeGreaterThan(20)
+
+    // The G05 names axis stays a native automargin category axis.
+    expect(namesAxis).toMatchObject({ type: 'category', automargin: true })
+
+    // A non-duration profile stack keeps the shared 20 px gutter and the shared wrap.
+    const share = convertManagedChart(
+      chart({ kind: 'share_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'ad_type', segment_labels: 'percent' }),
+      result({ groups: [LONG_BRAND], rows: [row({ group: LONG_BRAND.id, segment: 'A' }, { share: known(1) })] }),
+      v2,
+    )
+    expect((share.layout.margin as MarginContract).l).toBe(20)
+  })
+
+  it('keeps the right Av rail untouched while reserving the gutter', () => {
+    const figure = convertManagedChart(durationDefinition, durationResult(), v2)
+    const margin = figure.layout.margin as MarginContract
+    expect(margin.r).toBe(96)
+    expect(margin.b).toBe(54)
+    // The annotation rail still sits just past the plot, anchored left.
+    expect(figure.layout.annotations).toMatchObject([
+      { x: 1.025, xref: 'paper', y: 0, xanchor: 'left', text: 'Av 17.5 s' },
+    ])
+    // The stack, its percentage labels and the single group are unchanged.
+    expect(figure.data).toMatchObject([
+      { type: 'bar', orientation: 'h', y: [LONG_BRAND.id], x: [100], text: ['25.0%'] },
+      { type: 'bar', orientation: 'h', y: [LONG_BRAND.id], x: [300], text: ['75.0%'] },
+    ])
+    expect(figure.layout.barmode).toBe('stack')
+  })
+
+  it('wraps the duration tick identically in the PDF profile and keeps both typography sizes', () => {
+    const screen = convertManagedChartPresentation(durationDefinition, durationResult(), v2)
+    const pdf = convertManagedChartPresentation(durationDefinition, durationResult(), v2, MANAGED_PDF_FIGURE_TYPE)
+
+    const screenTick = ((screen.figure.layout.yaxis as AxisContract).ticktext ?? [''])[0]
+    const pdfTick = ((pdf.figure.layout.yaxis as AxisContract).ticktext ?? [''])[0]
+    // The wrap is a function of the label text only: the same lines in both profiles.
+    expect(pdfTick).toBe(screenTick)
+    expectRoundTrip(pdfTick, LONG_BRAND.label)
+    expectEveryLineWithin(pdfTick, G05_MAX_LINE_CHARS)
+
+    expect((pdf.figure.layout.yaxis as AxisContract).tickfont?.size).toBe(MANAGED_PDF_FIGURE_TYPE.axisPx)
+    expect((screen.figure.layout.yaxis as AxisContract).tickfont?.size).toBe(MANAGED_SCREEN_FIGURE_TYPE.axisPx)
+
+    // The same text-only estimate at the wider PDF axis size reserves at least as much room.
+    const pdfGutter = (pdf.figure.layout.margin as MarginContract).l ?? 0
+    const screenGutter = (screen.figure.layout.margin as MarginContract).l ?? 0
+    expect(pdfGutter).toBeGreaterThanOrEqual(
+      estimatedWidthOf(pdfTick, MANAGED_PDF_FIGURE_TYPE.axisPx) + GUTTER_ROOM_PX,
+    )
+    expect(pdfGutter).toBeGreaterThanOrEqual(screenGutter)
+    expect((pdf.figure.layout.margin as MarginContract).r).toBe(96)
+  })
+})
+
+describe('narrow-screen labels — G11 point text (task 116)', () => {
+  const nearLeft = { ...BRAND_B, label: 'Synthetic long brand name for legend check one' }
+  const nearRight = { ...BRAND_A, label: 'Right edge brand with a very long name' }
+  const middle = { ...POOLED, label: 'Others' }
+
+  function narrowScatter(): ProfileScatter {
+    return {
+      year: 2024,
+      x_center: known(7.5),
+      y_center: known(100),
+      points: [
+        { group: nearLeft, observed_weeks: 1, total_rating: 100, aww: 100 },
+        { group: middle, observed_weeks: 5, total_rating: 500, aww: 100 },
+        { group: nearRight, observed_weeks: 14, total_rating: 1400, aww: 100 },
+      ],
+    }
+  }
+
+  interface PointTrace {
+    mode?: string
+    x?: number[]
+    y?: number[]
+    text?: string[]
+    textposition?: string | string[]
+    customdata?: string[]
+    hovertemplate?: string
+    cliponaxis?: unknown
+    marker?: unknown
+    textfont?: { size?: number }
+  }
+
+  const traceOf = (figure: ReturnType<typeof convertManagedChart>): PointTrace =>
+    figure.data[0] as unknown as PointTrace
+
+  it('wraps every point label within the G11 rule without touching the plotted inputs', () => {
+    const figure = convertManagedChart(profileScatterChart, result({ profile_scatter: narrowScatter() }), v2)
+    const trace = traceOf(figure)
+
+    expect(trace.mode).toBe('markers+text')
+    // Unchanged scatter inputs.
+    expect(trace.x).toEqual([1, 5, 14])
+    expect(trace.y).toEqual([100, 100, 100])
+    expect(trace.customdata).toEqual([
+      `${escapeHtml(nearLeft.label)}<br>Weeks 1<br>Total rating 100<br>AWW 100`,
+      `${escapeHtml(middle.label)}<br>Weeks 5<br>Total rating 500<br>AWW 100`,
+      `${escapeHtml(nearRight.label)}<br>Weeks 14<br>Total rating 1400<br>AWW 100`,
+    ])
+    expect(trace.hovertemplate).toBe('%{customdata}<extra></extra>')
+    expect(figure.layout).toMatchObject({ showlegend: false, dragmode: false })
+
+    // Round-trip fidelity in plotted point order, and every line within the G11 rule.
+    const text = trace.text ?? []
+    expect(text).toHaveLength(3)
+    expectRoundTrip(text[0], nearLeft.label)
+    expectRoundTrip(text[1], middle.label)
+    expectRoundTrip(text[2], nearRight.label)
+    for (const entry of text) expectEveryLineWithin(entry, G11_MAX_LINE_CHARS)
+    // A label short enough for one line stays one line.
+    expect(linesOf(text[1])).toHaveLength(1)
+    // The long labels are genuinely wrapped, not silently truncated.
+    expect(linesOf(text[0]).length).toBeGreaterThan(1)
+    expect(linesOf(text[2]).length).toBeGreaterThan(1)
+
+    // Markers and the plot clip are untouched: markers+text share Plotly's default clip group.
+    expect(trace.cliponaxis).toBeUndefined()
+    expect(trace.marker).toMatchObject({ size: 10, line: { color: '#ffffff', width: 1 } })
+  })
+
+  it('places each label away from the edge it would cross and keeps the centre top-centre', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const figure = convertManagedChart(definition, result({ profile_scatter: narrowScatter() }), v2)
+    const positions = traceOf(figure).textposition ?? []
+
+    expect(positions).toHaveLength(3)
+    const documented = new Set([
+      'top left', 'top center', 'top right', 'middle left', 'middle center', 'middle right',
+      'bottom left', 'bottom center', 'bottom right',
+    ])
+    for (const position of positions) expect(documented.has(position)).toBe(true)
+
+    // The documented edge rule, recomputed from the plotted x values only.
+    const weeks = [1, 5, 14]
+    const low = Math.min(...weeks)
+    const high = Math.max(...weeks)
+    const expected = weeks.map((value) => {
+      const fraction = (value - low) / (high - low)
+      if (fraction <= EDGE_FRACTION) return 'top right'
+      if (fraction >= 1 - EDGE_FRACTION) return 'top left'
+      return 'top center'
+    })
+    expect(positions).toEqual(expected)
+    expect(positions).toEqual(['top right', 'top center', 'top left'])
+
+    // A single point has no horizontal spread: it is centred under the same rule.
+    const single = { group: LONG_BRAND, observed_weeks: 7, total_rating: 700, aww: 700 }
+    const centred = convertManagedChart(definition, result({ profile_scatter: {
+      ...narrowScatter(), points: [single], x_center: known(7), y_center: known(700),
+    } }), v2)
+    expect(traceOf(centred).textposition).toEqual(['top center'])
+  })
+
+  it('preserves the native axes and the centre intersection under the wrapped labels', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const figure = convertManagedChart(definition, result({ profile_scatter: narrowScatter() }), v2)
+    const { xaxis, yaxis, shapes } = figure.layout
+    for (const axis of [xaxis, yaxis]) expect(axis).toMatchObject({
+      type: 'linear', domain: [0, 1], anchor: 'free', fixedrange: true, autorange: false,
+    })
+    const [xLow, xHigh] = (xaxis?.range ?? []).map(Number)
+    const [yLow, yHigh] = (yaxis?.range ?? []).map(Number)
+    expect(xLow + (yaxis?.position ?? 0) * (xHigh - xLow)).toBeCloseTo(7.5)
+    expect(yLow + (xaxis?.position ?? 0) * (yHigh - yLow)).toBeCloseTo(100)
+    expect(shapes).toBeUndefined()
+  })
+
+  it('wraps the PDF point text at the same width and keeps the PDF label size', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const screen = convertManagedChartPresentation(definition, result({ profile_scatter: narrowScatter() }), v2)
+    const pdf = convertManagedChartPresentation(definition, result({ profile_scatter: narrowScatter() }), v2, MANAGED_PDF_FIGURE_TYPE)
+
+    const screenTrace = traceOf(screen.figure)
+    const pdfTrace = traceOf(pdf.figure)
+    expect(pdfTrace.text).toEqual(screenTrace.text)
+    expect(pdfTrace.textposition).toEqual(screenTrace.textposition)
+    expect(pdfTrace.textfont?.size).toBe(MANAGED_PDF_FIGURE_TYPE.labelPx)
+    expect(screenTrace.textfont?.size).toBe(MANAGED_SCREEN_FIGURE_TYPE.labelPx)
   })
 })

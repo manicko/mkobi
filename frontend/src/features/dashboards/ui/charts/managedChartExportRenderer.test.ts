@@ -137,6 +137,35 @@ describe('createManagedChartExportRenderer — bounded offscreen PNG', () => {
     expect(rendered.layout.annotations).toEqual(captured.layout.annotations)
   })
 
+  it('forwards wrapped escaped labels and the off-centre placement unmutated to the single toImage call', async () => {
+    const wrapped = 'Синтетический бренд с<br>длинным названием<br>для проверки легенды'
+    const pointText = 'Synthetic long<br>brand name for<br>legend check'
+    // `markers+text` and a per-point `textposition` are valid Plotly attributes that
+    // @types/plotly.js omits; the adapter passes them through untranslated.
+    const pointTrace = {
+      type: 'scatter', mode: 'markers+text', x: [1], y: [100], text: [pointText], textposition: ['top right'],
+      customdata: ['Synthetic long brand name<br>Weeks 1<br>Total rating 100<br>AWW 100'],
+    } as unknown as ManagedChartFigure['data'][number]
+    const captured = figure({
+      data: [pointTrace],
+      layout: {
+        height: 540,
+        margin: { l: 189, r: 96, b: 54 },
+        yaxis: { type: 'category', tickmode: 'array', tickvals: ['brand:long-brand'], ticktext: [wrapped] },
+        xaxis: { ticksuffix: '%', range: [0, 100] },
+      },
+    })
+    const h = harness()
+    await h.renderer.renderPng(captured, request())
+
+    const rendered = h.calls[0].figure
+    // The adapter never re-wraps, re-splits or re-positions what the figure builder produced.
+    expect(rendered.data).toEqual(captured.data)
+    expect(rendered.layout.yaxis).toEqual(captured.layout.yaxis)
+    expect(rendered.layout.margin).toEqual({ l: 189, r: 96, b: 54 })
+    expect(JSON.stringify(h.calls[0].figure.data)).toContain(pointText)
+  })
+
   it('does not mutate the captured figure, so PNG and PDF can share it', async () => {
     const captured = figure()
     const before = JSON.stringify(captured)

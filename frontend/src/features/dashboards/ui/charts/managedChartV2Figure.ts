@@ -21,10 +21,15 @@ type Axis = NonNullable<Layout['xaxis']>
 type Annotation = NonNullable<Partial<Layout>['annotations']>[number]
 type RowKey = TypedRow['key']
 // @types/plotly.js omits the bar `offsetgroup` attribute and the reversed `markers+text` mode
-// spelling, both of which Plotly renders. Trace types stay literal so the union is discriminated.
+// spelling, both of which Plotly renders; it also types `textposition` as a scalar although
+// Plotly accepts one value per point. Trace types stay literal so the union is discriminated.
+type TraceText = Omit<Partial<PlotData>, 'textposition' | 'mode'> & {
+  textposition?: PlotData['textposition'] | readonly PlotData['textposition'][]
+  mode?: PlotData['mode'] | 'markers+text'
+}
 type PlotTrace = (
-  | (Omit<Partial<PlotData>, 'type' | 'mode'> & { type: 'bar'; offsetgroup?: string })
-  | (Omit<Partial<PlotData>, 'type' | 'mode'> & { type: 'scatter'; mode?: PlotData['mode'] | 'markers+text' })
+  | (TraceText & { type: 'bar'; offsetgroup?: string })
+  | (TraceText & { type: 'scatter' })
 )
 
 /**
@@ -79,6 +84,9 @@ function themeOf(type: ManagedFigureTypography): FigureTheme {
 
 const hiddenValueAxis = { visible: false, showgrid: false, zeroline: false } as const
 
+/** The shared categorical-axis line length at the screen axis size (task 038's approved wrap). */
+const SCREEN_LABEL_WIDTH = 25
+
 /** The figure builder shared by the screen, the PNG and the PDF paths. */
 function figure(
   chart: PackageChartDefinition,
@@ -119,20 +127,56 @@ function rowsBySeries(rows: readonly TypedRow[], idFor: (key: RowKey) => string 
   return series
 }
 
-function categoricalAxis(ids: readonly string[], labels = ids, type: ManagedFigureTypography = MANAGED_SCREEN_FIGURE_TYPE): Partial<Axis> {
+function categoricalAxis(
+  ids: readonly string[],
+  labels = ids,
+  type: ManagedFigureTypography = MANAGED_SCREEN_FIGURE_TYPE,
+  width = sharedLabelWidth(type),
+): Partial<Axis> {
   return {
     type: 'category', categoryorder: 'array', categoryarray: [...ids],
-    tickmode: 'array', tickvals: [...ids], ticktext: labels.map(wrapPlotlyLabel),
+    tickmode: 'array', tickvals: [...ids], ticktext: labels.map((label) => wrapPlotlyLabel(label, width)),
     automargin: true, showgrid: false, zeroline: false, tickfont: { ...themeOf(type).plotFont },
   }
 }
 
+/**
+ * Characters per tick line for the shared categorical axis: 25 at the screen
+ * axis size, and proportionally fewer at the PDF size so a line never needs more
+ * room than an axis it shares space with.
+ */
+function sharedLabelWidth(type: ManagedFigureTypography): number {
+  return Math.floor(SCREEN_LABEL_WIDTH * MANAGED_SCREEN_FIGURE_TYPE.axisPx / themeOf(type).plotFont.size)
+}
+
+/** The G05 duration group axis: a narrower line so the tick column can fit a phone. */
+const G05_LINE_LENGTH = 18
+
+/**
+ * The average advance of one wrapped character, as a fraction of the axis font
+ * size. A conservative rank for the figure's sans-serif stack (Cyrillic and
+ * Latin); the figure layer has no font engine, so this is an estimate.
+ */
+const AVERAGE_CHARACTER_EM = 0.7
+
+/** The breathing room a reserved gutter keeps beyond the estimated text width, in logical pixels. */
+const GUTTER_ROOM_PX = 16
+
+/**
+ * The logical width of one wrapped tick line, estimated from its text and the
+ * axis font size only — never a fabricated measurement.
+ */
+function estimatedLineWidth(line: string, type: ManagedFigureTypography): number {
+  const longest = line.split('<br>').reduce((widest, part) => (Array.from(part).length > Array.from(widest).length ? part : widest), '')
+  return Math.ceil(Array.from(longest).length * AVERAGE_CHARACTER_EM * themeOf(type).plotFont.size)
+}
+
 /** Wrap long labels without dropping any source characters. */
-function wrapPlotlyLabel(label: string): string {
+function wrapPlotlyLabel(label: string, width: number): string {
   const characters = Array.from(label)
   const lines: string[] = []
   for (let start = 0; start < characters.length;) {
-    let end = Math.min(start + 25, characters.length)
+    let end = Math.min(start + width, characters.length)
     if (end < characters.length) {
       const whitespace = characters.slice(start, end).lastIndexOf(' ')
       if (whitespace > 0) end = start + whitespace + 1
@@ -260,7 +304,7 @@ function marketStack(
   const bars = result.groups.flatMap((group, index) => {
     const seriesRows = rows.get(group.id)
     return seriesRows ? [barTrace({
-      name: wrapPlotlyLabel(entityLabel(group)), style: entitySeriesStyle(input, group), rows: seriesRows,
+      name: wrapPlotlyLabel(entityLabel(group), sharedLabelWidth(type)), style: entitySeriesStyle(input, group), rows: seriesRows,
       category: categoryFor, label: (category) => `${category} · ${entityHoverLabel(group, group.id)}`, shareWidth: share, shareLabel: share,
       verticalText: weekly, legendRank: result.groups.length - index,
     }, type)] : []
@@ -332,6 +376,18 @@ function durationRail(result: ChartResult, ids: readonly string[], type: Managed
   })
 }
 
+/**
+ * Reserve the left gutter the G05 tick column needs.
+ *
+ * A horizontal stack's value axis is `x`, so the gutter comes out of the bar
+ * length: the figure keeps the stack's proportions and the value mapping, and
+ * accepts a shorter bar at a fixed SVG width (task 116 D1). Sized from the
+ * widest wrapped line, which therefore stays inside its SVG at 390 px.
+ */
+function durationGutter(ticktext: readonly string[], type: ManagedFigureTypography): number {
+  return ticktext.reduce((widest, line) => Math.max(widest, estimatedLineWidth(line, type) + GUTTER_ROOM_PX), 20)
+}
+
 function profileStack(
   chart: PackageChartDefinition, result: ChartResult, input: ManagedV2FigureInput, type: ManagedFigureTypography,
 ): ManagedChartFigure {
@@ -340,6 +396,7 @@ function profileStack(
   const ids = [...groups.keys()]
   const bySegment = rowsBySeries(result.rows, (key) => rowDimension(key, 'segment'))
   const field = chart.segment_field ?? ''
+  const duration = field === 'duration_seconds'
   const horizontal = chart.orientation === 'h'
   const share = chart.kind === PackageChartKind.SHARE_BAR
   const segments = result.segment_order ?? [...bySegment.keys()].sort((a, b) => field === 'duration_seconds'
@@ -349,14 +406,16 @@ function profileStack(
     if (!rows) return []
     const segmentLabel = field === 'duration_seconds' ? `${segment} s` : segment
     return [barTrace({
-      name: wrapPlotlyLabel(segmentLabel),
+      name: wrapPlotlyLabel(segmentLabel, sharedLabelWidth(type)),
       style: segmentSeriesStyle(input.paletteId, field, segment), rows,
       category: (key) => rowDimension(key, 'group'), label: (id) => `${entityHoverLabel(groups.get(id), id)} · ${segmentLabel}`,
       horizontal, shareWidth: share, shareLabel: true, legendRank: horizontal ? index : segments.length - index,
     }, type)]
   })
 
-  const namesAxis = categoricalAxis(ids, result.groups.map(entityLabel), type)
+  const namesAxis = categoricalAxis(
+    ids, result.groups.map(entityLabel), type, duration ? G05_LINE_LENGTH : sharedLabelWidth(type),
+  )
   const valueAxis: Partial<Axis> = share
     ? { ticksuffix: '%', range: [0, 100], showgrid: false, zeroline: false }
     : { tickformat: '~s', showgrid: false, zeroline: false }
@@ -367,7 +426,10 @@ function profileStack(
     xaxis: horizontal ? valueAxis : namesAxis,
     yaxis: horizontal ? { ...namesAxis, autorange: 'reversed' } : { ...valueAxis, visible: false },
     annotations: chart.show_duration_average ? durationRail(result, ids, type) : [],
-    margin: { t: topMargin, r: chart.show_duration_average ? 96 : 20, b: 54, l: 20 },
+    margin: {
+      t: topMargin, r: chart.show_duration_average ? 96 : 20, b: 54,
+      l: duration ? durationGutter(namesAxis.ticktext ?? [], type) : 20,
+    },
   }, type)
 }
 
@@ -416,6 +478,40 @@ export function profileScatterAxes(
   }
 }
 
+/**
+ * The G11 point-label line length: narrower than the 25 of the long legends,
+ * because a point label is centred on its marker and every extra character
+ * costs half a line on both sides of it.
+ */
+const G11_LINE_LENGTH = 20
+
+/** The plot fraction within which a point label is pushed away from the edge it sits near. */
+const EDGE_FRACTION = 0.15
+
+type TextPosition = PlotData['textposition']
+
+/** A point carries the plotted inputs only; its label is already wrapped. */
+type ScatterPointInput = Pick<ProfileScatter['points'][number], 'observed_weeks'>
+
+/**
+ * The `textposition` of one point label, from the supplied coordinates and the
+ * plotted x range only — no measurement is involved.
+ *
+ * A label centred on a marker near the left edge would cross the plot clip to
+ * the left, so it extends rightward instead (`top right`); near the right edge
+ * it extends leftward (`top left`). Interior labels keep `top center`, so the
+ * current single centred point is unchanged.
+ */
+function pointTextPosition(point: ScatterPointInput, points: readonly ScatterPointInput[]): TextPosition {
+  const xLow = Math.min(...points.map((entry) => entry.observed_weeks))
+  const xHigh = Math.max(...points.map((entry) => entry.observed_weeks))
+  if (xHigh === xLow) return 'top center'
+  const fraction = (point.observed_weeks - xLow) / (xHigh - xLow)
+  if (fraction <= EDGE_FRACTION) return 'top right'
+  if (fraction >= 1 - EDGE_FRACTION) return 'top left'
+  return 'top center'
+}
+
 function profileScatterFigure(
   chart: PackageChartDefinition, scatter: ProfileScatter, input: ManagedV2FigureInput, type: ManagedFigureTypography,
 ): ManagedChartFigure {
@@ -423,8 +519,9 @@ function profileScatterFigure(
   const styles = points.map((point) => entitySeriesStyle(input, point.group))
   const data: PlotTrace[] = points.length > 0 ? [{
     type: 'scatter', mode: 'markers+text', x: points.map((point) => point.observed_weeks),
-    y: points.map((point) => point.aww), text: points.map((point) => escapeHtml(point.group.label)),
-    textposition: 'top center', textfont: { size: type.labelPx, color: PLOT_TEXT_COLOR },
+    y: points.map((point) => point.aww), text: points.map((point) => wrapPlotlyLabel(point.group.label, G11_LINE_LENGTH)),
+    textposition: points.map((point) => pointTextPosition(point, scatter.points)),
+    textfont: { size: type.labelPx, color: PLOT_TEXT_COLOR },
     marker: { size: 10, color: styles.map((style) => style.color), symbol: styles.map((style) => style.symbol),
       line: { color: '#ffffff', width: 1 } },
     customdata: points.map((point) => [escapeHtml(point.group.label), `Weeks ${point.observed_weeks}`,

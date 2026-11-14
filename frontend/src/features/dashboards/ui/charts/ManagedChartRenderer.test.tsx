@@ -119,6 +119,25 @@ function renderFigure(chartDef: PackageChartDefinition, chartResult: ChartResult
   return { figure, view }
 }
 
+/** Render the marked V2 path and capture exactly what reaches the Plotly boundary. */
+function renderFigureV2(
+  chartDef: PackageChartDefinition,
+  chartResult: ChartResult,
+  replacePngModeBarButton = false,
+) {
+  const view = render(
+    <ManagedChartRenderer
+      chart={chartDef}
+      result={chartResult}
+      v2={v2}
+      replacePngModeBarButton={replacePngModeBarButton}
+    />,
+  )
+  const figure = plotProps.last
+  if (!figure) throw new Error('the Plotly stub was not rendered')
+  return { figure, view }
+}
+
 describe('marked renderer admission', () => {
   it('renders a centres-only native plot without inventing a scatter point', () => {
     const chartDef = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
@@ -627,6 +646,61 @@ describe('ManagedChartRenderer — long labels', () => {
       }),
     )
     expect((figure.data[0] as unknown as { name: string }).name).toBe(longLabel)
+  })
+
+  it('hands the V2 duration figure’s wrapped tick and reserved gutter to Plotly unchanged', () => {
+    const longBrand: GroupIdentity = {
+      kind: 'brand', value: 'long-brand', id: brandGroupId('long-brand'),
+      label: 'Синтетический бренд с длинным названием для проверки легенды',
+    }
+    const definition = chart({
+      id: 'duration-mix', code: 'G05', kind: 'stacked_bar', orientation: 'h', period: 'profile_year',
+      denominator: 'display_group', segment_field: 'duration_seconds', segment_labels: 'percent',
+      show_duration_average: true,
+    })
+    const fixture = result({
+      chart_id: 'duration-mix', groups: [longBrand],
+      rows: [
+        row({ group: longBrand.id, segment: '10' }, { value: { value: 100, reason: null }, share: { value: 0.25, reason: null } }),
+        row({ group: longBrand.id, segment: '20' }, { value: { value: 300, reason: null }, share: { value: 0.75, reason: null } }),
+      ],
+      annotations: [{ key: longBrand.id, kind: 'duration_average', dimensions: { group: longBrand.id }, value: { value: 17.5, reason: null } }],
+    })
+    // The builder's own figure is the single source of truth; the renderer may only pass it through.
+    const { figure } = renderFigureV2(definition, fixture)
+
+    expect(figure.layout.yaxis).toEqual(convertManagedChartPresentation(definition, fixture, v2).figure.layout.yaxis)
+    expect(figure.layout.margin).toEqual(convertManagedChartPresentation(definition, fixture, v2).figure.layout.margin)
+    expect(figure.layout.margin).toMatchObject({ r: 96 })
+    const ticktext = (figure.layout.yaxis as { ticktext?: string[] }).ticktext ?? []
+    expect(ticktext[0].replaceAll('<br>', '')).toBe(longBrand.label)
+    expect(ticktext[0]).not.toBe(longBrand.label)
+  })
+
+  it('hands the V2 scatter figure’s wrapped point text and per-point placement to Plotly unchanged', () => {
+    const label = 'Synthetic long brand name for legend check one'
+    const edge = { kind: 'brand', value: label, id: brandGroupId(label), label } as const
+    const centre: GroupIdentity = { kind: 'brand', value: 'Centre', id: brandGroupId('Centre'), label: 'Centre' }
+    const far: GroupIdentity = { kind: 'brand', value: 'Far', id: brandGroupId('Far'), label: 'Far' }
+    const definition = chart({ id: 'weekly-weight-scatter', code: 'G11', kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const fixture = result({
+      chart_id: 'weekly-weight-scatter', groups: [edge, centre, far],
+      profile_scatter: {
+        year: 2026, x_center: { value: 7.5, reason: null }, y_center: { value: 100, reason: null },
+        points: [
+          { group: edge, observed_weeks: 1, total_rating: 100, aww: 100 },
+          { group: centre, observed_weeks: 7.5, total_rating: 750, aww: 100 },
+          { group: far, observed_weeks: 14, total_rating: 1400, aww: 100 },
+        ],
+      },
+    })
+    const { figure } = renderFigureV2(definition, fixture)
+    const expected = convertManagedChartPresentation(definition, fixture, v2).figure
+
+    expect(figure.data).toEqual(expected.data)
+    const trace = figure.data[0] as unknown as { text: string[]; textposition: string[] }
+    expect(trace.text[0].replaceAll('<br>', '')).toBe(label)
+    expect(trace.textposition).toEqual(['top right', 'top center', 'top left'])
   })
 })
 

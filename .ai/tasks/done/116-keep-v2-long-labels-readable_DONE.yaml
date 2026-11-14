@@ -1,0 +1,98 @@
+
+# ---------------------------------------------------------------------------
+# Implementation addendum — attributed, appended 2026-11-14 by Kilo (implementor)
+# ---------------------------------------------------------------------------
+implementation:
+  agent: Kilo (senior implementation agent)
+  completed_on: 2026-11-14
+  status: implemented; final browser gate remains Codex-owned
+
+  d2_option_chosen:
+    option: >-
+      (b) deterministic estimate derived only from the label text and the
+      profile's axis font size. No viewport width and no font engine are used,
+      and no measurement is fabricated.
+    rationale: >-
+      The figure layer is pure (no viewport, no canvas metrics) and must stay
+      deterministic and identical across the screen and PDF profiles shared with
+      exports. A pinned line-length constant alone (option a) could not size the
+      reserved gutter, because the gutter must clear the widest wrapped line in
+      logical pixels. The committed rule wraps to a fixed number of characters
+      and then estimates each line's width as
+      ceil(length * 0.7 em * axis-font px), adding a fixed 16 px of breathing
+      room. The cost is that 0.7 em is an approximation, not a measurement, so
+      pixel-exact bounds remain a browser gate.
+
+  root_cause:
+    class: a
+    summary: >-
+      Production bug. The G05 gutter was sized from the whole wrapped tick
+      string instead of its longest single line: estimatedLineWidth stripped
+      every '<br>' separator and then counted all characters as one line, so a
+      4-line/60-character tick measured 504 px and produced margin.l = 520,
+      even though every individual line was at most 14 characters.
+    evidence: >-
+      Temporary probe inside durationGutter printed
+      GUTTER_IN ["Синтетический <br>бренд с длинным <br>названием для <br>проверки легенды"]
+      W=[[72,60,504]] - one array entry (the whole tick), 60 code points after
+      '<br>' removal, 504 px. The same figure's yaxis.ticktext was already
+      correctly wrapped to lines of 14/14/13/14 characters.
+
+  files_changed:
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+    - frontend/src/features/dashboards/ui/charts/managedChartExportRenderer.test.ts
+
+  implementation_summary:
+    - >-
+      categoricalAxis and wrapPlotlyLabel take an explicit line width;
+      sharedLabelWidth derives it from the profile's axis font size (25 at the
+      screen size, proportionally fewer at the PDF size).
+    - >-
+      G05 duration ticks wrap at G05_LINE_LENGTH = 18 and reserve a left gutter
+      sized from the longest line; non-duration profile stacks keep the shared
+      20 px gutter.
+    - >-
+      G11 point labels wrap at G11_LINE_LENGTH = 20 and take a per-point
+      textposition from the plotted x range (top right near the low edge, top
+      left near the high edge, top center otherwise; a single point is centred).
+    - >-
+      cliponaxis is left at its default so markers and text share the plot clip
+      group (Tech Lead ruling R2). V1 builders, typography sizes and backend
+      code are untouched.
+
+  checks:
+    command_results:
+      - command: npx vitest run src/features/dashboards/ui/charts/managedChartConversion.test.ts src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx src/features/dashboards/ui/charts/managedChartExportRenderer.test.ts src/features/dashboards/ui/managed/managedDashboardPdfTypography.test.ts
+        result: 4 test files passed, 111 tests passed
+      - command: npm run lint
+        result: exit 0, no findings
+      - command: npm run build
+        result: passed (tsc -b + vite build; only chunk-size and plugin-timing warnings)
+      - command: npm run test
+        result: 75 test files passed, 1212 tests passed
+
+  pre_fix_evidence:
+    - >-
+      managedChartConversion.test.ts failed against the unmodified builder:
+      gutter expected 151 but received 20; the G11 widest line was 46 characters
+      (unwrapped, limit 20); textposition was the scalar 'top center' instead of
+      three per-point values.
+    - >-
+      ManagedChartRenderer.test.tsx failed: expected ['top right', ...] but the
+      figure carried 'top center'.
+    - >-
+      managedChartExportRenderer.test.ts passes by design before and after: it
+      guards pass-through, not wrapping (file ownership per D4).
+
+  outstanding:
+    - owner: Codex
+      item: Bounded browser pixel and clip evidence at 390x844 and 1920x1080.
+      status: not produced, not claimed by this implementation.
+      scope:
+        - Full G05 tick readable inside its SVG at both widths.
+        - G11 point near the plot edge and the single centred point readable, with the plot clip check.
+        - Full hover name, weeks, total rating and AWW preserved.
+        - G05 percentage, bar and Av rail retained.
+        - No horizontal page overflow on the dashboard.
