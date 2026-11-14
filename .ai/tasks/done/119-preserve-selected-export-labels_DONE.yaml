@@ -109,3 +109,42 @@ implementation:
         - embedded PNG/PDF snapshot labels equal to the live selection and query metadata
         - G01 zero drawable and all six status cards intact
         - no new package query triggered by export
+
+# Appended 2026-11-14 — DeepSeek V4.1 Flash (implementor), validator follow-ups to commit 91dde0c7
+# Behaviour unchanged; implementation not reverted. Only the focused test file and this task moved.
+validator_followup:
+  base_commit: 91dde0c7
+  scope: MINOR-1 and MINOR-3 only. Original status and all prior content preserved.
+  minor_1_added_test:
+    name: gives an unsupported control no evidence from either response
+    location: frontend/src/features/dashboards/model/managedDashboardExportSnapshot.test.ts (selected scope labels)
+    what_it_asserts:
+      - An unsupported filter (binding row, field unsupported_field) resolving to no request slot occupies the declared category slot; resolveRequestSlot(...) is asserted null.
+      - With that binding, capture labels the accepted category value '(unavailable)' and never either response's same-id page label, never the control title, never the raw id.
+      - Non-vacuity control case: the identical two responses are replayed against the supported category binding and DO label the value 'Market Scope Label', so the suppressed assertion cannot pass for an unrelated reason.
+  minor_3_renamed_test:
+    from: refuses a drifted generation response instead of using its page label
+    to: refuses a drifted generation response in validateIdentity before any label resolution
+    assertions_changed: false
+  finding_during_minor_1:
+    observation: >-
+      controlResponseScope is called only with CATEGORY and AUDIENCE, both of which map to
+      'market'; its default:return null arm and the scope === null guard in scopedOptionPages
+      are not reachable from captureLabels. For an unsupported control the category lookup is
+      suppressed because controlFor finds no declared control (so selectedValueLabel has no id
+      to match), not by the null-scope guard.
+    consequence: >-
+      A snapshot-level test for the literal null-slot path cannot fail under a guard-removal
+      mutation, because the id-based lookup already suppresses the label. The new test therefore
+      proves the observable contract (no evidence from either response for an unsupported
+      control) with an explicit non-vacuity pairing, not the unreachable guard. Noted for Codex;
+      no production change made.
+  check_results:
+    - command: npx vitest run src/features/dashboards/model/managedDashboardExportSnapshot.test.ts
+      result: 'Test Files 1 passed (1); Tests 43 passed (43)'
+    - command: npx tsc -b --noEmit (frontend)
+      result: 'exit 0'
+    - command: npm run lint (frontend)
+      result: 'eslint . — no findings'
+
+

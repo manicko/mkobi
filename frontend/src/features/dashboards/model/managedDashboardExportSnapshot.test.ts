@@ -24,7 +24,7 @@ import {
   managedGenerationSignature,
   type ManagedV2QueryRequest,
 } from '../api/managedDashboardApi'
-import { normalizeManagedV2Context, type ManagedControlSelections } from './managedDashboardState'
+import { normalizeManagedV2Context, resolveRequestSlot, type ManagedControlSelections } from './managedDashboardState'
 import {
   MANAGED_EXPORT_SNAPSHOT_KEY,
   MANAGED_EXPORT_SNAPSHOT_VERSION,
@@ -445,7 +445,7 @@ describe('captureManagedExportSnapshot — selected scope labels', () => {
     expect(result.snapshot.metadata.labels.audience).not.toBe(audienceControl.label)
   })
 
-  it('refuses a drifted generation response instead of using its page label', () => {
+  it('refuses a drifted generation response in validateIdentity before any label resolution', () => {
     // Authority precedes labels: a response from another generation is refused
     // outright, so its page can never name the selected value.
     const { market, structure } = requests()
@@ -495,6 +495,58 @@ describe('captureManagedExportSnapshot — selected scope labels', () => {
     if (!result.ok) throw new Error(`unexpected refusal: ${result.reason}`)
     expect(result.snapshot.metadata.labels.categories).toBe(MANAGED_EXPORT_UNAVAILABLE_LABEL)
     expect(result.snapshot.metadata.labels.categories).not.toBe('Wrong Scope Label')
+  })
+
+  it('gives an unsupported control no evidence from either response', () => {
+    // An unsupported reference resolves to no request slot, so no declared control
+    // owns the export's category lookup: `controlFor` finds none, so neither
+    // response may evidence a label and the value is unavailable — never a foreign
+    // label, the control title or the raw identifier. Non-vacuity is proven by the
+    // control below it: with a declared category slot the same pages are consumed.
+    const unsupportedCategory: PackageFilterDefinition = {
+      id: 'category', label: 'Категории', kind: 'multiselect', binding: 'row', field: 'unsupported_field',
+      scope: 'global', default_policy: 'all', multiple: true, empty_means_all: true, chart_ids: [],
+    }
+    expect(resolveRequestSlot(unsupportedCategory, true)).toBeNull()
+    const definition = makeDefinition()
+    definition.filters = [unsupportedCategory, ...definition.filters]
+    const unsupportedBinding: DashboardPackageBinding = { ...binding, snapshot: definition }
+    const promoted = (label: string) => pageFor('category', [{ value: 'opaque-9', label }], ['opaque-9'])
+    const base = input()
+    const market: ManagedV2QueryRequest = {
+      ...base.market, entity_scope: { ...base.market.entity_scope, category_ids: ['opaque-9'] },
+    }
+    const structure: ManagedV2QueryRequest = {
+      ...base.structure, entity_scope: { ...base.structure.entity_scope, category_ids: ['opaque-9'] },
+    }
+    const captureWith = (unsupported: boolean) => captureManagedExportSnapshot({
+      ...base,
+      binding: unsupported ? unsupportedBinding : categoryBinding,
+      market,
+      structure,
+      marketResponse: withScope(response(market.chart_ids ?? [], {
+        options: [audienceOptionPage(), promoted('Market Scope Label')],
+      }), market),
+      structureResponse: withScope(response(structure.chart_ids ?? [], {
+        options: [promoted('Structure Scope Label')],
+      }), structure),
+    }, pdfTarget)
+
+    const suppressed = captureWith(true)
+    if (!suppressed.ok) throw new Error(`unexpected refusal: ${suppressed.reason}`)
+    expect(suppressed.snapshot.metadata.category_ids).toEqual(['opaque-9'])
+    expect(suppressed.snapshot.metadata.labels.categories).toBe(MANAGED_EXPORT_UNAVAILABLE_LABEL)
+    expect(suppressed.snapshot.metadata.labels.categories).not.toBe('Market Scope Label')
+    expect(suppressed.snapshot.metadata.labels.categories).not.toBe('Structure Scope Label')
+    expect(suppressed.snapshot.metadata.labels.categories).not.toBe(unsupportedCategory.label)
+    expect(suppressed.snapshot.metadata.labels.categories).not.toBe('opaque-9')
+
+    // The same responses do label the value when the category control resolves to
+    // its slot: this is what the unsupported declaration must never fall back to,
+    // so the assertion above cannot pass for an unrelated reason.
+    const supported = captureWith(false)
+    if (!supported.ok) throw new Error(`unexpected refusal: ${supported.reason}`)
+    expect(supported.snapshot.metadata.labels.categories).toBe('Market Scope Label')
   })
 
   it('marks an eligible value with no row option contract unavailable instead of the control title', () => {
