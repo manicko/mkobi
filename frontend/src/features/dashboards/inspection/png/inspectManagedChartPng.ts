@@ -72,8 +72,24 @@ import {
 
 export type { PngInspectionReport }
 
-/** The keyword both artifact writers address the snapshot by (`mkobi.export.snapshot.v1`). */
-export const INSPECTED_SNAPSHOT_KEY = 'mkobi.export.snapshot.v1' as const
+/**
+ * The keyword both artifact writers address the snapshot by
+ * (`mkobi.export.snapshot.v2`, task 128's coverage-bearing projection).
+ */
+export const INSPECTED_SNAPSHOT_KEY = 'mkobi.export.snapshot.v2' as const
+
+/**
+ * The keyword artefacts written before the v2 projection (`mkobi.export.snapshot.v1`).
+ *
+ * A stored v1 artifact stays inspectable: it is addressed by the key it was
+ * written under, and its metadata simply carries no coverage entries.
+ */
+export const INSPECTED_SNAPSHOT_KEY_V1 = 'mkobi.export.snapshot.v1' as const
+
+/** Whether a PNG keyword is the projection's own (the current key or the readable v1). */
+function isApplicationKeyword(keyword: string): boolean {
+  return keyword === INSPECTED_SNAPSHOT_KEY || keyword === INSPECTED_SNAPSHOT_KEY_V1
+}
 
 /** The metadata ceiling of the shared export contract (plan 26). */
 export const INSPECTED_MAX_METADATA_BYTES = 256 * 1024
@@ -390,7 +406,10 @@ function classify(input: PngInspectionInput, files: PngInspectionFiles): PngInsp
   if (crcDefect(chunks) !== null) return refusal('bad_crc', withArtifact)
   if (header === null) return refusal('chunk_order', withArtifact)
 
-  const applicationChunks = chunks.filter((chunk) => keywordOf(chunk) === INSPECTED_SNAPSHOT_KEY)
+  const applicationChunks = chunks.filter((chunk) => {
+    const keyword = keywordOf(chunk)
+    return keyword !== null && isApplicationKeyword(keyword)
+  })
   const metadata = emptyMetadata()
   if (applicationChunks.length === 0) return refusal('missing_metadata', { ...withArtifact, metadata })
   if (applicationChunks.length > 1) {

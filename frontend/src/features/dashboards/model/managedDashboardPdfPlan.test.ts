@@ -17,8 +17,9 @@ import {
   type ManagedPdfPlanResult,
   type ManagedPdfRefusalCode,
 } from './managedDashboardPdfPlan'
-import type { ManagedExportPosition, ManagedExportSnapshotV1 } from './managedDashboardExportSnapshot'
+import { MANAGED_EXPORT_SNAPSHOT_VERSION, type ManagedExportPosition, type ManagedExportSnapshotV1 } from './managedDashboardExportSnapshot'
 import type { ManagedChartPresentationState } from '../ui/charts/managedChartConversion'
+import { managedPdfSnapshotContext } from './managedDashboardPdfPlan'
 
 /** Explicit, typed placeholder states; the planner must print one card per position. */
 const EMPTY_STATE: ManagedChartPresentationState = { kind: 'empty' }
@@ -137,7 +138,7 @@ function snapshot(overrides: Partial<ManagedExportSnapshotV1> = {}): ManagedExpo
   for (const position of positions) results[position.chartId] = resultFor(position)
   return {
     metadata: {
-      version: 1,
+      version: MANAGED_EXPORT_SNAPSHOT_VERSION,
       dimension_mode: 'brand',
       category_ids: [],
       date_from: '2026-01-01',
@@ -576,5 +577,30 @@ describe('managed PDF page planner — fixed single positions', () => {
   })
 })
 
+describe('managedPdfSnapshotContext — metric coverage on the printed page', () => {
+  it('names each chart whose coverage is not complete, by its frozen title', () => {
+    const frozen = snapshot()
+    const chartId = frozen.metadata.labels.charts[0].chart_id
+    const title = frozen.metadata.labels.charts[0].title
+    const withCoverage: ManagedExportSnapshotV1 = {
+      ...frozen,
+      metadata: {
+        ...frozen.metadata,
+        charts: [
+          { chart_id: chartId, state: 'partial', note: 'Partial coverage' },
+          { chart_id: frozen.metadata.labels.charts[1].chart_id, state: 'complete', note: 'Complete coverage' },
+        ],
+      },
+    }
+    const context = managedPdfSnapshotContext(withCoverage)
+    expect(context).toContain(`Покрытие ${title}: Partial coverage`)
+    // A complete chart adds no coverage line.
+    expect(context).not.toContain(frozen.metadata.labels.charts[1].title)
+  })
 
-
+  it('adds nothing for a legacy artifact that carries no coverage entries', () => {
+    const context = managedPdfSnapshotContext(snapshot())
+    expect(context).not.toContain('Покрытие')
+    expect(context).toContain('Режим измерений: brand')
+  })
+})

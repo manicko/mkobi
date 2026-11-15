@@ -32,7 +32,7 @@ import type {
 } from '../../../../shared/types/api.types'
 import type { ChartResult } from '../../../../shared/types/managedDashboard.types'
 import type { ManagedChartPresentationState } from '../charts/managedChartConversion'
-import type { ManagedExportPosition, ManagedExportSnapshotV1 } from '../../model/managedDashboardExportSnapshot'
+import { MANAGED_EXPORT_SNAPSHOT_VERSION, type ManagedExportPosition, type ManagedExportSnapshotV1 } from '../../model/managedDashboardExportSnapshot'
 import type { ManagedExportPdfRequest } from '../../model/managedDashboardExport'
 import {
   MANAGED_PDF_PAGE,
@@ -222,7 +222,7 @@ function snapshot(overrides: Partial<ManagedExportSnapshotV1> = {}): ManagedExpo
   for (const position of positions) results[position.chartId] = resultFor(position)
   return {
     metadata: {
-      version: 1,
+      version: MANAGED_EXPORT_SNAPSHOT_VERSION,
       dimension_mode: 'brand',
       category_ids: [],
       date_from: '2026-01-01',
@@ -407,7 +407,7 @@ describe('managed dashboard PDF — frozen layout constants', { timeout: SUITE_T
     expect(MANAGED_PDF_TYPE.bodyPt).toBe(12)
     expect(MANAGED_PDF_TYPE.chartLabelFloorPt).toBe(9)
     expect(MANAGED_PDF_PANEL_FILL).toBe('#f3f5f8')
-    expect(MANAGED_DASHBOARD_PDF_SNAPSHOT_KEY).toBe('mkobi.export.snapshot.v1')
+    expect(MANAGED_DASHBOARD_PDF_SNAPSHOT_KEY).toBe('mkobi.export.snapshot.v2')
   })
 
   it('marks every text leaf no-break so a written caption line is never re-wrapped by pdfmake', () => {

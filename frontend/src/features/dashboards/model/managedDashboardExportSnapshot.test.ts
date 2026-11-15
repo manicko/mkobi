@@ -280,7 +280,7 @@ describe('captureManagedExportSnapshot — shared metadata projection', () => {
     if (!result.ok) throw new Error(`unexpected refusal: ${result.reason}`)
     const metadata = result.snapshot.metadata
     expect(metadata.version).toBe(MANAGED_EXPORT_SNAPSHOT_VERSION)
-    expect(MANAGED_EXPORT_SNAPSHOT_KEY).toBe('mkobi.export.snapshot.v1')
+    expect(MANAGED_EXPORT_SNAPSHOT_KEY).toBe('mkobi.export.snapshot.v2')
     expect(metadata.dimension_mode).toBe('brand')
     expect(metadata.category_ids).toEqual(['cat-1'])
     expect(metadata.date_from).toBe('2026-01-01')

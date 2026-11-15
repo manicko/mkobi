@@ -83,8 +83,19 @@ import {
 
 export type { PdfInspectionReport }
 
-/** The document-information key the dashboard PDF carries its snapshot under. */
-export const INSPECTED_PDF_SNAPSHOT_KEY = 'mkobi.export.snapshot.v1' as const
+/**
+ * The document-information key the dashboard PDF carries its snapshot under
+ * (`mkobi.export.snapshot.v2`, task 128's coverage-bearing projection).
+ */
+export const INSPECTED_PDF_SNAPSHOT_KEY = 'mkobi.export.snapshot.v2' as const
+
+/**
+ * The document-information key a PDF written before the v2 projection used.
+ *
+ * A stored v1 artifact stays inspectable: its snapshot is read under the key it
+ * was written with, and it carries no coverage entries.
+ */
+export const INSPECTED_PDF_SNAPSHOT_KEY_V1 = 'mkobi.export.snapshot.v1' as const
 
 /** The content margin of the A3 landscape page, from the export contract. */
 export const INSPECTED_PDF_MARGIN_PT = 24 as const
@@ -253,7 +264,7 @@ function capture(
     fonts,
     pages: bbox.pages,
     text,
-    snapshot: custom.info[INSPECTED_PDF_SNAPSHOT_KEY] ?? null,
+    snapshot: custom.info[INSPECTED_PDF_SNAPSHOT_KEY] ?? custom.info[INSPECTED_PDF_SNAPSHOT_KEY_V1] ?? null,
   }
 }
 

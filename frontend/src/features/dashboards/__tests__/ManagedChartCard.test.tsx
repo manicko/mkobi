@@ -433,3 +433,79 @@ describe('ManagedChartCard — V2 PNG action presence', { timeout: SUITE_TIMEOUT
 
 
 
+
+
+describe('ManagedChartCard — metric coverage', { timeout: SUITE_TIMEOUT_MS }, () => {
+  const complete = {
+    observed_facts: 10, missing_dimension_facts: 0, ratio_observed_weeks: null,
+    measures: { RtgPerSum: { observed: 10, available: true } }, unavailable_reason: null,
+  } as const
+  const partial = { ...complete, measures: { RtgPerSum: { observed: 4, available: true } } } as const
+  const unavailable = {
+    ...complete, observed_facts: 0,
+    measures: { RtgPerSum: { observed: 0, available: false } }, unavailable_reason: 'no_data',
+  } as const
+
+  function drawn(value: number, metricCoverage: ChartResult['metric_coverage']) {
+    return result({
+      metric_coverage: metricCoverage,
+      groups: [BRAND_A],
+      rows: [row({ year: 2024, group: BRAND_A.id }, { value: { value, reason: null } })],
+    })
+  }
+
+  /** A drawn zero whose returned row keys its mark by the selected measure id. */
+  function drawnMeasureZero(value: number) {
+    return result({
+      metric_coverage: partial,
+      groups: [BRAND_A],
+      rows: [row({ year: 2024, group: BRAND_A.id }, { RtgPerSum: { value, reason: null } })],
+    })
+  }
+
+  it('renders an older response without metric_coverage exactly as before', () => {
+    renderCard()
+    expect(screen.getByTestId('managed-chart-card-c').getAttribute('data-metric-coverage')).toBe('absent')
+    expect(screen.queryByTestId('managed-chart-coverage-c')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('managed-chart-coverage-zero-c')).not.toBeInTheDocument()
+    // The date-range coverage line is untouched by metric coverage.
+    expect(screen.getByText(/Coverage:/).textContent).toContain('OBSERVED_ONLY')
+  })
+
+  it('shows no metric-coverage warning affordance for a completely observed chart', () => {
+    renderCard({ result: drawn(100, complete) })
+    expect(screen.getByTestId('managed-chart-card-c').getAttribute('data-metric-coverage')).toBe('complete')
+    expect(screen.queryByTestId('managed-chart-coverage-c')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('managed-chart-coverage-zero-c')).not.toBeInTheDocument()
+  })
+
+  it('shows the partial coverage share without touching the date-range coverage line', () => {
+    renderCard({ result: drawn(100, partial) })
+    expect(screen.getByTestId('managed-chart-card-c').getAttribute('data-metric-coverage')).toBe('partial')
+    const chip = screen.getByTestId('managed-chart-coverage-c')
+    expect(chip.textContent).toContain('Partial coverage')
+    expect(chip.textContent).toContain('4 of 10 facts observed')
+    expect(screen.getByText(/Coverage:/).textContent).toContain('OBSERVED_ONLY')
+  })
+
+  it('marks an all-missing chart unobserved and never renders it as a zero', () => {
+    renderCard({ result: result({ metric_coverage: unavailable, status: 'empty' }) })
+    expect(screen.getByTestId('managed-chart-card-c').getAttribute('data-metric-coverage')).toBe('unavailable')
+    const chip = screen.getByTestId('managed-chart-coverage-c')
+    expect(chip.textContent).toContain('No observations')
+    expect(chip.textContent).toContain('not zero')
+    expect(screen.queryByTestId('managed-chart-coverage-zero-c')).not.toBeInTheDocument()
+  })
+
+  it('distinguishes a visible observed zero from an unavailable measure on the same chart', () => {
+    renderCard({ result: drawnMeasureZero(0) })
+    expect(screen.getByTestId('managed-chart-coverage-c').textContent).toContain('Partial coverage')
+    const zero = screen.getByTestId('managed-chart-coverage-zero-c')
+    expect(zero.textContent).toBe('Observed zero: RtgPerSum: 0 observed of 10 facts')
+
+    cleanup()
+    renderCard({ result: result({ metric_coverage: unavailable, status: 'empty' }) })
+    expect(screen.queryByTestId('managed-chart-coverage-zero-c')).not.toBeInTheDocument()
+    expect(screen.getByTestId('managed-chart-coverage-c').textContent).toContain('No observations')
+  })
+})

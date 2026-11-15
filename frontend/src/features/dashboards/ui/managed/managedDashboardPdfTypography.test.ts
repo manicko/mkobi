@@ -26,7 +26,7 @@ import type {
 } from '../../../../shared/types/api.types'
 import type { ChartResult } from '../../../../shared/types/managedDashboard.types'
 import type { ManagedExportSnapshotV1 } from '../../model/managedDashboardExport'
-import type { ManagedExportPosition } from '../../model/managedDashboardExportSnapshot'
+import { MANAGED_EXPORT_SNAPSHOT_VERSION, type ManagedExportPosition } from '../../model/managedDashboardExportSnapshot'
 import {
   MANAGED_PDF_PAGE,
   MANAGED_PDF_TYPE,
@@ -142,7 +142,7 @@ function snapshotOf(): ManagedExportSnapshotV1 {
   for (const position of positions) results[position.chartId] = resultOf(position.chartId)
   return {
     metadata: {
-      version: 1, dimension_mode: 'brand', category_ids: [], date_from: '2026-01-01', date_to: '2026-01-31',
+      version: MANAGED_EXPORT_SNAPSHOT_VERSION, dimension_mode: 'brand', category_ids: [], date_from: '2026-01-01', date_to: '2026-01-31',
       audience_id: 'Взрослые 18+', rating_type: 'RtgPerSum', entity_ids: [], structure_year: 2026, palette_id: 'D',
       labels: {
         palette: 'Палитра D', dimension_mode: 'brand', categories: 'Категории', audience: 'Аудитория',

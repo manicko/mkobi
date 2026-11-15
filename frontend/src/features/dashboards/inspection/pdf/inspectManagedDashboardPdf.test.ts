@@ -46,7 +46,7 @@ import type {
   PackageChartDefinition,
 } from '../../../../shared/types/api.types'
 import type { ChartResult } from '../../../../shared/types/managedDashboard.types'
-import type { ManagedExportPosition, ManagedExportSnapshotV1 } from '../../model/managedDashboardExportSnapshot'
+import { MANAGED_EXPORT_SNAPSHOT_VERSION, type ManagedExportPosition, type ManagedExportSnapshotV1 } from '../../model/managedDashboardExportSnapshot'
 import {
   MANAGED_PDF_PAGE,
   planManagedPdfPages,
@@ -62,6 +62,7 @@ import {
   INSPECTED_PDF_MAX_EXPECTATION_BYTES,
   inspectManagedDashboardPdf,
   parsePdfExpectation,
+  INSPECTED_PDF_SNAPSHOT_KEY,
   type PdfInspectionEngine,
   type PdfInspectionInput,
   type PdfToolRun,
@@ -180,7 +181,7 @@ function snapshot(serialized: string = JSON.stringify({ frozen: true, generation
   for (const position of declared) results[position.chartId] = resultFor(position)
   return {
     metadata: {
-      version: 1, dimension_mode: 'brand', category_ids: [], date_from: '2026-01-01', date_to: '2026-01-31',
+      version: MANAGED_EXPORT_SNAPSHOT_VERSION, dimension_mode: 'brand', category_ids: [], date_from: '2026-01-01', date_to: '2026-01-31',
       audience_id: 'Взрослые 18+', rating_type: 'RtgPerSum', entity_ids: [], structure_year: 2026, palette_id: 'D',
       labels: {
         palette: 'Палитра D', dimension_mode: 'brand', categories: 'Категории', audience: 'Аудитория',
@@ -327,7 +328,7 @@ function recordedPdfInfo(
  *
  * `-custom` replaces the report above and prints the document-information
  * entries as top-level `Key: value` lines — there is no `Info:` header — so the
- * dotted application key arrives as `mkobi.export.snapshot.v1:{"…"}` with no
+ * dotted application key arrives as `mkobi.export.snapshot.v2:{"…"}` with no
  * separator space after the colon. The snapshot value is echoed verbatim, which
  * is what the real tool does.
  */
@@ -337,7 +338,7 @@ function recordedCustomInfo(serialized: string, options: { withSnapshot?: boolea
     'Producer:        pdfmake',
     'Title:           Recorded title',
   ]
-  if (options.withSnapshot !== false) lines.push(`mkobi.export.snapshot.v1:${serialized}`)
+  if (options.withSnapshot !== false) lines.push(`${INSPECTED_PDF_SNAPSHOT_KEY}:${serialized}`)
   return [...lines, ''].join('\n')
 }
 
@@ -654,13 +655,13 @@ describe('PARSER TESTS: Poppler output parsers', { timeout: SUITE_TIMEOUT_MS }, 
   it('reads the dotted custom key as a top-level line of pdfinfo -custom', () => {
     const info = parsePdfInfo(recordedCustomInfo('{"frozen":true}'))
     // The real `-custom` output has no `Info:` header and no space after the colon.
-    expect(info?.info['mkobi.export.snapshot.v1']).toBe('{"frozen":true}')
+    expect(info?.info['mkobi.export.snapshot.v2']).toBe('{"frozen":true}')
   })
 
   it('reads a dotted custom key whose value carries colons and no separator space', () => {
     const serialized = '{"a":1,"b":"12:30","c":[true,false]}'
     const info = parsePdfInfo(recordedCustomInfo(serialized))
-    expect(info?.info['mkobi.export.snapshot.v1']).toBe(serialized)
+    expect(info?.info['mkobi.export.snapshot.v2']).toBe(serialized)
   })
 
   it('returns null for output that is not pdfinfo at all', () => {

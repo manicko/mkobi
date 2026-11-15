@@ -169,13 +169,14 @@ describe('insertManagedPngSnapshotMetadata', () => {
 
     const itxt = itxtOf(bytes)
     expect(itxt.keyword).toBe(MANAGED_EXPORT_SNAPSHOT_KEY)
-    expect(itxt.keyword).toBe('mkobi.export.snapshot.v1')
+    expect(itxt.keyword).toBe(MANAGED_EXPORT_SNAPSHOT_KEY)
+    expect(itxt.keyword).toBe('mkobi.export.snapshot.v2')
     expect(itxt.compressionFlag).toBe(0)
     expect(itxt.compressionMethod).toBe(0)
     expect(itxt.languageTag).toBe('')
     expect(itxt.translatedKeyword).toBe('')
     expect(itxt.text).toBe(SERIALIZED)
-    expect(MANAGED_EXPORT_SNAPSHOT_VERSION).toBe(1)
+    expect(MANAGED_EXPORT_SNAPSHOT_VERSION).toBe(2)
   })
 
   it('round-trips Cyrillic metadata byte-identically through an independent UTF-8 reader', () => {

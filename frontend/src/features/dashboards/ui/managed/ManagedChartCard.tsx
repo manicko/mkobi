@@ -9,6 +9,15 @@
  * itself is rendered by {@link ManagedChartRenderer}, which owns the
  * capability-driven Plotly conversion; the card adds no analytical value.
  *
+ * Two coverage concepts stay separated. The OBSERVED_ONLY line reports the
+ * observed eligible date range. The per-measure metric coverage (task 128) is a
+ * second affordance derived by {@link describeMeasureCoverage} from the same
+ * response data the export projection freezes: a chart whose measure was never
+ * observed says so and is never read as zero, a partially observed chart names
+ * how many facts the value covers, and a visible zero the response recorded as
+ * observed is stated as a measured zero. A legacy response without
+ * `metric_coverage` carries neither affordance and renders exactly as before.
+ *
  * An OUTPUT_LIMIT card shows the TRUE row count and carries no partial
  * data/summary/annotation. Every other gap state (empty, no prior/current data,
  * zero denominator, missing ISO week, no defined AWW) stays visibly distinct
@@ -36,6 +45,7 @@ import type {
   ChartResult,
   CoverageMetadata,
   QueryScope,
+  TypedValue,
 } from '../../../../shared/types/managedDashboard.types'
 import {
   classifyManagedChart,
@@ -44,6 +54,11 @@ import {
 } from '../charts/managedChartConversion'
 import type { ManagedV2FigureInput } from '../charts/managedChartPalette'
 import type { ManagedExportCaptureInput } from '../../model/managedDashboardExport'
+import {
+  classifyMeasureCoverage,
+  describeMeasureCoverage,
+  measureCoverageNote,
+} from '../../model/managedMetricCoverage'
 import { ManagedChartRenderer } from '../charts/ManagedChartRenderer'
 import { useManagedChartPngAction } from './useManagedChartPngAction'
 
@@ -101,6 +116,9 @@ function coverageText(coverage: CoverageMetadata | null | undefined): string | n
   return `${coverage.coverage.toUpperCase()} ${range} (${coverage.observed_date_count} dates)${gaps}`
 }
 
+/** A reduced metric-coverage statement always warns; a complete one is not shown. */
+const REDUCED_COVERAGE_COLOR = 'warning' as const
+
 /** The visible state chip label. */
 function stateChip(state: ManagedChartPresentationState): { label: string; color: 'info' | 'warning' | 'default' } {
   switch (state.kind) {
@@ -118,6 +136,22 @@ function stateChip(state: ManagedChartPresentationState): { label: string; color
     default:
       return { label: 'Unavailable', color: 'warning' }
   }
+}
+
+/**
+ * The measured values one card actually draws, keyed by measure id.
+ *
+ * The card reads only the accepted result: a V2 chart draws the `value` mark of
+ * a stacked/grouped/profile bar and the `share` mark of a share bar, so every
+ * mark the returned rows carry is offered as evidence of what is on screen. A
+ * value that is not a real observed zero never produces a zero statement.
+ */
+function measureDisplayValues(result: ChartResult): Record<string, TypedValue> {
+  const values: Record<string, TypedValue> = {}
+  for (const row of result.rows) {
+    for (const [measureId, value] of Object.entries(row.values)) values[measureId] = value
+  }
+  return values
 }
 
 /**
@@ -141,6 +175,13 @@ export function ManagedChartCard({
   const chip = stateChip(state)
   const isoScope = isoScopeText(result.scope)
   const coverageLine = coverageText(coverage)
+  // Metric coverage is a second, independent statement: the date-range line
+  // above reports the observed eligible range, this one reports how much of the
+  // selected measure the chart actually observed.
+  const metricCoverage = classifyMeasureCoverage(result)
+  const metricStatement = describeMeasureCoverage(result)
+  const visibleStatement = metricStatement && metricStatement.tone !== 'complete' ? metricStatement : null
+  const zeroStatement = measureCoverageNote(result, measureDisplayValues(result))
   const isOutputLimit = state.kind === 'output_limit'
   const scope = result.scope
   const priorScope = scope.prior_reason
@@ -160,6 +201,7 @@ export function ManagedChartCard({
       variant="outlined"
       data-testid={`managed-chart-card-${chart.id}`}
       data-chart-state={state.kind}
+      data-metric-coverage={metricCoverage.kind}
       sx={{ p: 2, height: '100%', display: 'flex', flexDirection: 'column' }}
     >
       <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'flex-start', mb: 1, ...(entityScopeV2 && { gap: 1 }) }}>
@@ -187,6 +229,38 @@ export function ManagedChartCard({
       {png.message && (
         <Typography variant="caption" color="warning" role="status" data-testid={`managed-chart-png-message-${chart.id}`} sx={{ mb: 1 }}>
           {png.message}
+        </Typography>
+      )}
+
+      {visibleStatement && (
+        <Stack
+          direction="row"
+          spacing={1}
+          sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 1 }}
+          data-testid={`managed-chart-coverage-${chart.id}`}
+        >
+          <Chip
+            size="small"
+            variant="outlined"
+            color={REDUCED_COVERAGE_COLOR}
+            label={visibleStatement.label}
+          />
+          <Typography variant="caption" color="text.secondary" component="span">
+            {visibleStatement.text}
+          </Typography>
+        </Stack>
+      )}
+
+      {zeroStatement && (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          component="p"
+          role="note"
+          data-testid={`managed-chart-coverage-zero-${chart.id}`}
+          sx={{ mb: 1 }}
+        >
+          {`Observed zero: ${zeroStatement.text}`}
         </Typography>
       )}
 

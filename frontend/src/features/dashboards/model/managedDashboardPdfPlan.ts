@@ -738,10 +738,14 @@ export const MANAGED_PDF_DOCUMENT_TITLE = 'Рынок и динамика — п
  * measure, rating type, profile year and dimension mode. Every value comes from
  * the snapshot's frozen labels, so the context a reader sees is exactly the
  * projection embedded in `info`, never a re-derived selection.
+ *
+ * A chart whose projected metric coverage is not complete is named here as well,
+ * so a reader of the printed page learns what the screen showed and is never
+ * asked to read an unobserved or partially observed value as a whole one.
  */
 export function managedPdfSnapshotContext(snapshot: ManagedExportSnapshotV1): string {
   const { labels, date_from, date_to, structure_year, dimension_mode } = snapshot.metadata
-  return [
+  const context = [
     `Аудитория: ${labels.audience}`,
     `Палитра: ${labels.palette}`,
     `Год структуры: ${structure_year ?? '—'}`,
@@ -751,7 +755,25 @@ export function managedPdfSnapshotContext(snapshot: ManagedExportSnapshotV1): st
     `Тип рейтинга: ${labels.rating_type}`,
     `Профильный год: ${labels.profile_year}`,
     `Режим измерений: ${dimension_mode}`,
-  ].join(' · ')
+    ...reducedCoverageLines(snapshot),
+  ]
+  return context.join(' · ')
+}
+
+/**
+ * One line per chart whose projected coverage is not a full observation.
+ *
+ * Legacy v1 artifacts carry no coverage entries at all, so they add nothing and
+ * print exactly as before. Entries are keyed by the frozen chart titles, never
+ * by raw ids.
+ */
+function reducedCoverageLines(snapshot: ManagedExportSnapshotV1): string[] {
+  const titles = new Map(snapshot.metadata.labels.charts.map((chart) => [chart.chart_id, chart.title]))
+  return (snapshot.metadata.charts ?? []).flatMap((entry) => {
+    if (entry.note === null || entry.state === 'complete') return []
+    const title = titles.get(entry.chart_id) ?? entry.chart_id
+    return [`Покрытие ${title}: ${entry.note}`]
+  })
 }
 
 /**

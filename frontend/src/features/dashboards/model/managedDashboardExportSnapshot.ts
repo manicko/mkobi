@@ -8,6 +8,16 @@
  * and {@link captureManagedExportSnapshot} from here; neither may re-declare
  * the projection.
  *
+ * **Snapshot version.** Coverage is embedded in the projection (task 128): every
+ * chart position states the metric-coverage state the card displayed, so an
+ * artifact can never claim a completeness the screen did not show. Because the
+ * embedded metadata therefore gained a field, {@link MANAGED_EXPORT_SNAPSHOT_VERSION}
+ * moves 1 → 2 together with {@link MANAGED_EXPORT_SNAPSHOT_KEY}
+ * (`mkobi.export.snapshot.v1` → `mkobi.export.snapshot.v2`), and both encoders
+ * read the same constants. A v1 artifact stays readable: a v1 metadata object is
+ * simply a v2 object whose `charts` is absent, which
+ * {@link parseManagedExportSnapshotMetadata} reports as legacy coverage.
+ *
  * Capture is a synchronous, read-only projection over state the host has
  * already accepted: the trusted binding, the two scoped query responses (whose
  * request identities carry the committed control selection), the active palette
@@ -59,12 +69,27 @@ import {
   ManagedRequestSlot,
   resolveRequestSlot,
 } from './managedDashboardState'
+import {
+  classifyMeasureCoverage,
+  coverageNote,
+  type MeasureCoverageState,
+} from './managedMetricCoverage'
 
-/** The version of the projection; bump only with a shape migration downstream. */
-export const MANAGED_EXPORT_SNAPSHOT_VERSION = 1 as const
+/**
+ * The version of the projection; bump only with a shape migration downstream.
+ *
+ * v1 → v2 (task 128): the metadata gained `charts`, the per-position metric
+ * coverage the card displayed. A v1 reader still parses a v2 object (it ignores
+ * the new field) and a v2 reader parses a v1 object (no `charts`, so every
+ * position is legacy coverage); see {@link parseManagedExportSnapshotMetadata}.
+ */
+export const MANAGED_EXPORT_SNAPSHOT_VERSION = 2 as const
 
 /** The stable key both artifact encoders address the projection by. */
-export const MANAGED_EXPORT_SNAPSHOT_KEY = 'mkobi.export.snapshot.v1' as const
+export const MANAGED_EXPORT_SNAPSHOT_KEY = 'mkobi.export.snapshot.v2' as const
+
+/** The key a v1 artifact (metadata without `charts`) was written under. */
+export const MANAGED_EXPORT_SNAPSHOT_KEY_V1 = 'mkobi.export.snapshot.v1' as const
 
 /**
  * The explicit marker for a selected value the accepted evidence cannot label.
@@ -141,6 +166,18 @@ export interface ManagedExportGenerationProvenance {
   data_contract_fingerprint: string
 }
 
+/** One chart's frozen metric-coverage statement in the artifact metadata. */
+export interface ManagedExportChartCoverage {
+  chart_id: string
+  /**
+   * The state the card displayed: complete, partial, unavailable (never zero) or
+   * absent for a legacy response that carried no `metric_coverage`.
+   */
+  state: MeasureCoverageState['kind']
+  /** The short coverage note, or `null` when the card showed none. */
+  note: string | null
+}
+
 /** The complete versioned projection shared by the PNG and PDF artifacts. */
 export interface ManagedExportSnapshotV1 {
   /** The frozen projection: this object is exactly what both encoders embed. */
@@ -158,6 +195,13 @@ export interface ManagedExportSnapshotV1 {
     labels: ManagedExportLabels
     generation: ManagedExportGenerationProvenance
     chart_id?: string
+    /**
+     * The per-chart metric coverage the card displayed, in declared order.
+     *
+     * Added in snapshot v2. Absent in a v1 artifact; a v2 reader treats a
+     * missing field as legacy coverage rather than guessing a state.
+     */
+    charts?: readonly ManagedExportChartCoverage[]
   }
   /** The exact UTF-8 JSON both encoders embed; never re-serialized by them. */
   serialized: string
@@ -196,6 +240,54 @@ export interface ManagedExportCaptureSuccess {
 }
 
 export type ManagedExportCaptureResult = ManagedExportCaptureSuccess | ManagedExportRefusal
+
+/**
+ * A stored snapshot metadata object read back from an artifact.
+ *
+ * `legacy` is true for a v1 object written before coverage existed. In that case
+ * `charts` is empty and the reader must show the artifact exactly as it did
+ * before metric coverage: it never invents a state for a chart the artifact
+ * never recorded.
+ */
+export interface ManagedExportStoredMetadata {
+  version: number
+  legacy: boolean
+  charts: readonly ManagedExportChartCoverage[]
+}
+
+/**
+ * Parse the JSON an artifact carries under either snapshot key.
+ *
+ * A v2 object round-trips its `charts` entries; a v1 object has no `charts`
+ * field and is reported `legacy` with no entries. A malformed payload — invalid
+ * JSON, a non-object, or a non-array `charts` — is `null` rather than an
+ * exception, so a reader of an older artifact never throws.
+ */
+export function parseManagedExportSnapshotMetadata(serialized: string): ManagedExportStoredMetadata | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(serialized)
+  } catch {
+    return null
+  }
+  if (parsed === null || typeof parsed !== 'object') return null
+  const record = parsed as Record<string, unknown>
+  const version = typeof record.version === 'number' ? record.version : 0
+  const raw = record.charts
+  if (raw === undefined) {
+    return Object.freeze({ version, legacy: true, charts: Object.freeze([]) })
+  }
+  if (!Array.isArray(raw)) return null
+  const charts: ManagedExportChartCoverage[] = []
+  for (const entry of raw as unknown[]) {
+    if (entry === null || typeof entry !== 'object') return null
+    const item = entry as Record<string, unknown>
+    if (typeof item.chart_id !== 'string' || typeof item.state !== 'string') return null
+    const note = typeof item.note === 'string' ? item.note : null
+    charts.push(Object.freeze({ chart_id: item.chart_id, state: item.state as MeasureCoverageState['kind'], note }))
+  }
+  return Object.freeze({ version, legacy: false, charts: Object.freeze(charts) })
+}
 
 
 /** Everything a caller must hand over; all of it is already-accepted state. */
@@ -586,6 +678,17 @@ function validateChartSet(
   return null
 }
 
+/**
+ * The metric-coverage statement the card shows for one included position.
+ *
+ * It is derived from the accepted result by the same shared classifier the card
+ * uses, so the artifact and the screen can never disagree (rule 18).
+ */
+function chartCoverage(chartId: string, result: ChartResult): ManagedExportChartCoverage {
+  const state: MeasureCoverageState = classifyMeasureCoverage(result)
+  return deepFreeze({ chart_id: chartId, state: state.kind, note: coverageNote(state) })
+}
+
 function positionFor(
   chart: PackageChartDefinition,
   section: PackageLayoutSection,
@@ -707,6 +810,7 @@ export function captureManagedExportSnapshot(
       market: capture.market, structure: capture.structure,
     }, included),
     generation: generationProvenance(capture.generation),
+    charts: included.map(({ chart }) => chartCoverage(chart.id, resultById.get(chart.id) as ChartResult)),
     ...(target.kind === 'png' ? { chart_id: target.chartId } : {}),
   }
   const frozenMetadata = deepFreeze(metadata)
