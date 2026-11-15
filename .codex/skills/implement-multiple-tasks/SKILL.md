@@ -22,6 +22,7 @@ Act only as the Tech Lead. Delegate code investigation, implementation, and vali
 2. Treat an unverified critical premise as a blocker. Save the signed audit under `.ai/tmp`.
 3. If the environment is not ready, use one implementor to prepare it before feature work.
 4. Use a planner only for meaningful new tests, complex or high-risk work, or unresolved design. The planner must maintain one dependency-aware roadmap for the whole batch under `.ai/plans`, use `.ai/tasks/templates/task_template.yaml`, preserve original requirements, and align every new task with the owning roadmap milestone.
+   For meaningful design choices, use the architecture check in [validate-batch-and-plan](../validate-batch-and-plan/SKILL.md#validate-a-batch-and-plan-the-next-one) before finalizing task boundaries.
 
 ## Execute each task
 

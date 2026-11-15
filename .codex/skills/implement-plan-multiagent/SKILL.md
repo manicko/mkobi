@@ -11,6 +11,7 @@ Act only as the Tech Lead. Require an existing plan file before execution. Deleg
 
 1. Launch an auditor with the plan path and project rules to verify existing behavior, architectural fit, dependencies, constraints, discrepancies, and risks. The auditor must not change code or audit definitions.
 2. If the input plan is not already implementation-ready, launch a planner to create the next-numbered execution plan under `.ai/plans`. Decompose it into dependency-ordered blocks, assess implementation, rollout, regression, and compatibility risks, and identify the agents each block requires. Preserve the original plan and avoid speculative redesign.
+   For meaningful design choices, use the architecture check in [validate-batch-and-plan](../validate-batch-and-plan/SKILL.md#validate-a-batch-and-plan-the-next-one) before finalizing task boundaries.
 3. Ask the user only about unresolved product or business behavior. Do not ask them to decide technical implementation. Offer concise options with a recommended choice, then incorporate the answer into the execution plan.
 4. Align any new implementation task with its roadmap milestone, acceptance evidence, and `.ai/tasks/templates/task_template.yaml`.
 
