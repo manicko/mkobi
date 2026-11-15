@@ -9,7 +9,10 @@ from importlib.resources import files
 
 import polars as pl
 
-from mkobi.dashboard_packages.models import PackageProcessingDefinition
+from mkobi.dashboard_packages.models import (
+    PackageMetricsDefinition,
+    PackageProcessingDefinition,
+)
 from mkobi.dashboard_packages.theiss.numeric_input import numeric_fields
 
 _BARRIER: dict[str, bool] = {
@@ -64,6 +67,15 @@ def processing_definition() -> PackageProcessingDefinition:
         document.read_text(encoding="utf-8")
     )
     return definition
+
+
+def metrics_definition() -> PackageMetricsDefinition:
+    """The packaged measure choices and their raw/standard duration families."""
+    document = files("mkobi.dashboard_packages.theiss").joinpath("metrics.json")
+    metrics: PackageMetricsDefinition = PackageMetricsDefinition.model_validate_json(
+        document.read_text(encoding="utf-8")
+    )
+    return metrics
 
 
 def _validate_eligibility(batch: pl.DataFrame) -> pl.DataFrame:

@@ -14,14 +14,19 @@ from polars.exceptions import PanicException as _PolarsPanicException
 
 from mkobi.config import ManagedBatchSettings
 from mkobi.dashboard_packages.registry import get_preprocessor
+from mkobi.dashboard_packages.theiss.preprocessing import metrics_definition
 from mkobi.data.loaders.loader import CSVLoader
 from mkobi.models.data import LoaderConfig
 from mkobi.models.enums import ErrorCode
 from mkobi.models.ingestion_batch import (
+    COVERAGE_KEY,
+    AggregateCoverage,
     BatchAdmission,
     BatchCounts,
     BatchPreparation,
     ExecutionClaim,
+    MeasureObservation,
+    PairObservation,
     PreparedAggregateRecord,
     PreparedBatch,
     PreparedGraph,
@@ -31,6 +36,9 @@ from mkobi.models.ingestion_batch import (
 )
 from mkobi.utils.batch_staging import BatchStaging
 from mkobi.utils.exceptions import AppException
+
+# The eligible-fact count of a merged key, summed across the members that fed it.
+_FACTS_COLUMN = "__mkobi_eligible_facts"
 
 
 class _Budget:
@@ -100,12 +108,122 @@ def _count(source: pl.LazyFrame, chunk_rows: int) -> int:
         iterator.close()
 
 
+def _count_column(name: str) -> str:
+    """The observation count of one measure in a group or merged key."""
+    return f"__mkobi_observed_{name}"
+
+
+def _sum_column(name: str) -> str:
+    """The raw sum of one measure before the unobserved lift makes it null."""
+    return f"__mkobi_sum_{name}"
+
+
+def _pair_columns(raw: str, standard: str) -> tuple[str, str, str]:
+    """The joint count, the joint raw sum and the joint standard sum of one pair."""
+    key = f"{raw}__{standard}"
+    return (
+        f"__mkobi_joint_{key}",
+        f"__mkobi_joint_raw_{key}",
+        f"__mkobi_joint_standard_{key}",
+    )
+
+
+def _pair_key(raw: str, standard: str) -> str:
+    """The stored pair key: the raw measure then the standard one."""
+    return f"{raw}__{standard}"
+
+
+def _pairing(measures: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+    """The declared raw/standard duration families a chart's measures form.
+
+    A family pairs its two supplied sums so a ratio over them is read only from
+    facts that observed both. A chart that binds neither member of a family
+    declares no pair.
+    """
+    metrics = metrics_definition()
+    by_id = {measure.id: measure for measure in metrics.measures}
+    bound = set(measures)
+    return tuple(
+        (family.raw_measure, family.standard_measure)
+        for family in metrics.duration_families
+        if {family.raw_measure, family.standard_measure} <= bound
+        and not by_id[family.raw_measure].standardized
+        and by_id[family.standard_measure].standardized
+    )
+
+
 def _group(
     source: pl.LazyFrame, dimensions: tuple[str, ...], measures: tuple[str, ...]
 ) -> pl.LazyFrame:
-    return source.group_by(list(dimensions)).agg([
-        pl.col(name).sum().alias(name) for name in measures
-    ])
+    """Aggregate every dimension key, keeping an unobserved group distinct.
+
+    A measure reduces to the sum of its observations **and** an observation
+    count; a group with no observation carries null, never ``0.0``, because a
+    supplied zero is itself an observation.
+
+    The same function reduces a member's facts and the merge of the members'
+    parts, so every part states its own contribution. A fact contributes one to
+    each counter; an already-reduced row contributes the counts it carries, one
+    per fact it was built from. The counters are therefore sums either way, and
+    a merge never recounts the rows of a part.
+    """
+    pairs = _pairing(measures)
+    schema = set(source.collect_schema().names())
+    carried = _FACTS_COLUMN in schema and all(
+        _count_column(name) in schema for name in measures
+    )
+    counts = {name: _count_column(name) for name in measures}
+    if carried:
+        contributions: list[pl.Expr] = [
+            pl.col(_FACTS_COLUMN).sum().alias(_FACTS_COLUMN)
+        ]
+        contributions += [
+            pl.col(counts[name]).sum().alias(counts[name]) for name in measures
+        ]
+        contributions += [
+            pl.col(_sum_column(name)).sum().alias(_sum_column(name))
+            for name in measures
+        ]
+        contributions += [
+            pl.col(column).sum().alias(column)
+            for raw, standard in pairs
+            for column in _pair_columns(raw, standard)
+        ]
+    else:
+        contributions = [pl.len().alias(_FACTS_COLUMN)]
+        contributions += [pl.col(name).count().alias(counts[name]) for name in measures]
+        contributions += [
+            pl.col(name).sum().alias(_sum_column(name)) for name in measures
+        ]
+        for raw, standard in pairs:
+            joint, raw_sum, standard_sum = _pair_columns(raw, standard)
+            observed = pl.col(raw).is_not_null() & pl.col(standard).is_not_null()
+            contributions += [
+                observed.sum().alias(joint),
+                pl.when(observed).then(pl.col(raw)).sum().alias(raw_sum),
+                pl.when(observed).then(pl.col(standard)).sum().alias(standard_sum),
+            ]
+    aggregated = source.group_by(list(dimensions)).agg(contributions)
+    # An unobserved measure and an unobserved joint sum are null, not zero. A
+    # pair sum is observed only where its joint count is positive, so a merge of
+    # members whose pair was never jointly observed stays unobserved.
+    lifts = [
+        pl.when(pl.col(counts[name]) > 0)
+        .then(pl.col(_sum_column(name)))
+        .otherwise(None)
+        .alias(name)
+        for name in measures
+    ]
+    for raw, standard in pairs:
+        joint, raw_sum, standard_sum = _pair_columns(raw, standard)
+        lifts += [
+            pl.when(pl.col(joint) > 0)
+            .then(pl.col(column))
+            .otherwise(None)
+            .alias(column)
+            for column in (raw_sum, standard_sum)
+        ]
+    return aggregated.with_columns(lifts)
 
 
 def _write_parts(
@@ -126,7 +244,8 @@ def _write_parts(
                 budget.charge_rows(frame.height)
                 if not frame.select(
                     pl.all_horizontal([
-                        pl.col(name).is_finite() for name in graph.measure_ids
+                        pl.col(name).is_null() | pl.col(name).is_finite()
+                        for name in graph.measure_ids
                     ]).all()
                 ).item():
                     raise AppException(
@@ -350,6 +469,34 @@ def prepare_batch(
     )
 
 
+def _stored_coverage(
+    row: dict[str, Any], measures: tuple[str, ...]
+) -> dict[str, Any]:
+    """Project one aggregated row's carried counts into the reserved object.
+
+    The object is validated by :class:`AggregateCoverage` at the record
+    boundary, so a reader receives exactly the contract: counts per measure and,
+    per declared pair, its joint count and its jointly observed sums.
+    """
+    pairs: dict[str, PairObservation] = {}
+    for raw, standard in _pairing(measures):
+        joint, raw_sum, standard_sum = _pair_columns(raw, standard)
+        pairs[_pair_key(raw, standard)] = PairObservation(
+            joint_observed=row[joint],
+            raw_sum=row[raw_sum],
+            standard_sum=row[standard_sum],
+        )
+    coverage: dict[str, Any] = AggregateCoverage(
+        eligible_facts=row[_FACTS_COLUMN],
+        measures={
+            name: MeasureObservation(observed=row[_count_column(name)])
+            for name in measures
+        },
+        pairs=pairs,
+    ).model_dump(mode="json")
+    return coverage
+
+
 def iter_prepared_graph_chunks(
     prepared: PreparedBatch,
     staging: BatchStaging,
@@ -393,9 +540,12 @@ def iter_prepared_graph_chunks(
                                 else row[name]
                                 for name in graph.dimensions
                             }
-                            metrics = {
-                                name: float(row[name]) for name in graph.measure_ids
+                            metrics: dict[str, float | None | dict[str, Any]] = {
+                                name: row[name] for name in graph.measure_ids
                             }
+                            metrics[COVERAGE_KEY] = _stored_coverage(
+                                row, graph.measure_ids
+                            )
                             records.append(
                                 PreparedAggregateRecord(dims=dims, metrics=metrics)
                             )

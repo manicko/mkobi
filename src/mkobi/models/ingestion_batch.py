@@ -1,6 +1,7 @@
 """Closed public and internal contracts for durable managed ingestion."""
 
 from datetime import date, datetime
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -14,6 +15,11 @@ from mkobi.models.enums import (
     IngestionMemberStatus,
     IngestionCleanupStatus,
 )
+
+# The reserved metric key carrying observation counts beside the measures. Its
+# ``__mkobi_`` prefix cannot equal a declared measure id (a ``LocalId`` starts
+# with a letter), so a reader that addresses measures by name never matches it.
+COVERAGE_KEY = "__mkobi_coverage"
 
 
 class BatchContract(BaseModel):
@@ -172,15 +178,91 @@ class PreparedBatch(BatchContract):
 
 
 class PreparedAggregateRecord(BatchContract):
+    """One globally unique aggregate: its dimension values and stored metrics.
+
+    ``metrics`` is the exact object persisted in the row's JSONB column. Every
+    declared measure is a real ``float`` or a ``null``; the reserved
+    ``__mkobi_coverage`` key, when present, carries the observation counts of
+    the same row. A missing measure stays a JSON ``null`` rather than a zero.
+    """
+
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
     dims: dict[str, str | int | float | bool | None]
-    metrics: dict[str, float]
+    metrics: dict[str, float | None | dict[str, Any]]
+
+
+class MeasureObservation(BatchContract):
+    """How many facts in one group carried an observation of a measure."""
+
+    observed: int = Field(ge=0)
+
+
+class PairObservation(BatchContract):
+    """How many facts observed both measures of one raw/standard duration pair.
+
+    A ratio over the pair is readable only where both members were observed, so
+    the two sums reduce over the jointly observed facts alone. Those sums carry
+    no observation when the joint count is zero, and a null here states exactly
+    that instead of asserting a zero total.
+    """
+
+    joint_observed: int = Field(ge=0)
+    raw_sum: float | None = Field(default=None, allow_inf_nan=False)
+    standard_sum: float | None = Field(default=None, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def sums_require_a_joint_observation(self) -> "PairObservation":
+        if self.joint_observed == 0 and (
+            self.raw_sum is not None or self.standard_sum is not None
+        ):
+            raise ValueError("A pair without a joint observation has no pair sums")
+        return self
+
+
+class AggregateCoverage(BatchContract):
+    """Observation counts carried beside the measures of one stored aggregate.
+
+    The counts are summed across members and lifted into the reserved
+    ``__mkobi_coverage`` key of the very same ``metrics`` JSONB object, so one
+    stored row states both its values and how much of the source they cover.
+    An explicit stored zero is an observation; an all-blank group is not.
+    """
+
+    eligible_facts: int = Field(ge=0)
+    measures: dict[str, MeasureObservation]
+    pairs: dict[str, PairObservation]
+
+    @model_validator(mode="after")
+    def observed_within_population(self) -> "AggregateCoverage":
+        if any(item.observed > self.eligible_facts for item in self.measures.values()):
+            raise ValueError("Observed measure count exceeds eligible facts")
+        if any(
+            item.joint_observed > self.eligible_facts for item in self.pairs.values()
+        ):
+            raise ValueError("Joint observation count exceeds eligible facts")
+        return self
+
+
+def coverage_of(metrics: dict[str, Any]) -> AggregateCoverage | None:
+    """Return the stored coverage object of one aggregate, or ``None`` when legacy.
+
+    A legacy row predates the reserved key and stays exactly readable: no count
+    is invented and no value is reinterpreted.
+    """
+    stored = metrics.get(COVERAGE_KEY)
+    if stored is None:
+        return None
+    if isinstance(stored, AggregateCoverage):
+        return stored
+    validated: AggregateCoverage = AggregateCoverage.model_validate(stored)
+    return validated
 
 
 class PreparedGraphChunk(BatchContract):
     graph_id: UUID
     records: tuple[PreparedAggregateRecord, ...]
+
 
 class BatchInput(BatchContract):
     """A client may declare only a display name and a supported input kind."""

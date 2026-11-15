@@ -1,0 +1,16 @@
+id: '124'
+title: Preserve null measures and observation counts through publication
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['123']
+depends_on: ['123']
+priority: high
+source_reference: .ai/plans/codex/55-managed-import-blank-cells.md
+files:
+  - path: src/mkobi/data/processing/package_batch.py
+  - path: src/mkobi/models/ingestion_batch.py
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+acceptance_criteria:
+  - Wire the versioned processor into production. Keep rows that pass existing validation and eligibility when declared numeric fields are blank. Store null for numeric dimensions and measures where applicable. Preserve source, excluded and eligible reconciliation and existing caps and fences.
+  - Publish the specified coverage metadata in existing JSONB. Prove all-null, mixed, zero and jointly observed pair cases across member and final merges and database publication. Verify old bindings and queued snapshots retain their contract. Leave diagnostic API projection to 125.

@@ -186,7 +186,10 @@ def test_all_graph_grains_four_measures_variants_and_truthful_counts(tmp_path):
                 and record.dims["source_channel"] == "Channel (Network)"
             ):
                 matches.append(record)
-                assert record.metrics == {
+                assert {
+                    name: record.metrics[name]
+                    for name in graph.measure_ids
+                } == {
                     "RtgPerSum": 250.0,
                     "StandRtgPerSum": 70.0,
                     "SalesRtgPerSum": 650.0,
