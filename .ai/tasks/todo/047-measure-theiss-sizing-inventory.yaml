@@ -134,3 +134,150 @@ verification_blocked:
   consumer_note: >-
     098 must not consume this run. There is no measured 35-member report, so no
     sizing decision can be made from this evidence.
+
+# Appended 2026-11-15 — DeepSeek V4.1 Flash (implementor), correction to the 047
+# verification_blocked root cause after .ai/tmp/audit-047-decimal.md reproduced it
+# independently. Every earlier block is preserved unchanged; this one SUPERSEDES
+# the recorded root cause in verification_blocked.failure and nothing else.
+verification_blocked_correction:
+  outcome: blocked
+  gate: G-SIZING
+  gate_state: blocked
+  attributed_to: implementor (DeepSeek V4.1 Flash), correction to task 047
+  recorded_at: '2026-11-15T08:50:00Z'
+  authority: .ai/tmp/audit-047-decimal.md (Kilo, Auditor, read-only, independently reproduced)
+  supersedes:
+    block: verification_blocked
+    fields:
+      - failure.root_cause
+      - failure.scale
+      - failure.example_values
+      - failure.reproducible
+    unchanged_elsewhere: >-
+      The typed stop itself stands: exit 1, stop_reason production_refusal, error
+      VALIDATION_ERROR, 0 of 35 members prepared, cleanup complete, not a cap hit.
+  correction:
+    statement: >-
+      The earlier narrative — that the production loader reads the rating columns
+      as dot-decimal so every comma value becomes null, affecting 35 of 35 members
+      with 'SalesRtgPerSum: 12' and 'StandSalesRtgPerSum: 12' — is WRONG and is
+      superseded. It does not reproduce from the authorized inputs.
+    was_wrong_because:
+      - 'commas parse correctly on the managed path, so no comma value becomes null'
+      - 'only 6 of 35 members are affected, not 35 of 35'
+      - 'the counts are 283 to 2,588, not 12'
+      - 'the refused member reports five columns, not two'
+  commas_parse_correctly:
+    proof:
+      - >-
+        theiss/preprocessing.py prepare_source already applies
+        .str.replace_all(",", ".").cast(pl.Float64, strict=True) before
+        validation, so declared comma decimals convert correctly
+      - 'pinned by test_theiss_preprocessing.py: "100,5" parses to 100.5'
+      - 'reproduced on member 1 through prepare_source: 46,448 rows, 0 nulls'
+      - >-
+        reproduced on the production _group + checked_batches streaming path for
+        member 1: 9,945 aggregate rows, no refusal
+    conclusion: 'a decimal-separator change cannot and will not unblock 047'
+  corrected_root_cause:
+    kind: source-data contract violation, not a parser defect
+    mechanism: >-
+      Members 8-13 of the authorized 35 carry BLANK (null) rating cells. The
+      production contract requires retained numeric values to be non-null and
+      finite: theiss/preprocessing.py _validate_retained counts is_null() or
+      not is_finite() and raises, which loader.checked_batches wraps as
+      AppException(code=VALIDATION_ERROR, detail="Invalid managed source values").
+    refused_by_design: true
+    pinned_by_tests: 'test_theiss_preprocessing.py pins that None or "" in a rating column must raise'
+    reproduction: >-
+      The exact production prepare_batch on member 8 raises the same
+      VALIDATION_ERROR, matching the 047 typed stop.
+    per_member_null_counts:
+      rows_per_member: 100000
+      columns: [RtgPerSum, StandRtgPerSum, SalesRtgPerSum, StandSalesRtgPerSum, QuantitySum]
+      members:
+        - member: 8
+          counts: {RtgPerSum: 283, StandRtgPerSum: 283, SalesRtgPerSum: 898, StandSalesRtgPerSum: 898, QuantitySum: 283}
+        - member: 9
+          counts: {RtgPerSum: 566, StandRtgPerSum: 566, SalesRtgPerSum: 2208, StandSalesRtgPerSum: 2208, QuantitySum: 566}
+        - member: 10
+          counts: {RtgPerSum: 588, StandRtgPerSum: 588, SalesRtgPerSum: 1782, StandSalesRtgPerSum: 1782, QuantitySum: 588}
+        - member: 11
+          counts: {RtgPerSum: 706, StandRtgPerSum: 706, SalesRtgPerSum: 2588, StandSalesRtgPerSum: 2588, QuantitySum: 706}
+        - member: 12
+          counts: {RtgPerSum: 293, StandRtgPerSum: 293, SalesRtgPerSum: 2469, StandSalesRtgPerSum: 2469, QuantitySum: 293}
+        - member: 13
+          counts: {RtgPerSum: 879, StandRtgPerSum: 879, SalesRtgPerSum: 2344, StandSalesRtgPerSum: 2344, QuantitySum: 879}
+      clean_members: 'the other 29 members have 0 nulls in every rating column'
+      shape: '6 members, 5 columns'
+  contract_decision_required:
+    owner: Codex
+    note: >-
+      047 cannot choose either option. A1 changes the approved inputs; A2 changes
+      production semantics.
+    A1_correct_or_exclude_the_six_members:
+      what: >-
+        Re-supply members 8-13 with the blank rating cells filled, or exclude them
+        from the authorized inventory.
+      effect: >-
+        047 reruns UNCHANGED with the same manifest, envelope, wheel and worker
+        image; no production code changes.
+      needs: 'Codex authorization to change the approved inputs'
+      recommended: true
+    A2_declare_an_explicit_retained_null_policy:
+      what: >-
+        If blank ratings are legitimate, the package declares an explicit null
+        policy (for example blank supplied sums as 0) and _validate_retained
+        honours it.
+      effect: >-
+        Changes production semantics and therefore the measured candidate; it
+        INVALIDATES the 045, 046 and 047 evidence chain.
+      needs: 'a new authorization for the changed candidate, wheel and image'
+      recommended: false
+  separate_latent_defect:
+    id: Fix B
+    title: the managed preprocessor hard-codes the comma decimal separator
+    seam: 'src/mkobi/dashboard_packages/theiss/preprocessing.py::prepare_source (the .str.replace_all(",", ".") column expression)'
+    also_declared_but_unused: >-
+      The package model declares decimal_separator (dashboard_packages/models.py)
+      and prepare_batch already holds definition.processing.decimal_separator, but
+      prepare_source ignores it and uses a literal ",".
+    who_reads_it: 'only the legacy path (workers/data_worker.py) and the legacy-fence projection (services/dashboard_package_service.py)'
+    blast_radius: >-
+      Any managed package that declares a non-comma separator, or whose numbers
+      use comma thousands-grouping, is parsed wrongly. It is MASKED for Theiss
+      because Theiss declares ",". The legacy and managed paths therefore disagree
+      on the same declared contract.
+    explicitly_not_the_047_blocker: true
+    why_not: >-
+      Theiss declares "," and the hard-code matches it, so this defect cannot
+      produce the 047 stop. A separator fix would not and will not unblock 047.
+    suggested_fix: >-
+      Thread the package-declared separator into prepare_source and use it in the
+      existing vectorized str.replace_all; refuse at definition load for a
+      separator other than "." or ",". No per-row Python loop; performance shape
+      unchanged.
+    tracking: 'a separate task, not part of 047'
+  envelope_evidence_still_valid: true
+  envelope:
+    memory_peak_bytes: 605265920
+    memory_peak_note: '577 MiB of the 4 GiB cap'
+    scratch_high_water_bytes: 393560414
+    scratch_note: '375 MiB of the 2 GiB tmpfs'
+    elapsed_seconds: 73.38
+    deadline_seconds: 1800
+    hard_kill_seconds: 1860
+    cleanup: complete
+    note: >-
+      The refusal was reached AFTER staging all 35 members, so these figures
+      remain valid envelope evidence and are unaffected by the corrected cause.
+  evidence:
+    report_path: .ai/tmp/theiss-b07/d28dc1a3/sizing-20261115T083238Z/evidence/theiss-b07-d28dc1a3-3c4445dff028/sizing-evidence.json
+    report_sha256: 2f8453e415c4ed00aa360e93591fdc2fc3673a22b970a8aa1239d50ac03ed73b
+    run_record: .ai/tmp/theiss-b07/d28dc1a3/sizing-20261115T083238Z/run-record.md
+    run_record_note: >-
+      The run record still carries the superseded comma-root-cause narrative and
+      should be read together with this correction block.
+  consumer_note: >-
+    098 must not consume this run. There is no measured 35-member report, so no
+    sizing decision can be made from this evidence.
