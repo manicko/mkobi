@@ -877,9 +877,12 @@ if settle_output=$(docker rm -f "$BOOT_NAME" 2>&1 >/dev/null); then
 else
   settle=$?
 fi
-case "$settle_output" in
-  *"no such object"*|*"no such container"*) exit "$rc" ;;
-esac
+# Absence is matched case-insensitively: Docker clients capitalise the same
+# message differently ("error: no such object" vs "Error: No such object"), so a
+# case-sensitive test would call a container that is gone "unproved".
+if printf '%s\n' "$settle_output" | grep -qi -e "no such object" -e "no such container"; then
+  exit "$rc"
+fi
 printf '%s\n' "$settle_output" >&2
 exit "$settle"
 ```
@@ -927,14 +930,17 @@ before any copy or build.
 bound exit. It first reads the container's ownership and invocation labels, then
 attempts removal if both match this invocation. A successful removal and a daemon
 response confirming the container is already absent both preserve the bound's exit
-code. Other removal failures keep their own nonzero exit code. The script builder
-also emits a cleanup marker for its caller.
+code; absence is recognised case-insensitively — the daemon prints `No such object`
+on one client and `no such object` on another — so a client's casing cannot turn a
+removed container into an unproved one. A connectivity or permission error is not
+absence: it keeps the removal's own nonzero exit code. The script builder also
+emits a cleanup marker for its caller.
 
 | Outcome | Meaning | Exit code |
 |---|---|---|
 | `not_owned` | The ownership labels do not match or cannot be read, so the settle leaves the name untouched | the bound's own code (`$rc`) |
 | `removed` | this invocation's container was removed | the bound's own code (`$rc`) |
-| `absent` | The daemon reported that the container was already absent | the bound's own code (`$rc`) |
+| `absent` | The daemon's absence phrase (`no such object`/`no such container`, matched case-insensitively) reported the container already gone | the bound's own code (`$rc`) |
 | `unproved` | the removal failed for any reason other than a reported absence, so the container may survive | the removal's own non-zero code — **never** `$rc` |
 
 So a run whose check passed but whose cleanup could not be proved fails, and a timed-out
@@ -999,9 +1005,12 @@ if settle_output=$(docker rm -f "$BOOT_NAME" 2>&1 >/dev/null); then
 else
   settle=$?
 fi
-case "$settle_output" in
-  *"no such object"*|*"no such container"*) exit "$rc" ;;
-esac
+# Absence is matched case-insensitively: Docker clients capitalise the same
+# message differently ("error: no such object" vs "Error: No such object"), so a
+# case-sensitive test would call a container that is gone "unproved".
+if printf '%s\n' "$settle_output" | grep -qi -e "no such object" -e "no such container"; then
+  exit "$rc"
+fi
 printf '%s\n' "$settle_output" >&2
 exit "$settle"
 ```

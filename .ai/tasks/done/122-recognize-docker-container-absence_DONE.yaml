@@ -1,0 +1,138 @@
+id: '122'
+title: Recognize Docker container absence across client versions
+roadmap_milestone: B07
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: ['095', '120', '121']
+source_reference: .ai/plans/codex/49-b07-approval-readiness.md
+source_section: Role parity cleanup review
+description: Docker clients disagree on the capitalization of the same absence message. The role comparator and generated bootstrap fail to prove cleanup when they encounter the capitalized form.
+files:
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+    targets: [_container_absent, bootstrap_settle_script, settle_bootstrap]
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+  - path: docs/06-backend/testing.md
+changes:
+  - In the Python helper, prove absence only when the command exits nonzero, finished without timing out and its stderr contains the case-insensitive Docker container absence phrase. Use the completed-success predicate before classifying removal as successful.
+  - Apply the same case-insensitive check to the nonzero removal branch of the generated POSIX settle script and both documented invocations. Preserve the two-label ownership check, bounded execution, exit status behavior and cleanup scope.
+  - Preserve the accepted 121 script import and test changes already in the shared checkout. Do not change the parity contract, candidate image, wheel evidence or old run namespaces.
+acceptance_criteria:
+  - Prove uppercase and lowercase forms of both Docker absence messages reach the expected lifecycle verdict. Test that exit zero with absence text, timeout, daemon connection failure and permission failure do not prove absence. A foreign container is never stopped or removed.
+  - Execute the generated POSIX settle branch with a fake Docker command that emits the capitalized stderr and a nonzero exit. Observe absence after the ownership check, successful removal on exit zero, and unproved cleanup on a connectivity or permission error. Keep the two documented invocations aligned and run the Linux verifier suite.
+  - Supply a negative control that fails on the previous matcher and passing regression evidence for Codex to release 046. Leave the real 046 rerun to its own task.
+
+# Appended 2026-11-15 — DeepSeek V4.1 Flash (implementor), task 122 complete.
+# All prior content above is preserved unchanged.
+implementation_evidence:
+  outcome: complete
+  attributed_to: implementor (DeepSeek V4.1 Flash), task 122
+  recorded_at: '2026-11-15T08:20:00Z'
+  trigger: >-
+    H3 from the failed 046 rerun (parity-20261115T072706Z): cleanup could never
+    be proved because the absence message was matched against one casing only.
+  matcher_changes:
+    python_shared_helper:
+      symbol: tests/dashboard_packages/theiss_installed_release_check.py::_container_absent
+      before: 'return "no such object" in result.stderr or "no such container" in result.stderr'
+      after: >-
+        if result.timed_out or result.returncode == 0: return False; then
+        error = result.stderr.lower(); return "no such object" in error or
+        "no such container" in error
+      consumers_fixed_by_one_helper:
+        - settle_bootstrap (after a failed docker rm -f)
+        - ContainerLifecycle._state (labels inspect failure)
+        - ContainerLifecycle._state (state inspect failure)
+        - ContainerLifecycle._stop (docker stop failure)
+    posix_settle_script:
+      symbol: tests/dashboard_packages/theiss_installed_release_check.py::bootstrap_settle_script
+      before: 'grep -q -e "no such object" -e "no such container" "$outcome"'
+      after: 'grep -qi -e "no such object" -e "no such container" "$outcome"'
+    completed_success_predicate:
+      symbol: settle_bootstrap
+      before: 'if removed.returncode == 0:'
+      after: 'if removed.ok:'
+      note: >-
+        SubprocessResult.ok is returncode == 0 and not timed_out, so a timed-out
+        client is never classified as a successful removal.
+  contract:
+    absence_requires_all_three:
+      - the call FAILED (a zero exit is a successful call and never absence)
+      - it FINISHED (a timed-out client's stderr is partial and proves nothing)
+      - its stderr carries no such object or no such container, matched case-insensitively
+    never_absence:
+      - a connectivity failure (Cannot connect to the Docker daemon)
+      - a permission failure (Got permission denied ...)
+      - an unrelated daemon error (no such volume, network not found)
+    removed_requires: 'the removal command satisfied the completed-success predicate'
+    foreign_container: 'a same-named container without this run labels is never stopped or removed'
+  docs_alignment:
+    path: docs/06-backend/testing.md
+    change: >-
+      Both documented settle invocations replaced their case-sensitive case-glob
+      with printf | grep -qi over the same two phrases, matching the generated
+      script.
+    occurrences: 2
+    case_globs_remaining: 0
+    preserves: >-
+      The two-label ownership pre-check, the recorded bound code (rc=$?), the
+      non-zero exit for unproved cleanup, and the cleanup scope (only the
+      invocation-owned name).
+  files_changed:
+    - path: tests/dashboard_packages/theiss_installed_release_check.py
+      change: '_container_absent contract, settle grep -qi, removed.ok, docstrings; carries the accepted 121 time import'
+      sha256_after: b7c3cd9f02d743fb50d6ea6c1205a5515ad722eb7cd3d09ae89a385015446269
+    - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+      change: 'absence casing matrix, zero-exec-timeout-negative cases, lifecycle absent-verdict case, case-insensitive settle-script asserts, prohibitions'
+      sha256_after: aea556d49ab06ac9db67af6b55bc8d6dbd2442956f085d23da1c49df28ad5583
+    - path: docs/06-backend/testing.md
+      change: 'both documented settles use grep -qi; parity preserved'
+  negative_control:
+    method: >-
+      A scratch copy of the module under .ai/tmp/theiss-b07/d28dc1a3/scratch-122-negative-control
+      with ONLY the previous case-sensitive matchers restored, injected ahead of
+      the repository test module via a pytest plugin. The repository source was
+      read, never written; no scratch file was committed.
+    command_selection: 'absence_is_proved | absence_reaches | zero_exit_never | timed_out_command | nonzero_failure_without | case_insensitively | settle_reports_absence | settle_reports_removed | settle_reports_unproved | never_removes'
+    previous_matcher_result: '7 failed, 18 passed'
+    failing_tests_on_previous_matcher:
+      - test_absence_is_proved_for_every_daemon_casing[capital-object]
+      - test_absence_is_proved_for_every_daemon_casing[capital-container]
+      - test_absence_reaches_the_absent_lifecycle_verdict[capital-object]
+      - test_absence_reaches_the_absent_lifecycle_verdict[capital-container]
+      - test_the_generated_settle_matches_case_insensitively
+      - 'test_the_settle_reports_absence_after_the_ownership_check[Error: No such object: probe-capital]'
+      - 'test_the_settle_reports_absence_after_the_ownership_check[Error response from daemon: No such container: probe-capital-container]'
+    passing_on_previous_matcher_still_passing_now:
+      - 'lowercase forms of both phrases (the previous matcher already handled them)'
+      - 'zero exit with absence text proves nothing'
+      - 'timeout proves nothing'
+      - 'connectivity and permission failures are never absence'
+      - 'a foreign container is never stopped or removed'
+      - 'the settle reports removal on exit zero and unproved on connectivity/permission errors'
+    log: .ai/tmp/theiss-b07/d28dc1a3/negative-control-122.log
+    conclusion: >-
+      The new tests fail against the previous matcher and pass against the shipped
+      one, so they guard the fix instead of describing it.
+  check_results:
+    verifier_suite:
+      command: '.\Makefile.ps1 test-select -k theiss_installed_release_check -q'
+      result: '263 passed, 3035 deselected, 0 failed (Linux, CPython 3.12.15)'
+    ruff:
+      command: 'uv run ruff check on both files'
+      result: 'All checks passed!'
+    mypy:
+      command: 'uv run mypy tests/dashboard_packages/theiss_installed_release_check.py'
+      result: 'Found 4 errors in 1 file'
+      classification: >-
+        All 4 are pre-existing: the same file at HEAD produces the identical four
+        errors at the same lines (2149, 2151, 2179, 2261). None lies in the 122
+        hunks (_container_absent, bootstrap_settle_script, settle_bootstrap).
+  outstanding:
+    - >-
+      The 046 rerun is a separate task. This task restores the ability to prove
+      cleanup; it does not produce a parity verdict.
+    - >-
+      The 046 rerun must still be executed against the dedicated sandbox with
+      the approved replacement image before G-INSTALLED can be opened.

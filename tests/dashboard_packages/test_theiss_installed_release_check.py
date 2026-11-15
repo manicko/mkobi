@@ -2009,14 +2009,20 @@ def _handshake_function(monkeypatch: pytest.MonkeyPatch):
 
     Only that one function is lifted out of ``ROLE_SCRIPT``: the rest of the
     probe needs a container image, while the handshake is pure staging I/O. The
-    API wait is bounded to a fraction of a second so a two-volume failure does
-    not stall the test.
+    namespace is built from the role script's *own* import block, so the function
+    runs with exactly the names the executable script provides. The test never
+    injects a name the role script omits, so a missing ``import time`` fails here
+    the way it fails in the container instead of being masked by a test-only
+    global. The API wait is bounded to a fraction of a second so a two-volume
+    failure does not stall the test.
     """
     source = check.ROLE_SCRIPT
+    role_imports = source[: source.index("\ndef ")]
     start = source.index("def staged_handshake")
     end = source.index("\ndef migration_head", start)
     namespace: dict[str, object] = {}
-    exec("import hashlib, os, time, uuid\n" + source[start:end], namespace)
+    exec(role_imports, namespace)
+    exec(source[start:end], namespace)
     monkeypatch.setenv("MKOBI_STAGING_WAIT_S", "0.2")
     function = namespace["staged_handshake"]
     assert callable(function)
@@ -3584,6 +3590,10 @@ class DaemonStub:
         self.stubborn: set[str] = set()
         self.unreached: set[str] = set()
         self.calls: list[list[str]] = []
+        # The daemon's absence wording varies by Docker client (the rerun's client
+        # printed the capitalised form), so the text is configurable and defaults
+        # to the capital form a real client emits.
+        self.absence_message = "Error: No such object: {name}"
 
     def __call__(
         self, parts: list[str], *, timeout_s: float, environment: object, cwd: Path
@@ -3604,7 +3614,7 @@ class DaemonStub:
             )
         if name not in self.labels:
             return check.SubprocessResult(
-                1, "", f"error: no such object: {name}", timed_out=False
+                1, "", self.absence_message.format(name=name), timed_out=False
             )
         if kind != "inspect":
             return check.SubprocessResult(1, "", f"unsupported call: {kind}", timed_out=False)
@@ -4621,7 +4631,7 @@ class FakeDocker:
         container = self.containers.get(name)
         if container is None:
             return check.SubprocessResult(
-                returncode=1, stdout="", stderr=f"error: no such object: {name}", timed_out=False
+                returncode=1, stdout="", stderr=f"Error: No such object: {name}", timed_out=False
             )
         template = rest[rest.index("--format") + 1] if "--format" in rest else ""
         return check.SubprocessResult(
@@ -5745,3 +5755,263 @@ def test_the_documented_bootstrap_never_runs_the_upstream_base() -> None:
     section = DOCUMENTED_INVOCATION.read_text(encoding="utf-8")
     for block in _fenced_blocks(section, "bash"):
         assert "python:3.12-slim-bookworm@" not in block, block
+
+
+# --- Container absence across Docker client versions (task 122) ---------------
+#
+# The daemon's absence message is not stable across clients: this repo has seen
+# ``error: no such object:`` (lowercase, client 29.9.2) and ``Error: No such
+# object:`` (capital, client 20.10.24), and ``docker stop`` prints ``Error
+# response from daemon: No such container:``. Absence is therefore proved from
+# TWO signals together — a non-zero, non-timed-out exit AND a case-insensitive
+# absence phrase — so a client's casing cannot change the verdict and a
+# connectivity or permission error is never mistaken for a removed container.
+
+_ABSENCE_MESSAGES = {
+    "lowercase-object": "error: no such object: {name}",
+    "capital-object": "Error: No such object: {name}",
+    "lowercase-container": "error: no such container: {name}",
+    "capital-container": "Error response from daemon: No such container: {name}",
+}
+
+
+@pytest.mark.parametrize("message", _ABSENCE_MESSAGES.values(), ids=list(_ABSENCE_MESSAGES))
+def test_absence_is_proved_for_every_daemon_casing(message: str) -> None:
+    """Both casings of both absence phrases prove absence; the casing is irrelevant."""
+    result = check.SubprocessResult(
+        returncode=1, stdout="", stderr=message.format(name="probe"), timed_out=False
+    )
+    assert check._container_absent(result) is True
+
+
+@pytest.mark.parametrize("message", _ABSENCE_MESSAGES.values(), ids=list(_ABSENCE_MESSAGES))
+def test_absence_reaches_the_absent_lifecycle_verdict(message: str) -> None:
+    """The daemon's absence text, in either casing, ends as ``NOT_PRESENT``.
+
+    This is the observable consequence the helper feeds: when the lifecycle's own
+    ``inspect`` fails with an absence phrase, the container is cleanly absent — it
+    is neither stopped nor reported unproved.
+    """
+    ownership = check.ContainerOwnership.for_run(_parity_request().staging_run_id, check.API_ROLE)
+    daemon = DaemonStub()
+    daemon.absence_message = message
+    lifecycle = check.ContainerLifecycle(execute=daemon)
+
+    verdict = lifecycle.settle([ownership])
+
+    assert verdict == {check.API_ROLE: check.ContainerCleanup.NOT_PRESENT}
+    assert [call for call in daemon.calls if call[1] in {"stop", "rm"}] == []
+
+
+def test_a_zero_exit_never_proves_absence_even_with_the_absence_text() -> None:
+    """Exit zero means the command succeeded: absence text alone proves nothing.
+
+    A successful ``inspect`` reports the container, so a non-zero exit is one half
+    of the proof. Without it, a caller that printed the phrase in a warning could
+    turn a live container into a "cleaned" one.
+    """
+    result = check.SubprocessResult(
+        returncode=0, stdout="", stderr="Error: No such object: probe", timed_out=False
+    )
+    assert check._container_absent(result) is False
+
+
+def test_a_timed_out_command_never_proves_absence() -> None:
+    """A deadline is not absence: the container may still exist."""
+    result = check.SubprocessResult(
+        returncode=1, stdout="", stderr="Error: No such object: probe", timed_out=True
+    )
+    assert check._container_absent(result) is False
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.",
+        "Error response from daemon: permission denied",
+        "docker: Got permission denied while trying to connect to the Docker daemon socket",
+        "Error: No such volume: probe",
+        "network not found: probe",
+        "",
+    ],
+)
+def test_a_nonzero_failure_without_the_absence_phrase_is_not_absence(stderr: str) -> None:
+    """Connectivity, permission and unrelated errors stay ``unproved``, never absent."""
+    result = check.SubprocessResult(returncode=1, stdout="", stderr=stderr, timed_out=False)
+    assert check._container_absent(result) is False
+
+
+def test_a_container_whose_labels_cannot_be_read_is_unproved_not_absent() -> None:
+    """A daemon error while reading the labels must not remove or call it absent."""
+    ownership = check.ContainerOwnership.for_run(_parity_request().staging_run_id, check.API_ROLE)
+    daemon = DaemonStub()
+    daemon.unreached.add(ownership.name)
+    daemon.running.add(ownership.name)
+
+    verdict = check.ContainerLifecycle(execute=daemon).settle([ownership])
+
+    assert verdict == {check.API_ROLE: check.ContainerCleanup.UNPROVED}
+    assert [call for call in daemon.calls if call[1] == "stop"] == []
+
+
+def test_a_container_with_another_runs_labels_is_never_stopped_or_removed() -> None:
+    """A same-named container that is not this run's stays untouched and unproved."""
+    ownership = check.ContainerOwnership.for_run(_parity_request().staging_run_id, check.API_ROLE)
+    daemon = DaemonStub()
+    daemon.labels[ownership.name] = {"mkobi.probe.run": "00000000-0000-0000-0000-000000000000"}
+    daemon.running.add(ownership.name)
+
+    verdict = check.ContainerLifecycle(execute=daemon).settle([ownership])
+
+    assert verdict == {check.API_ROLE: check.ContainerCleanup.UNPROVED}
+    assert [call for call in daemon.calls if call[1] in {"stop", "rm"}] == []
+    assert ownership.name in daemon.running
+
+
+def test_the_generated_settle_matches_case_insensitively() -> None:
+    """The POSIX settle's absence test is case-insensitive, like the Python helper."""
+    script = check.bootstrap_settle_script(
+        {
+            check.BOOTSTRAP_OWNER_LABEL: check.BOOTSTRAP_OWNER_VALUE,
+            check.BOOTSTRAP_INVOCATION_LABEL: "45ca418a",
+        }
+    )
+    absent_line = next(line for line in script.splitlines() if "no such object" in line)
+    assert "grep -qi" in absent_line, absent_line
+    assert "no such container" in absent_line
+
+
+def test_the_two_documented_settles_agree_and_match_absence_case_insensitively() -> None:
+    """Both documented invocations share one settle, and both match case-insensitively.
+
+    The operator copies one of two blocks — the preflight or the full check — and
+    both must prove absence the same way the builder does. The tails are compared
+    byte for byte (they are the same logic), and each must carry a case-insensitive
+    absence match, so a capitalised daemon message cannot turn a removed container
+    into an ``unproved`` one.
+    """
+    section = DOCUMENTED_INVOCATION.read_text(encoding="utf-8")
+    preflight = _documented_settle_tail(_bootstrap_block(section, dry_run=True))
+    full = _documented_settle_tail(_bootstrap_block(section, dry_run=False))
+    assert preflight == full, "the two documented invocations must share one settle"
+    absence_lines = [line for line in full.splitlines() if "no such" in line]
+    assert absence_lines, "the documented settle matches the daemon's absence message"
+    for line in absence_lines:
+        assert "grep -qi" in line, line
+    assert "no such object" in full and "no such container" in full
+
+
+def _run_settle_with_fake_docker(
+    tmp_path: Path,
+    *,
+    inspect_stdout: str,
+    removal_exit: int,
+    removal_stderr: str,
+) -> tuple[int, str]:
+    """Execute the generated settle against a fake ``docker`` and report it.
+
+    The fake answers ``inspect`` with ``inspect_stdout`` and ``rm -f`` with the
+    given code and stderr, so the settle's real shell logic decides the verdict.
+    ``$docker`` is the documented hook the statement uses to redirect the client.
+    """
+    fake = tmp_path / "docker"
+    fake.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "inspect" ]; then\n'
+        f"  printf '%s\\n' '{inspect_stdout}'\n"
+        "  exit 0\n"
+        "fi\n"
+        f"printf '%s\\n' '{removal_stderr}' >&2\n"
+        f"exit {removal_exit}\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    script = check.bootstrap_settle_script(
+        {
+            check.BOOTSTRAP_OWNER_LABEL: check.BOOTSTRAP_OWNER_VALUE,
+            check.BOOTSTRAP_INVOCATION_LABEL: "45ca418a",
+        }
+    )
+    harness = (
+        "set -u\n"
+        'name=probe\n'
+        'rc=0\n'
+        f'docker={shlex.quote(str(fake))}\n'
+        + script
+        + "\n"
+    )
+    completed = subprocess.run(  # noqa: S603 - a fixed interpreter, a generated script
+        ["/bin/sh", "-c", harness],
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=60,
+        cwd=tmp_path,  # the settle writes its outcome file beside itself
+    )
+    return completed.returncode, completed.stdout + completed.stderr
+
+
+_OWNED_INSPECT = "[45ca418a|mkobi-release-bootstrap]"
+
+
+@_POSIX_DOCUMENTED_SHELL
+@pytest.mark.parametrize(
+    ("message", "label"),
+    [
+        ("Error: No such object: probe", "capital"),
+        ("error: no such object: probe", "lowercase"),
+        ("Error response from daemon: No such container: probe", "capital-container"),
+    ],
+)
+def test_the_settle_reports_absence_after_the_ownership_check(
+    tmp_path: Path, message: str, label: str
+) -> None:
+    """A capitalised daemon message yields ``absent`` once ownership is proved."""
+    code, output = _run_settle_with_fake_docker(
+        tmp_path, inspect_stdout=_OWNED_INSPECT, removal_exit=1, removal_stderr=message
+    )
+    assert check.settle_verdict(output) == check.BootstrapCleanup.ABSENT, output
+    assert code == 0, "absence is not a failed cleanup"
+
+
+@_POSIX_DOCUMENTED_SHELL
+def test_the_settle_reports_removed_on_a_zero_removal(tmp_path: Path) -> None:
+    """A successful removal needs no message at all."""
+    code, output = _run_settle_with_fake_docker(
+        tmp_path, inspect_stdout=_OWNED_INSPECT, removal_exit=0, removal_stderr=""
+    )
+    assert check.settle_verdict(output) == check.BootstrapCleanup.REMOVED, output
+    assert code == 0
+
+
+@_POSIX_DOCUMENTED_SHELL
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.",
+        "docker: Got permission denied while trying to connect to the Docker daemon socket",
+    ],
+)
+def test_the_settle_reports_unproved_on_a_connectivity_or_permission_error(
+    tmp_path: Path, message: str
+) -> None:
+    """A failure that is not absence is ``unproved`` and exits non-zero."""
+    code, output = _run_settle_with_fake_docker(
+        tmp_path, inspect_stdout=_OWNED_INSPECT, removal_exit=1, removal_stderr=message
+    )
+    assert check.settle_verdict(output) == check.BootstrapCleanup.UNPROVED, output
+    assert code != 0, "an unproved cleanup must not exit zero"
+
+
+@_POSIX_DOCUMENTED_SHELL
+def test_the_settle_never_removes_a_container_it_does_not_own(tmp_path: Path) -> None:
+    """A foreign holder is reported ``not_owned`` and no removal is attempted."""
+    code, output = _run_settle_with_fake_docker(
+        tmp_path,
+        inspect_stdout="[99999999|someone-else]",
+        removal_exit=0,
+        removal_stderr="",
+    )
+    assert check.settle_verdict(output) == check.BootstrapCleanup.NOT_OWNED, output
+    assert "cleanup=removed" not in output
+    assert code == 0

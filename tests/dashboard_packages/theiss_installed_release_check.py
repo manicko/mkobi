@@ -1405,7 +1405,7 @@ def guard_command(interpreter: Path, repository_root: Path) -> list[str]:
 # imports ``mkobi`` modules lazily, after it has staged the import itself, so a
 # report is still printed when an import fails.
 ROLE_SCRIPT = """
-import hashlib, json, os, subprocess, sys, uuid
+import hashlib, json, os, subprocess, sys, time, uuid
 from importlib import metadata
 from importlib.resources import files
 
@@ -2843,9 +2843,11 @@ def bootstrap_settle_script(owned: Mapping[str, str]) -> str:
       refused name, so values that differ mean this invocation created no
       container (a name conflict) and the holder is left untouched.
     * The removal's outcome decides the statement's code. *removed* and *absent*
-      (the daemon's own "no such object") mean the container is gone; anything else
-      is *unproved* and exits non-zero, so a failed cleanup can never be mistaken
-      for the check's own exit code.
+      (the daemon's own absence phrase — ``no such object`` or ``no such
+      container`` — matched case-insensitively, because Docker clients capitalise
+      the same message differently) mean the container is gone; anything else is
+      *unproved* and exits non-zero, so a failed cleanup can never be mistaken for
+      the check's own exit code.
 
     The container name and the ``docker`` program travel in ``$name`` and
     ``$docker``, assigned by the statement. ``$docker`` is deliberately unquoted so
@@ -2885,7 +2887,7 @@ def bootstrap_settle_script(owned: Mapping[str, str]) -> str:
         f"\tprintf '%s\\n' {shell_quote(f'{marker} cleanup={BootstrapSettle.REMOVED}')}",
         '\texit "$rc"',
         "fi",
-        f'if grep -q -e {shell_quote("no such object")} -e {shell_quote("no such container")} '
+        f'if grep -qi -e {shell_quote("no such object")} -e {shell_quote("no such container")} '
         f"{outcome} 2>/dev/null; then",
         f"\tprintf '%s\\n' {shell_quote(f'{marker} cleanup={BootstrapSettle.ABSENT}')}",
         '\texit "$rc"',
@@ -3077,7 +3079,10 @@ def settle_bootstrap(argv: Sequence[str], docker: DockerClientLike) -> Bootstrap
     invocation's ownership labels? — so a name conflict (nothing created) is
     :data:`BootstrapCleanup.NOT_OWNED` and the holder is never touched. Only a
     proved-owned container is removed, and the outcome is reported exactly:
-    removed, absent (the daemon's own "no such object"), or unproved.
+    removed, absent (the daemon's own "no such object", in either capitalisation),
+    or unproved. A removal is classified as successful only through the
+    completed-success predicate (:attr:`SubprocessResult.ok`), so a timed-out
+    client is never mistaken for a removal.
     """
     name = _container_name_of(argv)
     owned = _bootstrap_ownership(argv)
@@ -3089,7 +3094,7 @@ def settle_bootstrap(argv: Sequence[str], docker: DockerClientLike) -> Bootstrap
     if not _bootstrap_ownership_matches(proved.stdout, owned):
         return BootstrapCleanup.NOT_OWNED
     removed = docker.execute(["rm", "-f", name])
-    if removed.returncode == 0:
+    if removed.ok:
         return BootstrapCleanup.REMOVED
     if _container_absent(removed):
         return BootstrapCleanup.ABSENT
@@ -3286,8 +3291,26 @@ class ContainerLifecycle:
 
 
 def _container_absent(result: SubprocessResult) -> bool:
-    """True when the daemon's own error says the container does not exist."""
-    return "no such object" in result.stderr or "no such container" in result.stderr
+    """True only when a completed, failing daemon call says the container is absent.
+
+    Absence is proved by the daemon's own error, never by a bare exit code, so
+    three things must hold together:
+
+    * the call **failed** — a zero exit is a successful call and is never read as
+      an absence;
+    * it **finished** — a timed-out client's stderr is partial and cannot prove
+      anything;
+    * its stderr carries the daemon's absence phrase, matched **case-insensitively**
+      because Docker clients capitalise the same message differently (``No such
+      object``/``no such object``, ``No such container``/``no such container``).
+
+    A connectivity or permission failure carries neither phrase, so it stays an
+    unproved outcome, never an assumed absence.
+    """
+    if result.timed_out or result.returncode == 0:
+        return False
+    error = result.stderr.lower()
+    return "no such object" in error or "no such container" in error
 
 
 def _container_status(stdout: str) -> str | None:
