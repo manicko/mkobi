@@ -35,12 +35,16 @@ import {
   IngestionBatchStatus,
   IngestionMemberStatus,
 } from '../../../shared/types/enums'
-import type { BatchStatus } from '../../../shared/types/ingestionBatch.types'
+import type {
+  BatchMemberStatus,
+  BatchStatus,
+  BlankNumericCellDiagnostics,
+} from '../../../shared/types/ingestionBatch.types'
 import type {
   BatchViewResult,
   BatchViewSuccess,
 } from '../model/managedBatchState'
-import { UNESTABLISHED_TRANSFER_LABEL } from '../model/managedBatchState'
+import { resolveBatchView, UNESTABLISHED_TRANSFER_LABEL } from '../model/managedBatchState'
 import type { BatchWriteIntentResolution } from '../model/managedBatchPersistence'
 import type {
   ManagedBatchApiPort,
@@ -232,6 +236,7 @@ function memberView(ordinal: number, filename: string): BatchViewSuccess['member
     transferred: true,
     counts: null,
     failure: null,
+    blankNumericCells: null,
     file: null,
   }
 }
@@ -1052,6 +1057,284 @@ function realStatus(overrides: Partial<BatchStatus> = {}): BatchStatus {
     ...overrides,
   }
 }
+
+// ---------------------------------------------------------------------------
+// Blank numeric cells: the preparation notice task 126 adds.
+//
+// The typed member diagnostics are the wire contract task 125 serves (optional
+// per member). The region renders one non-blocking data-quality warning per
+// affected member from the SAME published notices a programmatic caller reads,
+// and an older response without the field renders exactly as before.
+// ---------------------------------------------------------------------------
+
+/**
+ * Member diagnostics as the API serves them: bounded header labels and
+ * one-based record ordinals only, never a cell value.
+ */
+function memberDiagnostics(overrides: Partial<BlankNumericCellDiagnostics> = {}): BlankNumericCellDiagnostics {
+  return {
+    affected_rows: 2,
+    blank_cells: 3,
+    columns: [
+      { header: 'RtgPerSum', count: 2 },
+      { header: 'Duration Sec', count: 1 },
+    ],
+    samples: [
+      { record_ordinal: 4, columns: ['RtgPerSum'] },
+      { record_ordinal: 9, columns: ['RtgPerSum', 'Duration Sec'] },
+    ],
+    details_truncated: false,
+    ...overrides,
+  }
+}
+
+/** A member status fixture carrying the optional diagnostics. */
+function memberWithDiagnostics(
+  diagnostics: BlankNumericCellDiagnostics | null | undefined,
+  overrides: Partial<BatchMemberStatus> = {},
+): BatchMemberStatus {
+  return {
+    id: 'm-0',
+    ordinal: 0,
+    filename: 'theiss-part-8.csv',
+    extension: FileExtensionEnum.CSV,
+    status: IngestionMemberStatus.PREPARED,
+    counts: { source_rows: 10, eligible_rows: 9, excluded_rows: 1, aggregate_rows: 4 },
+    error: null,
+    ...(diagnostics === undefined ? {} : { blank_numeric_cells: diagnostics }),
+    ...overrides,
+  }
+}
+
+/** A status whose single member carries the diagnostics under test. */
+function diagnosedStatus(
+  diagnostics: BlankNumericCellDiagnostics | null | undefined,
+  overrides: Partial<BatchStatus> = {},
+): BatchStatus {
+  return realStatus({
+    status: IngestionBatchStatus.PREPARING,
+    members: [memberWithDiagnostics(diagnostics)],
+    uploaded_members: 1,
+    prepared_members: 1,
+    progress: 50,
+    ...overrides,
+  })
+}
+
+/** Project one status through the REAL projection the controller publishes. */
+function projected(status: BatchStatus): BatchViewSuccess {
+  const resolved = resolveBatchView({ dashboardId: DASHBOARD_ID, now: () => 1_000, batch: status })
+  if (resolved.ok !== true) throw new Error(`expected a projected view, got ${resolved.reason}`)
+  return resolved
+}
+
+/** A lane whose observed view is the real projection of `status`. */
+function laneFor(status: BatchStatus): ManagedBatchSnapshot {
+  return snapshot({ phase: 'observing', view: projected(status) })
+}
+
+describe('blank numeric cell notice', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('renders one non-blocking data-quality warning with the exact counts, bounded details and truncation', () => {
+    const truncated = memberDiagnostics({
+      affected_rows: 120,
+      blank_cells: 260,
+      columns: [
+        { header: 'RtgPerSum', count: 110 },
+        { header: 'Duration Sec', count: 90 },
+      ],
+      samples: [{ record_ordinal: 5, columns: ['RtgPerSum', 'Duration Sec'] }],
+      details_truncated: true,
+    })
+    const { controller } = createControllerDouble(laneFor(diagnosedStatus(truncated)))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    const notice = within(region).getByRole('alert', { name: /blank numeric cells/i })
+
+    // The text names a data-quality warning (not a failure) and that the
+    // import continued, with blanks counted as missing observations.
+    expect(notice).toHaveTextContent(/data-quality warning/i)
+    expect(notice).toHaveTextContent(/the import continued/i)
+    expect(notice).toHaveTextContent(/missing observations, not zero/i)
+    expect(notice).toHaveTextContent(/theiss-part-8\.csv/i)
+    // The exact totals are shown even though the details were truncated.
+    expect(notice).toHaveTextContent('120')
+    expect(notice).toHaveTextContent(/records/)
+    expect(notice).toHaveTextContent('260')
+    // Bounded details: the headers that were sent and the record ordinals.
+    expect(notice).toHaveTextContent('RtgPerSum')
+    expect(notice).toHaveTextContent('Duration Sec')
+    expect(within(notice).getByText(/record 5/i)).toBeInTheDocument()
+    // The truncation indicator is explicit.
+    expect(within(notice).getByText(/more columns or records are not shown/i)).toBeInTheDocument()
+
+    // It is non-blocking: the batch is still preparing and its controls work.
+    expect(within(region).getByText('Server: preparing')).toBeInTheDocument()
+    expect(within(region).getByRole('button', { name: /refresh status/i })).toBeEnabled()
+    expect(within(region).getByRole('button', { name: /^cancel$/i })).toBeEnabled()
+    expect(within(region).queryByText(/the server reported this batch as failed/i)).toBeNull()
+  })
+
+  it('shows no notice and no truncation indicator when the field is absent or explicitly null', () => {
+    for (const diagnostics of [undefined, null]) {
+      const { controller } = createControllerDouble(laneFor(diagnosedStatus(diagnostics)))
+      const rendered = renderProgress(controller)
+
+      const region = screen.getByRole('region', { name: /batch progress/i })
+      expect(within(region).queryByText(/blank numeric cells/i)).toBeNull()
+      expect(within(region).queryByRole('alert')).toBeNull()
+      // The rest of the surface is unchanged.
+      expect(within(region).getByText('Server: preparing')).toBeInTheDocument()
+      rendered.unmount()
+    }
+  })
+
+  it('renders labels and ordinals only, never a raw cell value or a local path', () => {
+    // The producer serves header labels and record numbers, never a cell. This
+    // fixture is deliberately hostile: the bounded labels are long and contain
+    // separators a path would use, so a leak of either must be visible.
+    const hostile = memberDiagnostics({
+      columns: [
+        { header: 'C:\\uploads\\theiss-part-8.csv\\RtgPerSum', count: 2 },
+        { header: `${'Tg'.repeat(200)}`, count: 1 },
+      ],
+      samples: [{ record_ordinal: 1_234_567, columns: ['C:\\uploads\\theiss-part-8.csv\\RtgPerSum'] }],
+    })
+    const { controller } = createControllerDouble(laneFor(diagnosedStatus(hostile)))
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    const notice = within(region).getByRole('alert', { name: /blank numeric cells/i })
+    // The server's own bounded label is what is echoed; it is not re-cut here.
+    expect(notice).toHaveTextContent('C:\\uploads\\theiss-part-8.csv\\RtgPerSum')
+    // A label longer than the bound is shortened, not rendered whole...
+    expect(notice.textContent ?? '').not.toContain('Tg'.repeat(200))
+    expect(notice.textContent ?? '').toContain('\u2026')
+    // ...and the record is named by its ordinal alone, never by a location.
+    expect(within(notice).getByText(/record 1234567/i)).toBeInTheDocument()
+    // Nothing in the notice claims to show a cell value; the only file text it
+    // carries is the member's own display basename, already on screen.
+    expect(notice.textContent ?? '').not.toMatch(/cell value|raw value/i)
+  })
+
+  it('renders an older response without diagnostics or coverage with its progress and controls intact', async () => {
+    const user = userEvent.setup()
+    // The pre-125 wire shape: no `blank_numeric_cells` on the member at all.
+    const legacy = realStatus({
+      members: [
+        {
+          id: 'm-0',
+          ordinal: 0,
+          filename: 'a.csv',
+          extension: FileExtensionEnum.CSV,
+          status: IngestionMemberStatus.PREPARED,
+          counts: { source_rows: 10, eligible_rows: 9, excluded_rows: 1, aggregate_rows: 4 },
+          error: null,
+        },
+      ],
+      uploaded_members: 1,
+      prepared_members: 1,
+      progress: 50,
+    })
+    const { controller, spies } = createControllerDouble(
+      snapshot({ phase: 'observing', view: projected(legacy) }),
+    )
+    renderProgress(controller)
+
+    const region = screen.getByRole('region', { name: /batch progress/i })
+    expect(within(region).getByText('Transfer 50% \u00b7 server 50%')).toBeInTheDocument()
+    expect(within(region).getByRole('progressbar', { name: /server progress/i }))
+      .toHaveAttribute('aria-valuenow', '50')
+    expect(within(region).getByText('Server: preparing')).toBeInTheDocument()
+    expect(within(region).getByText(/^1\. a\.csv$/)).toBeInTheDocument()
+    expect(within(region).queryByText(/blank numeric cells/i)).toBeNull()
+
+    // The lifecycle controls still dispatch their own controller command.
+    await user.click(within(region).getByRole('button', { name: /refresh status/i }))
+    await user.click(within(region).getByRole('button', { name: /^cancel$/i }))
+    expect(spies.refreshStatus).toHaveBeenCalledTimes(1)
+    expect(spies.cancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('publishes one blank-cell notice through the real controller for a diagnosed status and none for a legacy one', async () => {
+    beginAuthenticatedSession(undefined)
+    const { createManagedBatchController } = await import('../model/useManagedBatchController')
+    // A one-member composition so the emulated upload inventory echoes the same
+    // member count and name the client declared, exactly like the backend.
+    const lanes: ReadonlyArray<{ label: string, status: BatchStatus, diagnosed: boolean }> = [
+      {
+        label: 'legacy',
+        status: realStatus({
+          members: [{ ...realStatus().members[0], filename: 'a.csv' }],
+          uploaded_members: 1,
+          prepared_members: 0,
+          progress: 50,
+        }),
+        diagnosed: false,
+      },
+      { label: 'diagnosed', status: diagnosedStatus(memberDiagnostics(), {
+        members: [memberWithDiagnostics(memberDiagnostics(), { filename: 'a.csv' })],
+      }), diagnosed: true },
+    ]
+    for (const lane of lanes) {
+      const memory = new Map<string, string>()
+      const api: ManagedBatchApiPort = {
+        create: () => Promise.resolve(lane.status),
+        uploadMember: () => Promise.resolve(lane.status),
+        finalize: () => Promise.resolve(lane.status),
+        getStatus: () => Promise.resolve(lane.status),
+        load: () => Promise.resolve(lane.status),
+        cancel: () => Promise.resolve(lane.status),
+        clearData: () => Promise.resolve({
+          dashboard_id: DASHBOARD_ID,
+          data_state: {
+            published_revision: null,
+            reset_epoch: 1,
+            published_contract_fingerprint: null,
+            status: 'empty',
+          },
+        }),
+      }
+      const created = createManagedBatchController({
+        api,
+        storage: {
+          getItem: (key) => memory.get(key) ?? null,
+          setItem: (key, value) => { memory.set(key, value) },
+          removeItem: (key) => { memory.delete(key) },
+        },
+        identity: () => ({
+          actorId: 'actor-1',
+          dashboardId: DASHBOARD_ID,
+          sessionRevision: getAuthenticatedSessionAuthority().revision,
+        }),
+        clock: () => 1_000,
+      })
+      if (created.ok !== true) throw new Error('expected an owned lane')
+      try {
+        created.setFiles([new File(['a'], 'a.csv')])
+        const started = await created.start(getAuthenticatedSessionAuthority().revision)
+        if (started.ok !== true) throw new Error(`expected a started batch: ${JSON.stringify(started)}`)
+        const published: BatchViewResult | null = created.getSnapshot().view
+        if (published?.ok !== true) throw new Error('expected a published view')
+        // An admission publishes the create's own status under its owner lane.
+        // The published view is the Agent-First parity anchor: it, not the
+        // component, decides whether a blank-cell notice exists.
+        expect(
+          published.notices.filter((entry) => entry.kind === 'blank_cells'),
+          `${lane.label} blank-cell notices in the published view`,
+        ).toHaveLength(lane.diagnosed ? 1 : 0)
+
+        const rendered = render(<BatchProgress controller={created} />)
+        const region = screen.getByRole('region', { name: /batch progress/i })
+        expect(within(region).getByText(published.progressLabel)).toBeInTheDocument()
+        expect(within(region).getByText(/1 of 1 files transferred to the server/i)).toBeInTheDocument()
+        rendered.unmount()
+      } finally {
+        created.dispose()
+      }
+    }
+  })
+})
 
 describe('real controller snapshot', { timeout: SUITE_TIMEOUT_MS }, () => {
   beforeEach(() => {

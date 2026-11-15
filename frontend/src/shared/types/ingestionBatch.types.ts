@@ -71,6 +71,42 @@ export interface BatchPublicationResult {
   incoming_dates: string[]
 }
 
+/** One declared numeric header that carried at least one blank cell. */
+export interface BlankNumericCellColumn {
+  /** Bounded header label, never a cell value or a path. */
+  header: string
+  /** How many blank cells this header carried. */
+  count: number
+}
+
+/** One affected data record, named by its position only. */
+export interface BlankNumericCellSample {
+  /** One-based CSV data-record ordinal, excluding the header. */
+  record_ordinal: number
+  /** The bounded header labels blank on this record; never cell values. */
+  columns: string[]
+}
+
+/**
+ * Per-member preparation diagnostics for declared numeric blanks, exactly as
+ * task 125 serves them: a separate counter beside ``BatchCounts``, bounded to
+ * 50 columns and 3 records while the totals stay exact.
+ *
+ * Optional on {@link BatchMemberStatus}: an older response, or a member that is
+ * still unprocessed, omits the key (``null`` means the same). The absence is
+ * NOT "no blanks observed" — it is simply no published evidence.
+ */
+export interface BlankNumericCellDiagnostics {
+  /** How many data records carried at least one blank numeric cell. */
+  affected_rows: number
+  /** The total number of blank numeric cells, exact even when truncated. */
+  blank_cells: number
+  columns: BlankNumericCellColumn[]
+  samples: BlankNumericCellSample[]
+  /** True when the details omit columns or records; the totals stay exact. */
+  details_truncated: boolean
+}
+
 /** One batch member as reported by the producer. */
 export interface BatchMemberStatus {
   id: string
@@ -80,6 +116,11 @@ export interface BatchMemberStatus {
   status: IngestionMemberStatus
   counts: BatchCounts | null
   error: BatchFailure | null
+  /**
+   * Declared numeric blanks seen while preparing this member; ``null`` or
+   * absent when none were published. Never a failure reason.
+   */
+  blank_numeric_cells?: BlankNumericCellDiagnostics | null
 }
 
 /** The complete batch status returned by every batch operation. */

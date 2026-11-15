@@ -1,0 +1,16 @@
+id: '126'
+title: Show numeric-blank notices from batch status
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: pending
+depends_on: []
+priority: high
+source_reference: .ai/plans/codex/55-managed-import-blank-cells.md
+files:
+  - path: frontend/src/shared/types/ingestionBatch.types.ts
+  - path: frontend/src/features/upload/model/managedBatchState.ts
+  - path: frontend/src/features/upload/ui/BatchProgress.tsx
+  - path: frontend/src/features/upload/__tests__/BatchProgress.test.tsx
+acceptance_criteria:
+  - Use the optional field shape frozen in Plan 55 and show counts, bounded samples and truncation in a non-blocking notice. Explain that blank values in numeric fields are treated as missing.
+  - Test with typed status fixtures. Missing diagnostics and old responses render normally. Existing lifecycle controls and progress remain usable. Live API and OpenAPI parity is checked during candidate integration.

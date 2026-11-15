@@ -5,7 +5,11 @@ import {
   IngestionCleanupStatus,
   IngestionMemberStatus,
 } from '../../../../shared/types/enums'
-import type { BatchMemberStatus, BatchStatus } from '../../../../shared/types/ingestionBatch.types'
+import type {
+  BatchMemberStatus,
+  BatchStatus,
+  BlankNumericCellDiagnostics,
+} from '../../../../shared/types/ingestionBatch.types'
 import {
   decodeBatchStatusCode,
   decodeMemberStatusCode,
@@ -36,6 +40,24 @@ import {
 
 const DASHBOARD_ID = 'dash-1'
 const BATCH_ID = 'batch-1'
+
+/**
+ * The member preparation diagnostics exactly as task 125 serves them: bounded
+ * header labels and one-based record ordinals, no cell values and no paths.
+ */
+const BLANK_DIAGNOSTICS: BlankNumericCellDiagnostics = {
+  affected_rows: 3,
+  blank_cells: 4,
+  columns: [
+    { header: 'RtgPerSum', count: 3 },
+    { header: 'Duration Sec', count: 1 },
+  ],
+  samples: [
+    { record_ordinal: 2, columns: ['RtgPerSum'] },
+    { record_ordinal: 7, columns: ['RtgPerSum', 'Duration Sec'] },
+  ],
+  details_truncated: false,
+}
 
 function csv(name: string): File {
   return new File(['a,b\n1,2\n'], name, { type: 'text/csv' })
@@ -466,6 +488,189 @@ describe('status projection', () => {
     expect(value.completed).toBe(true)
     expect(value.notices.map((notice) => notice.kind)).toEqual(['zero_eligible'])
     expect(value.notices[0].severity).toBe('warning')
+  })
+
+  it('derives one non-blocking blank-cell notice from the prepared member diagnostics', () => {
+    const value = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.PREPARING,
+        members: [
+          member({
+            id: 's-0', ordinal: 0, filename: 'theiss-part-8.csv', status: IngestionMemberStatus.PREPARED,
+            counts: { source_rows: 10, eligible_rows: 9, excluded_rows: 1, aggregate_rows: 4 },
+            blank_numeric_cells: BLANK_DIAGNOSTICS,
+          }),
+        ],
+        uploaded_members: 1,
+        prepared_members: 1,
+        progress: 60,
+      }),
+    }))
+
+    // The notice is advisory evidence about the member's preparation only.
+    expect(value.notices).toHaveLength(1)
+    const [blank] = value.notices
+    expect(blank.kind).toBe('blank_cells')
+    expect(blank.severity).toBe('warning')
+    expect(blank.memberId).toBe('s-0')
+    // A data-quality warning, not a refusal: the lifecycle is untouched.
+    expect(blank.message).toMatch(/data-quality warning/i)
+    expect(blank.message).toMatch(/the import continued/i)
+    expect(blank.message).toMatch(/missing observations, not zero/i)
+    expect(blank.message).toContain('theiss-part-8.csv')
+    expect(blank.message).toContain('3 records')
+    expect(blank.message).toContain('4 blank numeric cells')
+    // Every bounded detail is published as structured evidence...
+    expect(blank.blankCells).toEqual({
+      memberId: 's-0',
+      filename: 'theiss-part-8.csv',
+      affectedRows: 3,
+      blankCells: 4,
+      columns: [
+        { header: 'RtgPerSum', count: 3 },
+        { header: 'Duration Sec', count: 1 },
+      ],
+      samples: [
+        { recordOrdinal: 2, columns: ['RtgPerSum'] },
+        { recordOrdinal: 7, columns: ['RtgPerSum', 'Duration Sec'] },
+      ],
+      detailsTruncated: false,
+    })
+    // ...and the notice authorizes nothing.
+    expect(value.stopEnabled).toBe(true)
+    expect(value.loadEnabled).toBe(false)
+    expect(value.terminal).toBe(false)
+  })
+
+  it('marks a truncated blank-cell notice without inventing details beyond the totals', () => {
+    const value = shown(view({
+      batch: status({
+        members: [member({
+          id: 's-0', ordinal: 0, filename: 'big.csv', status: IngestionMemberStatus.PREPARED,
+          blank_numeric_cells: {
+            affected_rows: 120,
+            blank_cells: 260,
+            columns: [
+              { header: 'Tg', count: 110 },
+              { header: 'TgDev', count: 100 },
+            ],
+            samples: [{ record_ordinal: 5, columns: ['Tg', 'TgDev'] }],
+            details_truncated: true,
+          },
+        })],
+        uploaded_members: 1,
+        prepared_members: 1,
+        progress: 50,
+        status: IngestionBatchStatus.PREPARING,
+      }),
+    }))
+
+    const [blank] = value.notices
+    expect(blank.kind).toBe('blank_cells')
+    expect(blank.blankCells?.detailsTruncated).toBe(true)
+    // The exact totals survive the truncated details.
+    expect(blank.message).toContain('120 records')
+    expect(blank.message).toContain('260 blank numeric cells')
+    expect(blank.message).toMatch(/more columns or records/i)
+    // Only the bounded details that were sent are published.
+    expect(blank.blankCells?.columns.map((column) => column.header)).toEqual(['Tg', 'TgDev'])
+    expect(blank.blankCells?.samples.map((sample) => sample.recordOrdinal)).toEqual([5])
+  })
+
+  it('shows no blank-cell notice when the diagnostics are absent, null or empty', () => {
+    const absent = shown(view({
+      batch: status({
+        members: [member({ id: 's-0', ordinal: 0, status: IngestionMemberStatus.PREPARED })],
+        status: IngestionBatchStatus.PREPARING,
+      }),
+    }))
+    const explicitNull = shown(view({
+      batch: status({
+        members: [member({
+          id: 's-0', ordinal: 0, status: IngestionMemberStatus.PREPARED, blank_numeric_cells: null,
+        })],
+        status: IngestionBatchStatus.PREPARING,
+      }),
+    }))
+    const empty = shown(view({
+      batch: status({
+        members: [member({
+          id: 's-0', ordinal: 0, status: IngestionMemberStatus.PREPARED,
+          blank_numeric_cells: {
+            affected_rows: 0, blank_cells: 0, columns: [], samples: [], details_truncated: false,
+          },
+        })],
+        status: IngestionBatchStatus.PREPARING,
+      }),
+    }))
+
+    expect(absent.notices).toEqual([])
+    expect(explicitNull.notices).toEqual([])
+    // A zero total is no data-quality warning at all: nothing was affected.
+    expect(empty.notices).toEqual([])
+  })
+
+  it('keeps the member diagnostics verbatim and renders no notice for a member that did not prepare', () => {
+    const declared = shown(view({
+      batch: status({
+        members: [member({
+          id: 's-0', ordinal: 0, status: IngestionMemberStatus.UPLOADED,
+          blank_numeric_cells: BLANK_DIAGNOSTICS,
+        })],
+      }),
+    }))
+
+    // Nothing is claimed about a member the producer has not prepared.
+    expect(declared.notices).toEqual([])
+  })
+
+  it('publishes no value or path slot in the notice evidence, only labels and ordinals', () => {
+    const value = shown(view({
+      batch: status({
+        members: [member({
+          id: 's-0', ordinal: 0, filename: 'theiss-part-8.csv',
+          status: IngestionMemberStatus.PREPARED,
+          blank_numeric_cells: BLANK_DIAGNOSTICS,
+        })],
+        status: IngestionBatchStatus.PREPARING,
+      }),
+    }))
+
+    const [blank] = value.notices
+    // The bounded evidence is exactly these fields: a new key would be a new
+    // channel that could carry a cell value, so the shape is pinned.
+    expect(Object.keys(blank.blankCells ?? {}).sort()).toEqual([
+      'affectedRows', 'blankCells', 'columns', 'detailsTruncated', 'filename', 'memberId', 'samples',
+    ])
+    expect(Object.keys(blank.blankCells?.columns[0] ?? {}).sort()).toEqual(['count', 'header'])
+    expect(Object.keys(blank.blankCells?.samples[0] ?? {}).sort()).toEqual(['columns', 'recordOrdinal'])
+    // A member's display basename is the only file-shaped text; no directory.
+    expect(blank.blankCells?.filename).toBe('theiss-part-8.csv')
+    expect(blank.blankCells?.filename).not.toMatch(/[/\\]/)
+  })
+
+  it('reports the blank-cell notice beside a committed publication without changing it', () => {
+    const value = shown(view({
+      batch: status({
+        status: IngestionBatchStatus.COMPLETED,
+        members: [committedMember({
+          id: 's-0', ordinal: 0, blank_numeric_cells: BLANK_DIAGNOSTICS,
+        })],
+        uploaded_members: 1,
+        prepared_members: 1,
+        progress: 100,
+        result: {
+          counts: { source_rows: 10, eligible_rows: 9, excluded_rows: 1, aggregate_rows: 4 },
+          published_revision: 3,
+          incoming_dates: [],
+        },
+        cleanup_status: IngestionCleanupStatus.COMPLETED,
+      }),
+    }))
+
+    expect(value.completed).toBe(true)
+    expect(value.result?.published_revision).toBe(3)
+    expect(value.notices.map((entry) => entry.kind)).toEqual(['blank_cells'])
   })
 
   it('refuses a completed member or result the batch did not reach', () => {

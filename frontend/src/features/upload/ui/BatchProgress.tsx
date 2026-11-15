@@ -28,6 +28,7 @@ import { IngestionBatchStatus, IngestionCleanupStatus } from '../../../shared/ty
 import {
   isBatchTerminal,
   type BatchNotice,
+  type BatchNoticeKind,
   type BatchViewSuccess,
 } from '../model/managedBatchState'
 import type { BatchWriteIntentResolution } from '../model/managedBatchPersistence'
@@ -144,16 +145,96 @@ function PublicationCounts({ view }: { view: BatchViewSuccess }) {
   )
 }
 
+/**
+ * One notice row, keyed by its own evidence.
+ *
+ * A member-scoped notice is keyed by its member: two members can carry the
+ * same kind, so the kind alone would collapse them into one React key. The one
+ * labelled kind exposes which evidence the row is, without a reader parsing
+ * the sentence; every other kind keeps its wording only.
+ */
+const NOTICE_LABELS: Readonly<Partial<Record<BatchNoticeKind, string>>> = Object.freeze({
+  blank_cells: 'Blank numeric cells',
+})
+
 function NoticeList({ notices }: { notices: readonly BatchNotice[] }) {
   if (notices.length === 0) return null
   return (
     <Stack spacing={1}>
       {notices.map((entry) => (
-        <Alert key={entry.kind} severity={entry.severity}>
+        <Alert
+          key={entry.memberId == null ? entry.kind : `${entry.kind}:${entry.memberId}`}
+          severity={entry.severity}
+          aria-label={NOTICE_LABELS[entry.kind]}
+        >
           {entry.message}
         </Alert>
       ))}
     </Stack>
+  )
+}
+
+/**
+ * The bounded blank-cell evidence the producer counted while preparing a
+ * member.
+ *
+ * A member that already carries its `blank_cells` notice is described there:
+ * the notice owns the sentence, the exact totals and the omission line, so
+ * rendering this block again would say the same thing twice. The block is the
+ * surface for the served diagnostics themselves — each header with its own
+ * count, and the affected records by position — which the notice sentence
+ * deliberately abbreviates. Nothing here is a cell value or a file location,
+ * and nothing here blocks the batch: the controls and progress above keep
+ * their own state.
+ */
+function BlankCellDetails({ view }: { view: BatchViewSuccess }) {
+  const memberIdsWithNotice = new Set(
+    view.notices
+      .filter((entry) => entry.kind === 'blank_cells' && entry.memberId != null)
+      .map((entry) => entry.memberId as string),
+  )
+  const diagnosed = view.members.filter((member) =>
+    member.blankNumericCells !== null && !memberIdsWithNotice.has(member.memberId))
+  if (diagnosed.length === 0) return null
+  return (
+    <>
+      {diagnosed.map((member) => {
+        const details = member.blankNumericCells
+        if (details === null) return null
+        return (
+          <Box
+            key={member.memberId}
+            component="section"
+            aria-label={`Blank numeric cells in ${member.filename}`}
+          >
+            <Typography variant="body2" component="p">
+              {`In ${member.filename}: ${String(details.affected_rows)} of the source records have ` +
+                `${String(details.blank_cells)} blank numeric cells.`}
+            </Typography>
+            {details.columns.length > 0 && (
+              <List aria-label={`Blank numeric columns in ${member.filename}`} dense>
+                {details.columns.map((column) => (
+                  <ListItem key={column.header} sx={{ px: 0, py: 0 }}>
+                    <ListItemText primary={column.header} secondary={String(column.count)} />
+                  </ListItem>
+                ))}
+              </List>
+            )}
+            {details.samples.length > 0 && (
+              <Typography variant="body2" color="textSecondary" component="p">
+                {`Records: ${details.samples.map((sample) => `record ${String(sample.record_ordinal)}`).join(', ')}`}
+              </Typography>
+            )}
+            {/* The exact totals above stay exact; only the details were bounded. */}
+            {details.details_truncated && (
+              <Typography variant="body2" color="textSecondary" component="p">
+                Further details (more columns or records are not shown) were omitted; the totals are exact.
+              </Typography>
+            )}
+          </Box>
+        )
+      })}
+    </>
   )
 }
 
@@ -412,6 +493,7 @@ export function BatchProgress({ controller, readWriteIntent }: BatchProgressProp
         <UnknownWrite snapshot={snapshot} intent={intent} />
         <Paused snapshot={snapshot} />
         {view !== null && <NoticeList notices={view.notices} />}
+        {view !== null && <BlankCellDetails view={view} />}
         {view !== null && <CleanupWarning view={view} />}
 
         {(canRefresh || canCancel || canLoad) && (

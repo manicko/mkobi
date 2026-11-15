@@ -33,6 +33,7 @@ import type {
   BatchMemberStatus,
   BatchPublicationResult,
   BatchStatus,
+  BlankNumericCellDiagnostics,
 } from '../../../shared/types/ingestionBatch.types'
 
 /** Server-enforced inventory bounds (``src/mkobi/models/ingestion_batch.py``). */
@@ -579,6 +580,11 @@ export interface BatchMemberView {
   transferred: boolean
   counts: BatchMemberStatus['counts']
   failure: BatchFailure | null
+  /**
+   * The member's declared numeric-blank diagnostics, exactly as served, or
+   * `null` when the response carries none. Never a failure.
+   */
+  blankNumericCells: BlankNumericCellDiagnostics | null
   /** The local file for this slot, when the caller still holds it. */
   file: File | null
 }
@@ -610,13 +616,52 @@ export type BatchNoticeKind =
   | 'overlap'
   | 'cleanup_failed'
   | 'delivery_unverified'
+  | 'blank_cells'
 
 export type BatchNoticeSeverity = 'info' | 'warning'
 
+/** The longest header label a blank-cell notice echoes, in characters. */
+export const BLANK_CELL_LABEL_MAX_LENGTH = 120
+
+/** The most columns one blank-cell notice names; the exact totals stay exact. */
+export const BLANK_CELL_COLUMNS_MAX = 50
+
+/** The most records one blank-cell notice names; the exact totals stay exact. */
+export const BLANK_CELL_SAMPLES_MAX = 3
+
+/**
+ * One bounded arrangement of a member's blank-cell diagnostics.
+ *
+ * The totals are the server's own exact counts; the labels and record numbers
+ * are the bounded details it published. Nothing here can carry a cell value or
+ * a path, because the wire carries only header labels and ordinals.
+ */
+export interface BlankCellNotice {
+  readonly memberId: string
+  /** Display basename, received verbatim. */
+  readonly filename: string
+  readonly affectedRows: number
+  readonly blankCells: number
+  readonly columns: readonly { readonly header: string; readonly count: number }[]
+  readonly samples: readonly { readonly recordOrdinal: number; readonly columns: readonly string[] }[]
+  /** True when the server omitted columns or records; the totals stay exact. */
+  readonly detailsTruncated: boolean
+}
+
+/**
+ * Which member a notice is about, or absent/`null` for a batch-level
+ * observation.
+ *
+ * A member-scoped notice is keyed by `(kind, memberId)` — two members can both
+ * carry the same kind, so the kind alone is not a stable surface key.
+ */
 export interface BatchNotice {
   kind: BatchNoticeKind
   severity: BatchNoticeSeverity
   message: string
+  memberId?: string | null
+  /** The bounded evidence of a `blank_cells` notice; absent for every other kind. */
+  blankCells?: BlankCellNotice | null
 }
 
 const NOTICE_TEXT: Readonly<Record<BatchNoticeKind, [BatchNoticeSeverity, string]>> = Object.freeze({
@@ -624,11 +669,121 @@ const NOTICE_TEXT: Readonly<Record<BatchNoticeKind, [BatchNoticeSeverity, string
   overlap: ['info', 'The incoming dates overlap data that is already published.'],
   cleanup_failed: ['warning', 'Temporary batch files could not be removed yet; cleanup retries automatically.'],
   delivery_unverified: ['warning', 'The background job could not be verified yet.'],
+  blank_cells: ['warning', 'The file has blank cells in numeric fields; the import continued.'],
 })
 
 function notice(kind: BatchNoticeKind): BatchNotice {
   const [severity, message] = NOTICE_TEXT[kind]
   return Object.freeze({ kind, severity, message })
+}
+
+/** A bounded, single-line label: never a whole cell, never more than one line. */
+function boundedLabel(header: string): string {
+  const singleLine = header.replace(/\s+/g, ' ').trim()
+  if (singleLine.length <= BLANK_CELL_LABEL_MAX_LENGTH) return singleLine
+  return `${singleLine.slice(0, BLANK_CELL_LABEL_MAX_LENGTH - 1)}\u2026`
+}
+
+/** One exact count, with the singular form the notice needs. */
+function counted(value: number, singular: string, plural: string): string {
+  return `${String(value)} ${value === 1 ? singular : plural}`
+}
+
+/**
+ * Bound one arrangement of the served diagnostics, for display.
+ *
+ * The totals are never recomputed from the details: a truncated response
+ * carries fewer columns and records than its totals, and the totals stay the
+ * server's own. Only a blank header is dropped, so a missing label cannot
+ * collapse into an empty item.
+ */
+function blankCellNotice(
+  memberId: string,
+  filename: string,
+  diagnostics: BlankNumericCellDiagnostics,
+): BlankCellNotice {
+  const columns = diagnostics.columns
+    .map((column) => ({ header: boundedLabel(column.header), count: column.count }))
+    .filter((column) => column.header.length > 0)
+    .slice(0, BLANK_CELL_COLUMNS_MAX)
+    .map((column) => Object.freeze(column))
+  const samples = diagnostics.samples
+    .slice(0, BLANK_CELL_SAMPLES_MAX)
+    .map((sample) => Object.freeze({
+      recordOrdinal: sample.record_ordinal,
+      columns: Object.freeze(
+        sample.columns.map(boundedLabel).slice(0, BLANK_CELL_COLUMNS_MAX),
+      ),
+    }))
+  return Object.freeze({
+    memberId,
+    filename,
+    affectedRows: diagnostics.affected_rows,
+    blankCells: diagnostics.blank_cells,
+    columns: Object.freeze(columns),
+    samples: Object.freeze(samples),
+    detailsTruncated: diagnostics.details_truncated,
+  })
+}
+
+/** The one non-blocking data-quality warning of one affected member. */
+function blankCellViolation(view: BlankCellNotice): BatchNotice {
+  const [severity, headline] = NOTICE_TEXT.blank_cells
+  const parts: string[] = [
+    `${headline} This is a data-quality warning, not a failure:`,
+    `${counted(view.affectedRows, 'record', 'records')} in ${view.filename}`,
+    `${counted(view.blankCells, 'blank numeric cell', 'blank numeric cells')}.`,
+    'Blank numeric cells are counted as missing observations, not zero.',
+  ]
+  if (view.columns.length > 0) {
+    parts.push(`Columns: ${view.columns.map((column) => column.header).join(', ')}.`)
+  }
+  if (view.samples.length > 0) {
+    parts.push(`Records: ${view.samples.map((sample) => `record ${String(sample.recordOrdinal)}`).join(', ')}.`)
+  }
+  if (view.detailsTruncated) {
+    parts.push('Further details (more columns or records are not shown) were omitted; the totals above are exact.')
+  }
+  return Object.freeze({
+    kind: 'blank_cells' as const,
+    severity,
+    message: parts.join(' '),
+    memberId: view.memberId,
+    blankCells: view,
+  })
+}
+
+/**
+ * Whether a member status is downstream of preparation, so a preparation
+ * payload belongs to it. `prepared` and `completed` are the two states the
+ * producer records it in; `failed` may fail before or after preparation, so it
+ * is not assumed.
+ */
+function isPreparedEvidence(status: IngestionMemberStatus): boolean {
+  return status === IngestionMemberStatus.PREPARED ||
+    status === IngestionMemberStatus.COMPLETED
+}
+
+/**
+ * The blank-cell notices a status owes: one per member that published a
+ * non-zero diagnostic, in member ordinal order.
+ *
+ * Only a member that reached preparation is read: the producer records the
+ * diagnostics when the member becomes `prepared`, and the row later moves to
+ * `completed` on publication, so both states carry the same evidence. A
+ * declaration or a bare upload carries no preparation evidence, so nothing is
+ * claimed about it even if a stale payload were echoed back.
+ */
+function blankCellNotices(members: readonly BatchMemberStatus[]): BatchNotice[] {
+  const notices: BatchNotice[] = []
+  for (const entry of members) {
+    if (!isPreparedEvidence(entry.status)) continue
+    const diagnostics = entry.blank_numeric_cells
+    if (diagnostics === undefined || diagnostics === null) continue
+    if (diagnostics.blank_cells <= 0) continue
+    notices.push(blankCellViolation(blankCellNotice(entry.id, entry.filename, diagnostics)))
+  }
+  return notices
 }
 
 /** One recorded observation, appended in order. */
@@ -805,6 +960,7 @@ function memberView(
     transferred: decoded.transferred,
     counts: entry.counts,
     failure: entry.error,
+    blankNumericCells: entry.blank_numeric_cells ?? null,
     file,
   })
 }
@@ -872,6 +1028,9 @@ export function resolveBatchView(input: BatchViewInput): BatchViewResult {
   if (batch.result !== null && batch.result.counts.eligible_rows === 0) {
     notices.push(notice('zero_eligible'))
   }
+  // A preparation data-quality observation never blocks: it is published beside
+  // the phase and the controls, which keep their own enabling state.
+  notices.push(...blankCellNotices(batch.members))
   if (delivery.state === 'unverified') notices.push(notice('delivery_unverified'))
   if (cleanupNotice) notices.push(cleanupNotice)
 
