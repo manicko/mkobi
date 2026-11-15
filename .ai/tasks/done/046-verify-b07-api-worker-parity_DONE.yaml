@@ -3,9 +3,10 @@ title: Verify the pinned API and worker against the installed wheel
 roadmap_milestone: B07
 type: verification
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: done
+blocked_by: ['122']
 priority: high
-depends_on: ['039', '045', '067', '071', '076', '121']
+depends_on: ['039', '045', '067', '071', '076', '121', '122']
 verifies: ['039', '045']
 source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
 source_section: Dispatch and ownership
@@ -15,6 +16,7 @@ verification_steps:
   - Run the 067 role command with accepted 069–071 and 075–076 repairs, the approved 097 manifest, pinned images, owned staging and the 045 wheel report. Verify paired staging, container settlement and the full installed identity without a host checkout mount.
   - Compare image and artifact identity, processor and package resource digests, queue, migration head and the owned shared staging handshake. Keep evidence sanitized and include the comparison verdict in the B07 evidence directory.
   - Use the accepted 121 verifier, superseding role image identity, dedicated database/network/volume in the B07 approval record, and the accepted 045 wheel report. Check synthetic database connectivity and migration for both roles using the existing POSIX mode-0600 credential-file mechanism before invoking parity. Use fresh owned evidence and a unique staging run UUID. Do not join the previous network or use the development database.
+  - Use the accepted 122 cleanup repair. Rerun both roles and report a passing comparison with proven role-container settlement and removal of this run's handshake files. Leave unrelated UUID namespaces intact.
 pass_criteria:
   - The comparator accepts both roles against the manifest and the wheel evidence. Both images resolve the expected installed or baked resources, and the isolated staging handshake passes.
   - Codex can trace the passing wheel and both image results to one candidate before opening G-INSTALLED.
@@ -361,3 +363,124 @@ verification_blocked_rerun_2026_11_15:
     047 must not consume this run. There is no accepted 046 comparison: outcome
     parity_failed, no parity_ok. 047 needs a passing role-parity comparison
     produced after H3 is repaired.
+
+# Appended 2026-11-15 — DeepSeek V4.1 Flash (implementor), the passing rerun on
+# the accepted 122 cleanup repair. All prior content, including both
+# verification_blocked blocks, is preserved unchanged.
+verification_evidence:
+  outcome: passed
+  gate: G-INSTALLED
+  gate_state: evidence_produced
+  attributed_to: implementor (DeepSeek V4.1 Flash), task 046 rerun
+  recorded_at: '2026-11-15T08:30:00Z'
+  trigger: >-
+    Rerun after 122 was accepted. The previous run failed only on the cleanup
+    proof; every substantive check passed then and passes now.
+  comparison:
+    outcome: parity_ok
+    ok: true
+    reasons: []
+    preflight: null
+    preflight_note: every preflight check passed, so Docker was invoked
+    path: .ai/tmp/theiss-b07/d28dc1a3/parity-20261115T082606Z/role-parity.json
+    sha256: dc5f3762b6cb0f76c1c8be1e150ba79afab4fc837a33062033d53efbe6eca83b
+    run_record:
+      path: .ai/tmp/theiss-b07/d28dc1a3/parity-20261115T082606Z/run-record.md
+    connectivity_document:
+      path: .ai/tmp/theiss-b07/d28dc1a3/parity-20261115T082606Z/connectivity.json
+      sha256: c0259c711e64629747fff447f2acdae3aaf5b6ec02473bda0047273026c2ddda
+  per_role:
+    api:
+      staging: 'ok=true — cross-role handshake verified and removed'
+      migration_head: '000000000002'
+      migration_reachable: true
+      artifact_id: theiss-b07-d28dc1a3
+      artifact_sha256: 1f4d7e3c8c290a589d02001e3a1e1880f1a837619057accf7c26765b804d7237
+      processor: prepare_source
+      baked_source: ['src']
+      imported_origin: image
+    worker:
+      staging: 'ok=true — challenge read and answered under the staging lock'
+      migration_head: '000000000002'
+      migration_reachable: true
+      artifact_id: theiss-b07-d28dc1a3
+      artifact_sha256: 1f4d7e3c8c290a589d02001e3a1e1880f1a837619057accf7c26765b804d7237
+      processor: prepare_source
+      baked_source: ['src']
+      imported_origin: image
+    resource_digests:
+      charts.json: 51cc0022ee745a39d5fc5a34b345ee82cbdeaa14334c0e65647ccbaa579f46d0
+      filters.json: bc030a138bf18f8c1fe37b8c43f2285f231c55f9b91061cd24736a10f64b0858
+      layout.json: 4cfe9b932c3e4103b368ca454fa7649cb76ea2171873651e8075eaf55b4bdc74
+      manifest.json: 9d6fd7457955bde2a844f5e5214df7ec6f1425d6f87143391016a32f770db9cb
+      metrics.json: aba2e725ab74da56cd80a5876aeccb2d39faf02a64342d13abc20d0264cd946d
+      processing.json: 1a899983b79daa3d6db98e0dda6b481cb3663268644279223869cc8656c8f348
+    all_six_match_045: true
+  settlement:
+    container_cleanup:
+      api: not_present
+      worker: not_present
+    handshake_cleanup: cleaned
+    containers_remaining: none
+    note: >-
+      The previous run reported both containers unproved; the 122 case-insensitive
+      absence matcher now proves them gone, which is what cleared the refusal.
+  identities:
+    verifier_revision: 52ea35e1
+    verifier_file_sha256: b7c3cd9f02d743fb50d6ea6c1205a5515ad722eb7cd3d09ae89a385015446269
+    api_image: 'mkobi/b07-candidate:d28dc1a3-lf@sha256:b9eda3153cddcca8ea9243bba3d7cf3658b2ea90fa9e05cc87ab21e96a4e574b'
+    worker_image: 'mkobi/b07-candidate:d28dc1a3-lf@sha256:b9eda3153cddcca8ea9243bba3d7cf3658b2ea90fa9e05cc87ab21e96a4e574b'
+    candidate_artifact_id: theiss-b07-d28dc1a3
+    candidate_revision: d28dc1a3232f5c4c43e93eb0d916d0b3f4e48742
+    lock_sha256: 3fe1a9ffef47f69d17de3882af9df98ce5851dcf00fc323634dd7d8a91485171
+    wheel_sha256: 1f4d7e3c8c290a589d02001e3a1e1880f1a837619057accf7c26765b804d7237
+    report_045:
+      path: .ai/tmp/theiss-b07/d28dc1a3/evidence-20261114T223043Z/installed-release.json
+      sha256: f5146a807eb899ad365028280e3e39b5bb3bbf90ccfb1df386b4f3f8148d3fef
+      passing: true
+    manifest_source: derived by parity_preflight from the accepted 045 evidence
+  sandbox:
+    project: mkobi-b07-d28dc1a3-parity
+    network: mkobi-b07-d28dc1a3-parity_default
+    staging_volume: mkobi-b07-d28dc1a3-parity_staging
+    staging_root: /app/data/tmp_uploads
+    database:
+      service: mkobi-b07-parity-db
+      name: parity_synthetic
+      migration_head: '000000000002'
+      isolation: attached only to the parity network; the dev database was not used
+    previous_network_not_joined: true
+    credential: 'mode 0600 file, --env-file path only; never in argv'
+    staging_run_id: fresh per invocation
+    timeouts:
+      role_handshake_s: 120
+      verification_deadline_s: 900
+  preflight:
+    verifier_revision_matched: true
+    verifier_file_sha_matched: true
+    replacement_image_digest_matched: true
+    both_roles_at_migration_head: true
+    all_six_resource_digests_match_045: true
+  files_and_evidence:
+    - path: .ai/tmp/theiss-b07/d28dc1a3/parity-20261115T082606Z/role-parity.json
+      sha256: dc5f3762b6cb0f76c1c8be1e150ba79afab4fc837a33062033d53efbe6eca83b
+    - path: .ai/tmp/theiss-b07/d28dc1a3/parity-20261115T082606Z/connectivity.json
+      sha256: c0259c711e64629747fff447f2acdae3aaf5b6ec02473bda0047273026c2ddda
+    - path: .ai/tmp/theiss-b07/d28dc1a3/parity-20261115T082606Z/run-record.md
+  evidence_preservation: >-
+      Every earlier directory under .ai/tmp/theiss-b07/d28dc1a3/ is untouched; no
+      recursive delete was used. The disposable credential file was removed from
+      the evidence directory.
+  handoff_to_047:
+    consume_exactly: .ai/tmp/theiss-b07/d28dc1a3/parity-20261115T082606Z/role-parity.json
+    consume_sha256: dc5f3762b6cb0f76c1c8be1e150ba79afab4fc837a33062033d53efbe6eca83b
+    consume_with_045: .ai/tmp/theiss-b07/d28dc1a3/evidence-20261114T223043Z/installed-release.json (f5146a80…)
+    verified_wheel_sha256: 1f4d7e3c8c290a589d02001e3a1e1880f1a837619057accf7c26765b804d7237
+    role_image: 'mkobi/b07-candidate:d28dc1a3-lf@sha256:b9eda3153cddcca8ea9243bba3d7cf3658b2ea90fa9e05cc87ab21e96a4e574b'
+    note: >-
+      047 must read this exact comparison and the 045 report. A different
+      comparison, even one that also passes, is not this run.
+  outstanding:
+    - >-
+      G-INSTALLED may open once Codex accepts this comparison; acceptance is not
+      claimed here.
