@@ -97,11 +97,118 @@ class BatchCounts(BatchContract):
         return self
 
 
+#: Declared numeric header labels per member, in the first observed order.
+BLANK_COLUMNS_MAX = 50
+#: Affected data records per member, in ascending record ordinal.
+BLANK_SAMPLES_MAX = 3
+#: A header label is a resource name, never a whole cell: a longer one is cut
+#: with an ellipsis so the response stays bounded whatever the source declares.
+BLANK_HEADER_MAX_LENGTH = 120
+
+
+def bounded_header(value: str) -> str:
+    """One single-line, bounded header label."""
+    single_line = " ".join(value.split())
+    if len(single_line) <= BLANK_HEADER_MAX_LENGTH:
+        return single_line
+    return f"{single_line[: BLANK_HEADER_MAX_LENGTH - 1]}\u2026"
+
+
+class BlankNumericCellColumn(BatchContract):
+    """One declared numeric header that carried at least one blank cell."""
+
+    header: str = Field(min_length=1, max_length=BLANK_HEADER_MAX_LENGTH)
+    count: int = Field(ge=0)
+
+
+class BlankNumericCellSample(BatchContract):
+    """One affected data record, named by its position only, never its values."""
+
+    record_ordinal: int = Field(ge=1)
+    columns: tuple[str, ...]
+
+
+class BlankNumericCellDiagnostics(BatchContract):
+    """Bounded evidence of declared numeric blanks in one member's source.
+
+    The counters are exact even when the details are cut: ``affected_rows``
+    counts the data records with at least one blank declared numeric cell and
+    ``blank_cells`` counts the cells. Neither is ever folded into
+    :class:`BatchCounts`, so ``eligible_rows + excluded_rows == source_rows``
+    states the row accounting alone.
+    """
+
+    affected_rows: int = Field(ge=0)
+    blank_cells: int = Field(ge=0)
+    columns: tuple[BlankNumericCellColumn, ...] = Field(max_length=BLANK_COLUMNS_MAX)
+    samples: tuple[BlankNumericCellSample, ...] = Field(max_length=BLANK_SAMPLES_MAX)
+    details_truncated: bool
+
+    @model_validator(mode="after")
+    def details_never_exceed_totals(self) -> "BlankNumericCellDiagnostics":
+        if self.affected_rows == 0 and self.blank_cells == 0:
+            if self.columns or self.samples:
+                raise ValueError("Diagnostics without an affected record carry no details")
+        if self.affected_rows > self.blank_cells:
+            raise ValueError("Blank cells cannot be fewer than affected records")
+        if len(self.samples) > self.affected_rows:
+            raise ValueError("Sampled records cannot exceed affected records")
+        if sum(item.count for item in self.columns) > self.blank_cells:
+            raise ValueError("Column counts cannot exceed the blank cell total")
+        return self
+
+
+class MemberPreparationCounts(BatchContract):
+    """The one JSONB object a prepared member persists in its ``counts`` column."""
+
+    counts: BatchCounts
+    blank_numeric_cells: BlankNumericCellDiagnostics | None = None
+
+
+def _legacy_counts(payload: dict[str, Any]) -> BatchCounts:
+    """Read the pre-diagnostic payload: a bare :class:`BatchCounts` dump."""
+    validated: BatchCounts = BatchCounts.model_validate(payload)
+    return validated
+
+
+def blank_diagnostics_of(payload: dict[str, Any] | None) -> BlankNumericCellDiagnostics | None:
+    """Return the stored diagnostics of one member payload, or ``None``.
+
+    A payload written before this contract is a bare row accounting and carries
+    no diagnostics; it stays exactly readable rather than being reinterpreted.
+    """
+    if not payload or "counts" not in payload:
+        return None
+    stored = payload.get("blank_numeric_cells")
+    if stored is None:
+        return None
+    if isinstance(stored, BlankNumericCellDiagnostics):
+        return stored
+    validated: BlankNumericCellDiagnostics = BlankNumericCellDiagnostics.model_validate(stored)
+    return validated
+
+
+def member_counts_of(payload: dict[str, Any] | None) -> BatchCounts | None:
+    """Return the row accounting of one member payload, tolerating the legacy shape."""
+    if not payload:
+        return None
+    if "counts" in payload:
+        return _legacy_counts(payload["counts"])
+    return _legacy_counts(payload)
+
+
 class BatchPreparation(BatchContract):
     references: tuple[str, ...]
     expanded_bytes: int = Field(ge=0)
     intermediate_bytes: int = Field(ge=0)
     counts: BatchCounts
+    blank_numeric_cells: BlankNumericCellDiagnostics | None = None
+
+    def persisted_counts(self) -> MemberPreparationCounts:
+        """The exact object the member's ``counts`` JSONB column stores."""
+        return MemberPreparationCounts(
+            counts=self.counts, blank_numeric_cells=self.blank_numeric_cells
+        )
 
 
 class BatchPublicationResult(BatchContract):
@@ -298,6 +405,9 @@ class BatchMemberStatus(BatchContract):
     status: "IngestionMemberStatus"
     counts: BatchCounts | None = None
     error: BatchFailure | None = None
+    # Published preparation evidence; ``None`` when the member carries none, and
+    # never a failure reason of its own.
+    blank_numeric_cells: BlankNumericCellDiagnostics | None = None
 
 
 class BatchStatus(BatchContract):

@@ -44,7 +44,6 @@ from mkobi.models.enums import (
 from mkobi.models.ingestion_batch import (
     BatchAdmission,
     BatchClearResult,
-    BatchCounts,
     BatchCreateRequest,
     BatchFailure,
     BatchLoadRequest,
@@ -54,6 +53,8 @@ from mkobi.models.ingestion_batch import (
     BatchStatus,
     FrozenBatchContext,
     RecoveryObservation,
+    blank_diagnostics_of,
+    member_counts_of,
 )
 from mkobi.services.dashboard_package_service import (
     _graph_projection,
@@ -283,8 +284,9 @@ class IngestionBatchService(IIngestionBatchService):
                     if m.original_reference.endswith(".csv.gz")
                     else FileExtensionEnum.CSV,
                     status=m.status,
-                    counts=BatchCounts.model_validate(m.counts) if m.counts else None,
+                    counts=member_counts_of(m.counts),
                     error=BatchFailure.model_validate(m.error) if m.error else None,
+                    blank_numeric_cells=blank_diagnostics_of(m.counts),
                 )
                 for m in members
             ),

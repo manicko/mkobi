@@ -322,7 +322,7 @@ class IngestionBatchRepository(IIngestionBatchRepository):
                     prepared_references=list(preparation.references),
                     expanded_bytes=preparation.expanded_bytes,
                     intermediate_bytes=preparation.intermediate_bytes,
-                    counts=preparation.counts.model_dump(mode="json"),
+                    counts=preparation.persisted_counts().model_dump(mode="json"),
                 )
                 .returning(Member.id)
             )

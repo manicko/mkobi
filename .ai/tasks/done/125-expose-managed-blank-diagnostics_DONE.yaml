@@ -1,0 +1,16 @@
+id: '125'
+title: Report structured numeric-blank diagnostics in batch status
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['124']
+depends_on: ['124']
+priority: high
+source_reference: .ai/plans/codex/55-managed-import-blank-cells.md
+files:
+  - path: src/mkobi/data/processing/package_batch.py
+  - path: src/mkobi/models/ingestion_batch.py
+  - path: src/mkobi/services/ingestion_batch_service.py
+acceptance_criteria:
+  - Compute the plan's bounded member diagnostics during preparation, preferably within the existing counting pass. Reuse 123's field resolution and blank predicate across incoming records using original record ordinals, including records skipped by the existing eligibility rule. Use existing owned member preparation persistence and publish through existing batch status and OpenAPI.
+  - Prove exact totals with truncated samples, record ordinals for quoted multiline CSV, multiple blanks on one record, older stored batches, authorization, and no sample cell values or local paths. Verify prepared diagnostics survive a status refresh and terminal publication.

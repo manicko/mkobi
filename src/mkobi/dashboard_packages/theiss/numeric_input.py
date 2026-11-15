@@ -24,11 +24,14 @@ def numeric_fields(processing: PackageProcessingDefinition) -> tuple[str, ...]:
 def is_blank_numeric(token: str | None, separator: str) -> bool:
     """Return whether a mapped numeric cell carries no observation.
 
-    An absent cell and a cell that is empty or whitespace-only after stripping
-    are blank. The separator is accepted so every numeric consumer shares one
-    predicate signature; it never changes whether a token is blank.
+    An absent cell, a cell that is empty or whitespace-only after stripping, and
+    a cell the reader already parsed as ``NaN`` are blank. The separator is
+    accepted so every numeric consumer shares one predicate signature; it never
+    changes whether a token is blank.
     """
     del separator
+    if isinstance(token, float) and token != token:
+        return True
     return token is None or not token.strip()
 
 

@@ -14,16 +14,26 @@ from polars.exceptions import PanicException as _PolarsPanicException
 
 from mkobi.config import ManagedBatchSettings
 from mkobi.dashboard_packages.registry import get_preprocessor
+from mkobi.dashboard_packages.theiss.numeric_input import (
+    is_blank_numeric,
+    numeric_fields,
+)
 from mkobi.dashboard_packages.theiss.preprocessing import metrics_definition
+from mkobi.dashboard_packages.models import PackageProcessingDefinition
 from mkobi.data.loaders.loader import CSVLoader
 from mkobi.models.data import LoaderConfig
 from mkobi.models.enums import ErrorCode
 from mkobi.models.ingestion_batch import (
+    BLANK_COLUMNS_MAX,
+    BLANK_SAMPLES_MAX,
     COVERAGE_KEY,
     AggregateCoverage,
     BatchAdmission,
     BatchCounts,
     BatchPreparation,
+    BlankNumericCellColumn,
+    BlankNumericCellDiagnostics,
+    BlankNumericCellSample,
     ExecutionClaim,
     MeasureObservation,
     PairObservation,
@@ -33,12 +43,21 @@ from mkobi.models.ingestion_batch import (
     PreparedGraphChunk,
     PreparedGraphPart,
     PreparedMember,
+    bounded_header,
 )
 from mkobi.utils.batch_staging import BatchStaging
 from mkobi.utils.exceptions import AppException
 
 # The eligible-fact count of a merged key, summed across the members that fed it.
 _FACTS_COLUMN = "__mkobi_eligible_facts"
+
+# The per-record evidence of the blank pass: each declared numeric field's
+# blank flag, the record's one-based ordinal and the header labels it blanked.
+# Only the member being prepared reads them; no stored part carries them.
+_BLANK_FLAG_COLUMN = "__mkobi_blank_flag"
+_BLANK_ORDINAL_PREFIX = "__mkobi_record_ordinal"
+_BLANK_CELLS_COLUMN = "__mkobi_blank_cells"
+_BLANK_LABELS_COLUMN = "__mkobi_blank_labels"
 
 
 class _Budget:
@@ -106,6 +125,141 @@ def _count(source: pl.LazyFrame, chunk_rows: int) -> int:
         return sum(int(frame.item()) for frame in iterator)
     finally:
         iterator.close()
+
+
+def _source_columns(
+    source: pl.LazyFrame, processing: PackageProcessingDefinition
+) -> dict[str, str]:
+    """Map each declared numeric canonical field to one raw column the reader holds.
+
+    The processor projects a raw header to its canonical name. For the
+    diagnostics, a source name the reader spells in another case or around
+    padding is still the same declared header: an exact name wins, otherwise the
+    single folded name that agrees is used, otherwise the declared source name
+    is kept so an absent header fails the read instead of being diagnosed.
+    """
+    names = source.collect_schema().names()
+    folded: dict[str, list[str]] = {}
+    for name in names:
+        folded.setdefault(name.strip().lower(), []).append(name)
+    resolved: dict[str, str] = {}
+    for item in processing.fields:
+        if item.field in numeric_fields(processing):
+            candidates = folded.get(item.source.strip().lower(), [])
+            resolved[item.field] = (
+                item.source
+                if item.source in names or len(candidates) != 1
+                else candidates[0]
+            )
+    return resolved
+
+
+def _blank_flag(source: pl.LazyFrame, raw: str, separator: str) -> pl.DataFrame:
+    """One declared numeric column's blank flag, per record of this reader.
+
+    The shared predicate runs once per record. A null token — including the
+    blank cell of a column the reader typed as all-null — reaches the predicate
+    as exactly that, because ``skip_nulls`` keeps it visible as "no token".
+    """
+    flags: pl.DataFrame = source.select(
+        pl.col(raw)
+        .map_elements(
+            lambda cell, separator=separator: is_blank_numeric(cell, separator),
+            return_dtype=pl.Boolean,
+            skip_nulls=False,
+        )
+        .fill_null(pl.lit(True))
+        .alias(_BLANK_FLAG_COLUMN)
+    ).collect(engine="streaming")
+    return flags
+
+
+def _blank_evidence(
+    source: pl.LazyFrame, processing: PackageProcessingDefinition
+) -> pl.DataFrame:
+    """Every declared numeric field's blank flag, one row per data record.
+
+    The projection keeps only what the evidence needs, so a numeric cell value
+    never leaves the reader. A record is identified by its one-based position in
+    reader order, header excluded, so a record quoted over several physical
+    lines is still one record.
+    """
+    columns = _source_columns(source, processing)
+    separator = processing.decimal_separator
+    flags = [
+        _blank_flag(source, raw, separator)[_BLANK_FLAG_COLUMN]
+        for raw in columns.values()
+    ]
+    evidence = pl.DataFrame(
+        {field: flag for field, flag in zip(columns, flags, strict=True)}
+    )
+    return evidence.with_row_index(_BLANK_ORDINAL_PREFIX, offset=1)
+
+
+def _blank_diagnostics(
+    evidence: pl.DataFrame,
+    processing: PackageProcessingDefinition,
+) -> BlankNumericCellDiagnostics | None:
+    """Count declared numeric blanks over every parsed data record of one member.
+
+    The pass runs on the unselected source, before the eligibility rule, so a
+    record the processor drops still reports what its numeric cells carried. The
+    counters are exact whatever the bounds hold; only the columns and the
+    samples are cut, and ``details_truncated`` states exactly that.
+    """
+    labels = {item.field: item.source for item in processing.fields
+              if item.field in numeric_fields(processing)}
+    per_record = evidence.with_columns(
+        pl.concat_list([
+            pl.when(pl.col(field)).then(pl.lit(label))
+            for field, label in labels.items()
+        ])
+        .list.drop_nulls()
+        .alias(_BLANK_LABELS_COLUMN)
+    ).with_columns(
+        pl.col(_BLANK_LABELS_COLUMN).list.len().cast(pl.Int64).alias(_BLANK_CELLS_COLUMN)
+    )
+    totals = per_record.select(
+        (pl.col(_BLANK_CELLS_COLUMN) > 0).sum().alias("affected_rows"),
+        pl.col(_BLANK_CELLS_COLUMN).sum().alias("blank_cells"),
+    ).row(0)
+    affected_rows, blank_cells = int(totals[0]), int(totals[1])
+    if affected_rows == 0 and blank_cells == 0:
+        return None
+    labelled = per_record.select(
+        pl.col(_BLANK_LABELS_COLUMN).explode().alias("header")
+    ).filter(pl.col("header").str.len_chars() > 0)
+    per_column = (
+        labelled.group_by("header")
+        .len(name="count")
+        .sort(["count", "header"], descending=[True, False])
+        .rows()
+    )
+    samples = (
+        per_record.filter(pl.col(_BLANK_CELLS_COLUMN) > 0)
+        .sort(_BLANK_ORDINAL_PREFIX)
+        .head(BLANK_SAMPLES_MAX)
+        .select(_BLANK_ORDINAL_PREFIX, _BLANK_LABELS_COLUMN)
+        .rows()
+    )
+    distinct_columns = int(labelled.select(pl.col("header").n_unique()).item())
+    return BlankNumericCellDiagnostics(
+        affected_rows=affected_rows,
+        blank_cells=blank_cells,
+        columns=tuple(
+            BlankNumericCellColumn(header=bounded_header(header), count=count)
+            for header, count in per_column[:BLANK_COLUMNS_MAX]
+        ),
+        samples=tuple(
+            BlankNumericCellSample(
+                record_ordinal=ordinal,
+                columns=tuple(bounded_header(label) for label in record_labels),
+            )
+            for ordinal, record_labels in samples
+        ),
+        details_truncated=distinct_columns > BLANK_COLUMNS_MAX
+        or affected_rows > BLANK_SAMPLES_MAX,
+    )
 
 
 def _count_column(name: str) -> str:
@@ -383,7 +537,21 @@ def prepare_batch(
             has_header=True,
         )
         expanded_total += expanded
+        try:
+            # The blank evidence reads every record of the source, so a record
+            # the processor later drops still reports what its cells carried.
+            evidence = _blank_evidence(source, definition.processing)
+        except (pl.exceptions.PolarsError, ValueError) as exc:
+            raise AppException(
+                code=ErrorCode.VALIDATION_ERROR, detail="Invalid managed source values"
+            ) from exc
         source_rows = _count(source, settings.chunk_rows)
+        if len(evidence) != source_rows:
+            raise AppException(
+                code=ErrorCode.VALIDATION_ERROR,
+                detail="Managed source batch boundaries do not cover every record",
+            )
+        diagnostics = _blank_diagnostics(evidence, definition.processing)
         try:
             canonical = processor(source)
         except (pl.exceptions.PolarsError, ValueError) as exc:
@@ -419,6 +587,7 @@ def prepare_batch(
                 expanded_bytes=expanded,
                 intermediate_bytes=budget.bytes - before_bytes,
                 counts=counts,
+                blank_numeric_cells=diagnostics,
             ),
         )
         members.append(member)
@@ -555,3 +724,4 @@ def iter_prepared_graph_chunks(
                             )
             finally:
                 iterator.close()
+

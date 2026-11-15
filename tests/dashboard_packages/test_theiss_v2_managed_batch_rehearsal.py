@@ -610,6 +610,7 @@ async def test_two_distinct_members_publish(
     without ingesting anything would fail here.
     """
     from mkobi.db.models.ingestion_batch import IngestionBatchMember
+    from mkobi.models.ingestion_batch import member_counts_of
 
     rehearsed = shared_observation.observed
     first = rehearsed.first
@@ -629,8 +630,12 @@ async def test_two_distinct_members_publish(
     assert sorted(member.status.value for member in members) == ["completed", "completed"]
     # Each member file carries both dates of the round, so each contributed two
     # eligible rows; a member that was declared but never uploaded counts zero.
+    # The stored payload is the preparation object (row accounting plus its
+    # blank-cell diagnostics), so the counts are read through the same seam the
+    # batch status uses.
+    counts = [member_counts_of(member.counts) for member in members]
     assert sorted(
-        int((member.counts or {}).get("eligible_rows", 0)) for member in members
+        item.eligible_rows if item is not None else 0 for item in counts
     ) == [2, 2], "each member carries both dates of the round"
     assert {member.filename for member in members} == {
         rehearsal.MEMBER_ONE[0], rehearsal.MEMBER_TWO[0],
