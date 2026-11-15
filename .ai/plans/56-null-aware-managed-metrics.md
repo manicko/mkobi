@@ -37,7 +37,7 @@ Status legend: `pending` = startable now, `blocked` = gated by an upstream task,
 
 | Task | Title | Status | Owner agent (first round) | Commit |
 |---|---|---|---|---|
-| 123 | Normalize declared numeric blanks as null | pending | Implementor (DeepSeek V4.1 Flash), Planner-specified | — |
+| 123 | Normalize declared numeric blanks as null | **done** | Implementor (DeepSeek V4.1 Flash), Planner-specified | `39aa86aa` + `ee00500c` (rehearsal) |
 | 124 | Preserve null measures and observation counts through publication | blocked (by 123) | Implementor, Planner-specified | — |
 | 125 | Report structured numeric-blank diagnostics in batch status | blocked (by 124) | Implementor, Planner-specified | — |
 | 126 | Show numeric-blank notices from batch status | pending | Implementor (inline verify; no Planner) | — |
@@ -443,3 +443,35 @@ adding coverage should be carried outside the versioned snapshot instead of bump
 No such consumer was found by the audit, so no Researcher round is scheduled now.
 
 — Planner
+
+---
+
+## 12. Progress log (Tech Lead)
+
+### 2026-11-15 — Task 123 DONE
+
+- Commits: `39aa86aa` (product) and `ee00500c` (rollback rehearsal realignment).
+- Delivered as decided in §4a: fixed `(theiss_v1, version)` dispatch, `prepare_source` v1
+  untouched, `prepare_source_v2` with schema-driven numeric fields and separator, leaf
+  module `theiss/numeric_input.py` (`numeric_fields` / `is_blank_numeric` /
+  `parse_decimal`), `PackageProcessorContract` + `PackageProcessorVersion` /
+  `PackageSemanticTag` StrEnums, `manifest.processor_version` 1 → 2.
+- Blocker found and closed: the 078/079 rollback rehearsal encoded the superseded
+  "presentation-only upgrade" premise and therefore failed on the new data fence. The
+  Implementor's HOLD offered (A) re-scope or (B) retire. **Tech Lead chose (A)**: the
+  rehearsal now proves the unacknowledged apply is refused (422), the acknowledged apply
+  moves the data contract and bumps `reset_epoch`, the pre-reset read returns the 409
+  `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` fence, and the documented reset/re-import
+  (`DELETE /dashboards/{id}/data`) restores a readable census. The fence assertions were
+  not weakened.
+- Verification: `tests/dashboard_packages` 1364 passed / 3 skipped / 0 errors
+  (previously 1351 + 11 errors); targeted suite 461 passed / 3 skipped; ruff clean;
+  mypy clean on the changed packages.
+- Consequence carried forward: every v1↔v2 package transition is data-invalidating. Tasks
+  124–128 must not assume ack-free transitions, and 129 must re-run its live harness
+  against the null-aware candidate.
+- Hand-off signatures for downstream tasks: `numeric_fields(processing)` and
+  `is_blank_numeric(token, separator)` from `theiss/numeric_input.py` (125),
+  `get_preprocessor(key, version)`, `processor_contract(key, version)` (124 wiring).
+
+— Tech Lead

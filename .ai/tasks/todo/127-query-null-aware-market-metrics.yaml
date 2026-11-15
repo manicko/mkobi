@@ -1,0 +1,16 @@
+id: '127'
+title: Query observed metrics and report coverage
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['124']
+depends_on: ['124']
+priority: high
+source_reference: .ai/plans/codex/55-managed-import-blank-cells.md
+files:
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+  - path: src/mkobi/services/dashboard_query_service.py
+  - path: src/mkobi/models/dashboard_query.py
+acceptance_criteria:
+  - Apply the documented coverage rules to scoped volumes and shares, ranks, Others, duration ratios and scatter. Exclude missing numeric dimensions only from calculations that require them, preserve explicit zero, and keep legacy results stable for legacy bindings.
+  - Prove the public query response for no observations, incomplete coverage, jointly observed pair ratios, missing numeric chart dimensions, and weeks with observed zero versus all missing. Supply one reusable coverage response shape for charts and exporters.

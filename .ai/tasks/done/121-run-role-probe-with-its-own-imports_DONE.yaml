@@ -1,0 +1,94 @@
+id: '121'
+title: Run the role parity probe with its own imports
+roadmap_milestone: B07
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: ['076', '120']
+source_reference: .ai/plans/codex/49-b07-approval-readiness.md
+source_section: Role parity failure review
+description: The API and worker staging handshake calls time.monotonic and time.sleep, but the standalone role script does not import time. The test helper injects the missing name and hides the crash.
+files:
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+    targets: [ROLE_SCRIPT]
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+    targets: [_handshake_function]
+changes:
+  - Import time in the executable role script. Derive the handshake test namespace from the role script's actual imports without supplying missing globals from the test.
+  - Keep the emitted command, parity criteria, resource digests, migration check, cleanup and deadlines intact.
+acceptance_criteria:
+  - Prove the regression fails when time is removed from the role script. Both roles exchange the expected challenge and response with the production script imports and a bounded wait.
+  - Run the Linux installed-verifier tests. Record the negative control and the passing pair. Supply evidence to reopen 046 without running the approved candidate parity gate under this task.
+codex_review:
+  verdict: accepted
+  verifier_sha256: 9cbac47c3e4f9913ce8ab32d13d9a5e0b9e68fb0aad007e6a5bc2818ae2cba6c
+  evidence: .ai/plans/codex/49-b07-approval-readiness.md#role-parity-failure-review
+  checks: DeepSeek ran the Linux verifier suite (236 passed). Codex independently passed 16 handshake and staging cases and reproduced NameError after removing the script import in memory.
+
+# --- Results for Codex review (task 121) --------------------------------------
+# Appended by DeepSeek V4.1 Flash (implementor). All content above is preserved
+# unchanged. 121 stays in .ai/tasks/todo/; no task moved, no roadmap edited, no
+# commit made. Scope was the H1 follow-up only: the two named files.
+results:
+  outcome: implemented
+  scope: >-
+    H1 follow-up #1: add time to ROLE_SCRIPT's imports AND remove the masking
+    exec("import ..., time, ...") from _handshake_function. No production code,
+    no candidate image, no 046 run.
+  changed_paths:
+    - path: tests/dashboard_packages/theiss_installed_release_check.py
+      symbol: ROLE_SCRIPT
+      change: >-
+        Import line is now "import hashlib, json, os, subprocess, sys, time, uuid"
+        (added time). No other line of the script changed; the emitted command,
+        parity criteria, resource digests, migration check, cleanup and deadlines
+        are intact.
+    - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+      symbol: _handshake_function
+      change: >-
+        The namespace is exec'd from the role script's own import block
+        (source[:source.index("\ndef ")]) instead of the test-supplied
+        exec("import hashlib, os, time, uuid" + ...). The executable script's
+        imports are now the single source of truth, so a missing import fails the
+        test exactly as it fails in the container.
+  preserved:
+    - >-
+      Other participants' working-tree changes (29, 49, theiss-roadmap, 045, 120,
+      046) were left untouched; this task's diff is exactly the two named files.
+  negative_control:
+    method: Removed time from ROLE_SCRIPT's import line; reran the handshake tests.
+    command: >-
+      .\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_installed_release_check.py
+      -k "handoff or stale_challenge or shared_pair or shared_root" -v --no-cov
+    platform: linux -- Python 3.12.15 (test-app container)
+    result: 4 failed, 4 passed, 2 warnings
+    failures:
+      - test_two_volumes_never_complete_the_handoff -> "NameError: name 'time' is not defined"
+      - test_one_volume_completes_and_cleans_the_handoff -> "NameError: name 'time' is not defined"
+      - test_a_stale_challenge_from_a_prior_run_cannot_pass -> "NameError: name 'time' is not defined"
+      - test_the_operator_path_completes_the_real_pair_on_one_shared_root -> parity_failed, reasons ['probe_refused'], api+worker "NameError: name 'time' is not defined"
+    note: >-
+      Proves the regression fails when time is removed: the test no longer masks
+      the missing import. Reverted the temporary removal afterwards.
+  positive_pair:
+    command: >-
+      .\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_installed_release_check.py
+      -k "handoff or challenge or shared_root" -v --no-cov
+    result: 12 passed, 225 deselected in 3.32s
+    note: >-
+      Both roles exchange the expected challenge and response under the production
+      script's own imports and a bounded wait (fixture bound MKOBI_STAGING_WAIT_S=0.2s;
+      production default 60s).
+  linux_verifier_suite:
+    command: >-
+      .\Makefile.ps1 test-select tests/dashboard_packages/test_theiss_installed_release_check.py
+      -q --no-cov
+    platform: linux -- Python 3.12.15 (test-app container)
+    result: 236 passed, 1 deselected in 25.28s
+    deselected: the explicit release acceptance test (needs an operator wheelhouse)
+  acceptance_46_note: >-
+    H1 is fixed for a rerun of 046 (add-time + de-mask both done). H2 (the
+    candidate image's CRLF baked resources) is NOT addressed here. 046 was not
+    run and the candidate image was not touched or rebuilt. G-INSTALLED stays
+    blocked pending the rebuilt image and a fresh parity run.

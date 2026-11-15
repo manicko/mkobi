@@ -4,15 +4,16 @@ roadmap_milestone: B07
 type: verification
 executor: DeepSeek V4.1 Flash
 status: blocked
-blocked_by: ['045', '046']
+blocked_by: ['129']
 priority: high
-depends_on: ['044', '045', '046', '064', '073', '080']
+depends_on: ['044', '045', '046', '064', '073', '080', '129']
 verifies: ['043', '044']
 source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
 source_section: Acceptance evidence
 description: Produce the measured evidence Codex needs to approve B07 import bounds.
 verification_steps:
-  - Read the 097 run authorization and the Codex-accepted reports from 045 and 046 for the same candidate. Check the exact candidate, 35 ordered source files, compressed total, content digests, owned report and scratch roots, and finite worker CPU, memory, disk and wall limits. Use the approved inventory even if other gzip files are present.
+  - Use the revised candidate authorized by 129. The intended scope still covers all 35 members.
+  - Read the 129 run authorization and the new wheel and role parity reports for the same candidate. Check the exact candidate, 35 ordered source files, compressed total, content digests, owned report and scratch roots, and finite worker CPU, memory, disk and wall limits. Use the approved inventory even if other gzip files are present.
   - Run the 044 sizing command with the accepted 061–064, 072–073 and 080 protections in the pinned isolated worker runtime, with read-only inputs and without network or publication. Record the observed envelope, process RSS, cgroup memory high-water and scratch backing against the approved settings and quotas. On any cap hit stop and report the phase, bounded counters and cleanup result for Codex review.
   - Verify the complete report reconciles all 35 members and the actual cumulative production charges. Save its SHA-256 and an unsigned decision record mapping observed maxima and totals to the limits listed in plan 29. Identify any ingress, staging, worker or timeout constraints and give Codex the evidence required to choose explicit headroom.
 pass_criteria:
@@ -220,8 +221,9 @@ verification_blocked_correction:
         Re-supply members 8-13 with the blank rating cells filled, or exclude them
         from the authorized inventory.
       effect: >-
-        047 reruns UNCHANGED with the same manifest, envelope, wheel and worker
-        image; no production code changes.
+        047 keeps the same envelope, wheel and worker image after Codex approves a
+        new manifest with refreshed member bytes, digests and inventory identity.
+        An approved exclusion also changes the measured scope and acceptance criteria.
       needs: 'Codex authorization to change the approved inputs'
       recommended: true
     A2_declare_an_explicit_retained_null_policy:
@@ -275,9 +277,7 @@ verification_blocked_correction:
     report_path: .ai/tmp/theiss-b07/d28dc1a3/sizing-20261115T083238Z/evidence/theiss-b07-d28dc1a3-3c4445dff028/sizing-evidence.json
     report_sha256: 2f8453e415c4ed00aa360e93591fdc2fc3673a22b970a8aa1239d50ac03ed73b
     run_record: .ai/tmp/theiss-b07/d28dc1a3/sizing-20261115T083238Z/run-record.md
-    run_record_note: >-
-      The run record still carries the superseded comma-root-cause narrative and
-      should be read together with this correction block.
+    run_record_note: The correction at the top of the run record supersedes the original diagnosis.
   consumer_note: >-
     098 must not consume this run. There is no measured 35-member report, so no
     sizing decision can be made from this evidence.

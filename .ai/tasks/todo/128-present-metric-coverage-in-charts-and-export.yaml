@@ -1,0 +1,16 @@
+id: '128'
+title: Present metric coverage in charts, PNG and PDF
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: blocked
+blocked_by: ['127']
+depends_on: ['127']
+priority: high
+source_reference: .ai/plans/codex/55-managed-import-blank-cells.md
+files:
+  - path: frontend/src/shared/types/managedDashboard.types.ts
+  - path: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+  - path: frontend/src/features/dashboards/model/managedDashboardExportSnapshot.ts
+acceptance_criteria:
+  - Consume the API coverage in the shared presentation and callable export path. Distinguish observed zero, partial coverage and unavailable data without extra queries. Preserve coverage in the artifact context or metadata as appropriate.
+  - Cover older responses, all-missing and mixed fixtures, and both export formats. Review snapshot compatibility before changing its schema. Supply focused UI and export tests with the visible evidence needed for candidate review.

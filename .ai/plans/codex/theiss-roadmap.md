@@ -2,7 +2,7 @@
 
 Codex owns this roadmap and the supporting plans in this folder. Agent batch plans and research live in the parent planning directory.
 
-**88% accepted · 14 of 16 milestones · Reviewed 2026-11-14**
+**87.5% accepted · 14 of 16 milestones · Reviewed 2026-11-15**
 
 Count each milestone once Codex accepts its outcome. **In progress** means verification has started. **Pending** means the next action is ready. **Blocked** identifies the prerequisite holding up acceptance. The [active YAML queue](../../tasks/todo/) owns individual task status and dependencies.
 
@@ -22,28 +22,37 @@ Count each milestone once Codex accepts its outcome. **In progress** means verif
 | `DV2-4` · PNG and full-dashboard PDF | Accepted | Task 119 and `G-EXPORT` passed on `d28dc1a3`. [Evidence](48-theiss-browser-handoff-acceptance.md#task-119-acceptance-and-integrated-candidate) | — |
 | `B06` · Batch upload and reset | Accepted | 117 and 118 passed. Live reset suppressed a delayed chart response and `G-PRESENTATION` is satisfied (`G-BATCH-ACCEPT`). [Evidence](48-theiss-browser-handoff-acceptance.md#rail-acceptance-on-76f07579) | — |
 | `DV2-5` · Integrated candidate and rollback | Accepted | Codex reconciled the accepted browser and batch evidence with the export retest and a rollback replay on the pinned `d28dc1a3` production image. [Evidence](48-theiss-browser-handoff-acceptance.md#task-119-acceptance-and-integrated-candidate) | — |
-| `B07` · Installed candidate, sizing and real-data release | In progress | 097 approved the isolated candidate. DeepSeek owns 045, then 046 and 047 as their evidence becomes available. Codex reviews the reports and owns 098 for 028. [Authorization](49-b07-approval-readiness.md#approved-b07-verification-run) | [045](../../tasks/todo/045-verify-candidate-offline-wheel.yaml), [046](../../tasks/todo/046-verify-b07-api-worker-parity.yaml), [047](../../tasks/todo/047-measure-theiss-sizing-inventory.yaml), [098](../../tasks/todo/098-approve-measured-import-bounds.yaml), [028](../../tasks/todo/028-apply-approved-import-bounds.yaml) |
+| `B07` · Installed candidate, sizing and real-data release | In progress | Declared numeric blanks become null with a warning. DeepSeek can start 123 and 126. Codex requalifies the revised candidate in 129 before 047 reruns. [Plan](55-managed-import-blank-cells.md) | [123](../../tasks/todo/123-normalize-managed-csv-blanks.yaml), [124](../../tasks/todo/124-preserve-null-aggregate-coverage.yaml), [125](../../tasks/todo/125-expose-managed-blank-diagnostics.yaml), [126](../../tasks/todo/126-show-managed-blank-cell-notice.yaml), [127](../../tasks/todo/127-query-null-aware-market-metrics.yaml), [128](../../tasks/todo/128-present-metric-coverage-in-charts-and-export.yaml), [129](../../tasks/todo/129-requalify-null-aware-b07-candidate.yaml), [047](../../tasks/todo/047-measure-theiss-sizing-inventory.yaml), [098](../../tasks/todo/098-approve-measured-import-bounds.yaml), [028](../../tasks/todo/028-apply-approved-import-bounds.yaml) |
 | `D01/V01` · Release documentation and final acceptance | Blocked | 059 passed on `a911e54b`. Update release documentation after `G-REAL-DATA` and perform final review. [059 evidence](../../tasks/done/059-verify-residual-quality-gates_DONE.yaml) | — |
 
 ## Release dependencies
 
 Arrows run from prerequisite to dependent. Solid arrows show task dependencies. Dashed arrows show dependencies involving roadmap gates. DeepSeek means DeepSeek V4.1 Flash.
 
-The graph shows remaining work. Presentation, V1, batch acceptance, export and integrated acceptance are closed. Task 097 used the integrated verdict to approve the B07 candidate and release 045.
+Tasks 045 and 046 closed `G-INSTALLED` for the earlier candidate. Task 129 obtains new evidence for the revised import behavior.
 
 ```mermaid
 flowchart TD
-    T045["045 · Verify offline wheel<br/>DeepSeek · In progress"]
-    T046["046 · Verify API and worker parity<br/>DeepSeek · Blocked"]
+    T123["123 · Numeric blank parser<br/>DeepSeek · Ready"]
+    T124["124 · Aggregate coverage<br/>DeepSeek · Blocked"]
+    T125["125 · Warning API<br/>DeepSeek · Blocked"]
+    T126["126 · Upload warning<br/>DeepSeek · Ready"]
+    T127["127 · Query coverage<br/>DeepSeek · Blocked"]
+    T128["128 · Charts and exports<br/>DeepSeek · Blocked"]
+    T129["129 · Requalify candidate<br/>Codex · Blocked"]
     T047["047 · Measure 35-file inventory<br/>DeepSeek · Blocked"]
     T098["098 · Approve import bounds<br/>Codex · Blocked"]
     T028["028 · Apply import bounds<br/>DeepSeek · Blocked"]
     R["G-REAL-DATA · Real import acceptance<br/>Codex · Blocked"]
     F["D01/V01 · Release documentation and final acceptance<br/>Docs specialist and Validator support Codex · Blocked"]
 
-    T045 --> T046
-    T045 --> T047
-    T046 --> T047
+    T123 --> T124
+    T124 --> T125
+    T124 --> T127 --> T128
+    T125 --> T129
+    T126 --> T129
+    T128 --> T129
+    T129 --> T047
     T047 --> T098
     T098 --> T028
     T028 -.-> R
@@ -52,11 +61,11 @@ flowchart TD
 
 ## Current work
 
-- **Latest release review** · Codex independently accepted 119, `G-EXPORT`, `DV2-5` and 097. [119 record](../../tasks/done/119-preserve-selected-export-labels_DONE.yaml), [097 record](../../tasks/done/097-approve-b07-verification-candidate_DONE.yaml)
-- **Release sequence** · DeepSeek started 045. Codex checks the wheel report before opening 046, then checks both reports before opening 047. Codex owns 098 and verifies the resolved configuration after 028. [Candidate authorization](49-b07-approval-readiness.md#approved-b07-verification-run)
+- **Latest release review** · The approved rule accepts blank cells in declared numeric columns independent of header names and row values. The 35 input files are still the sizing target. [Plan](55-managed-import-blank-cells.md)
+- **Release sequence** · DeepSeek implements the numeric policy. Codex qualifies the revised candidate and authorizes 047. Codex reviews the complete sizing report in 098 before releasing 028.
 - **059 complete** · Two full backend runs passed 3,170 tests each with 13 skips. Three full frontend runs passed 1,182 tests each on `a911e54b`. The new test-improvement work can use this revision as a baseline and record fresh evidence for any changed runner or test scope. [059 evidence](../../tasks/done/059-verify-residual-quality-gates_DONE.yaml)
 - **Owners** · DeepSeek V4.1 Flash executes scoped YAML tasks. Codex owns browser checks, gate decisions and roadmap updates. The docs specialist and independent Validator support D01/V01. [Earlier agent work](26-theiss-dashboard-design-v2-execution.md#agent-ownership)
-- **Forecast.** The next checkpoint is the offline wheel report from 045. A release date depends on role parity, the first complete sizing run and the authorized real-data window.
+- **Forecast.** The next checkpoint is the parser and upload notice. Release timing depends on candidate verification and the first complete sizing and real-data runs.
 
 ## Repository test workflow
 

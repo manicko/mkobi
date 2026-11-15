@@ -1,0 +1,15 @@
+id: '129'
+title: Requalify the null-aware B07 candidate
+roadmap_milestone: B07
+type: verification
+executor: Codex
+status: blocked
+blocked_by: ['125', '126', '128']
+depends_on: ['125', '126', '128']
+priority: high
+source_reference: .ai/plans/codex/55-managed-import-blank-cells.md
+verification_steps:
+  - Exercise the synthetic import through API and UI, check persisted warning, nullable aggregates, dashboards and exports, and verify old binding and queued batch fences. Confirm the activation plan preserves existing published data until an authorized reset or re-import.
+  - Pin one exact source, lock and role image. Reuse the 045 offline wheel and 046 role parity procedures with new evidence for that candidate. Reconcile the existing 35-member read-only inventory and issue revised sizing authorization.
+pass_criteria:
+  - New candidate identity, matching installed evidence, and the full inventory authorization are recorded before 047 reruns. Earlier 045 and 046 records remain attributable to the old candidate.
