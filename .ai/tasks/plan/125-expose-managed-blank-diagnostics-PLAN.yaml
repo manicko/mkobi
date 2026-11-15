@@ -1,0 +1,103 @@
+id: '125-plan'
+title: "PLAN — 125 Report structured numeric-blank diagnostics in batch status"
+status: planning
+priority: high
+depends_on: ['124']
+original_task: .ai/tasks/todo/125-expose-managed-blank-diagnostics.yaml
+source_reference: .ai/plans/56-null-aware-managed-metrics.md
+roadmap_milestone: B07
+
+# Planning addendum. Does NOT restate or alter the original 125 text.
+
+architecture_decisions:
+  - "Persistence: REUSE the existing ingestion_batch_members.counts JSONB. No new column. No Alembic migration."
+  - "Persisted shape: one object {counts: <BatchCounts>, blank_numeric_cells: <object>|null} in the same JSONB blob."
+  - "Read path must accept BOTH the legacy bare-BatchCounts payload and the new wrapper (older stored batches)."
+  - "blank_numeric_cells counters are SEPARATE from BatchCounts; the invariant eligible_rows + excluded_rows == source_rows is untouched."
+  - "Count blanks across ALL parsed data records incl. eligibility-skipped ones, using one-based record ordinals excluding the header."
+  - "Caps: columns <= 50, samples <= 3 records per member; exact totals retained when details_truncated."
+  - "Only header names and record numbers are exposed; never raw cell values or local paths."
+
+code_units:
+  - file: src/mkobi/data/processing/package_batch.py
+    units:
+      - type: function
+        name: _blank_diagnostics
+        role: "Compute bounded diagnostics during the existing counting/prepare pass using 123's numeric_input predicate over original record ordinals."
+      - type: function
+        name: prepare_batch
+        role: "Attach blank_numeric_cells into the member preparation payload."
+    constraints:
+      - "Do NOT duplicate the predicate: import it from theiss.numeric_input (123's seam)."
+      - "Must include eligibility-skipped records (predicate runs before eligibility filtering)."
+
+  - file: src/mkobi/models/ingestion_batch.py
+    units:
+      - type: class
+        name: BlankNumericCellColumn
+        role: "{header, count} with a bounded label."
+      - type: class
+        name: BlankNumericCellSample
+        role: "{record_number, headers} — no cell values."
+      - type: class
+        name: BlankNumericCellDiagnostics
+        role: "affected_rows, blank_cells, columns[], samples[], details_truncated."
+      - type: class
+        name: MemberPreparationCounts
+        role: "Wrapper {counts: BatchCounts, blank_numeric_cells: ... | None} for the persisted JSONB and the status projection."
+      - type: class
+        name: BatchPreparation
+        role: "Carry the wrapped counts payload (or a sibling optional field)."
+      - type: class
+        name: BatchMemberStatus
+        role: "Add optional blank_numeric_cells for the API projection."
+    constraints:
+      - "All new models extra=forbid, strict Pydantic (rules 10,11)."
+
+  - file: src/mkobi/db/repositories/ingestion_batch_repo.py
+    units:
+      - type: method
+        name: record_prepared_member
+        role: "Persist the wrapped JSONB payload into the existing counts column."
+      - type: method
+        name: _invalidate_outputs
+        role: "Continue nulling counts on invalidation (diagnostics follow the same lifecycle)."
+    constraints:
+      - "No schema change: no migration."
+
+  - file: src/mkobi/services/ingestion_batch_service.py
+    units:
+      - type: method
+        name: status
+        role: "Project blank_numeric_cells into BatchMemberStatus, tolerating the legacy bare-counts payload."
+    constraints:
+      - "OpenAPI derives the new optional field automatically; no route change."
+
+sequencing:
+  - "1. models.py: diagnostics + wrapper models."
+  - "2. package_batch.py: compute diagnostics in the counting pass."
+  - "3. repo: persist wrapped payload."
+  - "4. service.status: tolerant projection."
+  - "5. tests."
+
+constraints:
+  - "Follows 124 in the same files (package_batch.py, models/ingestion_batch.py); do not run concurrently with 124."
+  - "Bounded output only — exact totals do not imply unbounded samples."
+  - "English only; no print()."
+
+interaction_tests:
+  - "Exact totals with truncated samples: >50 columns and >3 records -> totals exact, details_truncated true, caps enforced."
+  - "Quoted multiline CSV -> correct one-based record ordinals."
+  - "Multiple blanks on one record counted once per record and per cell."
+  - "Eligibility-skipped records included."
+  - "Older stored batches (legacy counts payload) project without error."
+  - "Authorization: a non-owner cannot read batch status."
+  - "No sample cell values or local paths in the response."
+  - "Diagnostics survive a status refresh and terminal publication."
+  - "BatchCounts invariant still holds alongside diagnostics."
+
+forbidden_tests:
+  - "No test asserting an internal JSONB key layout as an implementation detail beyond the public shape."
+  - "No test asserting a Pydantic field default in isolation."
+
+verification: INLINE after 124; container-backed pytest via .\Makefile.ps1 test-select.

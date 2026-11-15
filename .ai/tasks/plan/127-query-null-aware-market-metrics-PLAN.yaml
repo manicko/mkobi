@@ -1,0 +1,84 @@
+id: '127-plan'
+title: "PLAN — 127 Query observed metrics and report coverage"
+status: planning
+priority: high
+depends_on: ['124']
+original_task: .ai/tasks/todo/127-query-null-aware-market-metrics.yaml
+source_reference: .ai/plans/56-null-aware-managed-metrics.md
+roadmap_milestone: B07
+
+# Planning addendum. Does NOT restate or alter the original 127 text.
+
+architecture_decisions:
+  - "Do NOT repurpose CoverageMetadata (date-range OBSERVED_ONLY, already populated + rendered)."
+  - "Add a NEW per-measure contract MeasureCoverage placed per chart as ChartResult.metric_coverage: MeasureCoverage | None."
+  - "CoverageMetadata collision avoided by naming: the existing response-level coverage field is untouched."
+  - "metric_coverage omitted from serialization when absent, using the existing ChartResult wrap serializer pattern."
+  - "Availability: mixed -> observed sums + coverage; all-missing -> unavailable (NO_DATA); explicit zero stays a real 0."
+  - "Rank on observed selected metrics with the full observed market in the denominator incl. Others."
+  - "Duration ratio uses paired observations with existing zero-denominator rules."
+  - "Scatter keeps observed airing weeks incl. zero-rating weeks; rating-per-week uses only weeks with an observed selected rating and reports both counts."
+  - "Legacy binding (no __mkobi_coverage) -> metric_coverage null; legacy results stable."
+
+code_units:
+  - file: src/mkobi/models/dashboard_query.py
+    units:
+      - type: class
+        name: MeasureCoverage
+        role: "Per-measure {observed: int, available: bool} plus per-chart observed_facts and unavailable_reason."
+      - type: class
+        name: ChartResult
+        role: "Add optional metric_coverage; extend serialize_chart to omit when None."
+    constraints:
+      - "Keep QueryContract strictness (extra=forbid, frozen, allow_inf_nan=False)."
+      - "Do not modify CoverageMetadata or DashboardPackageQueryResponse.coverage."
+
+  - file: src/mkobi/db/repositories/dashboard_query_repo.py
+    units:
+      - type: method
+        name: _measure_value
+        role: "Unchanged closed-allowlist read; keep reading the 4 measure keys only."
+      - type: method
+        name: observed_range
+        role: "Unchanged (date-range coverage)."
+      - type: method
+        name: <reductions>
+        role: "annual_totals / annual_shares / weekly_current / profile_segments / duration_family_totals / profile_scatter / scatter_weekly become coverage-aware: read observed counts from __mkobi_coverage."
+    constraints:
+      - "Do not add __mkobi_coverage to _MEASURE_KEYS; read it via an explicit metrics JSONB path."
+
+  - file: src/mkobi/services/dashboard_query_service.py
+    units:
+      - type: method
+        name: _coverage
+        role: "KEEP as date-range CoverageMetadata; do not overload."
+      - type: method
+        name: <chart builders>
+        role: "Compute MeasureCoverage per chart and attach to ChartResult."
+    constraints:
+      - "Legacy rows with no coverage -> metric_coverage None."
+
+sequencing:
+  - "1. models/dashboard_query.py MeasureCoverage + ChartResult field."
+  - "2. repo reductions read observed counts."
+  - "3. service attaches per-chart coverage."
+  - "4. tests."
+
+constraints:
+  - "Legacy results must remain stable for legacy bindings."
+  - "Missing numeric dimension (duration) excluded only from calculations that require it; never treated as zero."
+  - "No migration."
+
+interaction_tests:
+  - "No observations -> chart metric_coverage unavailable; explicit zero preserved."
+  - "Incomplete coverage -> observed values summed, coverage reported."
+  - "Jointly observed pair ratio uses paired observations; zero-denominator rules unchanged."
+  - "Missing duration dimension -> row kept for other charts; reduced coverage exposed; not zero."
+  - "Observed-zero week vs all-missing week distinguished."
+  - "Legacy binding -> metric_coverage null; legacy results stable."
+
+forbidden_tests:
+  - "No test asserting the internal SQL shape."
+  - "No test asserting a dataclass field in isolation."
+
+verification: separate milestone Validator review (invasive reductions). Container-backed pytest via .\Makefile.ps1 test-select.

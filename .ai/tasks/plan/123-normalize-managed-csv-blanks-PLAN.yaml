@@ -1,0 +1,100 @@
+id: '123-plan'
+title: "PLAN — 123 Normalize declared numeric blanks as null"
+status: planning
+priority: high
+depends_on: []
+original_task: .ai/tasks/todo/123-normalize-managed-csv-blanks.yaml
+source_reference: .ai/plans/56-null-aware-managed-metrics.md
+roadmap_milestone: B07
+
+# Planning addendum. Does NOT restate or alter the original task text; it refines
+# 123 into semantic code units with sequencing, constraints and interaction tests.
+# The original 123 YAML remains authoritative for scope and acceptance.
+
+architecture_decisions:
+  - "Processor contract: keep key theiss_v1; add version 2 on the same key. processor_version bump (1 -> 2) in manifest.json is the single switch."
+  - "get_preprocessor(key, version) becomes an explicit version dispatch table; (theiss_v1,1) -> existing prepare_source unchanged; (theiss_v1,2) -> new blank-normalizing callable."
+  - "data_contract_fingerprint already folds processor + processor_version; no fingerprint code change."
+  - "Shared seam lives in a leaf module theiss/numeric_input.py with NO import of data/processing or workers, so 125 can reuse it."
+  - "Numeric fields are schema-driven (processing.fields where parser == PackageParser.DECIMAL), not the hard-coded _numeric_fields() list."
+  - "decimal_separator is read from processing.decimal_separator, not a literal comma."
+
+code_units:
+  - file: src/mkobi/dashboard_packages/theiss/numeric_input.py
+    new: true
+    units:
+      - type: function
+        name: numeric_fields
+        role: "Return canonical decimal field names from the package processing definition (parser == DECIMAL)."
+      - type: function
+        name: is_blank_numeric
+        role: "Single blank predicate: empty or whitespace-only token after strip. Shared by parsing and 125 diagnostics."
+      - type: function
+        name: parse_decimal
+        role: "Canonical parse using the package decimal separator; returns None for blank, raises for nonblank-invalid."
+    constraints:
+      - "Leaf module: must not import mkobi.data.processing.package_batch or mkobi.workers.*."
+
+  - file: src/mkobi/dashboard_packages/models.py
+    units:
+      - type: class
+        name: PackageProcessorVersion
+        role: "Declarative enum/record of supported processor versions and their semantics tag."
+    constraints:
+      - "StrEnum for the version set (AGENTS.md rule 10); strict Pydantic for any record (rule 11)."
+      - "Do not introduce a plugin loader; registry stays a fixed trusted table."
+
+  - file: src/mkobi/dashboard_packages/registry.py
+    units:
+      - type: function
+        name: get_preprocessor
+        role: "Dispatch (theiss_v1,1) and (theiss_v1,2); continue refusing unknown keys/versions."
+    constraints:
+      - "Preserve the current ValueError contract for unknown key/version."
+
+  - file: src/mkobi/dashboard_packages/theiss/preprocessing.py
+    units:
+      - type: function
+        name: prepare_source
+        role: "KEEP v1 behavior byte-for-byte unchanged."
+      - type: function
+        name: prepare_source_v2
+        role: "v2 path: reuse eligibility/text/date rules; numeric columns use numeric_input (blank -> null); drop raise-on-blank for numeric only."
+    constraints:
+      - "v2 must not change text/date/eligibility/required-header behavior."
+      - "Decimal separator from package; header rename changes mapping only."
+
+  - file: src/mkobi/dashboard_packages/theiss/manifest.json
+    units:
+      - type: config_key
+        name: processor_version
+        role: "Bump 1 -> 2 to select the v2 contract and change the fingerprint."
+
+sequencing:
+  - "1. numeric_input.py leaf module (functions + unit-level behavior)."
+  - "2. models.py processor-version record."
+  - "3. registry.py dispatch table serving both versions."
+  - "4. preprocessing.py v2 callable reusing numeric_input."
+  - "5. manifest.json processor_version = 2."
+  - "6. tests + fingerprint/retention assertions."
+
+constraints:
+  - "No worker integration here (deferred to 124): prepare_source_v2 is exposed but the running manifest switch is exercised when 124 lands."
+  - "Do not edit v1 behavior. Rule: production code is king; do not distort v1 for tests."
+  - "No DB migration: JSON resources + Python only."
+  - "English only; no print(); no new abstractions beyond the fixed registry table (rules 5,7,12)."
+
+interaction_tests:
+  - "Blank vs quoted-whitespace vs explicit zero vs invalid-nonblank for each declared decimal field: null / null / 0.0 / raise."
+  - "Renamed numeric header: mapping-only change preserves canonical output."
+  - "Arbitrary ad types and unrelated text columns: unchanged rules."
+  - "Decimal separator honored from the package schema."
+  - "v1-behavior regression: (theiss_v1,1) still refuses blank numeric cells."
+  - "Fingerprint differs between (theiss_v1,1) and (theiss_v1,2); a v1 binding is refused against a v2 definition and vice versa."
+
+forbidden_tests:
+  - "No test asserting a StrEnum member .value."
+  - "No test asserting a Pydantic field type or that a helper exists."
+  - "No test that only asserts get_preprocessor returns its input."
+
+verification: INLINE — host-runnable pytest on tests/dashboard_packages/test_theiss_preprocessing.py plus the existing barrier regression test.

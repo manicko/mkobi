@@ -1,0 +1,88 @@
+id: '124-plan'
+title: "PLAN — 124 Preserve null measures and observation counts through publication"
+status: planning
+priority: high
+depends_on: ['123']
+original_task: .ai/tasks/todo/124-preserve-null-aggregate-coverage.yaml
+source_reference: .ai/plans/56-null-aware-managed-metrics.md
+roadmap_milestone: B07
+
+# Planning addendum. Does NOT restate or alter the original 124 text.
+
+architecture_decisions:
+  - "Null-preserving primitive: _group aggregates sum AND count per measure, then nulls the sum where count == 0 (fixes all-null -> 0.0)."
+  - "_write_parts guard relaxed to (is_null() | is_finite()) per measure; still refuses NaN/inf with VALIDATION_ERROR."
+  - "PreparedAggregateRecord.metrics widened to dict[str, float | None]; allow_inf_nan=False kept; float() hard cast removed in iter_prepared_graph_chunks."
+  - "Coverage lives INSIDE the same metrics JSONB under reserved key __mkobi_coverage (proposal-only in plan 55; introduced here)."
+  - "Measure reads are unaffected: dashboard_query_repo._MEASURE_KEYS is a closed frozenset; __mkobi_ prefix cannot equal a LocalId measure id."
+  - "Coverage built per member and ADDED during the global merge; carried as extra Parquet columns then lifted into the reserved key."
+  - "Legacy rows (no coverage key) remain valid and are read as legacy/not-fully-observed; no backfill, no migration."
+  - "observation counts live in the aggregation frame/coverage object, NOT in BatchCounts (invariant untouched)."
+
+code_units:
+  - file: src/mkobi/data/processing/package_batch.py
+    units:
+      - type: function
+        name: _group
+        role: "Aggregate per-measure sum + observation count; null the sum when count == 0; accumulate pair joint counts and pair sums."
+      - type: function
+        name: _write_parts
+        role: "Replace unconditional is_finite().all() guard with a null-allowing finite guard."
+      - type: function
+        name: prepare_batch
+        role: "Merge member coverage additively into the global reduction."
+      - type: function
+        name: iter_prepared_graph_chunks
+        role: "Map a present measure through float(); map Polars None through as a real null; lift coverage into __mkobi_coverage."
+    constraints:
+      - "No change to the _Budget caps/fences or the source/excluded/eligible reconciliation."
+      - "BatchCounts invariant must remain valid."
+
+  - file: src/mkobi/models/ingestion_batch.py
+    units:
+      - type: class
+        name: PreparedAggregateRecord
+        role: "metrics: dict[str, float | None]; keep extra=forbid, frozen, allow_inf_nan=False."
+      - type: class
+        name: AggregateCoverage
+        role: "Strict model for the __mkobi_coverage object: eligible_facts, per-measure observed, per-pair joint_observed + pair sums."
+    constraints:
+      - "Coverage model extra=forbid (rule 11)."
+      - "Reserved key is a constant, e.g. __mkobi_coverage."
+
+  - file: src/mkobi/data/storage/manager.py
+    units:
+      - type: function
+        name: save_aggregates
+        role: "Must store nested metric values (null and the coverage object) verbatim, not stringify them. Assert-only: do not change dim canonicalization."
+    constraints:
+      - "Do not canonicalize metrics; only dims are canonicalized (existing behavior)."
+
+sequencing:
+  - "1. models.py: widen PreparedAggregateRecord + add AggregateCoverage."
+  - "2. package_batch.py _group: sum+count primitive."
+  - "3. package_batch.py _write_parts: relax guard."
+  - "4. package_batch.py prepare_batch: additive merge of coverage."
+  - "5. package_batch.py iter_prepared_graph_chunks: null-safe metrics + coverage lift."
+  - "6. storage round-trip assertions + legacy-row tests."
+
+constraints:
+  - "Resolve the _group/float()/PreparedAggregateRecord contract fully before writing the tests (highest-risk step)."
+  - "Old bindings and queued snapshots keep their stored rows untouched."
+  - "No diagnostic API projection here (deferred to 125)."
+  - "No DB migration: JSONB content shape is application-defined."
+
+interaction_tests:
+  - "All-null measure group -> metric null (never 0.0); observation count 0."
+  - "Mixed group -> metric = observed sum; count = observed."
+  - "Explicit zero observed -> metric 0.0; count > 0 (distinct from all-null)."
+  - "Jointly observed raw/standard pair -> joint count <= each marginal; pair sums correct."
+  - "Member -> final merge: coverage counts/sums added correctly."
+  - "DB publication round-trips a null metric and the coverage object verbatim."
+  - "Legacy rows (no coverage key) publish and read unchanged."
+
+forbidden_tests:
+  - "No test asserting an internal column name or a private helper signature."
+  - "No test asserting float-vs-decimal representation of an unchanged finite value."
+
+verification: separate milestone Validator review recommended (highest-risk step). Container-backed pytest via .\Makefile.ps1 test-select.

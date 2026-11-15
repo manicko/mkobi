@@ -1,0 +1,68 @@
+id: '128-plan'
+title: "PLAN — 128 Present metric coverage in charts, PNG and PDF"
+status: planning
+priority: high
+depends_on: ['127']
+original_task: .ai/tasks/todo/128-present-metric-coverage-in-charts-and-export.yaml
+source_reference: .ai/plans/56-null-aware-managed-metrics.md
+roadmap_milestone: B07
+
+# Planning addendum. Does NOT restate or alter the original 128 text.
+
+architecture_decisions:
+  - "Consume 127's ChartResult.metric_coverage in ManagedChartCard and the shared export snapshot."
+  - "Snapshot version is CONDITIONAL: bump MANAGED_EXPORT_SNAPSHOT_VERSION 1 -> 2 (and key -> mkobi.export.snapshot.v2) IFF coverage is embedded in the snapshot; otherwise NO bump."
+  - "Both PNG (iTxt) and PDF (info) encoders import the shared projection; a bump touches both plus the snapshot module together."
+  - "Distinguish observed zero, partial coverage and unavailable without extra queries."
+  - "Older responses (no metric_coverage) render unchanged."
+
+code_units:
+  - file: frontend/src/shared/types/managedDashboard.types.ts
+    units:
+      - type: interface
+        name: MeasureCoverage
+        role: "Mirror of the API MeasureCoverage shape."
+      - type: interface
+        name: ChartResult
+        role: "Add optional metric_coverage."
+
+  - file: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+    units:
+      - type: function
+        name: coverageText
+        role: "Continue the date-range coverage text; add a distinct per-measure completeness indicator (zero/partial/unavailable) without conflating the two."
+
+  - file: frontend/src/features/dashboards/model/managedDashboardExportSnapshot.ts
+    units:
+      - type: config_key
+        name: MANAGED_EXPORT_SNAPSHOT_VERSION
+        role: "Bump conditionally per the decision above."
+      - type: config_key
+        name: MANAGED_EXPORT_SNAPSHOT_KEY
+        role: "Bump conditionally with the version."
+      - type: function
+        name: captureManagedExportSnapshot
+        role: "Carry coverage in the projection only if the snapshot-embedding branch is chosen."
+
+sequencing:
+  - "1. types mirror."
+  - "2. snapshot decision (embed or not) + version bump if embedded."
+  - "3. ManagedChartCard presentation."
+  - "4. PNG/PDF encoder alignment."
+  - "5. tests."
+
+constraints:
+  - "Do homework first: review snapshot compatibility before changing its schema."
+  - "Do not re-declare the projection in the encoders (single source)."
+  - "Rule 18 parity: coverage visible in the UI must be derivable from the API data."
+
+interaction_tests:
+  - "Older response (no metric_coverage) renders unchanged."
+  - "All-missing fixture -> unavailable; mixed fixture -> partial coverage with observed zero distinct."
+  - "Both export formats carry/omit coverage consistently with the chosen snapshot branch; snapshot version consistent."
+
+forbidden_tests:
+  - "No snapshot test that only asserts a constant equals itself."
+  - "No component test asserting CSS classes in isolation."
+
+verification: INLINE — vitest (fe-test) + export tests; container gate for any backend interaction.
