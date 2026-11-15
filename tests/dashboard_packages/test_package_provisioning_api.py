@@ -208,7 +208,7 @@ async def test_http_package_preview_apply_and_noop_serialize_complete_contract(p
             activated["binding"]["data_contract_fingerprint"],
         ) == definition_fingerprints(load_theiss_design_v2())
         assert activated["binding"]["fingerprint"] != V1_THEISS_FINGERPRINTS[0]
-        assert activated["binding"]["data_contract_fingerprint"] == V1_THEISS_FINGERPRINTS[1]
+        assert activated["binding"]["data_contract_fingerprint"] != V1_THEISS_FINGERPRINTS[1]
         assert len(activated["binding"]["runtime_ids"]["graphs"]) == 11
         assert activated["data_state"]["status"] == "empty"
         request = {"dashboard_id": activated["dashboard_id"]}
@@ -243,7 +243,7 @@ def test_package_apply_openapi_exposes_typed_optional_section_heading():
     assert {variant["type"] for variant in heading["anyOf"]} == {"string", "null"}
 
 
-async def test_http_marked_presentation_apply_emits_headings_and_preserves_retained_contract(package_env, monkeypatch):
+async def test_http_marked_presentation_apply_emits_headings_and_invalidates_retained_contract(package_env, monkeypatch):
     maker, actor, service = package_env
     original = await activate(package_env)
     definition = load_theiss_design_v2()
@@ -253,6 +253,7 @@ async def test_http_marked_presentation_apply_emits_headings_and_preserves_retai
     stale = original.binding.model_copy(
         update={
             "version": "1.0.0",
+            "processor_version": 1,
             "fingerprint": V1_THEISS_FINGERPRINTS[0],
             "data_contract_fingerprint": V1_THEISS_FINGERPRINTS[1],
             "definition_revision": original.binding.definition_revision,
@@ -277,18 +278,32 @@ async def test_http_marked_presentation_apply_emits_headings_and_preserves_retai
     app.dependency_overrides[deps.get_current_user_dependency] = lambda: current_user
     app.dependency_overrides[deps.get_managed_dashboard_guard] = lambda: service.guard
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        reply = await client.post("/dashboards/packages/theiss/apply", json={"dashboard_id": str(original.dashboard_id)})
+        # The processor version moves, so the retained contract changes: without
+        # an explicit acknowledgement the apply is refused.
+        refused = await client.post(
+            "/dashboards/packages/theiss/apply",
+            json={"dashboard_id": str(original.dashboard_id)},
+        )
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["code"] == "VALIDATION_ERROR"
+        reply = await client.post(
+            "/dashboards/packages/theiss/apply",
+            json={
+                "dashboard_id": str(original.dashboard_id),
+                "acknowledge_data_invalidation": True,
+            },
+        )
     assert reply.status_code == 200, reply.text
     applied = reply.json()
     binding = applied["binding"]
     assert applied["changed"] is True
     assert (binding["fingerprint"], binding["data_contract_fingerprint"]) == definition_fingerprints(definition)
     assert binding["fingerprint"] != V1_THEISS_FINGERPRINTS[0]
-    assert binding["data_contract_fingerprint"] == V1_THEISS_FINGERPRINTS[1]
+    assert binding["data_contract_fingerprint"] != V1_THEISS_FINGERPRINTS[1]
     assert binding["definition_revision"] == stale.definition_revision + 1
     assert binding["runtime_ids"]["graphs"] == stale.model_dump(mode="json")["runtime_ids"]["graphs"]
-    # A compatible upgrade invalidates no data.
-    assert applied["data_state"] == original.data_state.model_dump(mode="json")
+    # The retained-data contract changed, so the data epoch is invalidated.
+    assert applied["data_state"]["reset_epoch"] == original.data_state.reset_epoch + 1
     rows = binding["snapshot"]["layout"]["sections"]
     assert [row["heading"] for row in rows if "heading" in row] == [
         row.heading for row in definition.layout.sections if row.heading

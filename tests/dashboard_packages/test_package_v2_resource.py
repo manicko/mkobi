@@ -1,10 +1,11 @@
-"""The packaged Theiss resource is the accepted DV2 design.
+"""The packaged Theiss resource is the accepted DV2 design at processor version 2.
 
 The four owned override roles (manifest, charts, filters, layout) must ship the
 trusted design fixture byte for byte while processing and metrics stay at the
-V1 bytes pinned by commit ``95a1152d``. Activation must move the definition
-fingerprint, keep the retained-data fingerprint literal, require no data
-acknowledgement and preserve every runtime identity.
+V1 bytes pinned by commit ``95a1152d``. The manifest alone moves past its V1
+bytes: processor version 2 records a blank declared numeric cell as null, so the
+retained-data fingerprint also moves and a v1 -> v2 upgrade needs data
+acknowledgement. Every runtime identity is still preserved.
 
 The V1 baseline is frozen as recorded evidence: its four role digests, its two
 fingerprints and a binding carrying those literal identities. The V1
@@ -49,6 +50,8 @@ OVERRIDE_ROLES = ("manifest", "charts", "filters", "layout")
 
 V1_DEFINITION_FINGERPRINT = "dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57"
 V1_DATA_FINGERPRINT = "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0"
+# The packaged retained-data contract at processor version 2 (blank numeric null).
+PACKAGED_DATA_FINGERPRINT = "ca33a50cc416cc9193eca637444d2cdcd3a9deb8b8512f4c8818f9ff9f32cc76"
 
 # Rollback baseline: the V1 resource bytes committed at 95a1152d.
 V1_FILE_SHA256 = {
@@ -60,6 +63,8 @@ V1_FILE_SHA256 = {
     "metrics.json": "aba2e725ab74da56cd80a5876aeccb2d39faf02a64342d13abc20d0264cd946d",
     "processing.json": "1a899983b79daa3d6db98e0dda6b481cb3663268644279223869cc8656c8f348",
 }
+# The shipped manifest now selects processor version 2 (blank numeric is null).
+PACKAGED_MANIFEST_SHA256 = "8c08350fd6edd0f905aab7e10dac5ce9bdda0df53a7d8d722d697aff011e7a49"
 
 # Chart storage order, IDs, dimensions and measure IDs are frozen by the
 # accepted contract (plan 26 line 219); only presentation fields may move.
@@ -128,7 +133,7 @@ def _v1_binding(runtime_ids: DashboardPackageRuntimeIds | None = None) -> Dashbo
     """
     snapshot = load_dashboard_package("theiss").model_copy(
         update={"manifest": load_dashboard_package("theiss").manifest.model_copy(
-            update={"version": "1.0.0"}
+            update={"version": "1.0.0", "processor_version": 1}
         )}
     )
     return DashboardPackageBinding(
@@ -136,7 +141,7 @@ def _v1_binding(runtime_ids: DashboardPackageRuntimeIds | None = None) -> Dashbo
         schema_version=snapshot.manifest.schema_version,
         version="1.0.0",
         processor_key=snapshot.manifest.processor,
-        processor_version=snapshot.manifest.processor_version,
+        processor_version=1,
         snapshot=snapshot,
         fingerprint=V1_DEFINITION_FINGERPRINT,
         data_contract_fingerprint=V1_DATA_FINGERPRINT,
@@ -160,12 +165,19 @@ async def _bind(maker, binding: DashboardPackageBinding, dashboard_id) -> None:
 
 
 def test_packaged_resource_is_the_trusted_design_over_the_v1_retained_files() -> None:
-    """The four owned roles ship the fixture bytes; processing and metrics stay V1."""
+    """The four owned roles ship the fixture bytes; processing and metrics stay V1.
+
+    Only the manifest content moved past the V1 bytes: processor version 2 is the
+    single switch for the null-aware numeric contract.
+    """
     package, fixture = _package_dir(), _fixture_dir()
     for role in OVERRIDE_ROLES:
         packaged = _blob_digest(package / f"{role}.json")
         assert packaged == _blob_digest(fixture / f"{role}.json"), role
-        assert packaged != V1_FILE_SHA256[f"{role}.json"], role
+        if role == "manifest":
+            assert packaged == PACKAGED_MANIFEST_SHA256
+        else:
+            assert packaged != V1_FILE_SHA256[f"{role}.json"], role
     for role in ("processing", "metrics"):
         assert _blob_digest(package / f"{role}.json") == V1_FILE_SHA256[f"{role}.json"], role
 
@@ -177,7 +189,7 @@ def test_packaged_manifest_declares_the_accepted_v2_capability() -> None:
     assert shipped["version"] == "2.0.0"
     assert manifest.schema_version == 1
     assert manifest.key == "theiss"
-    assert (manifest.processor, manifest.processor_version) == ("theiss_v1", 1)
+    assert (manifest.processor, manifest.processor_version) == ("theiss_v1", 2)
     assert manifest.files.model_dump() == {
         "processing": "processing.json",
         "metrics": "metrics.json",
@@ -189,10 +201,15 @@ def test_packaged_manifest_declares_the_accepted_v2_capability() -> None:
     assert manifest.required_capabilities.count(marker) == 1
 
 
-def test_packaged_resource_changes_the_definition_but_keeps_the_v1_data_contract() -> None:
-    """The literal V1 data fingerprint is retained and the definition hash moves."""
+def test_packaged_resource_moves_both_the_definition_and_the_retained_data_contract() -> None:
+    """Processor version 2 changes the retained contract, so both hashes move.
+
+    A v1 import and a v2 import cannot be mixed: the retained-data fingerprint
+    differs, which fences old bindings through the existing compatibility path.
+    """
     definition_hash, data_hash = definition_fingerprints(load_dashboard_package("theiss"))
-    assert data_hash == V1_DATA_FINGERPRINT
+    assert data_hash == PACKAGED_DATA_FINGERPRINT
+    assert data_hash != V1_DATA_FINGERPRINT
     assert definition_hash != V1_DEFINITION_FINGERPRINT
 
 
@@ -228,7 +245,7 @@ async def test_preview_reports_the_packaged_fingerprints_without_acknowledgement
     async with maker() as db:
         preview = await service.preview("theiss", DashboardPackagePreviewRequest(), db)
     assert preview.fingerprint == definition_hash
-    assert preview.data_contract_fingerprint == data_hash == V1_DATA_FINGERPRINT
+    assert preview.data_contract_fingerprint == data_hash == PACKAGED_DATA_FINGERPRINT
     assert preview.fingerprint != V1_DEFINITION_FINGERPRINT
     assert preview.requires_acknowledgement is False
     assert len([change for change in preview.changes if change.entity == "graph"]) == 11
@@ -248,7 +265,7 @@ async def test_apply_activates_the_packaged_resource_without_data_invalidation(
         binding.snapshot
     )
     assert binding.fingerprint != V1_DEFINITION_FINGERPRINT
-    assert binding.data_contract_fingerprint == V1_DATA_FINGERPRINT
+    assert binding.data_contract_fingerprint == PACKAGED_DATA_FINGERPRINT
     assert binding.version == "2.0.0"
     assert binding.definition_revision == 1
     assert activated.data_state.reset_epoch == 0
@@ -311,8 +328,8 @@ async def test_old_definition_binding_is_refused_as_generation_conflict(package_
     assert error.value.code == ErrorCode.DASHBOARD_PACKAGE_GENERATION_CONFLICT
 
 
-async def test_v1_bound_dashboard_previews_a_compatible_packaged_upgrade(package_env) -> None:
-    """An upgrade from the V1 binding needs no acknowledgement and bumps the revision."""
+async def test_v1_bound_dashboard_previews_an_acknowledged_packaged_upgrade(package_env) -> None:
+    """A v1 -> v2 upgrade changes retained semantics, so it needs acknowledgement."""
     maker, _, service = package_env
     async with maker() as db:
         current = await service.apply("theiss", DashboardPackageApplyRequest(), db)
@@ -323,14 +340,18 @@ async def test_v1_bound_dashboard_previews_a_compatible_packaged_upgrade(package
         preview = await service.preview(
             "theiss", DashboardPackagePreviewRequest(dashboard_id=current.dashboard_id), db
         )
-    assert preview.requires_acknowledgement is False
-    assert preview.data_contract_fingerprint == V1_DATA_FINGERPRINT
+    assert preview.requires_acknowledgement is True
+    assert preview.data_contract_fingerprint == PACKAGED_DATA_FINGERPRINT
     assert preview.fingerprint != V1_DEFINITION_FINGERPRINT
     assert preview.definition_revision == old_binding.definition_revision + 1
 
 
 def test_queued_v1_frozen_batch_remains_readable_after_the_packaged_upgrade() -> None:
-    """A batch frozen under the V1 binding still carries the retained data contract."""
+    """A batch frozen under the V1 binding keeps its own retained contract.
+
+    The packaged definition now carries the version 2 contract, so the frozen v1
+    batch is fenced from mixing with new imports rather than reinterpreted.
+    """
     frozen = FrozenBatchContext(
         dashboard_id=uuid4(),
         uploader_id=uuid4(),
@@ -341,6 +362,8 @@ def test_queued_v1_frozen_batch_remains_readable_after_the_packaged_upgrade() ->
     assert restored == frozen
     assert restored.binding.fingerprint == V1_DEFINITION_FINGERPRINT
     assert restored.binding.data_contract_fingerprint == V1_DATA_FINGERPRINT
+    assert restored.binding.processor_version == 1
     assert [chart.id for chart in restored.binding.snapshot.charts] == CHART_ORDER
-    # The packaged definition retains the frozen batch's data contract.
-    assert definition_fingerprints(load_dashboard_package("theiss"))[1] == V1_DATA_FINGERPRINT
+    # The packaged definition moved to version 2, so the two cannot be mixed.
+    assert definition_fingerprints(load_dashboard_package("theiss"))[1] == PACKAGED_DATA_FINGERPRINT
+

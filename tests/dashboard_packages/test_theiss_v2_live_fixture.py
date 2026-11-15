@@ -25,6 +25,7 @@ from mkobi.models.enums import DashboardQueryGroupKind
 from tests.dashboard_packages import theiss_v2_live_checks as probe
 from tests.dashboard_packages import theiss_v2_live_fixture as fixture
 from tests.dashboard_packages.test_resource_contracts import (
+    THEISS_FINGERPRINTS,
     V1_THEISS_FINGERPRINTS,
     load_theiss_design_v2,
 )
@@ -373,15 +374,16 @@ def test_overrides_are_exactly_the_four_named_files(tmp_path: Path) -> None:
     assert live.manifest["overrides"] == [f"{role}.json" for role in live.override_roles]
 
 
-def test_four_overrides_change_presentation_but_preserve_the_v1_data_fingerprint(
+def test_four_overrides_change_presentation_and_carry_the_versioned_data_contract(
     tmp_path: Path,
 ) -> None:
-    """Definition hash moves; retained-data hash stays frozen at V1's recorded value."""
+    """The definition hash moves and the retained-data hash follows processor version 2."""
     live = _generated(tmp_path)
     definition = _four_overrides(live)
     definition_hash, data_hash = definition_fingerprints(definition)
     assert definition_hash != V1_THEISS_FINGERPRINTS[0]
-    assert data_hash == V1_THEISS_FINGERPRINTS[1]
+    assert data_hash == THEISS_FINGERPRINTS[1]
+    assert data_hash != V1_THEISS_FINGERPRINTS[1]
     assert live.manifest["fingerprints"]["packaged"] == [definition_hash, data_hash]
     assert live.manifest["fingerprints"]["overridden"] == [definition_hash, data_hash]
     assert live.manifest["fingerprints"]["data_preserved"] is True
@@ -486,13 +488,13 @@ def frozen_v1_zip(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return _host_git_archive(destination)
 
 
-def test_the_committed_frozen_v1_fixture_is_v1_and_shares_retained_data() -> None:
+def test_the_committed_frozen_v1_fixture_is_v1_and_moves_the_retained_data() -> None:
     """The committed export is the V1 definition, not a copy of the shipped V2 one."""
     resource = Path(__file__).parent / "fixtures" / "theiss_frozen_v1"
     definition = fixture._resource_definition(resource)
     assert definition_fingerprints(definition) == V1_THEISS_FINGERPRINTS
     packaged = definition_fingerprints(load_dashboard_package("theiss"))
-    assert definition_fingerprints(definition)[1] == packaged[1]
+    assert definition_fingerprints(definition)[1] != packaged[1]
     assert definition_fingerprints(definition)[0] != packaged[0]
 
 
@@ -556,7 +558,8 @@ def test_probe_preconditions_are_verifiable_before_any_write(tmp_path: Path, fro
     assert document["definition_revision"] == SYNTHETIC_GENERATION["definition_revision"]
     assert document["dashboards"]["primary"]["expect_empty"] is True
     assert document["dashboards"]["low_budget"]["expect_publishes_fixture"] is True
-    assert document["retained_data"]["agree"] is True
+    assert document["retained_data"]["agree"] is False
+    assert document["retained_data"]["differ_from_v1"] is True
     assert document["retained_data"]["differ"] is True
     assert not list(tmp_path.glob("**/*.password"))
     # No credential value reaches any staged text document.
@@ -586,11 +589,12 @@ def test_preconditions_refuse_a_guessed_budget_and_a_swapped_contract(tmp_path: 
     document = json.loads(handoff.probe_preconditions.read_text(encoding="utf-8"))
     manifest = json.loads(handoff.published_manifest_path.read_text(encoding="utf-8"))
     document["budget"]["max_rows_total"] = 99
-    document["retained_data"]["agree"] = False
+    document["retained_data"]["agree"] = True
+    document["retained_data"]["differ_from_v1"] = False
     document["retained_data"]["differ"] = False
     problems = fixture._preconditions_problems(document, manifest)
     assert any("max_rows_total must come from the fixture manifest" in p for p in problems)
-    assert any("retained-data fingerprints must agree" in p for p in problems)
+    assert any("retained-data contract must move" in p for p in problems)
     assert any("definition fingerprints must differ" in p for p in problems)
 
 
@@ -695,15 +699,16 @@ def test_preconditions_bound_attested_caps_but_never_the_recommended_default(
     assert not any("recommended" in problem for problem in problems)
 
 
-def test_retained_data_fingerprints_agree_and_definition_fingerprints_differ(
+def test_versioned_data_fingerprints_differ_from_v1_and_definition_fingerprints_differ(
     tmp_path: Path, frozen_v1_zip: Path,
 ) -> None:
-    """V1 and V2 share the retained-data contract but not the definition."""
+    """V1 and V2 differ in both the definition and the versioned data contract."""
     handoff = _handoff(tmp_path, frozen_v1_zip)
-    assert handoff.fingerprints_agree is True
+    assert handoff.fingerprints_agree is False
     assert handoff.definition_fingerprints_differ is True
     assert handoff.v1.data_fingerprint == V1_THEISS_FINGERPRINTS[1]
-    assert handoff.v2.data_fingerprint == V1_THEISS_FINGERPRINTS[1]
+    assert handoff.v2.data_fingerprint == THEISS_FINGERPRINTS[1]
+    assert handoff.v2.data_fingerprint != V1_THEISS_FINGERPRINTS[1]
     assert handoff.v1.definition_fingerprint == V1_THEISS_FINGERPRINTS[0]
     assert handoff.v2.definition_fingerprint == definition_fingerprints(
         load_theiss_design_v2())[0]
@@ -1427,7 +1432,7 @@ def test_a_frozen_source_that_is_not_v1_is_refused(tmp_path: Path) -> None:
     shipped = Path(fixture.__file__).resolve().parents[2] / fixture.V1_RESOURCE_DIR
     for name in fixture.RESOURCE_FILENAMES:
         (source / name).write_bytes((shipped / name).read_bytes())
-    with pytest.raises(ValueError, match="identical"):
+    with pytest.raises(ValueError, match="share a retained-data fingerprint"):
         fixture.prepare_presentation_fixture(
             tmp_path / "workspace", source, generation=dict(SYNTHETIC_GENERATION),
         )

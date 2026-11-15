@@ -23,13 +23,21 @@ from mkobi.models.enums import (
     PackageMeasureFamily,
     PackageParser,
     PackagePeriodPolicy,
+    PackageProcessorVersion,
     PackageScope,
+    PackageSemanticTag,
     PackageSummaryKind,
 )
 
 LocalId = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]*$")]
 ResourceFile = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*\.json$")]
 Label = Annotated[str, Field(min_length=1)]
+
+# One retained-data rule per supported version: the number never changes meaning.
+_VERSION_SEMANTICS: dict[PackageProcessorVersion, PackageSemanticTag] = {
+    PackageProcessorVersion.BLANK_NUMERIC_REJECTED: PackageSemanticTag.BLANK_NUMERIC_REJECTED,
+    PackageProcessorVersion.BLANK_NUMERIC_IS_NULL: PackageSemanticTag.BLANK_NUMERIC_IS_NULL,
+}
 
 
 class ResourceModel(BaseModel):
@@ -65,6 +73,27 @@ class DashboardPackageManifest(ResourceModel):
     processor_version: Annotated[int, Field(ge=1)]
     required_capabilities: list[LocalId]
     files: PackageResourceFiles
+
+
+class PackageProcessorContract(ResourceModel):
+    """Declared retained-data semantics of one supported processor version.
+
+    The contract is a fixed, trusted table entry; it selects behaviour and is
+    never an executable path. ``processor`` names the key together with the
+    semantics the number stands for, so a later version cannot silently reuse
+    an earlier meaning.
+    """
+
+    processor: LocalId
+    version: PackageProcessorVersion
+    semantics: PackageSemanticTag
+
+    @model_validator(mode="after")
+    def validate_semantics(self) -> Self:
+        """Keep each version bound to exactly one retained-data rule."""
+        if _VERSION_SEMANTICS[self.version] != self.semantics:
+            raise ValueError("Processor version and semantics disagree")
+        return self
 
 
 class PackageSourceField(ResourceModel):

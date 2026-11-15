@@ -425,6 +425,30 @@ class PackageParser(StrEnum):
     ELIGIBILITY = "eligibility"
 
 
+class PackageProcessorVersion(StrEnum):
+    """Supported versions of a trusted source processor.
+
+    A version selects one preparation contract. Version 1 refuses a blank
+    declared numeric cell; version 2 records it as null, a real missing
+    observation, and keeps a supplied zero as an observation.
+    """
+
+    BLANK_NUMERIC_REJECTED = "1"
+    BLANK_NUMERIC_IS_NULL = "2"
+
+    @property
+    def number(self) -> int:
+        """The manifest ``processor_version`` integer this member names."""
+        return int(self.value)
+
+
+class PackageSemanticTag(StrEnum):
+    """Retained-data semantics a processor version guarantees."""
+
+    BLANK_NUMERIC_REJECTED = "blank_numeric_rejected"
+    BLANK_NUMERIC_IS_NULL = "blank_numeric_is_null"
+
+
 class PackageMeasureFamily(StrEnum):
     """Rating families with invariant raw/standard duration bases."""
 

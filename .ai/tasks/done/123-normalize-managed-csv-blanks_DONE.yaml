@@ -1,0 +1,18 @@
+id: '123'
+title: Normalize declared numeric blanks as null
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/55-managed-import-blank-cells.md
+files:
+  - path: src/mkobi/dashboard_packages/models.py
+  - path: src/mkobi/dashboard_packages/registry.py
+  - path: src/mkobi/dashboard_packages/theiss/preprocessing.py
+  - path: src/mkobi/dashboard_packages/theiss/processing.json
+  - path: src/mkobi/dashboard_packages/theiss/manifest.json
+acceptance_criteria:
+  - Add a versioned processor entry and a schema-driven numeric parser that turns empty or whitespace-only mapped numeric cells into null. Use the package field mappings, parser and decimal separator. Keep the current processor behavior for existing bindings. Leave worker integration to 124.
+  - Expose the resolved numeric fields and blank predicate as a shared input seam for 125. Aggregates consume canonical keys. A source header rename changes the package mapping only and preserves canonical output.
+  - Verify renamed numeric headers, arbitrary ad types, empty and quoted whitespace numeric cells, zero, and invalid nonblank numeric values. Text, date, eligibility, unused columns and required-header validation keep existing behavior. Verify the data contract change prevents mixing representations.

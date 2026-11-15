@@ -221,7 +221,8 @@ def test_the_variants_are_pinned_to_the_recorded_fingerprints() -> None:
         "dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57",
         "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0",
     )
-    assert live.RESOURCE_FINGERPRINTS["v2"][1] == live.RESOURCE_FINGERPRINTS["v1"][1]
+    # Processor version 2 moves the retained-data contract as well as the definition.
+    assert live.RESOURCE_FINGERPRINTS["v2"][1] != live.RESOURCE_FINGERPRINTS["v1"][1]
     assert live.RESOURCE_FINGERPRINTS["v2"][0] != live.RESOURCE_FINGERPRINTS["v1"][0]
 
 
@@ -350,13 +351,16 @@ def test_the_transition_verdict_accepts_the_expected_trail() -> None:
         after=live.TransitionFacts(
             definition_revision=3, fingerprint=live.RESOURCE_FINGERPRINTS["v1"][0],
             data_contract_fingerprint=live.RESOURCE_FINGERPRINTS["v1"][1],
-            published_revision=1, reset_epoch=0,
+            published_revision=1, reset_epoch=1,
         ),
-        preview_requires_acknowledgement=False,
+        preview_requires_acknowledgement=True,
     )
     assert verdict["changed"] is True
     assert verdict["definition_revision"] == 3
     assert verdict["fingerprint"] == "v1"
+    assert "data_contract_fingerprint" in verdict["moved"]
+    assert "reset_epoch" in verdict["moved"]
+    assert "published_revision" in verdict["preserved"]
 
 
 def test_the_fence_is_a_generation_conflict_not_an_epoch_side_effect() -> None:

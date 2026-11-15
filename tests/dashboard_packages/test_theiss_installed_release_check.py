@@ -638,7 +638,7 @@ def test_resource_digests_name_every_declared_json_file() -> None:
 # --- Processor mismatch ------------------------------------------------------
 
 
-@pytest.mark.parametrize("processor, version", [("theiss_v2", 1), ("theiss_v1", 2)])
+@pytest.mark.parametrize("processor, version", [("theiss_v2", 1), ("theiss_v1", 3)])
 def test_manifest_processor_mismatch_is_refused(
     monkeypatch: MonkeyPatch, processor: str, version: int
 ) -> None:
@@ -829,7 +829,9 @@ def test_workspace_is_a_synthetic_copy_without_build_residue(tmp_path: Path) -> 
         path.name
         for path in (workspace / "src" / "mkobi" / "dashboard_packages" / "theiss").iterdir()
     }
-    assert copied == SIX_RESOURCE_FILES | {"__init__.py", "preprocessing.py"}
+    assert copied == SIX_RESOURCE_FILES | {
+        "__init__.py", "preprocessing.py", "numeric_input.py",
+    }
     assert (workspace / "pyproject.toml").read_text(encoding="utf-8") == (
         REPOSITORY_ROOT / "pyproject.toml"
     ).read_text(encoding="utf-8")

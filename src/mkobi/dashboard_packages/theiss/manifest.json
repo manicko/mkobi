@@ -4,7 +4,7 @@
   "version": "2.0.0",
   "title": "Theiss",
   "processor": "theiss_v1",
-  "processor_version": 1,
+  "processor_version": 2,
   "required_capabilities": [
     "measure_selection",
     "display_brand_folding",

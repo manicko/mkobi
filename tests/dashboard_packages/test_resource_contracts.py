@@ -22,11 +22,12 @@ V1_THEISS_FINGERPRINTS = (
     "dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57",
     "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0",
 )
-# The packaged resource is the accepted DV2 design: the definition moves and
-# the retained-data contract stays at its literal V1 value.
+# The packaged resource is the accepted DV2 design at processor version 2
+# (blank declared numeric cells become null). Only the manifest version moved,
+# so both the definition and the retained-data contract change.
 THEISS_FINGERPRINTS = (
-    "70493eade6f713797b0cdcac10e455558f307da87660c4edd0fd6c6bedf6e570",
-    V1_THEISS_FINGERPRINTS[1],
+    "742e3dddeec87eedc2d01460b1dfa81c90c9717c5f74598c27ff48fff2148ce9",
+    "ca33a50cc416cc9193eca637444d2cdcd3a9deb8b8512f4c8818f9ff9f32cc76",
 )
 
 
@@ -244,6 +245,7 @@ def test_processor_lookup_pins_exact_version_and_preserves_default(monkeypatch):
     from mkobi.dashboard_packages import registry
     default = registry.get_preprocessor("theiss_v1")
     assert registry.get_preprocessor("theiss_v1", 1) is default
+    assert registry.get_preprocessor("theiss_v1", 1) is not registry.get_preprocessor("theiss_v1", 2)
     with pytest.raises(ValueError, match="version"):
         registry.get_preprocessor("theiss_v1", 99)
     seen = []
@@ -253,4 +255,4 @@ def test_processor_lookup_pins_exact_version_and_preserves_default(monkeypatch):
         return lookup(key, version)
     monkeypatch.setattr(registry, "get_preprocessor", recorded)
     registry.load_dashboard_package("theiss")
-    assert seen == [("theiss_v1", 1)]
+    assert seen == [("theiss_v1", 2)]

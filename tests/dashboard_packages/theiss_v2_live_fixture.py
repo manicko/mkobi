@@ -1644,7 +1644,10 @@ def _preconditions_document(
         "retained_data": {
             "v1_data_fingerprint": v1.data_fingerprint,
             "v2_data_fingerprint": v2.data_fingerprint,
+            # Processor version 2 changes the retained-data contract, so the two
+            # resources deliberately disagree and any switch needs an acknowledgement.
             "agree": v1.data_fingerprint == v2.data_fingerprint,
+            "differ_from_v1": v1.data_fingerprint != v2.data_fingerprint,
             "v1_definition_fingerprint": v1.definition_fingerprint,
             "v2_definition_fingerprint": v2.definition_fingerprint,
             "differ": v1.definition_fingerprint != v2.definition_fingerprint,
@@ -2032,8 +2035,10 @@ def _preconditions_problems(
     retained = document.get("retained_data") or {}
     manifest_fingerprints = manifest.get("fingerprints") or {}
     overridden = (manifest_fingerprints.get("overridden") or [""])[0]
-    if retained.get("agree") is not True:
-        problems.append("the retained-data fingerprints must agree")
+    if retained.get("agree") is not False:
+        problems.append("the versioned retained-data fingerprints must differ")
+    if retained.get("differ_from_v1") is not True:
+        problems.append("the retained-data contract must move between versions")
     if retained.get("differ") is not True:
         problems.append("the definition fingerprints must differ")
     if overridden and retained.get("v2_definition_fingerprint") != overridden:
@@ -2168,10 +2173,10 @@ def prepare_presentation_fixture(
     }
     v2 = _stage_resource(owned / V2_STAGE_DIRNAME, "v2", "packaged", v2_files)
 
-    if v1.data_fingerprint != v2.data_fingerprint:
+    if v1.data_fingerprint == v2.data_fingerprint:
         raise ValueError(
-            "The frozen V1 and shipped V2 resources do not share the retained-data "
-            "fingerprint; the presentation change must not move retained data"
+            "The frozen V1 and shipped V2 resources share a retained-data fingerprint; "
+            "processor version 2 must change the retained-data contract"
         )
     if v1.definition_fingerprint == v2.definition_fingerprint:
         raise ValueError("The V1 and V2 presentation definitions are identical")

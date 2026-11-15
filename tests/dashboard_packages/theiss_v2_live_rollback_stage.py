@@ -121,17 +121,17 @@ ROLES = ("processing", "metrics", "charts", "filters", "layout")
 #: The committed frozen V1 resource the V1 variant installs.
 FROZEN_V1_RESOURCE = Path(__file__).parent / "fixtures" / "theiss_frozen_v1"
 
-#: The complete resource identities, recorded literal. V1 and V2 share the data
-#: contract (only presentation, layout and the ``entity_scope_v2`` capability
-#: differ), so the reverse is ack-free.
+#: The complete resource identities, recorded literal. Processor version 2
+#: changes the retained-data contract, so V1 and V2 differ in both fingerprints
+#: and every switch between them is data-invalidating (an explicit ack).
 RESOURCE_FINGERPRINTS: dict[str, tuple[str, str]] = {
     "v1": (
         "dfb63bdcd02df5679d1fcb4e1d38862e6f5b0539238739cb9eb89cc9d5158b57",
         "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0",
     ),
     "v2": (
-        "70493eade6f713797b0cdcac10e455558f307da87660c4edd0fd6c6bedf6e570",
-        "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0",
+        "742e3dddeec87eedc2d01460b1dfa81c90c9717c5f74598c27ff48fff2148ce9",
+        "ca33a50cc416cc9193eca637444d2cdcd3a9deb8b8512f4c8818f9ff9f32cc76",
     ),
 }
 
@@ -693,9 +693,9 @@ class TransitionFacts:
         )
 
 
-#: The identities a compatible transition is allowed to move.
+#: The identities a version-changing transition is allowed to move.
 MOVABLE_FIELDS = frozenset({
-    "definition_revision", "fingerprint", "data_contract_fingerprint",
+    "definition_revision", "fingerprint", "data_contract_fingerprint", "reset_epoch",
 })
 
 
@@ -713,15 +713,17 @@ def transition_verdict(
 ) -> dict[str, Any]:
     """What one live transition must move and what it must preserve.
 
-    A compatible transition may move the definition identity only: the data
-    contract, the publication revision and the reset epoch must be identical on
-    both sides, the revision must advance by exactly one, and the new
-    fingerprint must be a recorded variant's.
+    Processor version 2 changes the retained-data contract, so a v1 <-> v2
+    transition must require an explicit acknowledgement and must move the data
+    epoch (``reset_epoch``) together with the data contract. The definition
+    identity moves, the revision advances by exactly one, and the resulting
+    fingerprint must be a recorded variant's. A transition that required no
+    acknowledgement would mean the versioned contract did not reach the route.
     """
-    if preview_requires_acknowledgement:
+    if not preview_requires_acknowledgement:
         raise LiveRollbackRefused(
-            f"the {transition} transition would invalidate retained data; the "
-            "rehearsed resources share a data contract and must not require an ack"
+            f"the {transition} transition did not require an acknowledgement; the "
+            "versioned resources differ in the retained-data contract"
         )
     moved = {
         field: {"before": getattr(before, field), "after": getattr(after, field)}
@@ -733,6 +735,15 @@ def transition_verdict(
     if offending:
         raise LiveRollbackRefused(
             f"the {transition} transition moved an identity it must preserve: {offending}"
+        )
+    if "data_contract_fingerprint" not in moved:
+        raise LiveRollbackRefused(
+            f"the {transition} transition kept the data contract; version 2 must change it"
+        )
+    if after.reset_epoch != before.reset_epoch + 1:
+        raise LiveRollbackRefused(
+            f"the {transition} transition did not invalidate the data epoch exactly once: "
+            f"{before.reset_epoch} -> {after.reset_epoch}"
         )
     if after.definition_revision != before.definition_revision + 1:
         raise LiveRollbackRefused(
@@ -1008,10 +1019,11 @@ def assert_resource_only_delta(
 ) -> None:
     """Refuse unless the served plan and its anchor delta are the intended pair.
 
-    The common data-contract fingerprint is the point of the reverse: both
-    variants must share it, and only the definition fingerprint may differ. The
-    anchor file count is refused once it stops looking like the base anchor's own
-    handful of files -- 096 measured the former repository-root overlay at 1,979.
+    The two variant data-contract fingerprints must differ: processor version 2
+    changes the retained-data contract, so the reverse is a data-invalidating
+    switch that needs an explicit acknowledgement. The anchor file count is
+    refused once it stops looking like the base anchor's own handful of files --
+    096 measured the former repository-root overlay at 1,979.
     """
     if plan.get("anchor") != REGISTRY_ANCHOR:
         raise LiveRollbackRefused(f"the served plan anchors {plan.get('anchor')!r}")
@@ -1023,9 +1035,10 @@ def assert_resource_only_delta(
             "former repository-root overlay)"
         )
     data_contracts = {facts["data_contract_fingerprint"] for facts in expected.values()}
-    if len(data_contracts) != 1:
+    if len(data_contracts) != 2:
         raise LiveRollbackRefused(
-            f"the variants do not share one data contract: {sorted(data_contracts)}"
+            "the variants must serve two distinct data contracts, observed "
+            f"{sorted(data_contracts)}"
         )
     v1_delta = plan.get("variants", {}).get("v1") or {}
     if set(v1_delta.get("added") or ()) != overlay_allowlist(FROZEN_V1_RESOURCE):

@@ -42,8 +42,8 @@ _V1_HASHES = (
     "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0",
 )
 _PACKAGED_HASHES = (
-    "70493eade6f713797b0cdcac10e455558f307da87660c4edd0fd6c6bedf6e570",
-    "51c1ae87e03e8287333a5f2fa207be5e59016e8b50737c9a68d1e5347b4e52c0",
+    "742e3dddeec87eedc2d01460b1dfa81c90c9717c5f74598c27ff48fff2148ce9",
+    "ca33a50cc416cc9193eca637444d2cdcd3a9deb8b8512f4c8818f9ff9f32cc76",
 )
 _V1_REQUEST_HASHES = (
     "150d5058748333b22d1cfba473eff1dceb9c2e69cfcdcc95869390b7aac7dafd",
@@ -471,11 +471,13 @@ async def test_packaged_runtime_requires_the_marked_scope(scope_env: _QueryEnv):
         assert refused.json()["code"] == ErrorCode.VALIDATION_ERROR
 
 
-def test_resource_marker_requires_valid_controls_and_preserves_data_fingerprint():
+def test_resource_marker_requires_valid_controls_and_changes_the_data_fingerprint():
+    """The packaged resource is processor version 2, so its data contract moved."""
     definition = DashboardPackageDefinition.model_validate_json(json.dumps(_v2_resource_payload()))
     definition_hash, data_hash = definition_fingerprints(definition)
     assert definition_hash != _V1_HASHES[0]
-    assert data_hash == _V1_HASHES[1]
+    assert data_hash != _V1_HASHES[1]
+    assert data_hash == _PACKAGED_HASHES[1]
     data = _v2_resource_payload()
     mode = next(control for control in data["filters"] if control["id"] == "dimension_mode")
     mode["default"] = "unsupported"
