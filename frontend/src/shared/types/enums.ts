@@ -112,6 +112,10 @@ export const SERVER_ONLY_FAMILIES = [
   'PackageDefaultPolicy',
   'PackageLabelMode',
   'PackageSummaryKind',
+  // Processor-contract vocabulary read only by the backend registry and the
+  // packaging validators; the client never selects a processor version.
+  'PackageProcessorVersion',
+  'PackageSemanticTag',
 ] as const
 
 /**
