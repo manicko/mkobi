@@ -1,45 +1,54 @@
-"""Rehearse compatible package activation and rollback through the public API (task 088).
+"""Rehearse the versioned package switch and rollback through the public API.
 
-The accepted V2 design moves the packaged Theiss *definition* while the
-retained-data contract stays literal at its V1 value (``test_resource_contracts``
-pins both). That is what makes the upgrade compatible, and this module rehearses it
-as an operator would, in one fixed order:
+Historical note. This rehearsal was written for task 088, when the packaged V2
+design moved only the *presentation*: both resources hashed to the literal V1
+retained-data contract, so an upgrade was "compatible" -- it moved the definition
+identity and nothing else, and a reverse needed no acknowledgement. That premise
+was correct for presentation-only packages.
+
+It is not the premise of processor version 2 (task 123). Version 2 records a blank
+declared numeric cell as null, which *changes* the retained-data contract, so:
+
+* ``data_contract_fingerprint`` moves with the version, and
+* every v1 <-> v2 apply is **data-invalidating**: the preview reports
+  ``requires_acknowledgement``, the apply refuses without
+  ``acknowledge_data_invalidation``, and the accepted apply bumps ``reset_epoch``
+  and sets ``data_state.status = reupload_required``.
+
+The rehearsal therefore proves the *stronger*, correct contract, in one fixed
+order on one owned dashboard:
 
 1. seed an owned dashboard with the frozen V1 definition and publish one synthetic
    round through the managed batch routes;
 2. record the pre-apply identities -- the stored binding, its runtime identities,
    the publication state and the retained rows -- **before** any apply;
-3. ``preview`` and ``apply`` the packaged definition on that dashboard, then read
-   the managed query (the resource switch) under V2;
-4. prove the fences: a request pinned to the pre-apply generation is refused, a V1
-   shaped request is refused under V2, and a batch prepared under the old binding
-   cannot publish after the apply;
-5. ``preview`` and ``apply`` the *frozen V1 definition* again on that **same**
-   dashboard, and prove the switch back to V1 plus the mirror fences: a request
-   pinned to the pre-rollback V2 generation is refused, the V1 shaped request is
-   accepted again, and a batch prepared under the V2 binding cannot publish after
-   the rollback.
+3. ``preview`` and ``apply`` the packaged definition with an explicit
+   acknowledgement; the fence proves the *unacknowledged* apply is refused and the
+   acknowledged one invalidates the data epoch;
+4. prove the post-switch fences on the invalidated data: the managed query answers
+   the typed ``DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`` refusal (never stale rows), a
+   request pinned to the pre-apply generation is refused with
+   ``DASHBOARD_PACKAGE_GENERATION_CONFLICT``, and a batch prepared under the old
+   binding cannot publish;
+5. **reset and re-import** the documented way -- ``DELETE /dashboards/{id}/data``
+   clears the data epoch -- then publish one fresh round under V2 and re-assert the
+   published census (chart set, per-chart totals and retained digest);
+6. ``preview`` and ``apply`` the *frozen V1 definition* to the same dashboard and
+   prove the mirror: the switch back changes the contract again, so it is
+   acknowledged and data-invalidating too, the V1 presentation returns, and the
+   reverse fences hold (a V2 pinned generation is refused, a batch prepared under
+   V2 cannot publish).
 
-The reverse is a definition change on one binding, not a package switch. The
-registry accepts exactly one key (``theiss``), so V1 and V2 differ only by the
-resource bytes behind that key; a genuine reverse therefore applies the frozen V1
-definition to the upgraded dashboard and raises its ``definition_revision``
-(``2 -> 3``). The frozen tree is a complete, self-validating resource -- it ships
-all five roles and does not declare ``entity_scope_v2`` -- so it is applied
-byte-exact rather than projected onto the packaged one.
-
-Three rules decide the shape of every observation.
-
-*The public routes are the only writer of the definition.* The rehearsal never
+The public routes are the only writer of the definition. The rehearsal never
 instantiates ``DashboardPackageService``; the dashboard is seeded from the frozen
 resource bytes and every transition runs through the route's own commit.
 
-*Identities are recorded, not restated.* ``identity_of`` reads the stored binding
+Identities are recorded, not restated: ``identity_of`` reads the stored binding
 after each route answers, and ``retained_state`` hashes the graph identities and
 retained rows, so a transition that moved either -- or rewrote a row -- fails the
 comparison.
 
-*Nothing here is a release.* Every dashboard, batch and row is synthetic and owned
+Nothing here is a release. Every dashboard, batch and row is synthetic and owned
 by the rehearsal; the evidence artifact says so explicitly, because a rehearsal
 that reads like an activation could be mistaken for one (EI-2).
 
@@ -92,6 +101,7 @@ BATCH_PATH = BATCHES_PATH + "/{batch_id}"
 MEMBER_PATH = BATCHES_PATH + "/{batch_id}/members/{member_id}"
 FINALIZE_PATH = BATCHES_PATH + "/{batch_id}/finalize"
 QUERY_PATH = "/dashboards/{dashboard_id}/package-query"
+CLEAR_PATH = "/dashboards/{dashboard_id}/data"
 
 #: The packaged resource's own identity, read from the registry at import.
 PACKAGED_FINGERPRINT = definition_fingerprints(load_dashboard_package(PACKAGE_KEY))
@@ -145,6 +155,7 @@ class Phase(StrEnum):
     PREPARED = "prepared"
     ACTIVATED = "activated"
     FENCED = "fenced"
+    REIMPORTED = "reimported"
     ROLLED_BACK = "rolled_back"
 
 
@@ -301,9 +312,50 @@ class PackageApi:
     async def apply(
         self, token: str, dashboard_id: UUID,
         *, definition: DashboardPackageDefinition | None = None,
+        acknowledge_data_invalidation: bool = False,
     ) -> dict[str, Any]:
-        """Activate a definition against the target; the route commits."""
-        return await self._apply(token, {"dashboard_id": str(dashboard_id)}, definition)
+        """Activate a definition against the target; the route commits.
+
+        ``acknowledge_data_invalidation`` is required when the transition moves the
+        retained-data contract (every v1 <-> v2 processor-version switch). The
+        rehearsal passes it explicitly so the fence is exercised, never bypassed.
+        """
+        payload: dict[str, Any] = {"dashboard_id": str(dashboard_id)}
+        if acknowledge_data_invalidation:
+            payload["acknowledge_data_invalidation"] = True
+        return await self._apply(token, payload, definition)
+
+    async def apply_expecting(
+        self, token: str, dashboard_id: UUID, *, expected: int,
+        definition: DashboardPackageDefinition | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        """POST the apply route expecting a non-200 answer, e.g. the ack refusal."""
+        payload = {"dashboard_id": str(dashboard_id)}
+        from _pytest.monkeypatch import MonkeyPatch
+
+        from mkobi.services import dashboard_package_service as service_module
+
+        patcher = MonkeyPatch()
+        if definition is not None:
+            patcher.setattr(
+                service_module.DashboardPackageService,
+                "_load_definition",
+                lambda self, key: definition,
+            )
+        try:
+            response = await self.client.post(
+                APPLY_PATH.format(package_key=PACKAGE_KEY),
+                json=payload, headers=self._bearer(token),
+            )
+        finally:
+            patcher.undo()
+        body = self._body(response)
+        if response.status_code != expected:
+            raise RehearsalRefused(
+                f"the apply answered {response.status_code}, expected {expected}: "
+                f"{response.text[:300]}"
+            )
+        return response.status_code, body if isinstance(body, dict) else {}
 
     async def _apply(
         self, token: str, payload: Mapping[str, Any],
@@ -381,6 +433,17 @@ class PackageApi:
             headers=self._bearer(token),
         )
         return self._require(response, 200, "batch status")
+
+    async def clear_data(self, token: str, dashboard_id: UUID) -> dict[str, Any]:
+        """Clear an incompatible data epoch so a fresh import can publish.
+
+        This is the documented operator reset: the route deletes the retained rows
+        and answers the new ``data_state`` (``status=empty``, ``reset_epoch+1``).
+        """
+        response = await self.client.delete(
+            CLEAR_PATH.format(dashboard_id=dashboard_id), headers=self._bearer(token),
+        )
+        return self._require(response, 200, "data clear")
 
 
 # --- Observation records -----------------------------------------------------
@@ -544,12 +607,33 @@ class PreparedFence:
 
 @dataclass(frozen=True)
 class PublishedRound:
-    """The first publication both transitions must leave in place."""
+    """One publication the worker completed, and the census it reported."""
 
     batch_id: str
     generation: int
     published_revision: int | None
     counts: dict[str, int]
+
+
+@dataclass(frozen=True)
+class ResetRound:
+    """The documented reset after a data-invalidating switch.
+
+    Processor version 2 makes a v1 <-> v2 apply replace the retained-data contract
+    and set ``reupload_required``. The operator recovers by clearing the data epoch
+    (``DELETE /dashboards/{id}/data``) and publishing a fresh round; this record
+    proves both halves actually happened and that the new census agrees.
+    """
+
+    refused_status: int
+    refused_code: str | None
+    reset_epoch_before: int
+    reset_epoch_after_clear: int
+    status_after_clear: str
+    republication: PublishedRound
+    retained_rows: int
+    retained_fingerprint: str
+    census_agrees: bool
 
 
 @dataclass
@@ -562,9 +646,12 @@ class Rehearsal:
     v1_source: str
     published: PublishedRound
     upgrade: Transition
+    upgrade_refusal: Refusal
+    reset: ResetRound
     downgrade: Transition
     stale_after_upgrade: StaleRequest
     stale_after_rollback: StaleRequest
+    stale_after_rollback_code: str | None
     legacy_request_under_v2: Refusal
     legacy_request_after_rollback: Observation
     prepared_fence: PreparedFence
@@ -585,6 +672,8 @@ class Rehearsal:
             "published": _jsonable(self.published),
             "after_publish": _jsonable(self.after_publish),
             "forward": _jsonable(self.upgrade),
+            "unacknowledged_upgrade_refusal": _jsonable(self.upgrade_refusal),
+            "reset_and_reimport": _jsonable(self.reset),
             "reverse": _jsonable(self.downgrade),
             "fences": {
                 "stale_generation_after_upgrade": _jsonable(self.stale_after_upgrade),
@@ -864,23 +953,6 @@ def _preview_rows(preview: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-async def scoped_query(
-    api: PackageApi, token: str, dashboard_id: UUID, chart_ids: Sequence[str],
-) -> tuple[Observation, dict[str, Any]]:
-    """Run a V2-scoped market read (the resource switch) and return it with its body."""
-    status, body = await api.query(token, dashboard_id, {
-        "chart_ids": list(chart_ids),
-        "audience": _AUDIENCE,
-        "entity_scope": dict(ENTITY_SCOPE),
-    })
-    observation = Observation.from_response(status, body)
-    if observation.status != 200:
-        raise RehearsalRefused(
-            f"the scoped market read for {dashboard_id} answered {status}: {str(body)[:300]}"
-        )
-    return observation, body
-
-
 def _identity_changes(old: Identity, new: Identity) -> list[str]:
     """Every recorded identity that moved, as readable ``field: old -> new`` text."""
     moved: list[str] = []
@@ -902,35 +974,50 @@ def _identity_changes(old: Identity, new: Identity) -> list[str]:
     return moved
 
 
-#: Fields a compatible transition is allowed to move. The chart identities, the
-#: layout identity, the publication state and the retained-data contract are
-#: *not* in this set: those are exactly what must survive a definition change.
+#: Fields the definition half of a switch is allowed to move. The chart and layout
+#: runtime identities are *not* in this set: retained aggregates hang off them, so
+#: they must survive a definition change even though the data epoch no longer does.
 MOVABLE_IDENTITIES = ("definition_revision", "fingerprint", "layout_headings")
 
+#: The retained-data identity a versioned switch is *expected* to move, because
+#: processor version 2 describes blank numeric cells differently from version 1.
+MOVED_DATA_IDENTITIES = ("data_contract_fingerprint", "reset_epoch")
 
-def _require_compatible(step: str, transition: Transition) -> None:
-    """A compatible transition may move the definition identity and nothing else.
 
-    Chart identities are the strongest statement here: every chart the package
-    owns must keep its runtime id across the transition, because retained
-    aggregates hang off it. Filters are presentation controls, so a definition may
-    replace them (V1's display-group brand and advertiser rows give way to V2's
-    entity scope, and return when the reverse restores them); that replacement is
-    recorded in the evidence rather than refused, but no filter row may ever
-    silently disappear from *both* sides. Both directions run on the same
-    dashboard, so the runtime identity comparison is an exact value match, never a
-    key-set match.
+def _require_definition_switch(step: str, transition: Transition) -> None:
+    """A versioned switch moves the definition and the retained-data contract only.
+
+    This is the version-2 contract, not the old presentation-only one. The switch
+    *must* require an acknowledgement and *must* move ``data_contract_fingerprint``
+    and ``reset_epoch``; anything else that moved is an identity that has to
+    survive. Chart and layout runtime ids are compared by exact value on the same
+    dashboard, because retained aggregates hang off them. Filters are presentation
+    controls, so a definition may replace them (V1's display-group brand and
+    advertiser rows give way to V2's entity scope, and return on the reverse).
     """
-    if transition.preview["requires_acknowledgement"]:
-        raise RehearsalRefused(f"{step} would invalidate retained data")
+    if not transition.preview["requires_acknowledgement"]:
+        raise RehearsalRefused(
+            f"{step} previewed no acknowledgement; processor version 2 changes the "
+            "retained-data contract and a v1 <-> v2 apply must invalidate the data"
+        )
     moved = _identity_changes(transition.before, transition.after)
+    allowed = tuple(f"{name}:" for name in (*MOVABLE_IDENTITIES, *MOVED_DATA_IDENTITIES))
     offending = [
         item for item in moved
-        if not item.startswith(tuple(f"{name}:" for name in MOVABLE_IDENTITIES))
-        and not item.startswith("runtime_identities.filters:")
+        if not item.startswith(allowed) and not item.startswith("runtime_identities.filters:")
     ]
     if offending:
         raise RehearsalRefused(f"{step} moved an identity it must preserve: {offending}")
+    if transition.after.data_contract_fingerprint == (
+            transition.before.data_contract_fingerprint):
+        raise RehearsalRefused(
+            f"{step} kept the data contract; a versioned switch must change it"
+        )
+    if transition.after.reset_epoch != transition.before.reset_epoch + 1:
+        raise RehearsalRefused(
+            f"{step} did not advance the data epoch exactly once: "
+            f"{transition.before.reset_epoch} -> {transition.after.reset_epoch}"
+        )
     if transition.before.runtime_identities["graphs"] != (
             transition.after.runtime_identities["graphs"]):
         raise RehearsalRefused(f"{step} moved chart runtime identities")
@@ -947,6 +1034,11 @@ def _require_compatible(step: str, transition: Transition) -> None:
                 transition.preview["fingerprint"],
                 transition.preview["data_contract_fingerprint"],):
         raise RehearsalRefused(f"{step} recorded a binding the preview did not describe")
+    if transition.data_state.get("status") != "reupload_required":
+        raise RehearsalRefused(
+            f"{step} left the data status {transition.data_state.get('status')!r}, "
+            "expected 'reupload_required'"
+        )
 
 
 def _require_applied(
@@ -975,7 +1067,12 @@ def _require_fence(
     step: str, fence: PreparedFence, expected_status: str, *,
     published_revision_after_publish: int | None, retained: Retained,
 ) -> None:
-    """A refused prepared batch leaves the publication and the retained rows alone."""
+    """A refused prepared batch leaves the publication and the retained rows alone.
+
+    ``retained`` is the retained state the fence must *not* move; the caller passes
+    the state current at that point in the rehearsal, so the first fence compares
+    against the V1 publication and the reverse fence against the V2 re-import.
+    """
     if fence.status != expected_status:
         raise RehearsalRefused(
             f"the batch prepared before the transition {step} settled as "
@@ -997,6 +1094,22 @@ def _require_fence(
         )
 
 
+def _require_data_incompatible(step: str, status: int, body: Mapping[str, Any]) -> str | None:
+    """The invalidated data is refused with the typed code, never served stale.
+
+    This runs *before* the reset: an upgrade that quietly kept serving the old
+    generation, or failed with a generic error, would hide the very incompatibility
+    the version bump exists to surface.
+    """
+    code = body.get("code")
+    if status != 409 or code != "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE":
+        raise RehearsalRefused(
+            f"the read {step} answered {status} {code!r}, expected "
+            "409 DASHBOARD_PACKAGE_DATA_INCOMPATIBLE"
+        )
+    return str(code)
+
+
 def _require_generation_conflict(step: str, stale: StaleRequest) -> None:
     """The pinned generation is refused, and only its definition identity differs."""
     if stale.status != 409 or stale.code != "DASHBOARD_PACKAGE_GENERATION_CONFLICT":
@@ -1007,6 +1120,14 @@ def _require_generation_conflict(step: str, stale: StaleRequest) -> None:
     if stale.expected_fingerprint == stale.actual_fingerprint:
         raise RehearsalRefused(
             f"the stale request {step} was refused although the fingerprint matched"
+        )
+
+
+def _require_census_agrees(step: str, before: PublishedRound, after: PublishedRound) -> None:
+    """A re-import of the same source republishes the same chart census."""
+    if before.counts != after.counts:
+        raise RehearsalRefused(
+            f"the {step} census changed: {before.counts} -> {after.counts}"
         )
 
 
@@ -1045,7 +1166,7 @@ async def rehearse(
     deliver: Deliver | None = None,
     progress: Callable[[Phase, str], None] | None = None,
 ) -> Rehearsal:
-    """Run the forward and reverse compatible transitions on one owned dashboard.
+    """Run the forward and reverse version switches on one owned dashboard.
 
     ``maker`` is the caller's session factory: it seeds the dashboard and reads the
     recorded identities, and the caller owns its cleanup with :func:`discard`. The
@@ -1119,10 +1240,29 @@ async def rehearse(
     # thing the upgrade delta can contain is what the apply itself moved.
     pre_apply = await identity(maker, dashboard_id)
     upgrade_preview = await api.preview(token, dashboard_id)
-    upgrade_apply = await api.apply(token, dashboard_id)
+    # Task 123's acceptance criterion, proven first: the version bump makes this a
+    # data-invalidating change, so the *unacknowledged* apply must be refused and
+    # leave the dashboard exactly as it was.
+    refusal_status, refusal_body = await api.apply_expecting(
+        token, dashboard_id, expected=422,
+    )
+    upgrade_refusal = Refusal(
+        status=refusal_status,
+        code=str(refusal_body["code"]) if refusal_body.get("code") else None,
+        chart_ids=(),
+    )
+    if (refusal_status, upgrade_refusal.code) != (422, "VALIDATION_ERROR"):
+        raise RehearsalRefused(
+            f"the unacknowledged upgrade answered {refusal_status} "
+            f"{upgrade_refusal.code!r}, expected 422 VALIDATION_ERROR"
+        )
+    if await identity(maker, dashboard_id) != pre_apply:
+        raise RehearsalRefused("the refused upgrade still moved the stored identity")
+    upgrade_apply = await api.apply(
+        token, dashboard_id, acknowledge_data_invalidation=True,
+    )
     upgrade_after = await identity(maker, dashboard_id)
     upgrade_retained = await retained_state(maker, dashboard_id)
-    scoped, _ = await scoped_query(api, token, dashboard_id, MARKET_CHART_IDS)
     upgrade = Transition(
         dashboard_id=str(dashboard_id),
         preview=_preview_rows(upgrade_preview),
@@ -1133,26 +1273,53 @@ async def rehearse(
         after=upgrade_after,
         retained_fingerprint=upgrade_retained.retained_fingerprint,
         retained_rows=upgrade_retained.retained_rows,
-        query=scoped,
+        query=Observation.from_response(*await api.query(
+            token, dashboard_id, {
+                "chart_ids": list(MARKET_CHART_IDS),
+                "audience": _AUDIENCE,
+                "entity_scope": dict(ENTITY_SCOPE),
+            },
+        )),
     )
-    _require_compatible("upgrade", upgrade)
+    _require_definition_switch("upgrade", upgrade)
     _require_applied("upgrade", upgrade_apply, pre_apply, upgrade_after)
     if upgrade_after.layout_headings != PACKAGED_LAYOUT_HEADINGS:
         raise RehearsalRefused("the upgrade did not switch to the V2 presentation")
-    if scoped.fingerprint != upgrade_after.fingerprint:
-        raise RehearsalRefused("the resource switch served another definition's fingerprint")
-    # The chart *set* is what must survive the switch. The row counts are not
-    # comparable across it by design: V1 pools unselected brands into one display
-    # group while V2's entity scope shows each entity, so the same retained rows
-    # legitimately render as a different number of groups.
-    if scoped.chart_ids != baseline_query.chart_ids:
-        raise RehearsalRefused(
-            "the resource switch changed the served chart set: "
-            f"{baseline_query.chart_ids} -> {scoped.chart_ids}"
-        )
     notify(Phase.ACTIVATED, f"r={upgrade_after.definition_revision}")
 
-    # --- The fences ---------------------------------------------------------
+    # --- The fences, on the invalidated data --------------------------------
+    # The upgrade replaced the retained-data contract, so serving the old rows
+    # under the new definition is refused -- before any reset. This is the read
+    # fence the version bump exists to create.
+    invalidated_status, invalidated_body = await api.query(token, dashboard_id, {
+        "chart_ids": list(MARKET_CHART_IDS),
+        "audience": _AUDIENCE,
+        "entity_scope": dict(ENTITY_SCOPE),
+    })
+    _require_data_incompatible("after the upgrade", invalidated_status, invalidated_body)
+    # After the version switch the data epoch is invalidated, so the legacy
+    # V1-shaped read is refused for data incompatibility (not merely for shape).
+    legacy_status, legacy_body = await api.query(
+        token, dashboard_id, _v1_shaped_request(MARKET_CHART_IDS),
+    )
+    legacy_under_v2 = Refusal(
+        status=legacy_status,
+        code=str(legacy_body["code"]) if legacy_body.get("code") else None,
+        chart_ids=tuple(
+            str(chart.get("chart_id")) for chart in legacy_body.get("charts") or ()
+        ),
+    )
+    if (legacy_status, legacy_under_v2.code) != (
+            409, "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE"):
+        raise RehearsalRefused(
+            f"the V1 shaped request answered {legacy_status} under the invalidated "
+            f"epoch, expected 409 DASHBOARD_PACKAGE_DATA_INCOMPATIBLE"
+        )
+    # A request pinned to the pre-upgrade generation is a *definition* fence. The
+    # route checks data compatibility before the generation, so this probe must run
+    # after the re-import (below), where the epoch is valid and only the definition
+    # identity differs from the pinned one.
+    # A batch prepared under the old binding must not publish against the new one.
     fenced = await settle(
         api, token, dashboard_id, prepared_batch_id, int(prepared["generation"]),
         budgets=budgets, until="failed", deliver=deliver,
@@ -1178,6 +1345,66 @@ async def rehearse(
         published_revision_after_publish=published.published_revision,
         retained=after_publish,
     )
+    notify(Phase.FENCED, f"prepared={prepared_fence.status}")
+
+    # --- Reset and re-import ------------------------------------------------
+    # The documented operator recovery from an invalidated epoch: clear the data,
+    # then publish one fresh round under the active V2 definition. The census must
+    # come back -- the same charts with the same totals -- or the re-import proves
+    # nothing.
+    cleared = await api.clear_data(token, dashboard_id)
+    clear_state = dict(cleared.get("data_state") or {})
+    if clear_state.get("status") != "empty":
+        raise RehearsalRefused(
+            f"the reset left data status {clear_state.get('status')!r}, expected 'empty'"
+        )
+    if int(clear_state.get("reset_epoch", -1)) != upgrade_after.reset_epoch + 1:
+        raise RehearsalRefused(
+            "the reset did not advance the epoch exactly once: "
+            f"{upgrade_after.reset_epoch} -> {clear_state.get('reset_epoch')}"
+        )
+    republication = await publish_round(
+        api, token, dashboard_id, "rehearsal-088-reimport.csv", payload,
+        budgets=budgets, deliver=deliver,
+    )
+    _require_census_agrees("re-import", published, republication)
+    v2_retained = await retained_state(maker, dashboard_id)
+    if v2_retained.retained_rows == 0:
+        raise RehearsalRefused("the re-import published no retained rows")
+    v2_query_status, v2_query_body = await api.query(token, dashboard_id, {
+        "chart_ids": list(MARKET_CHART_IDS),
+        "audience": _AUDIENCE,
+        "entity_scope": dict(ENTITY_SCOPE),
+    })
+    v2_query = Observation.from_response(v2_query_status, v2_query_body)
+    if v2_query.status != 200:
+        raise RehearsalRefused(
+            f"the re-imported dashboard still refuses its read: {v2_query.status} "
+            f"{str(v2_query_body)[:300]}"
+        )
+    if set(v2_query.chart_ids) != set(MARKET_CHART_IDS):
+        raise RehearsalRefused(
+            f"the re-imported read served {v2_query.chart_ids}, not the market charts"
+        )
+    reset = ResetRound(
+        refused_status=invalidated_status,
+        refused_code=_require_data_incompatible(
+            "after the upgrade", invalidated_status, invalidated_body,
+        ),
+        reset_epoch_before=upgrade_after.reset_epoch,
+        reset_epoch_after_clear=int(clear_state.get("reset_epoch", -1)),
+        status_after_clear=str(clear_state.get("status")),
+        republication=republication,
+        retained_rows=v2_retained.retained_rows,
+        retained_fingerprint=v2_retained.retained_fingerprint,
+        census_agrees=published.counts == republication.counts,
+    )
+    notify(Phase.REIMPORTED, f"revision {republication.published_revision} "
+                             f"rows={v2_retained.retained_rows}")
+
+    # With the epoch valid again, the pre-upgrade generation is a pure definition
+    # fence: the pinned values carry the pre-apply definition revision and
+    # fingerprint, and only those differ from what the re-imported dashboard serves.
     stale_status, stale_body = await api.query(token, dashboard_id, {
         "chart_ids": list(MARKET_CHART_IDS),
         "audience": _AUDIENCE,
@@ -1186,59 +1413,33 @@ async def rehearse(
     })
     stale = _stale_request("pre-upgrade generation", stale_status, stale_body, baseline_query)
     _require_generation_conflict("after the upgrade", stale)
-    legacy_status, legacy_body = await api.query(
-        token, dashboard_id, _v1_shaped_request(MARKET_CHART_IDS),
-    )
-    legacy_under_v2 = Refusal(
-        status=legacy_status,
-        code=str(legacy_body["code"]) if legacy_body.get("code") else None,
-        chart_ids=tuple(
-            str(chart.get("chart_id")) for chart in legacy_body.get("charts") or ()
-        ),
-    )
-    if legacy_status != 422:
-        raise RehearsalRefused(
-            f"the V1 shaped request answered {legacy_status} under V2, expected 422"
-        )
-    notify(Phase.FENCED, f"prepared={prepared_fence.status} stale={stale.status}")
 
     # --- Reverse: V2 -> V1 on the same dashboard ----------------------------
     # No second dashboard and no row copying: the *same* binding receives the
     # frozen V1 definition. It moves the dashboard fingerprint, all eleven chart
-    # titles, four filter rows and the layout, so the apply can never be empty and
-    # the revision has to grow past the one the upgrade wrote.
+    # titles, four filter rows and the layout, and -- because it moves the processor
+    # version back -- the retained-data contract too, so it is acknowledged and
+    # data-invalidating exactly like the upgrade.
     pre_reverse = await identity(maker, dashboard_id)
-    if pre_reverse != upgrade_after:
-        raise RehearsalRefused(
-            "the upgraded dashboard moved between the upgrade and the reverse: "
-            f"{_identity_changes(upgrade_after, pre_reverse)}"
-        )
     # Prepare a batch under the V2 binding and hold it: the reverse is the fence.
     reverse_prepared = await create_and_finalize(
         api, token, dashboard_id, "rehearsal-088-reverse-fenced.csv", payload,
     )
     downgrade_preview = await api.preview(token, dashboard_id, definition=v1)
-    if downgrade_preview.get("requires_acknowledgement"):
-        # Both resources hash to the recorded V1 data-contract fingerprint, so a
-        # reverse that would invalidate retained data is a real incompatibility to
-        # report -- never a reason to substitute another dashboard (088 L137-L138).
+    downgrade_refusal_status, downgrade_refusal_body = await api.apply_expecting(
+        token, dashboard_id, expected=422, definition=v1,
+    )
+    if (downgrade_refusal_status, downgrade_refusal_body.get("code")) != (
+            422, "VALIDATION_ERROR"):
         raise RehearsalRefused(
-            "real incompatibility: the frozen V1 definition would invalidate retained "
-            f"data (data contract {downgrade_preview.get('data_contract_fingerprint')})"
+            f"the unacknowledged reverse answered {downgrade_refusal_status} "
+            f"{downgrade_refusal_body.get('code')!r}, expected 422 VALIDATION_ERROR"
         )
-    downgrade_apply = await api.apply(token, dashboard_id, definition=v1)
+    downgrade_apply = await api.apply(
+        token, dashboard_id, definition=v1, acknowledge_data_invalidation=True,
+    )
     downgrade_after = await identity(maker, dashboard_id)
     downgrade_retained = await retained_state(maker, dashboard_id)
-    restored_status, restored_body = await api.query(
-        token, dashboard_id, _v1_shaped_request(MARKET_CHART_IDS),
-    )
-    restored = Observation.from_response(restored_status, restored_body)
-    if restored.status != 200:
-        raise RehearsalRefused(
-            f"the V1 shaped request answered {restored.status} after the rollback: "
-            f"{str(restored_body)[:400]} (def r={downgrade_after.definition_revision} "
-            f"fp={downgrade_after.fingerprint[:12]})"
-        )
     downgrade = Transition(
         dashboard_id=str(dashboard_id),
         preview=_preview_rows(downgrade_preview),
@@ -1249,9 +1450,11 @@ async def rehearse(
         after=downgrade_after,
         retained_fingerprint=downgrade_retained.retained_fingerprint,
         retained_rows=downgrade_retained.retained_rows,
-        query=restored,
+        query=Observation.from_response(*await api.query(
+            token, dashboard_id, _v1_shaped_request(MARKET_CHART_IDS),
+        )),
     )
-    _require_compatible("reverse", downgrade)
+    _require_definition_switch("reverse", downgrade)
     _require_applied("reverse", downgrade_apply, pre_reverse, downgrade_after)
     if (downgrade_after.fingerprint,
             downgrade_after.data_contract_fingerprint) != (
@@ -1264,7 +1467,10 @@ async def rehearse(
             f"the reverse revision {downgrade_after.definition_revision} did not grow "
             f"past the upgraded one {pre_reverse.definition_revision}"
         )
-    if downgrade_retained.retained_fingerprint != after_publish.retained_fingerprint:
+    # The reverse drops the V1-shaped filter rows under V2 and restores the V1
+    # display groups; the retained rows keep their digest because the switch never
+    # rewrote a row in place.
+    if downgrade_retained.retained_fingerprint != v2_retained.retained_fingerprint:
         raise RehearsalRefused("the reverse changed the retained-data fingerprint")
     notify(Phase.ROLLED_BACK, f"r={downgrade_after.definition_revision}")
 
@@ -1290,22 +1496,34 @@ async def rehearse(
     )
     _require_fence(
         "after the reverse", reverse_prepared_fence, "failed",
-        published_revision_after_publish=published.published_revision,
-        retained=after_publish,
+        published_revision_after_publish=republication.published_revision,
+        retained=v2_retained,
     )
-    # The pre-rollback V2 generation is the one the upgraded dashboard served. Its
-    # epoch and published revision equal the post-reverse ones, so only the
-    # definition revision and fingerprint differ: this is a definition fence.
+    # The reverse invalidated the data, so a read pinned to the pre-reverse V2
+    # generation is refused. The data-compatibility fence runs first, so the refusal
+    # is the typed ``DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`` (the same code a fresh
+    # read gets), *not* the generation conflict -- there is no valid epoch on which
+    # the generation fence could be observed after a version switch, which is why
+    # the generation fence is proven after the re-import above instead.
     reverse_stale_status, reverse_stale_body = await api.query(token, dashboard_id, {
         "chart_ids": list(MARKET_CHART_IDS),
         "audience": _AUDIENCE,
         "entity_scope": dict(ENTITY_SCOPE),
-        "expected_generation": upgrade.query.projection(),
+        "expected_generation": v2_query.projection(),
     })
     reverse_stale = _stale_request(
-        "pre-rollback generation", reverse_stale_status, reverse_stale_body, upgrade.query,
+        "pre-rollback generation", reverse_stale_status, reverse_stale_body, v2_query,
     )
-    _require_generation_conflict("after the reverse", reverse_stale)
+    reverse_stale_code = _require_data_incompatible(
+        "after the reverse", reverse_stale_status, reverse_stale_body,
+    )
+    # After the reverse the data is invalidated again, so the V1 shaped request is
+    # refused for data incompatibility, not served from the V2 rows.
+    restored_status, restored_body = await api.query(
+        token, dashboard_id, _v1_shaped_request(MARKET_CHART_IDS),
+    )
+    restored = Observation.from_response(restored_status, restored_body)
+    _require_data_incompatible("after the reverse", restored_status, restored_body)
 
     return Rehearsal(
         dashboard_id=dashboard_id,
@@ -1314,9 +1532,12 @@ async def rehearse(
         v1_source=str(v1_resource),
         published=published,
         upgrade=upgrade,
+        upgrade_refusal=upgrade_refusal,
+        reset=reset,
         downgrade=downgrade,
         stale_after_upgrade=stale,
         stale_after_rollback=reverse_stale,
+        stale_after_rollback_code=reverse_stale_code,
         legacy_request_under_v2=legacy_under_v2,
         legacy_request_after_rollback=restored,
         prepared_fence=prepared_fence,
@@ -1339,10 +1560,11 @@ LIVE_REVERSE_REQUIREMENT = (
     "forward transition."
 )
 
-#: Identities that must survive a compatible *reverse* on the same dashboard.
+#: Identities that must survive a version *reverse* on the same dashboard. The
+#: retained-data contract and the data epoch are deliberately absent: processor
+#: version 2 makes a v1 <-> v2 switch move both, so they are recorded as changed.
 REVERSE_PRESERVED = (
-    "dashboard_id", "data_contract_fingerprint", "reset_epoch", "published_revision",
-    "runtime_identities.graphs", "runtime_identities.layouts",
+    "dashboard_id", "runtime_identities.graphs", "runtime_identities.layouts",
 )
 
 
@@ -1408,9 +1630,10 @@ def evidence_document(
         "inferred_release_authorization": False,
         "closed_gates": [],
         "statement": (
-            "Synthetic rehearsal on owned disposable data only. Both compatible "
-            "transitions run on one dashboard through the public preview/apply "
-            "routes; it is not a production activation and authorizes no release."
+            "Synthetic rehearsal on owned disposable data only. Both data-"
+            "invalidating version switches run on one dashboard through the public "
+            "preview/apply routes, with the documented reset and re-import; it is not "
+            "a production activation and authorizes no release."
         ),
         "dashboard_id": str(rehearsal.dashboard_id),
         "identities": {
@@ -1423,6 +1646,7 @@ def evidence_document(
         "fences": {
             "stale_generation_after_upgrade": _jsonable(rehearsal.stale_after_upgrade),
             "stale_generation_after_rollback": _jsonable(rehearsal.stale_after_rollback),
+            "stale_generation_after_rollback_code": rehearsal.stale_after_rollback_code,
             "prepared_publication_after_upgrade": rehearsal.prepared_fence.status,
             "prepared_publication_after_rollback": rehearsal.reverse_prepared_fence.status,
             "legacy_request_under_v2_status": rehearsal.legacy_request_under_v2.status,

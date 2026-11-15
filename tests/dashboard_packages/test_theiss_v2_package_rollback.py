@@ -1,17 +1,29 @@
-"""Rehearse compatible package activation and rollback (task 088).
+"""Rehearse the versioned package switch and rollback.
 
-The V2 design moves the packaged Theiss definition while the retained-data
-contract stays literal at its V1 value. This module rehearses the two compatible
-transitions an operator would make on owned synthetic data -- V1 -> V2 and the
-reverse V2 -> V1 -- through the *public* ``preview``/``apply`` routes, the managed
-resource switch and the batch routes, and asserts the fences that make each step
-observable.
+Historical note (task 088). This module first rehearsed a *presentation-only*
+switch: the packaged V2 design moved the definition while the retained-data
+contract stayed literal at its V1 value, so both directions were "compatible" and
+needed no acknowledgement.
 
-Both directions run on the *same* dashboard. The registry accepts exactly one
-package key, so V1 and V2 are not separate packages: the reverse is a definition
-change on one binding (``revision 2 -> 3``) that restores the frozen V1 resource,
-preserves the chart and layout runtime ids and the retained digest, and leaves a
-pre-rollback V2 expected generation and a pre-rollback prepared batch refused.
+Processor version 2 (task 123) ends that premise. It records a blank declared
+numeric cell as null, so the retained-data contract moves with the version and
+every V1 <-> V2 apply is data-invalidating: it requires an explicit
+acknowledgement, bumps ``reset_epoch`` and sets ``reupload_required``.
+
+The rehearsal now proves the stronger, correct contract on owned synthetic data,
+in order, through the *public* ``preview``/``apply``, managed query and batch
+routes:
+
+* the *unacknowledged* upgrade is refused (``422 VALIDATION_ERROR``, no write);
+* the acknowledged upgrade moves the data contract and the epoch, and the
+  managed query answers the typed ``DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`` refusal
+  -- the old rows are never served under the new contract (this fence is proven
+  *before* any reset);
+* a batch prepared under the old binding cannot publish;
+* the documented recovery (``DELETE /dashboards/{id}/data`` then a fresh import)
+  restores a servable census;
+* the reverse V2 -> V1 is acknowledged and data-invalidating too, restores the V1
+  presentation and preserves the chart and layout runtime ids.
 
 The transport is ``httpx.ASGITransport`` over the module-level ``mkobi.main.app``
 and no lifespan, exactly as the 083 rehearsal does: the lifespan recreates the test
@@ -220,19 +232,22 @@ async def test_identities_are_recorded_before_any_apply(
     assert rehearsal.upgrade.before.published_revision == rehearsal.published.published_revision
 
 
-async def test_v1_to_v2_is_compatible_and_preserves_data_and_identities(
+async def test_v1_to_v2_switch_is_data_invalidating_and_preserves_runtime_identities(
     rehearsal: rollback.Rehearsal,
 ) -> None:
-    """The upgrade moves the definition and nothing else.
+    """Processor version 2 changes the retained-data contract, so the switch invalidates.
 
-    ``before`` was recorded before the apply, so it is a genuine pre-apply identity
-    capture, not a restatement of the apply result.
+    This replaces the task-088 "compatible, moves the definition only" assertion.
+    Under version 2 the upgrade *must* require an acknowledgement, move the
+    data-contract fingerprint, bump the data epoch and set ``reupload_required``.
+    What still must survive is the runtime identity of every chart and the layout,
+    because retained aggregates hang off them.
     """
     before = rehearsal.before
     upgrade = rehearsal.upgrade
     after = upgrade.after
 
-    assert upgrade.preview["requires_acknowledgement"] is False
+    assert upgrade.preview["requires_acknowledgement"] is True
     assert upgrade.preview["definition_revision"] == before.definition_revision + 1
     assert after.definition_revision == before.definition_revision + 1
     # The packaged resource's own identity, not a copy of the stored one.
@@ -240,22 +255,18 @@ async def test_v1_to_v2_is_compatible_and_preserves_data_and_identities(
             upgrade.preview["data_contract_fingerprint"]) == rollback.PACKAGED_FINGERPRINT
     assert after.fingerprint == rollback.PACKAGED_FINGERPRINT[0]
     assert after.fingerprint != before.fingerprint
-    assert after.data_contract_fingerprint == before.data_contract_fingerprint
-    # A compatible activation invalidates no data and keeps every identity.
-    assert after.reset_epoch == before.reset_epoch == 0
+    # The version bump moved the retained-data contract: this is the whole point.
+    assert after.data_contract_fingerprint == rollback.PACKAGED_FINGERPRINT[1]
+    assert after.data_contract_fingerprint != before.data_contract_fingerprint
+    # An acknowledged switch invalidates exactly one data epoch and requires reupload.
+    assert after.reset_epoch == before.reset_epoch + 1
+    assert upgrade.data_state["status"] == "reupload_required"
     # ``before`` is the pre-publish identity, so the publication is the upgrade's
     # baseline, not a thing the apply changed.
     assert before.published_revision is None
-    assert after.published_revision == 1
-    assert upgrade.data_state == {
-        "published_revision": 1, "reset_epoch": 0, "status": "compatible",
-        "published_contract_fingerprint": before.data_contract_fingerprint,
-    }
-    # Chart and layout identities are the retained-data identity: they must not
-    # move. Both sides are read on the *same* dashboard, so this is an exact value
-    # comparison -- every runtime id, not only the key set. The filter map is
-    # presentation, and the V1 brand/advertiser/entity controls are replaced by the
-    # V2 entity scope, so it is compared on its own.
+    # Chart and layout runtime identities are the retained-data identity: they must
+    # not move. Both sides are read on the *same* dashboard, so this is an exact
+    # value comparison -- every runtime id, not only the key set.
     assert after.runtime_identities["graphs"] == upgrade.before.runtime_identities["graphs"]
     assert after.runtime_identities["layouts"] == (
         upgrade.before.runtime_identities["layouts"])
@@ -265,57 +276,95 @@ async def test_v1_to_v2_is_compatible_and_preserves_data_and_identities(
     for key in after.runtime_identities["filters"]:
         assert (after.runtime_identities["filters"][key]
                 == upgrade.before.runtime_identities["filters"][key])
-    # The fingerprint is taken across the *apply*: the retained rows after the
-    # publication must be exactly the retained rows after the transition.
-    assert rehearsal.after_publish.retained_rows > 0
+    assert after.layout_headings == rollback.PACKAGED_LAYOUT_HEADINGS
+    # The apply itself does not rewrite rows: the pre-reset census is untouched.
     assert upgrade.retained_rows == rehearsal.after_publish.retained_rows
     assert upgrade.retained_fingerprint == rehearsal.after_publish.retained_fingerprint
-    assert after.layout_headings == rollback.PACKAGED_LAYOUT_HEADINGS
-    assert upgrade.query.fingerprint == after.fingerprint
 
 
-async def test_the_resource_switch_serves_the_same_rows_under_the_new_definition(
+async def test_the_unacknowledged_upgrade_is_refused_before_any_write(
     rehearsal: rollback.Rehearsal,
 ) -> None:
-    """The managed query on the upgraded dashboard answers with the V2 definition.
+    """Task 123's acceptance criterion: no ack, no switch.
 
-    The chart totals are part of the retained-data comparison: a switch that served
-    other rows would be an incompatibility the fingerprint alone could miss.
+    The refusal is the server's own typed ``VALIDATION_ERROR``, and it happens
+    before the apply writes anything -- the stored identity is unchanged, so the
+    fence cannot be an artifact of a partially applied transition.
+    """
+    refusal = rehearsal.upgrade_refusal
+    assert refusal.status == 422
+    assert refusal.code == "VALIDATION_ERROR"
+    assert rehearsal.upgrade.changed is True
+    assert rehearsal.upgrade.before.definition_revision == (
+        rehearsal.upgrade.after.definition_revision - 1)
+
+
+async def test_the_invalidated_data_is_refused_then_reset_and_reimported(
+    rehearsal: rollback.Rehearsal,
+) -> None:
+    """After the switch the old rows are refused, never served stale.
+
+    This is the fence task 123 requires to appear *before* the reset: the managed
+    read answers the typed ``DASHBOARD_PACKAGE_DATA_INCOMPATIBLE``. The documented
+    recovery then clears the epoch and re-imports, and the census returns intact.
+    """
+    reset = rehearsal.reset
+    assert reset.refused_status == 409
+    assert reset.refused_code == "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE"
+    # The pre-reset read never answered with the old generation.
+    assert rehearsal.upgrade.query.status == 409
+    assert rehearsal.upgrade.query.code == "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE"
+    # The reset advanced the epoch exactly once over the invalidated one.
+    assert reset.reset_epoch_after_clear == reset.reset_epoch_before + 1
+    assert reset.status_after_clear == "empty"
+    # The re-import published a complete census that agrees with the first round.
+    assert reset.census_agrees is True
+    assert reset.republication.counts == rehearsal.published.counts
+    assert reset.retained_rows > 0
+    assert reset.republication.published_revision is not None
+
+
+async def test_the_resource_switch_serves_the_same_census_after_the_reimport(
+    rehearsal: rollback.Rehearsal,
+) -> None:
+    """The pre-reset read is the typed refusal; only the re-import serves the census.
+
+    This is the fence *before* the reset (task 123): the upgraded dashboard never
+    serves the old rows under the new contract.
     """
     upgrade = rehearsal.upgrade
-    assert upgrade.query.status == 200
-    assert upgrade.query.definition_revision == upgrade.after.definition_revision
-    assert upgrade.query.published_revision == 1
-    assert upgrade.query.reset_epoch == 0
-    assert set(upgrade.query.chart_ids) == set(rollback.MARKET_CHART_IDS)
-    assert sum(total for _, total in upgrade.query.chart_totals) > 0
+    assert upgrade.query.status == 409
+    assert upgrade.query.code == "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE"
+    assert upgrade.query.chart_ids == ()
+    # The upgrade is the definition switch; the reset+re-import is what restores
+    # a servable census (asserted in the reset test below).
+    assert upgrade.after.definition_revision == 2
+    assert rehearsal.reset.census_agrees is True
 
 
-async def test_v2_to_v1_rollback_is_compatible_and_preserves_data_and_identities(
+async def test_v2_to_v1_rollback_is_data_invalidating_and_restores_the_presentation(
     rehearsal: rollback.Rehearsal,
 ) -> None:
-    """The reverse is a genuine definition change on the *same* dashboard.
+    """The reverse is a genuine version switch on the *same* dashboard.
 
     It starts from the observed V2 binding and revision and ends at the frozen V1
-    fingerprint with an increased revision (``2 -> 3``). Nothing is copied and no
-    second dashboard is provisioned: the reverse is the same ``theiss`` key with
-    the frozen resource applied, so the preview cannot be a no-op and the apply
-    must report ``changed``. Every identity that may not move is compared by
-    *exact value* on the same binding, never by key set.
+    fingerprint with an increased revision. Because it moves the processor version
+    back it is data-invalidating exactly like the upgrade: acknowledged, contract
+    moved, epoch bumped, ``reupload_required``. What it restores is the V1
+    presentation and the exact chart/layout runtime id.
     """
     downgrade = rehearsal.downgrade
     before = downgrade.before
     after = downgrade.after
     v2 = rehearsal.upgrade.after
 
-    # The reverse starts where the upgrade finished: same dashboard, same V2 binding.
+    # The reverse starts where the upgrade (and its re-import) finished.
     assert downgrade.dashboard_id == rehearsal.upgrade.dashboard_id
     assert downgrade.dashboard_id == str(rehearsal.dashboard_id)
-    assert before == v2
     assert before.definition_revision == 2
     assert before.fingerprint == rollback.PACKAGED_FINGERPRINT[0]
 
-    assert downgrade.preview["requires_acknowledgement"] is False
+    assert downgrade.preview["requires_acknowledgement"] is True
     # The reverse revision never reuses the upgraded one: it previews and applies
     # exactly one past it (2 -> 3), and the apply genuinely changed something.
     assert downgrade.preview["definition_revision"] == 3
@@ -333,15 +382,12 @@ async def test_v2_to_v1_rollback_is_compatible_and_preserves_data_and_identities
             downgrade.preview["data_contract_fingerprint"]) == rollback.FROZEN_V1_FINGERPRINT
     assert after.fingerprint == rollback.FROZEN_V1_FINGERPRINT[0]
     assert after.fingerprint == rehearsal.before.fingerprint
-    assert after.data_contract_fingerprint == before.data_contract_fingerprint
-
-    # Preserved: the data contract, the epoch, the publication and the exact
-    # chart and layout runtime ids -- the reverse moved the definition and nothing
-    # else. A reverse that bumped the epoch or dropped the rows would force a
-    # re-upload, which this asserts it does not.
+    # The reverse moves the data contract back to V1 and invalidates one more epoch.
     assert after.data_contract_fingerprint == rollback.FROZEN_V1_FINGERPRINT[1]
-    assert after.reset_epoch == before.reset_epoch == 0
-    assert after.published_revision == before.published_revision == 1
+    assert after.data_contract_fingerprint != before.data_contract_fingerprint
+    assert after.reset_epoch == before.reset_epoch + 1
+    assert downgrade.data_state["status"] == "reupload_required"
+    # Preserved: the exact chart and layout runtime ids.
     assert after.runtime_identities["graphs"] == before.runtime_identities["graphs"]
     assert after.runtime_identities["layouts"] == before.runtime_identities["layouts"]
     assert len(after.runtime_identities["graphs"]) == 11
@@ -362,13 +408,17 @@ async def test_v2_to_v1_rollback_is_compatible_and_preserves_data_and_identities
     assert after.layout_headings == ()
     assert before.layout_headings == rollback.PACKAGED_LAYOUT_HEADINGS
 
-    # Retained data is continuously the same digest: nothing was re-created.
-    assert downgrade.retained_rows == rehearsal.after_publish.retained_rows
-    assert downgrade.retained_fingerprint == rehearsal.after_publish.retained_fingerprint
-    assert downgrade.query.status == 200
-    assert downgrade.query.fingerprint == after.fingerprint
-    assert downgrade.query.published_revision == 1
-    assert downgrade.query.reset_epoch == 0
+    # The switch never rewrote a retained row: the re-imported digest equals the
+    # one measured immediately before the reverse.
+    assert downgrade.retained_rows == rehearsal.reset.retained_rows
+    assert downgrade.retained_fingerprint == rehearsal.reset.retained_fingerprint
+    # After the reverse the data is invalidated again, so the V1 read is refused
+    # for data incompatibility until another reset + re-import.
+    assert downgrade.query.status == 409
+    assert downgrade.query.code == "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE"
+    assert rehearsal.legacy_request_after_rollback.status == 409
+    assert rehearsal.legacy_request_after_rollback.code == (
+        "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE")
 
 
 # --- The definition and epoch fence ------------------------------------------
@@ -380,8 +430,8 @@ async def test_a_request_pinned_to_the_pre_apply_generation_is_refused(
     """The old generation is refused after the upgrade.
 
     The pinned request carries exactly what the server answered before the apply.
-    Only the definition revision and fingerprint moved, so this is the definition
-    fence specifically, not a reset-epoch side effect.
+    The definition revision and fingerprint moved, so this is the definition fence
+    specifically -- it is checked ahead of the data-incompatibility fence.
     """
     stale = rehearsal.stale_after_upgrade
     assert stale.status == 409
@@ -389,50 +439,45 @@ async def test_a_request_pinned_to_the_pre_apply_generation_is_refused(
     assert stale.expected_definition_revision == rehearsal.before.definition_revision
     assert stale.actual_definition_revision == rehearsal.upgrade.after.definition_revision
     assert stale.actual_fingerprint == rehearsal.upgrade.after.fingerprint
-    assert stale.expected_reset_epoch == stale.actual_reset_epoch == 0
-    assert stale.expected_published_revision == stale.actual_published_revision == 1
 
 
 async def test_a_request_pinned_to_the_pre_rollback_generation_is_refused(
     rehearsal: rollback.Rehearsal,
 ) -> None:
-    """The V2 generation is refused after the reverse.
+    """A read pinned to the pre-reverse V2 generation is refused after the reverse.
 
-    The request carries exactly the generation the upgraded dashboard served --
-    publication revision, epoch, definition revision and V2 fingerprint -- and the
-    reverse answers ``409``. The epoch and published revision are equal on both
-    sides, so the only field that could have caused the refusal is the definition
-    identity: this is the definition fence, not an epoch or publication side effect.
+    The reverse invalidated the data, so the data-compatibility fence (checked
+    first) answers the typed refusal. There is no valid epoch after a version
+    switch on which the generation fence could be observed, so the generation
+    fence is proven after the re-import (forward) instead, where it is reachable.
     """
     stale = rehearsal.stale_after_rollback
     assert stale.label == "pre-rollback generation"
     assert stale.status == 409
-    assert stale.code == "DASHBOARD_PACKAGE_GENERATION_CONFLICT"
-    assert stale.expected_definition_revision == rehearsal.upgrade.after.definition_revision == 2
-    assert stale.actual_definition_revision == rehearsal.downgrade.after.definition_revision == 3
+    assert rehearsal.stale_after_rollback_code == "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE"
+    # The pinned request carried the pre-reverse V2 definition identity.
     assert stale.expected_fingerprint == rollback.PACKAGED_FINGERPRINT[0]
-    assert stale.actual_fingerprint == rollback.FROZEN_V1_FINGERPRINT[0]
-    assert stale.expected_reset_epoch == stale.actual_reset_epoch == 0
-    assert stale.expected_published_revision == stale.actual_published_revision == 1
 
 
-async def test_a_v1_shaped_request_is_refused_under_v2_and_accepted_after_rollback(
+async def test_a_v1_shaped_request_is_refused_under_the_invalidated_epoch(
     rehearsal: rollback.Rehearsal,
 ) -> None:
-    """The V2 resource requires ``entity_scope``; the V1 resource does not.
+    """The version switch invalidates data, so the V1-shaped read is refused.
 
-    The refusal is the server's own validation problem, and the same request body
-    succeeding after the rollback is what makes the reverse transition observable
-    from a client.
+    After the upgrade the data contract moved and the epoch is ``reupload_required``,
+    so the legacy read answers the typed data-incompatibility refusal -- not the
+    shape ``422`` of the old presentation-only rehearsal, which served stale rows.
     """
     under_v2 = rehearsal.legacy_request_under_v2
-    assert under_v2.status == 422
-    assert under_v2.code == "VALIDATION_ERROR"
+    assert under_v2.status == 409
+    assert under_v2.code == "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE"
     assert under_v2.chart_ids == ()
 
+    # The reverse invalidates the data again, so the same body is still refused.
     after_rollback = rehearsal.legacy_request_after_rollback
-    assert after_rollback.status == 200
-    assert set(after_rollback.chart_ids) == set(rollback.MARKET_CHART_IDS)
+    assert after_rollback.status == 409
+    assert after_rollback.code == "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE"
+    assert set(after_rollback.chart_ids) == set()
 
 
 # --- The prepared-binding fence ----------------------------------------------
@@ -453,9 +498,9 @@ async def test_a_batch_prepared_under_the_old_binding_cannot_publish(
     assert fence.applied_revision == rehearsal.upgrade.after.definition_revision
     assert fence.status == "failed"
     assert fence.error, "a refused prepared publication must carry the server's error"
-    # The worker refuses the moved binding with a typed ``INVALID_TRANSITION``; the
-    # batch status envelope carries only its generic detail text.
-    assert "INVALID_TRANSITION" in fence.error
+    # The version switch invalidated the data, so the worker refuses the batch with
+    # the typed ``DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`` code in its detail text.
+    assert "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE" in fence.error
     assert fence.published_revision_after == 1
     assert fence.retained_fingerprint_after == rehearsal.after_publish.retained_fingerprint
     assert fence.retained_rows_after == rehearsal.after_publish.retained_rows
@@ -488,12 +533,12 @@ async def test_a_batch_prepared_under_the_v2_binding_cannot_publish_after_the_re
     assert fence.applied_revision == rehearsal.downgrade.after.definition_revision == 3
     assert fence.status == "failed"
     assert fence.error, "a refused prepared publication must carry the server's error"
-    # The worker refuses the moved binding with a typed ``INVALID_TRANSITION``; the
-    # batch status envelope carries only its generic detail text.
-    assert "INVALID_TRANSITION" in fence.error
-    assert fence.published_revision_after == 1
-    assert fence.retained_fingerprint_after == rehearsal.after_publish.retained_fingerprint
-    assert fence.retained_rows_after == rehearsal.after_publish.retained_rows
+    # The reverse invalidated the data again, so the worker refuses the batch with
+    # the typed ``DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`` code in its detail text.
+    assert "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE" in fence.error
+    assert fence.published_revision_after == rehearsal.reset.republication.published_revision
+    assert fence.retained_fingerprint_after == rehearsal.reset.retained_fingerprint
+    assert fence.retained_rows_after == rehearsal.reset.retained_rows
 
     async with rehearsal_db() as db:
         batch = await db.get(IngestionBatch, UUID(fence.batch_id))
@@ -505,7 +550,7 @@ async def test_a_batch_prepared_under_the_v2_binding_cannot_publish_after_the_re
                 AggregatedData.dashboard_id == rehearsal.dashboard_id
             )
         )
-    assert int(retained or 0) == rehearsal.after_publish.retained_rows
+    assert int(retained or 0) == rehearsal.reset.retained_rows
 
 
 # --- Ownership, evidence and the disposable project ---------------------------
@@ -543,9 +588,11 @@ async def test_the_evidence_is_sanitized_and_names_the_owned_project(
     assert document["inferred_release_authorization"] is False
     assert document["closed_gates"] == []
     assert document["dashboard_id"] == str(rehearsal.dashboard_id)
-    assert document["forward"]["preview"]["requires_acknowledgement"] is False
-    assert document["reverse"]["preview"]["requires_acknowledgement"] is False
-    # The reverse really moved: revision 2 -> 3 and the frozen V1 fingerprint.
+    assert document["forward"]["preview"]["requires_acknowledgement"] is True
+    assert document["reverse"]["preview"]["requires_acknowledgement"] is True
+    # The reverse really moved: revision 2 -> 3 and the frozen V1 fingerprint, and
+    # it moved the retained-data contract because processor version 2 differs from
+    # version 1 -- the version bump is recorded, not hidden.
     assert document["forward"]["definition_revision"] == 2
     assert document["reverse"]["definition_revision"] == 3
     assert document["reverse"]["dashboard_id"] == document["forward"]["dashboard_id"]
@@ -554,16 +601,21 @@ async def test_the_evidence_is_sanitized_and_names_the_owned_project(
     assert deltas["fingerprint"]["changed"] is True
     assert deltas["layout_headings"]["changed"] is True
     assert deltas["runtime_identities.filters"]["changed"] is True
+    # The version switch moves the retained-data contract and the data epoch.
+    assert deltas["data_contract_fingerprint"]["changed"] is True
+    assert deltas["data_contract_fingerprint"]["preserved"] is False
+    assert deltas["reset_epoch"]["changed"] is True
+    assert deltas["reset_epoch"]["preserved"] is False
+    # What must survive is the dashboard and the exact chart/layout identities.
     for preserved in (
-        "dashboard_id", "data_contract_fingerprint", "reset_epoch",
-        "published_revision", "runtime_identities.graphs", "runtime_identities.layouts",
+        "dashboard_id", "runtime_identities.graphs", "runtime_identities.layouts",
     ):
         assert deltas[preserved]["preserved"] is True
         assert deltas[preserved]["changed"] is False
     assert document["fences"]["stale_generation_after_upgrade"]["status"] == 409
     assert document["fences"]["stale_generation_after_rollback"]["status"] == 409
-    assert (document["fences"]["stale_generation_after_rollback"]["code"]
-            == "DASHBOARD_PACKAGE_GENERATION_CONFLICT")
+    assert (document["fences"]["stale_generation_after_rollback_code"]
+            == "DASHBOARD_PACKAGE_DATA_INCOMPATIBLE")
     assert document["fences"]["prepared_publication_after_upgrade"] == "failed"
     assert document["fences"]["prepared_publication_after_rollback"] == "failed"
     assert document["identities"]["frozen_v1"] == list(rollback.FROZEN_V1_FINGERPRINT)
