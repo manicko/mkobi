@@ -8,6 +8,16 @@ grouping, denominators and additive weekly/period totals. Complete final
 relations are counted before bounded transfer. The service calculates shares,
 duration averages, AWW and population means from those complete bounded inputs.
 
+Observation-aware reductions
+
+A stored row carries the reserved ``__mkobi_coverage`` object beside its
+measures, so a reduction can state how many facts behind a group observed the
+selected measure instead of inferring it from the values. Every group therefore
+selects the measure value **and** its observation count, and the service folds
+both. Each group also carries a coverage flag: a row stored before the reserved
+object existed has no count, so it contributes zero observations and the group
+that holds only such rows keeps exactly the legacy value-only arithmetic.
+
 Two deliberate exclusions:
 
 * The legacy unmanaged read path in ``aggregated_data_repo.py`` is never called
@@ -20,6 +30,7 @@ transaction and the request-wide Repeatable Read snapshot.
 """
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
 from uuid import UUID
@@ -27,12 +38,12 @@ from uuid import UUID
 from sqlalchemy import (
     Date,
     Float,
+    Integer,
     Select,
     String,
     any_,
-    bindparam,
-    Row,
     and_,
+    bindparam,
     case,
     cast,
     distinct,
@@ -49,6 +60,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from mkobi.db.models import aggregated_data as model_module
 from mkobi.models.dashboard_query import QueryEntityScope
 from mkobi.models.enums import DashboardQueryDimensionMode, DashboardQueryGroupKind
+from mkobi.models.ingestion_batch import COVERAGE_KEY
 
 Model = model_module.AggregatedData
 
@@ -59,12 +71,95 @@ _BRAND = "brand"
 _AUDIENCE = "audience"
 _CATEGORY = "category"
 _ADVERTISER = "advertiser"
+_DURATION = "duration_seconds"
 _MEASURE_KEYS = frozenset(
     {"RtgPerSum", "StandRtgPerSum", "SalesRtgPerSum", "StandSalesRtgPerSum"}
 )
 _PROFILE_SEGMENT_KEYS = frozenset(
     {"duration_seconds", "ad_type", "distribution", "prime_status", "position", "channel"}
 )
+
+
+@dataclass(frozen=True)
+class ObservedMeasure:
+    """One reduced measure plus how many contributing facts observed it.
+
+    ``observed`` is ``None`` when at least one contributing row carries no
+    coverage object, so the caller can keep the legacy value-only rule.
+    """
+
+    value: float | None
+    observed: int | None
+
+    @property
+    def legacy(self) -> bool:
+        """Whether the reduction included a row without stored coverage."""
+        return self.observed is None
+
+    @property
+    def facts(self) -> int:
+        """Facts that count as an observation under either rule."""
+        if self.observed is not None:
+            return self.observed
+        return 0 if self.value is None else 1
+
+
+@dataclass(frozen=True)
+class ObservedBucket:
+    """One display bucket: its eligible facts and its observation evidence."""
+
+    facts: int
+    available: bool
+    measure: ObservedMeasure
+
+    @property
+    def legacy(self) -> bool:
+        """Whether any contributing fact predates stored coverage."""
+        return not self.available or self.measure.legacy
+
+
+@dataclass(frozen=True)
+class AnnualTotal:
+    row: tuple[int, str, str | None, float | None]
+    coverage: ObservedBucket
+
+
+@dataclass(frozen=True)
+class AnnualShare:
+    row: tuple[int, str, str | None, float | None, float | None]
+    coverage: ObservedBucket
+    denominator: ObservedBucket
+
+
+@dataclass(frozen=True)
+class WeeklyTotal:
+    row: tuple[int, int, str, str | None, float | None]
+    coverage: ObservedBucket
+
+
+@dataclass(frozen=True)
+class SegmentShare:
+    row: tuple[str, str | None, str, float | None, float | None]
+    coverage: ObservedBucket
+    group: ObservedBucket
+
+
+@dataclass(frozen=True)
+class FamilyRatio:
+    """One display group's duration family: the paired ratio and its evidence.
+
+    ``joint_*`` are the jointly observed sums the average reads; ``facts`` and
+    ``missing_dimension_facts`` are the group's eligible facts and the ones its
+    numeric dimension does not carry.
+    """
+
+    raw: ObservedMeasure
+    standard: ObservedMeasure
+    joint_facts: int
+    joint_raw: float | None
+    joint_standard: float | None
+    facts: int = 0
+    missing_dimension_facts: int = 0
 
 
 class RowScope:
@@ -122,6 +217,41 @@ class DashboardQueryRepository:
         if measure not in _MEASURE_KEYS:
             raise ValueError(f"Unsupported measure: {measure}")
         return cast(Model.metrics[measure].astext, Float)
+
+    @staticmethod
+    def _measure_observed(measure: str) -> Any:
+        """The stored observation count of one measure, NULL on a legacy row.
+
+        The reserved coverage object is addressed by its constant key only; a
+        row stored before coverage existed has no such path, so the count is a
+        genuine SQL NULL and the caller applies the value-only rule.
+        """
+        if measure not in _MEASURE_KEYS:
+            raise ValueError(f"Unsupported measure: {measure}")
+        return cast(Model.metrics[COVERAGE_KEY]["measures"][measure]["observed"].astext, Integer)
+
+    @staticmethod
+    def _measure_coverage_available(measure: str) -> Any:
+        """Whether the row carries a coverage count for one measure at all."""
+        if measure not in _MEASURE_KEYS:
+            raise ValueError(f"Unsupported measure: {measure}")
+        return Model.metrics[COVERAGE_KEY]["measures"][measure].is_not(None)
+
+    def _measure_observation(self, measure: str) -> tuple[Any, Any]:
+        """The measure value beside the number of facts that observed it.
+
+        The count is exactly the stored coverage count of the row: a row stored
+        before the reserved object existed has no count, so it contributes zero
+        observations for every measure whatever value it carries. That is what
+        keeps a legacy binding on its legacy arithmetic, because no reduction can
+        mistake a legacy row for observed evidence.
+        """
+        value = self._measure_value(measure)
+        observed = case(
+            (self._measure_coverage_available(measure), self._measure_observed(measure)),
+            else_=literal(0),
+        )
+        return value, observed
 
     @staticmethod
     def _segment_value(key: str) -> Any:
@@ -240,6 +370,7 @@ class DashboardQueryRepository:
             self._group_kind_column(scope).label("group_kind"),
             self._group_value_column(scope).label("group_value"),
             self._measure_value(scope.measure).label("measure_value"),
+            Model.metrics[COVERAGE_KEY].is_not(None).label("row_covered"),
         ]
         for name, expression in (extra_columns or {}).items():
             columns.append(expression.label(name))
@@ -282,14 +413,25 @@ class DashboardQueryRepository:
     def _annual_relation(
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope
     ) -> Any:
-        """Grouped annual relation: calendar year x display group -> measure sum."""
-        typed = self._filtered_relation(graph_id, dashboard_id, scope)
+        """Grouped annual relation: year x display group -> observed measure.
+
+        A bucket states the observed sum and how many of its facts carried the
+        selected measure. A bucket where every fact was unobserved sums to SQL
+        ``NULL``; that is a real absence of evidence, never a zero.
+        """
+        _value, observed = self._measure_observation(scope.measure)
+        typed = self._filtered_relation(
+            graph_id, dashboard_id, scope,
+            extra_columns={"measure_observed": observed},
+        )
         return (
             select(
                 extract("year", typed.c.typed_date).label("year"),
                 typed.c.group_kind.label("group_kind"),
                 typed.c.group_value.label("group_value"),
                 func.sum(typed.c.measure_value).label("total"),
+                func.sum(typed.c.measure_observed).label("observed_facts"),
+                func.bool_or(typed.c.row_covered).label("covered"),
             )
             .group_by(
                 extract("year", typed.c.typed_date),
@@ -302,12 +444,18 @@ class DashboardQueryRepository:
     def _eligible_year_relation(
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope
     ) -> Any:
-        """Full eligible-year denominator: calendar year -> measure sum."""
-        typed = self._filtered_relation(graph_id, dashboard_id, scope)
+        """Full eligible-year denominator: year -> observed measure."""
+        _value, observed = self._measure_observation(scope.measure)
+        typed = self._filtered_relation(
+            graph_id, dashboard_id, scope,
+            extra_columns={"measure_observed": observed},
+        )
         return (
             select(
                 extract("year", typed.c.typed_date).label("year"),
                 func.sum(typed.c.measure_value).label("year_total"),
+                func.sum(typed.c.measure_observed).label("year_observed"),
+                func.bool_or(typed.c.row_covered).label("covered"),
             )
             .group_by(extract("year", typed.c.typed_date))
             .subquery()
@@ -315,23 +463,35 @@ class DashboardQueryRepository:
 
     async def _count_and_fetch(
         self, query: Select[Any], budget: int, db: AsyncSession,
-    ) -> tuple[int, Sequence[Row[Any]]]:
-        """Count the complete final relation, then fetch it only when it fits."""
+        *, all_columns: bool = False,
+    ) -> tuple[int, Sequence[Any]]:
+        """Count the complete final relation, then fetch it only when it fits.
+
+        ``all_columns`` fetches a subquery's complete column list, which is how a
+        reduction reads the observation counts beside its values; without it the
+        bounded transfer executes the statement exactly as it was built.
+        """
         count = int(await db.scalar(
             select(func.count()).select_from(query.order_by(None).subquery())
         ) or 0)
         if count == 0 or count > budget:
             return count, []
-        rows = (await db.execute(query.limit(budget))).all()
-        if len(rows) != count:
+        rows = await db.execute(query.limit(budget))
+        fetched = rows.all() if all_columns else list(rows)
+        if len(fetched) != count:
             raise RuntimeError("Managed query count changed inside its snapshot")
-        return count, rows
+        return count, fetched
 
     async def market_entity_rank(
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
         budget: int, db: AsyncSession,
     ) -> tuple[int, list[str]]:
-        """Count named groups and return their IDs in global volume order when bounded."""
+        """Count named groups and return their IDs in global volume order when bounded.
+
+        The order is the observed selected measure over the complete market, so
+        entities are ranked on the values they do have while every eligible
+        entity keeps its place in the denominator.
+        """
         if scope.entity_scope is None:
             raise ValueError("Market rank requires an entity scope")
         typed = self._filtered_relation(graph_id, dashboard_id, scope)
@@ -340,7 +500,9 @@ class DashboardQueryRepository:
             select(named_value.label("group_value"))
             .where(typed.c.group_value.is_not(None))
             .group_by(named_value)
-            .order_by(func.sum(typed.c.measure_value).desc(), named_value)
+            .order_by(
+                func.sum(typed.c.measure_value).desc().nulls_last(), named_value,
+            )
         )
         count, rows = await self._count_and_fetch(query, budget, db)
         mode = scope.entity_scope.dimension_mode.value
@@ -349,31 +511,49 @@ class DashboardQueryRepository:
     async def annual_totals(
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
         budget: int, db: AsyncSession,
-    ) -> tuple[int, list[tuple[int, str, str | None, float]]]:
+    ) -> tuple[int, list[AnnualTotal]]:
         """Count and bound the complete G01/G03 annual display-group relation."""
         relation = self._annual_relation(graph_id, dashboard_id, scope)
         count, rows = await self._count_and_fetch(
             select(relation).order_by(
                 relation.c.year, relation.c.group_kind, relation.c.group_value,
-            ), budget, db,
+            ), budget, db, all_columns=True,
         )
-        return count, [(int(r.year), r.group_kind, r.group_value, float(r.total)) for r in rows]
+        return count, [
+            AnnualTotal(
+                row=(int(r.year), r.group_kind, r.group_value, _measure_total(r.total)),
+                coverage=_observed_bucket(r),
+            )
+            for r in rows
+        ]
 
     async def annual_shares(
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
         budget: int, db: AsyncSession,
-    ) -> tuple[int, list[tuple[int, str, str | None, float, float]]]:
+    ) -> tuple[int, list[AnnualShare]]:
         """Count/fetch G02 groups joined to their complete eligible-year totals."""
         annual = self._annual_relation(graph_id, dashboard_id, scope)
         eligible = self._eligible_year_relation(graph_id, dashboard_id, scope)
         query = (
-            select(annual, eligible.c.year_total)
+            select(
+                annual,
+                eligible.c.year_total.label("year_total"),
+                eligible.c.year_observed.label("year_observed"),
+            )
             .select_from(annual.join(eligible, annual.c.year == eligible.c.year))
             .order_by(annual.c.year, annual.c.group_kind, annual.c.group_value)
         )
-        count, rows = await self._count_and_fetch(query, budget, db)
+        count, rows = await self._count_and_fetch(query, budget, db, all_columns=True)
         return count, [
-            (int(r.year), r.group_kind, r.group_value, float(r.total), float(r.year_total))
+            AnnualShare(
+                row=(
+                    int(r.year), r.group_kind, r.group_value,
+                    _measure_total(r.total), _measure_total(r.year_total),
+                ),
+                coverage=_observed_bucket(r),
+                denominator=_observed_bucket(r, observed="year_observed",
+                                             value="year_total"),
+            )
             for r in rows
         ]
 
@@ -389,7 +569,7 @@ class DashboardQueryRepository:
     async def comparable_ytd_totals(
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
         first_year: int, cutoff: date, budget: int, db: AsyncSession,
-    ) -> tuple[int, list[tuple[int, str, str | None, float, date, date]]]:
+    ) -> tuple[int, list[tuple[int, str, str | None, float | None, date, date]]]:
         """Count and bound year/group totals with each year's observed bounds."""
         window_scope = RowScope(
             audience=scope.audience, measure=scope.measure, entity_scope=scope.entity_scope,
@@ -418,7 +598,7 @@ class DashboardQueryRepository:
         count, rows = await self._count_and_fetch(query, budget, db)
         return count, [
             (
-                int(row.year), row.group_kind, row.group_value, float(row.total),
+                int(row.year), row.group_kind, row.group_value, _measure_total(row.total),
                 row.observed_start, row.observed_end,
             )
             for row in rows
@@ -429,9 +609,13 @@ class DashboardQueryRepository:
     async def weekly_current(
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
         budget: int, db: AsyncSession,
-    ) -> tuple[int, list[tuple[int, int, str, str | None, float]]]:
+    ) -> tuple[int, list[WeeklyTotal]]:
         """Count current ISO-year/week/group buckets before bounded transfer."""
-        typed = self._filtered_relation(graph_id, dashboard_id, scope)
+        _value, observed = self._measure_observation(scope.measure)
+        typed = self._filtered_relation(
+            graph_id, dashboard_id, scope,
+            extra_columns={"measure_observed": observed},
+        )
         iso_year = extract("isoyear", typed.c.typed_date)
         iso_week = extract("week", typed.c.typed_date)
         query = (
@@ -440,13 +624,21 @@ class DashboardQueryRepository:
                 typed.c.group_kind.label("group_kind"),
                 typed.c.group_value.label("group_value"),
                 func.sum(typed.c.measure_value).label("total"),
+                func.sum(typed.c.measure_observed).label("observed_facts"),
+                func.bool_or(typed.c.row_covered).label("covered"),
             )
             .group_by(iso_year, iso_week, typed.c.group_kind, typed.c.group_value)
             .order_by(iso_year, iso_week, typed.c.group_kind, typed.c.group_value)
         )
         count, rows = await self._count_and_fetch(query, budget, db)
         return count, [
-            (int(r.iso_year), int(r.iso_week), r.group_kind, r.group_value, float(r.total))
+            WeeklyTotal(
+                row=(
+                    int(r.iso_year), int(r.iso_week), r.group_kind, r.group_value,
+                    _measure_total(r.total),
+                ),
+                coverage=_observed_bucket(r),
+            )
             for r in rows
         ]
 
@@ -457,7 +649,7 @@ class DashboardQueryRepository:
         scope: RowScope,
         iso_pairs: tuple[tuple[int, int], ...],
         db: AsyncSession,
-    ) -> dict[tuple[int, int], float]:
+    ) -> dict[tuple[int, int], float | None]:
         """G04 prior: absolute total per requested prior ISO year/week.
 
         The baseline keeps category/advertiser/audience but does not inherit the
@@ -491,7 +683,9 @@ class DashboardQueryRepository:
             .group_by(iso_year, iso_week)
             .limit(len(set(iso_pairs)))
         )
-        return {(int(r.iso_year), int(r.iso_week)): float(r.total) for r in rows}
+        return {
+            (int(r.iso_year), int(r.iso_week)): _measure_total(r.total) for r in rows
+        }
 
     # --- Profile reductions (G05-G10) ---------------------------------------
 
@@ -505,18 +699,29 @@ class DashboardQueryRepository:
         db: AsyncSession,
         *,
         rank_segments: bool = False,
-    ) -> tuple[int, list[tuple[str, str | None, str, float, float]]]:
-        """G05-G10: (group_kind, group_value, segment, segment_sum, group_total).
+    ) -> tuple[int, list[SegmentShare]]:
+        """G05-G10: one segment row with its segment and group observation evidence.
 
         Each row's segment share is computed against the complete group total, so
         a segment can never disappear from a nonzero denominator because another
         field was grouped away. G10 merges exact raw ``source_channel`` variants
         by canonical display ``channel`` because the segment key is the derived
         display field. Duration segments order numerically in the service.
+
+        Rows whose segment is not retained for the chart (a missing numeric
+        duration) are excluded from the segment reduction *and* from the group
+        total it is compared with, and they are reported as
+        ``missing_dimension_facts``; they are never folded in as a zero segment.
         """
+        if segment_key not in _PROFILE_SEGMENT_KEYS:
+            raise ValueError(f"Unsupported segment key: {segment_key}")
+        _value, observed = self._measure_observation(scope.measure)
         typed = self._filtered_relation(
             graph_id, dashboard_id, scope,
-            extra_columns={"segment": self._segment_value(segment_key)},
+            extra_columns={
+                "segment": self._segment_value(segment_key),
+                "measure_observed": observed,
+            },
         )
         grouped = (
             select(
@@ -524,7 +729,10 @@ class DashboardQueryRepository:
                 typed.c.group_value.label("group_value"),
                 cast(typed.c.segment, Model.dims[_BRAND].astext.type).label("segment"),
                 func.sum(typed.c.measure_value).label("segment_total"),
+                func.sum(typed.c.measure_observed).label("observed_facts"),
+                func.bool_or(typed.c.row_covered).label("covered"),
             )
+            .where(typed.c.segment.is_not(None))
             .group_by(typed.c.group_kind, typed.c.group_value, typed.c.segment)
             .subquery()
         )
@@ -533,7 +741,10 @@ class DashboardQueryRepository:
                 typed.c.group_kind.label("group_kind"),
                 typed.c.group_value.label("group_value"),
                 func.sum(typed.c.measure_value).label("group_total"),
+                func.sum(typed.c.measure_observed).label("observed_facts"),
+                func.bool_or(typed.c.row_covered).label("covered"),
             )
+            .where(typed.c.segment.is_not(None))
             .group_by(typed.c.group_kind, typed.c.group_value)
             .subquery()
         )
@@ -543,7 +754,11 @@ class DashboardQueryRepository:
                 grouped.c.group_value,
                 grouped.c.segment,
                 grouped.c.segment_total,
+                grouped.c.observed_facts,
+                grouped.c.covered,
                 totals.c.group_total,
+                totals.c.observed_facts.label("group_observed"),
+                totals.c.covered.label("group_covered"),
             )
             .select_from(
                 grouped.join(
@@ -559,14 +774,56 @@ class DashboardQueryRepository:
         if rank_segments:
             segment_volume = func.sum(grouped.c.segment_total).over(partition_by=grouped.c.segment)
             query = query.order_by(None).order_by(
-                segment_volume.desc(), grouped.c.segment.collate("C"),
+                segment_volume.desc().nulls_last(), grouped.c.segment.collate("C"),
                 grouped.c.group_kind, grouped.c.group_value,
             )
         count, rows = await self._count_and_fetch(query, budget, db)
         return count, [
-            (r.group_kind, r.group_value, str(r.segment), float(r.segment_total), float(r.group_total))
+            SegmentShare(
+                row=(
+                    r.group_kind, r.group_value, str(r.segment),
+                    _measure_total(r.segment_total), _measure_total(r.group_total),
+                ),
+                coverage=_observed_bucket(r, value="segment_total"),
+                group=_observed_bucket(
+                    r, observed="group_observed", value="group_total",
+                    covered="group_covered",
+                ),
+            )
             for r in rows
         ]
+
+    async def group_missing_dimension_facts(
+        self,
+        graph_id: UUID,
+        dashboard_id: UUID,
+        scope: RowScope,
+        segment_key: str,
+        db: AsyncSession,
+    ) -> dict[tuple[str, str | None], int]:
+        """Eligible facts per display group the segment reduction leaves out.
+
+        A profile chart groups by a dimension the retained base may not carry (a
+        blank numeric source cell becomes a missing duration). Such a fact still
+        counts for every chart that does not group by that dimension, so it is
+        reported here instead of being read as a zero segment.
+        """
+        if segment_key not in _PROFILE_SEGMENT_KEYS:
+            raise ValueError(f"Unsupported segment key: {segment_key}")
+        typed = self._filtered_relation(
+            graph_id, dashboard_id, scope,
+            extra_columns={"segment": self._segment_value(segment_key)},
+        )
+        rows = await db.execute(
+            select(
+                typed.c.group_kind.label("group_kind"),
+                typed.c.group_value.label("group_value"),
+                func.count().label("missing_facts"),
+            )
+            .where(typed.c.segment.is_(None))
+            .group_by(typed.c.group_kind, typed.c.group_value)
+        )
+        return {(r.group_kind, r.group_value): int(r.missing_facts) for r in rows}
 
     async def duration_family_totals(
         self,
@@ -577,16 +834,23 @@ class DashboardQueryRepository:
         standard_measure: str,
         group_budget: int,
         db: AsyncSession,
-    ) -> dict[tuple[str, str | None], tuple[float, float]]:
-        """G05 family pair: per display group, (sum raw, sum standardized).
+    ) -> dict[tuple[str, str | None], FamilyRatio]:
+        """G05 family pair: per display group, the paired ratio and its evidence.
 
-        Both members of the approved raw/standard pair are summed for the same
-        group so ``20 * standard / raw`` is computed from the full family,
-        including duration-zero rows. A zero raw denominator is reported as raw
-        ``0.0`` and the caller returns an unavailable value.
+        Both members of the approved raw/standard pair are taken from the same
+        group so the family average covers the full family, including
+        duration-zero rows. The ratio reads the stored joint count and the
+        jointly observed sums, so only a fact that observed *both* members moves
+        it: a fact that observed neither, or only one, can neither add to the
+        ratio nor stand in for an observation. The group's facts and the facts
+        the family's own numeric dimension left out are reported beside it. A
+        zero raw denominator still returns an unavailable value.
         """
         if raw_measure not in _MEASURE_KEYS or standard_measure not in _MEASURE_KEYS:
             raise ValueError("Unsupported duration family measure")
+        raw_observed = self._measure_observed(raw_measure)
+        standard_observed = self._measure_observed(standard_measure)
+        pair = Model.metrics[COVERAGE_KEY]["pairs"][_pair_key(raw_measure, standard_measure)]
         # Materialize the group kind/value columns once in a subquery: grouping
         # by the raw CASE expressions re-emits them with fresh bind markers, so
         # PostgreSQL cannot match them to the SELECT list and refuses the query.
@@ -596,22 +860,55 @@ class DashboardQueryRepository:
                 self._group_value_column(scope).label("group_value"),
                 cast(Model.metrics[raw_measure].astext, Float).label("raw_value"),
                 cast(Model.metrics[standard_measure].astext, Float).label("std_value"),
+                raw_observed.label("raw_observed"),
+                standard_observed.label("std_observed"),
+                cast(pair["joint_observed"].astext, Integer).label("joint_observed"),
+                cast(pair["raw_sum"].astext, Float).label("joint_raw"),
+                cast(pair["standard_sum"].astext, Float).label("joint_standard"),
+                cast(Model.dims[_DURATION].astext, Float).label("duration"),
+                Model.metrics[COVERAGE_KEY].is_not(None).label("covered"),
             )
             .where(*self.row_conditions(graph_id, dashboard_id, scope))
             .subquery()
         )
-        rows = await db.execute(
-            select(
-                typed.c.group_kind.label("group_kind"),
-                typed.c.group_value.label("group_value"),
-                func.sum(typed.c.raw_value).label("raw_total"),
-                func.sum(typed.c.std_value).label("std_total"),
+        rows = (
+            await db.execute(
+                select(
+                    typed.c.group_kind.label("group_kind"),
+                    typed.c.group_value.label("group_value"),
+                    func.sum(typed.c.raw_value).label("raw_total"),
+                    func.sum(typed.c.std_value).label("std_total"),
+                    func.sum(typed.c.raw_observed).label("raw_observed"),
+                    func.sum(typed.c.std_observed).label("std_observed"),
+                    func.sum(typed.c.joint_observed).label("joint_observed"),
+                    func.sum(typed.c.joint_raw).label("joint_raw"),
+                    func.sum(typed.c.joint_standard).label("joint_standard"),
+                    func.count().label("facts"),
+                    # A fact the family's own numeric dimension does not carry
+                    # (a blank duration) is excluded from this ratio only.
+                    func.count().filter(typed.c.duration.is_(None)).label("missing_dimension"),
+                    func.bool_or(typed.c.covered).label("covered"),
+                )
+                .group_by(typed.c.group_kind, typed.c.group_value)
+                .limit(group_budget)
             )
-            .group_by(typed.c.group_kind, typed.c.group_value)
-            .limit(group_budget)
-        )
+        ).all()
         return {
-            (r.group_kind, r.group_value): (float(r.raw_total), float(r.std_total))
+            (r.group_kind, r.group_value): FamilyRatio(
+                raw=ObservedMeasure(
+                    value=_measure_total(r.raw_total),
+                    observed=_covered_count(r.raw_observed) if r.covered else None,
+                ),
+                standard=ObservedMeasure(
+                    value=_measure_total(r.std_total),
+                    observed=_covered_count(r.std_observed) if r.covered else None,
+                ),
+                joint_facts=_covered_count(r.joint_observed),
+                joint_raw=_measure_total(r.joint_raw),
+                joint_standard=_measure_total(r.joint_standard),
+                facts=int(r.facts),
+                missing_dimension_facts=int(r.missing_dimension),
+            )
             for r in rows
         }
 
@@ -626,6 +923,41 @@ class DashboardQueryRepository:
             ))
         )
         return int(year) if year is not None else None
+
+    async def observed_facts_between(
+        self, graph_id: UUID, dashboard_id: UUID,
+        date_start: date | None, date_end: date | None, db: AsyncSession,
+    ) -> tuple[int, int]:
+        """Count (eligible facts, covered facts) over the given stored dates.
+
+        This is the provenance of a chart that observed nothing: a store whose
+        facts all carry coverage is a null-aware store reporting an empty scope,
+        while a store without the reserved object is a legacy aggregate whose
+        chart keeps exactly the legacy payload.
+        """
+        conditions: list[Any] = [
+            Model.dashboard_id == dashboard_id,
+            Model.graph_id == graph_id,
+        ]
+        if date_start is not None:
+            start: Any = (
+                cast(literal(date_start.isoformat()), Date)
+                if date_start in (date.min, date.max) else date_start
+            )
+            conditions.append(self._typed_date() >= start)
+        if date_end is not None:
+            end: Any = (
+                cast(literal(date_end.isoformat()), Date)
+                if date_end in (date.min, date.max) else date_end
+            )
+            conditions.append(self._typed_date() <= end)
+        row = (await db.execute(
+            select(
+                func.count().label("facts"),
+                func.count().filter(Model.metrics[COVERAGE_KEY].is_not(None)).label("covered"),
+            ).where(*conditions)
+        )).one()
+        return int(row.facts), int(row.covered)
 
     # --- Contextual options -------------------------------------------------
 
@@ -691,26 +1023,41 @@ class DashboardQueryRepository:
 
     async def profile_scatter(
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope, budget: int, db: AsyncSession,
-    ) -> tuple[int, tuple[int, float, int], list[tuple[str, float, int]]]:
-        """Return visible count, market (entities, rating, weeks), and bounded points."""
+    ) -> tuple[int, tuple[int, float, int], list[tuple[str, float, int, int]]]:
+        """Return visible count, market (entities, rating, weeks), and bounded points.
+
+        An observed airing week is an eligible fact group's ISO year/week, even
+        when its selected rating is zero, so ``observed_weeks`` counts weeks and
+        ``rating_weeks`` counts only the weeks that also carried the measure. The
+        two are equal for a fully observed store and differ exactly where a week
+        was observed without the selected rating.
+        """
         if (
             scope.entity_scope is None or scope.profile_year is None
             or scope.date_start is None or scope.date_end is None
         ):
             raise ValueError("Profile scatter requires a bounded structure scope")
         day = self._typed_date()
+        _value, observed = self._measure_observation(scope.measure)
         facts = (
             select(
                 self._entity_value(scope.entity_scope).label("entity"),
                 extract("isoyear", day).label("iso_year"),
                 extract("week", day).label("iso_week"),
                 self._measure_value(scope.measure).label("rating"),
+                observed.label("rating_observed"),
+                (Model.metrics[COVERAGE_KEY].is_not(None)).label("row_covered"),
             )
             .where(*self.row_conditions(graph_id, dashboard_id, scope))
             .subquery()
         )
         weeks = (
-            select(facts.c.entity, func.sum(facts.c.rating).label("week_rating"))
+            select(
+                facts.c.entity,
+                func.sum(facts.c.rating).label("week_rating"),
+                func.sum(facts.c.rating_observed).label("week_rating_observed"),
+                func.bool_or(facts.c.row_covered).label("week_covered"),
+            )
             .where(facts.c.entity.is_not(None))
             .group_by(facts.c.entity, facts.c.iso_year, facts.c.iso_week)
             .subquery()
@@ -718,8 +1065,26 @@ class DashboardQueryRepository:
         entities = (
             select(
                 weeks.c.entity,
-                func.sum(weeks.c.week_rating).label("total_rating"),
+                # A point's total rating is a sum of weeks that all observed it;
+                # every week is observed here, so the sum is a real value and an
+                # absent point (rather than a zero point) marks no observed week.
+                func.coalesce(func.sum(weeks.c.week_rating), 0.0).label("total_rating"),
                 func.count().label("observed_weeks"),
+                func.sum(
+                    case(
+                        (
+                            and_(weeks.c.week_covered, weeks.c.week_rating_observed > 0),
+                            literal(1),
+                        ),
+                        # A legacy week has no stored count, so its rating is an
+                        # observation exactly when the week carried a value.
+                        (
+                            and_(~weeks.c.week_covered, weeks.c.week_rating.is_not(None)),
+                            literal(1),
+                        ),
+                        else_=literal(0),
+                    )
+                ).label("rating_weeks"),
             )
             .group_by(weeks.c.entity)
             .subquery()
@@ -743,9 +1108,14 @@ class DashboardQueryRepository:
         rows = (await db.execute(select(entities).where(visible).limit(budget))).all()
         if len(rows) != count:
             raise RuntimeError("Managed profile scatter count changed inside its snapshot")
-        return count, market, [
-            (row.entity, float(row.total_rating), int(row.observed_weeks)) for row in rows
+        points: list[tuple[str, float, int, int]] = [
+            (
+                str(row.entity), float(row.total_rating),
+                int(row.observed_weeks), int(row.rating_weeks),
+            )
+            for row in rows
         ]
+        return count, market, points
 
     def _scatter_window(
         self, typed: Any, iso_year: int, start: date, end: date,
@@ -774,28 +1144,112 @@ class DashboardQueryRepository:
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
         window_start: date, window_end: date, iso_year: int,
         weekly_budget: int, db: AsyncSession,
-    ) -> list[tuple[str, str | None, int, float]]:
-        """Fetch complete weekly sums, bounded by 53 times the accepted union size."""
-        typed = self._filtered_relation(graph_id, dashboard_id, scope)
-        iso_week = extract("week", typed.c.typed_date)
-        rows = await db.execute(
-            select(
-                typed.c.group_kind.label("group_kind"),
-                typed.c.group_value.label("group_value"),
-                iso_week.label("iso_week"),
-                func.sum(typed.c.measure_value).label("week_total"),
-            )
-            .where(self._scatter_window(typed, iso_year, window_start, window_end))
-            .group_by(typed.c.group_kind, typed.c.group_value, iso_week)
-            .order_by(typed.c.group_kind, typed.c.group_value, iso_week)
-            .limit(weekly_budget)
+    ) -> tuple[list[tuple[str, str | None, int, float | None]], list[tuple[str, str | None, int, int]]]:
+        """Fetch complete weekly sums, bounded by 53 times the accepted union size.
+
+        Returns the observed weekly buckets (the first list) and, separately per
+        display group, the observed week count beside the weeks that carried an
+        observed selected rating (the second list). An observed week with an
+        unobserved rating contributes to the week count but not to the rating
+        count, so the pooled average is never diluted by a fabricated zero.
+        """
+        _value, observed = self._measure_observation(scope.measure)
+        typed = self._filtered_relation(
+            graph_id, dashboard_id, scope,
+            extra_columns={"measure_observed": observed},
         )
-        return [(r.group_kind, r.group_value, int(r.iso_week), float(r.week_total)) for r in rows]
+        iso_week = extract("week", typed.c.typed_date)
+        rows = (
+            await db.execute(
+                select(
+                    typed.c.group_kind.label("group_kind"),
+                    typed.c.group_value.label("group_value"),
+                    iso_week.label("iso_week"),
+                    func.sum(typed.c.measure_value).label("week_total"),
+                    func.sum(typed.c.measure_observed).label("observed_facts"),
+                    func.bool_or(typed.c.row_covered).label("covered"),
+                )
+                .where(self._scatter_window(typed, iso_year, window_start, window_end))
+                .group_by(typed.c.group_kind, typed.c.group_value, iso_week)
+                .order_by(typed.c.group_kind, typed.c.group_value, iso_week)
+                .limit(weekly_budget)
+            )
+        ).all()
+        weeks = [
+            (r.group_kind, r.group_value, int(r.iso_week), _measure_total(r.week_total))
+            for r in rows
+            if int(r.observed_facts) > 0
+        ]
+        counts: list[tuple[str, str | None, int, int]] = []
+        for group in dict.fromkeys((r.group_kind, r.group_value) for r in rows):
+            group_rows = [r for r in rows if _same_group(r, group)]
+            counts.append((
+                group[0], group[1], len(group_rows),
+                sum(1 for bucket in group_rows if int(bucket.observed_facts) > 0),
+            ))
+        return weeks, counts
+
+
+def _measure_text(value: Any) -> str:
+    """One reduced text scalar as its stored string."""
+    return str(value)
+
+
+def _covered_count(value: Any) -> int:
+    """One reduced observation count as an integer.
+
+    Every row contributes the stored count of its coverage object, and a legacy
+    row contributes zero, so a sum over rows is never NULL. Whether the bucket
+    itself held covered rows is reported separately by the service.
+    """
+    return 0 if value is None else int(value)
+
+
+def _measure_total(value: Any) -> float | None:
+    """One summed measure, or ``None`` when the bucket observed nothing.
+
+    A bucket where every contributing fact was unobserved sums to SQL ``NULL``.
+    Keeping that absence explicit is what lets the service report ``NO_DATA``
+    instead of a fabricated zero.
+    """
+    return None if value is None else float(value)
+
+
+def _observed_bucket(
+    row: Any, *, observed: str = "observed_facts", value: str = "total",
+    covered: str = "covered", facts: str | None = None,
+) -> ObservedBucket:
+    """Read one reduction bucket and whether its rows carried coverage.
+
+    ``observed`` is the number of facts that carried the selected measure. Its
+    own count is the observation of a covered bucket. A bucket where no fact
+    carried the measure keeps the legacy value-only rule: a legacy row stores no
+    count, and an all-missing null-aware bucket is reported unavailable by the
+    service, never as a zero.
+    """
+    values = row._mapping
+    count = int(values[observed])
+    total = _measure_total(values[value])
+    covered_rows = bool(values[covered])
+    return ObservedBucket(
+        facts=count if covered_rows else (0 if total is None else 1),
+        available=covered_rows,
+        measure=ObservedMeasure(value=total, observed=count if covered_rows else None),
+    )
+
+
+def _pair_key(raw: str, standard: str) -> str:
+    """The stored pair key: the raw measure then the standard one."""
+    return f"{raw}__{standard}"
+
+
+def _same_group(left: Any, right: tuple[str, str | None]) -> bool:
+    """Whether one weekly bucket belongs to the given display group."""
+    return (left.group_kind, left.group_value) == right
 
 
 def _any_of(conditions: list[Any]) -> Any:
     """OR the given predicates, or match nothing when the list is empty."""
-    from sqlalchemy import or_
     return or_(*conditions) if conditions else literal(False)
 
 

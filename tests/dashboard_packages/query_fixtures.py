@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Any
 from uuid import UUID
@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.models.enums import PackagePeriodPolicy
+from mkobi.models.ingestion_batch import COVERAGE_KEY
 from mkobi.services.dashboard_query_service import BusinessClock, DashboardQueryService
 from mkobi.services.managed_dashboard_guard import ManagedDashboardGuard
 from tests.dashboard_packages import test_package_lifecycle as lifecycle
@@ -43,6 +44,12 @@ MEASURES: tuple[str, ...] = (
     "StandRtgPerSum",
     "SalesRtgPerSum",
     "StandSalesRtgPerSum",
+)
+
+#: The declared raw/standard duration families, in resource order.
+DURATION_FAMILIES: tuple[tuple[str, str], ...] = (
+    ("RtgPerSum", "StandRtgPerSum"),
+    ("SalesRtgPerSum", "StandSalesRtgPerSum"),
 )
 
 AUDIENCE = "A1"
@@ -138,6 +145,49 @@ def stored_row(row: SourceRow) -> dict[str, Any]:
     return {"dims": dims, "metrics": metrics}
 
 
+def with_ratings(row: SourceRow, ratings: tuple[float, float, float, float]) -> SourceRow:
+    """One source row restated with independently chosen measure values."""
+    return replace(row, ratings=ratings)
+
+
+def observed_row(
+    row: SourceRow, *, covered: tuple[str, ...] = MEASURES, blank: bool = False,
+) -> dict[str, Any]:
+    """Project one source row that carries the reserved coverage object.
+
+    ``covered`` names the measures this fact observed; any other measure is
+    stored as a real JSON ``null`` and counted as unobserved, exactly as a blank
+    source cell is aggregated. ``blank`` drops the row's duration, modelling a
+    fact whose numeric chart dimension is missing while the fact itself remains
+    eligible for every chart that does not group by it.
+
+    The object states what the worker (task 124) stores: the eligible fact once,
+    the per-measure observation count, and per raw/standard family the joint
+    count with its jointly observed sums.
+    """
+    stored = stored_row(row)
+    metrics: dict[str, Any] = {}
+    for measure in MEASURES:
+        metrics[measure] = stored["metrics"][measure] if measure in covered else None
+    pairs: dict[str, Any] = {}
+    for raw, standard in DURATION_FAMILIES:
+        joint = raw in covered and standard in covered
+        pairs[f"{raw}__{standard}"] = {
+            "joint_observed": 1 if joint else 0,
+            "raw_sum": stored["metrics"][raw] if joint else None,
+            "standard_sum": stored["metrics"][standard] if joint else None,
+        }
+    metrics[COVERAGE_KEY] = {
+        "eligible_facts": 1,
+        "measures": {measure: {"observed": 1 if measure in covered else 0} for measure in MEASURES},
+        "pairs": pairs,
+    }
+    if blank:
+        stored["dims"]["duration_seconds"] = None
+    stored["metrics"] = metrics
+    return stored
+
+
 def base_rows(rows: tuple[SourceRow, ...] = CURRENT_ROWS + PRIOR_ROWS) -> list[dict[str, Any]]:
     return [stored_row(row) for row in rows]
 
@@ -158,6 +208,25 @@ async def insert_bases(db: Any, dashboard_id: UUID, graphs: dict[str, UUID],
                 dashboard_id=dashboard_id, graph_id=graph_id,
                 dims=item["dims"], metrics=item["metrics"],
             ))
+
+
+def insert_observed(
+    db: Any, dashboard_id: UUID, graphs: dict[str, UUID], payload: list[dict[str, Any]],
+) -> None:
+    """Insert already-projected stored rows under every mapped graph."""
+    for graph_id in graphs.values():
+        for item in payload:
+            db.add(AggregatedData(
+                dashboard_id=dashboard_id, graph_id=graph_id,
+                dims=item["dims"], metrics=item["metrics"],
+            ))
+
+
+async def seed_observed(maker: Any, result: Any, payload: list[dict[str, Any]]) -> None:
+    """Persist projected coverage rows under every mapped graph and commit."""
+    async with maker() as db:
+        insert_observed(db, result.dashboard_id, result.binding.runtime_ids.graphs, payload)
+        await db.commit()
 
 
 def chart_id_for(definition: Any, code: str) -> str:

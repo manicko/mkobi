@@ -223,6 +223,39 @@ export interface ComparableYTD {
 }
 
 /**
+ * One chart measure's observation evidence.
+ *
+ * ``observed`` counts the facts that carried a numeric value, so a mixed bucket
+ * keeps the sum of the values it has while stating how much of the bucket they
+ * represent. ``available`` is true exactly when ``observed`` is positive; a
+ * value that was not available is never a zero.
+ */
+export interface MeasureCoverageValue {
+  observed: number
+  available: boolean
+}
+
+/**
+ * One chart's per-measure observation coverage (API ``metric_coverage``).
+ *
+ * This is not ``CoverageMetadata``: that reports the observed eligible date
+ * range. Here ``observed_facts`` and ``missing_dimension_facts`` count the facts
+ * a chart read and the ones its own dimension does not retain, so a missing
+ * numeric dimension (a blank duration) is reported rather than read as zero.
+ * ``ratio_observed_weeks`` appears only where a calculation reports two week
+ * counts; it is the number of observed weeks that also carried the selected
+ * measure. ``unavailable_reason`` is ``NO_DATA`` when no fact observed the
+ * measure at all. The object is absent for a legacy aggregate.
+ */
+export interface MeasureCoverage {
+  observed_facts: number
+  missing_dimension_facts: number
+  ratio_observed_weeks: number | null
+  measures: Record<string, MeasureCoverageValue>
+  unavailable_reason: DashboardQueryValueReason | null
+}
+
+/**
  * One chart's complete typed result within the generation.
  *
  * A complete chart carries ``rows``; an ``OUTPUT_LIMIT`` chart carries only
@@ -245,6 +278,12 @@ export interface ChartResult {
   comparable_ytd?: ComparableYTD
   segment_order?: string[]
   profile_scatter?: ProfileScatter
+  /**
+   * Per-measure observation evidence. Omitted (never ``null``) when the
+   * aggregate predates stored coverage, so a legacy payload keeps its exact
+   * shape. Read it with ``metric_coverage?.`` and fall back to the value alone.
+   */
+  metric_coverage?: MeasureCoverage
 }
 
 /**

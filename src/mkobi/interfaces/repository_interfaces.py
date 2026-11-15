@@ -15,7 +15,9 @@ from mkobi.models.enums import DashboardPermission, ProcessingStatus
 from mkobi.models.processing_logs import ProcessingLogFilter, ProcessingLogRead
 
 if TYPE_CHECKING:
-    from mkobi.db.repositories.dashboard_query_repo import RowScope
+    from mkobi.db.repositories.dashboard_query_repo import (
+        AnnualShare, AnnualTotal, FamilyRatio, RowScope, SegmentShare, WeeklyTotal,
+    )
     from mkobi.config import ManagedBatchSettings
     from mkobi.db.models.ingestion_batch import IngestionBatch, IngestionBatchMember
     from mkobi.models.ingestion_batch import (
@@ -571,11 +573,11 @@ class IDashboardQueryRepository(Protocol):
 
     async def annual_totals(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
-    ) -> tuple[int, list[tuple[int, str, str | None, float]]]: ...
+    ) -> tuple[int, list["AnnualTotal"]]: ...
 
     async def annual_shares(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
-    ) -> tuple[int, list[tuple[int, str, str | None, float, float]]]: ...
+    ) -> tuple[int, list["AnnualShare"]]: ...
 
     async def comparable_ytd_bounds(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", db: AsyncSession,
@@ -584,34 +586,44 @@ class IDashboardQueryRepository(Protocol):
     async def comparable_ytd_totals(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
         first_year: int, cutoff: date, budget: int, db: AsyncSession,
-    ) -> tuple[int, list[tuple[int, str, str | None, float, date, date]]]: ...
+    ) -> tuple[int, list[tuple[int, str, str | None, float | None, date, date]]]: ...
 
     async def weekly_current(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
-    ) -> tuple[int, list[tuple[int, int, str, str | None, float]]]: ...
+    ) -> tuple[int, list["WeeklyTotal"]]: ...
 
     async def weekly_prior(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
         iso_pairs: tuple[tuple[int, int], ...], db: AsyncSession,
-    ) -> dict[tuple[int, int], float]: ...
+    ) -> dict[tuple[int, int], float | None]: ...
 
     async def profile_segments(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
         segment_key: str, budget: int, db: AsyncSession, *, rank_segments: bool = False,
-    ) -> tuple[int, list[tuple[str, str | None, str, float, float]]]: ...
+    ) -> tuple[int, list["SegmentShare"]]: ...
+
+    async def group_missing_dimension_facts(
+        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
+        segment_key: str, db: AsyncSession,
+    ) -> dict[tuple[str, str | None], int]: ...
 
     async def duration_family_totals(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
         raw_measure: str, standard_measure: str, group_budget: int, db: AsyncSession,
-    ) -> dict[tuple[str, str | None], tuple[float, float]]: ...
+    ) -> dict[tuple[str, str | None], "FamilyRatio"]: ...
 
     async def latest_profile_year(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", db: AsyncSession,
     ) -> int | None: ...
 
+    async def observed_facts_between(
+        self, graph_id: UUID, dashboard_id: UUID,
+        date_start: date | None, date_end: date | None, db: AsyncSession,
+    ) -> tuple[int, int]: ...
+
     async def profile_scatter(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
-    ) -> tuple[int, tuple[int, float, int], list[tuple[str, float, int]]]: ...
+    ) -> tuple[int, tuple[int, float, int], list[tuple[str, float, int, int]]]: ...
 
     async def option_page(
         self, graph_id: UUID, dashboard_id: UUID, dim_key: str, context: "RowScope",
@@ -627,4 +639,4 @@ class IDashboardQueryRepository(Protocol):
     async def scatter_weekly(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", window_start: date,
         window_end: date, iso_year: int, weekly_budget: int, db: AsyncSession,
-    ) -> list[tuple[str, str | None, int, float]]: ...
+    ) -> tuple[list[tuple[str, str | None, int, float | None]], list[tuple[str, str | None, int, int]]]: ...

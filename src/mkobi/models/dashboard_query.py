@@ -362,6 +362,59 @@ class ComparableYTD(QueryContract):
     windows: list[ComparableYTDWindow] = Field(min_length=1)
 
 
+class MeasureCoverageValue(QueryContract):
+    """How many facts behind one chart observed one measure.
+
+    ``observed`` counts the contributing facts that carried a numeric value, so
+    a mixed bucket sums the values it does have while the count states how much
+    of the bucket they represent. ``available`` is true exactly when
+    ``observed`` is positive; a chart value that was not available is never
+    reported as a zero.
+    """
+
+    observed: int = Field(ge=0)
+    available: bool
+
+    @model_validator(mode="after")
+    def availability_follows_observation(self) -> "MeasureCoverageValue":
+        if self.available != (self.observed > 0):
+            raise ValueError("A measure is available exactly when it was observed")
+        return self
+
+
+class MeasureCoverage(QueryContract):
+    """Per-measure observation evidence attached beside one chart's values.
+
+    This is deliberately separate from :class:`CoverageMetadata`, which reports
+    only the observed eligible *date range*. Here the measures name the facts
+    that produced the chart's bucket sums, so a client can tell an observed zero
+    (``value == 0`` with ``observed > 0``) from an all-missing scope (a null
+    evaluation whose ``unavailable_reason`` is ``NO_DATA``). Dates the chart's
+    bucket or segment dimension does not retain are counted in
+    ``missing_dimension_facts`` and excluded only from the calculations that
+    require them.
+
+    ``ratio_observed_weeks`` appears only where a calculation reports two week
+    counts: it is the number of observed weeks that also carried the selected
+    measure, while ``observed_facts`` is every observed week.
+    """
+
+    observed_facts: int = Field(ge=0)
+    missing_dimension_facts: int = Field(default=0, ge=0)
+    ratio_observed_weeks: int | None = Field(default=None, ge=0)
+    measures: dict[str, MeasureCoverageValue] = Field(default_factory=dict)
+    unavailable_reason: DashboardQueryValueReason | None = None
+
+    @model_validator(mode="after")
+    def observed_within_facts(self) -> "MeasureCoverage":
+        for measure in self.measures.values():
+            if measure.observed > self.observed_facts:
+                raise ValueError("An observed measure count exceeds the observed facts")
+        if self.ratio_observed_weeks is not None and self.ratio_observed_weeks > self.observed_facts:
+            raise ValueError("A ratio week count exceeds the observed facts")
+        return self
+
+
 class ChartResult(_QueryResponseContract):
     """One chart's complete typed result within the generation.
 
@@ -385,6 +438,9 @@ class ChartResult(_QueryResponseContract):
     comparable_ytd: ComparableYTD | None = None
     segment_order: list[str] | None = None
     profile_scatter: ProfileScatter | None = None
+    # ``None`` for a legacy binding whose stored aggregates predate the
+    # reserved coverage object; the key is then omitted, never sent as null.
+    metric_coverage: MeasureCoverage | None = None
 
     @model_serializer(mode="wrap")
     def serialize_chart(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
@@ -396,6 +452,8 @@ class ChartResult(_QueryResponseContract):
             values.pop("segment_order", None)
         if self.profile_scatter is None:
             values.pop("profile_scatter", None)
+        if self.metric_coverage is None:
+            values.pop("metric_coverage", None)
         return values
 
     @model_validator(mode="after")
