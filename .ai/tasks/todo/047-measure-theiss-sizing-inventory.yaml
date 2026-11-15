@@ -19,3 +19,118 @@ pass_criteria:
   - The run covers all 35 authorized files. Input digests reconcile, production preparation and merge complete within the approved finite envelope, and cleanup succeeds.
   - The report binds the measured inventory and exact artifact to the worker image and accepted wheel. Evidence is sanitized. The unsigned decision record distinguishes measured preparation from deferred publication and transfer evidence.
 failure_action: Return typed stop evidence and keep G-SIZING blocked. Resume only with revised run authorization from Codex.
+
+# Appended 2026-11-15 — DeepSeek V4.1 Flash (implementor), 047 typed stop.
+# All prior content above is preserved unchanged. G-SIZING stays blocked.
+verification_blocked:
+  outcome: blocked
+  gate: G-SIZING
+  gate_state: blocked
+  attributed_to: implementor (DeepSeek V4.1 Flash), task 047
+  recorded_at: '2026-11-15T08:45:00Z'
+  trigger: >-
+    The authorized 35-member sizing run stopped inside production preparation.
+    Both prerequisites were accepted (045 passing, 046 parity_ok) and the
+    pre-flight reconciled 35/35 members at 352,112,434 bytes.
+  stop:
+    exit_code: 1
+    state: stopped
+    stop_reason: production_refusal
+    error: VALIDATION_ERROR
+    adapter_stop: refused
+    members_prepared: 0
+    cap_hit: false
+    cap_hit_note: >-
+      No approved probe limit was reached; the run stopped inside production
+      preparation, not on a bound.
+    cleanup: complete
+    elapsed_seconds: 73.38
+    hard_kill_at_seconds: 1860
+  evidence:
+    report_path: .ai/tmp/theiss-b07/d28dc1a3/sizing-20261115T083238Z/evidence/theiss-b07-d28dc1a3-3c4445dff028/sizing-evidence.json
+    report_sha256: 2f8453e415c4ed00aa360e93591fdc2fc3673a22b970a8aa1239d50ac03ed73b
+    run_record: .ai/tmp/theiss-b07/d28dc1a3/sizing-20261115T083238Z/run-record.md
+    preflight: .ai/tmp/theiss-b07/d28dc1a3/sizing-20261115T083238Z/preflight.json
+    command: .ai/tmp/theiss-b07/d28dc1a3/sizing-20261115T083238Z/operator-command.txt
+    sanitized: true
+    published: false
+    network: none
+  failure:
+    raised: 'ValueError: Invalid retained source rows — SalesRtgPerSum: 12 missing or invalid values; StandSalesRtgPerSum: 12 missing or invalid values'
+    surfaced_as: 'AppException(code=VALIDATION_ERROR, detail="Invalid managed source values")'
+    path: 'prepare_batch → loader.checked_batches → theiss/preprocessing._validate_retained'
+    root_cause: >-
+      The authorized sources use a comma decimal separator, which the Theiss
+      package declares (processing.json: delimiter ";", decimal_separator ","),
+      but the production loader reads the rating columns as dot-decimal numeric,
+      so every comma value becomes null and retained-row validation refuses.
+    scale:
+      sales_rtg_invalid_rows: 3421233
+      stand_sales_rtg_invalid_rows: 3421233
+      affected_members: '35 of 35'
+      example_values: ['3,104761561', '0,86034203', '1,337453707']
+    reproducible: 'yes — every member carries comma decimals; a single-member run also refuses and a full run refuses after staging all 35'
+    not_a_cap_hit: true
+    not_fixed_here: >-
+      047 measures; it does not change production. The loader or the supplied
+      data must be corrected under a separate task.
+  preflight:
+    member_count: 35
+    total_compressed_bytes: 352112434
+    ordered_contents_sha256: d8340def9050137b938578cf8de31f310580e81a12eb1e47465a3b7304984564
+    manifest_names_match_disk: true
+    problems: []
+    report_045_sha256: f5146a807eb899ad365028280e3e39b5bb3bbf90ccfb1df386b4f3f8148d3fef
+    report_046_sha256: dc5f3762b6cb0f76c1c8be1e150ba79afab4fc837a33062033d53efbe6eca83b
+    worker_image: 'mkobi/b07-candidate@sha256:b9eda3153cddcca8ea9243bba3d7cf3658b2ea90fa9e05cc87ab21e96a4e574b'
+    worker_image_tag: 'mkobi/b07-candidate:d28dc1a3-lf'
+    wheel_sha256: 1f4d7e3c8c290a589d02001e3a1e1880f1a837619057accf7c26765b804d7237
+  envelope:
+    approved:
+      cpu_quota: 4.0
+      memory_bytes: 4294967296
+      swap_bytes: 0
+      scratch_bytes: 2147483648
+      max_elapsed_seconds: 1800
+      hard_timeout_seconds: 1860
+    observed:
+      memory_peak_bytes: 605265920
+      swap_peak_bytes: 0
+      rss_peak_bytes: 145420288
+      scratch_high_water_bytes: 393560414
+      scratch_backing: tmpfs
+      cpu_seconds: 146.125089
+      elapsed_seconds: 73.383775
+  probe_limits:
+    max_members: 35
+    max_member_compressed_bytes: 16777216
+    max_total_compressed_bytes: 402653184
+    max_member_expanded_bytes: 268435456
+    max_total_expanded_bytes: 4294967296
+    max_intermediate_bytes: 1073741824
+    max_aggregate_rows: 20000000
+    job_timeout_seconds: 1800
+  tech_lead_ruling:
+    decision: >-
+      The comma-decimal parsing defect is a follow-up for Codex and is not fixed
+      under 047. A measurement task may not repair the pipeline it measures, and
+      a repaired pipeline would describe something other than the authorized
+      candidate.
+    required_follow_ups:
+      - >-
+        Make managed loading honour the package-declared decimal_separator (or
+        require dot-decimal sources), then re-run the verifier suite.
+      - 'Rerun 047 unchanged otherwise; the manifest, envelope and limits stand.'
+    not_fixed_here:
+      - 'production preparation and the loader were not modified'
+      - 'no cap was relaxed'
+  owned_resources:
+    run_dir: .ai/tmp/theiss-b07/d28dc1a3/sizing-20261115T083238Z
+    scratch_after_cleanup: empty (cleanup=complete)
+    containers_remaining: none
+    evidence_preservation: >-
+      Every earlier directory under .ai/tmp/theiss-b07/d28dc1a3/ is untouched; no
+      recursive delete was used.
+  consumer_note: >-
+    098 must not consume this run. There is no measured 35-member report, so no
+    sizing decision can be made from this evidence.
