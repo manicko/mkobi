@@ -300,9 +300,14 @@ class PreparedAggregateRecord(BatchContract):
 
 
 class MeasureObservation(BatchContract):
-    """How many facts in one group carried an observation of a measure."""
+    """How many facts in one group carried an observation of a measure.
 
-    observed: int = Field(ge=0)
+    A null count means the row does not state coverage for this measure, which
+    happens when a key is fed only by rows written before coverage existed. It
+    never means "zero observations": an observed count of zero is ``0``.
+    """
+
+    observed: int | None = Field(default=None, ge=0)
 
 
 class PairObservation(BatchContract):
@@ -310,17 +315,18 @@ class PairObservation(BatchContract):
 
     A ratio over the pair is readable only where both members were observed, so
     the two sums reduce over the jointly observed facts alone. Those sums carry
-    no observation when the joint count is zero, and a null here states exactly
-    that instead of asserting a zero total.
+    no observation when the joint count is not positive, and a null here states
+    exactly that instead of asserting a zero total. A null joint count means the
+    row does not state pair coverage at all.
     """
 
-    joint_observed: int = Field(ge=0)
+    joint_observed: int | None = Field(default=None, ge=0)
     raw_sum: float | None = Field(default=None, allow_inf_nan=False)
     standard_sum: float | None = Field(default=None, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def sums_require_a_joint_observation(self) -> "PairObservation":
-        if self.joint_observed == 0 and (
+        if not self.joint_observed and (
             self.raw_sum is not None or self.standard_sum is not None
         ):
             raise ValueError("A pair without a joint observation has no pair sums")
@@ -334,20 +340,25 @@ class AggregateCoverage(BatchContract):
     ``__mkobi_coverage`` key of the very same ``metrics`` JSONB object, so one
     stored row states both its values and how much of the source they cover.
     An explicit stored zero is an observation; an all-blank group is not.
+
+    Every count is optional so a key fed only by pre-coverage rows can state that
+    it covers an unknown number of facts. ``None`` is "not stated" and is never
+    interchangeable with ``0``, which is a real, observed fact count.
     """
 
-    eligible_facts: int = Field(ge=0)
+    eligible_facts: int | None = Field(default=None, ge=0)
     measures: dict[str, MeasureObservation]
     pairs: dict[str, PairObservation]
 
     @model_validator(mode="after")
     def observed_within_population(self) -> "AggregateCoverage":
-        if any(item.observed > self.eligible_facts for item in self.measures.values()):
-            raise ValueError("Observed measure count exceeds eligible facts")
-        if any(
-            item.joint_observed > self.eligible_facts for item in self.pairs.values()
-        ):
-            raise ValueError("Joint observation count exceeds eligible facts")
+        if self.eligible_facts is None:
+            return self
+        counts = [
+            item.observed for item in self.measures.values()
+        ] + [item.joint_observed for item in self.pairs.values()]
+        if any(count is not None and count > self.eligible_facts for count in counts):
+            raise ValueError("Observed count exceeds eligible facts")
         return self
 
 

@@ -13,10 +13,16 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+import polars as pl
 from sqlalchemy import select
 
 from mkobi.config import get_config, ManagedBatchSettings
-from mkobi.data.processing.package_batch import iter_prepared_graph_chunks, prepare_batch
+from mkobi.data.processing.package_batch import (
+    aggregate_record,
+    iter_prepared_graph_chunks,
+    merge_parts,
+    prepare_batch,
+)
 from mkobi.data.storage.manager import StorageManager
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.dashboard import Dashboard
@@ -201,6 +207,158 @@ def test_nonfinite_measure_still_refused_with_nulls_allowed(tmp_path):
     assert raised.value.code == ErrorCode.VALIDATION_ERROR
 
 
+
+# --- Partition invariance ----------------------------------------------------
+
+
+def _prepared_parts(tmp_path, name: str, member_rows) -> tuple[Any, list[str]]:
+    """Prepare one member set and return the target chart's template and parts."""
+    directory = tmp_path / name
+    directory.mkdir()
+    admission, claim, staging = batch_input(directory, member_rows)
+    prepared = prepare_batch(admission, claim, staging, ManagedBatchSettings())
+    template = next(
+        graph for graph in prepared.graphs if graph.chart_id == _TARGET_CHART_ID
+    )
+    return template, [staging.resolve(part.reference) for part in template.parts]
+
+
+def _aggregate(tmp_path, name: str, member_rows) -> dict[str, dict[str, Any]]:
+    """The stored metric object per date for one member set.
+
+    The merge is the production :func:`merge_parts` and each row is rendered by
+    the production :func:`aggregate_record`, so the comparison is made on exactly
+    what a consumer receives.
+    """
+    template, parts = _prepared_parts(tmp_path, name, member_rows)
+    frame = merge_parts(parts, template.dimensions, template.measure_ids).collect(
+        engine="streaming"
+    )
+    return {
+        record.dims["date"]: record.metrics
+        for row in frame.iter_rows(named=True)
+        for record in [aggregate_record(row, template.dimensions, template.measure_ids)]
+    }
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        pytest.param([[_row(RtgPerSum="0"), _row(RtgPerSum="5")]], id="whole"),
+        pytest.param(
+            [[_row(RtgPerSum="0")], [_row(RtgPerSum="5")]],
+            id="observed-zero-then-nonzero",
+        ),
+        pytest.param([[_row()], [_row()], [_row()]], id="all-null-in-every-member"),
+        pytest.param(
+            [[_row(RtgPerSum="10")], [_row(StandRtgPerSum="4")]],
+            id="measure-in-one-member",
+        ),
+        pytest.param(
+            [
+                [_row(RtgPerSum="10", StandRtgPerSum="4")],
+                [_row(RtgPerSum="20")],
+                [_row(RtgPerSum="30", StandRtgPerSum="6")],
+            ],
+            id="jointly-observed-pair-differs",
+        ),
+    ],
+)
+def test_aggregate_is_invariant_to_the_member_partition(tmp_path, members):
+    """A merged aggregate equals the aggregate of the same facts prepared whole.
+
+    The invariant of ``_group``: a stored measure is the sum over its
+    observations and is null exactly when there are none, whatever the member
+    partition. It fails if a merge re-uses a lifted value instead of the
+    observation sum, or if an observed ``0.0`` is mistaken for no observation.
+    """
+    whole = _aggregate(tmp_path, "whole", [sum(members, [])])
+    merged = _aggregate(tmp_path, "split", members)
+    assert set(merged) == {"2024-01-03"}
+    assert merged == whole
+
+
+def test_observed_zero_merged_with_nonzero_keeps_the_observation(tmp_path):
+    """A carried ``0.0`` observation adds zero and still counts as observed."""
+    metrics = _aggregate(
+        tmp_path, "carried-zero", [[_row(RtgPerSum="0")], [_row(RtgPerSum="5")]]
+    )["2024-01-03"]
+    assert metrics["RtgPerSum"] == 5.0
+    assert metrics["SalesRtgPerSum"] is None
+    coverage = metrics["__mkobi_coverage"]
+    assert coverage["measures"]["RtgPerSum"] == {"observed": 2}
+    assert coverage["measures"]["SalesRtgPerSum"] == {"observed": 0}
+
+
+def test_all_null_member_never_observes_a_zero(tmp_path):
+    """An all-null part must not turn an unobserved measure into ``0.0``."""
+    metrics = _aggregate(
+        tmp_path, "null-part", [[_row()], [_row(RtgPerSum="8")]]
+    )["2024-01-03"]
+    assert metrics["RtgPerSum"] == 8.0
+    assert metrics["StandRtgPerSum"] is None
+    coverage = metrics["__mkobi_coverage"]
+    assert coverage["measures"]["StandRtgPerSum"] == {"observed": 0}
+    assert coverage["eligible_facts"] == 2
+
+
+def test_a_legacy_part_merges_as_observed_values(tmp_path):
+    """A legacy row's finite measure is one observation with no known coverage.
+
+    The legacy contract stored a measure only when it existed, so a legacy part
+    contributes each present measure exactly once and contributes no counts: its
+    coverage is unknown, never an invented zero. The covered member states one
+    observed fact, and the legacy row adds its value without adding a fact it
+    never recorded, so the merged row states exactly the known coverage.
+    """
+    template, covered = _prepared_parts(
+        tmp_path, "covered", [[_row(RtgPerSum="10", StandRtgPerSum="4")]]
+    )
+    legacy = tmp_path / "legacy.parquet"
+    template_frame = (
+        merge_parts(covered, template.dimensions, template.measure_ids)
+        .select([*template.dimensions, *template.measure_ids])
+        .collect(engine="streaming")
+    )
+    legacy_row = {
+        **{name: template_frame[name][0] for name in template.dimensions},
+        "RtgPerSum": 3.0,
+        "StandRtgPerSum": 1.0,
+        "SalesRtgPerSum": None,
+        "StandSalesRtgPerSum": None,
+    }
+    pl.DataFrame(
+        [legacy_row],
+        schema={
+            name: template_frame.schema[name] for name in template.dimensions
+        }
+        | {name: pl.Float64 for name in template.measure_ids},
+    ).write_parquet(legacy)
+    metrics = _aggregate_over(
+        [covered[0], str(legacy)], template
+    )["2024-01-03"]
+    assert metrics["RtgPerSum"] == 13.0
+    assert metrics["StandRtgPerSum"] == 5.0
+    assert metrics["SalesRtgPerSum"] is None
+    coverage = metrics["__mkobi_coverage"]
+    # The covered member states one observed fact; the legacy row adds a value
+    # but no fact it never recorded, so coverage reports exactly what is known.
+    assert coverage["eligible_facts"] == 1
+    assert coverage["measures"]["RtgPerSum"] == {"observed": 1}
+    assert coverage["measures"]["StandRtgPerSum"] == {"observed": 1}
+
+
+def _aggregate_over(parts, template) -> dict[str, dict[str, Any]]:
+    frame = merge_parts(parts, template.dimensions, template.measure_ids).collect(
+        engine="streaming"
+    )
+    return {
+        record.dims["date"]: record.metrics
+        for row in frame.iter_rows(named=True)
+        for record in [aggregate_record(row, template.dimensions, template.measure_ids)]
+    }
+
+
 # --- Publication -------------------------------------------------------------
 
 
@@ -308,11 +466,16 @@ async def test_published_row_keeps_null_and_coverage_object_verbatim(managed_cas
 
 async def test_all_null_measure_publishes_as_json_null(managed_case):
     """A wholly blank measure reaches the reader as a JSON null, never 0.0."""
-    await _publish(managed_case, [[source_row(RtgPerSum=BLANK, StandRtgPerSum=BLANK)]])
+    await _publish(managed_case, [[_row()]])
     rows = await _stored_rows(managed_case)
     assert rows
-    assert all(item.metrics["RtgPerSum"] is None for item in rows)
-    assert all(item.metrics["__mkobi_coverage"]["measures"]["RtgPerSum"]["observed"] == 0 for item in rows)
+    # Only the rows this test published are visible on its own dashboard.
+    for item in rows:
+        assert set(item.metrics) == set(MEASURES) | {"__mkobi_coverage"}
+        assert all(item.metrics[name] is None for name in MEASURES)
+        assert item.metrics["__mkobi_coverage"]["measures"]["RtgPerSum"] == {
+            "observed": 0
+        }
 
 
 # --- Storage and legacy ------------------------------------------------------
@@ -398,7 +561,11 @@ COVERAGE = {
 
 
 async def _persist_metrics(maker, owner, created, metrics) -> dict[str, Any]:
-    """Write one aggregate through the production storage surface and read it back."""
+    """Write one aggregate on a fresh dashboard and read back that exact row.
+
+    The dashboard and graph are created by this call, so the row read back is
+    the row written here and never one another test left behind.
+    """
     async with owned_graph(maker, owner, created) as (db, dashboard_id, graph_id):
         await StorageManager(db).save_aggregates(
             dashboard_id,
@@ -406,14 +573,14 @@ async def _persist_metrics(maker, owner, created, metrics) -> dict[str, Any]:
             clear_old=False,
         )
         await db.commit()
-        stored = (
-            await db.execute(
-                select(AggregatedData.metrics).where(
-                    AggregatedData.dashboard_id == dashboard_id
-                )
-            )
-        ).scalar_one()
-    return stored
+        stored = await db.execute(
+            select(AggregatedData.dashboard_id, AggregatedData.graph_id,
+                   AggregatedData.metrics)
+            .where(AggregatedData.dashboard_id == dashboard_id)
+        )
+        rows = stored.all()
+    assert [(row.dashboard_id, row.graph_id) for row in rows] == [(dashboard_id, graph_id)]
+    return rows[0].metrics
 
 
 async def test_storage_publishes_null_and_nested_coverage_verbatim(owned_dashboard):
@@ -445,14 +612,4 @@ async def test_legacy_record_without_coverage_publishes_and_reads_unchanged(
     assert stored == legacy
     assert "__mkobi_coverage" not in stored
     assert coverage_of(stored) is None
-
-
-
-
-
-
-
-
-
-
 

@@ -4,7 +4,7 @@ This synchronous module owns no database session, queue, publication or lease.
 Only grouped scalar/chunk outputs leave Polars' lazy execution boundary.
 """
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from datetime import date
 from typing import Any, BinaryIO, cast
 from uuid import uuid4
@@ -50,6 +50,9 @@ from mkobi.utils.exceptions import AppException
 
 # The eligible-fact count of a merged key, summed across the members that fed it.
 _FACTS_COLUMN = "__mkobi_eligible_facts"
+
+# The per-row fact contribution the reduction sums into `_FACTS_COLUMN`.
+_CONTRIBUTION_FACTS = "__mkobi_contribution_facts"
 
 # The per-record evidence of the blank pass: each declared numeric field's
 # blank flag, the record's one-based ordinal and the header labels it blanked.
@@ -306,78 +309,176 @@ def _pairing(measures: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
     )
 
 
-def _group(
-    source: pl.LazyFrame, dimensions: tuple[str, ...], measures: tuple[str, ...]
+# Invariant of the global reduction
+# --------------------------------
+# 1. A stored measure equals the sum over the facts that observed it.
+# 2. It is null exactly when no fact observed it.
+# 3. An explicit ``0.0`` is an observation, so it is never conflated with (2).
+# 4. The result depends only on the facts, never on how they were partitioned
+#    into members or parts.
+#
+# The encoding that makes (1)-(4) hold together, and why the obvious one fails:
+# Polars ``sum`` over floats is **never** null — an all-null column sums to
+# ``0.0`` — so the merged value can neither be ``sum`` alone (it would turn "no
+# observation" into an observed zero) nor be gated on a re-derived value. Two
+# independent quantities are therefore carried through every reduction:
+#
+#   ``__mkobi_sum_<m>``      the observation sum, null only when nothing observed
+#   ``__mkobi_observed_<m>`` how many facts observed ``m`` (``0`` is a real count)
+#
+# and the value is ``observed > 0 ? sum : null``. ``observed`` is summed from the
+# per-row contributions, so a split cannot change it, and ``0.0`` keeps a positive
+# count and survives as an observed zero. Counters are summed as floats so that a
+# key stating no coverage stays null instead of collapsing to an integer ``0``.
+#
+# A legacy row (written before coverage existed) carries no counters. Its present
+# measure is an observed value, so it contributes the value once and states no
+# coverage: its counts stay null, which means "not stated" and never ``0``. A
+# merged key therefore keeps every legacy value and reports only the coverage that
+# was actually recorded.
+
+
+def _as_contributions(
+    source: pl.LazyFrame,
+    measures: tuple[str, ...],
+    pairs: tuple[tuple[str, str], ...],
 ) -> pl.LazyFrame:
-    """Aggregate every dimension key, keeping an unobserved group distinct.
+    """State every row as one fact contribution to the reduction.
 
-    A measure reduces to the sum of its observations **and** an observation
-    count; a group with no observation carries null, never ``0.0``, because a
-    supplied zero is itself an observation.
+    Three row shapes reach the reduction, and each is normalised to the same
+    quantities: ``fact`` (source facts this row stands for), ``observed`` and
+    ``sum`` per measure, and ``joint``/``joint raw``/``joint standard`` per pair.
 
-    The same function reduces a member's facts and the merge of the members'
-    parts, so every part states its own contribution. A fact contributes one to
-    each counter; an already-reduced row contributes the counts it carries, one
-    per fact it was built from. The counters are therefore sums either way, and
-    a merge never recounts the rows of a part.
+    * A loose source fact (a member's row): one fact, and a measure is observed
+      when its cell is not null.
+    * A covered row written by the member reduction: the counters it carries,
+      which already stand for the facts behind it.
+    * A legacy row, which predates coverage: its measures are observed values
+      (the legacy contract stored no nulls) and it states **no coverage**, so its
+      fact and observation counts are null. A null count is not ``0``: zero means
+      "measured and observed nothing".
+
+    Stating the contributions per row is what makes the module invariant hold: a
+    merged measure is the sum of the rows' ``sum`` column and is null exactly when
+    every row is null for it. An observed ``0.0`` is a contribution, so it counts
+    and survives a merge; nothing is re-derived from a value.
+    """
+    names = set(source.collect_schema().names())
+    covered_columns = all(_sum_column(name) in names for name in measures)
+    if covered_columns:
+        # A row is legacy when it states no carried sum at all. Covering a whole
+        # part, or one row beside covered rows, is the same rule.
+        legacy: pl.Expr = (
+            pl.col(_FACTS_COLUMN).is_null()
+            if _FACTS_COLUMN in names
+            else pl.lit(True)
+        )
+    else:
+        # A bare frame of loose facts states its own coverage.
+        legacy = pl.lit(False)
+    present = pl.when(legacy).then(None).otherwise(pl.lit(1.0, dtype=pl.Float64))
+    if _FACTS_COLUMN in names:
+        facts = (
+            pl.when(legacy)
+            .then(None)
+            .otherwise(pl.col(_FACTS_COLUMN).cast(pl.Float64))
+        )
+    else:
+        facts = present
+    stated: list[pl.Expr] = [facts.alias(_CONTRIBUTION_FACTS)]
+    for name in measures:
+        # A legacy row states its measure only as the plain value the pre-coverage
+        # contract stored, so that value becomes its observation sum. A covered
+        # row uses the carried sum it wrote; the two are combined per row.
+        if covered_columns:
+            carried = pl.col(_sum_column(name)).cast(pl.Float64)
+            values = (
+                pl.when(legacy)
+                .then(pl.col(name).cast(pl.Float64))
+                .otherwise(carried)
+            )
+        else:
+            values = pl.col(name).cast(pl.Float64)
+        if _count_column(name) in names:
+            counts = (
+                pl.when(legacy)
+                .then(None)
+                .otherwise(pl.col(_count_column(name)).cast(pl.Float64))
+            )
+        else:
+            counts = present * pl.col(name).is_not_null().cast(pl.Float64)
+        stated += [
+            counts.alias(_count_column(name)),
+            values.alias(_sum_column(name)),
+        ]
+    for raw, standard in pairs:
+        joint, raw_sum, standard_sum = _pair_columns(raw, standard)
+        if joint in names:
+            stated += [
+                pl.when(legacy)
+                .then(None)
+                .otherwise(pl.col(joint).cast(pl.Float64))
+                .alias(joint),
+                pl.col(raw_sum).cast(pl.Float64).alias(raw_sum),
+                pl.col(standard_sum).cast(pl.Float64).alias(standard_sum),
+            ]
+            continue
+        observed = pl.col(raw).is_not_null() & pl.col(standard).is_not_null()
+        stated += [
+            (present * observed.cast(pl.Float64)).alias(joint),
+            pl.when(observed).then(pl.col(raw)).otherwise(None).alias(raw_sum),
+            pl.when(observed).then(pl.col(standard)).otherwise(None).alias(standard_sum),
+        ]
+    return source.with_columns(stated)
+
+
+
+def _group(
+    source: pl.LazyFrame,
+    dimensions: tuple[str, ...],
+    measures: tuple[str, ...],
+) -> pl.LazyFrame:
+    """Aggregate every dimension key into the observation sums of the contract.
+
+    A member's facts and the merge of the members' parts run through this one
+    reduction, so the aggregate cannot depend on how the facts were partitioned.
+    The value of a measure is the sum of the per-row ``sum`` contributions (see
+    the invariant above), never a value re-derived from a count.
     """
     pairs = _pairing(measures)
-    schema = set(source.collect_schema().names())
-    carried = _FACTS_COLUMN in schema and all(
-        _count_column(name) in schema for name in measures
-    )
-    counts = {name: _count_column(name) for name in measures}
-    if carried:
-        contributions: list[pl.Expr] = [
-            pl.col(_FACTS_COLUMN).sum().alias(_FACTS_COLUMN)
-        ]
-        contributions += [
-            pl.col(counts[name]).sum().alias(counts[name]) for name in measures
-        ]
-        contributions += [
-            pl.col(_sum_column(name)).sum().alias(_sum_column(name))
-            for name in measures
-        ]
-        contributions += [
-            pl.col(column).sum().alias(column)
-            for raw, standard in pairs
-            for column in _pair_columns(raw, standard)
-        ]
-    else:
-        contributions = [pl.len().alias(_FACTS_COLUMN)]
-        contributions += [pl.col(name).count().alias(counts[name]) for name in measures]
-        contributions += [
-            pl.col(name).sum().alias(_sum_column(name)) for name in measures
-        ]
-        for raw, standard in pairs:
-            joint, raw_sum, standard_sum = _pair_columns(raw, standard)
-            observed = pl.col(raw).is_not_null() & pl.col(standard).is_not_null()
-            contributions += [
-                observed.sum().alias(joint),
-                pl.when(observed).then(pl.col(raw)).sum().alias(raw_sum),
-                pl.when(observed).then(pl.col(standard)).sum().alias(standard_sum),
-            ]
-    aggregated = source.group_by(list(dimensions)).agg(contributions)
-    # An unobserved measure and an unobserved joint sum are null, not zero. A
-    # pair sum is observed only where its joint count is positive, so a merge of
-    # members whose pair was never jointly observed stays unobserved.
-    lifts = [
-        pl.when(pl.col(counts[name]) > 0)
-        .then(pl.col(_sum_column(name)))
-        .otherwise(None)
-        .alias(name)
+    source = _as_contributions(source, measures, pairs)
+    contributions: list[pl.Expr] = [
+        pl.col(_CONTRIBUTION_FACTS).sum().alias(_FACTS_COLUMN)
+    ]
+    contributions += [
+        pl.col(_count_column(name)).sum().alias(_count_column(name))
         for name in measures
+    ]
+    contributions += [
+        pl.col(_sum_column(name)).sum().alias(_sum_column(name)) for name in measures
     ]
     for raw, standard in pairs:
         joint, raw_sum, standard_sum = _pair_columns(raw, standard)
-        lifts += [
-            pl.when(pl.col(joint) > 0)
-            .then(pl.col(column))
-            .otherwise(None)
-            .alias(column)
-            for column in (raw_sum, standard_sum)
+        contributions += [
+            pl.col(joint).sum().alias(joint),
+            pl.col(raw_sum).sum().alias(raw_sum),
+            pl.col(standard_sum).sum().alias(standard_sum),
         ]
-    return aggregated.with_columns(lifts)
+    aggregated = source.group_by(list(dimensions)).agg(contributions)
+    # The value is the observation sum, and it is null exactly when no row
+    # observed the measure. The count is the *observation* count of the same
+    # contributions, so ``0.0`` from an unobserved measure (a Polars float sum is
+    # never null) cannot be mistaken for an observed zero: an observed zero has a
+    # positive count and keeps its real ``0.0``.
+    return aggregated.with_columns([
+        pl.when(pl.col(_count_column(name)) > 0)
+        .then(pl.col(_sum_column(name)))
+        .otherwise(None)
+        .cast(pl.Float64)
+        .alias(name)
+        for name in measures
+    ])
+
 
 
 def _write_parts(
@@ -443,6 +544,26 @@ def _write_parts(
     finally:
         iterator.close()
     return cast(PreparedGraph, graph.model_copy(update={"parts": tuple(parts)}))
+
+
+def merge_parts(
+    parts: Sequence[str],
+    dimensions: tuple[str, ...],
+    measures: tuple[str, ...],
+) -> pl.LazyFrame:
+    """Merge every member's parts of one chart by the global reduction.
+
+    The merge is :func:`_group` over the concatenated parts, so a member and the
+    final key are reduced by one rule and the result cannot depend on how the
+    facts were partitioned into members. Parts are read diagonally because a
+    legacy part lacks the counter columns a covered part writes; its absence is
+    then completed explicitly by the reduction rather than guessed by Polars.
+    """
+    return _group(
+        pl.scan_parquet(list(parts), missing_columns="insert"),
+        dimensions,
+        measures,
+    )
 
 
 def prepare_batch(
@@ -608,9 +729,7 @@ def prepare_batch(
         ]
         if inputs:
             graph = _write_parts(
-                _group(
-                    pl.scan_parquet(inputs), template.dimensions, template.measure_ids
-                ),
+                merge_parts(inputs, template.dimensions, template.measure_ids),
                 template,
                 claim,
                 staging,
@@ -638,6 +757,16 @@ def prepare_batch(
     )
 
 
+def _stated_count(value: float | None) -> int | None:
+    """Render a summed counter as an integer count, or null when none is stated.
+
+    The reduction sums counters as floats so an all-null key stays null instead
+    of collapsing to a Polars integer zero. A counter that is null therefore
+    means "this key states no coverage", which is not the observed count ``0``.
+    """
+    return None if value is None else int(value)
+
+
 def _stored_coverage(
     row: dict[str, Any], measures: tuple[str, ...]
 ) -> dict[str, Any]:
@@ -645,25 +774,53 @@ def _stored_coverage(
 
     The object is validated by :class:`AggregateCoverage` at the record
     boundary, so a reader receives exactly the contract: counts per measure and,
-    per declared pair, its joint count and its jointly observed sums.
+    per declared pair, its joint count and its jointly observed sums. A key fed
+    only by rows that predate coverage keeps every count null rather than
+    claiming a zero.
     """
     pairs: dict[str, PairObservation] = {}
     for raw, standard in _pairing(measures):
         joint, raw_sum, standard_sum = _pair_columns(raw, standard)
+        # A pair sum is only stated where the pair was jointly observed: a float
+        # sum of all-null parts is 0.0, so the joint count alone decides, and a
+        # missing joint count withholds the sums rather than asserting a zero.
+        observed = _stated_count(row[joint])
         pairs[_pair_key(raw, standard)] = PairObservation(
-            joint_observed=row[joint],
-            raw_sum=row[raw_sum],
-            standard_sum=row[standard_sum],
+            joint_observed=observed,
+            raw_sum=row[raw_sum] if observed else None,
+            standard_sum=row[standard_sum] if observed else None,
         )
     coverage: dict[str, Any] = AggregateCoverage(
-        eligible_facts=row[_FACTS_COLUMN],
+        eligible_facts=_stated_count(row[_FACTS_COLUMN]),
         measures={
-            name: MeasureObservation(observed=row[_count_column(name)])
+            name: MeasureObservation(observed=_stated_count(row[_count_column(name)]))
             for name in measures
         },
         pairs=pairs,
     ).model_dump(mode="json")
     return coverage
+
+
+def aggregate_record(
+    row: dict[str, Any],
+    dimensions: tuple[str, ...],
+    measures: tuple[str, ...],
+) -> PreparedAggregateRecord:
+    """The stored record of one globally merged row.
+
+    One rule builds every record: each declared measure is the value the merge
+    produced — a real ``float`` or ``null`` — and the reserved coverage key holds
+    the counts of the same row. Dimensions are rendered JSON-safe here, once.
+    """
+    dims: dict[str, Any] = {
+        name: row[name].isoformat() if isinstance(row[name], date) else row[name]
+        for name in dimensions
+    }
+    metrics: dict[str, float | None | dict[str, Any]] = {
+        name: row[name] for name in measures
+    }
+    metrics[COVERAGE_KEY] = _stored_coverage(row, measures)
+    return PreparedAggregateRecord(dims=dims, metrics=metrics)
 
 
 def iter_prepared_graph_chunks(
@@ -703,20 +860,10 @@ def iter_prepared_graph_chunks(
                     for frame in output.iter_slices(chunk_rows):
                         records: list[PreparedAggregateRecord] = []
                         for row in frame.iter_rows(named=True):
-                            dims: dict[str, Any] = {
-                                name: row[name].isoformat()
-                                if isinstance(row[name], date)
-                                else row[name]
-                                for name in graph.dimensions
-                            }
-                            metrics: dict[str, float | None | dict[str, Any]] = {
-                                name: row[name] for name in graph.measure_ids
-                            }
-                            metrics[COVERAGE_KEY] = _stored_coverage(
-                                row, graph.measure_ids
-                            )
                             records.append(
-                                PreparedAggregateRecord(dims=dims, metrics=metrics)
+                                aggregate_record(
+                                    row, graph.dimensions, graph.measure_ids
+                                )
                             )
                         if records:
                             yield PreparedGraphChunk(
@@ -724,4 +871,5 @@ def iter_prepared_graph_chunks(
                             )
             finally:
                 iterator.close()
+
 
