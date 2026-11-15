@@ -4,16 +4,17 @@ roadmap_milestone: B07
 type: verification
 executor: DeepSeek V4.1 Flash
 status: blocked
-blocked_by: ['045']
 priority: high
-depends_on: ['039', '045', '067', '071', '076']
+depends_on: ['039', '045', '067', '071', '076', '121']
 verifies: ['039', '045']
 source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
 source_section: Dispatch and ownership
+candidate_authorization: .ai/plans/codex/49-b07-approval-readiness.md#approved-b07-verification-run
 description: Produce the candidate role evidence needed for Codex to accept G-INSTALLED.
 verification_steps:
   - Run the 067 role command with accepted 069–071 and 075–076 repairs, the approved 097 manifest, pinned images, owned staging and the 045 wheel report. Verify paired staging, container settlement and the full installed identity without a host checkout mount.
   - Compare image and artifact identity, processor and package resource digests, queue, migration head and the owned shared staging handshake. Keep evidence sanitized and include the comparison verdict in the B07 evidence directory.
+  - Use the accepted 121 verifier, superseding role image identity, dedicated database/network/volume in the B07 approval record, and the accepted 045 wheel report. Check synthetic database connectivity and migration for both roles using the existing POSIX mode-0600 credential-file mechanism before invoking parity. Use fresh owned evidence and a unique staging run UUID. Do not join the previous network or use the development database.
 pass_criteria:
   - The comparator accepts both roles against the manifest and the wheel evidence. Both images resolve the expected installed or baked resources, and the isolated staging handshake passes.
   - Codex can trace the passing wheel and both image results to one candidate before opening G-INSTALLED.
@@ -190,3 +191,173 @@ verification_blocked:
     047 must not consume this run. There is no accepted 046 comparison: outcome
     parity_failed with no parity_ok. 047 needs a passing role-parity comparison
     produced after both follow-ups above.
+
+# Appended 2026-11-15 — DeepSeek V4.1 Flash (implementor), the rerun on the
+# accepted 121 verifier and the approved replacement image. All prior content,
+# including the 2026-11-14 verification_blocked block, is preserved unchanged.
+# The task stays in todo/ and G-INSTALLED stays blocked.
+verification_blocked_rerun_2026_11_15:
+  outcome: blocked
+  gate: G-INSTALLED
+  gate_state: blocked
+  attributed_to: implementor (DeepSeek V4.1 Flash), task 046 rerun
+  recorded_at: '2026-11-15T07:40:00Z'
+  trigger: >-
+    Rerun authorised after 121 was accepted and Codex approved the replacement
+    role image. The comparator started both roles, every substantive check
+    passed, and the comparator then refused on cleanup verification. Nothing was
+    fabricated and the task was not moved to done.
+  refusal:
+    outcome: parity_failed
+    preflight: null
+    preflight_note: >-
+      Every preflight check passed, so Docker was invoked and the refusal is a
+      comparison verdict.
+    reasons:
+      - container_cleanup_unproved
+      - handshake_cleanup_failed
+    identity_reasons: none
+    identity_note: >-
+      No artifact, image, processor, resource, queue, migration or staging
+      mismatch was reported. The refusal is confined to the cleanup lifecycle.
+    settlement:
+      container_cleanup:
+        api: unproved
+        worker: unproved
+      handshake_cleanup: failed
+      containers_remaining: none
+      note: >-
+        No container remains on the daemon; 'unproved' is the harness failing to
+        verify absence, not a container surviving.
+    comparison:
+      path: .ai/tmp/theiss-b07/d28dc1a3/parity-20261115T072706Z/role-parity.json
+      sha256: 4c595db57d9fd59f7f99305be42aa6ae94c233c8e0cf9290bb3a2d85c6e2f6d6
+    run_record:
+      path: .ai/tmp/theiss-b07/d28dc1a3/parity-20261115T072706Z/run-record.md
+      sha256: ced52fdfca7e0d0332c570467b9767017fa9736e24b6230a40241e4ff7460585
+  checks_that_now_pass:
+    - 'API staging: ok=true, "cross-role handshake verified and removed"'
+    - 'Worker staging: ok=true, "challenge read and answered under the staging lock"'
+    - 'Both roles read migration head 000000000002, matching PINNED_MIGRATION_HEAD'
+    - 'Both roles report artifact theiss-b07-d28dc1a3 with wheel 1f4d7e3c...'
+    - 'Both roles report processor prepare_source and baked_source ["src"]'
+    - 'All six package resource digests match the accepted 045 wheel'
+    - 'No host checkout mount; both roles resolve baked resources from the image'
+  repaired_since_the_first_attempt:
+    H1_time_import:
+      status: resolved
+      evidence: >-
+        The accepted 121 verifier imports time in ROLE_SCRIPT; both roles now
+        complete the handshake instead of raising NameError.
+    H2_crlf_image:
+      status: resolved
+      evidence: >-
+        The replacement image bakes LF resources: all six digests equal the 045
+        wheel and each file has 0 CRLF pairs, verified before parity ran.
+    operator_credential:
+      status: honoured
+      evidence: >-
+        Connectivity and migration for both roles were checked before parity
+        through the harness's mode-0600 credential file and --env-file; the
+        password never reached argv.
+  inputs:
+    verifier:
+      task: '121'
+      module_sha256: 9cbac47c3e4f9913ce8ab32d13d9a5e0b9e68fb0aad007e6a5bc2818ae2cba6c
+      verified_at_runtime: true
+    api_image: 'mkobi/b07-candidate:d28dc1a3-lf@sha256:b9eda3153cddcca8ea9243bba3d7cf3658b2ea90fa9e05cc87ab21e96a4e574b'
+    worker_image: 'mkobi/b07-candidate:d28dc1a3-lf@sha256:b9eda3153cddcca8ea9243bba3d7cf3658b2ea90fa9e05cc87ab21e96a4e574b'
+    image_note: >-
+      Replacement image for 046 and 047; it supersedes
+      sha256:5bde66630e95eb60b55a0eea9019ee72a8c3560ed11a58c5252e9f7f82bd8c79.
+      linux/amd64, CPython 3.12.15.
+    artifact_id: theiss-b07-d28dc1a3
+    candidate_revision: d28dc1a3232f5c4c43e93eb0d916d0b3f4e48742
+    lock_sha256: 3fe1a9ffef47f69d17de3882af9df98ce5851dcf00fc323634dd7d8a91485171
+    wheel_sha256: 1f4d7e3c8c290a589d02001e3a1e1880f1a837619057accf7c26765b804d7237
+    report_045:
+      path: .ai/tmp/theiss-b07/d28dc1a3/evidence-20261114T223043Z/installed-release.json
+      sha256: f5146a807eb899ad365028280e3e39b5bb3bbf90ccfb1df386b4f3f8148d3fef
+      passing: true
+    manifest_source: >-
+      Derived by parity_preflight from the accepted 045 evidence; the approved
+      097 manifest is that evidence's pinned resource set.
+    sandbox:
+      project: mkobi-b07-d28dc1a3-parity
+      network: mkobi-b07-d28dc1a3-parity_default
+      staging_volume: mkobi-b07-d28dc1a3-parity_staging
+      staging_root: /app/data/tmp_uploads
+      database:
+        service: mkobi-b07-parity-db
+        name: parity_synthetic
+        user: parity
+        migration_head: '000000000002'
+        isolation: attached only to mkobi-b07-d28dc1a3-parity_default; the development database was not used
+      previous_network_not_joined: true
+    timeouts:
+      role_handshake_s: 120
+      verification_deadline_s: 900
+    staging_run_id: fresh per invocation
+  connectivity_and_migration:
+    mechanism: 'harness validate_env_file, mode 0600 file, --env-file path only'
+    result: 'both roles reached the dedicated database at head 000000000002'
+    document:
+      path: .ai/tmp/theiss-b07/d28dc1a3/parity-20261115T072706Z/connectivity.json
+      sha256: 845c8b2f08e7caa0fd584aaee3c325de75eaeb945e2133fb5f458e9bd72bb74f
+  new_blocker:
+    id: H3
+    owner: this harness (pre-existing at d28dc1a3 and at the accepted 2ebb19b6; not introduced by 121)
+    file: tests/dashboard_packages/theiss_installed_release_check.py
+    symbols: [_container_absent, ContainerLifecycle.settle, NamedVolumeHandshakeCleaner]
+    summary: >-
+      _container_absent accepts only the lowercase "no such object" and "no such
+      container". The Docker daemon prints "No such object" with a capital N, so
+      the match fails, _state returns None ('the daemon could not answer'), and
+      every container that is already gone is recorded as unproved. The same
+      settle feeds the handshake cleanup, so one comparison produces both
+      reported reasons.
+    observed:
+      daemon_stderr: 'Error: No such object: mkobi-role-probe-absent-proof'
+      shipped_matcher: false
+      case_insensitive_matcher: true
+    test_masking: >-
+      The tests fabricate the daemon's error with the lowercase string
+      (stderr=f"error: no such object: {name}"), so the matcher is only ever
+      exercised against the case it expects, never against the real text.
+    proof:
+      path: .ai/tmp/theiss-b07/d28dc1a3/parity-20261115T072706Z/case-sensitivity-proof.json
+      sha256: dd230661d50e1552d9d3ec0c60a669b48502af21a59127e5a9f3515a123745cc
+      diagnostic:
+        path: .ai/tmp/theiss-b07/d28dc1a3/parity-20261115T072706Z/cleanup-diagnostic.json
+        sha256: bd5d578c83b0582c3aa7a94f14215500f6e9af821fe0ea26930b19e36794c96a
+  tech_lead_ruling:
+    decision: >-
+      H3 is a follow-up for Codex and is not fixed under 046. 046 is a
+      verification task: it may not repair the comparator whose verdict is the
+      evidence, because a repaired comparator would describe something other than
+      the approved harness.
+    required_follow_ups:
+      - >-
+        Make the absence check case-insensitive (or match the daemon's exact
+        message) in _container_absent.
+      - >-
+        Replace the tests that fabricate the lowercase message with the daemon's
+        real text, so the matcher is covered against what Docker prints.
+      - 'Rerun 046 on the same approved inputs; nothing else needs to change.'
+    not_fixed_here:
+      - 'The harness was not modified.'
+      - 'The image was not rebuilt or retagged.'
+  owned_resources_left_for_rerun:
+    project: mkobi-b07-d28dc1a3-parity
+    network: mkobi-b07-d28dc1a3-parity_default
+    staging_volume: mkobi-b07-d28dc1a3-parity_staging
+    database: mkobi-b07-parity-db/parity_synthetic at migration head 000000000002
+    containers: none remain
+    evidence: >-
+      Every earlier directory under .ai/tmp/theiss-b07/d28dc1a3/ is untouched;
+      no recursive delete was used. The disposable credential file was removed
+      from the evidence directory.
+  consumer_note: >-
+    047 must not consume this run. There is no accepted 046 comparison: outcome
+    parity_failed, no parity_ok. 047 needs a passing role-parity comparison
+    produced after H3 is repaired.
