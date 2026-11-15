@@ -17,6 +17,7 @@ from mkobi.dashboard_packages.registry import get_preprocessor
 from mkobi.dashboard_packages.theiss.numeric_input import (
     is_blank_numeric,
     numeric_fields,
+    resolve_source_columns,
 )
 from mkobi.dashboard_packages.theiss.preprocessing import metrics_definition
 from mkobi.dashboard_packages.models import PackageProcessingDefinition
@@ -133,28 +134,17 @@ def _count(source: pl.LazyFrame, chunk_rows: int) -> int:
 def _source_columns(
     source: pl.LazyFrame, processing: PackageProcessingDefinition
 ) -> dict[str, str]:
-    """Map each declared numeric canonical field to one raw column the reader holds.
+    """Map each declared numeric canonical field to its raw column, exactly.
 
-    The processor projects a raw header to its canonical name. For the
-    diagnostics, a source name the reader spells in another case or around
-    padding is still the same declared header: an exact name wins, otherwise the
-    single folded name that agrees is used, otherwise the declared source name
-    is kept so an absent header fails the read instead of being diagnosed.
+    This delegates to the one resolution the v2 processor also uses, so the
+    diagnostics can never diagnose a header the processor would refuse. A declared
+    header the reader spells in another case therefore stays unresolved: looking it
+    up fails the read exactly as the processor's required-header barrier does, which
+    is the honest outcome, not a silently guessed column.
     """
-    names = source.collect_schema().names()
-    folded: dict[str, list[str]] = {}
-    for name in names:
-        folded.setdefault(name.strip().lower(), []).append(name)
-    resolved: dict[str, str] = {}
-    for item in processing.fields:
-        if item.field in numeric_fields(processing):
-            candidates = folded.get(item.source.strip().lower(), [])
-            resolved[item.field] = (
-                item.source
-                if item.source in names or len(candidates) != 1
-                else candidates[0]
-            )
-    return resolved
+    numeric = set(numeric_fields(processing))
+    resolved = resolve_source_columns(processing, source.collect_schema().names())
+    return {field: raw for field, raw in resolved.items() if field in numeric}
 
 
 def _blank_flag(source: pl.LazyFrame, raw: str, separator: str) -> pl.DataFrame:

@@ -266,8 +266,29 @@ def test_non_numeric_blank_and_malformed_number_are_not_diagnostics(tmp_path, ch
     assert raised.value.code == ErrorCode.VALIDATION_ERROR
 
 
-# --- Persisted payload and status projection ---------------------------------
+def test_a_differently_cased_numeric_header_is_refused_not_diagnosed(tmp_path):
+    """The diagnostics and the v2 processor share one exact resolution.
 
+    A ``rtgpersum`` header must reach the same verdict in both consumers. The
+    preparation path refuses it as a missing required column, exactly as the
+    processor's required-header barrier does, instead of silently diagnosing a
+    case-folded guess that the processor would never parse.
+    """
+    from mkobi.models.enums import ErrorCode
+    from mkobi.utils.exceptions import AppException
+
+    header = ";".join(source_row(RtgPerSum=BLANK)).replace("RtgPerSum", "rtgpersum")
+    body = ";".join(str(source_row(RtgPerSum=BLANK)[name]) for name in source_row())
+    admission, claim, staging = _bare_batch(tmp_path, [[source_row()]])
+    staging.create_parent(admission.members[0].original_reference).write_text(
+        header + "\n" + body + "\n", encoding="utf-8",
+    )
+    with pytest.raises(AppException) as raised:
+        prepare_batch(admission, claim, staging, ManagedBatchSettings(chunk_rows=2))
+    assert raised.value.code == ErrorCode.VALIDATION_ERROR
+
+
+# --- Persisted payload and status projection ---------------------------------
 
 def test_preparation_counts_invariant_survives_diagnostics(tmp_path):
     """Diagnostics are a separate counter beside the untouched row accounting."""

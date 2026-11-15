@@ -13,7 +13,10 @@ from mkobi.dashboard_packages.models import (
     PackageMetricsDefinition,
     PackageProcessingDefinition,
 )
-from mkobi.dashboard_packages.theiss.numeric_input import numeric_fields
+from mkobi.dashboard_packages.theiss.numeric_input import (
+    numeric_fields,
+    resolve_source_columns,
+)
 
 _BARRIER: dict[str, bool] = {
     "predicate_pushdown": False,
@@ -241,14 +244,16 @@ def prepare_source_v2(
     missing = {item.source for item in definition.fields if item.required} - available
     if missing:
         raise ValueError("Missing required source columns: " + ", ".join(sorted(missing)))
-    declared = {item.field: item.source for item in definition.fields}
+    # One resolution, shared with the batch diagnostics: a declared ``source``
+    # matches only a header spelled exactly the same, so both consumers agree.
+    resolved = resolve_source_columns(definition, available)
     projected = list(_source_mapping().values())
-    if "placements" in declared:
+    if "placements" in resolved:
         projected.append("placements")
     mapping = {
-        declared[canonical]: canonical
+        resolved[canonical]: canonical
         for canonical in projected
-        if declared[canonical] in available
+        if canonical in resolved
     }
     projected = source.select(
         [pl.col(raw).alias(canonical) for raw, canonical in mapping.items()]
