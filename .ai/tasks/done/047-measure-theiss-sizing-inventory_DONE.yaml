@@ -12,7 +12,7 @@ source_section: Acceptance evidence
 description: Produce the measured evidence Codex needs to approve B07 import bounds.
 verification_steps:
   - Use the revised candidate authorized by 129. The intended scope still covers all 35 members.
-  - Read the 129 run authorization and the new wheel and role parity reports for the same candidate. Check the exact candidate, 35 ordered source files, compressed total, content digests, owned report and scratch roots, and finite worker CPU, memory, disk and wall limits. Use the approved inventory even if other gzip files are present.
+  - Read the latest run_authorization and the matching wheel and role parity reports for candidate 129. Check the exact candidate, 35 ordered source files, compressed total, content digests, owned report and scratch roots, and finite worker CPU, memory, disk and wall limits. Use the approved inventory even if other gzip files are present.
   - Run the 044 sizing command with the accepted 061–064, 072–073 and 080 protections in the pinned isolated worker runtime, with read-only inputs and without network or publication. Record the observed envelope, process RSS, cgroup memory high-water and scratch backing against the approved settings and quotas. On any cap hit stop and report the phase, bounded counters and cleanup result for Codex review.
   - Verify the complete report reconciles all 35 members and the actual cumulative production charges. Save its SHA-256 and an unsigned decision record mapping observed maxima and totals to the limits listed in plan 29. Identify any ingress, staging, worker or timeout constraints and give Codex the evidence required to choose explicit headroom.
 pass_criteria:
@@ -281,7 +281,7 @@ verification_blocked_correction:
     098 must not consume this run. There is no measured 35-member report, so no
     sizing decision can be made from this evidence.
 
-run_authorization:
+initial_run_authorization:
   outcome: ready
   approved_by: Codex
   candidate_revision: '19038507'
@@ -294,7 +294,7 @@ run_authorization:
 
 # Appended 2026-11-16 — DeepSeek V4.1 Flash (implementor), 047 run outcome.
 # All prior content above is preserved unchanged. G-SIZING stays blocked.
-run_outcome:
+historical_run_outcome:
   outcome: blocked
   gate: G-SIZING
   gate_state: blocked
@@ -407,7 +407,7 @@ run_outcome:
 
 # Appended 2026-11-16 — DeepSeek V4.1 Flash (implementor), 047 typed stop (cap hit).
 # All prior content above is preserved unchanged. G-SIZING stays blocked.
-verification_blocked_cap_hit:
+historical_cap_hit:
   outcome: blocked
   gate: G-SIZING
   gate_state: blocked
@@ -537,3 +537,142 @@ verification_blocked_cap_hit:
   consumer_note: >-
     098 must not consume this run. It is a cap hit, not a measured 35-member report, so
     no sizing decision can be made from it.
+
+# The cap hit and its digests remain valid. This review supersedes the earlier
+# member/phase attribution and the estimate of the live intermediate counter.
+codex_cap_review:
+  stop_status: verified
+  report_sha256: 'af954afa238604183dd5cf0b94612e50096d991be21c30f4b505aa96180b0d0e'
+  attribution: The stopped adapter returns empty members and default counters whenever prepare_batch raises. The failing member index and write phase within prepare_batch are unknown. A separate run of the first member completes and counts member and merge output.
+  first_member_intermediate_bytes: 25117624
+  two_largest_members_intermediate_bytes: 96199575
+  full_inventory_expanded_bytes: 4212736734
+  disposition: Use the renewed measurement authorization. The stopped report and samples lack a complete inventory result for 098.
+
+run_authorization:
+  outcome: ready
+  approved_by: Codex
+  candidate_revision: '19038507'
+  authorization: .ai/tmp/codex-129-19038507-135/sizing/codex-retry-authorization/authorization.json
+  authorization_sha256: '36610b7d55efa4e63508236129a13d810ac4e12c6caac3c4d026ea8259917225'
+  private_manifest: .ai/tmp/codex-129-19038507-135/sizing/codex-retry-authorization/manifest.json
+  private_manifest_sha256: 'e56863a51d6864f2eddc1beefa83a3c232db2ce8e79bd0964a33ba7f853eae34'
+  note: Run all 35 approved inputs in a fresh owned workspace. The new measurement envelope allows 2 GiB cumulative intermediate writes, 3 GiB scratch and 5 GiB memory. The previous authorization is historical.
+
+# Appended 2026-11-16 — DeepSeek V4.1 Flash (implementor), 047 r2 outcome (complete).
+# All prior content above is preserved unchanged. G-SIZING is measured, decision pending.
+run_outcome_r2:
+  outcome: passed
+  gate: G-SIZING
+  gate_state: measured_pending_codex_decision
+  attributed_to: implementor (DeepSeek V4.1 Flash), task 047 rerun r2 under revised authorization
+  recorded_at: '2026-11-16T15:52:00Z'
+  trigger: >-
+    Rerun of the authorized 35-member inventory under the revised Codex authorization
+    that raised max_intermediate_bytes to 2 GiB with a 5 GiB memory / 3 GiB scratch
+    envelope. The run completed all 35 members and the global merge with no cap hit.
+  authorization:
+    revised_authorization: .ai/tmp/codex-129-19038507-135/sizing/codex-retry-authorization/authorization.json
+    revised_authorization_sha256: 36610b7d55efa4e63508236129a13d810ac4e12c6caac3c4d026ea8259917225
+    revised_manifest: .ai/tmp/codex-129-19038507-135/sizing/codex-retry-authorization/manifest.json
+    revised_manifest_sha256: e56863a51d6864f2eddc1beefa83a3c232db2ce8e79bd0964a33ba7f853eae34
+    superseded_authorization_sha256: 1da6463d984484d561bb0620e284e7d241a3cacee747fcfcad220730ca5e0740
+    previous_stop_sha256: af954afa238604183dd5cf0b94612e50096d991be21c30f4b505aa96180b0d0e
+  preflight:
+    sample_evidence_sha256_match: true
+    expanded_preflight_recomputed: true
+    expanded_preflight_method: 'independent gzip decompress of all 35 inputs, summed'
+    expanded_recomputed: {members: 35, total_expanded_bytes: 4212736734, max_member_expanded_bytes: 136517912}
+    inputs_unchanged: true
+    per_file_mismatch: 0
+    ordered_contents_sha256: d8340def9050137b938578cf8de31f310580e81a12eb1e47465a3b7304984564
+    ordered_inputs_sha256: 57f903b8dcb6beb5e1897e674da327dd59076fa6fa73a1dd1664eb2bc5a043c1
+    problems: []
+  stop:
+    exit_code: 0
+    state: complete
+    stop_reason: null
+    cap_hit: false
+    cleanup: complete
+    elapsed_seconds: 476.717956
+    hard_kill_at_seconds: 1860
+  reconciliation:
+    members_prepared: 35
+    members_expected: 35
+    full_35_of_35: true
+    graphs_merged: 11
+    counts:
+      compressed_bytes: 352112434
+      expanded_bytes: 4212736734
+      source_rows: 3421233
+      eligible_rows: 2152877
+      excluded_rows: 1268356
+      aggregate_rows: 7112420
+      intermediate_rows: 14279226
+      intermediate_bytes: 1441799151
+    intermediate_decomposition:
+      member_part_bytes: 717462221
+      merge_output_bytes: 724336930
+      residual_bytes: 0
+    contents_digest_match: true
+    inventory_digest_match: true
+  envelope:
+    approved:
+      cpu_quota: 4.0
+      memory_bytes: 5368709120
+      swap_bytes: 0
+      scratch_bytes: 3221225472
+      max_elapsed_seconds: 1800
+      hard_timeout_seconds: 1860
+      max_intermediate_bytes: 2147483648
+    observed:
+      cgroup_memory_peak_bytes: 2443747328
+      rss_peak_bytes: 800399360
+      swap_peak_bytes: 0
+      scratch_high_water_bytes: 1793911585
+      scratch_backing: tmpfs
+      cpu_seconds: 1066.422008
+      elapsed_seconds: 476.717956
+      intermediate_bytes: 1441799151
+    headroom:
+      memory_ratio: 0.4552
+      scratch_ratio: 0.5569
+      intermediate_ratio: 0.6714
+      elapsed_ratio: 0.2648
+      note: >-
+        The measured intermediate charge (1441799151) exceeds the superseded 1 GiB
+        limit (1073741824), which is why the earlier attempts could not complete.
+  evidence:
+    run_directory: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T154208Z-r2
+    report_path: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T154208Z-r2/evidence/theiss-b07-19038507-4a59c9468eb9/sizing-evidence.json
+    report_sha256_canonical: 4c4aa63de2e60c818600d21eb02f31f4714c37ca46fdaaaf1fee78432aa15051
+    report_sha256_file_bytes: 37c4cd233754a1b304f7e0536f3ad17c53ebccb46284b8f60c1a7b60a647975b
+    report_size_bytes: 12617
+    run_record: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T154208Z-r2/run-record.md
+    decision_record: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T154208Z-r2/decision-record.md
+    preflight: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T154208Z-r2/preflight.json
+    operator_command: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T154208Z-r2/operator-command.txt
+    sanitized: true
+    published: false
+    network: none
+  cleanup:
+    containers_remaining: none
+    scratch_after_cleanup: 'empty (0 entries)'
+    previous_runs_preserved:
+      - codex-first-member
+      - codex-largest-members
+      - codex-retry-authorization
+      - run-20261116T141248Z
+    earlier_runs_note: No recursive delete was used; every earlier run directory is intact.
+  open_question_for_codex:
+    - 'Adopt production limits from the measured counters and choose explicit headroom per limit.'
+    - >-
+      Set the preparation portion of the job timeout from the observed 474 s
+      (26.5% of the 1800 s deadline).
+    - >-
+      Total expanded measured 4212736734 against a 4294967296 allowance is only 1.9%
+      headroom; it may need raising before production imports grow.
+  consumer_note: >-
+    098 may consume this run: it is a measured 35-member report with exact cumulative
+    production charges and a decomposed intermediate-byte total. Transfer, publication
+    and end-to-end limits remain for G-REAL-DATA.
