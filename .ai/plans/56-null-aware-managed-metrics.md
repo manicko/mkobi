@@ -794,3 +794,41 @@ Decisions and accepted residuals:
 6. **DONE yamls keep `status: pending`** by process; the commits and this roadmap are the authoritative record.
 
 — Tech Lead
+
+### 2026-11-16 — Task 138 reopened/fixed; Task 140 done (automatic observation)
+
+**138 — ceiling split fixed.** Codex's review found the buffer appended a whole part before
+checking the ceiling: parts `[2000,2000,2000,1999,2000]` produced one **9999-row** write.
+`e08afcc5` feeds each part into the remaining capacity, flushes at exactly 8000 and carries
+the remainder; a part larger than the ceiling splits. Measured on real PostgreSQL with the
+review's exact shape (two runs each): pre-fix `[9999]` → fixed `[8000,1999]`, 9,999 rows
+persisted once and identical content in every run. The original 2200→11 figure is the graph
+cardinality, not a ceiling proof; it is no longer used as one.
+
+**140 — observation handoff.** `observeKnownBatch` existed but had no production caller, so
+a 202-queued admission left the dialog in `observing` with zero automatic GETs.
+`64d1119c` calls it after `finishOperation` in both `runAdmission` and `runLoad`, inside the
+admitting body and before the outer `.finally`. The existing read-only observer supplies the
+visibility, authority, busy and single-read rules; terminal admission sends no read and no
+write is ever replayed. Tests prove a rendered Start → 202 → automatic reads → terminal
+render with no Refresh click and no direct observer call, plus terminal admission, settled
+Load, hidden/stale/revoked and multi-render.
+
+Validator verdict: **ship 138 outright; ship 140's controller with AC3 deferred.**
+
+Decisions and open items:
+
+1. **140's browser AC is deferred, not skipped.** The Python stage harness refuses at
+   seeding because the frozen V1 and packaged V2 resources do not share the retained-data
+   contract (`51c1ae87…` vs `ca33a50c…`) — introduced by task 123 (`39aa86aa`) and asserted
+   by `ee00500c`. It affects every browser AC in this chain, not just 140. The two-fixture
+   seeding path needs an owner before the next browser requirement; Codex's handoff covers
+   the eventual live verification.
+2. **138's measurement fixture is a one-off script**, preserved at
+   `.ai/tmp/measure-138-fixture.py.bak`; the durable proof is the seam regression tests.
+3. **140's task yaml lists `ManagedBatchUploadModal.tsx`, which needed no change** — the
+   handoff belongs in the controller's admission body, not the presentation layer.
+4. **Some new tests are guards rather than discriminators** (4/8 publication, 2/6
+   controller); the discriminating ones are named in the validation report.
+
+— Tech Lead
