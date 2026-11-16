@@ -238,6 +238,32 @@ filter options never describe the previous data. See
 [Frontend Architecture → Managed V2 surface](architecture.md#managed-v2-surface)
 for the modules and their contracts.
 
+#### Managed coverage affordance
+
+`ManagedChartCard` shows a per-chart coverage affordance derived solely from the
+accepted `ChartResult.metric_coverage`
+(`features/dashboards/model/managedMetricCoverage.ts`,
+`classifyMeasureCoverage` / `describeMeasureCoverage`). It distinguishes four
+states:
+
+| State | Source | Rendered tone |
+| --- | --- | --- |
+| `complete` | every present measure observed at least `applicable_facts`, with no `no_data` reason | neutral — *Complete coverage* |
+| `partial` | a present object that is neither complete nor unavailable | warning — *Partial: N of M facts observed* |
+| `unavailable` | `unavailable_reason: "no_data"`, or every measure unavailable | missing — *No observations* (never a zero) |
+| observed zero | a displayed `0.0` whose measure is `available` | observed-zero — *M: 0 observed of N facts* (a real zero, distinct from unavailable) |
+
+The denominator is `applicable_facts` (the facts the chart's own dimension
+renders), never the whole scope, and never below the observation. Facts the
+dimension cannot place are reported separately from `missing_dimension_facts`
+(*"N facts lack the chart dimension"*). A response without `metric_coverage`
+(a legacy store) shows **neither** affordance and renders exactly as before; a
+covered store with an empty window shows the no-data state rather than falling
+back to legacy rendering. The export snapshot freezes the same classification
+into its `charts` entries, so an artifact never claims a state the screen did
+not show. See
+[Managed Dashboard Query API → Per-chart metric coverage](../02-dashboards/dashboards-managed-query-api.md#33-calculate-managed-dashboard-charts-and-contextual-options).
+
 ---
 
 ## 5. User Profile Page (`/profile`)

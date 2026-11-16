@@ -11,6 +11,7 @@ tags:
   - data-access
 related:
   - dashboard-configuration-api
+  - dashboards-managed-query-api
   - schema-core
   - processing-api
   - auth-api
@@ -498,225 +499,30 @@ A caller outside that audience receives `403` whether or not the dashboard exist
 
 ## Managed Dashboard Query
 
-An activated `dashboard.config.package_binding` selects this server-calculated
-API instead of the legacy `GET /data/aggregated` read. Charts, contextual options,
-resource definition, and published data state belong to one fresh `REPEATABLE READ`
-snapshot. A concurrent publish or clear cannot interleave with that calculation.
-SQL applies allowlisted filters, display-group folding, and additive reductions;
-the service calculates shares, duration-family ratios, AWW, and population means
-from bounded, complete typed inputs. Clients format these supplied values.
+An activated `dashboard.config.package_binding` selects the server-calculated
+`POST /api/v1/dashboards/{dashboard_id}/package-query` API instead of the legacy
+`GET /data/aggregated` read. The complete managed contract — request and response
+bodies, per-chart `metric_coverage`, chart states, applied timeout budgets, error
+responses, and the operational consequence of a data-invalidating package upgrade
+— lives in [Managed Dashboard Query API](dashboards-managed-query-api.md).
 
-### 33. Calculate Managed Dashboard Charts and Contextual Options
-
-| Attribute | Value |
-| --- | --- |
-| **Method** | `POST` |
-| **Path** | `/api/v1/dashboards/{dashboard_id}/package-query` |
-| **Path parameter** | `dashboard_id`: UUID |
-| **Auth level** | Authenticated actor with active `VIEW`, rechecked inside the snapshot by `ManagedDashboardGuard` |
-
-Only the actor UUID is taken from the authentication session; this operation
-neither reads nor commits that session's transaction. Every frozen chart-to-graph
-mapping must identify a distinct graph belonging to this dashboard inside the
-snapshot, including for options-only requests.
-
-**Request body** (`DashboardPackageQueryRequest`, closed and frozen):
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `chart_ids` | `list[str] \| null` | `null` | `null` = all charts; `[]` = options only; duplicate IDs refused (422). Max 64. |
-| `measure` | `str \| null` | `null` | Resource measure ID; resolves to the resource default. |
-| `audience` | `str \| null` | `null` | Required when any chart is requested. |
-| `category` | `str \| null` | `null` | Row category filter. |
-| `advertisers` | `list[str]` | `[]` | Advertiser membership filter. Max 10,000. |
-| `date_interval` | `QueryDateInterval \| null` | `null` | Inclusive `{start, end}`; reversed dates refused (422). Does not constrain G11. |
-| `display_brands` | `list[str]` | `[]` | Selected brands retain distinct identities; other brands pool into `OTHERS`. Max 10,000. |
-| `profile_year` | `int \| null` | `null` | Calendar year for profile charts; omitted year resolves to the latest eligible year. Does not constrain G11. |
-| `active_week_threshold` | `float \| null` | `null` | Non-negative scatter qualifying-week threshold; affects the active-week denominator, not eligible observations. |
-| `options` | `list[QueryOptionControl]` | `[]` | Contextual option discovery requests. Max 8. |
-| `expected_generation` | `ExpectedGeneration \| null` | `null` | Optional stale-client guard. |
-
-Each option control has `control_id` (1–256 characters), `offset` (≥ 0), and
-`limit` (1–200). The compact normalized model JSON, including default fields,
-must encode to at most **1,048,576 UTF-8 bytes**; model validation rejects larger
-requests with 422. This is a parsed-model bound, independent of raw HTTP-body
-formatting and the individual field/count limits.
-
-**Generation semantics:**
-
-The optional request guard contains four fields:
-
-```json
-{"published_revision":3,"reset_epoch":0,"definition_revision":2,"fingerprint":"sha256-of-resource-snapshot"}
-```
-
-All four are compared inside the authorized snapshot. A mismatch returns
-`409 DASHBOARD_PACKAGE_GENERATION_CONFLICT`; refetch the whole dashboard under
-the new generation. `409 DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` instead requires
-reupload of retained data under the activated definition. Neither returns a
-partial calculation. The response generation retains all nine fields:
-`dashboard_id`, `package_key`, `schema_version`, `version`, `definition_revision`,
-`data_contract_fingerprint`, `fingerprint`, `published_revision`, and `reset_epoch`.
-See [Conflict Errors](../08-security/error-format.md#errorcode-reference-table).
-
-**Snapshot lifecycle and deadlines:**
-
-`get_dashboard_query_session()` sets `REPEATABLE READ` before the first statement,
-shares the existing engine/pool, and rolls back and closes on exit without a commit.
-The operation deadline covers connection acquisition, in-snapshot authorization,
-all chart/option/coverage queries, cooperative bounded assembly, and normal session
-exit. Transaction-local PostgreSQL `statement_timeout` additionally limits each SQL
-statement; it alone does not bound cumulative work or Python assembly.
-
-`DATA__MANAGED_QUERY_TIMEOUT_SECONDS` supplies the work budget (default 30 seconds).
-Cancellation/rollback/close/draining share **one absolute**
-`DATA__MANAGED_QUERY_TEARDOWN_GRACE_SECONDS` allowance (default 3 seconds), which
-is never restarted for another cleanup step. Still-owned connections are discarded
-when graceful teardown cannot finish; owned work is drained before return. The
-supported cooperative paths are bounded by work plus this shared grace; arbitrary
-coroutines that suppress cancellation and remote failure modes outside those paths
-have no universal finite-completion guarantee. Owned expiry or SQLSTATE `57014`
-returns `503 SERVICE_UNAVAILABLE`, without partial results; external cancellation
-and existing `AppException` outcomes remain distinct. Setting validation is defined
-in [Configuration](../06-backend/configuration.md#environment-variables).
-
-**Response** (`200 OK` — `DashboardPackageQueryResponse`):
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `generation` | `DashboardQueryGeneration` | One complete generation for every result. |
-| `context` | `QueryContext` | Measure vocabulary, controls, business timezone, and reference date. |
-| `charts` | `list[ChartResult]` | Typed rows, comparisons, annotations, scatter points/summaries, and effective scope. |
-| `options` | `list[OptionPage]` | Contextual candidates and full selected-value validity. |
-| `coverage` | `CoverageMetadata` | Observed-only date range and gap evidence. |
-| `total_returned_rows` | `int` | Returned rows/endpoints across complete charts. |
-| `output_limit_reached` | `bool` | Whether any chart was refused by the output budget. |
-
-A `TypedValue` is either a finite numeric `value` with `reason:null`, or
-`value:null` with an explicit reason. Known zero remains numeric zero. Chart
-states `complete`, `empty`, `output_limit`, and `unavailable` remain distinct;
-see [row statuses](../09-database/enums.md#19-dashboardqueryrowstatus) and
-[value reasons](../09-database/enums.md#21-dashboardqueryvaluereason).
-
-**Complete-result bounds and contextual options:**
-
-The repository counts the complete final SQL grouped relation before transferring
-chart rows. It fetches in stable order only if the exact count fits
-`min(max_rows_per_graph, remaining_total)`; raw rows, denominator contributors,
-and weeks are never capped before complete reductions. Budgets are allocated in
-frozen resource-layout order, independent of request chart order. A refused chart
-consumes no returned-row budget, so later small charts can still fit.
-
-An `output_limit` result has its exact positive `true_row_count`,
-`returned_row_count:0`, and `unavailable_reason:"output_limit"`; `groups`, `rows`,
-`comparisons`, `annotations`, `scatter_points`, and `scatter_summaries` are empty.
-Prior-week/duration auxiliary reads and typed payload assembly are skipped on
-refusal. Empty relations have zero counts and no fabricated annotations. For G11,
-the exact count is twice the actual distinct display-group union across both YTD
-windows; selected brands absent from both add no endpoints. Successful weekly
-transfer is bounded by 53 times that union size per year, with all transferred
-weeks pooled before AWW and full-population means are calculated.
-
-Options use exact SQL candidate counts and stable SQL `ORDER BY/OFFSET/LIMIT`.
-Selected values are excluded from alternative candidates; their validity is checked
-against the complete eligible relation, independently of the current page. Each
-control clears its own predicate (including audience), while retaining other
-applicable row context; profile year, display grouping, ratings, and threshold do
-not remove otherwise eligible options. Date bounds use scalar min/max projections.
-A page is not a complete selection universe; subsequent pages retain the generation
-guard. Measures come from the resource vocabulary.
-
-**Required annotation contract and rendering:**
-
-Each `ChartAnnotation` requires `key`, `value:TypedValue`, `kind`, and `dimensions`.
-Kinds are `stack_total` and `duration_average`; dimension values are strings,
-integers, or null. Numeric dimensions serialize as integers. There is no wire
-position field.
-
-| Producer | `kind` | `key` | `dimensions` |
-| --- | --- | --- | --- |
-| G01 annual bucket | `stack_total` | `stack:year:<year>` | `{"year":<integer>}` |
-| G04 ISO bucket | `stack_total` | `stack:iso:<year>:<week>` | `{"iso_year":<integer>,"iso_week":<integer>}` |
-| G05 duration Av | `duration_average` | `<group_id>` | `{"group":"<group_id>"}` |
-
-Example elements of `ChartResult.annotations`:
-
-```json
-[
-  {"key":"stack:year:2026","value":{"value":500.0,"reason":null},"kind":"stack_total","dimensions":{"year":2026}},
-  {"key":"stack:iso:2026:53","value":{"value":0.0,"reason":null},"kind":"stack_total","dimensions":{"iso_year":2026,"iso_week":53}},
-  {"key":"brand:A","value":{"value":16.0,"reason":null},"kind":"duration_average","dimensions":{"group":"brand:A"}}
-]
-```
-
-These illustrate separate charts. With `show_totals`, G01/G04 supply exactly one
-stack annotation per returned bucket. `segment_labels` uses supplied row
-`values.value` for absolute labels or `values.share` for percentages;
-`show_duration_average` selects the supplied duration annotation by group.
-Clients position and format supplied totals and Av, without adding traces,
-recomputing shares/family ratios/AWW/means, or dispatching semantics by chart ID.
-
-**Effective ISO scopes:**
-
-G04 `scope.weekly_periods` contains one `QueryWeekScope` per distinct returned
-current ISO bucket, shared across brands. Required fields are `iso_year`,
-`iso_week`, `week_start`, `week_end`, `effective_start`, `effective_end`, and
-`current_partial_week`. Nullable `prior_start`/`prior_end` are present together
-with null `prior_reason`, or both null with `prior_reason:"missing_iso_week"`.
-Current dates intersect the selected interval with the full ISO week; the prior
-baseline always covers the full matching prior ISO week. For example:
-
-```json
-{"iso_year":2026,"iso_week":2,"week_start":"2026-01-05","week_end":"2026-01-11","effective_start":"2026-01-05","effective_end":"2026-01-06","current_partial_week":true,"prior_start":"2025-01-06","prior_end":"2025-01-12","prior_reason":null}
-```
-
-G11 ignores general dates and profile year. It uses the server's single business
-reference date in `Europe/Podgorica`: current ISO week 1 Monday through that date,
-with the prior ISO year through the matching week's Sunday. Scope `date_start`
-and `date_end` report those effective current dates; `iso_year`, `iso_week_start`,
-and `iso_week_end` report the range. `profile_year` serializes as **null**,
-`weekly_periods` as `[]`; `current_partial_week` is false on Sunday. Scope-level
-`prior_date_start`/`prior_date_end` follow the same paired-date/reason invariant.
-For reference date 2026-12-31, the effective `QueryScope` is:
-
-```json
-{
-  "audience":"A1","category":null,"advertisers":[],
-  "date_start":"2025-12-29","date_end":"2026-12-31","profile_year":null,
-  "iso_year":2026,"iso_week_start":1,"iso_week_end":53,
-  "current_partial_week":true,"active_week_threshold":10.0,"weekly_periods":[],
-  "prior_date_start":null,"prior_date_end":null,"prior_reason":"missing_iso_week"
-}
-```
-
-An impossible prior ISO week 53 preserves current results but marks G04's matching
-prior comparison, or G11's entire prior window/endpoints/summaries, unavailable
-with `missing_iso_week`; it never substitutes week 52. A real period with no
-observations retains its valid prior dates and null scope reason: G04 uses
-`no_prior_data`; G11 uses `no_current_data`/`no_prior_data` for counts and
-`no_defined_aww` for undefined AWW. Observed data with zero qualifying weeks has
-numeric zero counts and AWW reason `no_qualifying_weeks`, never a point at y=0.
-Clients display server periods, reasons, partial flags, and context clock without
-reconstructing ISO boundaries. `coverage:observed_only` and a full-week scope do
-not establish complete source ingestion.
-
-**Error responses** use [RFC 9457](../08-security/error-format.md):
-
-| Status | Condition | Error code |
-| --- | --- | --- |
-| `403` | Actor lacks active `VIEW` | `ACCESS_DENIED` / `PERMISSION_DENIED` |
-| `404` | Dashboard absent / mapped graph absent or not owned | `DASHBOARD_NOT_FOUND` / `GRAPH_NOT_FOUND` |
-| `409` | Stale expected generation | `DASHBOARD_PACKAGE_GENERATION_CONFLICT` |
-| `409` | Retained data incompatible with definition | `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` |
-| `422` | No activated binding; duplicate mapping; unknown chart/control; malformed or oversized normalized request | `VALIDATION_ERROR` |
-| `503` | Owned work/grace expiry, SQL timeout, or backend unavailable | `SERVICE_UNAVAILABLE` |
+In one paragraph: every chart and option page belongs to one fresh
+`REPEATABLE READ` snapshot of the activated definition and published data state;
+SQL applies allowlisted filters, display-group folding, and additive reductions,
+while the service calculates shares, duration-family ratios, AWW, and population
+means from bounded, complete typed inputs. Each chart result may carry an optional
+`metric_coverage` object counted in **source facts**, the same unit the worker
+stores in `__mkobi_coverage.eligible_facts`. A data-invalidating upgrade (moving
+the processor version across the 1 ↔ 2 boundary) withdraws the old aggregates:
+the apply is refused without `acknowledge_data_invalidation`, and a read before
+the reset-and-re-import returns `409 DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`.
 
 ---
 
 ## Data Access Pattern
 
 This section describes unmanaged dashboards; managed packages use the
-[managed query contract](#managed-dashboard-query) above.
+[managed query contract](dashboards-managed-query-api.md).
 
 Aggregated data is served through the data endpoints (see [Data API](../03-processing/processing-api.md) and [Data Flow](../00-overview/data-flow.md)). The typical flow:
 
@@ -944,6 +750,7 @@ The `check_dashboard_access` function verifies the user's permission against the
 - [Processing API](../03-processing/processing-api.md) — Upload, processing triggers, and aggregated data retrieval
 - [Security Overview](../08-security/) — CORS, rate limiting, credential enforcement
 - [Frontend Pages](../07-frontend/pages.md) — UI pages consuming the dashboards API
+- [Managed Dashboard Query API](dashboards-managed-query-api.md) — the full managed package-query contract, per-chart `metric_coverage`, and the data-invalidating upgrade runbook
 - [Database Enums](../09-database/enums.md) — `GraphType`, `FilterType`, and managed-query StrEnums (`DashboardQueryGroupKind`, `DashboardQueryRowStatus`, `DashboardQueryCoverage`, `DashboardQueryValueReason`)
 - [Configuration](../06-backend/configuration.md) — managed-query work deadline and shared teardown-grace settings
 - [Error Format](../08-security/error-format.md) — RFC 9457 error codes, including `DASHBOARD_PACKAGE_GENERATION_CONFLICT` and `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`

@@ -95,6 +95,60 @@ CREATE TABLE aggregated_data (
 
 **JSONB normalization note:** The `dims` column uses recursive key sorting plus injective scalar canonicalisation before writes. Key sorting ensures that `{"a": 1, "b": 2}` and `{"b": 2, "a": 1}` produce identical JSONB representations; canonicalisation ensures that a missing value (JSON `null`) and the empty string `""`, and a non-finite number and the text `"nan"`, are distinct identities. Together they make the unique index on `dims::text` a reliable UPSERT conflict target *and* injective.
 
+### The reserved metric coverage object
+
+Managed ingestion writes a reserved `__mkobi_coverage` object into the same
+`metrics` JSONB as the measures. It records how many source facts each stored
+row stands for. The key cannot collide with a declared measure: a resource
+measure id starts with a letter, so it can never equal the `__mkobi_`-prefixed
+key, and a reader that addresses measures by name never matches it. **No schema
+migration is involved** — it is a key inside the existing column.
+
+```json
+{
+  "rtg_per_sum": 12.5,
+  "duration_sec": null,
+  "__mkobi_coverage": {
+    "eligible_facts": 3,
+    "measures": {"rtg_per_sum": {"observed": 3}, "duration_sec": {"observed": 2}},
+    "pairs": {"rtg_per_sum+duration_sec": {"joint_observed": 2,
+                                            "raw_sum": 25.0, "standard_sum": 2.25}}
+  }
+}
+```
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `eligible_facts` | `int \| null` | Source facts the row aggregates. `null` = "not stated". |
+| `measures[m].observed` | `int \| null` | Source facts that carried a numeric value for measure `m`. |
+| `pairs[raw+standard].joint_observed` | `int \| null` | Source facts that observed **both** measures of a duration-family pair. |
+| `pairs[raw+standard].raw_sum` / `standard_sum` | `float \| null` | The pair's jointly observed sums; present exactly when `joint_observed` is stated. |
+
+Rules that hold at the storage boundary:
+
+- **An explicit `0` is an observation; a blank cell is not.** Version 2 of the
+  processor records a blank declared numeric cell as `null` (a missing
+  observation); a supplied `0` stays a real `0` and increments `observed`.
+- **Null is "not stated", never zero.** A count of `0` means "measured and
+  observed nothing"; `null` means the row states no coverage for that key. The
+  two are never interchangeable.
+- **A legacy-plus-covered merge states only what was recorded.** A row written
+  before coverage existed (a "legacy part") carries no counters. When a merge
+  combines it with covered rows, its present measure value counts **once** as an
+  observation, while its fact and observation counts stay `null`. A key fed only
+  by legacy rows therefore keeps every count `null` rather than claiming a zero.
+- **A joint pair count never exceeds either of its marginal counts**, and every
+  non-null count is within `eligible_facts`.
+- **Legacy rows stay exactly readable.** A row with no `__mkobi_coverage` key
+  reads as legacy: no count is invented and no value is reinterpreted. The
+  managed query reports such charts with no `metric_coverage` object (see
+  [Managed Dashboard Query API → Per-chart metric coverage](../02-dashboards/dashboards-managed-query-api.md#33-calculate-managed-dashboard-charts-and-contextual-options)).
+
+The managed query repository reads these counts through an explicit JSONB path
+rather than through the measure allowlist, so a legacy row yields a SQL `NULL`
+count and the caller applies the value-only rule.
+
+
 ### Dimension identity
 
 Row identity on `aggregated_data` is the unique index `uq_aggregated_data_dashboard_graph_dims` over `(dashboard_id, graph_id, dims::text)`, so the canonical form of each dimension value must be **injective** — two logically distinct categories must never share one stored row.

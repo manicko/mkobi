@@ -14,7 +14,7 @@ This directory contains the full project documentation for the mkobi BI Dashboar
 |---|--------|------|-------------|
 | 00 | **Overview** | [`00-overview/`](./00-overview/) | Project overview, architecture summary, and data flow |
 | 01 | **Auth** | [`01-auth/`](./01-auth/) | Authentication and authorization API (JWT, registration, login) |
-| 02 | **Dashboards** | [`02-dashboards/`](./02-dashboards/) | Dashboard CRUD API and management |
+| 02 | **Dashboards** | [`02-dashboards/`](./02-dashboards/) | Dashboard CRUD API, configuration, and the managed package-query surface |
 | 03 | **Processing** | [`03-processing/`](./03-processing/) | CSV upload, Polars processing pipeline, task queue |
 | 04 | **Admin** | [`04-admin/`](./04-admin/) | Admin API for user and dashboard management |
 | 05 | **Health** | [`05-health/`](./05-health/) | Health check and monitoring endpoints |
@@ -57,6 +57,7 @@ Start here:
 ### Working on API endpoints?
 - Auth endpoints → [`01-auth/auth-api.md`](./01-auth/auth-api.md)
 - Dashboard endpoints → [`02-dashboards/dashboards-api.md`](./02-dashboards/dashboards-api.md)
+- Managed package-query endpoints and the data-invalidating upgrade runbook → [`02-dashboards/dashboards-managed-query-api.md`](./02-dashboards/dashboards-managed-query-api.md)
 - Processing endpoints → [`03-processing/processing-api.md`](./03-processing/processing-api.md)
 - Admin endpoints → [`04-admin/admin-api.md`](./04-admin/admin-api.md)
 - Health endpoints → [`05-health/health-api.md`](./05-health/health-api.md)

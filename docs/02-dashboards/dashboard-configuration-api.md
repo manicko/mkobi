@@ -18,8 +18,9 @@ related:
 
 This document describes layout, graph, filter, and processing-configuration endpoints.
 All paths use `/api/v1`; each endpoint states its authentication requirements.
-For dashboard CRUD, access management, bindings, and managed queries, see
-[Dashboards API](dashboards-api.md).
+For dashboard CRUD, access management, and bindings, see
+[Dashboards API](dashboards-api.md). For managed queries and the data-invalidating
+upgrade runbook, see [Managed Dashboard Query API](dashboards-managed-query-api.md).
 
 ## Layout Endpoints
 

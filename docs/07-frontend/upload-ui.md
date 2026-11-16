@@ -285,6 +285,20 @@ Behaviour that is deliberate and must not be "improved":
   own server percentage *and* its recorded transfer percentage (the progress it
   was expired at, not `0 %`), and is still not labelled "completed". A completed
   batch is the only terminal state shown at 100 % transfer.
+- **Blank numeric cells raise a data-quality notice, not a failure.** When a
+  member's status carries `blank_numeric_cells`, `ui/BatchProgress.tsx` renders one
+  non-blocking warning per affected member naming the member file, the exact
+  affected-record and blank-cell totals, and (when present) the affected column
+  labels and a bounded list of one-based record ordinals. The text states that the
+  import continued and that blanks are counted as **missing observations, not
+  zero**. The same notice is published as a `blank_cells` entry in the controller's
+  `notices` through the shared projection, so a programmatic caller reads exactly
+  what the dialog shows. A member without the field, and a pre-125 response with a
+  bare-counts payload, render no notice and are otherwise unchanged. The server
+  bounds the details (50 columns, 3 records); the client echoes the server's own
+  bounded labels rather than re-cutting them, and the exact totals stay exact even
+  when the details are truncated. See
+  [API capability inventory → Member blank-cell diagnostics](../99-reference/api-capability-inventory.md#ingestion-batches-managed-seven-operations).
 - **No implicit writes.** Hiding or navigating away never issues Load or Cancel.
   Clear requires an explicit confirmation in `ClearDashboardDataDialog.tsx` and
   is gated to dashboard permissions EDIT or ADMIN (`canMutateDashboardData` in

@@ -612,9 +612,28 @@ its derivation, per the ceiling-versus-budget separation (`C11-7`).
 The Theiss dashboard definition is a packaged resource under
 `src/mkobi/dashboard_packages/theiss/` (`manifest.json` version `2.0.0` with the
 `entity_scope_v2` capability, plus `charts.json`, `filters.json`, `layout.json`,
-`processing.json`, `metrics.json`). It is loaded from the installed package with
+`processing.json`, `metrics.json`). Its processor is `theiss_v1` at
+`processor_version` `2`: a blank declared numeric cell is stored as `null` (a
+missing observation) rather than rejected, while a supplied `0` stays a real
+observation. Version `1` of the same processor still rejects a blank declared
+numeric cell. It is loaded from the installed package with
 no checkout on the import path, so a distribution built with `pip wheel` or
 `uv build` must actually contain those files.
+
+**Upgrading across the processor version is data-invalidating.** The
+`data_contract_fingerprint` folds the processor version, so moving
+`processor_version` between `1` and `2` — in either direction, including a
+rollback — makes the retained aggregates incompatible with the activated
+definition even when the resource `version` does not change. On a bound
+dashboard the apply is **refused with `422`** unless it is sent with
+`acknowledge_data_invalidation: true`; an acknowledged apply increments
+`reset_epoch` and sets the data state to `reupload_required`; and a managed read
+issued before the data is re-imported returns `409 DASHBOARD_PACKAGE_DATA_INCOMPATIBLE`.
+Recovery is the documented reset and re-import: `DELETE /api/v1/dashboards/{id}/data`,
+then a fresh managed ingestion batch. The full operator sequence, including
+preview, is in
+[Managed Dashboard Query API → Operational consequence of a data-invalidating upgrade](../02-dashboards/dashboards-managed-query-api.md#operational-consequence-of-a-data-invalidating-upgrade).
+Plan a re-import window for any release that changes `processor_version`.
 
 **It does.** At the time of measurement, `uv build --offline --wheel` produced
 `mkobi-1.0.8-py3-none-any.whl` with 154 members, including the runtime entry

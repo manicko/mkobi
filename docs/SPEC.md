@@ -89,7 +89,7 @@ Access is validated on every request via the `dashboard_access` table.
 
 ### Domain Documentation
 - [Auth & Access Control](01-auth/) — Login, registration, JWT, password change, auth endpoints.
-- [Dashboards API](02-dashboards/) — Dashboard CRUD, layout, graph, and filter endpoints.
+- [Dashboards API](02-dashboards/) — Dashboard CRUD, layout, graph, filter, and managed package-query endpoints.
 - [Data Processing](03-processing/) — Upload, parse, transform, aggregate pipeline; task queue; custom metrics.
 - [Admin API](04-admin/) — User management, registration requests, processing logs.
 - [Health Checks](05-health/) — Health and detailed health endpoints.

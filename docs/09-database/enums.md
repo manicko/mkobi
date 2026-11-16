@@ -516,6 +516,56 @@ class DashboardQueryValueReason(StrEnum):
 
 ---
 
+### 22. `PackageProcessorVersion`
+
+Names the supported versions of a trusted source processor. A version selects
+one preparation contract; it is **not** the resource `version` (which stays
+`2.0.0`). The packaged Theiss resource sets `processor` `theiss_v1` and
+`processor_version` `2` in `manifest.json`; version `1` of the same key remains
+served, so `get_preprocessor("theiss_v1", v)` resolves both.
+
+```python
+class PackageProcessorVersion(StrEnum):
+    BLANK_NUMERIC_REJECTED = "1"
+    BLANK_NUMERIC_IS_NULL = "2"
+```
+
+| Value | Description |
+| ----- | ----------- |
+| `1`   | A blank declared numeric cell is **rejected**; a supplied `0` is an observation. |
+| `2`   | A blank declared numeric cell is recorded as `null` (a missing observation); a supplied `0` remains a real observation. |
+
+The version folds into `data_contract_fingerprint`, so moving between `1` and
+`2` is a retained-semantics change; see
+[Managed Dashboard Query API → Operational consequence of a data-invalidating upgrade](../02-dashboards/dashboards-managed-query-api.md#operational-consequence-of-a-data-invalidating-upgrade).
+
+**Not a PostgreSQL ENUM** — declared in `src/mkobi/models/enums.py` and used by
+the processor registry (`src/mkobi/dashboard_packages/registry.py`) and the
+package manifest.
+
+---
+
+### 23. `PackageSemanticTag`
+
+Names the retained-data semantics a processor version guarantees, as declared
+in the processor contract.
+
+```python
+class PackageSemanticTag(StrEnum):
+    BLANK_NUMERIC_REJECTED = "blank_numeric_rejected"
+    BLANK_NUMERIC_IS_NULL = "blank_numeric_is_null"
+```
+
+| Value | Description |
+| ----- | ----------- |
+| `blank_numeric_rejected` | Rows retain only observations; a blank declared numeric cell refuses the member. |
+| `blank_numeric_is_null`  | A blank declared numeric cell is a stored `null`, distinct from an observed `0`. |
+
+**Not a PostgreSQL ENUM** — declared in `src/mkobi/models/enums.py` and used in
+the package processor contract.
+
+---
+
 ## PostgreSQL ENUM Types
 
 The following 6 StrEnum classes have corresponding PostgreSQL ENUM types:

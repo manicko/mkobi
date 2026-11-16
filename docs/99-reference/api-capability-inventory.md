@@ -218,8 +218,13 @@ dependency callables in `src/mkobi/api/deps.py` is:
 > a packaged definition without opening a database. Programmatic provisioning is a
 > `DashboardPackageService.preview` / `.apply` call or the two routes above.
 > The packaged Theiss resource is version `2.0.0` and declares
-> `entity_scope_v2`; the resource files are
+> `entity_scope_v2`; its processor is `theiss_v1` at `processor_version` `2`
+> (blank declared numeric cells become missing observations). The resource files
+> are
 > `src/mkobi/dashboard_packages/theiss/{manifest,charts,filters,layout,processing,metrics}.json`.
+> Moving `processor_version` across the v1/v2 boundary changes
+> `data_contract_fingerprint`, so the apply is data-invalidating; see
+> [Dashboards API → Operational consequence of a data-invalidating upgrade](../02-dashboards/dashboards-managed-query-api.md#operational-consequence-of-a-data-invalidating-upgrade).
 
 ### Managed query (per-dashboard package query)
 
@@ -249,6 +254,22 @@ dependency callables in `src/mkobi/api/deps.py` is:
 > policy (bounded polling, one create, sequential member uploads, one finalize,
 > single-send Load/Cancel, explicit clear). No operation was added or renamed by
 > the Theiss V2 resource work — the backend was already complete.
+
+> **Member blank-cell diagnostics.** Member preparation persists
+> `{counts, blank_numeric_cells}` into the member `counts` JSONB. The `BatchStatus`
+> projection reads both that wrapper and the legacy bare-counts payload, and
+> exposes an optional `blank_numeric_cells` object per member
+> (`BatchMemberStatus.blank_numeric_cells`). The diagnostics are a **separate
+> counter from `BatchCounts`**: the `eligible_rows + excluded_rows == source_rows`
+> invariant is unchanged, and the blank-cell totals are not folded into any of
+> those fields. The evidence is bounded to **50 columns** and **3 sample records**
+> per member; the exact totals (`affected_rows`, `blank_cells`) stay exact, and a
+> `details_truncated` flag states when the details were cut. Columns and records
+> carry **header labels and one-based record ordinals only** — never cell values
+> and never a path. Header labels are single-line and capped at 120 characters. An
+> empty object or a legacy payload carries `null`. The contract lives in
+> `src/mkobi/models/ingestion_batch.py` (`BlankNumericCellDiagnostics`) and needs
+> no schema migration.
 
 ### Legacy upload and processing status
 

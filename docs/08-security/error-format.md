@@ -169,7 +169,7 @@ responses:
 | `DASHBOARD_PACKAGE_DATA_INCOMPATIBLE` | The retained aggregated data is incompatible with the activated dashboard definition (e.g. `REUPLOAD_REQUIRED`, or the published contract fingerprint does not match the binding's data-contract fingerprint). | **Unrecoverable via refetch.** Requires a reupload of data for that dashboard. |
 
 A stale client simply refetches under the new generation; genuine data-state drift
-requires reupload. See the [Managed Dashboard Query endpoint](../02-dashboards/dashboards-api.md#33-calculate-managed-dashboard-charts-and-contextual-options)
+requires reupload. See the [Managed Dashboard Query endpoint](../02-dashboards/dashboards-managed-query-api.md#33-calculate-managed-dashboard-charts-and-contextual-options)
 for where generation comparison is enforced inside a `REPEATABLE READ` snapshot.
 
 ## Security Considerations
