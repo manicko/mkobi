@@ -344,6 +344,8 @@ ROLE_PARITY_FIELDS: Final[tuple[str, ...]] = (
     "sha256",
     "version",
     "processor",
+    "processor_key",
+    "processor_version",
     "queue",
     "migration_head",
     "editor_mode",
@@ -355,6 +357,8 @@ ROLE_PARITY_FIELDS: Final[tuple[str, ...]] = (
 # A Docker image reference: name components, an optional tag and digest. It is
 # validated before it becomes an argv token, and it can never be a host path.
 _IMAGE_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]*$")
+# A processor registration key, matching the package model's ``LocalId`` shape.
+_PROCESSOR_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 # A Docker named volume: no path separator, no whitespace, no leading dash.
 _OWNED_VOLUME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
 
@@ -416,6 +420,8 @@ evidence = {
     "processor": get_preprocessor(
         package.manifest.processor, package.manifest.processor_version
     ).__name__,
+    "processor_key": package.manifest.processor,
+    "processor_version": package.manifest.processor_version,
     "resource_sha256": {
         name: hashlib.sha256(root.joinpath(name).read_bytes()).hexdigest()
         # The declared resources plus the manifest file itself, so the identity
@@ -846,6 +852,61 @@ def resource_digests(package_root: Path) -> dict[str, str]:
         name: hashlib.sha256((package_root / name).read_bytes()).hexdigest()
         for name in PINNED_RESOURCES
     }
+
+
+# The package directory the pinned checkout ships; the declared registration is
+# read from its validated manifest, never from a hard-coded callable name.
+PINNED_PACKAGE_DIR = Path("src") / "mkobi" / "dashboard_packages" / "theiss"
+
+
+def declared_registration(repository_root: Path) -> tuple[str, int]:
+    """The processor registration the pinned checkout declares.
+
+    ``processor`` (key) and ``processor_version`` come from the checkout's own
+    manifest, validated by the package model and by
+    :func:`mkobi.dashboard_packages.registry.load_dashboard_package`, which refuses
+    a key or version the trusted registry does not serve. Reading it this way means
+    the release check inherits the manifest's validation instead of restating it,
+    and never resolves the expectation from one historical callable name.
+    """
+    from mkobi.dashboard_packages.models import DashboardPackageManifest  # noqa: PLC0415
+
+    manifest_path = repository_root / PINNED_PACKAGE_DIR / "manifest.json"
+    manifest = DashboardPackageManifest.model_validate_json(
+        manifest_path.read_text(encoding="utf-8")
+    )
+    if manifest.key != PINNED_PACKAGE_KEY:
+        raise ReleaseCheckError(
+            f"the pinned manifest declares package {manifest.key!r}, "
+            f"expected {PINNED_PACKAGE_KEY!r}"
+        )
+    return manifest.processor, manifest.processor_version
+
+
+def as_processor_version(value: object) -> int | None:
+    """A declared processor version as an ``int``, or ``None`` when it is not one.
+
+    Probe facts and evidence documents are ``Mapping[str, object]``, so the version
+    arrives untyped. A bool is not a version (``True`` is an ``int`` in Python), and
+    so is anything below one. Returning ``None`` lets every caller refuse it
+    explicitly instead of coercing an arbitrary value with ``int()``.
+    """
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return None
+    return value
+
+
+def declared_callable(processor_key: str, processor_version: int) -> str:
+    """The callable name the trusted registry resolves for a registration.
+
+    This is the witness the installed probe must report: it is the callable the
+    *checkout* resolves for the declared key and version, so a candidate whose
+    installed wheel resolves anything else (or a version's default) is refused.
+    An unregistered registration raises, which the caller reports as unsupported.
+    """
+    from mkobi.dashboard_packages.registry import get_preprocessor  # noqa: PLC0415
+
+    return str(get_preprocessor(processor_key, processor_version).__name__)
 
 
 def read_project_table(repository_root: Path) -> dict[str, str]:
@@ -1616,6 +1677,8 @@ def main():
             processor=get_preprocessor(
                 package.manifest.processor, package.manifest.processor_version
             ).__name__,
+            processor_key=package.manifest.processor,
+            processor_version=package.manifest.processor_version,
             queue={
                 "name": DEFAULT_QUEUE_NAME,
                 "producer": config_producer,
@@ -2118,9 +2181,15 @@ def _check_artefact(report: Mapping[str, object], manifest: Mapping[str, object]
     wheel report, and the manifest file itself with its own declared digest: the
     manifest does not list itself among its resources, so a single digest map
     would always disagree on that one entry.
+
+    The processor is compared as the whole verified triple -- declared key,
+    declared version and the callable the registration resolved -- so a role that
+    reports a stale callable for the right registration, or the right callable
+    under a different registration, is still a mismatch.
     """
-    if str(report.get("processor", "")) != str(manifest["processor"]):
-        return RoleParityFailure.PROCESSOR_MISMATCH
+    for name in ("processor", "processor_key", "processor_version"):
+        if str(report.get(name, "")) != str(manifest.get(name, "")):
+            return RoleParityFailure.PROCESSOR_MISMATCH
     staging = _mapping(report.get("staging"))
     if not _boolean(staging.get("ok")):
         return RoleParityFailure.STAGING_MISMATCH
@@ -2180,6 +2249,8 @@ def _parity_view(report: Mapping[str, object]) -> dict[str, object]:
         "distribution_version": str(report.get("distribution_version", "")),
         "imported_origin": "image" if role_source_is_unshadowed(report) else "source",
         "processor": str(report.get("processor", "")),
+        "processor_key": str(report.get("processor_key", "")),
+        "processor_version": report.get("processor_version"),
         "queue": {
             "name": str(queue.get("name", "")),
             "producer": str(queue.get("producer", queue.get("name", ""))),
@@ -2234,6 +2305,8 @@ def compare_role_reports(
             "baked_source",
             "distribution_version",
             "processor",
+            "processor_key",
+            "processor_version",
             "queue",
             "migration",
             "sha256",
@@ -2243,6 +2316,8 @@ def compare_role_reports(
                     "artifact_identity": RoleParityFailure.ARTIFACT_MISMATCH,
                     "distribution_version": RoleParityFailure.ARTIFACT_MISMATCH,
                     "processor": RoleParityFailure.PROCESSOR_MISMATCH,
+                    "processor_key": RoleParityFailure.PROCESSOR_MISMATCH,
+                    "processor_version": RoleParityFailure.PROCESSOR_MISMATCH,
                     "queue": RoleParityFailure.QUEUE_MISMATCH,
                     "migration": RoleParityFailure.MIGRATION_MISMATCH,
                     "baked_source": RoleParityFailure.SOURCE_SHADOWED,
@@ -2264,6 +2339,27 @@ def compare_role_reports(
     return {"ok": not reasons, "reasons": [reason.value for reason in reasons], "evidence": evidence}
 
 
+def _validate_processor_registration(
+    processor: str, processor_key: str, processor_version: int
+) -> None:
+    """Refuse a manifest that does not state a whole processor registration.
+
+    The triple is what every role is judged against, so a manifest missing any part
+    of it -- as every pre-registration fixture and 045/046-era document is -- must
+    be refused here rather than silently compared as an empty string.
+    """
+    if not processor.strip():
+        raise ReleaseCheckError("the candidate manifest states no resolved processor callable")
+    if not _PROCESSOR_KEY.match(processor_key.strip()):
+        raise ReleaseCheckError(
+            f"the candidate manifest's processor key is not a registration name: {processor_key!r}"
+        )
+    if isinstance(processor_version, bool) or not isinstance(processor_version, int) or processor_version < 1:
+        raise ReleaseCheckError(
+            f"the candidate manifest's processor version must be a positive int: {processor_version!r}"
+        )
+
+
 def role_manifest(
     *,
     artifact_id: str,
@@ -2273,6 +2369,8 @@ def role_manifest(
     api_image: str,
     worker_image: str,
     timeout_s: float,
+    processor_key: str = "",
+    processor_version: int = 0,
     wheel_sha256s: Mapping[str, str] | None = None,
     manifest_sha256: str = "",
 ) -> dict[str, object]:
@@ -2282,6 +2380,11 @@ def role_manifest(
     arguments: a manifest that could state a different queue would be able to
     bless the very drift the parity check reports. A digest must be a full
     SHA-256 and the editor mode must be one of the two documented image shapes.
+
+    ``processor`` is the callable the verified registration resolved, and
+    ``processor_key``/``processor_version`` are that registration itself. The
+    whole triple is compared against each role, so a role that resolves another
+    callable -- or declares another registration -- for the same candidate fails.
 
     ``wheel_sha256s`` and ``manifest_sha256`` come from the accepted installed
     report, so the parity command never needs a hand-edited digest map.
@@ -2296,6 +2399,7 @@ def role_manifest(
         raise ReleaseCheckError("the role run needs a positive timeout")
     if not artifact_id.strip():
         raise ReleaseCheckError("a pinned artifact id is required")
+    _validate_processor_registration(processor, processor_key, processor_version)
     for image in (api_image, worker_image):
         if not _IMAGE_REFERENCE.match(image):
             raise ReleaseCheckError(f"not a container image reference: {image!r}")
@@ -2313,6 +2417,8 @@ def role_manifest(
         "sha256": sha256.lower(),
         "version": PINNED_DISTRIBUTION_VERSION,
         "processor": processor,
+        "processor_key": processor_key,
+        "processor_version": processor_version,
         "queue": PINNED_QUEUE,
         "migration_head": PINNED_MIGRATION_HEAD,
         "editor_mode": editor_mode,
@@ -3519,25 +3625,30 @@ def check_installed_release(
     verdict = mime_verdict(detected)
     version_ok = facts.get("distribution_version") == PINNED_DISTRIBUTION_VERSION
     counts = (facts.get("charts"), facts.get("controls"), facts.get("measures"))
+    registration = _registration_verdict(repository_root, facts)
     probe_ok = (
         verdict == "ok"
         and version_ok
         and facts.get("package_key") == PINNED_PACKAGE_KEY
         and counts == (PINNED_CHARTS, PINNED_CONTROLS, PINNED_MEASURES)
-        and facts.get("processor") == PINNED_PROCESSOR
+        and not registration.problem
     )
     stages[ReleaseStage.IMPORT_PROBE.value] = stage_evidence(
         ReleaseStage.IMPORT_PROBE,
         ok=probe_ok,
         started=started,
-        detail="" if probe_ok else _probe_detail(verdict, facts),
+        detail="" if probe_ok else _probe_detail(verdict, facts, registration),
         repository_root=repository_root,
         package_key=facts.get("package_key"),
         package_version=facts.get("package_version"),
         charts=facts.get("charts"),
         controls=facts.get("controls"),
         measures=facts.get("measures"),
+        # The verified declared registration and the callable it resolved, so the
+        # identity document and the parity expectation are both attributable.
         processor=facts.get("processor"),
+        processor_key=registration.key,
+        processor_version=registration.version,
         mime_types=[mime_type for _, mime_type in detected],
         mime_verdict=verdict,
         resource_sha256=facts.get("resource_sha256", {}),
@@ -3841,12 +3952,114 @@ def _detect_mime_types(upload_root: Path) -> list[tuple[str, str]]:
     return detected
 
 
-def _probe_detail(verdict: str, facts: Mapping[str, object]) -> str:
+@dataclass(frozen=True)
+class RegistrationVerdict:
+    """Whether an installed probe proves the candidate's declared processor.
+
+    ``key``/``version`` are the *verified* registration recorded as evidence: the
+    declared pair when the probe reported it, otherwise ``None`` so a refusal can
+    never masquerade as a verified identity. ``problem`` names the first
+    disagreement, or is empty when every check passed.
+    """
+
+    key: str | None
+    version: int | None
+    problem: str
+
+
+def _registration_verdict(
+    repository_root: Path, facts: Mapping[str, object]
+) -> RegistrationVerdict:
+    """Bind one installed probe to the checkout's declared registration.
+
+    Every refusal is distinct and names what disagreed, so a failing candidate is
+    attributable: an **absent** field, an **unsupported** declaration the registry
+    cannot serve, a **mismatched** key, version or resolved callable, and
+    **manifest bytes** that differ from the pinned checkout.
+    """
+    try:
+        expected_key, expected_version = declared_registration(repository_root)
+    except (ReleaseCheckError, ValueError) as refusal:
+        return RegistrationVerdict(None, None, f"unsupported declared registration: {refusal}")
+    if not facts:
+        return RegistrationVerdict(None, None, "the installed probe reported no registration")
+    key = facts.get("processor_key")
+    version = facts.get("processor_version")
+    callable_name = facts.get("processor")
+    absent = [
+        name
+        for name, value in (
+            ("processor_key", key),
+            ("processor_version", version),
+            ("processor", callable_name),
+        )
+        if value in (None, "")
+    ]
+    if absent:
+        return RegistrationVerdict(
+            None, None, "the installed probe reported no processor registration: absent " +
+            ", ".join(absent),
+        )
+    reported_version = as_processor_version(version)
+    if reported_version is None:
+        return RegistrationVerdict(
+            None, None,
+            f"unsupported installed processor registration: {key!r} version {version!r} "
+            "is not a positive integer version",
+        )
+    try:
+        expected_callable = declared_callable(expected_key, expected_version)
+        reported_callable = declared_callable(str(key), reported_version)
+    except (ValueError, KeyError, TypeError) as refusal:
+        return RegistrationVerdict(
+            None, None,
+            "unsupported installed processor registration: "
+            f"{key!r} version {version!r} is not served by the trusted registry "
+            f"(declared {expected_key!r} version {expected_version}; {refusal})",
+        )
+    try:
+        expected_manifest = resource_digests(repository_root / PINNED_PACKAGE_DIR)["manifest.json"]
+    except OSError as refusal:
+        return RegistrationVerdict(None, None, f"the pinned manifest is unreadable: {refusal}")
+    resources = _mapping(facts.get("resource_sha256"))
+    installed_manifest = str(resources.get("manifest.json", ""))
+    problems: list[str] = []
+    if str(key) != expected_key:
+        problems.append(f"processor key {key!r} != declared {expected_key!r}")
+    if reported_version != expected_version:
+        problems.append(
+            f"processor version {version!r} != declared expected {expected_version!r}"
+        )
+    if str(callable_name) != expected_callable:
+        problems.append(
+            f"processor callable {callable_name!r} != resolved {expected_callable!r} "
+            f"for {expected_key!r} version {expected_version}"
+        )
+    if str(callable_name) != reported_callable:
+        problems.append(
+            f"processor callable {callable_name!r} is not what {key!r} version {version} "
+            f"resolves ({reported_callable!r})"
+        )
+    if installed_manifest != expected_manifest:
+        problems.append(
+            "installed manifest.json differs from the pinned manifest "
+            f"({installed_manifest[:12] or 'absent'} != {expected_manifest[:12]})"
+        )
+    if problems:
+        return RegistrationVerdict(None, None, "processor mismatch: " + "; ".join(problems))
+    return RegistrationVerdict(expected_key, expected_version, "")
+
+
+def _probe_detail(
+    verdict: str, facts: Mapping[str, object], registration: RegistrationVerdict
+) -> str:
     if facts.get("distribution_version") != PINNED_DISTRIBUTION_VERSION:
         return (
             f"installed distribution version is {facts.get('distribution_version')!r}, "
             f"expected {PINNED_DISTRIBUTION_VERSION!r}"
         )
+    if registration.problem:
+        return registration.problem
     return f"MIME verdict: {verdict}"
 
 
@@ -3877,6 +4090,11 @@ def release_identity_document(report: Mapping[str, object]) -> dict[str, object]
             hashes = (
                 probe.get("resource_sha256") if isinstance(probe, Mapping) else None
             )
+            processor_key = probe.get("processor_key") if isinstance(probe, Mapping) else None
+            processor_version = (
+                probe.get("processor_version") if isinstance(probe, Mapping) else None
+            )
+            processor = probe.get("processor") if isinstance(probe, Mapping) else None
             identity = {
                 "artifact_id": artefact.artifact_id,
                 "wheel_sha256": artefact.sha256,
@@ -3885,6 +4103,11 @@ def release_identity_document(report: Mapping[str, object]) -> dict[str, object]
                 # The trusted resource hashes recorded by the completed import
                 # probe over the installed distribution.
                 "resource_sha256": dict(hashes) if isinstance(hashes, Mapping) else {},
+                # The verified processor identity: the declared key and version the
+                # candidate registered, and the callable that registration resolved.
+                "processor": processor,
+                "processor_key": processor_key,
+                "processor_version": processor_version,
             }
     return {
         "schema_version": RELEASE_EVIDENCE_SCHEMA_VERSION,
@@ -3892,11 +4115,25 @@ def release_identity_document(report: Mapping[str, object]) -> dict[str, object]
         "verdict": verdict,
         # A passing identity requires the completed installed stage's trusted
         # resource hashes as well as the artefact facts; anything less is not a
-        # passing identity and must never be captured as one.
-        "passing": passing and identity is not None and bool(identity["resource_sha256"]),
+        # passing identity and must never be captured as one. The processor triple
+        # is part of that: an identity that cannot name the verified registration
+        # may not pass, or parity would judge the roles against an unpinned callable.
+        "passing": passing
+        and identity is not None
+        and bool(identity["resource_sha256"])
+        and _verified_processor(identity),
         "identity": identity,
         "report": dict(report),
     }
+
+
+def _verified_processor(identity: Mapping[str, object]) -> bool:
+    """Whether an identity block states a verified processor registration."""
+    return (
+        bool(identity.get("processor"))
+        and bool(identity.get("processor_key"))
+        and as_processor_version(identity.get("processor_version")) is not None
+    )
 
 
 def run_release_check(
@@ -4074,6 +4311,9 @@ __all__ = [
     "CONTAINER_ROLE_LABEL",
     "CONTAINER_ROLES",
     "CONTAINER_RUN_LABEL",
+    "declared_callable",
+    "declared_registration",
+    "RegistrationVerdict",
     "CLEANUP_ROLE",
     "CLEANUP_SCRIPT",
     "handshake_cleanup_command",
@@ -4106,6 +4346,9 @@ __all__ = [
     "PINNED_MIGRATION_HEAD",
     "PINNED_MIME_TYPES",
     "PINNED_PACKAGE_KEY",
+    # Historical: the v1 callable name. Kept for the legacy-declaration test and
+    # for readers of older evidence; no gate or expectation derives from it any
+    # more -- the declared registration and its resolved callable do.
     "PINNED_PROCESSOR",
     "PINNED_QUEUE",
     "PINNED_QUEUE_JOB",
@@ -4190,6 +4433,7 @@ class ParityPreflight(StrEnum):
     DATABASE_COORDINATES_INCOMPLETE = "database_coordinates_incomplete"
     IMAGE_NOT_IMMUTABLE = "image_not_immutable"
     PROCESSOR_MISMATCH = "processor_mismatch"
+    PROCESSOR_EVIDENCE_MISSING = "processor_evidence_missing"
     NETWORK_MISSING = "network_missing"
     DATABASE_MISSING = "database_missing"
     STAGING_MISSING = "staging_missing"
@@ -4327,6 +4571,14 @@ def _evidence_refusal(
         )
     if any(not _is_sha256(str(value)) for value in digests.values()):
         return ParityPreflight.RESOURCE_DIGESTS_MISSING, "a resource digest is not a SHA-256"
+    if not _verified_processor(identity):
+        # An identity from before the processor registration was recorded (the
+        # 045/046 shape) stays readable history but cannot qualify a new verdict:
+        # judging the roles would need a callable expectation nobody verified.
+        return (
+            ParityPreflight.PROCESSOR_EVIDENCE_MISSING,
+            "the evidence names no verified processor registration",
+        )
     return None
 
 
@@ -4381,14 +4633,28 @@ def _is_sha256(value: str) -> bool:
 
 
 def parity_manifest(request: ParityRequest) -> dict[str, object]:
-    """The validated candidate manifest both roles are judged against."""
+    """The validated candidate manifest both roles are judged against.
+
+    The processor expectation is the **verified triple** the accepted installed
+    evidence carries -- the declared key and version plus the callable that
+    registration resolved -- so the roles are judged against what the candidate's
+    own installed run proved, never against a historical callable name. The
+    preflight refuses evidence without that triple before this is reached.
+    """
     identity = _mapping(request.evidence.get("identity"))
     resources = _mapping(identity.get("resource_sha256"))
     digests = {str(name): str(value) for name, value in resources.items()}
+    version = as_processor_version(identity.get("processor_version"))
+    if version is None:
+        # The preflight refuses an identity without the triple, so this cannot be
+        # reached from ``run_role_parity``; a direct caller gets a typed refusal.
+        raise ReleaseCheckError("the evidence names no verified processor version")
     return role_manifest(
         artifact_id=request.artifact_id.strip(),
         sha256=str(identity.get("wheel_sha256", "")),
-        processor=PINNED_PROCESSOR,
+        processor=str(identity.get("processor", "")),
+        processor_key=str(identity.get("processor_key", "")),
+        processor_version=version,
         editor_mode=request.editor_mode,
         api_image=request.api_image,
         worker_image=request.worker_image,

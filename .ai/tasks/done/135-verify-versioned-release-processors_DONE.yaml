@@ -1,0 +1,22 @@
+id: '135'
+title: Verify the candidate's declared processor version in the offline release check
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['120', '122', '123']
+source_reference: .ai/plans/codex/55-managed-import-blank-cells.md
+source_section: Codex review of 132–134 and installed qualification
+description: The candidate declares processor theiss_v1 at version 2. The installed probe resolves prepare_source_v2 but the import gate and role parity still pin prepare_source. Repair both checks so Codex can obtain attributable candidate evidence in 129.
+files:
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+    targets: [installed probe, import-stage verifier, installed identity document, parity request validation, parity_manifest]
+  - path: tests/dashboard_packages/test_theiss_installed_release_check.py
+acceptance_criteria:
+  - Take the expected registration key and version from the pinned checkout's validated package manifest. Check the installed manifest bytes against the pinned manifest and require the installed probe to resolve a callable using the declared processor key and version. Require matching key and version in the probe result and surface a precise refusal for an absent, unsupported or mismatched registration.
+  - Carry the verified processor key, version and resolved callable name in new passing installed evidence. Derive the role expectation from that evidence, then require API and worker to agree on the verified registration and callable while keeping the exact wheel, resource and image checks. Reuse the existing probe and comparison boundaries.
+  - Preserve earlier 045 and 046 records as historical evidence. Reject incomplete processor identity for a new live parity verdict. Retain offline, source-isolation, role staging, deadlines and ownership-scoped cleanup safeguards.
+  - Cover the legacy and current processor declarations, the actual resolver call with the manifest version, and a wrong key, version or callable across probes. Verify new live evidence cannot fall back to the old callable and that the failure diagnostic identifies the processor mismatch. Run the focused release verifier suite.
+out_of_scope:
+  - Production application and processor changes, candidate rebuild, real inputs, and sizing approval.
+handoff: Codex reruns 129 on the exact candidate and owns authorization for 047.

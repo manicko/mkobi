@@ -17,6 +17,7 @@ stay isolated and obvious:
   command line, and it demands an operator-supplied offline wheelhouse.
 """
 import hashlib
+import inspect
 import io
 import json
 import os
@@ -185,7 +186,9 @@ def _synthetic_probe(installed: Path) -> tuple[dict[str, object], dict[Path, che
         "charts": check.PINNED_CHARTS,
         "controls": check.PINNED_CONTROLS,
         "measures": check.PINNED_MEASURES,
-        "processor": check.PINNED_PROCESSOR,
+        "processor": "prepare_source_v2",
+        "processor_key": "theiss_v1",
+        "processor_version": 2,
         "resource_sha256": {
             name: digest
             for name, digest in check.resource_digests(PACKAGE_ROOT).items()
@@ -1407,7 +1410,9 @@ def _role_evidence(
     artifact_id: str = "art-candidate",
     artifact_sha256: str = "d" * 64,
     version: str = check.PINNED_DISTRIBUTION_VERSION,
-    processor: str = check.PINNED_PROCESSOR,
+    processor: str = "prepare_source_v2",
+    processor_key: str = "theiss_v1",
+    processor_version: int = 2,
     queue: str = "default",
     migration_head: str = "000000000002",
     staging_ok: bool = True,
@@ -1440,6 +1445,8 @@ def _role_evidence(
         "distribution_version": version,
         "imported_origin": origin,
         "processor": processor,
+        "processor_key": processor_key,
+        "processor_version": processor_version,
         "queue": {
             "name": queue,
             "producer": queue_producer if queue_producer is not None else queue,
@@ -1473,7 +1480,9 @@ def _candidate_manifest(
         "artifact_id": "art-candidate",
         "sha256": "d" * 64,
         "version": check.PINNED_DISTRIBUTION_VERSION,
-        "processor": check.PINNED_PROCESSOR,
+        "processor": "prepare_source_v2",
+        "processor_key": "theiss_v1",
+        "processor_version": 2,
         "queue": check.PINNED_QUEUE,
         "migration_head": check.PINNED_MIGRATION_HEAD,
         "editor_mode": editor_mode,
@@ -1716,7 +1725,9 @@ def test_role_manifest_is_the_explicit_candidate_contract(tmp_path: Path) -> Non
     manifest = check.role_manifest(
         artifact_id="mkobi-1.0.8-abc1234",
         sha256="a" * 64,
-        processor=check.PINNED_PROCESSOR,
+        processor="prepare_source_v2",
+        processor_key="theiss_v1",
+        processor_version=2,
         editor_mode=check.EDITABLE_IMAGE_MODE,
         api_image="mkobi-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         worker_image="mkobi-worker@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -1732,7 +1743,9 @@ def test_role_manifest_is_the_explicit_candidate_contract(tmp_path: Path) -> Non
         check.role_manifest(
             artifact_id="x",
             sha256="short",
-            processor=check.PINNED_PROCESSOR,
+            processor="prepare_source_v2",
+            processor_key="theiss_v1",
+            processor_version=2,
             editor_mode=check.WHEEL_IMAGE_MODE,
             api_image="mkobi-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             worker_image="mkobi-worker@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -1742,7 +1755,9 @@ def test_role_manifest_is_the_explicit_candidate_contract(tmp_path: Path) -> Non
         check.role_manifest(
             artifact_id="x",
             sha256="a" * 64,
-            processor=check.PINNED_PROCESSOR,
+            processor="prepare_source_v2",
+            processor_key="theiss_v1",
+            processor_version=2,
             editor_mode="rsync",
             api_image="mkobi-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             worker_image="mkobi-worker@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -1752,7 +1767,9 @@ def test_role_manifest_is_the_explicit_candidate_contract(tmp_path: Path) -> Non
         check.role_manifest(
             artifact_id="x",
             sha256="a" * 64,
-            processor=check.PINNED_PROCESSOR,
+            processor="prepare_source_v2",
+            processor_key="theiss_v1",
+            processor_version=2,
             editor_mode=check.WHEEL_IMAGE_MODE,
             api_image="mkobi-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             worker_image="mkobi-worker@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -1863,7 +1880,9 @@ def test_role_commands_are_ready_for_the_codex_owned_run() -> None:
     manifest = check.role_manifest(
         artifact_id="mkobi-1.0.8-abc1234",
         sha256="a" * 64,
-        processor=check.PINNED_PROCESSOR,
+        processor="prepare_source_v2",
+        processor_key="theiss_v1",
+        processor_version=2,
         editor_mode=check.EDITABLE_IMAGE_MODE,
         api_image="mkobi-api@sha256:" + "a" * 64,
         worker_image="mkobi-worker@sha256:" + "b" * 64,
@@ -2147,6 +2166,9 @@ def _evidence_document(
             "version": check.PINNED_DISTRIBUTION_VERSION,
             "distribution": f"mkobi=={check.PINNED_DISTRIBUTION_VERSION}",
             "resource_sha256": resources if resources is not None else declared,
+            "processor": "prepare_source_v2",
+            "processor_key": "theiss_v1",
+            "processor_version": 2,
         },
         "report": {"verdict": "ok" if passing else "failed"},
     }
@@ -6017,3 +6039,299 @@ def test_the_settle_never_removes_a_container_it_does_not_own(tmp_path: Path) ->
     assert check.settle_verdict(output) == check.BootstrapCleanup.NOT_OWNED, output
     assert "cleanup=removed" not in output
     assert code == 0
+
+
+# --- 135: the declared processor registration is the release contract -------
+#
+# The candidate declares ``processor: theiss_v1`` at ``processor_version: 2`` and
+# the installed registry resolves ``prepare_source_v2``. Release evidence must be
+# bound to that *registration* (key + version) plus the callable it resolves, not
+# to one historical callable name, so a later processor version stays attributable.
+
+_V2_KEY = "theiss_v1"
+_V2_VERSION = 2
+
+
+def _probe_facts_with(
+    *,
+    key: object = _V2_KEY,
+    version: object = _V2_VERSION,
+    callable_name: object = "prepare_source_v2",
+    manifest_digest: str | None = None,
+) -> dict[str, object]:
+    """Probe facts of a candidate reporting one declared processor identity."""
+    facts: dict[str, object] = {
+        "checkout": str(REPOSITORY_ROOT),
+        "sys_path_entries": [],
+        "imported_from": str(REPOSITORY_ROOT / "installed-venv" / "lib" / "python3.12" / "site-packages" / "mkobi"),
+        "distribution_version": check.PINNED_DISTRIBUTION_VERSION,
+        "package_key": check.PINNED_PACKAGE_KEY,
+        "package_version": "2.1.0",
+        "charts": check.PINNED_CHARTS,
+        "controls": check.PINNED_CONTROLS,
+        "measures": check.PINNED_MEASURES,
+        "processor": callable_name,
+        "processor_key": key,
+        "processor_version": version,
+        "resource_sha256": dict(check.resource_digests(PACKAGE_ROOT)),
+    }
+    if manifest_digest is not None:
+        resources = dict(facts["resource_sha256"])  # type: ignore[arg-type]
+        resources["manifest.json"] = manifest_digest
+        facts["resource_sha256"] = resources
+    return facts
+
+
+def _run_with_facts(tmp_path: Path, monkeypatch: MonkeyPatch, facts: dict[str, object]) -> dict[str, object]:
+    """Run the real ``check_installed_release`` pipeline over one probe fact set.
+
+    The probe facts are re-pointed at this run's own installed venv, exactly as a
+    real probe would report them, so the source-isolation stage is exercised
+    rather than bypassed.
+    """
+    run_root = tmp_path / "run"
+    installed = run_root / "release" / "installed"
+    facts = dict(facts)
+    facts["imported_from"] = str(installed / "lib" / "python3.12" / "site-packages" / "mkobi")
+    results = {
+        (installed / "bin" / "python"): check.SubprocessResult(
+            returncode=0, stdout=f"{check.PROBE_MARKER}{json.dumps(facts)}", stderr="", timed_out=False,
+        ),
+        Path(check.BASE_INTERPRETER): check.SubprocessResult(
+            returncode=1, stdout="", stderr="ModuleNotFoundError: No module named 'mkobi'",
+            timed_out=False,
+        ),
+    }
+    monkeypatch.setattr(check, "_probe", lambda *_: (facts, results))
+    monkeypatch.setattr(
+        check, "_detect_mime_types",
+        lambda _: list(zip(check.SYNTHETIC_MEMBERS, check.PINNED_MIME_TYPES, strict=True)),
+    )
+    wheel_path = _write_wheel(
+        tmp_path / "staged" / "wheels",
+        [
+            ("mkobi-1.0.8.dist-info/METADATA", b"Name: mkobi\nVersion: 1.0.8\n"),
+            ("mkobi/app.py", b""),
+            ("mkobi/dashboard_packages/theiss/manifest.json", b"{}"),
+        ],
+    )
+    monkeypatch.setattr(check, "_build_wheel", lambda *_: check.SubprocessResult(0, "", "", False))
+    monkeypatch.setattr(check, "_inspect_sole_wheel", lambda _: check.inspect_wheel(wheel_path))
+    monkeypatch.setattr(check, "_install_wheel", lambda *_: check.SubprocessResult(0, "", "", False))
+    return check.check_installed_release(
+        repository_root=REPOSITORY_ROOT,
+        artifact_id="task-135-registration",
+        timeout_s=5.0,
+        work_directory=run_root / "release",
+        wheelhouse=_write_matching_wheelhouse(run_root / "wheelhouse"),
+        lock_file=_write_lock(run_root / "uv.lock", _locked_member("alpha_dependency")),
+        release=False,
+    )
+
+
+def test_declared_registration_reads_the_pinned_manifest() -> None:
+    """AC1: the expected identity is the pinned checkout's declared registration."""
+    assert check.declared_registration(REPOSITORY_ROOT) == (_V2_KEY, _V2_VERSION)
+
+
+@pytest.mark.parametrize(
+    ("version", "callable_name"),
+    [(1, "prepare_source"), (2, "prepare_source_v2")],
+    ids=["legacy-v1", "current-v2"],
+)
+def test_the_declared_registration_is_accepted_with_the_callable_it_resolves(
+    tmp_path: Path, monkeypatch: MonkeyPatch, version: int, callable_name: str
+) -> None:
+    """AC4.1/4.2: the legacy and the current declaration both pass, with their callable."""
+    monkeypatch.setattr(check, "declared_registration", lambda _root: (_V2_KEY, version))
+    report = _run_with_facts(
+        tmp_path, monkeypatch,
+        _probe_facts_with(version=version, callable_name=callable_name),
+    )
+    probe = _stage(report, check.ReleaseStage.IMPORT_PROBE)
+    assert report["verdict"] == "ok", probe.get("detail")
+    assert probe["status"] == "ok"
+    assert probe["processor_key"] == _V2_KEY
+    assert probe["processor_version"] == version
+    assert probe["processor"] == callable_name
+
+
+def test_the_release_check_resolves_the_declared_version_for_the_callable(
+    monkeypatch: MonkeyPatch
+) -> None:
+    """AC4.2: the version in the manifest drives resolution -- never the default."""
+    resolved: list[tuple[str, int | None]] = []
+    lookup = get_preprocessor
+
+    def recorded(key: str, version: int | None = None) -> object:
+        resolved.append((key, version))
+        return lookup(key, version)
+
+    monkeypatch.setattr(registry, "get_preprocessor", recorded)
+    expected_callable = check.declared_callable(_V2_KEY, _V2_VERSION)
+    assert expected_callable == "prepare_source_v2"
+    assert resolved == [( _V2_KEY, _V2_VERSION)]
+
+
+def test_a_wrong_key_is_refused_naming_the_processor_key(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """AC4.3: a probe reporting another declared key is refused for the key."""
+    monkeypatch.setattr(check, "declared_registration", lambda _root: (_V2_KEY, _V2_VERSION))
+    report = _run_with_facts(
+        tmp_path, monkeypatch, _probe_facts_with(key="theiss_v2")
+    )
+    assert report["verdict"] != "ok"
+    detail = _text(_stage(report, check.ReleaseStage.IMPORT_PROBE), "detail")
+    # An unknown declared key is refused as unsupported, naming the key the candidate reported.
+    assert "unsupported" in detail
+    assert "theiss_v2" in detail and _V2_KEY in detail
+
+
+def test_a_wrong_version_is_refused_naming_the_processor_version(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """AC4.4: a probe reporting another declared version is refused for the version."""
+    monkeypatch.setattr(check, "declared_registration", lambda _root: (_V2_KEY, _V2_VERSION))
+    report = _run_with_facts(
+        tmp_path, monkeypatch,
+        _probe_facts_with(version=1, callable_name="prepare_source_v2"),
+    )
+    assert report["verdict"] != "ok"
+    detail = _text(_stage(report, check.ReleaseStage.IMPORT_PROBE), "detail")
+    assert "processor version" in detail
+    assert "declared expected 2" in detail
+
+
+def test_a_wrong_callable_is_refused_naming_the_processor_callable(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """AC4.5/4.8: a registration that resolves another callable is refused for it."""
+    monkeypatch.setattr(check, "declared_registration", lambda _root: (_V2_KEY, _V2_VERSION))
+    report = _run_with_facts(
+        tmp_path, monkeypatch, _probe_facts_with(callable_name="prepare_source")
+    )
+    assert report["verdict"] != "ok"
+    detail = _text(_stage(report, check.ReleaseStage.IMPORT_PROBE), "detail")
+    assert "processor callable" in detail
+    assert "prepare_source_v2" in detail
+
+
+def test_an_absent_registration_is_refused_as_absent_not_mismatched(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """AC4.6: a probe that reports no registration is refused as absent."""
+    monkeypatch.setattr(check, "declared_registration", lambda _root: (_V2_KEY, _V2_VERSION))
+    facts = _probe_facts_with()
+    facts.pop("processor_key")
+    facts.pop("processor_version")
+    report = _run_with_facts(tmp_path, monkeypatch, facts)
+    assert report["verdict"] != "ok"
+    detail = _text(_stage(report, check.ReleaseStage.IMPORT_PROBE), "detail")
+    assert "absent" in detail
+    assert "mismatch" not in detail.lower()
+
+
+def test_an_unsupported_declaration_is_refused_as_unsupported(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """AC4.7: a pinned checkout declaring an unregistered version is refused."""
+    monkeypatch.setattr(check, "declared_registration", lambda _root: (_V2_KEY, 9))
+    report = _run_with_facts(tmp_path, monkeypatch, _probe_facts_with(version=9))
+    assert report["verdict"] != "ok"
+    detail = _text(_stage(report, check.ReleaseStage.IMPORT_PROBE), "detail")
+    assert "unsupported" in detail
+
+
+def test_passing_evidence_carries_the_verified_triple(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """AC2: new passing evidence names key, version and the resolved callable."""
+    monkeypatch.setattr(check, "declared_registration", lambda _root: (_V2_KEY, _V2_VERSION))
+    report = _run_with_facts(tmp_path, monkeypatch, _probe_facts_with())
+    document = check.release_identity_document(report)
+    assert document["passing"] is True
+    identity = document["identity"]
+    assert identity["processor_key"] == _V2_KEY
+    assert identity["processor_version"] == _V2_VERSION
+    assert identity["processor"] == "prepare_source_v2"
+
+
+def test_the_role_expectation_is_the_evidence_triple_not_the_pin(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """AC2: parity derives its role expectation from the accepted evidence."""
+    assert check.PINNED_PROCESSOR == "prepare_source", "the historical pin still exists"
+    monkeypatch.setattr(check, "declared_registration", lambda _root: (_V2_KEY, _V2_VERSION))
+    report = _run_with_facts(tmp_path, monkeypatch, _probe_facts_with())
+    document = check.release_identity_document(report)
+    request = _parity_request(evidence=document)
+    manifest = check.parity_manifest(request)
+    assert manifest["processor"] == "prepare_source_v2"
+    assert manifest["processor_key"] == _V2_KEY
+    assert manifest["processor_version"] == _V2_VERSION
+
+
+def test_a_new_live_verdict_cannot_fall_back_to_the_old_callable(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """AC4.9: v2 evidence plus a v1-callable role is refused, and no pin path remains."""
+    monkeypatch.setattr(check, "declared_registration", lambda _root: (_V2_KEY, _V2_VERSION))
+    report = _run_with_facts(tmp_path, monkeypatch, _probe_facts_with())
+    evidence = check.release_identity_document(report)
+    request = _parity_request(evidence=evidence)
+    manifest = check.parity_manifest(request)
+    stale = _role_evidence(processor="prepare_source", role="worker")
+    verdict = check.compare_role_reports(_role_evidence(role="api"), stale, manifest)
+    assert verdict["ok"] is False
+    assert check.RoleParityFailure.PROCESSOR_MISMATCH.value in verdict["reasons"]
+    assert not any(
+        "PINNED_PROCESSOR" in line for line in inspect.getsource(check).splitlines()
+        if "processor=" in line
+    )
+
+
+def test_incomplete_processor_identity_is_refused_before_docker() -> None:
+    """AC3/4.10: old evidence without the triple cannot qualify a new live verdict.
+
+    The 045/046 documents predate the verified triple. Such a document stays
+    readable -- it still parses and its resource identities still validate -- but
+    parity refuses it *before* Docker because judging the roles would need a
+    callable expectation nobody verified.
+    """
+    legacy = _evidence_document()
+    for field in ("processor", "processor_key", "processor_version"):
+        legacy["identity"].pop(field)  # type: ignore[union-attr]
+    assert "processor" not in legacy["identity"], "the 045/046 shape has no triple"
+    spy = DockerSpy()
+    outcome = check.run_role_parity(_parity_request(evidence=legacy), collect=spy)
+    assert outcome.outcome == "preflight_refused"
+    assert outcome.preflight is check.ParityPreflight.PROCESSOR_EVIDENCE_MISSING
+    assert spy.calls == [], "the refusal must precede any Docker work"
+
+
+def test_installed_manifest_bytes_must_equal_the_pinned_manifest(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """AC1: a divergent installed manifest is refused while resource checks hold."""
+    monkeypatch.setattr(check, "declared_registration", lambda _root: (_V2_KEY, _V2_VERSION))
+    report = _run_with_facts(tmp_path, monkeypatch, _probe_facts_with(manifest_digest="0" * 64))
+    assert report["verdict"] != "ok"
+    probe = _stage(report, check.ReleaseStage.IMPORT_PROBE)
+    assert "manifest" in _text(probe, "detail")
+    # The exact resource checks are still enforced: the same six roles, real digests.
+    assert set(probe["resource_sha256"]) == SIX_RESOURCE_FILES
+
+
+
+
+
+
+
+
+
+
+
+
+
+
