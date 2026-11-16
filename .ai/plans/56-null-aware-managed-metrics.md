@@ -49,6 +49,7 @@ Status legend: `pending` = startable now, `blocked` = gated by an upstream task,
 | 132 | Count G03 coverage over the comparable YTD window | **done** | Implementor, Validator-reviewed | `834f5c4e` |
 | 133 | Count G04 coverage in source facts across both weekly windows | **done** | Implementor, Validator-reviewed | `b340f966` |
 | 134 | Keep G11 measured_facts in the common source-fact unit | **done** | Implementor, Validator-reviewed | `b25e2e5b` |
+| 135 | Verify the candidate's declared processor version in the offline release check | **done** | Implementor, Validator-reviewed | `0dcd7936` + `f90f9543` (falsifiable AC4 tests) |
 
 Commit column left blank intentionally; Planner is read-only and records commit identity
 only when a task lands.
@@ -614,5 +615,39 @@ Deferred / accepted residuals:
 - A concurrent participant's task-registry sync currently shows the `done/132..134`
   files deleted and `todo/132..134` re-added in the worktree. The commits contain the
   task moves; the churn is outside this batch's scope and was not reverted.
+
+— Tech Lead
+
+### 2026-11-16 — Task 135 DONE (release check binds to the declared registration)
+
+| Commit | What landed |
+|---|---|
+| `0dcd7936` | `declared_registration` reads the pinned checkout manifest through the validated package model; both probes report `processor_key`/`processor_version`; stage 4 binds to the declared triple, compares installed manifest bytes with the pinned manifest and refuses absent/unsupported/mismatched registrations with distinct diagnostics; passing evidence carries the triple; `parity_manifest` derives its expectation from evidence; `ParityPreflight.PROCESSOR_EVIDENCE_MISSING` refuses incomplete identity before Docker |
+| `f90f9543` | AC4 tests made falsifiable; the exercise exposed a real gap — parity accepted evidence whose callable disagreed with the declared registration. `_processor_evidence_resolves` now refuses `PROCESSOR_MISMATCH` in preflight, before any container starts |
+
+Key decisions:
+
+1. **Expected identity comes from the pinned manifest, not a constant.** `PINNED_PROCESSOR`
+   survives only as documented history and an `__all__` mark; no decision path reads it.
+2. **The schema marker stays `v1`.** 045/046 documents remain readable history but cannot
+   qualify a new live verdict; they are classified `PROCESSOR_EVIDENCE_MISSING`, not
+   `PROCESSOR_MISMATCH`.
+3. **Both gates use the same witness.** Stage 4 and parity resolve the callable through
+   `declared_callable(key, version)`, so they cannot disagree about what a registration
+   means.
+4. **No production change.** Only `tests/dashboard_packages/theiss_installed_release_check.py`
+   and its test changed; no `src/mkobi`, no registry, no processor.
+
+Validator verdict: **accept**. Focused suite 280 passed; broader packaging selection 659
+passed / 3 skipped; ruff clean; `mypy src/` 0 errors; the harness keeps its four
+pre-existing mypy errors, none new.
+
+Hand-off to Codex for 129: a v2 candidate now passes end-to-end where it previously failed
+stage 4 by construction. Evidence captured before `0dcd7936` must be regenerated; a replayed
+old `identity` block is refused by preflight. The installed probe emits two extra JSON
+fields, so a strict stdout consumer must tolerate them.
+
+Remaining minor items: three redundant post-sentinel assertions; the registered-key test
+monkeypatches private registry tables; DONE yamls keep `status: pending` by process.
 
 — Tech Lead
