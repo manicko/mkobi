@@ -729,3 +729,44 @@ total-expanded allowance**; transfer, publication and end-to-end limits remain f
 `G-REAL-DATA`. `098` may consume the r2 measurement.
 
 — Tech Lead
+
+### 2026-11-16 — Task 028 DONE (approved B07 import bounds applied)
+
+`docker/docker-compose.b07.override.yml` now applies only the measured and approved
+values from `29-theiss-b07-approved-bounds.json` (`0dd51b11…`). Commit `6268c023`.
+
+| Area | Applied |
+|---|---|
+| Managed batch (app + rq-worker) | the eight `MANAGED_BATCH__*` values: 35 members, 16 MiB member, 384 MiB total compressed, 256 MiB expanded member, **5 GiB total expanded**, 2 GiB intermediate, 20 M rows, 1800 s |
+| API | `TMPDIR=/app/data/tmp_uploads`, `UPLOAD__MAX_FILE_SIZE_MB=100` |
+| Worker | `UPLOAD__MAX_FILE_SIZE_MB=100`, `mem_limit=memswap_limit=5,368,709,120` (swap disabled), `cpus: 4.0`, `deploy.resources.limits.memory: "5368709120"` |
+| Edge | `NGINX_CLIENT_MAX_BODY_SIZE=512m`, production profile inherited, no config duplication |
+
+Verification: render with base + override under project `mkobi-b07` and the production
+profile → exit 0; 23 projection rows / 30 distinct keys, 0 failures; base-only vs
+base+override drift confined to the intended additions; the rendered env resolves into
+`ManagedBatchSettings` as ints with `coherent_limits()` accepting. Tests:
+`tests/test_config.py -k managed_batch` 35 passed; `test_batch_preparation.py` 23 passed.
+Effective member ceiling `min(100 MiB, 16 MiB) = 16,777,216`; edge 512 MiB stays above it.
+The 4 GiB `app_data` free-space floor is recorded in the override header and the evidence as
+a `G-REAL-DATA` live-preflight gate — it is not compose-expressible.
+
+Decisions and hand-off:
+
+1. **The override is a faithful application of the approved manifest.** No base compose
+   change, no preserved lease/heartbeat/DB-timeout restatement, no secrets in the overlay
+   or evidence, no import or deployment run.
+2. **Carry to `G-REAL-DATA`: re-derive `max_total_expanded_bytes`.** The approved 5 GiB
+   derives from the 047 **all-periods** expansion (4,212,736,734), while production
+   accumulates **per-member, period-specific** expanded bytes. The member and intermediate
+   caps bind first, so B07 is not blocked, but the ceiling must be measured on the quantity
+   production actually charges. The 047 harness hard-codes `period=None`, so this needs its
+   own attributable run, not a reinterpretation of r2.
+3. **The 8,120-row discrepancy is closed.** `14,279,226 = 7,166,806 + 7,112,420`, residual
+   0; member records carry `aggregate_rows`, not `intermediate_rows`. The approved 20 M row
+   cap is unaffected.
+4. **The no-op pins are deliberate.** `UPLOAD__MAX_FILE_SIZE_MB=100` and
+   `NGINX_CLIENT_MAX_BODY_SIZE=512m` equal the base defaults and are restated so a future
+   base change cannot silently diverge from the approved manifest.
+
+— Tech Lead
