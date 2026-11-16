@@ -651,3 +651,36 @@ Remaining minor items: three redundant post-sentinel assertions; the registered-
 monkeypatches private registry tables; DONE yamls keep `status: pending` by process.
 
 — Tech Lead
+
+### 2026-11-16 — Task 047 rerun BLOCKED on the intermediate-byte cap
+
+The authorized 35-member sizing run on candidate `19038507` executed and stopped on a
+production cap. It is **not** a measured 35-member report and G-SIZING remains blocked.
+
+| Item | Value |
+|---|---|
+| Run dir | `.ai/tmp/codex-129-19038507-135/sizing/run-20261116T141248Z` |
+| Report SHA-256 | `e43e801fc8ac271332327c79624dc459893e70c30d113f45a2f78cd4902db927` |
+| Inventory SHA-256 | `57f903b8dcb6beb5e1897e674da327dd59076fa6fa73a1dd1664eb2bc5a043c1` |
+| Cap | `intermediate_bytes` (`ManagedBatchSettings.max_intermediate_bytes`), limit 1,073,741,824 from manifest settings |
+| Phase | production preparation, inside a member's part writes; no member completed |
+| Observed | intermediate charge `< 1,073,741,824` (next write crossed); scratch tree 1,425,798,303 |
+| Envelope | CPU 943.6 s of 7,440; cgroup memory 2.04 GB of 4.29 GB; RSS 651 MB; swap 0; scratch 1.43 GB of 2.15 GB; elapsed 418 s of 1,800 |
+
+Every runtime limit had headroom; only the byte budget bound. `member_count: 0` is the
+truthful zero-of-a-stopped-run: a member is appended only after all its parts are written,
+so the refusal discarded the loop position and gave no per-member attribution.
+
+Decisions:
+
+1. **No 35-member bound can be derived from this run.** It died inside the first member;
+   any whole-inventory number would be a guess.
+2. **The task stays in `todo/` with its stop block.** The task's `failure_action` keeps
+   G-SIZING blocked, so a blocked verification does not move to `done/`.
+3. **`098` must not consume this run.**
+
+Open question for Codex: authorize a **single-member** measurement first (recommended — it
+turns the extrapolation into a calculation), or raise `max_intermediate_bytes` for another
+full 35-member rerun.
+
+— Tech Lead
