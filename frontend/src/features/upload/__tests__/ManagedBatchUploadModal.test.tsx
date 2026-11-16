@@ -19,14 +19,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { FileExtensionEnum, IngestionBatchStatus } from '../../../shared/types/enums'
+import { FileExtensionEnum, IngestionBatchStatus, IngestionMemberStatus } from '../../../shared/types/enums'
 import type { BatchStatus } from '../../../shared/types/ingestionBatch.types'
+import {
+  beginAuthenticatedSession,
+  getAuthenticatedSessionAuthority,
+} from '../../../shared/auth/tokenStore'
 import {
   type BatchDraftMember,
   type BatchViewResult,
   type BatchViewSuccess,
 } from '../model/managedBatchState'
 import type {
+  ManagedBatchApiPort,
   ManagedBatchCommandResult,
   ManagedBatchController,
   ManagedBatchSnapshot,
@@ -623,5 +628,176 @@ describe('observable accessibility surface', { timeout: SUITE_TIMEOUT_MS }, () =
     const region = screen.getByRole('region', { name: /batch progress/i })
     expect(within(region).getByRole('progressbar', { name: /transfer progress/i })).toBeInTheDocument()
     expect(within(region).getByRole('progressbar', { name: /server progress/i })).toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 140 · the rendered dialog reaches the producer's outcome on its own.
+//
+// This case mounts the dialog over the REAL controller (not the recording
+// double above), so it proves the production path end to end: a normal Start
+// whose finalize answers 202/queued, the observer's own status reads, and the
+// terminal rendering — with no Refresh click and no direct observer call.
+// ---------------------------------------------------------------------------
+
+/** An injected scheduler: a timer fires only when the case advances the clock. */
+function createScheduler() {
+  interface Timer { id: number; due: number; run: () => void }
+  const timers = new Map<number, Timer>()
+  let nextId = 1
+  let current = 10_000
+  return {
+    now: (): number => current,
+    setTimeout: (run: () => void, delayMs: number): number => {
+      const id = nextId
+      nextId += 1
+      timers.set(id, { id, due: current + delayMs, run })
+      return id
+    },
+    clearTimeout: (id: number): void => { timers.delete(id) },
+    /**
+     * Move the clock by `ms`, then drain every timer due by then. A timer armed
+     * while draining a settled read is honoured on the next drain pass, which
+     * is what stops an always-re-readable batch from looping forever here.
+     */
+    advance: async (ms: number): Promise<void> => {
+      current += ms
+      for (let pass = 0; pass < 4; pass += 1) {
+        const due = [...timers.values()]
+          .filter((timer) => timer.due <= current)
+          .sort((left, right) => left.due - right.due)[0]
+        if (!due) break
+        timers.delete(due.id)
+        due.run()
+        await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0) }) })
+      }
+    },
+    pending: (): number => timers.size,
+  }
+}
+
+describe('a normal Start observes the queued batch without a Refresh', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('sends one create, the declared PUT and one finalize, then reads to terminal by itself', async () => {
+    const user = userEvent.setup()
+    beginAuthenticatedSession(undefined)
+    const { createManagedBatchController } = await import('../model/useManagedBatchController')
+    const revision = getAuthenticatedSessionAuthority().revision
+    const calls: string[] = []
+    const queued = (): BatchStatus => ({
+      id: 'batch-1',
+      dashboard_id: DASHBOARD_ID,
+      generation: 1,
+      status: IngestionBatchStatus.QUEUED,
+      members: [{
+        id: 'm-0', ordinal: 0, filename: 'part.csv', extension: FileExtensionEnum.CSV,
+        status: IngestionMemberStatus.UPLOADED, counts: null, error: null,
+      }],
+      uploaded_members: 1,
+      prepared_members: 0,
+      progress: 50,
+      warning_revision: null,
+      incoming_dates: [],
+      cleanup_status: 'pending',
+      cleanup_error: null,
+      error: null,
+      result: null,
+      delivery_uncertain: null,
+    })
+    const completed = (): BatchStatus => ({
+      ...queued(),
+      status: IngestionBatchStatus.COMPLETED,
+      progress: 100,
+      prepared_members: 1,
+      members: [{
+        id: 'm-0', ordinal: 0, filename: 'part.csv', extension: FileExtensionEnum.CSV,
+        status: IngestionMemberStatus.COMPLETED, counts: null, error: null,
+      }],
+      result: {
+        counts: { source_rows: 2, eligible_rows: 2, excluded_rows: 0, aggregate_rows: 1 },
+        published_revision: 9,
+        incoming_dates: [],
+      },
+      cleanup_status: 'completed',
+    })
+    let reads = 0
+    const api: ManagedBatchApiPort = {
+      create: (_dashboardId, members) => {
+        calls.push('create')
+        return Promise.resolve({
+          ...queued(),
+          members: members.map((entry, ordinal) => ({
+            id: `m-${String(ordinal)}`, ordinal, filename: entry.filename, extension: entry.extension,
+            status: IngestionMemberStatus.DECLARED, counts: null, error: null,
+          })),
+          uploaded_members: 0,
+        })
+      },
+      uploadMember: () => {
+        calls.push('uploadMember')
+        return Promise.resolve(queued())
+      },
+      finalize: () => {
+        calls.push('finalize')
+        return Promise.resolve(queued())
+      },
+      getStatus: () => {
+        calls.push('getStatus')
+        reads += 1
+        return Promise.resolve(reads === 1 ? queued() : completed())
+      },
+      load: () => { calls.push('load'); return Promise.resolve(queued()) },
+      cancel: () => { calls.push('cancel'); return Promise.resolve(queued()) },
+      clearData: () => Promise.resolve({
+        dashboard_id: DASHBOARD_ID,
+        data_state: {
+          published_revision: null,
+          reset_epoch: 1,
+          published_contract_fingerprint: null,
+          status: 'empty',
+        },
+      }),
+    }
+    const memory = new Map<string, string>()
+    const scheduler = createScheduler()
+    const created = createManagedBatchController({
+      api,
+      storage: {
+        getItem: (key) => memory.get(key) ?? null,
+        setItem: (key, value) => { memory.set(key, value) },
+        removeItem: (key) => { memory.delete(key) },
+      },
+      identity: () => ({ actorId: 'actor-1', dashboardId: DASHBOARD_ID, sessionRevision: revision }),
+      clock: scheduler.now,
+      setTimeout: scheduler.setTimeout,
+      clearTimeout: scheduler.clearTimeout,
+    })
+    if (created.ok !== true) throw new Error('expected an owned lane')
+    try {
+      created.setFiles([new File(['a,b\n1,2\n'], 'part.csv', { type: 'text/csv' })])
+      render(<ManagedBatchUploadModal open controller={created} onClose={vi.fn()} />)
+      await user.click(screen.getByRole('button', { name: /start the batch/i }))
+
+      // The admission sent exactly the declared transport, then one automatic
+      // read. The dialog has no Refresh control click and the case never calls
+      // the observer: no `refreshStatus`/`observeKnownBatch` can appear in the
+      // trace, which is why the trace is the whole evidence.
+      expect(calls).toEqual(['create', 'uploadMember', 'finalize', 'getStatus'])
+      expect(calls).not.toContain('refreshStatus')
+      expect(calls).not.toContain('observeKnownBatch')
+
+      const region = screen.getByRole('region', { name: /batch progress/i })
+      expect(within(region).getByText('Server: queued')).toBeInTheDocument()
+
+      // The armed poll reads once more and reaches the terminal publication.
+      await act(async () => { await scheduler.advance(2_000) })
+
+      expect(calls).toEqual(['create', 'uploadMember', 'finalize', 'getStatus', 'getStatus'])
+      expect(screen.getByText(/batch completed/i)).toBeInTheDocument()
+      // Nothing is left armed once the batch is terminal history.
+      expect(scheduler.pending()).toBe(0)
+      expect(created.getSnapshot().observation).toMatchObject({ active: false, stop: 'terminal' })
+    } finally {
+      created.dispose()
+    }
   })
 })

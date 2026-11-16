@@ -212,6 +212,13 @@ function currentIdentity(overrides: Partial<ManagedBatchControllerIdentity> = {}
 
 let storage: ReturnType<typeof createStorage>
 
+/** Let a chained async command (and the read it hands off to) settle. */
+async function settleTurn(): Promise<void> {
+  await new Promise((resolve) => { setTimeout(resolve, 0) })
+  await Promise.resolve()
+  await Promise.resolve()
+}
+
 function createLane(options: {
   api?: ReturnType<typeof createApiPort>
   storage?: BatchWriteIntentStorage
@@ -393,9 +400,11 @@ describe('relogin isolation', () => {
     })
     expect(otherActor.kind).toBe('absent')
 
-    // Every write answered, so the admission resolves its intent.
+    // Every write answered, so the admission resolves its intent. The released
+    // write owner then hands off to the read-only observer (140), which adds
+    // exactly one automatic status GET and no further write.
     await started
-    expect(api.calls.map((call) => call.op)).toEqual(['create', 'upload', 'finalize'])
+    expect(api.calls.map((call) => call.op)).toEqual(['create', 'upload', 'finalize', 'getStatus'])
     expect(storage.getItem(key)).toBeNull()
     lane.dispose()
   })
@@ -559,10 +568,16 @@ describe('dispose', () => {
     lane.setFiles([csv('part.csv')])
     await lane.start(REVISION())
 
+    // 140: the admission already handed its released write owner to the observer,
+    // so its automatic read is outstanding. Answer it as a queued batch, then
+    // the explicit refresh below is the second read and the one disposed under.
+    await settleTurn()
+    api.reads[0].settle(status({ status: IngestionBatchStatus.QUEUED }))
+    await settleTurn()
     const read = lane.refreshStatus(REVISION())
     await Promise.resolve()
-    expect(api.reads).toHaveLength(1)
-    const { signal } = api.reads[0]
+    expect(api.reads).toHaveLength(2)
+    const { signal } = api.reads[1]
     expect(signal?.aborted).toBe(false)
 
     lane.dispose()
@@ -605,7 +620,10 @@ describe('start', () => {
     const result = await lane.start(REVISION())
     expect(result.ok).toBe(true)
     const ops = api.calls.map((call) => call.op)
-    expect(ops).toEqual(['create', 'upload', 'upload', 'upload', 'finalize'])
+    // Exactly the declared transport, then the handoff's single automatic read.
+    expect(ops).toEqual(['create', 'upload', 'upload', 'upload', 'finalize', 'getStatus'])
+    expect(ops.filter((op) => op === 'create')).toHaveLength(1)
+    expect(ops.filter((op) => op === 'finalize')).toHaveLength(1)
     // Create carries the declared inputs; the batch id is bound by ordinal.
     expect(lane.getSnapshot().batchId).toBe(BATCH_ID)
     lane.dispose()

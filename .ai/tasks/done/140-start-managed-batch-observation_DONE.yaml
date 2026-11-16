@@ -1,0 +1,25 @@
+id: '140'
+title: Start bounded status observation after a managed batch is queued
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['118']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Codex review of 136–139
+evidence: .ai/tmp/codex-b07-review-319c5b32/140-browser-observation-proof.json
+description: In the visible upload dialog, finalize returned 202 and the server completed. The page sent zero automatic status GETs and did not render the outcome until the user clicked Refresh status. The callable observation command has no production caller after successful admission.
+files:
+  - path: frontend/src/features/upload/model/useManagedBatchController.ts
+  - path: frontend/src/features/upload/ui/ManagedBatchUploadModal.tsx
+  - path: frontend/src/features/upload/__tests__/ManagedBatchUploadModal.test.tsx
+changes:
+  - Connect successful non-terminal admission to the existing bounded read-only observer after the write owner releases the in-flight command. Reuse the controller's visibility, authority and single-read rules. Apply the same handoff when a successful Load returns a queued batch.
+  - Keep read-only Refresh after the automatic budget pauses. Preserve terminal state, uncertain-write recovery, hide and reopen behavior. Never resend a write as part of observation.
+acceptance_criteria:
+  - Drive normal Start through the rendered dialog with a 202 queued response. Observe automatic reads and terminal rendering without directly invoking the observer or clicking Refresh. Prove one create, the declared PUTs and one finalize.
+  - Cover a hidden or stale lane, multiple renders, terminal admission, and the settled Load continuation. The existing bounded observation and manual recovery tests pass.
+  - Verify on an isolated browser with a synthetic upload that the unchanged transport contract reaches terminal status automatically.
+out_of_scope:
+  - Changing the API contract, observation budgets, production data and deadline configuration.
+handoff: Codex verifies automatic and read-only manual status on the next B07 candidate.

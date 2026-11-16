@@ -1710,6 +1710,10 @@ export function createManagedBatchController(
     finishOperation(operationId, restPhase(finalized.value))
     settleTerminal(finalized.value)
     publish()
+    // The write owner is released: a queued (non-terminal) answer hands the
+    // lane to the bounded observer, which sends GET only. A terminal answer is
+    // refused by the same admission and arms nothing.
+    handOffToObservation()
     return Object.freeze({
       ok: true as const,
       batchId: finalized.value.id,
@@ -2027,6 +2031,26 @@ export function createManagedBatchController(
   }
 
   // -- Public observation commands ------------------------------------------
+
+  /**
+   * Hand a just-released write owner to the bounded observer.
+   *
+   * A 202-queued finalize or Load answers before the producer has finished, so
+   * the released slot is followed by the controller's own read-only run; without
+   * this handoff the lane settles into `observing` with nothing armed and the
+   * surface never learns the outcome until a human Refresh.
+   *
+   * Called AFTER `finishOperation` (which nulls `state.inFlight`) and inside the
+   * admitting body, before the caller's outer `.finally` re-nulls it: earlier the
+   * observer's own `readAdmission` would refuse `busy`. Every rule is the
+   * existing one — `observeKnownBatch` re-checks authority, visibility, ownership
+   * and the terminal budget, sends GET only, and never replays a write. A
+   * terminal view therefore arms nothing, and a hidden or revoked lane sends
+   * nothing.
+   */
+  function handOffToObservation(): void {
+    void observeKnownBatch(identity.sessionRevision)
+  }
 
   function observeKnownBatch(revision: number): Promise<ManagedBatchCommandResult> {
     const denied = admit(revision)
@@ -2517,6 +2541,9 @@ export function createManagedBatchController(
     finishOperation(operationId, restPhase(sent.value))
     settleTerminal(sent.value)
     publish()
+    // A Load the producer accepted that answers a queued batch continues into
+    // the same bounded observation, exactly like a queued finalize does.
+    handOffToObservation()
     return Object.freeze({
       ok: true as const,
       batchId,

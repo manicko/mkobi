@@ -369,6 +369,216 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+// ---------------------------------------------------------------------------
+// 140 · a successful admission hands the released write owner to observation.
+//
+// Finalize (and Load) answer 202 with a queued batch, then release the
+// in-flight write. Nothing on that path may leave the lane idle: the same
+// bounded, read-only observer takes over, so the dialog reaches the producer's
+// terminal outcome without a human Refresh. Every case drives the REAL
+// controller; none calls `observeKnownBatch` itself, and none clicks Refresh.
+// ---------------------------------------------------------------------------
+
+/** The exact transport of one admission: one create, the declared PUTs, one finalize. */
+const ADMISSION_TRANSPORT = ['create', 'upload', 'finalize'] as const
+
+/** The terminal publication every handoff case finally reaches. */
+function publishedTerminal(overrides: Partial<BatchStatus> = {}): BatchStatus {
+  return status({
+    status: IngestionBatchStatus.COMPLETED,
+    progress: 100,
+    uploaded_members: 1,
+    prepared_members: 1,
+    members: [member({ id: 'm-0', ordinal: 0, status: IngestionMemberStatus.COMPLETED })],
+    result: {
+      counts: { source_rows: 2, eligible_rows: 2, excluded_rows: 0, aggregate_rows: 1 },
+      published_revision: 5,
+      incoming_dates: [],
+    },
+    delivery_uncertain: null,
+    ...overrides,
+  })
+}
+
+/** A port whose finalize answers `finalized`, so the admission's handoff is drivable. */
+function finalizedPort(finalized: BatchStatus, onFinalize?: () => void) {
+  const api = createApiPort()
+  const forwarded = api.api.finalize
+  const port: ManagedBatchApiPort = {
+    ...api.api,
+    finalize: async (dashboardId, batchId, options) => {
+      await forwarded(dashboardId, batchId, options)
+      onFinalize?.()
+      return finalized
+    },
+  }
+  return { ...api, api: port }
+}
+
+/** A lane whose single-file admission just answered `finalized`. */
+async function admittedWith(finalized: BatchStatus, options: { visible?: boolean } = {}) {
+  const api = finalizedPort(finalized)
+  const created = createLane({ api })
+  if (options.visible === false) created.lane.setVisible(false)
+  created.lane.setFiles([csv('part.csv')])
+  const started = await created.lane.start(REVISION())
+  return { ...created, started }
+}
+
+describe('admission hands off to bounded observation', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('arms the read-only observer after a queued finalize and reaches terminal without a manual read', async () => {
+    const admitted = await admittedWith(status({ status: IngestionBatchStatus.QUEUED }))
+    const { lane, api, scheduler, started } = admitted
+
+    expect(started.ok).toBe(true)
+    await settle()
+    // The admission sent exactly the declared transport, then one automatic read.
+    expect(api.calls).toEqual([...ADMISSION_TRANSPORT, 'getStatus'])
+    expect(api.calls.filter((call) => call === 'finalize')).toHaveLength(1)
+    expect(lane.getSnapshot().phase).toBe('observing')
+    expect(lane.getSnapshot().observation.active).toBe(true)
+
+    // Answer the automatic read, then let the armed poll reach terminal.
+    api.reads[0].answer({ kind: 'resolve', value: status({ status: IngestionBatchStatus.QUEUED }) })
+    await settle()
+    expect(scheduler.delays()).toEqual([POLL])
+
+    await scheduler.advance(POLL)
+    api.reads[1].answer({ kind: 'resolve', value: publishedTerminal() })
+    await settle()
+
+    const snapshot = lane.getSnapshot()
+    expect(snapshot.observation).toMatchObject({ active: false, stop: 'terminal' })
+    expect(snapshot.phase).toBe('idle')
+    expect(batchView(lane)).toMatchObject({
+      status: IngestionBatchStatus.COMPLETED,
+      terminal: true,
+      result: { published_revision: 5 },
+    })
+    // No write was replayed and no read followed terminal history.
+    expect(api.calls).toEqual([...ADMISSION_TRANSPORT, 'getStatus', 'getStatus'])
+    expect(scheduler.delays()).toEqual([])
+    await scheduler.advance(POLL * 5)
+    expect(api.calls).toHaveLength(ADMISSION_TRANSPORT.length + 2)
+  })
+
+  it('sends no read for an admission that already answered terminal', async () => {
+    const admitted = await admittedWith(publishedTerminal())
+    const { lane, api, scheduler, started } = admitted
+
+    expect(started.ok).toBe(true)
+    await settle()
+    // A terminal view is history: the handoff is refused before any read.
+    expect(api.calls).toEqual([...ADMISSION_TRANSPORT])
+    expect(lane.getSnapshot().observation.active).toBe(false)
+    expect(lane.getSnapshot().phase).toBe('idle')
+    expect(batchView(lane).terminal).toBe(true)
+    expect(scheduler.delays()).toEqual([])
+  })
+
+  it('sends no read when the authority was revoked while the admission was in flight', async () => {
+    const api = finalizedPort(status({ status: IngestionBatchStatus.QUEUED }), () => {
+      revokeAuthenticatedSession()
+    })
+    const created = createLane({ api })
+    created.lane.setFiles([csv('part.csv')])
+    await created.lane.start(REVISION())
+    await settle()
+
+    // The lane is revoked: no read may cross the wire under the stale revision.
+    expect(api.calls).toEqual([...ADMISSION_TRANSPORT])
+    expect(created.lane.getSnapshot().revoked).toBe(true)
+    expect(created.lane.getSnapshot().observation.active).toBe(false)
+  })
+
+  it('sends no read while the lane is hidden', async () => {
+    const admitted = await admittedWith(status({ status: IngestionBatchStatus.QUEUED }), { visible: false })
+    const { lane, api, scheduler, started } = admitted
+
+    expect(started.ok).toBe(true)
+    await settle()
+    // Hidden is never read: the handoff is refused and armed nothing.
+    expect(api.calls).toEqual([...ADMISSION_TRANSPORT])
+    expect(lane.getSnapshot().observation.active).toBe(false)
+    expect(lane.getSnapshot().observation.stop).toBeNull()
+    expect(scheduler.delays()).toEqual([])
+    // The handoff is not a lost start: the batch is owned, so the surface can
+    // still ask for a read once it is showing again.
+    expect(lane.getSnapshot().batchId).toBe(BATCH_ID)
+    expect(lane.getSnapshot().view).toMatchObject({ ok: true, terminal: false })
+  })
+
+  it('does not add a second read when renders and focus land during the handoff run', async () => {
+    const admitted = await admittedWith(status({ status: IngestionBatchStatus.QUEUED }))
+    const { lane, api, scheduler } = admitted
+    await settle()
+    api.reads[0].answer({ kind: 'resolve', value: status({ status: IngestionBatchStatus.QUEUED }) })
+    await settle()
+    expect(scheduler.delays()).toEqual([POLL])
+    api.calls.length = 0
+
+    // Repeated renders and focus events join the armed run.
+    for (let render = 0; render < 3; render += 1) {
+      lane.setVisible(true)
+      lane.focus()
+    }
+    expect(api.calls).toEqual([])
+    expect(scheduler.delays()).toEqual([POLL])
+  })
+
+  it('arms observation after a settled Load that answers a queued batch', async () => {
+    const api = createApiPort()
+    const forwarded = api.api.finalize
+    const awaitingStatus = (id: string): BatchStatus => status({
+      id,
+      status: IngestionBatchStatus.AWAITING_CONFIRMATION,
+      progress: 55,
+      warning_revision: 2,
+      incoming_dates: ['2024-01-10'],
+    })
+    const port: ManagedBatchApiPort = {
+      ...api.api,
+      finalize: async (dashboardId, batchId, options) => {
+        await forwarded(dashboardId, batchId, options)
+        return awaitingStatus(batchId)
+      },
+      load: (_dashboardId, batchId) => {
+        api.calls.push('load')
+        return Promise.resolve(status({ id: batchId, status: IngestionBatchStatus.PREPARING, progress: 60 }))
+      },
+    }
+    const { lane, scheduler } = createLane({ api: { ...api, api: port } })
+    lane.setFiles([csv('part.csv')])
+    await expect(lane.start(REVISION())).resolves.toMatchObject({ ok: true })
+    // Let the awaiting admission's own handoff read dispatch, then answer it so
+    // the awaiting view is published.
+    await settle()
+    const awaiting = lane.getSnapshot().view
+    if (awaiting?.ok !== true) throw new Error('expected an awaiting view')
+    api.reads[0].answer({ kind: 'resolve', value: awaitingStatus(BATCH_ID) })
+    await settle()
+    // Let any armed poll read settle and clear the trace, so only the Load path
+    // and the read it hands off to can appear from here on.
+    await scheduler.advance(POLL)
+    if (api.reads.length > 1) {
+      api.reads[api.reads.length - 1].answer({ kind: 'resolve', value: awaitingStatus(BATCH_ID) })
+      await settle()
+    }
+    api.calls.length = 0
+    const readsBefore = api.reads.length
+
+    await expect(lane.loadObservedWarning(REVISION())).resolves.toMatchObject({ ok: true })
+
+    // Exactly one Load, then the automatic read the handoff arms.
+    await settle()
+    expect(api.calls).toEqual(['load', 'getStatus'])
+    api.reads[readsBefore].answer({ kind: 'resolve', value: status({ status: IngestionBatchStatus.PREPARING }) })
+    await settle()
+    expect(scheduler.delays()).toEqual([POLL])
+    expect(lane.getSnapshot().view).toMatchObject({ ok: true, status: IngestionBatchStatus.PREPARING })
+  })
+})
+
 describe('observeKnownBatch', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('reads immediately, then polls every two seconds until the batch is terminal', async () => {
     const owned = await ownedBatch()
@@ -442,6 +652,14 @@ describe('foreground coalescing', { timeout: SUITE_TIMEOUT_MS }, () => {
   it('coalesces one reopen and one focus into a single read', async () => {
     const owned = await ownedBatch()
     const { lane, api, scheduler } = owned
+    // The admission already handed its released write owner to the observer, so
+    // the automatic read is outstanding. Answer it, then measure only the
+    // case's own foreground events.
+    await settle()
+    api.reads[0].answer({ kind: 'resolve', value: status({ status: IngestionBatchStatus.QUEUED }) })
+    await settle()
+    expect(scheduler.delays()).toEqual([POLL])
+    api.calls.length = 0
 
     lane.setVisible(false)
     lane.setVisible(true)
@@ -449,9 +667,12 @@ describe('foreground coalescing', { timeout: SUITE_TIMEOUT_MS }, () => {
     lane.setVisible(true)
     lane.focus()
 
+    // The reopen resumes the SAME run with exactly one read; the repeated
+    // renders and focus calls add nothing.
+    await settle()
     expect(api.calls).toEqual(['getStatus'])
-    api.reads[owned.reads].answer({ kind: 'resolve', value: status({ status: IngestionBatchStatus.QUEUED }) })
-    await flush()
+    api.reads[1].answer({ kind: 'resolve', value: status({ status: IngestionBatchStatus.QUEUED }) })
+    await settle()
     expect(api.calls).toEqual(['getStatus'])
     lane.dispose()
     await scheduler.advance(POLL)

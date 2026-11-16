@@ -318,6 +318,12 @@ async function flush(turns = 12): Promise<void> {
   for (let index = 0; index < turns; index += 1) await Promise.resolve()
 }
 
+/** Let a chained async command (and the read it hands off to) settle. */
+async function settleTurn(): Promise<void> {
+  await new Promise((resolve) => { setTimeout(resolve, 0) })
+  await flush()
+}
+
 type Refusal = Extract<ManagedBatchCommandResult, { ok: false }>
 
 function expectFailure(result: ManagedBatchCommandResult): Refusal {
@@ -363,15 +369,21 @@ async function reachWarning(
   await flush()
   api.finalizes[0].resolve(admitted(1, { status: IngestionBatchStatus.PREPARING }))
   await flush()
-  const reading = lane.refreshStatus(REVISION())
-  await flush()
+  // 140: a non-terminal finalize hands the released write owner to the bounded
+  // observer, so its automatic read is the first status GET of this admission.
+  // Answer it and pause the loop, so every case keeps starting from the same
+  // settled shape with its own reads indexed from \pi.reads[1]\.
   api.reads[0].resolve(awaiting(
     tuple.generation,
     tuple.warningRevision,
     sentDates.length > 0 ? sentDates : [...INCOMING],
   ))
+  await settleTurn()
   await command
-  await reading
+  // The handoff loop is a background read: pause it so a case's own explicit
+  // refresh is the only read it indexes.
+  lane.abortObservation()
+  await settleTurn()
   await flush()
 }
 
@@ -538,19 +550,34 @@ describe('warning tuple fencing', () => {
     await flush()
     api.loads[0].resolve(admitted(1, { status: IngestionBatchStatus.QUEUED, generation: 4 }))
     await first
+    // The queued Load answer hands the released write owner to the observer:
+    // answer its automatic read and pause the loop again.
+    await settleTurn()
+    api.reads[1].resolve(admitted(1, { status: IngestionBatchStatus.QUEUED, generation: 4 }))
+    await settleTurn()
+    lane.abortObservation()
+    await settleTurn()
 
     // The producer stops a second time with another overlap: same published
-    // revision (7), new generation.
+    // revision (7), new generation. This explicit refresh is read 2 (read 0 was
+    // the admission's handoff, read 1 was the Load handoff).
     const reading = lane.refreshStatus(REVISION())
     await flush()
-    api.reads[1].resolve(awaiting(9, 7))
+    api.reads[2].resolve(awaiting(9, 7))
     await reading
     expect(lane.getSnapshot().overlap).toMatchObject({ loadOwed: true, warning: { generation: 9, warningRevision: 7 } })
+    // The explicit refresh re-opened the loop: pause it before the next Load.
+    lane.abortObservation()
+    await settleTurn()
 
     const second = lane.loadObservedWarning(REVISION())
     await flush()
     api.loads[1].resolve(admitted(1, { status: IngestionBatchStatus.QUEUED, generation: 10 }))
     await second
+    // The second queued answer hands off too; let its read settle.
+    await settleTurn()
+    api.reads[3].resolve(admitted(1, { status: IngestionBatchStatus.QUEUED, generation: 10 }))
+    await settleTurn()
     expect(api.calls.filter((call) => call.op === 'load')).toEqual([
       { op: 'load', batchId: BATCH_ID, generation: 3, warningRevision: 7 },
       { op: 'load', batchId: BATCH_ID, generation: 9, warningRevision: 7 },
