@@ -38,12 +38,12 @@ Status legend: `pending` = startable now, `blocked` = gated by an upstream task,
 | Task | Title | Status | Owner agent (first round) | Commit |
 |---|---|---|---|---|
 | 123 | Normalize declared numeric blanks as null | **done** | Implementor (DeepSeek V4.1 Flash), Planner-specified | `39aa86aa` + `ee00500c` (rehearsal) |
-| 124 | Preserve null measures and observation counts through publication | blocked (by 123) | Implementor, Planner-specified | — |
-| 125 | Report structured numeric-blank diagnostics in batch status | blocked (by 124) | Implementor, Planner-specified | — |
-| 126 | Show numeric-blank notices from batch status | pending | Implementor (inline verify; no Planner) | — |
-| 127 | Query observed metrics and report coverage | blocked (by 124) | Implementor, Planner-specified | — |
-| 128 | Present metric coverage in charts, PNG and PDF | blocked (by 127) | Implementor, Planner addendum | — |
-| 129 | Requalify the null-aware B07 candidate | blocked (by 125, 126, 128) | Codex (verification) | — |
+| 124 | Preserve null measures and observation counts through publication | **done** | Implementor, Planner-specified | `a3c0b493` + `57998fab` + `aa729fec` (validation fixes) |
+| 125 | Report structured numeric-blank diagnostics in batch status | **done** | Implementor, Planner-specified | `ab366325` + `6adeb5a4` (shared seam) |
+| 126 | Show numeric-blank notices from batch status | **done** | Implementor (inline verify; no Planner) | `780dafad` |
+| 127 | Query observed metrics and report coverage | **done** | Implementor, Planner-specified | `064bd5a2` + `f351a495` (source-fact unit) |
+| 128 | Present metric coverage in charts, PNG and PDF | **done** | Implementor, Planner addendum | `ab4240c5` + `8cd9eac6` (contract alignment) |
+| 129 | Requalify the null-aware B07 candidate | **out of scope** — remains in `todo/`, not run this session | — | — |
 
 Commit column left blank intentionally; Planner is read-only and records commit identity
 only when a task lands.
@@ -473,5 +473,55 @@ No such consumer was found by the audit, so no Researcher round is scheduled now
 - Hand-off signatures for downstream tasks: `numeric_fields(processing)` and
   `is_blank_numeric(token, separator)` from `theiss/numeric_input.py` (125),
   `get_preprocessor(key, version)`, `processor_contract(key, version)` (124 wiring).
+
+— Tech Lead
+
+### 2026-11-15 — Tasks 124–128 DONE; 129 out of scope
+
+Validation round (`.ai/tmp/validate-123-128.md`) found 1 BLOCKER, 6 MAJOR and 3 MINOR.
+All were fixed and re-validated to **0 BLOCKER / 0 MAJOR**, with 5 minors recorded as
+accepted residuals (see below).
+
+| Task | Product commit | Follow-up fixes |
+|---|---|---|
+| 124 | `a3c0b493` | `57998fab` (merge invariant + legacy-tolerant mixed store), `aa729fec` (mypy gate, legacy partition, total validation) |
+| 125 | `ab366325` | `6adeb5a4` (single field resolution, predicate type honesty) |
+| 126 | `780dafad` | `e38123a6` (enum allowlist for the two new backend families) |
+| 127 | `064bd5a2` | `f351a495` (source-fact unit, total/disjoint coverage states, joint-sum construction test) |
+| 128 | `ab4240c5` | `8cd9eac6` (completeness against `applicable_facts`, `no_data` precedence) |
+
+Decisions taken during the fix round (supersede the earlier roadmap text where they differ):
+
+1. **Merge invariant.** A stored measure is `observed_count > 0 ? observation_sum : null`.
+   Two carried columns (`__mkobi_sum_<m>`, `__mkobi_observed_<m>`) make the result
+   partition-invariant; the count, never the sum's nullness, decides "unobserved" because
+   a Polars float `sum` over an all-null column returns `0.0`. Guarded by a five-partition
+   property test over `prepare_batch` → `merge_parts` → `aggregate_record`.
+2. **Mixed store is legacy-tolerant.** A legacy part contributes its value once and its
+   counts stay `null` ("not stated", distinct from `0`). `merge_parts` scans under an
+   explicit union schema so the aggregate is order-independent.
+3. **Blank predicate is `str | None` only**, enforced with `TypeError`; the dead float
+   branch added by 125 was deleted. `resolve_source_columns(processing, available)` in
+   `theiss/numeric_input.py` is the single source resolution for both the v2 processor and
+   the diagnostics. CRLF was proven non-reproducing and pinned by an LF-equivalence test.
+4. **Coverage unit is source facts** everywhere (`eligible_facts` == `observed_facts`).
+   Coverage states are total and disjoint; a covered store with an empty window reports
+   `no_data`, and only a legacy store / legacy-only window / window with no rows omits the
+   object. The renderer measures completeness against `applicable_facts`.
+
+Accepted residuals (documented, not fixed): scatter sentence mixes weeks with facts;
+a pre-`f351a495` API response renders stale coverage fields on the post-`8cd9eac6` card
+(no stored artifact affected); `observed_facts_between` and `_measure_coverage_available`
+remain lightly exercised; DONE yamls' `files:` sets under-declare legitimate companion
+files.
+
+Documentation: `38cdc36a` documents the processor versions and the
+v1→v2 data-invalidating reset/re-import runbook, the reserved `__mkobi_coverage` object,
+member blank-cell diagnostics, per-chart `metric_coverage`, the v2 export snapshot, and
+splits the managed-query contract into `docs/02-dashboards/dashboards-managed-query-api.md`.
+
+Open item for whoever picks up 129: `blank_evidence` materialises the member once more
+than before preparation (a throughput, not correctness, risk — re-measure it against the
+35-member inventory).
 
 — Tech Lead
