@@ -46,6 +46,9 @@ Status legend: `pending` = startable now, `blocked` = gated by an upstream task,
 | 129 | Requalify the null-aware B07 candidate | **out of scope** — remains in `todo/`, not run this session | — | — |
 | 130 | Keep missing selected ratings out of G11 coordinates | **done** | Implementor, Validator-reviewed | `5f13a729` + `b0756a93` (scoped coverage population) |
 | 131 | Present source facts and rating weeks separately | **done** | Implementor, Validator-reviewed | `739e9a8a` + `8c2ded29` (pluralisation and export proofs) |
+| 132 | Count G03 coverage over the comparable YTD window | **done** | Implementor, Validator-reviewed | `834f5c4e` |
+| 133 | Count G04 coverage in source facts across both weekly windows | **done** | Implementor, Validator-reviewed | `b340f966` |
+| 134 | Keep G11 measured_facts in the common source-fact unit | **done** | Implementor, Validator-reviewed | `b25e2e5b` |
 
 Commit column left blank intentionally; Planner is read-only and records commit identity
 only when a task lands.
@@ -570,5 +573,46 @@ Deferred / accepted residuals:
   selection vs OTHERS-pooling population asymmetry is not yet documented in the model.
 - Task yaml files move unchanged, so their `status:` field still reads `pending` in
   `done/`; the roadmap table and the commits are the authoritative record.
+
+— Tech Lead
+
+### 2026-11-16 — Tasks 132–134 DONE (one source-fact unit on every chart)
+
+These three close the residuals recorded after 130–131: the G03 window/census
+mismatch, the G04 week-vs-fact counting, and the G11 `measured_facts` unit drift.
+
+| Task | Commit | What landed |
+|---|---|---|
+| 132 | `834f5c4e` | `comparable_ytd_census` derives facts and observations from the **same** per-year cutoff predicate and emitted-market scope `comparable_ytd_totals` reduces; one bounded aggregate row, so coverage survives output-budget truncation; cutoff, leap-day rule, year metadata, selection and Others unchanged |
+| 133 | `b340f966` | `scatter_window_census` sums stored facts and observed counts over the **same current and prior ISO YTD windows** the weekly projection reads; rated weeks stay separate; threshold, comparable windows, ranking and Others unchanged |
+| 134 | `b25e2e5b` | `measured_facts` for G11 is the source-fact population behind **emitted** points (`0` when nothing is emitted); observed ratings, rated weeks and the drawable point count stay separate; model, service, TS mirror and API docs state one unit; no snapshot schema change |
+
+Validator verdict: **ship all three**. Final gates: backend selection 1466 passed /
+3 skipped; ruff clean; mypy clean (144 files); `tsc -b` exit 0; `fe-lint` clean;
+`fe-test` 1319 passed.
+
+Decisions recorded:
+
+1. **One unit, one window.** Every chart's three coverage counters are source facts over
+   the window its reduction actually reads. `measured_facts` is no longer a
+   reduction-input exception; it is the facts behind what was emitted.
+2. **Coverage survives truncation.** Both new censuses are single aggregate rows computed
+   before the budget branch, so a refused payload still states a true pair.
+3. **G03/G04 pair from shared predicates.** The census re-uses the totals/weekly window
+   construction rather than re-deriving it, so the two sides cannot drift.
+
+Deferred / accepted residuals:
+
+- **G03 ignores `category`, `advertisers` and `display_brands`** in both
+  `comparable_ytd_totals` and `comparable_ytd_census` — the pair is consistent, but a
+  filtered request is not honoured. Pre-existing, not introduced here; follow-up task.
+- An `OUTPUT_LIMIT` G03 can render `Complete: N of N facts observed` with
+  `returned_row_count == 0` — a recorded presentation choice, not a counting defect.
+- G03 now scans the comparable window twice (totals + census) — a performance note.
+- `_scatter_coverage` passes the same value for `scoped_population` and
+  `relevant_facts`; harmless duplication.
+- A concurrent participant's task-registry sync currently shows the `done/132..134`
+  files deleted and `todo/132..134` re-added in the worktree. The commits contain the
+  task moves; the churn is outside this batch's scope and was not reverted.
 
 — Tech Lead
