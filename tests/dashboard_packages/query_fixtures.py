@@ -152,6 +152,7 @@ def with_ratings(row: SourceRow, ratings: tuple[float, float, float, float]) -> 
 
 def observed_row(
     row: SourceRow, *, covered: tuple[str, ...] = MEASURES, blank: bool = False,
+    pair_sums: dict[tuple[str, str], tuple[float, float]] | None = None,
 ) -> dict[str, Any]:
     """Project one source row that carries the reserved coverage object.
 
@@ -163,7 +164,11 @@ def observed_row(
 
     The object states what the worker (task 124) stores: the eligible fact once,
     the per-measure observation count, and per raw/standard family the joint
-    count with its jointly observed sums.
+    count with the sums reduced over the *jointly* observed facts. A fact that
+    observed both members stores its own values as those sums by default.
+    ``pair_sums`` restates one family's ``(raw sum, standard sum)`` independently,
+    which is how a test states a joint sum that differs from the marginal measure
+    values a reduction could read instead.
     """
     stored = stored_row(row)
     metrics: dict[str, Any] = {}
@@ -171,6 +176,14 @@ def observed_row(
         metrics[measure] = stored["metrics"][measure] if measure in covered else None
     pairs: dict[str, Any] = {}
     for raw, standard in DURATION_FAMILIES:
+        family = (raw, standard)
+        if pair_sums and family in pair_sums:
+            pairs[f"{raw}__{standard}"] = {
+                "joint_observed": 1,
+                "raw_sum": pair_sums[family][0],
+                "standard_sum": pair_sums[family][1],
+            }
+            continue
         joint = raw in covered and standard in covered
         pairs[f"{raw}__{standard}"] = {
             "joint_observed": 1 if joint else 0,

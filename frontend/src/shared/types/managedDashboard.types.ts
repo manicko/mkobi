@@ -225,12 +225,15 @@ export interface ComparableYTD {
 /**
  * One chart measure's observation evidence.
  *
- * ``observed`` counts the facts that carried a numeric value, so a mixed bucket
- * keeps the sum of the values it has while stating how much of the bucket they
- * represent. ``available`` is true exactly when ``observed`` is positive; a
- * value that was not available is never a zero.
+ * The unit is the **source fact**, exactly the unit the stored
+ * ``__mkobi_coverage`` object uses: two source facts that land on the same chart
+ * key count twice, never once. ``observed`` is the number of source facts in the
+ * chart that carried a numeric value for this measure and is always a part of
+ * ``MeasureCoverage.observed_facts``. ``available`` is true exactly when
+ * ``observed`` is positive; a value that was not available is never a zero.
  */
 export interface MeasureCoverageValue {
+  /** Source facts that carried this measure. */
   observed: number
   available: boolean
 }
@@ -239,19 +242,46 @@ export interface MeasureCoverageValue {
  * One chart's per-measure observation coverage (API ``metric_coverage``).
  *
  * This is not ``CoverageMetadata``: that reports the observed eligible date
- * range. Here ``observed_facts`` and ``missing_dimension_facts`` count the facts
- * a chart read and the ones its own dimension does not retain, so a missing
- * numeric dimension (a blank duration) is reported rather than read as zero.
- * ``ratio_observed_weeks`` appears only where a calculation reports two week
- * counts; it is the number of observed weeks that also carried the selected
- * measure. ``unavailable_reason`` is ``NO_DATA`` when no fact observed the
- * measure at all. The object is absent for a legacy aggregate.
+ * range. All counts here are **source facts**, so "N of M facts observed" is
+ * `measures[m].observed` of `observed_facts`.
+ *
+ * Three states, mutually exclusive:
+ *
+ * - **legacy** - the aggregate states no coverage, so this object is absent
+ *   (never `null`); render the legacy payload unchanged.
+ * - **covered** - `strict` is `true`: the chart's store carries the reserved
+ *   coverage, so the counts are real.
+ * - **unavailable** - a covered chart whose selected measure no fact observed:
+ *   `unavailable_reason` is `NO_DATA` and the measure's `observed` is 0, while
+ *   `observed_facts` still states the population that was read. Do NOT fall
+ *   back to an older endpoint or legacy payload when the object is present with
+ *   `NO_DATA`; render the "no data" state instead.
+ *
+ * - `observed_facts` - the chart's source-fact population (every fact in the
+ *   chart's scope).
+ * - `applicable_facts` - the part of it the chart's own dimension renders.
+ * - `missing_dimension_facts` - the facts that dimension left out (e.g. a fact
+ *   whose duration is blank), reported rather than read as zero.
+ * - `measured_facts` - the facts the chart's reduction actually read.
+ * - `ratio_observed_weeks` - only for scatter charts: the weeks that carried
+ *   an observed rating (pair/rating denominators).
  */
 export interface MeasureCoverage {
+  /** Always `true` when the object is present; there is no other present state. */
+  strict: true
+  /** Source facts in the chart's scope: the denominator of "N of M facts". */
   observed_facts: number
+  /** Source facts the chart's own dimension renders. */
+  applicable_facts: number
+  /** Source facts the chart's reduction actually read. */
+  measured_facts: number
+  /** Source facts the chart's dimension could not place. */
   missing_dimension_facts: number
+  /** Weeks that carried an observed rating, on scatter charts only. */
   ratio_observed_weeks: number | null
+  /** Per selected measure, its source-fact observation count. */
   measures: Record<string, MeasureCoverageValue>
+  /** `NO_DATA` when no fact observed the selected measure. */
   unavailable_reason: DashboardQueryValueReason | null
 }
 

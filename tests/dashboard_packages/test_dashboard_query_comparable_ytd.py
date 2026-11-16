@@ -84,8 +84,14 @@ async def test_ytd_uses_full_eligible_cutoff_and_compares_observed_leap_windows(
         )
     assert response.status_code == 200, response.text
     scope_env.rank_spy.assert_not_awaited()
-    assert len(reads) == 4  # cutoff, bounded count and fetch, then audience coverage
+    # cutoff, bounded count and fetch, then audience coverage and the bounded
+    # source-fact census that states the chart's population in covered facts.
+    assert len(reads) == 5
     assert all(g03_graph in read.parameters for read in reads[:3])
+    # One aggregate row: it reads the stored coverage counts, never chart rows.
+    census = next(read for read in reads if "eligible_facts" in read.parameters)
+    assert "__mkobi_coverage" in census.parameters
+    assert census.transferred_rows == 1
 
     (chart,) = response.json()["charts"]
     assert chart["status"] == "complete"

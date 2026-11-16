@@ -15,7 +15,7 @@ average, a missing ISO week). See
 """
 
 from datetime import date
-from typing import Annotated, cast
+from typing import Annotated, Literal, cast
 from uuid import UUID
 
 from pydantic import (
@@ -363,13 +363,17 @@ class ComparableYTD(QueryContract):
 
 
 class MeasureCoverageValue(QueryContract):
-    """How many facts behind one chart observed one measure.
+    """How many source facts behind one chart observed one measure.
 
-    ``observed`` counts the contributing facts that carried a numeric value, so
-    a mixed bucket sums the values it does have while the count states how much
-    of the bucket they represent. ``available`` is true exactly when
-    ``observed`` is positive; a chart value that was not available is never
-    reported as a zero.
+    The unit is the **source fact**, exactly the unit task 124 stores in
+    ``__mkobi_coverage``: one physical aggregate ``eligible_facts`` counts once
+    and one ``measures[m].observed`` counts once. Two facts that land on the same
+    chart key therefore count twice, never once.
+
+    ``observed`` is the number of source facts in the chart that carried a
+    numeric value for the measure; it is always a part of ``observed_facts``.
+    ``available`` is true exactly when ``observed`` is positive, so a value that
+    was unavailable is never reported as a zero.
     """
 
     observed: int = Field(ge=0)
@@ -386,27 +390,63 @@ class MeasureCoverage(QueryContract):
     """Per-measure observation evidence attached beside one chart's values.
 
     This is deliberately separate from :class:`CoverageMetadata`, which reports
-    only the observed eligible *date range*. Here the measures name the facts
-    that produced the chart's bucket sums, so a client can tell an observed zero
-    (``value == 0`` with ``observed > 0``) from an all-missing scope (a null
-    evaluation whose ``unavailable_reason`` is ``NO_DATA``). Dates the chart's
-    bucket or segment dimension does not retain are counted in
-    ``missing_dimension_facts`` and excluded only from the calculations that
-    require them.
+    only the observed eligible *date range*. Its counts are all **source facts**
+    in the same unit as ``__mkobi_coverage``: two source facts in one chart
+    bucket count twice.
+
+    The three states are disjoint and total:
+
+    * **legacy** - the aggregate states no coverage, so a chart built from such
+      rows carries no object at all (the field is omitted, never sent as null).
+    * **covered** - ``strict`` is true: the chart's store carries the reserved
+      coverage, so the counts below are real.
+    * **unavailable** - a covered chart whose selected measure no fact observed:
+      ``unavailable_reason`` is ``NO_DATA`` and the measure's ``observed`` is 0,
+      while ``observed_facts`` still states the population the chart read. A zero
+      population is exactly what this reason describes.
+
+    ``observed_facts`` is the chart's source-fact population,
+    ``applicable_facts`` the part the chart's own dimension renders in a row
+    (a fact without a duration cannot be a duration segment),
+    ``missing_dimension_facts`` the facts that dimension left out, and
+    ``measured_facts`` the facts the chart's reduction actually read. An empty
+    ``applicable_facts`` with a positive ``missing_dimension_facts`` is the
+    explicit state of a chart whose dimension placed none of its facts; there
+    ``observed_facts`` is that excluded population, so the measure is reported
+    as unavailable rather than as a zero. Otherwise
+    ``observed_facts = applicable_facts + missing_dimension_facts`` holds, and
+    ``measured_facts <= applicable_facts``.
 
     ``ratio_observed_weeks`` appears only where a calculation reports two week
     counts: it is the number of observed weeks that also carried the selected
-    measure, while ``observed_facts`` is every observed week.
+    measure, while ``observed_facts`` is every source fact.
     """
 
+    strict: Literal[True] = True
     observed_facts: int = Field(ge=0)
+    applicable_facts: int = Field(ge=0)
+    measured_facts: int = Field(ge=0)
     missing_dimension_facts: int = Field(default=0, ge=0)
     ratio_observed_weeks: int | None = Field(default=None, ge=0)
     measures: dict[str, MeasureCoverageValue] = Field(default_factory=dict)
     unavailable_reason: DashboardQueryValueReason | None = None
 
     @model_validator(mode="after")
-    def observed_within_facts(self) -> "MeasureCoverage":
+    def counts_share_one_population(self) -> "MeasureCoverage":
+        excluded_only = (
+            self.applicable_facts == 0 and self.missing_dimension_facts > 0
+        )
+        if excluded_only:
+            if self.observed_facts != self.missing_dimension_facts:
+                raise ValueError(
+                    "A chart with no applicable fact states only its excluded facts"
+                )
+        elif self.applicable_facts + self.missing_dimension_facts != self.observed_facts:
+            raise ValueError(
+                "Applicable and missing-dimension facts must sum to the observed facts"
+            )
+        if self.measured_facts > self.applicable_facts:
+            raise ValueError("Measured facts exceed the applicable facts")
         for measure in self.measures.values():
             if measure.observed > self.observed_facts:
                 raise ValueError("An observed measure count exceeds the observed facts")

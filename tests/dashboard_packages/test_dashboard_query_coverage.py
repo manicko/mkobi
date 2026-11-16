@@ -156,7 +156,14 @@ async def test_all_missing_scope_is_unavailable_with_no_data(covered_env: _Cover
 # --- Incomplete coverage ----------------------------------------------------
 
 async def test_incomplete_bucket_sums_observed_and_reports_coverage(covered_env: _Covered):
-    """A mixed bucket keeps the observed sum and states how many facts it covers."""
+    """A mixed bucket keeps the observed sum and states how many source facts it covers.
+
+    The chart reads three source facts and one ``(2026, brand:A)`` key. Every
+    count beside the chart is a **source-fact** count, so the chart-wide
+    denominator is 3 and the numerator is 2: only B's fact is missing
+    ``RtgPerSum``. A bucket count would report 2 of 2 and state a ratio the
+    backend never computed.
+    """
     rows = [
         fx.observed_row(fx.CURRENT_ROWS[0]),
         fx.observed_row(fx.CURRENT_ROWS[1], covered=("StandRtgPerSum",)),
@@ -166,17 +173,95 @@ async def test_incomplete_bucket_sums_observed_and_reports_coverage(covered_env:
     chart = _chart(response, covered_env, "G01")
     values = {(row.key["year"], row.key["group"]): row.values["value"].value
               for row in chart.rows}
-    # A observed RtgPerSum on one of its two facts -> 100, not a partial guess.
+    # A holds two source facts, of which one observed RtgPerSum -> 100.
     assert values[(CURRENT_YEAR, "brand:A")] == 100.0
     assert values[(CURRENT_YEAR, "brand:B")] == 250.0
     coverage = chart.metric_coverage
     assert coverage is not None
-    # Two buckets were read: A (one of its two facts observed) and the pooled
-    # OTHERS group with B's fact, whose observed RtgPerSum is exactly 0.
-    assert (coverage.observed_facts, coverage.measures["RtgPerSum"].observed) == (2, 2)
+    # Three source facts were read, two of them carried RtgPerSum.
+    assert coverage.observed_facts == 3
+    assert coverage.measures["RtgPerSum"].observed == 2
+    assert coverage.unavailable_reason is None
+
+
+async def test_one_bucket_with_several_source_facts_counts_every_fact(covered_env: _Covered):
+    """A single ``(year, group)`` key read from two source facts reports two.
+
+    Task 124 stores ``eligible_facts`` and ``measures[m].observed`` as
+    *source-fact* counts inside one stored row, so the chart-scope totals are the
+    sums of those counts over its buckets. Both A facts land on the single key
+    ``(2026, brand:A)``; the chart must report the two source facts, never one
+    bucket.
+    """
+    a_first = fx.with_ratings(fx.CURRENT_ROWS[0], (100.0, 50.0, 300.0, 90.0))
+    a_second = fx.with_ratings(fx.CURRENT_ROWS[1], (250.0, 150.0, 200.0, 140.0))
+    rows = [fx.observed_row(a_first), fx.observed_row(a_second)]
+    response = await _query(covered_env, rows=rows, chart_ids=[covered_env.chart("G01")])
+    chart = _chart(response, covered_env, "G01")
+    (row,) = [row for row in chart.rows if row.key["group"] == "brand:A"]
+    assert row.values["value"].value == 350.0
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    assert coverage.observed_facts == 2
+    assert coverage.measures["RtgPerSum"].observed == 2
 
 
 # --- Jointly observed duration ratio ----------------------------------------
+
+async def test_source_fact_denominator_includes_unobserved_facts(covered_env: _Covered):
+    """``observed_facts`` is the source-fact population, not its observed part.
+
+    A holds two facts, one of which never observed ``RtgPerSum``; B holds the
+    third fact and does observe it. The two counts must therefore differ, which
+    is only possible when both are measured on the same unit: 3 facts in the
+    chart's scope, 2 of which carried the measure. A bucket count would collapse
+    A's two facts into one and report 2 and 2.
+    """
+    rows = [
+        fx.observed_row(fx.CURRENT_ROWS[0]),
+        fx.observed_row(fx.CURRENT_ROWS[1], covered=("StandRtgPerSum",)),
+        fx.observed_row(fx.CURRENT_ROWS[2]),
+    ]
+    response = await _query(covered_env, rows=rows, chart_ids=[covered_env.chart("G01")])
+    coverage = _chart(response, covered_env, "G01").metric_coverage
+    assert coverage is not None
+    assert coverage.measures["RtgPerSum"].observed == 2
+    assert coverage.observed_facts == 3
+    assert coverage.observed_facts > coverage.measures["RtgPerSum"].observed
+
+
+async def test_duration_average_reads_the_joint_pair_sums(covered_env: _Covered):
+    """The ratio reads the stored pair sums, not the marginal measure values.
+
+    A holds two facts on one key. The first observed only the standard member
+    and the second only the raw member, so the stored marginal sums are raw 150
+    and standard 50 while the jointly observed sums are the stored pair's own
+    ``raw_sum = 40`` and ``standard_sum = 10``. The fixture states those pair
+    sums explicitly so they *differ* from every marginal value: a reduction that
+    summed ``metrics[...]`` would return ``20 * 50 / 150`` while the pair-based
+    rule returns ``20 * 10 / 40``.
+    """
+    rows = [
+        fx.observed_row(fx.CURRENT_ROWS[0], covered=("StandRtgPerSum",)),
+        fx.observed_row(fx.CURRENT_ROWS[1], covered=("RtgPerSum",)),
+        fx.observed_row(
+            fx.CURRENT_ROWS[2],
+            pair_sums={("RtgPerSum", "StandRtgPerSum"): (40.0, 10.0)},
+        ),
+    ]
+    response = await _query(covered_env, rows=rows, profile_year=CURRENT_YEAR,
+                            chart_ids=[covered_env.chart("G05")])
+    chart = _chart(response, covered_env, "G05")
+    averages = {annotation.key: annotation.value for annotation in chart.annotations}
+    # A's own pair sums are empty, so only the explicitly paired B fact decides:
+    # 20 * 10 / 40 = 5, never 20 * 50 / 150 = 6.67.
+    assert averages["brand:B"].value == pytest.approx(5.0)
+    assert averages["brand:B"].value != pytest.approx(20.0 * 50.0 / 150.0)
+    # A's marginal sums are readable but its joint sum is empty: unavailable
+    # with the unchanged zero-denominator rule, not an average of marginal data.
+    assert averages["brand:A"].value is None
+    assert averages["brand:A"].reason == DashboardQueryValueReason.ZERO_DENOMINATOR
+
 
 async def test_jointly_observed_pair_drives_the_average(covered_env: _Covered):
     """The duration average reads only facts that observed both family members."""
@@ -242,10 +327,13 @@ async def test_missing_duration_keeps_the_fact_for_other_charts(covered_env: _Co
     }
     coverage = profile.metric_coverage
     assert coverage is not None
-    # The profile renders one row per group, so its observation is the chart's
-    # own dimension: A's two durations were read, and B's fact, whose duration
-    # is missing, is reported instead of being a zero segment.
-    assert coverage.observed_facts == 2
+    # The population is the three source facts the scope read; the duration
+    # dimension places A's two and reports B's fact as the one it cannot place,
+    # instead of reading the missing duration as a zero segment. B's fact stays
+    # eligible for the annual chart above.
+    assert coverage.observed_facts == 3
+    assert coverage.applicable_facts == 2
+    assert coverage.measured_facts == 2
     assert coverage.missing_dimension_facts == 1
     assert coverage.measures["RtgPerSum"].observed == 2
 
@@ -280,9 +368,9 @@ async def test_observed_zero_week_and_missing_week_are_distinguished(covered_env
     assert points["brand:A"].aww == pytest.approx(75.0)
     coverage = chart.metric_coverage
     assert coverage is not None
-    # Week counts are facts here: A and B each have one observed week in this
-    # year, so three facts were read, two of which carried RtgPerSum (A's zero
-    # week and A's 150 week).
+    # The chart plots one point per entity, and the measure is observed on the
+    # weeks that carried it: A's zero week and A's 150 week are two observations
+    # of three source facts, while B's observed week never carried the measure.
     assert coverage.observed_facts == 3
     assert coverage.ratio_observed_weeks == 2
     assert coverage.measures["RtgPerSum"].observed == 2
@@ -303,12 +391,96 @@ async def test_serialized_chart_carries_metric_coverage_keys(covered_env: _Cover
     (chart,) = response.model_dump(mode="json")["charts"]
     coverage = chart["metric_coverage"]
     assert coverage == {
+        "strict": True,
         "observed_facts": 3,
+        "applicable_facts": 3,
+        "measured_facts": 3,
         "missing_dimension_facts": 0,
         "ratio_observed_weeks": None,
         "measures": {"RtgPerSum": {"observed": 3, "available": True}},
         "unavailable_reason": None,
     }
+
+
+async def test_legacy_rows_outside_the_window_do_not_cover_it(covered_env: _Covered):
+    """A window holding only legacy rows is not covered, even beside covered ones.
+
+    The store holds covered 2026 rows and legacy 2025 rows. The 2025 window reads
+    only the legacy rows, so the chart has no observation evidence and keeps the
+    legacy payload: the covered rows outside the window cannot vouch for it.
+    """
+    rows = [fx.observed_row(current) for current in fx.CURRENT_ROWS]
+    await fx.seed_observed(covered_env.maker, covered_env.result, rows)
+    await fx.seed_observed(
+        covered_env.maker, covered_env.result,
+        [fx.stored_row(prior) for prior in fx.PRIOR_ROWS],
+    )
+    request = fx.scoped_request(
+        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]),
+        date_interval={"start": "2025-01-01", "end": "2025-12-31"},
+        chart_ids=[covered_env.chart("G01")],
+    )
+    response = await covered_env.service.query(covered_env.result.dashboard_id, request)
+    (chart,) = response.model_dump(mode="json")["charts"]
+    assert "metric_coverage" not in chart
+
+
+async def test_empty_window_over_a_covered_store_reports_covered(covered_env: _Covered):
+    """A covered store reports the chart from its coverage prefix.
+
+    The store's 2026 profile rows all carry coverage, while the 2030 window reads
+    none of them. ``observed_facts`` is the population that window read, which
+    is zero, so this is exactly the ``NO_DATA`` state the reason describes: the
+    chart is covered (``strict``) and its measure was never observed.
+    """
+    rows = [fx.observed_row(current) for current in fx.CURRENT_ROWS]
+    response = await _query(covered_env, rows=rows, date_interval={
+        "start": "2030-01-01", "end": "2030-12-31",
+    }, chart_ids=[covered_env.chart("G01")])
+    chart = _chart(response, covered_env, "G01")
+    assert chart.status == DashboardQueryRowStatus.EMPTY
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    assert coverage.strict is True
+    assert coverage.observed_facts == 0
+    assert coverage.measures["RtgPerSum"].observed == 0
+    assert coverage.measures["RtgPerSum"].available is False
+    assert coverage.unavailable_reason == DashboardQueryValueReason.NO_DATA
+
+
+async def test_empty_window_over_legacy_rows_is_not_covered(covered_env: _Covered):
+    """A window whose only rows are legacy must never be reported as covered.
+
+    The chart itself observes nothing, and the store's rows in the window carry
+    no reserved object, so there is no observation evidence at all: the payload
+    keeps the legacy shape and omits ``metric_coverage`` entirely. A scope with
+    no rows whatsoever is the other, explicit state: it is not legacy either.
+    """
+    await fx.seed_bases(covered_env.maker, covered_env.result)
+    request = fx.scoped_request(
+        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]),
+        date_interval={"start": "2030-01-01", "end": "2030-12-31"},
+        chart_ids=[covered_env.chart("G01")],
+    )
+    response = await covered_env.service.query(covered_env.result.dashboard_id, request)
+    (chart,) = response.model_dump(mode="json")["charts"]
+    assert chart["status"] == "empty"
+    assert "metric_coverage" not in chart
+
+
+async def test_scope_with_no_rows_at_all_is_a_distinct_state(covered_env: _Covered):
+    """A window with no stored row is neither evidence of coverage nor legacy.
+
+    Nothing was read, so nothing can be claimed: the chart keeps the legacy
+    payload (no ``metric_coverage``) rather than asserting a covered store from
+    an empty census where ``0 == 0`` would otherwise look conclusive.
+    """
+    response = await _query(covered_env, date_interval={
+        "start": "2030-01-01", "end": "2030-12-31",
+    }, chart_ids=[covered_env.chart("G01")])
+    (chart,) = response.model_dump(mode="json")["charts"]
+    assert chart["status"] == "empty"
+    assert "metric_coverage" not in chart
 
 
 async def test_legacy_store_omits_metric_coverage_and_keeps_legacy_values(covered_env: _Covered):
@@ -349,19 +521,6 @@ async def test_legacy_store_omits_metric_coverage_and_keeps_legacy_values(covere
     assert shares[(2025, "brand:A")] == pytest.approx(0.4)
     assert shares[(2025, "brand:B")] == pytest.approx(0.6)
     assert shares[(CURRENT_YEAR, "brand:A")] == pytest.approx(0.5)
-
-
-async def test_unrequested_chart_shapes_are_unchanged(covered_env: _Covered):
-    """An empty chart keeps its exact empty payload and still reports coverage."""
-    rows = [fx.observed_row(current) for current in fx.CURRENT_ROWS]
-    response = await _query(covered_env, rows=rows, date_interval={
-        "start": "2030-01-01", "end": "2030-12-31",
-    }, chart_ids=[covered_env.chart("G01")])
-    chart = _chart(response, covered_env, "G01")
-    assert chart.status == DashboardQueryRowStatus.EMPTY
-    assert chart.metric_coverage is not None
-    assert chart.metric_coverage.observed_facts == 0
-    assert chart.metric_coverage.unavailable_reason == DashboardQueryValueReason.NO_DATA
 
 
 def test_query_request_still_validates_without_coverage(covered_env: _Covered):

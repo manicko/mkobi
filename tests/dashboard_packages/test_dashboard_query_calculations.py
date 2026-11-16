@@ -781,11 +781,18 @@ async def test_refused_chart_counts_without_data_transfer_or_auxiliary_reads(man
     assert not (chart.groups or chart.rows or chart.comparisons or chart.annotations or chart.scatter_points or chart.scatter_summaries)
     assert chart.scope.weekly_periods == []
     # The marked resource ranks entities first, then one count and one coverage read.
-    assert len(reads) == 3
+    expected_reads = 4 if code == "G03" else 3
+    assert len(reads) == expected_reads
     assert reads[1].sql.lower().startswith("select count(*)")
     assert "ORDER BY" not in reads[1].sql and reads[1].limit() is None
     assert reads[1].transferred_rows == reads[2].transferred_rows == 1
-    assert "min(" in reads[2].sql and "max(" in reads[2].sql
+    if code == "G03":
+        # The refused G03 states its exact population with one aggregate census.
+        census = next(read for read in reads if "eligible_facts" in read.parameters)
+        assert "__mkobi_coverage" in census.parameters
+        assert census.transferred_rows == 1
+    else:
+        assert "min(" in reads[2].sql and "max(" in reads[2].sql
 
 
 @pytest.mark.parametrize("code,count", [("G01", 2), ("G02", 2), ("G05", 3)])

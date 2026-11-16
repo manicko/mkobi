@@ -106,7 +106,12 @@ class ObservedMeasure:
 
 @dataclass(frozen=True)
 class ObservedBucket:
-    """One display bucket: its eligible facts and its observation evidence."""
+    """One display bucket: its source-fact population and its observation.
+
+    ``facts`` counts **source facts**, not buckets: it is the sum of the stored
+    ``eligible_facts`` of the rows folded into this bucket, so two facts in one
+    chart key count twice.
+    """
 
     facts: int
     available: bool
@@ -114,8 +119,15 @@ class ObservedBucket:
 
     @property
     def legacy(self) -> bool:
-        """Whether any contributing fact predates stored coverage."""
-        return not self.available or self.measure.legacy
+        """Whether the bucket states no coverage at all."""
+        return not self.available
+
+    @property
+    def measured(self) -> int:
+        """Source facts this bucket's reduction actually read."""
+        if self.available:
+            return self.facts
+        return 0 if self.measure.value is None else 1
 
 
 @dataclass(frozen=True)
@@ -252,6 +264,18 @@ class DashboardQueryRepository:
             else_=literal(0),
         )
         return value, observed
+
+    @staticmethod
+    def _row_fact_count() -> Any:
+        """The source facts one stored row stands for, or NULL when it is legacy.
+
+        ``__mkobi_coverage.eligible_facts`` is the worker's own source-fact count
+        for the group it aggregated, so summing it over a chart's rows is the
+        chart's population in the same unit as ``measures[m].observed``. A row
+        stored before coverage existed states no population at all (SQL NULL),
+        which keeps its legacy arithmetic untouched.
+        """
+        return cast(Model.metrics[COVERAGE_KEY]["eligible_facts"].astext, Integer)
 
     @staticmethod
     def _segment_value(key: str) -> Any:
@@ -422,7 +446,10 @@ class DashboardQueryRepository:
         _value, observed = self._measure_observation(scope.measure)
         typed = self._filtered_relation(
             graph_id, dashboard_id, scope,
-            extra_columns={"measure_observed": observed},
+            extra_columns={
+                "measure_observed": observed,
+                "fact_count": self._row_fact_count(),
+            },
         )
         return (
             select(
@@ -431,6 +458,7 @@ class DashboardQueryRepository:
                 typed.c.group_value.label("group_value"),
                 func.sum(typed.c.measure_value).label("total"),
                 func.sum(typed.c.measure_observed).label("observed_facts"),
+                func.sum(typed.c.fact_count).label("bucket_facts"),
                 func.bool_or(typed.c.row_covered).label("covered"),
             )
             .group_by(
@@ -448,13 +476,17 @@ class DashboardQueryRepository:
         _value, observed = self._measure_observation(scope.measure)
         typed = self._filtered_relation(
             graph_id, dashboard_id, scope,
-            extra_columns={"measure_observed": observed},
+            extra_columns={
+                "measure_observed": observed,
+                "fact_count": self._row_fact_count(),
+            },
         )
         return (
             select(
                 extract("year", typed.c.typed_date).label("year"),
                 func.sum(typed.c.measure_value).label("year_total"),
                 func.sum(typed.c.measure_observed).label("year_observed"),
+                func.sum(typed.c.fact_count).label("year_facts"),
                 func.bool_or(typed.c.row_covered).label("covered"),
             )
             .group_by(extract("year", typed.c.typed_date))
@@ -551,8 +583,9 @@ class DashboardQueryRepository:
                     _measure_total(r.total), _measure_total(r.year_total),
                 ),
                 coverage=_observed_bucket(r),
-                denominator=_observed_bucket(r, observed="year_observed",
-                                             value="year_total"),
+                denominator=_observed_bucket(
+                    r, observed="year_observed", value="year_total", facts="bucket_facts",
+                ),
             )
             for r in rows
         ]
@@ -614,7 +647,10 @@ class DashboardQueryRepository:
         _value, observed = self._measure_observation(scope.measure)
         typed = self._filtered_relation(
             graph_id, dashboard_id, scope,
-            extra_columns={"measure_observed": observed},
+            extra_columns={
+                "measure_observed": observed,
+                "fact_count": self._row_fact_count(),
+            },
         )
         iso_year = extract("isoyear", typed.c.typed_date)
         iso_week = extract("week", typed.c.typed_date)
@@ -625,6 +661,7 @@ class DashboardQueryRepository:
                 typed.c.group_value.label("group_value"),
                 func.sum(typed.c.measure_value).label("total"),
                 func.sum(typed.c.measure_observed).label("observed_facts"),
+                func.sum(typed.c.fact_count).label("bucket_facts"),
                 func.bool_or(typed.c.row_covered).label("covered"),
             )
             .group_by(iso_year, iso_week, typed.c.group_kind, typed.c.group_value)
@@ -721,6 +758,7 @@ class DashboardQueryRepository:
             extra_columns={
                 "segment": self._segment_value(segment_key),
                 "measure_observed": observed,
+                "fact_count": self._row_fact_count(),
             },
         )
         grouped = (
@@ -730,6 +768,7 @@ class DashboardQueryRepository:
                 cast(typed.c.segment, Model.dims[_BRAND].astext.type).label("segment"),
                 func.sum(typed.c.measure_value).label("segment_total"),
                 func.sum(typed.c.measure_observed).label("observed_facts"),
+                func.sum(typed.c.fact_count).label("bucket_facts"),
                 func.bool_or(typed.c.row_covered).label("covered"),
             )
             .where(typed.c.segment.is_not(None))
@@ -742,6 +781,7 @@ class DashboardQueryRepository:
                 typed.c.group_value.label("group_value"),
                 func.sum(typed.c.measure_value).label("group_total"),
                 func.sum(typed.c.measure_observed).label("observed_facts"),
+                func.sum(typed.c.fact_count).label("bucket_facts"),
                 func.bool_or(typed.c.row_covered).label("covered"),
             )
             .where(typed.c.segment.is_not(None))
@@ -755,9 +795,11 @@ class DashboardQueryRepository:
                 grouped.c.segment,
                 grouped.c.segment_total,
                 grouped.c.observed_facts,
+                grouped.c.bucket_facts,
                 grouped.c.covered,
                 totals.c.group_total,
                 totals.c.observed_facts.label("group_observed"),
+                totals.c.bucket_facts.label("group_facts"),
                 totals.c.covered.label("group_covered"),
             )
             .select_from(
@@ -787,7 +829,7 @@ class DashboardQueryRepository:
                 coverage=_observed_bucket(r, value="segment_total"),
                 group=_observed_bucket(
                     r, observed="group_observed", value="group_total",
-                    covered="group_covered",
+                    covered="group_covered", facts="group_facts",
                 ),
             )
             for r in rows
@@ -801,29 +843,43 @@ class DashboardQueryRepository:
         segment_key: str,
         db: AsyncSession,
     ) -> dict[tuple[str, str | None], int]:
-        """Eligible facts per display group the segment reduction leaves out.
+        """Source facts per display group that its segment dimension cannot place.
 
-        A profile chart groups by a dimension the retained base may not carry (a
-        blank numeric source cell becomes a missing duration). Such a fact still
-        counts for every chart that does not group by that dimension, so it is
-        reported here instead of being read as a zero segment.
+        A group that renders at least one segment still renders the fact, because
+        the fact belongs to the group; only a group with no segment at all is
+        genuinely unable to place its facts, and those facts are reported here
+        instead of being read as a zero segment. The count is the same source
+        fact as every other coverage count.
         """
         if segment_key not in _PROFILE_SEGMENT_KEYS:
             raise ValueError(f"Unsupported segment key: {segment_key}")
         typed = self._filtered_relation(
             graph_id, dashboard_id, scope,
-            extra_columns={"segment": self._segment_value(segment_key)},
+            extra_columns={
+                "segment": self._segment_value(segment_key),
+                "fact_count": self._row_fact_count(),
+            },
         )
+        segmented = func.count().filter(typed.c.segment.is_not(None))
         rows = await db.execute(
             select(
                 typed.c.group_kind.label("group_kind"),
                 typed.c.group_value.label("group_value"),
-                func.count().label("missing_facts"),
+                func.sum(
+                    case(
+                        (typed.c.segment.is_(None), typed.c.fact_count),
+                        else_=literal(0),
+                    ),
+                ).label("missing_facts"),
+                segmented.label("rendered_segments"),
             )
-            .where(typed.c.segment.is_(None))
             .group_by(typed.c.group_kind, typed.c.group_value)
         )
-        return {(r.group_kind, r.group_value): int(r.missing_facts) for r in rows}
+        return {
+            (r.group_kind, r.group_value): int(r.missing_facts or 0)
+            for r in rows
+            if int(r.missing_facts or 0) > 0 and int(r.rendered_segments) == 0
+        }
 
     async def duration_family_totals(
         self,
@@ -866,6 +922,7 @@ class DashboardQueryRepository:
                 cast(pair["raw_sum"].astext, Float).label("joint_raw"),
                 cast(pair["standard_sum"].astext, Float).label("joint_standard"),
                 cast(Model.dims[_DURATION].astext, Float).label("duration"),
+                self._row_fact_count().label("fact_count"),
                 Model.metrics[COVERAGE_KEY].is_not(None).label("covered"),
             )
             .where(*self.row_conditions(graph_id, dashboard_id, scope))
@@ -883,10 +940,12 @@ class DashboardQueryRepository:
                     func.sum(typed.c.joint_observed).label("joint_observed"),
                     func.sum(typed.c.joint_raw).label("joint_raw"),
                     func.sum(typed.c.joint_standard).label("joint_standard"),
-                    func.count().label("facts"),
+                    func.sum(typed.c.fact_count).label("facts"),
                     # A fact the family's own numeric dimension does not carry
                     # (a blank duration) is excluded from this ratio only.
-                    func.count().filter(typed.c.duration.is_(None)).label("missing_dimension"),
+                    func.sum(
+                        case((typed.c.duration.is_(None), typed.c.fact_count), else_=literal(0)),
+                    ).label("missing_dimension"),
                     func.bool_or(typed.c.covered).label("covered"),
                 )
                 .group_by(typed.c.group_kind, typed.c.group_value)
@@ -906,8 +965,8 @@ class DashboardQueryRepository:
                 joint_facts=_covered_count(r.joint_observed),
                 joint_raw=_measure_total(r.joint_raw),
                 joint_standard=_measure_total(r.joint_standard),
-                facts=int(r.facts),
-                missing_dimension_facts=int(r.missing_dimension),
+                facts=_covered_count(r.facts),
+                missing_dimension_facts=_covered_count(r.missing_dimension),
             )
             for r in rows
         }
@@ -924,40 +983,77 @@ class DashboardQueryRepository:
         )
         return int(year) if year is not None else None
 
-    async def observed_facts_between(
+    async def scope_census(
         self, graph_id: UUID, dashboard_id: UUID,
         date_start: date | None, date_end: date | None, db: AsyncSession,
-    ) -> tuple[int, int]:
-        """Count (eligible facts, covered facts) over the given stored dates.
+    ) -> tuple[int, int, bool]:
+        """The chart scope's source-fact population and its coverage state.
 
-        This is the provenance of a chart that observed nothing: a store whose
-        facts all carry coverage is a null-aware store reporting an empty scope,
-        while a store without the reserved object is a legacy aggregate whose
-        chart keeps exactly the legacy payload.
+        Returns ``(facts, covered_facts, store_covered)`` where ``facts`` is the
+        source-fact population of the rows in the window (the stored
+        ``eligible_facts``, the same unit as every chart count), ``covered_facts``
+        the part of it carried by rows that state coverage, and
+        ``store_covered`` whether the store holds any covered row at all.
+
+        The third value is what makes the states total. A window with no stored
+        row is **legacy** (nothing was read, so nothing can be claimed) even
+        though ``0 == 0`` would otherwise look like complete coverage; a window
+        whose rows are all legacy is legacy too; a covered store yields a
+        covered chart even when the window itself reads no row.
         """
         conditions: list[Any] = [
             Model.dashboard_id == dashboard_id,
             Model.graph_id == graph_id,
         ]
+        typed_day = self._typed_date()
         if date_start is not None:
             start: Any = (
                 cast(literal(date_start.isoformat()), Date)
                 if date_start in (date.min, date.max) else date_start
             )
-            conditions.append(self._typed_date() >= start)
+            conditions.append(typed_day >= start)
         if date_end is not None:
             end: Any = (
                 cast(literal(date_end.isoformat()), Date)
                 if date_end in (date.min, date.max) else date_end
             )
-            conditions.append(self._typed_date() <= end)
+            conditions.append(typed_day <= end)
+        covered = Model.metrics[COVERAGE_KEY].is_not(None)
         row = (await db.execute(
             select(
-                func.count().label("facts"),
-                func.count().filter(Model.metrics[COVERAGE_KEY].is_not(None)).label("covered"),
+                func.sum(self._row_fact_count()).label("facts"),
+                func.sum(
+                    case((covered, self._row_fact_count()), else_=literal(0)),
+                ).label("covered_facts"),
+                func.count().label("rows"),
             ).where(*conditions)
         )).one()
-        return int(row.facts), int(row.covered)
+        covered_rows = (
+            int(row.covered_facts or 0) > 0
+            if int(row.rows or 0) > 0
+            else await self._graph_is_covered(dashboard_id, graph_id, db)
+        )
+        return (int(row.facts or 0), int(row.covered_facts or 0), covered_rows)
+
+    async def _graph_is_covered(
+        self, dashboard_id: UUID, graph_id: UUID, db: AsyncSession,
+    ) -> bool:
+        """Whether the graph holds at least one row that states coverage.
+
+        Only a store whose rows all predate the reserved object is legacy, so a
+        single covered row is enough to keep the null-aware contract for an
+        empty window while a fully legacy store keeps its legacy payload.
+        """
+        found = await db.scalar(
+            select(literal(1)).select_from(Model)
+            .where(
+                Model.dashboard_id == dashboard_id,
+                Model.graph_id == graph_id,
+                Model.metrics[COVERAGE_KEY].is_not(None),
+            )
+            .limit(1)
+        )
+        return found is not None
 
     # --- Contextual options -------------------------------------------------
 
@@ -1023,7 +1119,7 @@ class DashboardQueryRepository:
 
     async def profile_scatter(
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope, budget: int, db: AsyncSession,
-    ) -> tuple[int, tuple[int, float, int], list[tuple[str, float, int, int]]]:
+    ) -> tuple[int, tuple[int, float, int], list[tuple[str, float, int, int, int]]]:
         """Return visible count, market (entities, rating, weeks), and bounded points.
 
         An observed airing week is an eligible fact group's ISO year/week, even
@@ -1046,6 +1142,7 @@ class DashboardQueryRepository:
                 extract("week", day).label("iso_week"),
                 self._measure_value(scope.measure).label("rating"),
                 observed.label("rating_observed"),
+                self._row_fact_count().label("fact_count"),
                 (Model.metrics[COVERAGE_KEY].is_not(None)).label("row_covered"),
             )
             .where(*self.row_conditions(graph_id, dashboard_id, scope))
@@ -1057,6 +1154,12 @@ class DashboardQueryRepository:
                 func.sum(facts.c.rating).label("week_rating"),
                 func.sum(facts.c.rating_observed).label("week_rating_observed"),
                 func.bool_or(facts.c.row_covered).label("week_covered"),
+                func.sum(
+                    case(
+                        (facts.c.rating_observed > 0, facts.c.fact_count),
+                        else_=literal(0),
+                    ),
+                ).label("week_rated_facts"),
             )
             .where(facts.c.entity.is_not(None))
             .group_by(facts.c.entity, facts.c.iso_year, facts.c.iso_week)
@@ -1085,6 +1188,9 @@ class DashboardQueryRepository:
                         else_=literal(0),
                     )
                 ).label("rating_weeks"),
+                # The source facts behind those weeks: a week may hold several
+                # facts, and the measure's observation count is in facts.
+                func.sum(weeks.c.week_rated_facts).label("rating_facts"),
             )
             .group_by(weeks.c.entity)
             .subquery()
@@ -1108,10 +1214,11 @@ class DashboardQueryRepository:
         rows = (await db.execute(select(entities).where(visible).limit(budget))).all()
         if len(rows) != count:
             raise RuntimeError("Managed profile scatter count changed inside its snapshot")
-        points: list[tuple[str, float, int, int]] = [
+        points: list[tuple[str, float, int, int, int]] = [
             (
                 str(row.entity), float(row.total_rating),
                 int(row.observed_weeks), int(row.rating_weeks),
+                0 if row.rating_facts is None else int(row.rating_facts),
             )
             for row in rows
         ]
@@ -1156,7 +1263,10 @@ class DashboardQueryRepository:
         _value, observed = self._measure_observation(scope.measure)
         typed = self._filtered_relation(
             graph_id, dashboard_id, scope,
-            extra_columns={"measure_observed": observed},
+            extra_columns={
+                "measure_observed": observed,
+                "fact_count": self._row_fact_count(),
+            },
         )
         iso_week = extract("week", typed.c.typed_date)
         rows = (
@@ -1167,6 +1277,7 @@ class DashboardQueryRepository:
                     iso_week.label("iso_week"),
                     func.sum(typed.c.measure_value).label("week_total"),
                     func.sum(typed.c.measure_observed).label("observed_facts"),
+                    func.sum(typed.c.fact_count).label("bucket_facts"),
                     func.bool_or(typed.c.row_covered).label("covered"),
                 )
                 .where(self._scatter_window(typed, iso_year, window_start, window_end))
@@ -1217,22 +1328,23 @@ def _measure_total(value: Any) -> float | None:
 
 def _observed_bucket(
     row: Any, *, observed: str = "observed_facts", value: str = "total",
-    covered: str = "covered", facts: str | None = None,
+    covered: str = "covered", facts: str = "bucket_facts",
 ) -> ObservedBucket:
-    """Read one reduction bucket and whether its rows carried coverage.
+    """Read one reduction bucket: its source-fact population and observation.
 
-    ``observed`` is the number of facts that carried the selected measure. Its
-    own count is the observation of a covered bucket. A bucket where no fact
-    carried the measure keeps the legacy value-only rule: a legacy row stores no
-    count, and an all-missing null-aware bucket is reported unavailable by the
-    service, never as a zero.
+    ``facts`` is the bucket's source-fact population (the sum of the stored
+    ``eligible_facts``), ``observed`` the number of those facts that carried the
+    selected measure. Every count is in the same unit as the worker's own
+    coverage object, so a bucket and its facts can never be confused. A legacy
+    bucket states no coverage and keeps the value-only arithmetic.
     """
     values = row._mapping
     count = int(values[observed])
     total = _measure_total(values[value])
     covered_rows = bool(values[covered])
+    population = 0 if values[facts] is None else int(values[facts])
     return ObservedBucket(
-        facts=count if covered_rows else (0 if total is None else 1),
+        facts=population,
         available=covered_rows,
         measure=ObservedMeasure(value=total, observed=count if covered_rows else None),
     )

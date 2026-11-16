@@ -21,9 +21,10 @@ from __future__ import annotations
 import asyncio
 import logging
 from calendar import monthrange
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import date, datetime
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -140,86 +141,113 @@ class _QueryDeadlineExceeded(TimeoutError):
 # its charts keep exactly the pre-coverage payload.
 
 
-class _CoveredRows:
-    """Whether a chart's evidence comes from rows that carry stored coverage.
+@dataclass(frozen=True)
+class _ScopeCensus:
+    """A chart scope's source-fact population and coverage state.
 
-    The chart's own counts decide: a row without the reserved coverage object
-    states zero observed facts for every measure, so a chart that counted an
-    observation read a covered row. A chart that counted none carries no such
-    evidence, so it is covered only when every fact in its scope carries the
-    reserved object, and a legacy store then keeps exactly its legacy payload.
+    ``facts`` and ``covered_facts`` are **source facts** summed from the stored
+    ``__mkobi_coverage.eligible_facts``, the same unit as every chart count and
+    as task 124's own coverage object. ``store_covered`` states whether the
+    store holds any covered row at all, which is what a chart that read nothing
+    needs in order to keep the three states total.
     """
 
-    def __init__(self, covered: bool) -> None:
-        self.covered = covered
+    facts: int
+    covered_facts: int
+    store_covered: bool
 
     @classmethod
-    def of(cls, buckets: Iterable[ObservedBucket]) -> _CoveredRows:
-        """Covered exactly when the chart's buckets came from covered rows."""
-        return cls(any(bucket.available for bucket in buckets))
+    def read(cls, census: tuple[int, int, bool]) -> _ScopeCensus:
+        """Wrap the repository's ``(facts, covered_facts, store_covered)``."""
+        facts, covered_facts, store_covered = census
+        return cls(facts=facts, covered_facts=covered_facts, store_covered=store_covered)
 
-    @classmethod
-    def of_scope(cls, facts: int, covered_facts: int) -> _CoveredRows:
-        """Observed from a scope census when the chart itself observed nothing."""
-        return cls(facts == covered_facts)
+    @property
+    def store_is_legacy(self) -> bool:
+        """Whether this scope read no covered row, so its payload stays legacy."""
+        return not self.store_covered
 
 
-async def _chart_is_covered(
-    repository: IDashboardQueryRepository, buckets: Sequence[ObservedBucket],
-    graph_id: UUID, dashboard_id: UUID, scope: RowScope, db: AsyncSession,
-) -> bool:
-    """Whether a chart's evidence comes from rows that carry stored coverage.
-
-    The chart's own buckets decide whenever there are any. A chart that produced
-    no bucket at all is decided by its scope: a store where every fact carries
-    coverage is reporting an empty scope, while a legacy store keeps exactly its
-    legacy payload.
-    """
-    if buckets:
-        return _CoveredRows.of(buckets).covered
-    facts, covered_facts = await repository.observed_facts_between(
+async def _census(
+    repository: IDashboardQueryRepository, graph_id: UUID, dashboard_id: UUID,
+    scope: RowScope, db: AsyncSession,
+) -> _ScopeCensus:
+    """The source-fact census of a chart's scope."""
+    return _ScopeCensus.read(await repository.scope_census(
         graph_id, dashboard_id, scope.date_start, scope.date_end, db,
-    )
-    return _CoveredRows.of_scope(facts, covered_facts).covered
+    ))
+
+
+@dataclass(frozen=True)
+class _ChartFacts:
+    """What one chart read, all in the ``__mkobi_coverage`` source-fact unit."""
+
+    buckets: tuple[ObservedBucket, ...]
+    census: _ScopeCensus
+    observed_total: int | None = None
+
+    @property
+    def covered(self) -> bool:
+        """Whether the chart has any coverage evidence to report at all.
+
+        The store's own coverage decides, so the states are total: a scope with
+        no stored row is legacy (nothing was read), a scope whose rows are all
+        legacy is legacy, and a covered store is covered even when the chart's
+        own window reads no row.
+        """
+        return not self.census.store_is_legacy
+
+    @property
+    def observed(self) -> list[int]:
+        """Source facts that carried the measure.
+
+        Per bucket when the chart produced buckets, otherwise the chart-wide
+        count a reduction that does not fold buckets per fact reports.
+        """
+        if self.observed_total is not None:
+            return [self.observed_total]
+        return [bucket.measure.facts for bucket in self.buckets]
+
+    @property
+    def population(self) -> int:
+        """The chart's source-fact population: every fact in the chart's scope.
+
+        This is the same unit as the stored ``eligible_facts``, summed over the
+        rows the chart's scope read. It is the denominator of "N of M facts
+        observed", so it never depends on how many chart rows the reduction
+        happens to render.
+        """
+        return self.census.facts
+
+    @property
+    def measured(self) -> int:
+        """Source facts the chart's reductions actually read."""
+        return sum(bucket.measured for bucket in self.buckets)
 
 
 def _measure_coverage(
-    measure: str, observed: Sequence[int], observed_facts: int,
-    *, covered: bool, missing_dimension_facts: int = 0,
-    ratio_observed_weeks: int | None = None,
+    measure: str, facts: _ChartFacts, *, relevant_facts: int | None = None,
+    missing_dimension_facts: int = 0, ratio_observed_weeks: int | None = None,
 ) -> MeasureCoverage | None:
     """The per-measure evidence of one chart, or ``None`` for a legacy store.
 
-    ``observed`` holds one count per contributing bucket; a bucket's count is
-    the number of its facts that carried the measure, so summing them is the
-    chart-wide observation count. A measure is unavailable when that count is
-    zero, which is how an all-missing scope is reported instead of as a zero.
+    The counts are all **source facts**: the numerator is the number of facts
+    that carried the measure and the denominator the chart's whole population,
+    both summed from the stored ``eligible_facts`` / ``measures[m].observed``.
+    A measure no fact observed is unavailable with ``NO_DATA``; the population
+    that scope read is still reported beside it.
     """
-    if not covered:
+    if not facts.covered:
         return None
-    count = sum(observed)
+    count = sum(facts.observed)
     return MeasureCoverage(
-        # Bucket facts and measure observations share one vocabulary: a bucket's
-        # eligible facts are the facts it read, so the chart-wide total is at
-        # least every observation it counted.
-        observed_facts=max(observed_facts, count),
+        observed_facts=facts.population,
+        applicable_facts=facts.population if relevant_facts is None else relevant_facts,
+        measured_facts=facts.measured,
         missing_dimension_facts=missing_dimension_facts,
         ratio_observed_weeks=ratio_observed_weeks,
         measures={measure: MeasureCoverageValue(observed=count, available=count > 0)},
-        unavailable_reason=(
-            None if count > 0 else DashboardQueryValueReason.NO_DATA
-        ),
-    )
-
-
-def _measure_observed_counts(
-    buckets: Iterable[ObservedBucket],
-) -> tuple[list[int], int]:
-    """Per-bucket observation counts and the eligible facts they came from."""
-    collected = list(buckets)
-    return (
-        [bucket.measure.facts for bucket in collected],
-        sum(bucket.facts for bucket in collected),
+        unavailable_reason=(None if count > 0 else DashboardQueryValueReason.NO_DATA),
     )
 
 
@@ -235,13 +263,8 @@ def _observed_value(total: ObservedMeasure) -> TypedValue:
     return TypedValue.of(total.value)
 
 
-def _count_bucket(measure: ObservedMeasure) -> ObservedBucket:
-    """One bucket whose observation is exactly the selected measure's value."""
-    return ObservedBucket(facts=measure.facts, available=True, measure=measure)
-
-
 def _family_bucket(ratio: FamilyRatio) -> ObservedBucket:
-    """One duration profile group: its facts and the selected measure's count."""
+    """One duration profile group: its source facts and the pair's joint count."""
     return ObservedBucket(
         facts=ratio.facts,
         available=ratio.raw.observed is not None,
@@ -266,52 +289,36 @@ def _family_average(ratio: FamilyRatio, scale: float) -> TypedValue:
     return TypedValue.unavailable(DashboardQueryValueReason.ZERO_DENOMINATOR)
 
 
-def _profile_coverage_bucket(entity: tuple[str, float, int, int]) -> ObservedBucket:
-    """One scatter entity as coverage evidence: its observed weeks observed it."""
-    _name, _rating, weeks, rated = entity
-    return ObservedBucket(
-        facts=weeks, available=True,
-        measure=ObservedMeasure(value=float(rated), observed=rated),
-    )
-
-
-def _weekly_coverage_bucket(entry: tuple[str, str | None, int, int]) -> ObservedBucket:
-    """One weekly scatter group as coverage evidence: its rating-bearing weeks."""
-    _kind, _value, weeks, rated = entry
-    return ObservedBucket(
-        facts=weeks, available=True,
-        measure=ObservedMeasure(value=float(rated), observed=rated),
-    )
-
-
 def _scatter_coverage(
-    measure: str, entities: Sequence[tuple[str, float, int, int]], *, covered: bool,
+    measure: str, entities: Sequence[tuple[str, float, int, int, int]],
+    census: _ScopeCensus,
 ) -> MeasureCoverage | None:
-    """Observed-week counts of one observed scatter chart.
+    """Coverage of one observed profile scatter chart.
 
-    ``observed_facts`` counts every observed airing week (including a week whose
-    selected rating is zero) and ``ratio_observed_weeks`` counts only the weeks
-    that carried an observed rating, so a client reports both when they differ.
+    The chart plots one point per entity, so its own dimension is the entity:
+    ``observed_facts`` is the scope's source-fact population, ``measured_facts``
+    the entities actually plotted, and ``ratio_observed_weeks`` the weeks that
+    carried an observed rating. The measure's own observation count is the source
+    facts behind those weeks, because a week can hold several facts.
     """
-    if not covered:
+    if not census.store_covered:
         return None
-    observed_weeks = sum(week_count for _entity, _rating, week_count, _rated in entities)
-    rating_weeks = sum(rated_weeks for _entity, _rating, _weeks, rated_weeks in entities)
+    rated_weeks = sum(week_count for _entity, _rating, week_count, rated, _facts in entities if rated)
     return _measure_coverage(
-        measure, [rating_weeks], observed_weeks,
-        covered=True, ratio_observed_weeks=rating_weeks,
+        measure,
+        _ChartFacts(
+            buckets=(),
+            census=census,
+            observed_total=sum(facts for *_rest, facts in entities),
+        ),
+        relevant_facts=census.facts,
+        ratio_observed_weeks=rated_weeks,
     )
-
-
-def _empty_scatter_coverage(measure: str, *, covered: bool) -> MeasureCoverage | None:
-    """The coverage of a scatter chart that returned no point at all."""
-    if not covered:
-        return None
-    return _measure_coverage(measure, [0], 0, covered=True, ratio_observed_weeks=0)
 
 
 def _weekly_scatter_coverage(
-    measure: str, counts: Sequence[tuple[str, str | None, int, int]], *, covered: bool,
+    measure: str, counts: Sequence[tuple[str, str | None, int, int]],
+    census: _ScopeCensus,
 ) -> MeasureCoverage | None:
     """Observed and rating-bearing week counts of the weekly scatter chart.
 
@@ -319,12 +326,22 @@ def _weekly_scatter_coverage(
     as reduced; the two counts are reported side by side so a week observed
     without the selected rating is visible instead of being a fabricated zero.
     """
-    if not covered:
+    if not census.store_covered:
         return None
-    observed_weeks = sum(entry[2] for entry in counts)
     return _measure_coverage(
-        measure, [entry[3] for entry in counts], observed_weeks,
-        covered=True, ratio_observed_weeks=sum(entry[3] for entry in counts),
+        measure,
+        _ChartFacts(
+            buckets=tuple(
+                ObservedBucket(
+                    facts=1, available=True,
+                    measure=ObservedMeasure(value=float(rated), observed=1 if rated else 0),
+                )
+                for _kind, _value, _weeks, rated in counts
+            ),
+            census=census,
+        ),
+        relevant_facts=census.facts,
+        ratio_observed_weeks=sum(entry[3] for entry in counts),
     )
 
 
@@ -684,8 +701,8 @@ class DashboardQueryService:
         if chart.is_observed_scatter:
             return True
         if chart.is_duration_profile:
-            return chart.show_duration_average
-        return (
+            return bool(chart.show_duration_average)
+        return bool(
             chart.kind == PackageChartKind.SHARE_BAR
             and chart.period == PackagePeriodPolicy.PROFILE_YEAR
             and chart.denominator == PackageDenominator.DISPLAY_GROUP
@@ -986,24 +1003,12 @@ class DashboardQueryService:
         count, totals = await self.repo.comparable_ytd_totals(
             graph_id, dashboard_id, scope, first_year, cutoff, budget, db,
         )
-        covered_rows = (
-            _CoveredRows.of_scope(
-                count,
-                count,
-            )
-            if count
-            else _CoveredRows.of_scope(
-                *(await self.repo.observed_facts_between(
-                    graph_id, dashboard_id, earliest, cutoff, db,
-                )),
-            )
-        ).covered
+        census = await _census(self.repo, graph_id, dashboard_id, scope, db)
         if count > budget:
             return self._finalize(
                 chart, [], [], [], [], [], scope, remaining_budget, count_override=count,
-                metric_coverage=(
-                    _measure_coverage(selected_measure, [0], 0, covered=True)
-                    if covered_rows else None
+                metric_coverage=_measure_coverage(
+                    selected_measure, _ChartFacts((), census),
                 ),
             )
 
@@ -1035,14 +1040,17 @@ class DashboardQueryService:
             chart, rows, [], [], [], [], scope, remaining_budget,
             market_rank={group_id: index for index, group_id in enumerate(ranked_names)},
             comparable_ytd=metadata,
-            metric_coverage=(
-                _measure_coverage(
-                    selected_measure,
-                    [1 if total[3] is not None else 0 for total in totals],
-                    len(totals),
-                    covered=True,
-                )
-                if covered_rows else None
+            metric_coverage=_measure_coverage(
+                selected_measure,
+                _ChartFacts(
+                    # One comparable year/group bucket, each read from one
+                    # source fact per display group is not knowable here, so the
+                    # bucket population is the scope census and the observations
+                    # are the buckets whose value was observed.
+                    buckets=(),
+                    census=census,
+                    observed_total=sum(1 for total in totals if total[3] is not None),
+                ),
             ),
         )
 
@@ -1064,7 +1072,8 @@ class DashboardQueryService:
                 # A share needs an observed numerator and an observed
                 # denominator; an all-missing bucket is already NO_DATA in its
                 # value and must never read as a zero share.
-                available = share.coverage.measure.facts > 0
+                numerator = share.coverage.measure
+                available = numerator.facts > 0 or numerator.legacy
                 denominator = share.denominator.measure
                 rows.append(TypedRow(
                     key={"year": year, "group": self._group_id(kind, value)},
@@ -1094,14 +1103,13 @@ class DashboardQueryService:
                 ))
                 buckets.append(annual.coverage)
         annotations = await self._stack_annotations(rows, weekly=False) if chart.show_totals else []
-        observed, facts = _measure_observed_counts(buckets)
         return self._finalize(
             chart, rows, [], annotations, [], [], scope, remaining_budget, market_rank=market_rank,
             metric_coverage=_measure_coverage(
-                selected_measure, observed, facts,
-                covered=await _chart_is_covered(
-                    self.repo, buckets, graph_id, dashboard_id, scope, db,
-                ),
+                selected_measure,
+                _ChartFacts(tuple(buckets), await _census(
+                    self.repo, graph_id, dashboard_id, scope, db,
+                )),
             ),
         )
 
@@ -1161,15 +1169,14 @@ class DashboardQueryService:
             "current_partial_week": any(period.current_partial_week for period in periods),
         })
         annotations = await self._stack_annotations(rows, weekly=True) if chart.show_totals else []
-        observed, facts = _measure_observed_counts(buckets)
         return self._finalize(
             chart, rows, comparisons, annotations, [], [], scope, remaining_budget,
             scope_override=chart_scope, market_rank=market_rank,
             metric_coverage=_measure_coverage(
-                selected_measure, observed, facts,
-                covered=await _chart_is_covered(
-                    self.repo, buckets, graph_id, dashboard_id, scope, db,
-                ),
+                selected_measure,
+                _ChartFacts(tuple(buckets), await _census(
+                    self.repo, graph_id, dashboard_id, scope, db,
+                )),
             ),
         )
 
@@ -1216,7 +1223,8 @@ class DashboardQueryService:
         for index, item in enumerate(segments):
             await _assembly_checkpoint(index)
             kind, value, segment, _segment_total, _group_total = item.row
-            available = item.coverage.measure.facts > 0
+            segment_measure = item.coverage.measure
+            available = segment_measure.facts > 0 or segment_measure.legacy
             denominator = item.group.measure
             rows.append(
                 TypedRow(
@@ -1255,18 +1263,17 @@ class DashboardQueryService:
                         value=_family_average(ratio, scale),
                     )
                 )
-        buckets, missing_dimension_facts = await self._profile_coverage_buckets(
-            graph_id, dashboard_id, scope, chart, segments, families, db,
+        census = await _census(self.repo, graph_id, dashboard_id, scope, db)
+        buckets, missing_dimension_facts, relevant_facts = await self._profile_coverage(
+            graph_id, dashboard_id, scope, chart, segments, families, census, db,
         )
-        observed, facts = _measure_observed_counts(buckets)
         return self._finalize(
             chart, rows, [], annotations, [], [], scope, remaining_budget,
             market_rank=structure_rank, segment_order=segment_order,
             metric_coverage=_measure_coverage(
-                selected_measure, observed, facts,
-                covered=await _chart_is_covered(
-                    self.repo, buckets, graph_id, dashboard_id, scope, db,
-                ),
+                selected_measure,
+                _ChartFacts(buckets, census),
+                relevant_facts=relevant_facts,
                 missing_dimension_facts=missing_dimension_facts,
             ),
         )
@@ -1289,37 +1296,58 @@ class DashboardQueryService:
         )
         return sum(missing_by_group.values())
 
-    async def _profile_coverage_buckets(
+    async def _profile_coverage(
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
-        chart: PackageChartDefinition, segments: Sequence[SegmentShare],
-        families: dict[tuple[str, str | None], FamilyRatio], db: AsyncSession,
-    ) -> tuple[list[ObservedBucket], int]:
-        """Per-group observation counts for one profile chart and its excluded facts.
+        chart: PackageChartDefinition,
+        segments: Sequence[SegmentShare],
+        families: dict[tuple[str, str | None], FamilyRatio],
+        census: _ScopeCensus,
+        db: AsyncSession,
+    ) -> tuple[tuple[ObservedBucket, ...], int, int]:
+        """One profile chart's buckets, its excluded facts and its applicable facts.
 
-        A segmented chart is measured over its segment rows, all of which retain
-        the segment, so exactly the selected measure's value counts as an
-        observation. A duration profile renders one row per group instead of the
-        segments, so its observation is the chart's own dimension: the facts of
-        each group's family, with the facts whose numeric dimensions are missing
-        reported separately because they stay eligible for every chart that does
-        not group by them. A missing duration is never read as a zero segment.
+        A chart that groups by a dimension renders one row per segment (or one
+        row per group), so a fact belongs to it only when that dimension can place
+        it: a fact whose numeric dimension is missing (a blank duration) is
+        outside the chart's population and is reported in
+        ``missing_dimension_facts`` instead of becoming a zero segment. A chart
+        that groups by nothing renders its rows per year/group and every fact in
+        its scope applies.
+
+        All counts are **source facts**: the grouped case is the source facts
+        whose segment was retained, the ungrouped case the scope census.
         """
+        if chart.segment_field is None:
+            return (
+                tuple(
+                    ObservedBucket(
+                        facts=census.facts, available=True, measure=item.coverage.measure,
+                    )
+                    for item in segments
+                ),
+                0,
+                census.facts,
+            )
+        missing = await self._missing_segment_facts(
+            graph_id, dashboard_id, scope, chart, db,
+        )
+        applicable = max(census.facts - missing, 0)
         if not chart.show_duration_average:
             return (
-                [_count_bucket(item.coverage.measure) for item in segments],
-                await self._missing_segment_facts(
-                    graph_id, dashboard_id, scope, chart, db,
+                tuple(
+                    ObservedBucket(
+                        facts=item.coverage.facts, available=item.coverage.available,
+                        measure=item.coverage.measure,
+                    )
+                    for item in segments
                 ),
+                missing,
+                applicable,
             )
-        # The facts a family renders are its own; a group has no rendered family
-        # at all when every one of its facts lacks the dimension, so the scope's
-        # excluded facts are read as well and added to the families' own.
-        rendered = sum(ratio.missing_dimension_facts for ratio in families.values())
         return (
-            [_family_bucket(ratio) for ratio in families.values()],
-            rendered + await self._missing_segment_facts(
-                graph_id, dashboard_id, scope, chart, db,
-            ),
+            tuple(_family_bucket(ratio) for ratio in families.values()),
+            missing,
+            applicable,
         )
 
     @staticmethod
@@ -1358,29 +1386,23 @@ class DashboardQueryService:
         budget = min(self.max_rows_per_graph, remaining_budget)
         count = market_size = market_weeks = 0
         market_rating = 0.0
-        entities: list[tuple[str, float, int, int]] = []
+        entities: list[tuple[str, float, int, int, int]] = []
         if scope.date_start is not None:
             count, (market_size, market_rating, market_weeks), entities = await self.repo.profile_scatter(
                 graph_id, dashboard_id, scope, budget, db,
             )
-        covered_rows = (
-            _CoveredRows.of([_profile_coverage_bucket(entity) for entity in entities])
-            if entities
-            else _CoveredRows.of_scope(
-                *(await self.repo.observed_facts_between(
-                    graph_id, dashboard_id, scope.date_start, scope.date_end, db,
-                )),
-            )
-        ).covered
+        census = await _census(self.repo, graph_id, dashboard_id, scope, db)
         if count > budget:
             return self._finalize(
                 chart, [], [], [], [], [], scope, remaining_budget, count_override=count,
-                metric_coverage=_empty_scatter_coverage(scope.measure, covered=covered_rows),
+                metric_coverage=_measure_coverage(
+                    scope.measure, _ChartFacts((), census),
+                ),
             )
 
         kind = DashboardQueryGroupKind(scope.entity_scope.dimension_mode.value)
         points: list[ProfileScatterPoint] = []
-        for index, (entity, rating, weeks, rating_weeks) in enumerate(entities):
+        for index, (entity, rating, weeks, rating_weeks, _rated) in enumerate(entities):
             await _assembly_checkpoint(index)
             points.append(ProfileScatterPoint(
                 group=GroupIdentity(kind=kind, value=entity, id=self._group_id(kind, entity), label=entity),
@@ -1399,7 +1421,7 @@ class DashboardQueryService:
         return self._finalize(
             chart, [], [], [], [], [], scope, remaining_budget, count_override=count,
             market_rank=structure_rank, profile_scatter=metadata,
-            metric_coverage=_scatter_coverage(scope.measure, entities, covered=covered_rows),
+            metric_coverage=_scatter_coverage(scope.measure, entities, census),
         )
 
     async def _scatter_chart(
@@ -1462,11 +1484,7 @@ class DashboardQueryService:
             scope_override=chart_scope, count_override=count,
             metric_coverage=_weekly_scatter_coverage(
                 scope.measure, current_counts + prior_counts,
-                covered=await _chart_is_covered(
-                    self.repo,
-                    [_weekly_coverage_bucket(entry) for entry in current_counts],
-                    graph_id, dashboard_id, scope_base, db,
-                ),
+                await _census(self.repo, graph_id, dashboard_id, scope_base, db),
             ),
         )
 
@@ -1734,7 +1752,7 @@ class DashboardQueryService:
     def _option_dim_key(control: PackageFilterDefinition, request: DashboardPackageQueryRequest) -> str:
         """The allowlisted JSONB/derived key for a data-derived control."""
         if request.entity_scope is not None and control.parameter == "entity_ids":
-            return request.entity_scope.dimension_mode.value
+            return str(request.entity_scope.dimension_mode.value)
         if control.field == "year":
             return "year"
         if control.field == "date":
