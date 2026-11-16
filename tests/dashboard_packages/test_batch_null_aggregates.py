@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import pytest
 import polars as pl
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from mkobi.config import get_config, ManagedBatchSettings
@@ -37,8 +38,10 @@ from mkobi.models.enums import (
     UserRole,
 )
 from mkobi.models.ingestion_batch import (
+    AggregateCoverage,
     BatchCreateRequest,
     BatchInput,
+    PairObservation,
     PreparedAggregateRecord,
     coverage_of,
 )
@@ -302,18 +305,13 @@ def test_all_null_member_never_observes_a_zero(tmp_path):
     assert coverage["eligible_facts"] == 2
 
 
-def test_a_legacy_part_merges_as_observed_values(tmp_path):
-    """A legacy row's finite measure is one observation with no known coverage.
+def _legacy_part(tmp_path, covered, template) -> str:
+    """Write one legacy-shaped part for the same key as a covered part.
 
-    The legacy contract stored a measure only when it existed, so a legacy part
-    contributes each present measure exactly once and contributes no counts: its
-    coverage is unknown, never an invented zero. The covered member states one
-    observed fact, and the legacy row adds its value without adding a fact it
-    never recorded, so the merged row states exactly the known coverage.
+    The legacy row carries the pre-coverage shape — plain finite measure values
+    and no counters — which is exactly what a row written before coverage
+    existed looks like once it reaches the merge.
     """
-    template, covered = _prepared_parts(
-        tmp_path, "covered", [[_row(RtgPerSum="10", StandRtgPerSum="4")]]
-    )
     legacy = tmp_path / "legacy.parquet"
     template_frame = (
         merge_parts(covered, template.dimensions, template.measure_ids)
@@ -329,23 +327,10 @@ def test_a_legacy_part_merges_as_observed_values(tmp_path):
     }
     pl.DataFrame(
         [legacy_row],
-        schema={
-            name: template_frame.schema[name] for name in template.dimensions
-        }
+        schema={name: template_frame.schema[name] for name in template.dimensions}
         | {name: pl.Float64 for name in template.measure_ids},
     ).write_parquet(legacy)
-    metrics = _aggregate_over(
-        [covered[0], str(legacy)], template
-    )["2024-01-03"]
-    assert metrics["RtgPerSum"] == 13.0
-    assert metrics["StandRtgPerSum"] == 5.0
-    assert metrics["SalesRtgPerSum"] is None
-    coverage = metrics["__mkobi_coverage"]
-    # The covered member states one observed fact; the legacy row adds a value
-    # but no fact it never recorded, so coverage reports exactly what is known.
-    assert coverage["eligible_facts"] == 1
-    assert coverage["measures"]["RtgPerSum"] == {"observed": 1}
-    assert coverage["measures"]["StandRtgPerSum"] == {"observed": 1}
+    return str(legacy)
 
 
 def _aggregate_over(parts, template) -> dict[str, dict[str, Any]]:
@@ -358,6 +343,65 @@ def _aggregate_over(parts, template) -> dict[str, dict[str, Any]]:
         for record in [aggregate_record(row, template.dimensions, template.measure_ids)]
     }
 
+
+LEGACY_METRICS = {
+    # A legacy value is counted once and its coverage stays "not stated" (null),
+    # never an invented 0.
+    "RtgPerSum": 13.0,
+    "StandRtgPerSum": 5.0,
+    "SalesRtgPerSum": None,
+    "StandSalesRtgPerSum": None,
+    "__mkobi_coverage": {
+        "eligible_facts": 1,
+        "measures": {
+            "RtgPerSum": {"observed": 1},
+            "StandRtgPerSum": {"observed": 1},
+            "SalesRtgPerSum": {"observed": 0},
+            "StandSalesRtgPerSum": {"observed": 0},
+        },
+        "pairs": {
+            "RtgPerSum__StandRtgPerSum": {
+                "joint_observed": 1, "raw_sum": 10.0, "standard_sum": 4.0,
+            },
+            "SalesRtgPerSum__StandSalesRtgPerSum": {
+                "joint_observed": 0, "raw_sum": None, "standard_sum": None,
+            },
+        },
+    },
+}
+
+
+def test_a_legacy_part_merges_as_observed_values(tmp_path):
+    """A legacy row's finite measure is one observation with no known coverage.
+
+    The legacy contract stored a measure only when it existed, so a legacy part
+    contributes each present measure exactly once and contributes no counts: its
+    coverage is unknown, never an invented zero. The covered member states one
+    observed fact, and the legacy row adds its value without adding a fact it
+    never recorded, so the merged row states exactly the known coverage.
+    """
+    template, covered = _prepared_parts(
+        tmp_path, "covered", [[_row(RtgPerSum="10", StandRtgPerSum="4")]]
+    )
+    legacy = _legacy_part(tmp_path, covered, template)
+    assert _aggregate_over([covered[0], legacy], template) == {
+        "2024-01-03": LEGACY_METRICS
+    }
+
+
+def test_legacy_and_covered_parts_are_order_independent(tmp_path):
+    """Swapping which member is legacy changes no value and no count.
+
+    The mixed-store contract is a function of the rows, not of the order the
+    parts arrive in, so the merged aggregate and its coverage must be equal.
+    """
+    template, covered = _prepared_parts(
+        tmp_path, "covered", [[_row(RtgPerSum="10", StandRtgPerSum="4")]]
+    )
+    legacy = _legacy_part(tmp_path, covered, template)
+    forward = _aggregate_over([covered[0], legacy], template)
+    reversed_parts = _aggregate_over([legacy, covered[0]], template)
+    assert forward == reversed_parts == {"2024-01-03": LEGACY_METRICS}
 
 # --- Publication -------------------------------------------------------------
 
@@ -543,7 +587,7 @@ COVERAGE = {
         "RtgPerSum": {"observed": 0},
         "StandRtgPerSum": {"observed": 1},
         "SalesRtgPerSum": {"observed": 2},
-        "StandSalesRtgPerSum": {"observed": 0},
+        "StandSalesRtgPerSum": {"observed": 2},
     },
     "pairs": {
         "RtgPerSum__StandRtgPerSum": {
@@ -612,4 +656,58 @@ async def test_legacy_record_without_coverage_publishes_and_reads_unchanged(
     assert stored == legacy
     assert "__mkobi_coverage" not in stored
     assert coverage_of(stored) is None
+
+# --- Coverage contract -------------------------------------------------------
+
+
+def _coverage(**changes: Any) -> AggregateCoverage:
+    """A consistent two-measure coverage object, with one field overridden."""
+    base = {
+        "eligible_facts": 2,
+        "measures": {
+            "RtgPerSum": {"observed": 1},
+            "StandRtgPerSum": {"observed": 1},
+        },
+        "pairs": {
+            "RtgPerSum__StandRtgPerSum": {
+                "joint_observed": 1,
+                "raw_sum": 10.0,
+                "standard_sum": 4.0,
+            }
+        },
+    }
+    return AggregateCoverage.model_validate(base | changes)
+
+
+def test_coverage_accepts_its_consistent_shape():
+    """The documented shape is accepted unchanged."""
+    coverage = _coverage()
+    assert coverage.eligible_facts == 2
+    joint = coverage.pairs["RtgPerSum__StandRtgPerSum"].joint_observed
+    assert joint == 1
+
+
+def test_null_population_still_refuses_a_joint_over_its_marginal():
+    """A null population withholds one comparison, never the pair invariant."""
+    with pytest.raises(ValidationError, match="joint pair count exceeds"):
+        _coverage(eligible_facts=None, measures={"StandRtgPerSum": {"observed": 0}})
+
+
+def test_null_population_still_refuses_a_count_over_a_stated_population():
+    """A stated population bound still applies on every non-null count."""
+    with pytest.raises(ValidationError, match="exceeds eligible facts"):
+        _coverage(eligible_facts=1, measures={"RtgPerSum": {"observed": 2}})
+
+
+def test_pair_sums_are_stated_exactly_when_jointly_observed():
+    """A joint count without its sums, or sums without a joint count, refuse."""
+    with pytest.raises(ValidationError, match="states both of its sums"):
+        PairObservation(joint_observed=2, raw_sum=1.0, standard_sum=None)
+    with pytest.raises(ValidationError, match="no pair sums"):
+        PairObservation(joint_observed=0, raw_sum=1.0, standard_sum=1.0)
+    with pytest.raises(ValidationError, match="no pair sums"):
+        PairObservation(joint_observed=None, raw_sum=1.0, standard_sum=None)
+    assert PairObservation(joint_observed=None).raw_sum is None
+
+
 

@@ -314,10 +314,11 @@ class PairObservation(BatchContract):
     """How many facts observed both measures of one raw/standard duration pair.
 
     A ratio over the pair is readable only where both members were observed, so
-    the two sums reduce over the jointly observed facts alone. Those sums carry
-    no observation when the joint count is not positive, and a null here states
-    exactly that instead of asserting a zero total. A null joint count means the
-    row does not state pair coverage at all.
+    the two sums reduce over the jointly observed facts alone. Those sums exist
+    exactly when the joint count is positive, and a null sum states that the pair
+    was never jointly observed instead of asserting a zero total. A null joint
+    count means the row does not state pair coverage at all, and then both sums
+    are withheld too.
     """
 
     joint_observed: int | None = Field(default=None, ge=0)
@@ -325,11 +326,18 @@ class PairObservation(BatchContract):
     standard_sum: float | None = Field(default=None, allow_inf_nan=False)
 
     @model_validator(mode="after")
-    def sums_require_a_joint_observation(self) -> "PairObservation":
-        if not self.joint_observed and (
-            self.raw_sum is not None or self.standard_sum is not None
-        ):
-            raise ValueError("A pair without a joint observation has no pair sums")
+    def sums_state_exactly_the_joint_observation(self) -> "PairObservation":
+        sums = (self.raw_sum, self.standard_sum)
+        if not self.joint_observed:
+            if any(sum is not None for sum in sums):
+                raise ValueError(
+                    "A pair without a joint observation has no pair sums"
+                )
+            return self
+        if any(sum is None for sum in sums):
+            raise ValueError(
+                "A jointly observed pair states both of its sums"
+            )
         return self
 
 
@@ -344,6 +352,11 @@ class AggregateCoverage(BatchContract):
     Every count is optional so a key fed only by pre-coverage rows can state that
     it covers an unknown number of facts. ``None`` is "not stated" and is never
     interchangeable with ``0``, which is a real, observed fact count.
+
+    The invariants are total: a null count withholds only the comparison it would
+    take part in, and every relation among the non-null counts is still enforced.
+    A joint pair count never exceeds either of its marginal measure counts, since
+    a fact cannot observe both measures without observing each of them.
     """
 
     eligible_facts: int | None = Field(default=None, ge=0)
@@ -351,15 +364,38 @@ class AggregateCoverage(BatchContract):
     pairs: dict[str, PairObservation]
 
     @model_validator(mode="after")
-    def observed_within_population(self) -> "AggregateCoverage":
-        if self.eligible_facts is None:
-            return self
-        counts = [
-            item.observed for item in self.measures.values()
-        ] + [item.joint_observed for item in self.pairs.values()]
-        if any(count is not None and count > self.eligible_facts for count in counts):
+    def counts_within_their_population(self) -> "AggregateCoverage":
+        marginals = [
+            item.observed for item in self.measures.values() if item.observed is not None
+        ]
+        joints = [
+            item.joint_observed
+            for item in self.pairs.values()
+            if item.joint_observed is not None
+        ]
+        if self.eligible_facts is not None and any(
+            count > self.eligible_facts for count in map(int, [*marginals, *joints])
+        ):
             raise ValueError("Observed count exceeds eligible facts")
+        for key, pair in self.pairs.items():
+            if pair.joint_observed is None:
+                continue
+            for measure in self._pair_measures(key):
+                observed = self.measures[measure].observed
+                if observed is not None and pair.joint_observed > observed:
+                    raise ValueError(
+                        "A joint pair count exceeds its measure observation count"
+                    )
         return self
+
+    def _pair_measures(self, key: str) -> tuple[str, ...]:
+        """The marginal measures a stored ``<raw>__<standard>`` pair key names."""
+        raw, separator, standard = key.partition("__")
+        if not separator:
+            return ()
+        return tuple(
+            name for name in (raw, standard) if name in self.measures
+        )
 
 
 def coverage_of(metrics: dict[str, Any]) -> AggregateCoverage | None:

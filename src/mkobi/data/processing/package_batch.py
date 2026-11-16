@@ -6,6 +6,7 @@ Only grouped scalar/chunk outputs leave Polars' lazy execution boundary.
 
 from collections.abc import Callable, Generator, Sequence
 from datetime import date
+from pathlib import Path
 from typing import Any, BinaryIO, cast
 from uuid import uuid4
 
@@ -537,7 +538,7 @@ def _write_parts(
 
 
 def merge_parts(
-    parts: Sequence[str],
+    parts: Sequence[Path | str],
     dimensions: tuple[str, ...],
     measures: tuple[str, ...],
 ) -> pl.LazyFrame:
@@ -548,12 +549,33 @@ def merge_parts(
     facts were partitioned into members. Parts are read diagonally because a
     legacy part lacks the counter columns a covered part writes; its absence is
     then completed explicitly by the reduction rather than guessed by Polars.
+
+    A part is addressed by its staging path, which the caller resolves; both the
+    resolved ``Path`` and a plain string are accepted because the reader does.
+
+    The parts do not all share a schema: a legacy part holds only the dimensions
+    and the measures, while a covered part also writes its counters. Reading them
+    diagonally with a fixed first schema would make the result depend on which
+    part happened to be scanned first — a legacy part read first would reject
+    every covered part's counters. The union schema is therefore computed from
+    every part and passed explicitly, so the merge is order independent.
     """
+    paths = [str(part) for part in parts]
+    union = _union_schema(paths)
     return _group(
-        pl.scan_parquet(list(parts), missing_columns="insert"),
+        pl.scan_parquet(paths, schema=union, missing_columns="insert"),
         dimensions,
         measures,
     )
+
+
+def _union_schema(paths: Sequence[str]) -> dict[str, pl.DataType] | None:
+    """The union of every part's columns, so a scan never depends on file order."""
+    schema: dict[str, pl.DataType] = {}
+    for path in paths:
+        for name, dtype in pl.read_parquet_schema(path).items():
+            schema.setdefault(name, dtype)
+    return schema
 
 
 def prepare_batch(
@@ -861,5 +883,6 @@ def iter_prepared_graph_chunks(
                             )
             finally:
                 iterator.close()
+
 
 
