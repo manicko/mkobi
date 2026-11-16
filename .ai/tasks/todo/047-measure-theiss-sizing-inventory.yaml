@@ -3,8 +3,7 @@ title: Execute the authorized 35-member Theiss sizing run
 roadmap_milestone: B07
 type: verification
 executor: DeepSeek V4.1 Flash
-status: blocked
-blocked_by: ['129']
+status: pending
 priority: high
 depends_on: ['044', '045', '046', '064', '073', '080', '129']
 verifies: ['043', '044']
@@ -281,3 +280,260 @@ verification_blocked_correction:
   consumer_note: >-
     098 must not consume this run. There is no measured 35-member report, so no
     sizing decision can be made from this evidence.
+
+run_authorization:
+  outcome: ready
+  approved_by: Codex
+  candidate_revision: '19038507'
+  task_129: .ai/tasks/done/129-requalify-null-aware-b07-candidate_DONE.yaml
+  authorization: .ai/tmp/codex-129-19038507-135/sizing/authorization.json
+  authorization_sha256: '1da6463d984484d561bb0620e284e7d241a3cacee747fcfcad220730ca5e0740'
+  private_manifest: .ai/tmp/codex-129-19038507-135/sizing/manifest.json
+  private_manifest_sha256: 'be6ed3e4f69353661f1645448dd1b1880b66c09dd397155c303d73766fbe9ee7'
+  note: Use the approved 35-member local inventory and the existing bounded operator command. Earlier typed stops apply to the previous processor and remain historical evidence.
+
+# Appended 2026-11-16 — DeepSeek V4.1 Flash (implementor), 047 run outcome.
+# All prior content above is preserved unchanged. G-SIZING stays blocked.
+run_outcome:
+  outcome: blocked
+  gate: G-SIZING
+  gate_state: blocked
+  attributed_to: implementor (DeepSeek V4.1 Flash), task 047
+  recorded_at: '2026-11-16T14:24:21Z'
+  trigger: >-
+    The re-authorized 35-member sizing run on the null-aware candidate was launched
+    under the approved envelope and stopped inside production preparation on the
+    intermediate-byte budget.
+  preflight:
+    authorization_sha256: 1da6463d984484d561bb0620e284e7d241a3cacee747fcfcad220730ca5e0740
+    manifest_sha256: be6ed3e4f69353661f1645448dd1b1880b66c09dd397155c303d73766fbe9ee7
+    worker_image: 'mkobi/b07-review@sha256:e594b85e0bb947db37599daf9c72a5ab301496f92b43818cb0db7e61e31cfb7a'
+    member_count: 35
+    total_compressed_bytes: 352112434
+    per_file_mismatch: 0
+    extras_on_disk: []
+    ordered_contents_sha256: d8340def9050137b938578cf8de31f310580e81a12eb1e47465a3b7304984564
+    ordered_inputs_sha256: 57f903b8dcb6beb5e1897e674da327dd59076fa6fa73a1dd1664eb2bc5a043c1
+    verifier_revision: f90f9543
+    verifier_sha256: 1e73f5ea1c3dc76c95cf224af16685e8f05bd85883298092b4e0dbb577404974
+    problems: []
+  stop:
+    exit_code: 1
+    state: stopped
+    stop_reason: production_refusal
+    error_code: FILE_TOO_LARGE
+    adapter_stop: intermediate_bytes
+    production_detail: 'Managed intermediate byte budget exceeded'
+    budget: max_intermediate_bytes
+    budget_bytes: 1073741824
+    cap_hit: true
+    members_prepared: 0
+    cleanup: complete
+    elapsed_seconds: 418.461842
+    hard_kill_at_seconds: 1860
+  reconciliation:
+    members_measured: '0 of 35 (stopped before completion)'
+    per_member_attribution_available: false
+    note: >-
+      The adapter returns an empty members/graphs/counts block on any typed refusal,
+      so no per-member intermediate-byte attribution is recorded. The 35/35
+      reconciliation is therefore NOT satisfied: the run is blocked, not passed.
+  envelope:
+    approved:
+      cpu_quota: 4.0
+      memory_bytes: 4294967296
+      swap_bytes: 0
+      scratch_bytes: 2147483648
+      max_elapsed_seconds: 1800
+      hard_timeout_seconds: 1860
+      max_intermediate_bytes: 1073741824
+    observed:
+      cgroup_memory_peak_bytes: 2041544704
+      rss_peak_bytes: 651444224
+      swap_peak_bytes: 0
+      scratch_high_water_bytes: 1425798303
+      scratch_backing: tmpfs
+      cpu_seconds: 943.593598
+      elapsed_seconds: 418.461842
+    binding_limit: intermediate_bytes
+    note: >-
+      Every runtime envelope limit retained headroom; only the intermediate-byte
+      budget was reached.
+  evidence:
+    run_directory: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T141248Z
+    report_path: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T141248Z/evidence/theiss-b07-19038507-78de13a4d331/sizing-evidence.json
+    report_sha256: af954afa238604183dd5cf0b94612e50096d991be21c30f4b505aa96180b0d0e
+    report_internal_sha256: e43e801fc8ac271332327c79624dc459893e70c30d113f45a2f78cd4902db927
+    report_sha256_note: >-
+      report_sha256 is the SHA-256 of the report file bytes; the report's own
+      report_sha256 field is the recomputed canonical body digest and matches it.
+    run_record: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T141248Z/run-record.md
+    decision_record: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T141248Z/decision-record.md
+    preflight: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T141248Z/preflight.json
+    launch: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T141248Z/launch.json
+    command: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T141248Z/operator-command.txt
+    sanitized: true
+    published: false
+    network: none
+  constraints_identified:
+    - >-
+      The intermediate-byte budget (1 GiB) is the binding limit: 35 members at
+      roughly 100k rows exhaust the part-byte budget well before completion.
+    - >-
+      The stopped-report shape reports no per-member attribution, so a raised budget
+      is needed before the run can itemize.
+    - Runtime headroom (CPU, memory, swap, scratch, wall) is not the constraint.
+  decision_required:
+    owner: Codex
+    options:
+      - 'A1 raise max_intermediate_bytes under a new authorization and rerun'
+      - 'A2 shrink the inventory to fit the existing budget'
+      - 'A3 reduce parts per member (invalidates the 045/046/047 evidence chain)'
+    chosen: null
+  owned_resources:
+    run_dir: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T141248Z
+    scratch_after_cleanup: 'empty (0 entries)'
+    containers_remaining: none
+    evidence_preservation: >-
+      Only run-20261116T141248Z exists under the work root; the earlier
+      .ai/tmp/theiss-b07/d28dc1a3 evidence is untouched and no recursive delete was
+      used.
+  not_fixed_here:
+    - 'production preparation, the loader and the adapter were not modified'
+    - 'no cap was relaxed and no retry with different limits was attempted'
+  consumer_note: >-
+    098 must not consume this run. There is no complete 35-member report, so no
+    sizing decision can be made from this evidence.
+
+# Appended 2026-11-16 — DeepSeek V4.1 Flash (implementor), 047 typed stop (cap hit).
+# All prior content above is preserved unchanged. G-SIZING stays blocked.
+verification_blocked_cap_hit:
+  outcome: blocked
+  gate: G-SIZING
+  gate_state: blocked
+  attributed_to: implementor (DeepSeek V4.1 Flash), task 047 rerun on candidate 19038507
+  recorded_at: '2026-11-16T14:26:00Z'
+  trigger: >-
+    The re-authorized 35-member sizing run on the null-aware candidate stalled on a
+    production budget: preparation exceeded the manifest's intermediate-byte limit
+    inside the first member. Per failure_action the run was not retried and no limit
+    was relaxed.
+  preflight:
+    authorization_sha256: 1da6463d984484d561bb0620e284e7d241a3cacee747fcfcad220730ca5e0740
+    manifest_sha256: be6ed3e4f69353661f1645448dd1b1880b66c09dd397155c303d73766fbe9ee7
+    worker_image: 'mkobi/b07-review@sha256:e594b85e0bb947db37599daf9c72a5ab301496f92b43818cb0db7e61e31cfb7a'
+    member_count: 35
+    total_compressed_bytes: 352112434
+    per_file_mismatch: 0
+    extras_on_disk: []
+    ordered_contents_sha256: d8340def9050137b938578cf8de31f310580e81a12eb1e47465a3b7304984564
+    ordered_inputs_sha256: 57f903b8dcb6beb5e1897e674da327dd59076fa6fa73a1dd1664eb2bc5a043c1
+    problems: []
+  stop:
+    exit_code: 1
+    state: stopped
+    stop_reason: production_refusal
+    error: FILE_TOO_LARGE
+    cap_hit: true
+    cap: intermediate_bytes
+    cap_setting: ManagedBatchSettings.max_intermediate_bytes
+    cap_source: manifest.settings.max_intermediate_bytes (passed verbatim by the CLI; not the 128 MiB code default, not a plan-29 figure)
+    cap_enforced_at: package_batch.py::_Budget.charge_bytes via _BoundedWriter.write, cumulative across every intermediate part write
+    cap_limit_bytes: 1073741824
+    cap_observed_bytes: 1425798303
+    cap_observed_note: >-
+      cap_observed_bytes is NOT the intermediate counter. It is resource.scratch_high_water_bytes,
+      the whole scratch tree (staged originals + parts written so far). The intermediate part
+      bytes it contains are at most 1425798303 - 352112434 = 1073685869 bytes, consistent with
+      the 1 GiB limit being crossed on the next part write. The exact cumulative counter is not
+      exposed by CapacityReport on the stop path.
+    phase: production preparation, inside a member's part writes (not staging, not merge)
+    members_prepared: 0
+    member_count_zero_is_truthful: true
+    member_count_note: >-
+      prepare_batch appends a member only after all of its graph parts are written, so a
+      refusal inside _write_parts propagates before any append; members is empty and no
+      member was recorded. counts.intermediate_bytes / aggregate_rows / source_rows / eligible_rows
+      are dataclass defaults on the stopped report, not measurements.
+    cleanup: complete
+    elapsed_seconds: 418.46
+    hard_kill_at_seconds: 1860
+  evidence:
+    report_path: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T141248Z/evidence/theiss-b07-19038507-78de13a4d331/sizing-evidence.json
+    report_sha256: af954afa238604183dd5cf0b94612e50096d991be21c30f4b505aa96180b0d0e
+    report_internal_sha256: e43e801fc8ac271332327c79624dc459893e70c30d113f45a2f78cd4902db927
+    inventory_sha256: 57f903b8dcb6beb5e1897e674da327dd59076fa6fa73a1dd1664eb2bc5a043c1
+    run_record: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T141248Z/run-record.md
+    decision_record: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T141248Z/decision-record.md
+    operator_command: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T141248Z/operator-command.txt
+    preflight: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T141248Z/preflight.json
+    launch: .ai/tmp/codex-129-19038507-135/sizing/run-20261116T141248Z/launch.json
+    sanitized: true
+    published: false
+    network: none
+  bounded_counters:
+    compressed_bytes: 352112434
+    member_count: 0
+    source_rows: 0
+    eligible_rows: 0
+    excluded_rows: 0
+    intermediate_bytes: 0
+    intermediate_rows: 0
+    aggregate_rows: 0
+    expanded_bytes: 0
+    members: []
+    graphs: []
+    counters_note: >-
+      These are the report's values verbatim. Only compressed_bytes is a measured total on
+      the stopped path; the rest are defaults because no member completed.
+  envelope:
+    approved:
+      cpu_quota: 4.0
+      memory_bytes: 4294967296
+      swap_bytes: 0
+      scratch_bytes: 2147483648
+      max_elapsed_seconds: 1800
+      hard_timeout_seconds: 1860
+      max_intermediate_bytes: 1073741824
+    observed:
+      rss_peak_bytes: 651444224
+      memory_peak_bytes: 2041544704
+      swap_peak_bytes: 0
+      scratch_high_water_bytes: 1425798303
+      scratch_backing: tmpfs
+      cpu_seconds: 943.593598
+      elapsed_seconds: 418.46
+    binding_limit: intermediate_bytes
+    note: >-
+      Every runtime envelope limit retained headroom; the intermediate-byte budget was
+      the only constraint reached.
+  headroom_analysis:
+    intermediate_vs_limit: >-
+      The run reached the 1 GiB intermediate ceiling: the cumulative part bytes lay in
+      [1073685869, 1073741824) before the refused write, so overshoot is bounded by one
+      write chunk and the limit was crossed exactly at the next part write.
+    intermediate_vs_expanded_budget: >-
+      Intermediate parts consumed roughly a quarter of the 4 GiB total-expanded allowance
+      while covering less than one member of 35. Extrapolation is unsound (member sizes vary,
+      no member completed), but 1 GiB plainly cannot cover 35 members at this shape.
+    runtime: >-
+      CPU 943.59 s of 7440 s (12.7%); cgroup memory 2,041,544,704 B of 4 GiB (47.5%);
+      RSS 651,444,224 B (15.2%); scratch 1,425,798,303 B of 2 GiB (66.4%); elapsed 418.46 s
+      of 1800 s (23.2%). No runtime ceiling was close.
+    honest_bound: >-
+      A 35-member bound cannot be chosen from this run: it stopped inside the first member
+      with zero completed members and no per-member attribution. A single-member measurement
+      is needed first to learn the per-member intermediate charge.
+  cleanup:
+    containers_remaining: none
+    scratch_after_cleanup: 'empty (0 entries)'
+    earlier_runs_untouched: true
+    earlier_runs_note: >-
+      Only run-20261116T141248Z exists under the work root; the earlier
+      .ai/tmp/theiss-b07/d28dc1a3 evidence is present and unmodified. No recursive delete used.
+  not_fixed_here:
+    - 'production preparation, the loader and the adapter were not modified'
+    - 'no cap was relaxed and the run was not retried'
+  consumer_note: >-
+    098 must not consume this run. It is a cap hit, not a measured 35-member report, so
+    no sizing decision can be made from it.
