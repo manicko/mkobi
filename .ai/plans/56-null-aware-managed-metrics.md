@@ -770,3 +770,27 @@ Decisions and hand-off:
    base change cannot silently diverge from the approved manifest.
 
 — Tech Lead
+
+### 2026-11-16 — Tasks 136–139 DONE (live-gate repairs)
+
+| Task | Commit | What landed |
+|---|---|---|
+| 136 | `af7cd978` | Edge listens on IPv4 (`listen 80;` beside `[::]:80`), healthcheck probes `http://127.0.0.1/`; isolated production-profile sandbox proves pre-fix IPv4 empty reply (curl 52) with a healthy Docker status, post-fix IPv4 SPA 200, proxied `/health` 200, container IPv6 200, healthcheck healthy; static regression test added |
+| 137 | `52715786` | `_identity_select()` with `raiseload("*")` on the four identity/credential lookups; pre-fix 13 statements with 2 `aggregated_data` selects, post-fix 1/0 per method; tripwire raises; login and authenticated batch status bounded end-to-end |
+| 138 | `68e9d5ce` | Same-graph publication buffer flushes at 8000 rows / graph change / end; 2200 → 11 `save_aggregates` calls on the identical 4,400-row publication (123.10 s → 92.08 s), 4,400 persisted rows identical; 8000 < 16383 statement bound, no write spans graphs; rollback/empty/legacy preserved |
+| 139 | `3430b58c` | 60 s RQ grace at `_ensure_batch_delivery` for initial delivery and redelivery; managed deadline stays 1800, RQ timeout 1860, effective ceiling 1920; controlled 2 s deadline yields `FAILED` with a non-null error, prior revision untouched, no partial aggregates, generation retained |
+
+Documentation: `f3a37748` (nginx probe and deadline behavior), `b41a8230` (plan 29 addendum reconciling 1800/1860/1920), plus the plan status-row fix.
+
+Validator verdict: **ship 136–138 and 139's code**; the plan/doc reconciliation is now committed. Final gates: backend selection 226 passed / 3,265 deselected; ruff clean; `mypy src/` 0 errors (144 files); `tsc -b` exit 0.
+
+Decisions and accepted residuals:
+
+1. **The 60 s grace is delivery-layer only.** The approved manifest's `job_timeout_seconds: 1800` remains the managed deadline and is unchanged; the RQ timeout becomes 1860 and RQ's monitor margin makes the non-cooperative ceiling 1920. Plan 29 and the docs now state all three.
+2. **The non-cooperative AC is met by proxy.** The test pins the finite inputs and RQ's unchanged kill path (`get_heartbeat_ttl = timeout + 60`); an actual force-kill could not be reproduced in this container. The hard-kill reconciliation fallback still covers it.
+3. **138's mechanism is proven; its timing numbers are from one run.** The call reduction and identical aggregates are asserted in tests; the 123.10 → 92.08 s figure is recorded here and in the commit body, not as a tree artefact.
+4. **137's statement counts differ by probe** (13 in the fix's test vs 9 in Codex's identity-loader proof) because the fixtures differ; both show the same aggregate-select defect and the same one-statement result.
+5. **139's task yaml under-declares `test_batch_publication.py`** as a required test file; the test lives there because the publication fixtures do. The file is in the commit.
+6. **DONE yamls keep `status: pending`** by process; the commits and this roadmap are the authoritative record.
+
+— Tech Lead

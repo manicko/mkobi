@@ -24,10 +24,10 @@ Use the [Theiss roadmap](theiss-roadmap.md) for current B07 status and blockers.
 | [047](../../tasks/done/047-measure-theiss-sizing-inventory_DONE.yaml) | Implementor executes the approved verification | Accepted on the exact 129 candidate. All 35 members and 11 graph merges completed. | Full sanitized sizing report, or typed stop evidence, and an unsigned decision record |
 | [098](../../tasks/done/098-approve-measured-import-bounds_DONE.yaml) | Codex | Accepted. See the [approved B07 bounds](29-theiss-b07-approved-bounds.json). | Approved bounds manifest with exact settings, measured headroom and an owned override path (`G-SIZING`) |
 | [028](../../tasks/done/028-apply-approved-import-bounds_DONE.yaml) | Implementor | Accepted. | B07 overlay matches the manifest and runtime worker limits |
-| [136](../../tasks/todo/136-serve-production-edge-on-ipv4.yaml) | Implementor | Ready. | Shipped edge passes published IPv4 ingress and keeps IPv6 |
-| [137](../../tasks/todo/137-bound-auth-identity-queries.yaml) | Implementor | Ready independently of 136. | Login and status reads avoid aggregate relationship loading |
-| [138](../../tasks/todo/138-coalesce-managed-publication-writes.yaml) | Implementor | Ready. | Bounded publication with fewer writes and matching persisted aggregates |
-| [139](../../tasks/todo/139-settle-managed-job-deadlines.yaml) | Implementor | Ready. | Controlled timeout rolls back and exposes terminal failure |
+| [136](../../tasks/done/136-serve-production-edge-on-ipv4_DONE.yaml) | Implementor | Done (`af7cd978`). | Shipped edge passes published IPv4 ingress and keeps IPv6 |
+| [137](../../tasks/done/137-bound-auth-identity-queries_DONE.yaml) | Implementor | Done (`52715786`), independent of 136. | Login and status reads avoid aggregate relationship loading |
+| [138](../../tasks/done/138-coalesce-managed-publication-writes_DONE.yaml) | Implementor | Done (`68e9d5ce`). | Bounded publication with fewer writes and matching persisted aggregates |
+| [139](../../tasks/done/139-settle-managed-job-deadlines_DONE.yaml) | Implementor | Done (`3430b58c`). | Controlled timeout rolls back and exposes terminal failure |
 
 Tasks 042–044 use synthetic data. Task 097 records the approved candidate and run inputs. Codex accepted the paired 045 and 046 reports and closed `G-INSTALLED`. Rerunning 047 requires the [numeric blank policy](55-managed-import-blank-cells.md) and new candidate evidence in 129. Task 098 turns a complete 047 report into the approved values consumed by 028. Codex owns setting decisions and changes to run ceilings.
 
