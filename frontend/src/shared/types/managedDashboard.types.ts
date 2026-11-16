@@ -262,7 +262,10 @@ export interface MeasureCoverageValue {
  * - `applicable_facts` - the part of it the chart's own dimension renders.
  * - `missing_dimension_facts` - the facts that dimension left out (e.g. a fact
  *   whose duration is blank), reported rather than read as zero.
- * - `measured_facts` - the facts the chart's reduction actually read.
+ * - `measured_facts` - the source facts behind what the chart emitted. For the
+ *   entity-dimension scatter this is the source-fact population behind the
+ *   plotted points (0 when nothing is emitted); the drawable point count is the
+ *   chart's own row count, kept separate.
  * - `ratio_observed_weeks` - only for scatter charts: the weeks that carried
  *   an observed rating (pair/rating denominators).
  */
@@ -274,8 +277,10 @@ export interface MeasureCoverage {
   /** Source facts the chart's own dimension renders. */
   applicable_facts: number
   /**
-   * Inputs the chart's reduction read. Source facts for most charts; for the
-   * entity-dimension scatter this is the number of plotted entities, not facts.
+   * Source facts behind what the chart emitted, in the same source-fact unit as
+   * `observed_facts`. For the entity-dimension scatter this is the source-fact
+   * population behind the plotted points (0 when nothing is emitted), never the
+   * drawable point count.
    */
   measured_facts: number
   /** Source facts the chart's dimension could not place. */

@@ -253,10 +253,12 @@ def _measure_coverage(
     A measure no fact observed is unavailable with ``NO_DATA``; the population
     that scope read is still reported beside it.
 
-    ``measured_facts`` is the exception: it counts the reduction's own inputs,
-    so a reduction whose inputs are not source facts overrides the fact-derived
-    count. The entity-dimension scatter is the one such chart, and it passes its
-    **plotted entity** count here, not a fact count.
+    ``measured_facts`` is stated in the same **source-fact** unit: the facts the
+    reduction actually read. The entity-dimension scatter passes the source-fact
+    population behind its **emitted** points (the selected entities that are
+    actually plotted), so a limited response with no point states 0 while the
+    scoped population and observation counts stay stated; the drawable point
+    count is reported separately as the chart's row count.
     """
     if not facts.covered:
         return None
@@ -311,28 +313,32 @@ def _family_average(ratio: FamilyRatio, scale: float) -> TypedValue:
 
 
 def _scatter_coverage(
-    measure: str, entities: Sequence[tuple[str, float, int, int, int]],
+    measure: str, entities: Sequence[tuple[str, float, int, int, int, int]],
     census: _ScopeCensus, *, scoped_facts: int,
 ) -> MeasureCoverage | None:
     """Coverage of one observed profile scatter chart.
 
-    The chart plots one point per entity, so its own dimension is the entity:
-    ``observed_facts`` and ``applicable_facts`` are ``scoped_facts`` — the
-    source-fact population of the **selected** entities, unrated ones included —
-    ``measured_facts`` the plotted entities, and ``ratio_observed_weeks`` the
-    summed **rated** weeks of those entities. The measure's own observation count
-    is the summed stored observed counts of the selected measure, never the whole
-    eligible-fact population of an aggregate that merely contains an observation.
+    The chart plots one point per rated entity, but its coverage is stated in the
+    common **source-fact** unit: ``observed_facts`` and ``applicable_facts`` are
+    ``scoped_facts`` — the source-fact population of the **selected** entities,
+    unrated ones included — the measure's own observation count is the summed
+    stored observed counts of the selected measure, and ``measured_facts`` is the
+    source-fact population behind the **emitted** points (the selected entities
+    that are actually plotted). ``ratio_observed_weeks`` reports the summed
+    **rated** weeks of those points, so the drawable point count stays a separate
+    ``true_row_count`` rather than a fact count.
 
     Numerator and denominator therefore describe the same scope: a selected
     entity that never observed the measure adds to its population and to nothing
-    else, exactly as the rendered "N of M facts observed" sentence reads.
+    else, exactly as the rendered "N of M facts observed" sentence reads. A
+    limited response emits no point, so ``measured_facts`` is zero while the
+    scoped population and observation counts stay stated.
     """
     if not census.store_covered:
         return None
-    rated_weeks = sum(rating_weeks for _entity, _rating, _weeks, rating_weeks, _facts in entities)
-    observed_facts = sum(rating_facts for *_rest, rating_facts in entities)
-    measured_facts = len(entities)
+    rated_weeks = sum(entity[3] for entity in entities)
+    observed_facts = sum(entity[4] for entity in entities)
+    measured_facts = sum(entity[5] for entity in entities)
     return _measure_coverage(
         measure,
         _ChartFacts(
@@ -349,30 +355,30 @@ def _scatter_coverage(
 
 def _weekly_scatter_coverage(
     measure: str, counts: Sequence[tuple[str, str | None, int, int]],
-    census: _ScopeCensus,
+    census: _ScopeCensus, observed_facts: int,
 ) -> MeasureCoverage | None:
-    """Observed and rating-bearing week counts of the weekly scatter chart.
+    """Source-fact coverage of the weekly-weight scatter chart.
 
-    Each entry is one display group's (observed weeks, rating weeks) per window,
-    as reduced; the two counts are reported side by side so a week observed
-    without the selected rating is visible instead of being a fabricated zero.
+    Numerator and denominator are the source facts of the same current and prior
+    weekly windows the pooled points are drawn from: ``observed_facts`` is the
+    summed stored observation count of the selected measure over those windows and
+    ``census`` is their source-fact population, so "N of M facts observed"
+    describes exactly the facts the weekly calculations read. ``counts`` is one
+    display group's (observed weeks, rating weeks) per window, reported separately
+    so a week observed without the selected rating stays visible.
     """
     if not census.store_covered:
         return None
     return _measure_coverage(
         measure,
         _ChartFacts(
-            buckets=tuple(
-                ObservedBucket(
-                    facts=1, available=True,
-                    measure=ObservedMeasure(value=float(rated), observed=1 if rated else 0),
-                )
-                for _kind, _value, _weeks, rated in counts
-            ),
-            census=census,
+            (), census,
+            observed_total=observed_facts,
+            scoped_population=census.facts,
         ),
         relevant_facts=census.facts,
         ratio_observed_weeks=sum(entry[3] for entry in counts),
+        measured_facts=census.facts,
     )
 
 
@@ -1417,7 +1423,7 @@ class DashboardQueryService:
         budget = min(self.max_rows_per_graph, remaining_budget)
         count = market_size = market_weeks = market_rating_weeks = 0
         market_rating = 0.0
-        entities: list[tuple[str, float, int, int, int]] = []
+        entities: list[tuple[str, float, int, int, int, int]] = []
         # ``scoped_facts`` / ``scoped_observed`` describe the selection itself,
         # summed from the rows the scatter already read: they are the coverage
         # denominator and numerator over the same selected entities, and they
@@ -1447,7 +1453,7 @@ class DashboardQueryService:
 
         kind = DashboardQueryGroupKind(scope.entity_scope.dimension_mode.value)
         points: list[ProfileScatterPoint] = []
-        for index, (entity, rating, weeks, rating_weeks, _facts) in enumerate(entities):
+        for index, (entity, rating, weeks, rating_weeks, _rating_facts, _entity_facts) in enumerate(entities):
             await _assembly_checkpoint(index)
             points.append(ProfileScatterPoint(
                 group=GroupIdentity(kind=kind, value=entity, id=self._group_id(kind, entity), label=entity),

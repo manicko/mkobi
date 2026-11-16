@@ -381,12 +381,13 @@ async def test_observed_zero_week_and_missing_week_are_distinguished(covered_env
     assert points["brand:A"].aww == pytest.approx(75.0)
     coverage = chart.metric_coverage
     assert coverage is not None
-    # The chart plots one point per rated entity, and the measure is observed on
-    # the weeks that carried it: A's zero week and A's 150 week are two
-    # observations of three source facts, while B's observed week never carried
-    # the measure. ``measured_facts`` is the plotted point count, never zero.
+    # The chart plots one point per rated entity, and ``measured_facts`` is the
+    # source-fact population behind that emitted point: A's two facts. The
+    # measure is observed on the weeks that carried it (A's zero week and A's
+    # 150 week are two observations of three source facts), while B's observed
+    # week never carried the measure and contributes no point.
     assert coverage.observed_facts == 3
-    assert coverage.measured_facts == 1
+    assert coverage.measured_facts == 2
     assert coverage.ratio_observed_weeks == 2
     assert coverage.measures["RtgPerSum"].observed == 2
     assert coverage.unavailable_reason is None
@@ -547,7 +548,7 @@ async def test_aggregate_with_mixed_source_facts_sums_observed_counts(covered_en
     # observed count is the two facts that carried it, never the whole aggregate.
     assert coverage.observed_facts == 3
     assert coverage.measures["RtgPerSum"].observed == 2
-    assert coverage.measured_facts == 1
+    assert coverage.measured_facts == 3
 
 
 async def test_scatter_budget_bounds_drawable_points_not_the_population(covered_env: _Covered):
@@ -616,7 +617,7 @@ async def test_scatter_coverage_pair_is_scoped_to_the_selection(covered_env: _Co
     excludes. Selecting A alone must pair A's two observations with A's four
     facts, so the coverage sentence reads ``2 of 4`` — never B's facts and never
     the whole window's six. A is the only plotted entity, so ``measured_facts``
-    stays the one point the reduction plotted.
+    is the source-fact population behind that one emitted point.
     """
     rows = [
         fx.observed_row(fx.CURRENT_ROWS[0]),
@@ -636,7 +637,7 @@ async def test_scatter_coverage_pair_is_scoped_to_the_selection(covered_env: _Co
     assert coverage.observed_facts == 2
     assert coverage.applicable_facts == 2
     assert coverage.measures["RtgPerSum"].observed == 2
-    assert coverage.measured_facts == 1
+    assert coverage.measured_facts == 2
     assert chart.true_row_count == 1
     assert [point.group.id for point in chart.profile_scatter.points] == ["brand:A"]
 
@@ -666,7 +667,7 @@ async def test_scatter_selection_pair_excludes_an_unselected_entity(covered_env:
     assert coverage["observed_facts"] == 2
     assert coverage["applicable_facts"] == 2
     assert coverage["measures"]["RtgPerSum"]["observed"] == 2
-    assert coverage["measured_facts"] == 1
+    assert coverage["measured_facts"] == 2
 
 
 async def test_scatter_unselected_query_pairs_the_scope_population(covered_env: _Covered):
@@ -692,7 +693,7 @@ async def test_scatter_unselected_query_pairs_the_scope_population(covered_env: 
     assert coverage.observed_facts == 3
     assert coverage.applicable_facts == 3
     assert coverage.measures["RtgPerSum"].observed == 2
-    assert coverage.measured_facts == 2
+    assert coverage.measured_facts == 3
 
 
 async def test_scatter_unrated_entity_stays_in_the_denominator(covered_env: _Covered):
@@ -726,8 +727,13 @@ async def test_scatter_unrated_entity_stays_in_the_denominator(covered_env: _Cov
     assert coverage.observed_facts == 4
     assert coverage.applicable_facts == 4
     assert coverage.measures["RtgPerSum"].observed == 3
-    assert coverage.measured_facts == 2
-    assert {point.group.id for point in chart.profile_scatter.points} == {"brand:A", "brand:B"}
+    # The emitted points are A and B, but ``measured_facts`` states their source
+    # facts (A's two and B's one), not the drawable point count, and C's fact
+    # stays in the denominator without being plotted.
+    assert coverage.measured_facts == 3
+    plotted = {point.group.id for point in chart.profile_scatter.points}
+    assert plotted == {"brand:A", "brand:B"}
+    assert coverage.measured_facts != len(plotted)
 
 
 async def test_scatter_truncation_keeps_the_scoped_population(covered_env: _Covered):
@@ -758,6 +764,8 @@ async def test_scatter_truncation_keeps_the_scoped_population(covered_env: _Cove
     assert coverage.observed_facts == 3
     assert coverage.applicable_facts == 3
     assert coverage.measures["RtgPerSum"].observed == 3
+    # No point is emitted, so no source fact was read for an emitted point.
+    assert coverage.measured_facts == 0
 
 
 # --- Serialized shape -------------------------------------------------------

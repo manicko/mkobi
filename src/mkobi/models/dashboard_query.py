@@ -392,8 +392,8 @@ class MeasureCoverage(QueryContract):
     This is deliberately separate from :class:`CoverageMetadata`, which reports
     only the observed eligible *date range*. Its population and observation
     counts are **source facts** in the same unit as ``__mkobi_coverage``: two
-    source facts in one chart bucket count twice. ``measured_facts`` is the one
-    deliberate exception and states the reduction's own inputs.
+    source facts in one chart bucket count twice. ``measured_facts`` is stated in
+    that same source-fact unit for every chart.
 
     The three states are disjoint and total:
 
@@ -417,11 +417,13 @@ class MeasureCoverage(QueryContract):
     ``observed_facts = applicable_facts + missing_dimension_facts`` holds, and
     ``measured_facts <= applicable_facts``.
 
-    ``measured_facts`` counts the **reduction's own inputs**, not source facts,
-    so it is the same unit as ``observed_facts`` only for the charts that reduce
-    source facts directly. For the entity-dimension scatter the reduction's
-    inputs are entities, so ``measured_facts`` is the number of **plotted
-    entities** (0 when nothing is plotted), never a count of source facts.
+    ``measured_facts`` counts, in the same **source-fact** unit, the facts the
+    chart's reduction actually read. For the entity-dimension scatter it is the
+    source-fact population behind the **emitted** points (the selected entities
+    that are actually plotted), so it is 0 when nothing is emitted while the
+    scoped population and observation counts stay stated. The drawable point
+    count is reported separately as the chart's own row count, never as a fact
+    count.
 
     ``ratio_observed_weeks`` appears only where a calculation reports two week
     counts: it is the number of observed weeks that also carried the selected

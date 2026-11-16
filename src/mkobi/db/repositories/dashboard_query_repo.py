@@ -1171,15 +1171,17 @@ class DashboardQueryRepository:
 
     async def profile_scatter(
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope, budget: int, db: AsyncSession,
-    ) -> tuple[int, tuple[int, float, int, int, int, int], list[tuple[str, float, int, int, int]]]:
+    ) -> tuple[int, tuple[int, float, int, int, int, int], list[tuple[str, float, int, int, int, int]]]:
         """Return visible count, market tuple, and points.
 
         Exactly one point per real entity **that has at least one observed
         selected-rating week**; an entirely unrated entity is omitted rather than
         served as a false zero. ``observed_weeks`` is the entity's total airing
         weeks (the X metric, including zero-rating weeks), ``rating_weeks`` the
-        weeks that carried the selected rating, and ``rating_facts`` the summed
-        stored observed counts of the selected measure behind those weeks.
+        weeks that carried the selected rating, ``rating_facts`` the summed
+        stored observed counts of the selected measure behind those weeks, and
+        ``entity_facts`` the entity's own source-fact population (the stored
+        ``eligible_facts`` behind the emitted point).
 
         The market tuple ``(entity_count, total_rating, total_weeks, rated_weeks,
         scoped_facts, scoped_observed)`` is computed over ALL real entities before
@@ -1295,11 +1297,12 @@ class DashboardQueryRepository:
         rows = (await db.execute(select(entities).where(in_scope).limit(budget))).all()
         if len(rows) != count:
             raise RuntimeError("Managed profile scatter count changed inside its snapshot")
-        points: list[tuple[str, float, int, int, int]] = [
+        points: list[tuple[str, float, int, int, int, int]] = [
             (
                 str(row.entity), float(row.total_rating),
                 int(row.observed_weeks), int(row.rating_weeks),
                 0 if row.rating_facts is None else int(row.rating_facts),
+                0 if row.entity_facts is None else int(row.entity_facts),
             )
             for row in rows
         ]
