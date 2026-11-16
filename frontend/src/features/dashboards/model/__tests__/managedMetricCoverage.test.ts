@@ -126,6 +126,33 @@ describe('classifyMeasureCoverage — the three covered states', () => {
     expect(describeMeasureCoverage(result({ metric_coverage: coverage() }))?.text)
       .toBe('Complete: 10 of 10 facts observed')
   })
+  it('agrees in number for 0, 1 and 2 rated weeks and omits the clause when null', () => {
+    const withWeeks = (weeks: number | null) => describeMeasureCoverage(result({
+      metric_coverage: coverage({ ratio_observed_weeks: weeks }),
+    }))?.text
+    expect(withWeeks(1)).toBe('Complete: 10 of 10 facts observed; 1 rated week')
+    expect(withWeeks(2)).toBe('Complete: 10 of 10 facts observed; 2 rated weeks')
+    expect(withWeeks(0)).toBe('Complete: 10 of 10 facts observed; 0 rated weeks')
+    expect(withWeeks(null)).toBe('Complete: 10 of 10 facts observed')
+  })
+
+  it('states a selected chart scope truthfully, where numerator and denominator share one population', () => {
+    // A brand selection: the API scopes `observed_facts` to the selected entities
+    // (b0756a93), so the sentence pairs a numerator and denominator from one
+    // population. Two selected entities, three facts between them, two observed.
+    const described = describeMeasureCoverage(result({
+      metric_coverage: coverage({
+        observed_facts: 3,
+        applicable_facts: 3,
+        measured_facts: 2,
+        ratio_observed_weeks: 2,
+        measures: { RtgPerSum: { observed: 2, available: true } },
+      }),
+    }))
+    expect(described?.text).toBe('Partial: 2 of 3 facts observed; 2 rated weeks')
+    // The sentence never names a fact count other than the scoped population.
+    expect(described?.text).not.toContain('4')
+  })
   it('marks a fully observed chart complete with no warning tone', () => {
     const described = describeMeasureCoverage(result({ metric_coverage: coverage() }))
     expect(described).toEqual({ label: 'Complete coverage', tone: 'complete', text: 'Complete: 10 of 10 facts observed' })

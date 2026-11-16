@@ -116,6 +116,19 @@ export function classifyMeasureCoverage(result: ChartResult): MeasureCoverageSta
 }
 
 /**
+ * The rated-week clause of a coverage statement, or `''` when none applies.
+ *
+ * A non-scatter chart reports `null` weeks and gains no clause at all. A finite
+ * count is rendered as its own unit with correct number agreement — `1 rated
+ * week`, `2 rated weeks`, `0 rated weeks` — because the count is weeks, not
+ * facts, and "1 rated weeks" would read as a different quantity.
+ */
+function ratedWeeksClause(weeks: number | null): string {
+  if (weeks === null || !Number.isFinite(weeks)) return ''
+  return `; ${weeks} rated ${weeks === 1 ? 'week' : 'weeks'}`
+}
+
+/**
  * The denominator of "N of M facts observed", never below the observation.
  *
  * `applicable_facts` is the facts the chart's **own dimension** renders, so a
@@ -161,9 +174,7 @@ export function describeMeasureCoverage(result: ChartResult): MeasureCoverageSta
   const missing = coverage.missing_dimension_facts > 0
     ? `; ${coverage.missing_dimension_facts} facts lack the chart dimension`
     : ''
-  const weeks = Number.isFinite(coverage.ratio_observed_weeks)
-    ? `; ${coverage.ratio_observed_weeks} rated weeks`
-    : ''
+  const weeks = ratedWeeksClause(coverage.ratio_observed_weeks)
   return Object.freeze({
     label: state.kind === 'complete' ? 'Complete coverage' : 'Partial coverage',
     tone: state.kind === 'complete' ? 'complete' : 'partial',

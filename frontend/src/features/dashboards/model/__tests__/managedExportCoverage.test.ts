@@ -72,6 +72,28 @@ function pngCapture(chartCoverage: MeasureCoverage | undefined) {
   }, { kind: 'png', chartId: marketVolume.id })
 }
 
+/** A capture whose volume chart draws an observed zero and carries `chartCoverage`. */
+function zeroDrawingCapture(chartCoverage: MeasureCoverage | undefined, rows: ChartResult['rows']) {
+  const { market, structure } = requests()
+  const base = captureInput()
+  return captureManagedExportSnapshot({
+    ...base,
+    marketResponse: withScope(response(market.chart_ids ?? [], {
+      charts: (market.chart_ids ?? []).map((chartId) =>
+        chartResult(chartId, chartId === marketVolume.id && chartCoverage
+          ? { metric_coverage: chartCoverage, rows }
+          : {}),
+      ),
+    }), market),
+    structureResponse: withScope(response(structure.chart_ids ?? []), structure),
+  }, { kind: 'png', chartId: marketVolume.id })
+}
+
+/** A returned row whose drawn value is an observed zero. */
+const OBSERVED_ZERO_ROWS: ChartResult['rows'] = [{
+  key: { year: 2026, group: 'brand:A' },
+  values: { value: { value: 0, reason: null }, share: { value: 0, reason: null } },
+}]
 /** The projection an independent reader parses out of the embedded string. */
 function embedded(result: ReturnType<typeof captureManagedExportSnapshot>) {
   if (!result.ok) throw new Error(`unexpected refusal: ${result.reason}`)
@@ -186,6 +208,38 @@ describe('export snapshot — metric coverage projection', () => {
     expect(projection?.note).not.toContain('weeks')
   })
 
+  it('freezes an observed zero under complete coverage as complete, never as unobserved', () => {
+    // The chart draws `0` and the response recorded that zero as observed. The
+    // artifact must state the facts sentence, not `No observations`, and nothing
+    // in the serialized metadata may read the zero as an absence of measurement.
+    const { metadata, snapshot } = embedded(zeroDrawingCapture(coverage(), OBSERVED_ZERO_ROWS))
+    const projection = metadata.charts?.find((entry) => entry.chart_id === marketVolume.id)
+    expect(projection).toEqual({ chart_id: marketVolume.id, state: 'complete', note: 'Complete: 10 of 10 facts observed' })
+    expect(projection?.state).not.toBe('unavailable')
+    const serialized = snapshot.serialized
+    // The zero stays a measured value in the frozen result: the raw evidence the
+    // artifact carries still reports the measure as observed, never as no data.
+    expect(snapshot.results[marketVolume.id].rows[0].values.value).toEqual({ value: 0, reason: null })
+    expect(snapshot.results[marketVolume.id].metric_coverage?.unavailable_reason).toBeNull()
+    expect(serialized).toContain('"note":"Complete: 10 of 10 facts observed"')
+    expect(serialized).not.toContain('No observations')
+    expect(serialized).not.toContain('NaN')
+  })
+
+  it('keeps an observed-zero chart partial when only part of the facts was observed', () => {
+    const partial = coverage({ measures: { RtgPerSum: { observed: 4, available: true } } })
+    const { metadata } = embedded(zeroDrawingCapture(partial, OBSERVED_ZERO_ROWS))
+    expect(metadata.charts?.find((entry) => entry.chart_id === marketVolume.id))
+      .toEqual({ chart_id: marketVolume.id, state: 'partial', note: 'Partial: 4 of 10 facts observed' })
+  })
+
+  it('states the singular rated week at the export seam', () => {
+    const oneWeek = coverage({ ratio_observed_weeks: 1 })
+    const { metadata } = embedded(pngCapture(oneWeek))
+    expect(metadata.charts).toEqual([
+      { chart_id: marketVolume.id, state: 'complete', note: 'Complete: 10 of 10 facts observed; 1 rated week' },
+    ])
+  })
   it('projects the exact state the shared classifier reports, so the artifact cannot disagree with the screen', () => {
     const cases = [
       coverage(),

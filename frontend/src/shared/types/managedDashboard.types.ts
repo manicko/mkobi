@@ -273,7 +273,10 @@ export interface MeasureCoverage {
   observed_facts: number
   /** Source facts the chart's own dimension renders. */
   applicable_facts: number
-  /** Source facts the chart's reduction actually read. */
+  /**
+   * Inputs the chart's reduction read. Source facts for most charts; for the
+   * entity-dimension scatter this is the number of plotted entities, not facts.
+   */
   measured_facts: number
   /** Source facts the chart's dimension could not place. */
   missing_dimension_facts: number
