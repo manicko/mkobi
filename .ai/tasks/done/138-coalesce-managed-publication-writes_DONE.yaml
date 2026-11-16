@@ -1,0 +1,24 @@
+id: '138'
+title: Coalesce bounded managed graph writes during publication
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['028']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Full-size live diagnostic
+evidence: .ai/tmp/codex-b07-live-19038507/live-evidence.json
+description: The authorized live batch prepared all 35 files and then hit the 1800-second RQ deadline in the set-based aggregate writer. The managed loop invokes the storage and lease work for each small Parquet part.
+files:
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets: [store_prepared]
+  - path: tests/dashboard_packages/test_batch_publication.py
+changes:
+  - Coalesce consecutive records from the same graph across prepared parts before invoking the existing set-based writer. Use an 8000-row publication ceiling, below the existing storage statement bound. Flush at the ceiling, graph change and end of input. Keep preparation chunking and charging unchanged.
+  - Keep one atomic publication transaction, the existing aggregate grain, bounded cancellation checks while collecting records, generation fencing and lease renewal before writes. Preserve graph validation, options, revision and rollback behavior.
+acceptance_criteria:
+  - Compare the current worker and the changed worker on an identical representative synthetic PostgreSQL publication with repeated same-graph parts and multiple graphs. Record statement count, row count, elapsed time, peak memory and identical persisted aggregates. Demonstrate a repeatable reduction in write calls and publication time.
+  - Prove no write exceeds 8000 rows and no coalesced write spans graphs. A cancelled or failed publication leaves no partial aggregates, options or revision. Existing empty and legacy behavior passes.
+out_of_scope:
+  - Global storage changes, new database tables, raising job deadlines and real source inputs.
+handoff: Codex evaluates the measured gain and reruns all 35 inputs after the candidate is re-pinned.

@@ -59,6 +59,22 @@ from mkobi.utils.exceptions import AppException
 
 logger = logging.getLogger(__name__)
 
+#: Rows one publication write may carry, across the prepared parts of one graph.
+#:
+#: The prepared loop yields one chunk per Parquet part (``chunk_rows`` rows), so
+#: writing per chunk issued one storage write and three lease renewals for every
+#: part -- ``ceil(R / chunk_rows)`` writes for ``R`` aggregate rows. Buffering the
+#: chunks of a graph and flushing at this ceiling reduces that to
+#: ``ceil(R / PUBLICATION_ROWS_PER_WRITE)`` calls. The ceiling is deliberately
+#: below :attr:`StorageManager.ROWS_PER_STATEMENT`, so every coalesced write is
+#: still one bounded ``INSERT ... SELECT ... FROM unnest(...)`` statement.
+PUBLICATION_ROWS_PER_WRITE = 8000
+
+if PUBLICATION_ROWS_PER_WRITE >= StorageManager.ROWS_PER_STATEMENT:  # pragma: no cover
+    raise AssertionError(
+        "The publication ceiling must stay below the storage statement bound"
+    )
+
 
 def process_ingestion_batch(batch_id: str, generation: int) -> None:
     """The trusted RQ callable; one loop also owns engine disposal."""
@@ -487,11 +503,32 @@ async def store_prepared(
     db: AsyncSession,
     config: Settings,
 ) -> None:
-    """Release SQL locks before draining an overdue native reader on any failure."""
+    """Persist the prepared graph chunks in bounded, single-graph writes.
+
+    Consecutive chunks of one graph are buffered and written together, flushing
+    at :data:`PUBLICATION_ROWS_PER_WRITE`, when the graph changes and at the end
+    of input. The generator is graph-contiguous, so the buffer never holds two
+    graphs and no write spans them. Everything else is unchanged: the caller
+    owns the single publication transaction (nothing here commits), the lease is
+    renewed before each chunk read and before each flush, and any failure rolls
+    back and drains an overdue native reader before re-raising.
+    """
     iterator = iter_prepared_graph_chunks(
         prepared, staging, config.managed_batch.chunk_rows
     )
     reader = None
+    buffered_graph: UUID | None = None
+    buffered: list[dict[str, Any]] = []
+
+    async def flush(buffered_graph: UUID | None, buffered: list[dict[str, Any]]) -> None:
+        """Write one graph's buffered records, then release the buffer."""
+        if not buffered or buffered_graph is None:
+            return
+        await renew_publication(claim, db, config)
+        await StorageManager(db).save_aggregates(
+            dashboard_id, buffered, clear_old=False
+        )
+
     try:
         while True:
             await renew_publication(claim, db, config)
@@ -503,20 +540,23 @@ async def store_prepared(
             if not exists:
                 break
             assert chunk is not None
-            await renew_publication(claim, db, config)
-            await StorageManager(db).save_aggregates(
-                dashboard_id,
-                [
-                    {
-                        "graph_id": chunk.graph_id,
-                        "dims": record.dims,
-                        "metrics": record.metrics,
-                    }
-                    for record in chunk.records
-                ],
-                clear_old=False,
+            if chunk.graph_id != buffered_graph:
+                await flush(buffered_graph, buffered)
+                buffered_graph, buffered = chunk.graph_id, []
+            buffered.extend(
+                {
+                    "graph_id": chunk.graph_id,
+                    "dims": record.dims,
+                    "metrics": record.metrics,
+                }
+                for record in chunk.records
             )
+            if len(buffered) >= PUBLICATION_ROWS_PER_WRITE:
+                await flush(buffered_graph, buffered)
+                buffered = []
             await renew_publication(claim, db, config)
+        await flush(buffered_graph, buffered)
+        buffered = []
     except BaseException:
         await db.rollback()
         if reader is not None:

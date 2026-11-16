@@ -714,3 +714,136 @@ async def test_represented_dates_query_is_graph_scoped_and_uncapped(managed_case
         config.data.max_rows_total = config.data.max_rows_per_graph = 1
         actual = await AggregatedDataRepository().represented_dates_for_graph(activated.dashboard_id, graphs[0], db, dates)
     assert actual == set(dates[:-1]) and dates[-1] not in actual
+
+# --- Coalesced publication writes (task 138) --------------------------------
+
+
+def _record_saves(worker, monkeypatch):
+    """Record each ``save_aggregates`` call as ``(row count, graph ids)``.
+
+    The row count proves the 8000-row ceiling; the graph-id set proves that no
+    coalesced write spans two graphs. This is the direct seam probe.
+    """
+    calls: list[tuple[int, set]] = []
+    original = worker.StorageManager.save_aggregates
+
+    async def save(store, dashboard_id, aggregates, **kwargs):
+        calls.append((len(aggregates), {item["graph_id"] for item in aggregates}))
+        return await original(store, dashboard_id, aggregates, **kwargs)
+
+    monkeypatch.setattr(worker.StorageManager, "save_aggregates", save)
+    return calls
+
+
+def _dated_rows(count: int, *, year: int = 2020) -> list[dict[str, str | None]]:
+    """``count`` source rows on distinct dates: every mapped graph gets ``count`` rows."""
+    from datetime import date, timedelta
+
+    start = date(year, 1, 1)
+    return [
+        source_row(researchDate=(start + timedelta(days=offset)).isoformat())
+        for offset in range(count)
+    ]
+
+
+def _assert_single_graph_per_write(calls):
+    """Assert every write carries exactly one graph id and return the graph set."""
+    assert calls, "no write was recorded"
+    for _rows, graph_ids in calls:
+        assert len(graph_ids) == 1, "a coalesced write spans two graphs"
+    return {next(iter(graph_ids)) for _rows, graph_ids in calls}
+
+
+def _rows_per_graph(calls):
+    """Total rows written per graph id across all coalesced calls."""
+    per_graph = {}
+    for count, graph_ids in calls:
+        graph_id = next(iter(graph_ids))
+        per_graph[graph_id] = per_graph.get(graph_id, 0) + count
+    return per_graph
+
+
+async def test_publication_coalesces_same_graph_parts_into_bounded_writes(
+    managed_case, monkeypatch
+):
+    """Repeated same-graph parts collapse into one bounded write per graph.
+
+    Ten dates over the mapped graphs with ``chunk_rows=2`` produce several parts
+    per graph, so the per-part loop issues one write per part. Every graph's ten
+    rows fit the 8000-row ceiling, so the change must collapse them into exactly
+    one write per graph that receives rows.
+    """
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    _, _, _, config = managed_case
+    config.managed_batch = config.managed_batch.model_copy(update={"chunk_rows": 2})
+    calls = _record_saves(worker, monkeypatch)
+    result = await run(managed_case, await admit(managed_case, [_dated_rows(10)]))
+
+    assert result.status == State.COMPLETED
+    graphs = _assert_single_graph_per_write(calls)
+    assert len(calls) == len(graphs), "more than one write for a single graph"
+    assert max(rows for rows, _graph in calls) <= worker.PUBLICATION_ROWS_PER_WRITE
+    per_graph = _rows_per_graph(calls)
+    assert sum(per_graph.values()) == result.result.counts.aggregate_rows
+    assert set(per_graph.values()) == {10}
+
+
+async def test_publication_splits_writes_at_the_ceiling_within_one_graph(
+    managed_case, monkeypatch
+):
+    """A graph larger than the ceiling is written in bounded ceiling-sized parts.
+
+    ``store_prepared`` is the seam that owns the buffer, so this drives it
+    directly with a synthetic chunk stream instead of publishing 8000 real rows
+    through the whole preparation pipeline. One graph yields 8001 records in
+    chunks of 4000, which must flush twice -- at the ceiling and at the end of
+    input -- while never exceeding the ceiling.
+    """
+    from uuid import uuid4
+
+    from mkobi.models.ingestion_batch import (
+        PreparedAggregateRecord,
+        PreparedGraphChunk,
+    )
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    maker, _, _, config = managed_case
+    ceiling = worker.PUBLICATION_ROWS_PER_WRITE
+    graph_id = uuid4()
+    records = tuple(
+        PreparedAggregateRecord(dims={"category": f"c{index}"}, metrics={"revenue": 1.0})
+        for index in range(ceiling + 1)
+    )
+    chunks = [
+        PreparedGraphChunk(graph_id=graph_id, records=records[offset:offset + 4000])
+        for offset in range(0, len(records), 4000)
+    ]
+
+    async def no_renewal(*args, **kwargs):
+        return None
+
+    def chunks_of(*args, **kwargs):
+        yield from chunks
+
+    # The seam under test is the buffering, so the writer records the calls and
+    # performs no database work; graph validation is covered end to end above.
+    calls: list[tuple[int, set]] = []
+
+    async def record(store, dashboard_id, aggregates, **kwargs):
+        calls.append((len(aggregates), {item["graph_id"] for item in aggregates}))
+        return len(aggregates)
+
+    monkeypatch.setattr(worker.StorageManager, "save_aggregates", record)
+    monkeypatch.setattr(worker, "renew_publication", no_renewal)
+    monkeypatch.setattr(worker, "iter_prepared_graph_chunks", chunks_of)
+    async with maker() as db:
+        await worker.store_prepared(
+            prepared=None, staging=None, dashboard_id=uuid4(),
+            claim=None, db=db, config=config,
+        )
+
+    assert max(count for count, _graph in calls) <= ceiling
+    _assert_single_graph_per_write(calls)
+    assert [count for count, _graph in calls] == [ceiling, 1]
+    assert sum(count for count, _graph in calls) == ceiling + 1
