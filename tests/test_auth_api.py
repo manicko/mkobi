@@ -849,3 +849,125 @@ class TestDisplayNameComputation:
         json_data = user.model_dump(mode="json")
         assert "display_name" in json_data
         assert json_data["display_name"] == "jane.doe"
+
+class TestIdentityPathStaysBounded:
+    """Login and an authenticated status read never touch the aggregate volume.
+
+    The identity select runs on every authenticated request, so an eager
+    ``Dashboard.aggregated_data`` load would make login and every status read
+    proportional to the stored aggregate set. The engine-level listener sees
+    every statement the request issues on the test database, which is exactly
+    the path a real request takes.
+    """
+
+    async def _engine_statements(self, async_test_engine):
+        from sqlalchemy import event
+
+        statements: list[str] = []
+
+        def _record(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement)
+
+        event.listen(
+            async_test_engine.sync_engine, "before_cursor_execute", _record
+        )
+        return statements, lambda: event.remove(
+            async_test_engine.sync_engine, "before_cursor_execute", _record
+        )
+
+    async def _owned_dashboard_with_rows(self, db, owner_id) -> None:
+        """Give ``owner_id`` a dashboard that holds real aggregate rows.
+
+        Without this the identity select resolves a user with no dashboards and
+        the eager aggregate load never happens, so the test would pass on the
+        pre-fix code. The fixture is what makes the assertion discriminating.
+        """
+        from uuid import uuid4
+
+        from mkobi.data.storage.manager import StorageManager
+        from mkobi.db.repositories.access_repo import AccessRepository
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.models.enums import DashboardPermission
+        from mkobi.models.graph import GraphCreate
+        from mkobi.services.dashboard_service import DashboardService
+        from mkobi.services.graph_service import GraphService
+
+        service = DashboardService(DashboardRepository(), AccessRepository())
+        dashboard = await service.create_dashboard(
+            name=f"auth-bounded-{uuid4().hex[:8]}",
+            config={"graph_types": ["bar"]},
+            owner_id=owner_id,
+            db=db,
+        )
+        graph = await GraphService(GraphRepository()).create(
+            GraphCreate(
+                name="Auth Bounded Graph",
+                type="bar",
+                dashboard_id=dashboard.id,
+                config={},
+                dimensions=["category"],
+                metrics=["revenue"],
+            ),
+            db=db,
+        )
+        await AccessRepository().grant_access(
+            db=db, user_id=owner_id, dashboard_id=dashboard.id,
+            permission=DashboardPermission.VIEW,
+        )
+        await StorageManager(db=db).save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                {"graph_id": graph.id, "dims": {"category": f"cat-{i}"},
+                 "metrics": {"revenue": i}}
+                for i in range(5)
+            ],
+            clear_old=True,
+        )
+        await db.commit()
+
+    async def test_login_does_not_read_aggregates(
+        self, async_client: AsyncClient, async_db_session, async_test_engine, test_user: dict
+    ) -> None:
+        """A login for a dashboard owner never selects from ``aggregated_data``."""
+        await self._owned_dashboard_with_rows(async_db_session, test_user["id"])
+
+        statements, remove = await self._engine_statements(async_test_engine)
+        try:
+            bounded = await async_client.post(
+                "/auth/login",
+                json={
+                    "email": test_user["email"],
+                    "password": "TestPass123!",
+                },
+            )
+        finally:
+            remove()
+
+        assert bounded.status_code == status.HTTP_200_OK
+        assert [s for s in statements if "aggregated_data" in s.lower()] == []
+
+    async def test_authenticated_status_read_does_not_read_aggregates(
+        self, authenticated_client: AsyncClient, async_db_session, async_test_engine, test_user: dict
+    ) -> None:
+        """The auth gate + batch status answer without an aggregate SELECT."""
+        from uuid import uuid4
+
+        await self._owned_dashboard_with_rows(async_db_session, test_user["id"])
+        dashboard_id = uuid4()
+        batch_id = uuid4()
+        statements, remove = await self._engine_statements(async_test_engine)
+        try:
+            response = await authenticated_client.get(
+                f"/dashboards/{dashboard_id}/ingestion-batches/{batch_id}"
+            )
+        finally:
+            remove()
+
+        # Any status is acceptable as long as the identity path is bounded; a
+        # missing dashboard must not make the gate read the aggregate volume.
+        assert response.status_code in {
+            status.HTTP_200_OK, status.HTTP_403_FORBIDDEN,
+            status.HTTP_404_NOT_FOUND, status.HTTP_422_UNPROCESSABLE_CONTENT,
+        }
+        assert [s for s in statements if "aggregated_data" in s.lower()] == []

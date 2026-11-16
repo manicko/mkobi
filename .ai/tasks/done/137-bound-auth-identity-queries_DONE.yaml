@@ -1,0 +1,25 @@
+id: '137'
+title: Keep authentication lookups independent of dashboard aggregate volume
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['028']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Codex acceptance of 028 and live edge preflight
+evidence: .ai/tmp/codex-b07-live-19038507/identity-loader-proof.json
+description: After a representative B07 publication, login and authenticated status timed out. A query guard on the exact live database intercepted the default User select reaching aggregated_data via eager ORM relationships. The identity-only control returned the same user with one query.
+files:
+  - path: src/mkobi/db/repositories/user_repo.py
+    targets: [get, get_by_email, get_by_email_with_hash, get_with_hash]
+  - path: tests/test_auth_service.py
+  - path: tests/test_auth_api.py
+changes:
+  - Explicitly suppress relationship loads for single-user identity and credential lookups. Keep the repository return types and global ORM relationship defaults. Verify any other auth lookup sharing the same path.
+  - Preserve verification, role, active and forced-password-change checks, token revocation, and rate limiting.
+acceptance_criteria:
+  - With an actor who owns a dashboard containing stored aggregate rows, prove login and an authenticated managed-batch status read remain bounded. A query-level regression check detects any attempt by identity lookup to query dashboard aggregates, including through eager relationships.
+  - Prove existing auth and password-change tests pass. Reproduce the unwanted aggregate SELECT before the fix with a synthetic fixture and sanitized query-count evidence. Preserve API behavior for callers.
+out_of_scope:
+  - Global ORM loader changes, raising resource limits, real inputs, edge template changes and production deployment.
+handoff: Codex reruns the authenticated G-REAL-DATA checks on the repaired candidate.

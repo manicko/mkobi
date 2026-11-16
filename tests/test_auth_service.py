@@ -1213,3 +1213,154 @@ class TestApproveRegistrationRouteOrdering:
         assert "retrieval_token" in body
         assert body["credential_stored"] is False
         store.store.assert_called_once()
+
+
+@pytest.mark.usefixtures("setup_test_database")
+class TestIdentityLookupsStayOutOfAggregates:
+    """A single-user identity lookup must never read ``aggregated_data``.
+
+    ``User.dashboards`` is ``lazy="selectin"`` and ``Dashboard.aggregated_data``
+    / ``Graph.aggregated_data`` are too, so an unadorned ``select(User)`` for a
+    user who owns a dashboard eagerly materialises the whole aggregate set. On
+    the representative B07 publication that made one identity lookup issue 14
+    statements, two of them ``SELECT ... FROM aggregated_data`` over 132,104
+    stored rows -- the login/status timeout this task fixes.
+
+    The statements are recorded with a connection-level ``before_cursor_execute``
+    listener (the pattern in ``tests/test_aggregated_read_path.py``), so the
+    assertions are on the SQL that actually ran, not on a mock.
+    """
+
+    @staticmethod
+    def _counter(connection):
+        from sqlalchemy import event
+
+        statements: list[str] = []
+
+        def _record(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement)
+
+        event.listen(connection, "before_cursor_execute", _record)
+        return statements, lambda: event.remove(
+            connection, "before_cursor_execute", _record
+        )
+
+    async def _owned_dashboard_with_rows(self, db, owner_id):
+        """A dashboard owned by ``owner_id`` holding real aggregate rows."""
+        from mkobi.data.storage.manager import StorageManager
+        from mkobi.db.repositories.access_repo import AccessRepository
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.db.repositories.graph_repo import GraphRepository
+        from mkobi.models.enums import DashboardPermission
+        from mkobi.models.graph import GraphCreate
+        from mkobi.services.dashboard_service import DashboardService
+        from mkobi.services.graph_service import GraphService
+
+        service = DashboardService(DashboardRepository(), AccessRepository())
+        dashboard = await service.create_dashboard(
+            name=f"identity-bound-{uuid4().hex[:8]}",
+            config={"graph_types": ["bar"]},
+            owner_id=owner_id,
+            db=db,
+        )
+        graph = await GraphService(GraphRepository()).create(
+            GraphCreate(
+                name="Identity Bound Graph",
+                type="bar",
+                dashboard_id=dashboard.id,
+                config={},
+                dimensions=["category"],
+                metrics=["revenue"],
+            ),
+            db=db,
+        )
+        await AccessRepository().grant_access(
+            db=db, user_id=owner_id, dashboard_id=dashboard.id,
+            permission=DashboardPermission.VIEW,
+        )
+        await StorageManager(db=db).save_aggregates(
+            dashboard_id=dashboard.id,
+            aggregates=[
+                {"graph_id": graph.id, "dims": {"category": f"cat-{i}"},
+                 "metrics": {"revenue": i}}
+                for i in range(5)
+            ],
+            clear_old=True,
+        )
+        await db.commit()
+        return dashboard.id
+
+    async def test_identity_lookup_never_selects_aggregates(self, async_db_session, test_user):
+        """``get`` resolves the identity with one statement and no aggregate read.
+
+        Pre-fix this method issued 14 statements including
+        ``SELECT aggregated_data... FROM aggregated_data`` twice; the assertion
+        fails on that code and passes only once the lookup is bounded.
+        """
+        from mkobi.db.repositories.user_repo import UserRepository
+
+        await self._owned_dashboard_with_rows(async_db_session, test_user["id"])
+        user_id = test_user["id"]
+        statements, remove = self._counter(
+            (await async_db_session.connection()).sync_connection
+        )
+        try:
+            user = await UserRepository().get(user_id, async_db_session)
+        finally:
+            remove()
+
+        assert user is not None and user.id == user_id
+        aggregate_reads = [
+            s for s in statements if "aggregated_data" in s.lower()
+        ]
+        assert aggregate_reads == []
+        assert len(statements) == 1
+        assert "from users" in " ".join(statements[0].split()).lower()
+
+    async def test_every_identity_lookup_is_bounded(self, async_db_session, test_user):
+        """All four identity/credential lookups read one row and no aggregates."""
+        from mkobi.db.repositories.user_repo import UserRepository
+
+        such_id = test_user["id"]
+        email = test_user["email"]
+        await self._owned_dashboard_with_rows(async_db_session, such_id)
+        repository = UserRepository()
+        cases = (
+            ("get", lambda: repository.get(such_id, async_db_session)),
+            ("get_by_email", lambda: repository.get_by_email(email, async_db_session)),
+            (
+                "get_by_email_with_hash",
+                lambda: repository.get_by_email_with_hash(email, async_db_session),
+            ),
+            ("get_with_hash", lambda: repository.get_with_hash(such_id, async_db_session)),
+        )
+        for name, call in cases:
+            statements, remove = self._counter(
+                (await async_db_session.connection()).sync_connection
+            )
+            try:
+                result = await call()
+            finally:
+                remove()
+            assert result is not None, name
+            assert [s for s in statements if "aggregated_data" in s.lower()] == [], name
+            assert len(statements) == 1, (name, statements)
+
+    async def test_identity_object_cannot_silently_load_a_relationship(
+        self, async_db_session, test_user
+    ):
+        """The returned identity refuses relationship access instead of loading.
+
+        ``raiseload`` is the tripwire: a future caller that touches
+        ``user.dashboards`` fails loudly rather than dragging the aggregate
+        volume back into the login path.
+        """
+        from sqlalchemy.exc import InvalidRequestError
+
+        from mkobi.db.repositories.user_repo import UserRepository
+
+        await self._owned_dashboard_with_rows(async_db_session, test_user["id"])
+        user = await UserRepository().get_with_hash(test_user["id"], async_db_session)
+        assert user is not None
+        with pytest.raises(InvalidRequestError):
+            _ = user.dashboards
