@@ -684,3 +684,48 @@ turns the extrapolation into a calculation), or raise `max_intermediate_bytes` f
 full 35-member rerun.
 
 — Tech Lead
+
+### 2026-11-16 — Task 047 rerun PASSED under the revised authorization
+
+Codex issued `codex-retry-authorization` after the cap hit: `max_intermediate_bytes`
+2 GiB (from 1 GiB), memory 5 GiB, scratch 3 GiB, CPU 4, swap 0, hard kill 1860 s. The
+authorization is based on single-member and largest-member samples and carries their
+evidence digests. The 35-member rerun completed with **exit 0 and no cap hit**.
+
+| Quantity | Measured |
+|---|---|
+| Members / graphs | 35 / 11 |
+| Compressed / expanded | 352,112,434 / 4,212,736,734 |
+| Intermediate bytes | 1,441,799,151 = 717,462,221 parts + 724,336,930 merge, residual 0 |
+| Aggregate rows | 7,112,420 (of 20,000,000) |
+| Intermediate rows | 14,279,226 (of 20,000,000, 71.4%) |
+| cgroup memory peak | 2,443,747,328 of 5,368,709,120 (45.5%) |
+| RSS peak | 800,399,360 |
+| Scratch | 1,793,911,585 of 3,221,225,472 (55.7%) |
+| CPU | 1,066.42 CPU-s over 476.72 s = 2.24 of 4 vCPU |
+| Elapsed | 476.72 s of 1,800 s (26.5%) |
+
+Report canonical body `4c4aa63d…`, file bytes `37c4cd23…`; inventory `57f903b8…` and
+contents `d8340def…` match the authorization. Evidence is sanitized; cleanup complete;
+all four earlier run directories preserved. Task moved to `done/` (`65f29986`, evidence
+reconciliation `5213b32b`).
+
+Decisions and corrections:
+
+1. **The intermediate row counter is definitional, not a bug.** The report value is
+   `budget.rows` (member part writes + merge output). The Validator's decomposition used a
+   non-existent `MemberEvidence.intermediate_rows` field; the true decomposition is
+   `7,166,806 + 7,112,420 = 14,279,226`, residual 0. No cap depends on the label, and no
+   rerun was needed.
+2. **The row cap is consumed at 71.4%, not 35.6%.** `max_aggregate_rows` is enforced by the
+   same cumulative counter, so 14,279,226 of 20,000,000 is the relevant figure. The decision
+   record was corrected.
+3. **The sole tight limit is total expanded bytes.** The run used 4,212,736,734 of
+   4,294,967,296 — **1.9% (82,230,562 bytes) free**. Every other limit has comfortable
+   headroom. This is the one allowance a normal import could exhaust.
+
+Open decision for Codex: adopt production limits from these counters and **raise the
+total-expanded allowance**; transfer, publication and end-to-end limits remain for
+`G-REAL-DATA`. `098` may consume the r2 measurement.
+
+— Tech Lead
