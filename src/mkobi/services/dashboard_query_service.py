@@ -228,6 +228,7 @@ class _ChartFacts:
 def _measure_coverage(
     measure: str, facts: _ChartFacts, *, relevant_facts: int | None = None,
     missing_dimension_facts: int = 0, ratio_observed_weeks: int | None = None,
+    measured_facts: int | None = None,
 ) -> MeasureCoverage | None:
     """The per-measure evidence of one chart, or ``None`` for a legacy store.
 
@@ -235,7 +236,9 @@ def _measure_coverage(
     that carried the measure and the denominator the chart's whole population,
     both summed from the stored ``eligible_facts`` / ``measures[m].observed``.
     A measure no fact observed is unavailable with ``NO_DATA``; the population
-    that scope read is still reported beside it.
+    that scope read is still reported beside it. ``measured_facts`` overrides the
+    fact-derived count when a reduction's own inputs are not single source facts,
+    such as one plotted entity per scatter point.
     """
     if not facts.covered:
         return None
@@ -243,7 +246,7 @@ def _measure_coverage(
     return MeasureCoverage(
         observed_facts=facts.population,
         applicable_facts=facts.population if relevant_facts is None else relevant_facts,
-        measured_facts=facts.measured,
+        measured_facts=facts.measured if measured_facts is None else measured_facts,
         missing_dimension_facts=missing_dimension_facts,
         ratio_observed_weeks=ratio_observed_weeks,
         measures={measure: MeasureCoverageValue(observed=count, available=count > 0)},
@@ -297,22 +300,26 @@ def _scatter_coverage(
 
     The chart plots one point per entity, so its own dimension is the entity:
     ``observed_facts`` is the scope's source-fact population, ``measured_facts``
-    the entities actually plotted, and ``ratio_observed_weeks`` the weeks that
-    carried an observed rating. The measure's own observation count is the source
-    facts behind those weeks, because a week can hold several facts.
+    the plotted entities, and ``ratio_observed_weeks`` the summed **rated** weeks
+    of those entities. The measure's own observation count is the summed stored
+    observed counts of the selected measure, never the whole eligible-fact
+    population of an aggregate that merely contains an observation.
     """
     if not census.store_covered:
         return None
-    rated_weeks = sum(week_count for _entity, _rating, week_count, rated, _facts in entities if rated)
+    rated_weeks = sum(rating_weeks for _entity, _rating, _weeks, rating_weeks, _facts in entities)
+    observed_facts = sum(rating_facts for *_rest, rating_facts in entities)
+    measured_facts = len(entities)
     return _measure_coverage(
         measure,
         _ChartFacts(
             buckets=(),
             census=census,
-            observed_total=sum(facts for *_rest, facts in entities),
+            observed_total=observed_facts,
         ),
         relevant_facts=census.facts,
         ratio_observed_weeks=rated_weeks,
+        measured_facts=measured_facts,
     )
 
 
@@ -1384,12 +1391,12 @@ class DashboardQueryService:
             raise AppException(ErrorCode.INTERNAL_ERROR, detail="Profile scatter requires an entity scope")
 
         budget = min(self.max_rows_per_graph, remaining_budget)
-        count = market_size = market_weeks = 0
+        count = market_size = market_weeks = market_rating_weeks = 0
         market_rating = 0.0
         entities: list[tuple[str, float, int, int, int]] = []
         if scope.date_start is not None:
-            count, (market_size, market_rating, market_weeks), entities = await self.repo.profile_scatter(
-                graph_id, dashboard_id, scope, budget, db,
+            count, (market_size, market_rating, market_weeks, market_rating_weeks), entities = (
+                await self.repo.profile_scatter(graph_id, dashboard_id, scope, budget, db)
             )
         census = await _census(self.repo, graph_id, dashboard_id, scope, db)
         if count > budget:
@@ -1402,21 +1409,27 @@ class DashboardQueryService:
 
         kind = DashboardQueryGroupKind(scope.entity_scope.dimension_mode.value)
         points: list[ProfileScatterPoint] = []
-        for index, (entity, rating, weeks, rating_weeks, _rated) in enumerate(entities):
+        for index, (entity, rating, weeks, rating_weeks, _facts) in enumerate(entities):
             await _assembly_checkpoint(index)
             points.append(ProfileScatterPoint(
                 group=GroupIdentity(kind=kind, value=entity, id=self._group_id(kind, entity), label=entity),
                 total_rating=rating, observed_weeks=weeks,
                 # The average uses only the observed weeks that carried the
-                # selected rating; an observed week without it is still counted
-                # on the X axis and is never read as a zero rating. A legacy
-                # point keeps its legacy denominator, every week it has.
-                aww=rating / (rating_weeks or weeks),
+                # selected rating; every returned entity has at least one, so the
+                # denominator is always the rated weeks, never a fallback. An
+                # observed week without the rating is still counted on the X axis
+                # and is never read as a zero rating.
+                aww=rating / rating_weeks,
             ))
         metadata = ProfileScatter(
             year=year, points=points,
             x_center=TypedValue.of(market_weeks / market_size if market_size else None),
-            y_center=TypedValue.of(market_rating / market_weeks if market_weeks else None),
+            # The Y centre averages the market's rating over the weeks that
+            # actually carried it: an airing week without the selected rating
+            # must not move the centre. No rated week means an unavailable centre.
+            y_center=TypedValue.of(
+                market_rating / market_rating_weeks if market_rating_weeks else None
+            ),
         )
         return self._finalize(
             chart, [], [], [], [], [], scope, remaining_budget, count_override=count,

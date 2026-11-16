@@ -14,7 +14,7 @@ keys (never the model) that decide whether the optional object is present.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
@@ -23,6 +23,7 @@ from sqlalchemy import delete
 
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.models.dashboard import Dashboard
+from mkobi.models.ingestion_batch import COVERAGE_KEY
 from mkobi.db.models.filters import Filter
 from mkobi.db.models.layout import Layout
 from mkobi.models.dashboard_package import DashboardPackageApplyResult
@@ -344,10 +345,11 @@ async def test_observed_zero_week_and_missing_week_are_distinguished(covered_env
     """A zero-rating week is an observation; a week missing the rating is not.
 
     A has two observed weeks: ISO 2026-02 rated 0 and ISO 2026-03 rated 150. B
-    has one observed week (ISO 2026-03) whose ``RtgPerSum`` is missing. The
-    2026 YTD scatter reports two observed weeks for A against three observed
-    facts overall, so the week count and the rating count differ by exactly the
-    week the rating is missing from.
+    has one observed week (ISO 2026-03) whose ``RtgPerSum`` is missing, so B has
+    no observed selected rating at all and is omitted from the scatter rather
+    than drawn as a false zero point. The 2026 YTD scatter reports two observed
+    weeks for A against three observed facts overall, so the week count and the
+    rating count differ by exactly the week the rating is missing from.
     """
     first = fx.with_ratings(fx.CURRENT_ROWS[0], (0.0, 50.0, 300.0, 90.0))
     rows = [
@@ -360,21 +362,237 @@ async def test_observed_zero_week_and_missing_week_are_distinguished(covered_env
     chart = _chart(response, covered_env, "G11")
     assert chart.profile_scatter is not None
     points = {point.group.id: point for point in chart.profile_scatter.points}
-    assert set(points) == {"brand:A", "brand:B"}
+    # B's only week never carried the selected rating, so it has no point.
+    assert set(points) == {"brand:A"}
     assert (points["brand:A"].total_rating, points["brand:A"].observed_weeks) == (150.0, 2)
-    assert (points["brand:B"].total_rating, points["brand:B"].observed_weeks) == (0.0, 1)
     # A's zero week is observed and carries an observed rating: its average uses
     # every week the rating was supplied for, so 150 / 2.
     assert points["brand:A"].aww == pytest.approx(75.0)
     coverage = chart.metric_coverage
     assert coverage is not None
-    # The chart plots one point per entity, and the measure is observed on the
-    # weeks that carried it: A's zero week and A's 150 week are two observations
-    # of three source facts, while B's observed week never carried the measure.
+    # The chart plots one point per rated entity, and the measure is observed on
+    # the weeks that carried it: A's zero week and A's 150 week are two
+    # observations of three source facts, while B's observed week never carried
+    # the measure. ``measured_facts`` is the plotted point count, never zero.
     assert coverage.observed_facts == 3
+    assert coverage.measured_facts == 1
     assert coverage.ratio_observed_weeks == 2
     assert coverage.measures["RtgPerSum"].observed == 2
     assert coverage.unavailable_reason is None
+
+
+async def test_selection_does_not_move_the_market_centres(covered_env: _Covered):
+    """Selecting one entity narrows the points but never the market centres.
+
+    A and B both carry observed ``RtgPerSum`` (A over two weeks rated 0 and 150,
+    B over one week rated 250) and C airs without ever carrying the rating.
+    Selecting only A plots A alone, yet the X centre still averages the whole
+    eligible market including the unrated C (total weeks 4 / three real
+    entities), and the Y centre averages the market rating over its rated weeks
+    only (400 / 3). Neither centre moves with the selection.
+    """
+    first = fx.with_ratings(fx.CURRENT_ROWS[0], (0.0, 50.0, 300.0, 90.0))
+    rows = [
+        fx.observed_row(first),
+        fx.observed_row(fx.CURRENT_ROWS[1]),
+        fx.observed_row(fx.CURRENT_ROWS[2]),
+        fx.observed_row(replace(fx.CURRENT_ROWS[2], brand="C"), covered=("StandRtgPerSum",)),
+    ]
+    await fx.seed_observed(covered_env.maker, covered_env.result, rows)
+    request = fx.scoped_request(
+        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A"]),
+        profile_year=CURRENT_YEAR, chart_ids=[covered_env.chart("G11")],
+    )
+    response = await covered_env.service.query(covered_env.result.dashboard_id, request)
+    chart = _chart(response, covered_env, "G11")
+    assert chart.profile_scatter is not None
+    assert [point.group.id for point in chart.profile_scatter.points] == ["brand:A"]
+    # X: A 2 weeks + B 1 + unrated C 1 = 4 over three eligible entities.
+    assert chart.profile_scatter.x_center.value == pytest.approx(4 / 3)
+    # Y: rating 150 + 250 + C's 0 over the 3 weeks that carried the rating.
+    assert chart.profile_scatter.y_center.value == pytest.approx(400 / 3)
+    assert chart.profile_scatter.y_center.reason is None
+
+
+async def test_genuine_zero_rating_keeps_a_point(covered_env: _Covered):
+    """An entity whose every observed week is rated 0 keeps a real zero point.
+
+    A's two weeks both carry an observed ``RtgPerSum`` of exactly 0, which is a
+    genuine numerical zero with two rated weeks, never a missing observation: the
+    point stays with ``total_rating == 0`` and ``aww == 0``.
+    """
+    rows = [
+        fx.observed_row(fx.with_ratings(fx.CURRENT_ROWS[0], (0.0, 50.0, 300.0, 90.0))),
+        fx.observed_row(fx.with_ratings(fx.CURRENT_ROWS[1], (0.0, 150.0, 200.0, 140.0))),
+    ]
+    response = await _query(covered_env, rows=rows, profile_year=CURRENT_YEAR,
+                            chart_ids=[covered_env.chart("G11")])
+    chart = _chart(response, covered_env, "G11")
+    assert chart.profile_scatter is not None
+    points = {point.group.id: point for point in chart.profile_scatter.points}
+    assert set(points) == {"brand:A"}
+    assert points["brand:A"].total_rating == 0.0
+    assert points["brand:A"].observed_weeks == 2
+    assert points["brand:A"].aww == pytest.approx(0.0)
+
+
+async def test_partly_rated_entity_counts_both_weeks_on_x_but_rated_weeks_in_aww(
+    covered_env: _Covered,
+):
+    """A partly rated entity keeps both airing weeks on X and divides by rated weeks.
+
+    A has two observed weeks: ISO 2026-02 rated 150 and ISO 2026-03 whose
+    ``RtgPerSum`` is missing. The point's ``observed_weeks`` counts both airing
+    weeks (the X metric), while its AWW is the total rating over the one week
+    that carried the rating, so 150 / 1. ``ratio_observed_weeks`` counts only
+    that one rated week.
+    """
+    first = fx.with_ratings(fx.CURRENT_ROWS[0], (150.0, 50.0, 300.0, 90.0))
+    rows = [
+        fx.observed_row(first),
+        fx.observed_row(fx.CURRENT_ROWS[1], covered=("StandRtgPerSum",)),
+    ]
+    response = await _query(covered_env, rows=rows, profile_year=CURRENT_YEAR,
+                            chart_ids=[covered_env.chart("G11")])
+    chart = _chart(response, covered_env, "G11")
+    assert chart.profile_scatter is not None
+    points = {point.group.id: point for point in chart.profile_scatter.points}
+    assert set(points) == {"brand:A"}
+    assert points["brand:A"].observed_weeks == 2
+    assert points["brand:A"].total_rating == 150.0
+    assert points["brand:A"].aww == pytest.approx(150.0 / 1)
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    assert coverage.ratio_observed_weeks == 1
+    assert coverage.measures["RtgPerSum"].observed == 1
+
+
+async def test_entirely_unrated_entity_contributes_no_point(covered_env: _Covered):
+    """An entity with no observed selected rating anywhere is omitted.
+
+    B's only observed week never carried ``RtgPerSum``; A is fully rated. B must
+    not appear as a fabricated zero point.
+    """
+    rows = [
+        fx.observed_row(fx.CURRENT_ROWS[0]),
+        fx.observed_row(fx.CURRENT_ROWS[1]),
+        fx.observed_row(fx.CURRENT_ROWS[2], covered=("StandRtgPerSum",)),
+    ]
+    response = await _query(covered_env, rows=rows, profile_year=CURRENT_YEAR,
+                            chart_ids=[covered_env.chart("G11")])
+    chart = _chart(response, covered_env, "G11")
+    assert chart.profile_scatter is not None
+    assert {point.group.id for point in chart.profile_scatter.points} == {"brand:A"}
+
+
+async def test_all_missing_scope_has_no_points_and_an_unavailable_centre(covered_env: _Covered):
+    """A scope where the selected measure is unobserved is an unavailable chart.
+
+    Every current fact omits ``SalesRtgPerSum``. There is no observed rating at
+    all, so the scatter is empty, its Y centre is unavailable with ``NO_DATA``,
+    and its coverage states the measure was never observed.
+    """
+    rows = [fx.observed_row(current, covered=("RtgPerSum", "StandRtgPerSum"))
+            for current in fx.CURRENT_ROWS]
+    response = await _query(covered_env, rows=rows, measure="SalesRtgPerSum",
+                            profile_year=CURRENT_YEAR,
+                            chart_ids=[covered_env.chart("G11")])
+    chart = _chart(response, covered_env, "G11")
+    assert chart.status == DashboardQueryRowStatus.EMPTY
+    assert chart.profile_scatter is not None
+    assert chart.profile_scatter.points == []
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    assert coverage.measured_facts == 0
+    assert coverage.ratio_observed_weeks == 0
+    assert coverage.measures["SalesRtgPerSum"].observed == 0
+    assert coverage.measures["SalesRtgPerSum"].available is False
+    assert coverage.unavailable_reason == DashboardQueryValueReason.NO_DATA
+    assert chart.profile_scatter.y_center.value is None
+    assert chart.profile_scatter.y_center.reason == DashboardQueryValueReason.NO_DATA
+
+
+async def test_aggregate_with_mixed_source_facts_sums_observed_counts(covered_env: _Covered):
+    """A partly observed aggregate reports its stored observed count, not its population.
+
+    One stored row for brand A stands for three eligible source facts
+    (``eligible_facts == 3``) but only two of them observed ``RtgPerSum``
+    (``measures["RtgPerSum"].observed == 2``). The chart's measure count must be
+    the summed observed count (2), never the aggregate's whole fact population,
+    while the scope census stays 3.
+    """
+    row = fx.observed_row(fx.with_ratings(fx.CURRENT_ROWS[0], (150.0, 50.0, 300.0, 90.0)))
+    row["metrics"][COVERAGE_KEY]["eligible_facts"] = 3
+    row["metrics"][COVERAGE_KEY]["measures"]["RtgPerSum"]["observed"] = 2
+    response = await _query(covered_env, rows=[row], profile_year=CURRENT_YEAR,
+                            chart_ids=[covered_env.chart("G11")])
+    chart = _chart(response, covered_env, "G11")
+    assert chart.profile_scatter is not None
+    points = {point.group.id: point for point in chart.profile_scatter.points}
+    assert set(points) == {"brand:A"}
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    # The census is the eligible-fact population, three; the measure's own
+    # observed count is the two facts that carried it, never the whole aggregate.
+    assert coverage.observed_facts == 3
+    assert coverage.measures["RtgPerSum"].observed == 2
+    assert coverage.measured_facts == 1
+
+
+async def test_scatter_budget_bounds_drawable_points_not_the_population(covered_env: _Covered):
+    """The G11 row budget counts drawable rated entities, never unrated ones.
+
+    Three real entities exist, but only two can be drawn: A is rated, B's only
+    week never carried the selected rating, and C is rated. With a budget of one
+    the two drawable points exceed it, so the chart is refused with its own
+    drawable count (2), never the whole real-entity population (3); no partial
+    payload is served and the unrated market member is a centre input, not a row.
+    """
+    c_row = replace(fx.CURRENT_ROWS[0], brand="C")
+    rows = [
+        fx.observed_row(fx.CURRENT_ROWS[0]),
+        fx.observed_row(fx.CURRENT_ROWS[2], covered=("StandRtgPerSum",)),
+        fx.observed_row(c_row),
+    ]
+    await fx.seed_observed(covered_env.maker, covered_env.result, rows)
+    covered_env.service.max_rows_per_graph = covered_env.service.max_rows_total = 1
+    request = fx.scoped_request(
+        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B", "C"]),
+        profile_year=CURRENT_YEAR, chart_ids=[covered_env.chart("G11")],
+    )
+    response = await covered_env.service.query(covered_env.result.dashboard_id, request)
+    chart = _chart(response, covered_env, "G11")
+    assert chart.status == DashboardQueryRowStatus.OUTPUT_LIMIT
+    # The bind counts the two drawable points, never the three-entity population.
+    assert chart.true_row_count == 2
+    assert chart.returned_row_count == 0
+    assert chart.profile_scatter is None
+
+
+async def test_legacy_store_scatter_keeps_points_and_centres(covered_env: _Covered):
+    """A store without the reserved object keeps the legacy scatter payload.
+
+    The legacy bases are the repository's pre-coverage fixture: every week is a
+    real value, so each entity keeps a point and the centres average the whole
+    market exactly as before, with no ``metric_coverage`` key at all.
+    """
+    await fx.seed_bases(covered_env.maker, covered_env.result)
+    request = fx.scoped_request(
+        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]),
+        profile_year=CURRENT_YEAR, chart_ids=[covered_env.chart("G11")],
+    )
+    response = await covered_env.service.query(covered_env.result.dashboard_id, request)
+    (chart,) = [c for c in response.model_dump(mode="json")["charts"]
+                if c["chart_id"] == covered_env.chart("G11")]
+    assert "metric_coverage" not in chart
+    scatter = chart["profile_scatter"]
+    points = {(point["group"]["id"], point["total_rating"], point["observed_weeks"])
+              for point in scatter["points"]}
+    # A: 100 + 150 = 250 over two weeks; B: 250 over one week.
+    assert points == {("brand:A", 250.0, 2), ("brand:B", 250.0, 1)}
+    assert scatter["x_center"] == {"value": 1.5, "reason": None}
+    assert scatter["y_center"]["value"] == pytest.approx(500 / 3)
+    assert scatter["y_center"]["reason"] is None
 
 
 # --- Serialized shape -------------------------------------------------------

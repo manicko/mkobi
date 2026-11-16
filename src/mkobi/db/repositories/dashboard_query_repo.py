@@ -1119,14 +1119,18 @@ class DashboardQueryRepository:
 
     async def profile_scatter(
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope, budget: int, db: AsyncSession,
-    ) -> tuple[int, tuple[int, float, int], list[tuple[str, float, int, int, int]]]:
-        """Return visible count, market (entities, rating, weeks), and bounded points.
+    ) -> tuple[int, tuple[int, float, int, int], list[tuple[str, float, int, int, int]]]:
+        """Return visible count, market (entities, rating, weeks, rated weeks), and points.
 
-        An observed airing week is an eligible fact group's ISO year/week, even
-        when its selected rating is zero, so ``observed_weeks`` counts weeks and
-        ``rating_weeks`` counts only the weeks that also carried the measure. The
-        two are equal for a fully observed store and differ exactly where a week
-        was observed without the selected rating.
+        Exactly one point per real entity **that has at least one observed
+        selected-rating week**; an entirely unrated entity is omitted rather than
+        served as a false zero. ``observed_weeks`` is the entity's total airing
+        weeks (the X metric, including zero-rating weeks), ``rating_weeks`` the
+        weeks that carried the selected rating, and ``rating_facts`` the summed
+        stored observed counts of the selected measure behind those weeks. The
+        market tuple ``(entity_count, total_rating, total_weeks, rated_weeks)`` is
+        computed over ALL real entities before any selection, so the centres do
+        not move with the selected entities.
         """
         if (
             scope.entity_scope is None or scope.profile_year is None
@@ -1142,7 +1146,6 @@ class DashboardQueryRepository:
                 extract("week", day).label("iso_week"),
                 self._measure_value(scope.measure).label("rating"),
                 observed.label("rating_observed"),
-                self._row_fact_count().label("fact_count"),
                 (Model.metrics[COVERAGE_KEY].is_not(None)).label("row_covered"),
             )
             .where(*self.row_conditions(graph_id, dashboard_id, scope))
@@ -1154,12 +1157,6 @@ class DashboardQueryRepository:
                 func.sum(facts.c.rating).label("week_rating"),
                 func.sum(facts.c.rating_observed).label("week_rating_observed"),
                 func.bool_or(facts.c.row_covered).label("week_covered"),
-                func.sum(
-                    case(
-                        (facts.c.rating_observed > 0, facts.c.fact_count),
-                        else_=literal(0),
-                    ),
-                ).label("week_rated_facts"),
             )
             .where(facts.c.entity.is_not(None))
             .group_by(facts.c.entity, facts.c.iso_year, facts.c.iso_week)
@@ -1188,30 +1185,38 @@ class DashboardQueryRepository:
                         else_=literal(0),
                     )
                 ).label("rating_weeks"),
-                # The source facts behind those weeks: a week may hold several
-                # facts, and the measure's observation count is in facts.
-                func.sum(weeks.c.week_rated_facts).label("rating_facts"),
+                # The stored observed count of the selected measure, summed over
+                # the entity's weeks: the same number as ``measures[m].observed``,
+                # never the whole eligible-fact population of an aggregate.
+                func.sum(weeks.c.week_rating_observed).label("rating_facts"),
             )
             .group_by(weeks.c.entity)
             .subquery()
         )
         selected = tuple(scope.entity_scope.entity_ids)
         visible = _matches_values(entities.c.entity, selected) if selected else literal(True)
+        # A drawable point is a visible real entity that actually has an observed
+        # selected-rating week; an entirely unrated entity is not drawn at all.
+        in_scope = and_(visible, entities.c.rating_weeks > 0)
         summary = (await db.execute(select(
-            func.count().filter(visible).label("visible_count"),
+            func.count().filter(in_scope).label("visible_count"),
             func.count().label("entity_count"),
             func.sum(entities.c.total_rating).label("market_rating"),
             func.sum(entities.c.observed_weeks).label("market_weeks"),
+            func.sum(entities.c.rating_weeks).label("market_rating_weeks"),
         ).select_from(entities))).one()
         count = int(summary.visible_count)
         market_size = int(summary.entity_count)
         market = (
-            (market_size, float(summary.market_rating), int(summary.market_weeks))
-            if market_size else (0, 0.0, 0)
+            (
+                market_size, float(summary.market_rating), int(summary.market_weeks),
+                int(summary.market_rating_weeks),
+            )
+            if market_size else (0, 0.0, 0, 0)
         )
         if count == 0 or count > budget:
             return count, market, []
-        rows = (await db.execute(select(entities).where(visible).limit(budget))).all()
+        rows = (await db.execute(select(entities).where(in_scope).limit(budget))).all()
         if len(rows) != count:
             raise RuntimeError("Managed profile scatter count changed inside its snapshot")
         points: list[tuple[str, float, int, int, int]] = [

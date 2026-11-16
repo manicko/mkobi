@@ -623,7 +623,7 @@ class IDashboardQueryRepository(Protocol):
 
     async def profile_scatter(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
-    ) -> tuple[int, tuple[int, float, int], list[tuple[str, float, int, int, int]]]: ...
+    ) -> tuple[int, tuple[int, float, int, int], list[tuple[str, float, int, int, int]]]: ...
 
     async def option_page(
         self, graph_id: UUID, dashboard_id: UUID, dim_key: str, context: "RowScope",

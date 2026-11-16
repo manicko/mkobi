@@ -1,0 +1,22 @@
+id: '130'
+title: Keep missing selected ratings out of G11 coordinates
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['127']
+source_reference: .ai/plans/codex/55-managed-import-blank-cells.md
+source_section: Codex candidate review
+files:
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+    targets: [profile_scatter]
+  - path: src/mkobi/interfaces/repository_interfaces.py
+    targets: [profile_scatter]
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets: [_profile_scatter_chart, _scatter_coverage]
+  - path: tests/dashboard_packages/test_dashboard_query_coverage.py
+acceptance_criteria:
+  - Omit G11 points when the selected measure has zero observed weeks. Preserve genuine zero ratings. Keep total airing weeks for X and selected-rating observed weeks for AWW.
+  - Compute X center from all eligible real entities and Y center from their observed selected-rating weeks. Both centers are independent of which entities are selected for display. No observed ratings means no Y center and an unavailable G11.
+  - Bound the number of drawable points without treating absent points as rows returned. Keep coverage accounting in source facts and expose rated weeks separately. Test selection, zero, a partly rated entity, an entirely unrated entity, and an all-missing scope. Replace the existing test expectation that assigns a zero to an unrated entity. Verify legacy behavior.
+  - Check the three coverage counters independently. Sum stored observed fact counts rather than the entire population of an aggregate containing an observation. Sum rated weeks rather than total weeks on entities that had a rating. Populate measured_facts from actual reduction inputs. Add a fixture with mixed source facts in one aggregate and a rated entity with an unrated airing week.
