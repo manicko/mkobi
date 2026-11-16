@@ -166,7 +166,7 @@ meaning and coexist.
 | `strict` | `true` | Always `true` when the object is present; a covered store. |
 | `observed_facts` | `int` | The chart's source-fact population (the sum of stored `eligible_facts` for the rows the chart read). |
 | `applicable_facts` | `int` | The part of that population the chart's own dimension renders. |
-| `measured_facts` | `int` | The part of it the chart's reduction actually read; `measured_facts <= applicable_facts`. |
+| `measured_facts` | `int` | Source facts behind what the chart emitted, in the same source-fact unit; `measured_facts <= applicable_facts`. For the entity-dimension scatter it is the source-fact population behind the plotted points (`0` when nothing is emitted), never the drawable point count. |
 | `missing_dimension_facts` | `int` | Facts the dimension cannot place (for example, a fact without a duration). |
 | `ratio_observed_weeks` | `int \| null` | Only where a calculation reports two week counts: observed weeks that also carried the selected measure. |
 | `measures` | `map[str, {observed, available}]` | Per measure, the source facts that carried a numeric value. `available` is true exactly when `observed > 0`. |
