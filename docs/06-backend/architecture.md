@@ -582,10 +582,26 @@ each symbol:
 | Bound | Symbol searched for | State |
 | --- | --- | --- |
 | `--burst` (drain and exit) | `--burst` | **absent** — the worker runs forever |
-| Job timeout | `job_timeout` | **absent** — no bound on a single job's duration |
 | Result TTL | `result_ttl` | **absent** — results use rq's library default |
 | Queue-depth alert | `queue_depth`, `queue-depth`, `queue depth` | **absent** — no metric source (see [Monitoring gaps](../10-deployment/deployment.md#monitoring-gaps)) |
 | Rate limits | — | **absent** — nothing bounds the submission rate |
+
+**Job timeout.** A duration bound **is** present, applied at the managed delivery
+seam rather than in the worker constructor. Two deadlines sit one above the
+other:
+
+- The **managed execution deadline** is `job_timeout_seconds` — **1800 s** under
+  `THEISS-B07`. This is the deadline the managed loop enforces itself.
+- The **RQ `job_timeout`** passed at that seam is managed + **60 s** — **1860 s**
+  under `THEISS-B07`. Initial delivery and redelivery apply the same rule.
+
+RQ's own monitor margin raises the **effective non-cooperative ceiling** to
+**1920 s** (1860 s plus rq's default 60 s grace before the monitor kills the
+job). Within that ordering a **controlled deadline has 60 s to roll back and
+commit a terminal `failed` status for the generation it still owns** — no
+partial aggregates, no revived lease, no stale generation published. The
+**hard-kill reconciliation fallback** is unchanged and still covers an execution
+that does not cooperate with the deadline at all.
 
 **Retry policy and backoff.** `rq_worker_wrapper.py` retries the **startup**
 connection only: `MAX_RETRIES = 3`, `BASE_DELAY_SECONDS = 2`, with exponential

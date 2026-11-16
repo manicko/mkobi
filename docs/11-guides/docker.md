@@ -734,7 +734,7 @@ file is the build context for all of them; there is no `docker/.dockerignore`.
 | `app` | `curl -f http://localhost:8000/health` | `start_period: 40s`; inherited by the dev override, so `up --wait` gates on it in development too |
 | `redis` | `redis-cli ping` | |
 | `rq-worker` | Python one-liner: `from mkobi.rq_worker_wrapper import main; main()` | A registry probe against `rq:workers` with a fresh-heartbeat check, not a broker ping; window `interval 10s / timeout 10s / retries 3 / start_period 60s`. The timeout accommodates the full `mkobi` package import (~6.5s). Kept identically in the dev override — the override disables nothing. |
-| `nginx` | `wget --spider -q http://localhost/` | Verifies nginx is serving, not merely config-valid |
+| `nginx` | `wget --spider -q http://127.0.0.1/` | Verifies nginx is serving, not merely config-valid. The IPv4 literal is deliberate: `localhost` resolves to `::1` first inside the image, so the probe would pass on the IPv6 socket while IPv4 was refused, and an IPv6-only regression would never fail readiness |
 
 The dev override no longer disables the `app` healthcheck, so
 `.\Makefile.ps1 up` (which runs `up -d --wait`) waits for `/health` to answer
