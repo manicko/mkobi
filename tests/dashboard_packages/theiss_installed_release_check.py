@@ -4579,7 +4579,29 @@ def _evidence_refusal(
             ParityPreflight.PROCESSOR_EVIDENCE_MISSING,
             "the evidence names no verified processor registration",
         )
+    if not _processor_evidence_resolves(identity):
+        # The evidence states a registration whose resolved callable is not the one
+        # it names, so the installed run fell back to a callable the declaration
+        # does not serve. Judging the roles against that echo would bless the very
+        # fallback this gate exists to refuse.
+        return (
+            ParityPreflight.PROCESSOR_MISMATCH,
+            "the evidence's processor is not the callable its registration resolves",
+        )
     return None
+
+
+def _processor_evidence_resolves(identity: Mapping[str, object]) -> bool:
+    """Whether the evidence's callable is what its declared registration resolves."""
+    version = as_processor_version(identity.get("processor_version"))
+    key = str(identity.get("processor_key", ""))
+    callable_name = str(identity.get("processor", ""))
+    if version is None or not key:
+        return False
+    try:
+        return declared_callable(key, version) == callable_name
+    except (ValueError, KeyError, TypeError):
+        return False
 
 
 def parity_preflight(

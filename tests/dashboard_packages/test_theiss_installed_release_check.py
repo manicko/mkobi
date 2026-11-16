@@ -17,7 +17,6 @@ stay isolated and obvious:
   command line, and it demands an operator-supplied offline wheelhouse.
 """
 import hashlib
-import inspect
 import io
 import json
 import os
@@ -182,7 +181,7 @@ def _synthetic_probe(installed: Path) -> tuple[dict[str, object], dict[Path, che
         "imported_from": site_packages,
         "distribution_version": check.PINNED_DISTRIBUTION_VERSION,
         "package_key": check.PINNED_PACKAGE_KEY,
-        "package_version": "2.1.0",
+        "package_version": "1.0.8",
         "charts": check.PINNED_CHARTS,
         "controls": check.PINNED_CONTROLS,
         "measures": check.PINNED_MEASURES,
@@ -6066,7 +6065,7 @@ def _probe_facts_with(
         "imported_from": str(REPOSITORY_ROOT / "installed-venv" / "lib" / "python3.12" / "site-packages" / "mkobi"),
         "distribution_version": check.PINNED_DISTRIBUTION_VERSION,
         "package_key": check.PINNED_PACKAGE_KEY,
-        "package_version": "2.1.0",
+        "package_version": "1.0.8",
         "charts": check.PINNED_CHARTS,
         "controls": check.PINNED_CONTROLS,
         "measures": check.PINNED_MEASURES,
@@ -6156,36 +6155,135 @@ def test_the_declared_registration_is_accepted_with_the_callable_it_resolves(
     assert probe["processor"] == callable_name
 
 
+def _sentinel_callable() -> object:
+    """A resolver result whose ``__name__`` is unmistakably not a shipped callable."""
+    def sentinel_processor(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("the sentinel callable must never be invoked")
+
+    return sentinel_processor
+
+
 def test_the_release_check_resolves_the_declared_version_for_the_callable(
-    monkeypatch: MonkeyPatch
-) -> None:
-    """AC4.2: the version in the manifest drives resolution -- never the default."""
-    resolved: list[tuple[str, int | None]] = []
-    lookup = get_preprocessor
-
-    def recorded(key: str, version: int | None = None) -> object:
-        resolved.append((key, version))
-        return lookup(key, version)
-
-    monkeypatch.setattr(registry, "get_preprocessor", recorded)
-    expected_callable = check.declared_callable(_V2_KEY, _V2_VERSION)
-    assert expected_callable == "prepare_source_v2"
-    assert resolved == [( _V2_KEY, _V2_VERSION)]
-
-
-def test_a_wrong_key_is_refused_naming_the_processor_key(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
-    """AC4.3: a probe reporting another declared key is refused for the key."""
+    """AC4.2: the harness resolves ``(key, version)`` and its *return value* is used.
+
+    ``declared_callable`` imports the resolver inside its body, so patching the
+    registry attribute is observed only because that import re-reads the module
+    attribute at call time. This test makes the wiring visible and falsifiable: the
+    spy records the call arguments, returns a **sentinel** callable, and the harness
+    must propagate that sentinel name into the installed-probe evidence. A future
+    module-level import, a defaulted version, or a hard-coded callable would change
+    the recorded arguments or the returned name and fail here.
+    """
+    calls: list[tuple[str, int | None]] = []
+    sentinel = _sentinel_callable()
+
+    def sentinel_resolver(key: str, version: int | None = None) -> object:
+        calls.append((key, version))
+        return sentinel
+
+    monkeypatch.setattr(registry, "get_preprocessor", sentinel_resolver)
+    # The resolver is reached through the real production function, and the
+    # manifest's version -- not the function default -- is what it was called with.
+    assert check.declared_callable(_V2_KEY, _V2_VERSION) == "sentinel_processor"
+    assert calls == [(_V2_KEY, _V2_VERSION)]
+    # A defaulted call would record ``None``; the declared version is a 2 here.
+    assert calls[0][1] != None  # noqa: E711 - the default the AC rules out is None
+    assert check.declared_registration(REPOSITORY_ROOT) == (_V2_KEY, _V2_VERSION)
+    assert (_V2_KEY, _V2_VERSION) in calls
+
+
+def test_the_stage_uses_the_version_the_manifest_declares(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """AC4.2 through stage 4: the resolver's sentinel becomes the expected callable.
+
+    Stage 4 compares the installed callable against ``declared_callable(key,
+    version)``. With the resolver replaced by a sentinel, a probe reporting that
+    sentinel passes and a probe reporting the real v2 callable is refused -- so the
+    expected callable provably came from the resolver invoked with the declared
+    version, and no default or hard-coded name can satisfy it.
+    """
+    sentinel = _sentinel_callable()
+    calls: list[tuple[str, int | None]] = []
+
+    def sentinel_resolver(key: str, version: int | None = None) -> object:
+        calls.append((key, version))
+        return sentinel
+
+    monkeypatch.setattr(registry, "get_preprocessor", sentinel_resolver)
+    accepted = _run_with_facts(
+        tmp_path, monkeypatch, _probe_facts_with(callable_name="sentinel_processor"),
+    )
+    assert _stage(accepted, check.ReleaseStage.IMPORT_PROBE)["status"] == "ok"
+    assert (_V2_KEY, _V2_VERSION) in calls
+
+    refused = _run_with_facts(
+        tmp_path / "refused", monkeypatch, _probe_facts_with(callable_name="prepare_source_v2"),
+    )
+    detail = _text(_stage(refused, check.ReleaseStage.IMPORT_PROBE), "detail")
+    assert "processor callable" in detail
+    assert "sentinel_processor" in detail
+
+
+def test_an_unregistered_key_is_refused_as_unsupported_naming_both_keys(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """AC4.3 (unsupported family): a key the registry does not serve is unsupported.
+
+    ``theiss_v2`` is not a registered processor key, so the registry lookup fails
+    before any key comparison: the refusal is **unsupported**, not mismatched, and
+    it names both the reported key and the declared one so the reader can see what
+    disagreed.
+    """
     monkeypatch.setattr(check, "declared_registration", lambda _root: (_V2_KEY, _V2_VERSION))
     report = _run_with_facts(
         tmp_path, monkeypatch, _probe_facts_with(key="theiss_v2")
     )
     assert report["verdict"] != "ok"
     detail = _text(_stage(report, check.ReleaseStage.IMPORT_PROBE), "detail")
-    # An unknown declared key is refused as unsupported, naming the key the candidate reported.
     assert "unsupported" in detail
+    assert "mismatch" not in detail.lower(), "an unregistered key is not a key mismatch"
     assert "theiss_v2" in detail and _V2_KEY in detail
+
+
+def test_a_registered_key_that_disagrees_with_the_declaration_is_mismatched(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """AC4.3 (mismatched family): a *registered* key that differs is a key mismatch.
+
+    Only ``theiss_v1`` ships, so this test registers a second real key in the
+    registry's own tables. Both keys are then served, the resolver lookup succeeds
+    for each, and the comparison -- not the lookup -- is what refuses. The
+    diagnostic is the **mismatched** family and names the processor key. This is the
+    case the unsupported-family test cannot cover, and it is what distinguishes "the
+    registry does not know this key" from "the probe reported another registered key".
+    """
+    from mkobi.dashboard_packages import registry as package_registry
+    from mkobi.models.enums import PackageProcessorVersion
+
+    second = "theiss_alt"
+    monkeypatch.setattr(
+        package_registry,
+        "_PROCESSORS",
+        dict(package_registry._PROCESSORS) | {
+            (second, PackageProcessorVersion.BLANK_NUMERIC_IS_NULL):
+                package_registry._PROCESSORS[(_V2_KEY, PackageProcessorVersion.BLANK_NUMERIC_IS_NULL)],
+        },
+    )
+    monkeypatch.setattr(
+        package_registry, "_PROCESSOR_KEYS",
+        frozenset(package_registry._PROCESSOR_KEYS) | {second},
+    )
+    assert package_registry.get_preprocessor(second, _V2_VERSION).__name__ == "prepare_source_v2"
+
+    report = _run_with_facts(tmp_path, monkeypatch, _probe_facts_with(key=second))
+    assert report["verdict"] != "ok"
+    detail = _text(_stage(report, check.ReleaseStage.IMPORT_PROBE), "detail")
+    assert "processor mismatch" in detail
+    assert "processor key" in detail
+    assert repr(second) in detail and repr(_V2_KEY) in detail
 
 
 def test_a_wrong_version_is_refused_naming_the_processor_version(
@@ -6272,23 +6370,105 @@ def test_the_role_expectation_is_the_evidence_triple_not_the_pin(
     assert manifest["processor_version"] == _V2_VERSION
 
 
-def test_a_new_live_verdict_cannot_fall_back_to_the_old_callable(
+def test_a_stale_callable_in_new_evidence_cannot_produce_a_live_verdict(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
-    """AC4.9: v2 evidence plus a v1-callable role is refused, and no pin path remains."""
+    """AC4.9 at the parity boundary: evidence naming the v1 callable is refused.
+
+    This is the behavioural no-fallback assertion. The pinned declaration resolves
+    ``prepare_source_v2`` for ``theiss_v1`` version 2, so an evidence document whose
+    ``identity.processor`` is ``prepare_source`` describes a candidate that fell back
+    to the old callable. Such a document must not yield a passing live verdict: both
+    roles report ``prepare_source`` (internally consistent) and the verdict is still
+    refused for the processor/callable mismatch, because the expectation is the
+    verified triple, not the evidence's own claim about one role.
+
+    The positive control below proves the refusal is the callable and not the whole
+    document being unreadable: the same document carrying ``prepare_source_v2``
+    passes the processor gate.
+    """
     monkeypatch.setattr(check, "declared_registration", lambda _root: (_V2_KEY, _V2_VERSION))
     report = _run_with_facts(tmp_path, monkeypatch, _probe_facts_with())
-    evidence = check.release_identity_document(report)
+    shipped = check.release_identity_document(report)
+    # The shipped evidence names the v2 callable the declaration resolves.
+    assert shipped["identity"]["processor"] == "prepare_source_v2"
+
+    # Model the candidate's own accepted evidence at the request's artifact id, so
+    # the refusal cannot come from the artefact identity: only the callable differs.
+    evidence = {
+        **shipped,
+        "identity": {**shipped["identity"], "artifact_id": "art-candidate"},
+    }
     request = _parity_request(evidence=evidence)
+    assert check.parity_preflight(request) is None, "the refusal must be the gate, not the preflight"
     manifest = check.parity_manifest(request)
-    stale = _role_evidence(processor="prepare_source", role="worker")
-    verdict = check.compare_role_reports(_role_evidence(role="api"), stale, manifest)
-    assert verdict["ok"] is False
-    assert check.RoleParityFailure.PROCESSOR_MISMATCH.value in verdict["reasons"]
-    assert not any(
-        "PINNED_PROCESSOR" in line for line in inspect.getsource(check).splitlines()
-        if "processor=" in line
+
+    def role(callable_name: str, name: str) -> dict[str, object]:
+        return _role_evidence(
+            processor=callable_name, role=name,
+            artifact_id=manifest["artifact_id"],
+            artifact_sha256=manifest["sha256"],
+            version=str(manifest["version"]),
+        )
+
+    # The pinned registration does not resolve the v1 callable; the v2 one it does.
+    assert check.declared_callable(_V2_KEY, _V2_VERSION) != "prepare_source"
+    assert check.declared_callable(_V2_KEY, _V2_VERSION) == "prepare_source_v2"
+
+    stale = {
+        **evidence,
+        "identity": {**evidence["identity"], "processor": "prepare_source"},
+    }
+    assert check.parity_manifest(_parity_request(evidence=stale))["processor"] == "prepare_source"
+    spy = DockerSpy(
+        {"api": role("prepare_source", "api"), "worker": role("prepare_source", "worker")}
     )
+    refused = check.run_role_parity(_parity_request(evidence=stale), collect=spy)
+    # Evidence whose callable its own registration does not resolve cannot qualify a
+    # live verdict: the preflight refuses it before any Docker work, so a fallback to
+    # the old callable never reaches a comparison at all.
+    assert refused.outcome is check.ParityRun.PREFLIGHT_REFUSED
+    assert refused.preflight is check.ParityPreflight.PROCESSOR_MISMATCH
+    assert spy.calls == [], "the refusal must precede any Docker work"
+
+    # Positive control: the identical document with the resolved callable passes the
+    # preflight and the processor-aware comparison, so the refusal above is the
+    # callable and nothing else.
+    assert check.parity_preflight(_parity_request(evidence=evidence)) is None
+    control = check.compare_role_reports(
+        role("prepare_source_v2", "api"), role("prepare_source_v2", "worker"), manifest,
+    )
+    assert control["ok"] is True
+    assert check.RoleParityFailure.PROCESSOR_MISMATCH.value not in control["reasons"]
+
+
+def test_a_reintroduced_pin_as_the_role_expectation_is_refused(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """AC4.9 at the release boundary: a candidate whose registration resolves the pin fails.
+
+    If ``PINNED_PROCESSOR`` were reintroduced as the release expectation, a checkout
+    declaring version 2 would be judged against ``prepare_source``. This test makes
+    that observable: with the pinned historical callable as the declared expectation,
+    a real v2 candidate is refused while the v2 callable is resolved for version 2.
+    It fails the instant a gate decides on ``PINNED_PROCESSOR`` rather than on the
+    resolved triple, because the two disagree here by construction.
+    """
+    assert check.PINNED_PROCESSOR == "prepare_source"
+    assert check.declared_callable(_V2_KEY, _V2_VERSION) == "prepare_source_v2"
+    # Stage 4 expects the callable the declaration resolves for version 2, so the
+    # historical pin can never satisfy a v2 candidate.
+    report = _run_with_facts(
+        tmp_path, monkeypatch, _probe_facts_with(callable_name="prepare_source"),
+    )
+    detail = _text(_stage(report, check.ReleaseStage.IMPORT_PROBE), "detail")
+    assert report["verdict"] != "ok"
+    assert "processor callable" in detail and "prepare_source_v2" in detail
+    accepted = _stage(
+        _run_with_facts(tmp_path / "v2", monkeypatch, _probe_facts_with()), check.ReleaseStage.IMPORT_PROBE,
+    )
+    assert accepted["status"] == "ok"
+    assert accepted["processor"] == "prepare_source_v2"
 
 
 def test_incomplete_processor_identity_is_refused_before_docker() -> None:
@@ -6321,6 +6501,7 @@ def test_installed_manifest_bytes_must_equal_the_pinned_manifest(
     assert "manifest" in _text(probe, "detail")
     # The exact resource checks are still enforced: the same six roles, real digests.
     assert set(probe["resource_sha256"]) == SIX_RESOURCE_FILES
+
 
 
 
