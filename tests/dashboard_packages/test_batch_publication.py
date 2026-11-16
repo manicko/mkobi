@@ -792,13 +792,15 @@ async def test_publication_coalesces_same_graph_parts_into_bounded_writes(
 async def test_publication_splits_writes_at_the_ceiling_within_one_graph(
     managed_case, monkeypatch
 ):
-    """A graph larger than the ceiling is written in bounded ceiling-sized parts.
+    """A graph larger than the ceiling is written in ceiling-sized parts.
 
     ``store_prepared`` is the seam that owns the buffer, so this drives it
     directly with a synthetic chunk stream instead of publishing 8000 real rows
     through the whole preparation pipeline. One graph yields 8001 records in
-    chunks of 4000, which must flush twice -- at the ceiling and at the end of
-    input -- while never exceeding the ceiling.
+    chunks of 4000, which flush at the ceiling and again at the end of input.
+
+    This is the *ceiling-aligned* case: 4000 divides 8000, so it says nothing
+    about an uneven tail. The uneven-tail regression is a separate test.
     """
     from uuid import uuid4
 
@@ -928,3 +930,170 @@ async def test_controlled_deadline_commits_terminal_failure_within_rq_grace(
         assert current.generation == batch.generation
         assert current.execution_token is None
         assert current.lease_deadline is None
+
+
+async def _drive_store_prepared(managed_case, monkeypatch, parts):
+    """Run ``store_prepared`` over a synthetic graph-contiguous chunk stream.
+
+    ``parts`` is a sequence of ``(graph_id, row_count)``; each becomes one
+    ``PreparedGraphChunk`` (the generator emits one chunk per prepared part, so
+    this is exactly the shape the seam consumes). Returns the recorded writes as
+    ``(row count, graph ids)`` plus the ledger of every record written, which
+    proves each record lands exactly once.
+    """
+    from uuid import uuid4
+
+    from mkobi.models.ingestion_batch import (
+        PreparedAggregateRecord,
+        PreparedGraphChunk,
+    )
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    maker, _, _, config = managed_case
+    chunks = []
+    for ordinal, (graph_id, count) in enumerate(parts):
+        chunks.append(
+            PreparedGraphChunk(
+                graph_id=graph_id,
+                records=tuple(
+                    PreparedAggregateRecord(
+                        dims={"category": f"{ordinal}-{index}"},
+                        metrics={"revenue": 1.0},
+                    )
+                    for index in range(count)
+                ),
+            )
+        )
+
+    async def no_renewal(*args, **kwargs):
+        return None
+
+    def chunks_of(*args, **kwargs):
+        yield from chunks
+
+    calls: list[tuple[int, set]] = []
+    written: list[str] = []
+
+    async def record(store, dashboard_id, aggregates, **kwargs):
+        calls.append((len(aggregates), {item["graph_id"] for item in aggregates}))
+        written.extend(item["dims"]["category"] for item in aggregates)
+        return len(aggregates)
+
+    monkeypatch.setattr(worker.StorageManager, "save_aggregates", record)
+    monkeypatch.setattr(worker, "renew_publication", no_renewal)
+    monkeypatch.setattr(worker, "iter_prepared_graph_chunks", chunks_of)
+    async with maker() as db:
+        await worker.store_prepared(
+            prepared=None, staging=None, dashboard_id=uuid4(),
+            claim=None, db=db, config=config,
+        )
+    return calls, written
+
+
+async def test_publication_splits_at_exactly_the_ceiling_for_an_uneven_tail(
+    managed_case, monkeypatch
+):
+    """Production-shaped parts [2000,2000,2000,1999,2000] write [8000, 1999].
+
+    The pre-fix loop appended a whole part before checking its limit, so the
+    buffer reached 7999 after the fourth part and flushed 9999 after the fifth,
+    exceeding the 8000 ceiling. The fixed loop fills the remaining capacity,
+    flushes at exactly the ceiling and carries the rest forward.
+    """
+    from uuid import uuid4
+
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    ceiling = worker.PUBLICATION_ROWS_PER_WRITE
+    graph_id = uuid4()
+    sizes = [2000, 2000, 2000, 1999, 2000]
+    calls, written = await _drive_store_prepared(
+        managed_case, monkeypatch, [(graph_id, size) for size in sizes]
+    )
+
+    assert [count for count, _graph in calls] == [ceiling, 1999]
+    assert max(count for count, _graph in calls) <= ceiling
+    _assert_single_graph_per_write(calls)
+    # Every record lands exactly once: 8000 + 1999 == the input, no duplicates.
+    assert sum(count for count, _graph in calls) == sum(sizes) == 9999
+    assert len(written) == len(set(written)) == sum(sizes)
+
+
+async def test_publication_flushes_a_residual_before_a_graph_change(
+    managed_case, monkeypatch
+):
+    """Graph A's 7999-row residual flushes before graph B receives any row."""
+    from uuid import uuid4
+
+    graph_a, graph_b = uuid4(), uuid4()
+    parts = [(graph_a, 2000), (graph_a, 2000), (graph_a, 2000), (graph_a, 1999),
+             (graph_b, 2000)]
+    calls, written = await _drive_store_prepared(managed_case, monkeypatch, parts)
+
+    assert [(count, graph) for count, graph in calls] == [
+        (7999, {graph_a}),
+        (2000, {graph_b}),
+    ]
+    _assert_single_graph_per_write(calls)
+    assert len(written) == len(set(written)) == 9999
+
+
+async def test_publication_flushes_a_single_sub_ceiling_part_at_end_of_input(
+    managed_case, monkeypatch
+):
+    """A sub-ceiling part is written exactly once, at end of input."""
+    from uuid import uuid4
+
+    graph_id = uuid4()
+    calls, written = await _drive_store_prepared(
+        managed_case, monkeypatch, [(graph_id, 1999)]
+    )
+
+    assert [count for count, _graph in calls] == [1999]
+    assert len(written) == len(set(written)) == 1999
+
+
+async def test_publication_splits_a_part_larger_than_the_ceiling(
+    managed_case, monkeypatch
+):
+    """One part bigger than the ceiling is written as [8000, remainder].
+
+    ``chunk_rows`` is operator-configurable up to ``max_aggregate_rows`` and has
+    no relationship to the publication ceiling, so a single prepared part can
+    legitimately exceed 8000 rows.
+    """
+    from uuid import uuid4
+
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    ceiling = worker.PUBLICATION_ROWS_PER_WRITE
+    graph_id = uuid4()
+    calls, written = await _drive_store_prepared(
+        managed_case, monkeypatch, [(graph_id, ceiling + 1000)]
+    )
+
+    assert [count for count, _graph in calls] == [ceiling, 1000]
+    assert max(count for count, _graph in calls) <= ceiling
+    _assert_single_graph_per_write(calls)
+    assert len(written) == len(set(written)) == ceiling + 1000
+
+
+async def test_publication_splits_a_multi_ceiling_part_without_graph_spanning(
+    managed_case, monkeypatch
+):
+    """A part of 2.5 ceilings becomes [8000, 8000, remainder] for one graph."""
+    from uuid import uuid4
+
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    ceiling = worker.PUBLICATION_ROWS_PER_WRITE
+    graph_id = uuid4()
+    total = ceiling * 2 + 500
+    calls, written = await _drive_store_prepared(
+        managed_case, monkeypatch, [(graph_id, total)]
+    )
+
+    assert [count for count, _graph in calls] == [ceiling, ceiling, 500]
+    assert max(count for count, _graph in calls) <= ceiling
+    _assert_single_graph_per_write(calls)
+    assert len(written) == len(set(written)) == total

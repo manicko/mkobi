@@ -22,3 +22,15 @@ acceptance_criteria:
 out_of_scope:
   - Global storage changes, new database tables, raising job deadlines and real source inputs.
 handoff: Codex evaluates the measured gain and reruns all 35 inputs after the candidate is re-pinned.
+
+
+codex_review:
+  verdict: reopened
+  revision: '319c5b32'
+  implementation: '68e9d5ce'
+  evidence: .ai/tmp/codex-b07-review-319c5b32/138-boundary-proof.json
+  finding: Production-sized parts of 2000, 2000, 2000, 1999 and 2000 rows cause one 9999-row save. The buffer extends before checking its 8000-row limit. The original regression uses a divisor that aligns with the ceiling.
+  required_revision:
+    - Feed each same-graph part into the remaining capacity of the current buffer. Flush at exactly 8000 and carry remaining records forward. Handle a part larger than the ceiling if configured reader sizes allow one.
+    - Add a regression with the irregular production-sized sequence. Expect writes of 8000 and 1999 with every record present once. Exercise a graph change with residual rows and the end-of-input flush. Preserve one transaction and all existing fences.
+    - Repeat the PostgreSQL comparison on the production-sized chunk shape plus uneven tails. Report write calls and elapsed time for repeated runs alongside counts and identical persisted results. Do not change preparation chunks or extend the managed deadline.

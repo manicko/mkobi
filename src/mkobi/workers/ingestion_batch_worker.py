@@ -510,17 +510,26 @@ async def store_prepared(
 ) -> None:
     """Persist the prepared graph chunks in bounded, single-graph writes.
 
-    Consecutive chunks of one graph are buffered and written together, flushing
-    at :data:`PUBLICATION_ROWS_PER_WRITE`, when the graph changes and at the end
-    of input. The generator is graph-contiguous, so the buffer never holds two
-    graphs and no write spans them. Everything else is unchanged: the caller
-    owns the single publication transaction (nothing here commits), the lease is
-    renewed before each chunk read and before each flush, and any failure rolls
-    back and drains an overdue native reader before re-raising.
+    Consecutive chunks of one graph fill one buffer up to
+    :data:`PUBLICATION_ROWS_PER_WRITE`. A chunk is fed into the buffer's
+    *remaining capacity* and the flush fires at exactly the ceiling, so no write
+    can overshoot: appending a whole chunk first let a 7999-row buffer plus a
+    2000-row chunk flush 9999. A chunk larger than the ceiling -- reachable
+    because ``chunk_rows`` is operator-configurable -- is written as consecutive
+    ceiling-sized writes plus its remainder.
+
+    The buffer is flushed at a graph change (before the new graph's first record
+    enters it) and at the end of input. The generator is graph-contiguous, so the
+    buffer never holds two graphs and no write spans them. Everything else is
+    unchanged: the caller owns the single publication transaction (nothing here
+    commits), the lease is renewed before each chunk read and before each flush,
+    and any failure rolls back and drains an overdue native reader before
+    re-raising.
     """
     iterator = iter_prepared_graph_chunks(
         prepared, staging, config.managed_batch.chunk_rows
     )
+    ceiling = PUBLICATION_ROWS_PER_WRITE
     reader = None
     buffered_graph: UUID | None = None
     buffered: list[dict[str, Any]] = []
@@ -533,6 +542,19 @@ async def store_prepared(
         await StorageManager(db).save_aggregates(
             dashboard_id, buffered, clear_old=False
         )
+
+    async def admit(graph_id: UUID, records: list[dict[str, Any]]) -> None:
+        """Feed one chunk into the remaining capacity, flushing exactly at the ceiling."""
+        nonlocal buffered
+        offset = 0
+        while offset < len(records):
+            room = ceiling - len(buffered)
+            take = min(room, len(records) - offset)
+            buffered.extend(records[offset:offset + take])
+            offset += take
+            if len(buffered) == ceiling:
+                await flush(graph_id, buffered)
+                buffered = []
 
     try:
         while True:
@@ -548,17 +570,17 @@ async def store_prepared(
             if chunk.graph_id != buffered_graph:
                 await flush(buffered_graph, buffered)
                 buffered_graph, buffered = chunk.graph_id, []
-            buffered.extend(
-                {
-                    "graph_id": chunk.graph_id,
-                    "dims": record.dims,
-                    "metrics": record.metrics,
-                }
-                for record in chunk.records
+            await admit(
+                chunk.graph_id,
+                [
+                    {
+                        "graph_id": chunk.graph_id,
+                        "dims": record.dims,
+                        "metrics": record.metrics,
+                    }
+                    for record in chunk.records
+                ],
             )
-            if len(buffered) >= PUBLICATION_ROWS_PER_WRITE:
-                await flush(buffered_graph, buffered)
-                buffered = []
             await renew_publication(claim, db, config)
         await flush(buffered_graph, buffered)
         buffered = []
