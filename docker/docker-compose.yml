@@ -393,7 +393,11 @@ services:
       - /var/cache/nginx
       - /var/run
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost/"]
+      # Probe the IPv4 literal, never ``localhost``: inside this image
+      # ``localhost`` resolves to ``::1`` first, so a hostname probe would pass
+      # on the IPv6 listener and mask an edge that refuses IPv4 -- the exact
+      # regression the dual-stack listen above prevents.
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1/"]
       interval: 30s
       timeout: 10s
       retries: 3

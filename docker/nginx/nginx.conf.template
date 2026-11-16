@@ -26,6 +26,12 @@ http {
     error_log /dev/stderr;
 
     server {
+        # Dual-stack. The IPv4 listener is required, not optional: Docker
+        # forwards the published port to the container's IPv4 address, and a
+        # lone ``listen [::]:80;`` makes nginx bind an IPv6-only socket (it
+        # forces IPV6_V6ONLY when no IPv4 listen matches the port), so the
+        # published port would answer IPv4 clients with an empty reply.
+        listen 80;
         listen [::]:80;
         server_name localhost;
 

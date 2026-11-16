@@ -1,0 +1,23 @@
+id: '136'
+title: Serve the production edge over the published IPv4 port
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['028']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Codex acceptance of 028 and live edge preflight
+evidence: .ai/tmp/codex-b07-live-19038507/edge-listener-proof.json
+description: The production Nginx server is healthy on container IPv6 loopback but refuses container IPv4. The documented Compose mapping forwards the host IPv4 port to the container IPv4 address, so the browser gets an empty response.
+files:
+  - path: docker/nginx/nginx.conf.template
+  - path: docker/docker-compose.yml
+changes:
+  - Listen on IPv4 in the existing HTTP server and retain IPv6 support on the same port. Point the Nginx healthcheck at the IPv4 listener so an IPv6-only regression fails readiness.
+  - Preserve the existing API proxy, SPA fallback, upload-body template, read-only root and B07 override.
+acceptance_criteria:
+  - In an isolated production-profile Compose sandbox, the shipped template yields HTTP 200 for the SPA and proxied health endpoint through a published IPv4 loopback port. Container IPv6 loopback still reaches the SPA, and the Docker healthcheck passes over IPv4.
+  - Show that the original IPv6-only template fails the IPv4 ingress check. Use the normal template render entrypoint without a scratch template substitution. Clean up only the evidence run's project resources.
+out_of_scope:
+  - Real source inputs, application code, TLS configuration, import limits and production deployment.
+handoff: Codex verifies the shipped edge before accepting G-REAL-DATA.
