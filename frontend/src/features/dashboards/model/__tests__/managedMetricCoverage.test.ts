@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest'
 import type { ChartResult, MeasureCoverage } from '../../../../shared/types/managedDashboard.types'
 import {
   classifyMeasureCoverage,
-  coverageNote,
   describeMeasureCoverage,
   measureCoverageNote,
 } from '../managedMetricCoverage'
@@ -92,7 +91,6 @@ describe('classifyMeasureCoverage — the three covered states', () => {
       tone: 'missing',
       text: 'No observations: the measure was not observed, which is not zero',
     })
-    expect(coverageNote(state)).toBe('No observations')
   })
 
   it('reports no_data as unavailable even when observed_facts is non-zero', () => {
@@ -116,6 +114,18 @@ describe('classifyMeasureCoverage — the three covered states', () => {
     expect(described).toEqual({ label: 'Partial coverage', tone: 'partial', text: 'Partial: 7 of 10 facts observed' })
   })
 
+  it('appends the rated-week count to a complete statement, and nothing when the count is null', () => {
+    // A complete chart states completeness of the facts it renders; when the API
+    // also reports rated weeks, they follow as their own unit. A non-scatter chart
+    // carries `null` weeks and gains no suffix at all.
+    const described = describeMeasureCoverage(result({
+      metric_coverage: coverage({ ratio_observed_weeks: 5 }),
+    }))
+    expect(described?.label).toBe('Complete coverage')
+    expect(described?.text).toBe('Complete: 10 of 10 facts observed; 5 rated weeks')
+    expect(describeMeasureCoverage(result({ metric_coverage: coverage() }))?.text)
+      .toBe('Complete: 10 of 10 facts observed')
+  })
   it('marks a fully observed chart complete with no warning tone', () => {
     const described = describeMeasureCoverage(result({ metric_coverage: coverage() }))
     expect(described).toEqual({ label: 'Complete coverage', tone: 'complete', text: 'Complete: 10 of 10 facts observed' })
@@ -159,6 +169,23 @@ describe('classifyMeasureCoverage — the three covered states', () => {
     }))
     expect(described?.tone).toBe('partial')
     expect(described?.text).toBe('Partial: 3 of 10 facts observed')
+  })
+
+  it('keeps fact coverage and rated-week coverage as distinct units', () => {
+    // Four of ten applicable facts and a finite rated-week count that differs
+    // from both: the statement names both counts with their own units.
+    const described = describeMeasureCoverage(result({
+      metric_coverage: coverage({
+        observed_facts: 10,
+        applicable_facts: 10,
+        measured_facts: 10,
+        ratio_observed_weeks: 3,
+        measures: { RtgPerSum: { observed: 4, available: true } },
+      }),
+    }))
+    expect(described?.text).toBe('Partial: 4 of 10 facts observed; 3 rated weeks')
+    expect(described?.text).toContain('facts')
+    expect(described?.text).toContain('weeks')
   })
 })
 
@@ -205,11 +232,36 @@ describe('measureCoverageNote — the observed zero row stays distinct from unav
   it('has no zero note for a legacy response at all', () => {
     expect(measureCoverageNote(result(), { RtgPerSum: { value: 0, reason: null } })).toBeNull()
   })
+})
 
-  it('exposes the shared short coverage line for both the card and the export', () => {
-    expect(coverageNote({ kind: 'absent' })).toBeNull()
-    expect(coverageNote({ kind: 'unavailable', observed: 0 })).toBe('No observations')
-    expect(coverageNote({ kind: 'complete' })).toBe('Complete coverage')
-    expect(coverageNote({ kind: 'partial' })).toBe('Partial coverage')
+describe('classifyMeasureCoverage — a transitional object with no applicable-fact denominator', () => {
+  /**
+   * An earlier API build may serialise a coverage object without
+   * `applicable_facts`. It cannot be annotated, so it is omitted exactly like a
+   * legacy response — never inferred complete and never rendered as `NaN`.
+   */
+  function transitional(): ChartResult {
+    return result({
+      metric_coverage: {
+        observed_facts: 3,
+        measured_facts: 1,
+        missing_dimension_facts: 0,
+        ratio_observed_weeks: null,
+        measures: { RtgPerSum: { observed: 2, available: true } },
+      } as unknown as MeasureCoverage,
+    })
+  }
+
+  it('classifies a transitional object as absent, not as NaN or complete', () => {
+    expect(classifyMeasureCoverage(transitional())).toEqual({ kind: 'absent' })
+    expect(describeMeasureCoverage(transitional())).toBeNull()
+    expect(measureCoverageNote(transitional(), { RtgPerSum: { value: 0, reason: null } })).toBeNull()
+  })
+
+  it('never renders NaN in any returned text for a transitional object', () => {
+    const described = describeMeasureCoverage(transitional())
+    const zero = measureCoverageNote(transitional(), { RtgPerSum: { value: 0, reason: null } })
+    expect(described?.text ?? '').not.toContain('NaN')
+    expect(zero?.text ?? '').not.toContain('NaN')
   })
 })

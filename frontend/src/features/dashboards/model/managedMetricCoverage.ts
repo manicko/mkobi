@@ -72,18 +72,15 @@ export interface MeasureCoverageStatement {
   text: string
 }
 
-/** The short text the artifact context states for a coverage state. */
-export function coverageNote(state: MeasureCoverageState): string | null {
-  switch (state.kind) {
-    case 'absent':
-      return null
-    case 'unavailable':
-      return 'No observations'
-    case 'partial':
-      return 'Partial coverage'
-    case 'complete':
-      return 'Complete coverage'
-  }
+/**
+ * A coverage object is annotatable only with a real applicable-fact denominator.
+ *
+ * A transitional response from an earlier API build may omit `applicable_facts`;
+ * without a real denominator the object cannot be annotated, so it is omitted
+ * rather than inferred complete or rendered against an `undefined` count.
+ */
+function hasApplicableFacts(coverage: MeasureCoverage): boolean {
+  return Number.isFinite(coverage.applicable_facts) && coverage.applicable_facts >= 0
 }
 
 /**
@@ -93,6 +90,10 @@ export function coverageNote(state: MeasureCoverageState): string | null {
  *
  * - no `metric_coverage`, or an empty measure map, is `absent` — a legacy
  *   payload keeps its exact shape and the reader falls back to the value alone;
+ * - a present object with no applicable-fact denominator
+ *   ({@link hasApplicableFacts} is false) is `absent` — an older transitional
+ *   object cannot be annotated, so it is omitted exactly like legacy and is
+ *   never inferred complete and never rendered as `NaN`;
  * - a present object whose selected measure no fact observed
  *   (`unavailable_reason === 'no_data'`, or every measure unavailable) is
  *   `unavailable`, even when `observed_facts` is 0 in an otherwise covered store;
@@ -105,6 +106,7 @@ export function classifyMeasureCoverage(result: ChartResult): MeasureCoverageSta
   if (!coverage) return { kind: 'absent' }
   const observed = Object.values(coverage.measures)
   if (observed.length === 0) return { kind: 'absent' }
+  if (!hasApplicableFacts(coverage)) return { kind: 'absent' }
   if (coverage.unavailable_reason === 'no_data') return { kind: 'unavailable', observed: 0 }
   if (observed.every((measure) => !measure.available)) return { kind: 'unavailable', observed: 0 }
   if (observed.every((measure) => measure.available && measure.observed >= coverage.applicable_facts)) {
@@ -133,11 +135,13 @@ function factsFor(coverage: MeasureCoverage, observed: number): number {
  * The visible coverage statement for one accepted chart result, or `null` when
  * the response is legacy and the card/artifact must stay exactly as before.
  *
- * The statement names the measure observation against the facts the chart's
+ * The formatter renders the source-fact observation against the facts the chart's
  * dimension renders: a chart with ten applicable facts whose measure was read
  * four times is `Partial: 4 of 10 facts observed`. Facts the dimension cannot
  * place are reported separately — they are missing from the chart, not missing
- * observations.
+ * observations. When the API reports a separate rated-week count (the scatter
+ * chart's `ratio_observed_weeks`), the rated weeks are appended as a distinct
+ * unit, so fact coverage and week coverage are never conflated.
  */
 export function describeMeasureCoverage(result: ChartResult): MeasureCoverageStatement | null {
   const state = classifyMeasureCoverage(result)
@@ -157,10 +161,13 @@ export function describeMeasureCoverage(result: ChartResult): MeasureCoverageSta
   const missing = coverage.missing_dimension_facts > 0
     ? `; ${coverage.missing_dimension_facts} facts lack the chart dimension`
     : ''
+  const weeks = Number.isFinite(coverage.ratio_observed_weeks)
+    ? `; ${coverage.ratio_observed_weeks} rated weeks`
+    : ''
   return Object.freeze({
     label: state.kind === 'complete' ? 'Complete coverage' : 'Partial coverage',
     tone: state.kind === 'complete' ? 'complete' : 'partial',
-    text: `${base}${missing}`,
+    text: `${base}${missing}${weeks}`,
   })
 }
 
@@ -175,14 +182,17 @@ function observedCount(coverage: MeasureCoverage, measureId: string): number | n
  *
  * A zero the reader sees is only evidence when coverage names the measure as
  * observed: `RtgPerSum: 0 observed of 10 facts`. An unavailable measure is never
- * described as a zero, and a legacy response says nothing at all.
+ * described as a zero, a legacy response says nothing at all, and a transitional
+ * object with no applicable-fact denominator says nothing rather than rendering
+ * a `NaN` denominator.
  */
 export function measureCoverageNote(
   result: ChartResult,
   displayed: Readonly<Record<string, TypedValue>>,
 ): MeasureCoverageStatement | null {
   const coverage = result.metric_coverage
-  if (!coverage || classifyMeasureCoverage(result).kind === 'unavailable') return null
+  const state = classifyMeasureCoverage(result)
+  if (!coverage || state.kind === 'unavailable' || state.kind === 'absent') return null
   for (const [measureId, value] of Object.entries(displayed)) {
     if (value.value !== 0 || value.reason !== null) continue
     const observed = observedCount(coverage, measureId)

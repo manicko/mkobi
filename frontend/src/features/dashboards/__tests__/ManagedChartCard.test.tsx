@@ -48,6 +48,7 @@ vi.mock('../model/managedDashboardExport', async (importOriginal) => {
 
 import { ManagedChartCard } from '../ui/managed/ManagedChartCard'
 import type { ManagedExportCaptureInput } from '../model/managedDashboardExport'
+import { describeMeasureCoverage } from '../model/managedMetricCoverage'
 
 /**
  * Every case here renders the real chart card and Plotly body,
@@ -490,6 +491,30 @@ describe('ManagedChartCard — metric coverage', { timeout: SUITE_TIMEOUT_MS }, 
     expect(screen.getByText(/Coverage:/).textContent).toContain('OBSERVED_ONLY')
   })
 
+  it('renders exactly the shared formatter text, rated weeks included, so the card and artifact cannot diverge', () => {
+    const scatterShaped = { ...partial, ratio_observed_weeks: 3 } as const
+    const scatterResult = drawn(100, scatterShaped)
+    renderCard({ result: scatterResult })
+    const expected = describeMeasureCoverage(scatterResult)?.text
+    expect(expected).toBe('Partial: 4 of 10 facts observed; 3 rated weeks')
+    // The card renders the formatter's text verbatim, not a re-derived sentence.
+    const texts = Array.from(screen.getByTestId('managed-chart-coverage-c').querySelectorAll('*'))
+      .map((node) => node.textContent)
+    expect(texts).toContain(expected)
+  })
+  it('omits a transitional coverage object that lacks applicable_facts, exactly like legacy', () => {
+    const transitional = {
+      strict: true,
+      observed_facts: 3, measured_facts: 1, missing_dimension_facts: 0, ratio_observed_weeks: null,
+      measures: { RtgPerSum: { observed: 2, available: true } }, unavailable_reason: null,
+    } as unknown as ChartResult['metric_coverage']
+    renderCard({ result: drawn(0, transitional) })
+    expect(screen.getByTestId('managed-chart-card-c').getAttribute('data-metric-coverage')).toBe('absent')
+    expect(screen.queryByTestId('managed-chart-coverage-c')).not.toBeInTheDocument()
+    // Neither the statement nor the zero note invents a denominator (no NaN).
+    expect(screen.queryByTestId('managed-chart-coverage-zero-c')).not.toBeInTheDocument()
+    expect(screen.getByTestId('managed-chart-card-c').textContent).not.toContain('NaN')
+  })
   it('marks an all-missing chart unobserved and never renders it as a zero', () => {
     renderCard({ result: result({ metric_coverage: unavailable, status: 'empty' }) })
     expect(screen.getByTestId('managed-chart-card-c').getAttribute('data-metric-coverage')).toBe('unavailable')

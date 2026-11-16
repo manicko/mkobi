@@ -1,0 +1,18 @@
+id: '131'
+title: Present source facts and rating weeks separately
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['128']
+source_reference: .ai/plans/codex/55-managed-import-blank-cells.md
+source_section: Codex candidate review
+files:
+  - path: frontend/src/features/dashboards/model/managedMetricCoverage.ts
+  - path: frontend/src/features/dashboards/model/managedDashboardExportSnapshot.ts
+  - path: frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+  - path: frontend/src/features/dashboards/model/__tests__/managedMetricCoverage.test.ts
+  - path: frontend/src/features/dashboards/model/__tests__/managedExportCoverage.test.ts
+acceptance_criteria:
+  - Use a single coverage formatter for the chart and artifacts. Render source facts and rated weeks as distinct units. If an older transitional API object lacks applicable_facts, omit its coverage annotation instead of inferring completeness or rendering NaN. Keep the current snapshot version and preserve old snapshot readers.
+  - At the shared formatter and export seam, prove current partial, observed-zero, all-missing and legacy examples. Include distinct facts and weeks counts and a transitional response fixture. Check the live artifact under 129.

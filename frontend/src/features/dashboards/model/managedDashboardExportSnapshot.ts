@@ -71,7 +71,7 @@ import {
 } from './managedDashboardState'
 import {
   classifyMeasureCoverage,
-  coverageNote,
+  describeMeasureCoverage,
   type MeasureCoverageState,
 } from './managedMetricCoverage'
 
@@ -174,7 +174,12 @@ export interface ManagedExportChartCoverage {
    * absent for a legacy response that carried no `metric_coverage`.
    */
   state: MeasureCoverageState['kind']
-  /** The short coverage note, or `null` when the card showed none. */
+  /**
+   * The shared coverage statement text the card shows, or `null` when the card
+   * showed none (an empty/absent chart). This is the exact
+   * {@link describeMeasureCoverage} text — which may carry a separate rated-week
+   * clause — not a short state word.
+   */
   note: string | null
 }
 
@@ -686,7 +691,8 @@ function validateChartSet(
  */
 function chartCoverage(chartId: string, result: ChartResult): ManagedExportChartCoverage {
   const state: MeasureCoverageState = classifyMeasureCoverage(result)
-  return deepFreeze({ chart_id: chartId, state: state.kind, note: coverageNote(state) })
+  const statement = describeMeasureCoverage(result)
+  return deepFreeze({ chart_id: chartId, state: state.kind, note: statement?.text ?? null })
 }
 
 function positionFor(
