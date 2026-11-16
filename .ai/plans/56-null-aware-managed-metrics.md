@@ -44,6 +44,8 @@ Status legend: `pending` = startable now, `blocked` = gated by an upstream task,
 | 127 | Query observed metrics and report coverage | **done** | Implementor, Planner-specified | `064bd5a2` + `f351a495` (source-fact unit) |
 | 128 | Present metric coverage in charts, PNG and PDF | **done** | Implementor, Planner addendum | `ab4240c5` + `8cd9eac6` (contract alignment) |
 | 129 | Requalify the null-aware B07 candidate | **out of scope** — remains in `todo/`, not run this session | — | — |
+| 130 | Keep missing selected ratings out of G11 coordinates | **done** | Implementor, Validator-reviewed | `5f13a729` + `b0756a93` (scoped coverage population) |
+| 131 | Present source facts and rating weeks separately | **done** | Implementor, Validator-reviewed | `739e9a8a` + `8c2ded29` (pluralisation and export proofs) |
 
 Commit column left blank intentionally; Planner is read-only and records commit identity
 only when a task lands.
@@ -523,5 +525,50 @@ splits the managed-query contract into `docs/02-dashboards/dashboards-managed-qu
 Open item for whoever picks up 129: `blank_evidence` materialises the member once more
 than before preparation (a throughput, not correctness, risk — re-measure it against the
 35-member inventory).
+
+— Tech Lead
+
+### 2026-11-16 — Tasks 130–131 DONE (scatter observations and coverage units)
+
+Both tasks were the residuals from the §13 validation round (M2). The worktree already
+contained an uncommitted implementation of each when the batch started; each was taken
+over, reviewed critically, completed and committed rather than reimplemented.
+
+| Task | Commit | What landed |
+|---|---|---|
+| 130 | `5f13a729` | A G11 point now requires an observed selected-rating week; unrated entities are omitted, genuine zero ratings keep a point; X = total airing weeks, AWW divides by rated weeks; centres are market-wide and selection-independent; `true_row_count`/budget count drawable points only |
+| 130 fix | `b0756a93` | Coverage numerator and denominator describe **one population**: the chart's selected scope (unrated entities included), available on the truncation path; `scope_census` now takes the full `RowScope`, which corrected the same denominator defect for the other chart types; `measured_facts` documented as reduction inputs |
+| 131 | `739e9a8a` | One formatter (`describeMeasureCoverage`) feeds both the card and the PNG/PDF snapshot; facts and rated weeks are distinct units; a transitional object without `applicable_facts` is omitted (no `NaN`, no inferred completeness); snapshot stays v2 and old notes still parse |
+| 131 fix | `8c2ded29` | Pluralisation (`1 rated week`), observed-zero proven at the export seam, TS mirror of the `measured_facts` unit |
+
+Validator verdict: **ship both**. Final gates: backend selection 1450 passed / 3 skipped;
+ruff clean; mypy clean (144 files); `fe-lint` clean; `fe-test` 1319 passed; `tsc -b` exit 0.
+
+Decisions recorded:
+
+1. **Coverage describes the chart scope, not the window.** The denominator is the scoped
+   source-fact population (audience/category/advertisers/entity selection/profile year);
+   the numerator is the stored observed count over the same rows. The scatter's centres
+   stay market-wide by design, so "points narrow, centres do not".
+2. **`measured_facts` is the reduction's own inputs.** Source facts for most charts, but
+   plotted entities for the entity-dimension scatter. The field is not renamed; the unit
+   is documented in the model, the service and the TS mirror.
+3. **A transitional coverage object is not annotated.** Without a real
+   `applicable_facts` denominator it is treated exactly like legacy, never inferred
+   complete and never rendered as `NaN`.
+4. **The snapshot note is now the shared statement text.** Version stays v2; a stored v2
+   artifact carrying the old short word still parses, and v1 still reads as legacy.
+
+Deferred / accepted residuals:
+
+- Task 131's "Check the live artifact under 129" clause is **deferred by design** — 129
+  did not run. It stays unverified until 129 executes.
+- **G04 comparable-YTD** still pairs a whole-window census with rows restricted to
+  `first_year…cutoff`; the same class of defect as the scatter MAJOR, pre-existing from
+  127 and not introduced here. Fix with the next coverage change (follow-up task).
+- The `scope_census(scope=None, date_start=…)` arm has no caller; the scatter
+  selection vs OTHERS-pooling population asymmetry is not yet documented in the model.
+- Task yaml files move unchanged, so their `status:` field still reads `pending` in
+  `done/`; the roadmap table and the commits are the authoritative record.
 
 — Tech Lead
