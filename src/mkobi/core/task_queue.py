@@ -41,6 +41,32 @@ _NO_RETRY = Retry(NoBackoff(), 0)
 DEFAULT_QUEUE_NAME = "default"
 BATCH_WORKER_FUNCTION = "mkobi.workers.ingestion_batch_worker.process_ingestion_batch"
 
+#: One finite grace between the managed execution deadline and RQ's hard kill.
+#:
+#: The worker stops a managed execution at ``managed_batch.job_timeout_seconds``
+#: (``asyncio.timeout`` and the monotonic cancel deadline both derive from it)
+#: so it can roll the publication transaction back and then commit a terminal
+#: failure for the generation it still owns. RQ's ``job_timeout`` used to be
+#: that same field, so on the full B07 import the broker killed the work horse at
+#: the exact instant the worker self-cancelled; the failure commit never ran and
+#: the batch read ``preparing`` with no terminal error.
+#:
+#: Delivery therefore asks for ``job_timeout_seconds + this`` so RQ always fires
+#: strictly later than the worker. RQ still enforces a hard ceiling: its worker
+#: monitors the horse at ``job.timeout + 60`` and force-kills it, so the effective
+#: non-cooperative bound is ``job_timeout_seconds + 60 + 60``. This widens that
+#: bound by design (the B07 plan's 1860 s hard kill becomes 1920 s); it never
+#: removes it. The grace must also exceed the worst case of the failure path
+#: itself -- ``stop_heartbeat`` (bounded by the DB statement timeout) plus one
+#: bounded failure-commit session -- so raise it if
+#: ``db_statement_timeout_seconds`` is ever configured far above the default.
+MANAGED_DELIVERY_GRACE_SECONDS = 60
+
+
+def managed_delivery_timeout(managed_deadline_seconds: int) -> int:
+    """RQ ``job_timeout`` for a managed batch: the managed deadline plus the grace."""
+    return managed_deadline_seconds + MANAGED_DELIVERY_GRACE_SECONDS
+
 
 def _inspect_batch_delivery(batch_id: UUID, generation: int, job_id: str) -> DeliveryObservation:
     """Inspect only a verified job identity; unavailable is never missing."""
@@ -65,13 +91,21 @@ def _inspect_batch_delivery(batch_id: UUID, generation: int, job_id: str) -> Del
 
 
 def _ensure_batch_delivery(batch_id: UUID, generation: int, job_id: str, timeout_seconds: int) -> DeliveryObservation:
-    """RQ2.9 atomically saves/enqueues one persisted unique identity."""
+    """RQ2.9 atomically saves/enqueues one persisted unique identity.
+
+    ``timeout_seconds`` is the worker's *managed* deadline; the broker timeout is
+    :func:`managed_delivery_timeout` of it, so RQ fires strictly after the worker
+    has rolled back and committed its terminal failure. Applying the grace here,
+    at the one seam every initial delivery and redelivery passes through, keeps
+    the service, the reconciler and the worker from drifting apart.
+    """
     current = _inspect_batch_delivery(batch_id, generation, job_id)
     if current.status != IngestionDeliveryStatus.MISSING:
         return current
     try:
         get_rq_queue().enqueue(BATCH_WORKER_FUNCTION, str(batch_id), generation,
-                              job_id=job_id, unique=True, job_timeout=timeout_seconds)
+                              job_id=job_id, unique=True,
+                              job_timeout=managed_delivery_timeout(timeout_seconds))
     except DuplicateJobError:
         pass
     return _inspect_batch_delivery(batch_id, generation, job_id)

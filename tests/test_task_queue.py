@@ -522,3 +522,108 @@ def test_killed_consumer_leaves_the_other_runs_job_intact(coherent_config):
         run_a.connection.close()
         run_b.connection.close()
 
+
+
+class TestManagedDeliveryGrace:
+    """The managed RQ ceiling sits one finite grace beyond the worker deadline.
+
+    The worker self-cancels at ``managed_batch.job_timeout_seconds`` so it can
+    roll publication back and commit a terminal failure. RQ must therefore fire
+    strictly later; with both deadlines derived from the same field, RQ killed
+    the work horse at the exact instant the worker self-cancelled and the
+    failure was never committed.
+    """
+
+    def test_grace_is_finite_and_added_once(self):
+        """The grace is a finite constant added to the managed deadline."""
+        assert task_queue.MANAGED_DELIVERY_GRACE_SECONDS > 0
+        assert task_queue.managed_delivery_timeout(1800) == (
+            1800 + task_queue.MANAGED_DELIVERY_GRACE_SECONDS
+        )
+        # Strictly later, so the worker's controlled cancel always fires first.
+        assert task_queue.managed_delivery_timeout(900) > 900
+        assert task_queue.managed_delivery_timeout(2) == (
+            2 + task_queue.MANAGED_DELIVERY_GRACE_SECONDS
+        )
+
+    def test_delivery_seam_sets_the_graced_timeout(self, coherent_config):
+        """The one delivery seam enqueues with the managed deadline plus grace."""
+        from uuid import uuid4
+
+        from rq.job import Job
+        from mkobi.models.ingestion_batch import batch_job_id
+
+        queue = _test_redis_connection()
+        batch_id = uuid4()
+        job_id = batch_job_id(batch_id, 1)
+        try:
+            observation = task_queue._ensure_batch_delivery(
+                batch_id, 1, job_id, 1800
+            )
+            assert observation.status.value != "missing"
+            fetched = Job.fetch(job_id, connection=queue.connection)
+            assert fetched.timeout == (
+                1800 + task_queue.MANAGED_DELIVERY_GRACE_SECONDS
+            )
+        finally:
+            _drain_owned_jobs(
+                queue, [job_id], extra_queue_names=(task_queue.DEFAULT_QUEUE_NAME,)
+            )
+            queue.connection.close()
+
+    def test_delivery_seam_still_rejects_a_nonpositive_deadline(self, coherent_config):
+        """Gracing must not mask the existing non-positive deadline refusal."""
+        from uuid import uuid4
+
+        from mkobi.models.ingestion_batch import batch_job_id
+        from mkobi.utils.exceptions import AppException
+
+        batch_id = uuid4()
+        job_id = batch_job_id(batch_id, 1)
+        with pytest.raises(AppException):
+            import asyncio
+
+            asyncio.run(
+                task_queue.ensure_batch_delivery(batch_id, 1, job_id, 0)
+            )
+
+    def test_legacy_worker_jobs_keep_no_explicit_timeout(self, coherent_config):
+        """Unrelated queue jobs still inherit the queue default, not the grace."""
+        import inspect
+
+        source = inspect.getsource(task_queue.enqueue_job)
+        assert "job_timeout" not in source
+
+
+def test_hard_broker_ceiling_still_bounds_a_managed_execution(coherent_config):
+    """The grace widens the broker ceiling; it never removes it.
+
+    RQ enforces the ceiling at two finite points: the work horse's death penalty
+    fires at ``job.timeout`` and ``BaseWorker.get_heartbeat_ttl`` force-kills the
+    horse at ``job.timeout + 60``. For a graced managed job both stay finite, so
+    a non-cooperative execution is still bounded at
+    ``managed + grace + 60``; the grace is never RQ's "no timeout" (``-1``).
+    This test pins the broker-visible inputs of that bound rather than racing a
+    real kill, which the container's forked worker does not reliably exhibit.
+    """
+    from rq.worker import SimpleWorker
+
+    queue = _test_redis_connection()
+    managed = 2
+    graced = task_queue.managed_delivery_timeout(managed)
+    job_id = f"ceiling-proof-{uuid4().hex[:8]}"
+    try:
+        job = queue.enqueue(
+            _dummy_job, width=1, label="ceiling", job_id=job_id, unique=True,
+            job_timeout=graced,
+        )
+        fetched = rq.job.Job.fetch(job.id, connection=queue.connection)
+        assert fetched.timeout == graced and fetched.timeout != -1
+        # RQ's own monitor margin, so the kill lands finitely after the timeout.
+        worker = SimpleWorker([queue], connection=queue.connection)
+        assert worker.get_heartbeat_ttl(fetched) == graced + 60
+    finally:
+        _drain_owned_jobs(
+            queue, [job_id], extra_queue_names=(task_queue.DEFAULT_QUEUE_NAME,)
+        )
+        queue.connection.close()

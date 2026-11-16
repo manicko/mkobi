@@ -1,0 +1,26 @@
+id: '139'
+title: Let managed job deadline handling settle before the RQ hard timeout
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['028']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Full-size live diagnostic
+evidence: .ai/tmp/codex-b07-live-19038507/live-evidence.json
+description: On the full import, RQ interrupted the process at the same 1800-second limit the worker uses internally. PostgreSQL rolled back publication, but the owning batch still reported preparing with no terminal error at teardown.
+files:
+  - path: src/mkobi/core/task_queue.py
+    targets: [_ensure_batch_delivery]
+  - path: src/mkobi/workers/ingestion_batch_worker.py
+    targets: [run_ingestion_batch]
+  - path: tests/test_task_queue.py
+changes:
+  - Keep the managed execution deadline and add one finite 60-second RQ grace beyond it at the shared managed delivery seam. Initial delivery and redelivery must apply the same rule.
+  - On a controlled deadline, stop publication, roll back before committing failure for the still-owned generation, and preserve the existing hard-kill reconciliation fallback. Do not revive an expired lease or allow a stale generation to publish.
+acceptance_criteria:
+  - Use a short controlled managed deadline with real Redis and PostgreSQL. Prove the worker records a terminal failed status visible through the public API within the grace, leaves the prior revision untouched, and commits no partial aggregates.
+  - Prove the hard broker ceiling still bounds a non-cooperative execution. Exercise initial delivery and redelivery. Preserve unrelated queue deadlines and tests.
+out_of_scope:
+  - Changing B07 work limits, optimizing the publication writer or using real source inputs.
+handoff: Codex verifies clean terminal handling and generation ownership on the next B07 candidate.

@@ -847,3 +847,84 @@ async def test_publication_splits_writes_at_the_ceiling_within_one_graph(
     _assert_single_graph_per_write(calls)
     assert [count for count, _graph in calls] == [ceiling, 1]
     assert sum(count for count, _graph in calls) == ceiling + 1
+
+
+async def test_controlled_deadline_commits_terminal_failure_within_rq_grace(
+    managed_case, monkeypatch
+):
+    """A deadline inside the publication writer settles as a terminal failure.
+
+    ``managed_batch.job_timeout_seconds`` was both the worker's own cancel point
+    and the RQ job timeout, so RQ killed the work horse at the instant the worker
+    self-cancelled and the failure was never committed: the batch read
+    ``preparing`` with no error. The worker now runs inside one finite RQ grace,
+    so it rolls the publication back, commits ``failed`` for the generation it
+    still owns, and leaves the prior revision untouched.
+    """
+    import asyncio
+
+    from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    maker, _service, _activated, config = managed_case
+    await run(managed_case, await admit(managed_case, [[source_row()]]))
+    before = await snapshot(managed_case)
+
+    deadline = 2
+    config.managed_batch = config.managed_batch.model_copy(update={
+        "job_timeout_seconds": deadline,
+        "db_statement_timeout_seconds": 1,
+        "db_lock_timeout_seconds": 1,
+        "lease_safety_margin_seconds": 1,
+        "heartbeat_seconds": 1,
+        # Keep the lease alive across the controlled failure commit, so the
+        # terminal write is a proof of ownership rather than a lease race.
+        "execution_lease_seconds": 30,
+    })
+    original = worker.StorageManager.save_aggregates
+    writes = {"count": 0}
+
+    async def slow(store, *args, **kwargs):
+        writes["count"] += 1
+        await asyncio.sleep(deadline + 1)
+        return await original(store, *args, **kwargs)
+
+    monkeypatch.setattr(worker.StorageManager, "save_aggregates", slow)
+    batch = await admit(managed_case, [[source_row(researchDate="2025-01-01")]])
+    # The defect was the coincidence of the two deadlines: the delivered job
+    # must carry the managed deadline plus one grace, so the broker fires
+    # strictly after the worker's own controlled cancel.
+    import rq
+
+    from mkobi.core import task_queue as queue_module
+    from mkobi.models.ingestion_batch import batch_job_id
+    from tests.test_task_queue import _test_redis_connection
+
+    job_id = batch_job_id(batch.id, batch.generation)
+    await queue_module.ensure_batch_delivery(
+        batch.id, batch.generation, job_id, deadline
+    )
+    delivered_queue = _test_redis_connection()
+    try:
+        delivered = rq.job.Job.fetch(job_id, connection=delivered_queue.connection)
+        assert delivered.timeout == (
+            deadline + queue_module.MANAGED_DELIVERY_GRACE_SECONDS
+        )
+        assert delivered.timeout > deadline
+    finally:
+        delivered_queue.connection.delete(
+            f"rq:job:{job_id}", f"rq:results:{job_id}"
+        )
+        delivered_queue.connection.close()
+    result = await asyncio.wait_for(run(managed_case, batch), timeout=60)
+
+    assert writes["count"] > 0, "the deadline never reached the publication writer"
+    assert result.status == State.FAILED
+    assert result.error is not None and result.error.code
+    assert result.result is None and result.progress < 100
+    assert await snapshot(managed_case) == before
+    async with maker() as db:
+        current = await IngestionBatchRepository().get(batch.id, db)
+        assert current.generation == batch.generation
+        assert current.execution_token is None
+        assert current.lease_deadline is None

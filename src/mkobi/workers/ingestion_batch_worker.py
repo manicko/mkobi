@@ -439,6 +439,11 @@ async def run_ingestion_batch(
 
     writer: asyncio.Task[PreparedBatch] | None = None
     try:
+        # The managed deadline, deliberately not widened: the RQ ceiling is this
+        # value plus ``MANAGED_DELIVERY_GRACE_SECONDS`` (``core/task_queue``), so
+        # the broker fires strictly after this cancel. That grace lets the block
+        # below roll publication back and commit a terminal failure for the
+        # still-owned generation instead of being SIGKILLed mid-commit.
         async with asyncio.timeout(config.managed_batch.job_timeout_seconds):
             writer = asyncio.create_task(asyncio.to_thread(prepare_owned))
             prepared = await drain_thread(writer, cancelled)
