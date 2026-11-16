@@ -637,6 +637,48 @@ class DashboardQueryRepository:
             for row in rows
         ]
 
+    async def comparable_ytd_census(
+        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
+        first_year: int, cutoff: date, db: AsyncSession,
+    ) -> tuple[int, int, bool]:
+        """Source-fact census over the same comparable YTD window as the totals.
+
+        Returns ``(facts, observed, store_covered)`` where ``facts`` is the sum of
+        the stored ``eligible_facts`` and ``observed`` the sum of the stored
+        per-measure observation counts, both restricted to the same per-year
+        comparable cutoff predicate and emitted-market scope that
+        ``comparable_ytd_totals`` reduces. One bounded aggregate row, so the
+        chart's coverage stays correct when the row budget refuses the buckets.
+        """
+        window_scope = RowScope(
+            audience=scope.audience, measure=scope.measure, entity_scope=scope.entity_scope,
+            date_start=date(first_year, 1, 1), date_end=cutoff,
+        )
+        _value, observed = self._measure_observation(scope.measure)
+        typed = self._filtered_relation(
+            graph_id, dashboard_id, window_scope,
+            extra_columns={
+                "measure_observed": observed,
+                "fact_count": self._row_fact_count(),
+            },
+            finite_date_bounds=True,
+        )
+        month = extract("month", typed.c.typed_date)
+        day = extract("day", typed.c.typed_date)
+        row = (await db.execute(
+            select(
+                func.sum(typed.c.fact_count).label("facts"),
+                func.sum(typed.c.measure_observed).label("observed"),
+                func.bool_or(typed.c.row_covered).label("covered"),
+                func.count().label("rows"),
+            ).where(or_(month < cutoff.month, and_(month == cutoff.month, day <= cutoff.day)))
+        )).one()
+        covered_rows = (
+            bool(row.covered) if int(row.rows or 0) > 0
+            else await self._graph_is_covered(dashboard_id, graph_id, db)
+        )
+        return int(row.facts or 0), int(row.observed or 0), covered_rows
+
     # --- Weekly comparison (G04) --------------------------------------------
 
     async def weekly_current(

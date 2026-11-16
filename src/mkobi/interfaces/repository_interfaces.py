@@ -588,6 +588,11 @@ class IDashboardQueryRepository(Protocol):
         first_year: int, cutoff: date, budget: int, db: AsyncSession,
     ) -> tuple[int, list[tuple[int, str, str | None, float | None, date, date]]]: ...
 
+    async def comparable_ytd_census(
+        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
+        first_year: int, cutoff: date, db: AsyncSession,
+    ) -> tuple[int, int, bool]: ...
+
     async def weekly_current(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
     ) -> tuple[int, list["WeeklyTotal"]]: ...

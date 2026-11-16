@@ -1,0 +1,19 @@
+id: '132'
+title: Count G03 coverage over the comparable YTD window
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['130']
+source_reference: .ai/plans/codex/55-managed-import-blank-cells.md
+source_section: Codex coverage review
+files:
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+    targets: [comparable_ytd_totals]
+  - path: src/mkobi/interfaces/repository_interfaces.py
+  - path: src/mkobi/services/dashboard_query_service.py
+    targets: [_comparable_ytd_chart]
+  - path: tests/dashboard_packages/test_dashboard_query_comparable_ytd.py
+acceptance_criteria:
+  - Derive coverage and amounts from the same comparable calendar window and emitted-market predicate. Count eligible and observed source facts using stored counts. Keep the existing cutoff, leap-date handling, year metadata, selection and Others behavior.
+  - Use a bounded summary that remains correct when the chart exceeds its output budget. Test a post-cutoff prior-year fact, multiple source facts in a bucket, an explicit zero, and an all-missing group. Legacy payloads retain their existing behavior.

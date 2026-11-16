@@ -11,8 +11,13 @@ import pytest
 
 from mkobi.api.routes.dashboard_queries import router as query_router
 from mkobi.dashboard_packages.models import DashboardPackageDefinition
-from mkobi.models.enums import DashboardPackageCapability
+from mkobi.models.enums import DashboardPackageCapability, DashboardQueryRowStatus
 from tests.dashboard_packages import query_fixtures as fx
+from tests.dashboard_packages.test_dashboard_query_coverage import (
+    _Covered,
+    _chart,
+    covered_env as covered_env,
+)
 from tests.dashboard_packages.test_dashboard_query_entity_scope import (
     _QueryEnv,
     _scope,
@@ -233,8 +238,11 @@ async def test_ytd_refusal_keeps_exact_count_and_leaves_budget_for_later_chart(
     assert weekly["chart_id"] == scope_env.chart("G04")
     assert weekly["status"] == "complete" and weekly["returned_row_count"] == 5
     assert payload["total_returned_rows"] == 5
+    # The comparable-window reductions (the bounded totals count probe and the
+    # bounded source-fact census) are both bounded summaries: neither one carries
+    # a LIMIT, so the refused chart's count and its coverage stay exact.
     reductions = [read for read in reads if "EXTRACT(month FROM" in read.sql]
-    assert len(reductions) == 1 and reductions[0].limit() is None
+    assert len(reductions) == 2 and all(read.limit() is None for read in reductions)
 
 
 @pytest.mark.parametrize(
@@ -278,3 +286,182 @@ def test_package_query_openapi_keeps_typed_ytd_windows():
     assert definitions["ComparableYTD"]["properties"]["windows"]["items"] == {
         "$ref": "#/components/schemas/ComparableYTDWindow",
     }
+
+
+# --- G03 coverage over the comparable window ---------------------------------
+
+async def _run_g03(env: _Covered, **kwargs: Any) -> Any:
+    """Run the comparable-YTD chart against the already-seeded rows.
+
+    ``scope_env`` seeds a legacy store (no ``__mkobi_coverage``), so it can never
+    exercise G03 coverage; these scenarios seed observed rows under the same
+    activated resource and run the comparable-YTD chart beside them.
+    """
+    request = fx.scoped_request(
+        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B"]),
+        chart_ids=[env.chart("G03")], **kwargs,
+    )
+    response = await env.service.query(env.result.dashboard_id, request)
+    return _chart(response, env, "G03")
+
+
+async def _g03_chart(
+    env: _Covered, rows: list[dict[str, Any]], **kwargs: Any,
+) -> Any:
+    """Seed coverage rows, then run the comparable-YTD chart."""
+    await fx.seed_observed(env.maker, env.result, rows)
+    return await _run_g03(env, **kwargs)
+
+
+def _covered_row(day: str, brand: str, ratings: tuple[float, float, float, float],
+                 **kwargs: Any) -> dict[str, Any]:
+    return fx.observed_row(replace(
+        fx.CURRENT_ROWS[0], day=date.fromisoformat(day), brand=brand, ratings=ratings,
+    ), **kwargs)
+
+
+async def test_coverage_excludes_a_post_cutoff_prior_year_fact(covered_env: _Covered):
+    """A prior-year fact after the cutoff month/day leaves both rows and coverage.
+
+    The cutoff derives from the global interval's last eligible day (2026-01-12),
+    so the comparable window of every year ends on January 12. Brand ``March``
+    airs on 2021-03-01, after that day, so it is part of neither the amounts nor
+    the source-fact population: seeding it must leave the chart's rows and its
+    coverage counts exactly as they are without it.
+    """
+    base = [
+        _covered_row("2021-01-05", "A", (60, 60, 60, 60)),
+        _covered_row("2026-01-05", "A", (100, 50, 300, 90)),
+        _covered_row("2026-01-12", "B", (250, 0, 500, 0)),
+    ]
+    march = _covered_row("2021-03-01", "March", (999, 999, 999, 999))
+
+    # Seed the base once and read it, then add the out-of-window fact and read
+    # again: the window predicate must leave both the rows and the counts equal.
+    await fx.seed_observed(covered_env.maker, covered_env.result, base)
+    without = await _run_g03(covered_env, date_interval={"start": "2021-01-01", "end": "2026-12-31"})
+    await fx.seed_observed(covered_env.maker, covered_env.result, [march])
+    with_march = await _run_g03(covered_env, date_interval={"start": "2021-01-01", "end": "2026-12-31"})
+
+    rows_without = {(row.key["year"], row.key["group"]): row.values["value"].value
+                    for row in without.rows}
+    rows_with = {(row.key["year"], row.key["group"]): row.values["value"].value
+                 for row in with_march.rows}
+    assert rows_with == rows_without
+    assert (2021, "others") not in rows_with
+    assert not any(group_id == "brand:March" for _year, group_id in rows_with)
+
+    coverage_without = without.metric_coverage
+    coverage_with = with_march.metric_coverage
+    assert coverage_without is not None and coverage_with is not None
+    assert coverage_with.observed_facts == coverage_without.observed_facts == 3
+    assert (coverage_with.measures["RtgPerSum"].observed
+            == coverage_without.measures["RtgPerSum"].observed == 3)
+
+
+async def test_coverage_sums_multiple_source_facts_in_one_bucket(covered_env: _Covered):
+    """Two observed facts on one ``(year, group)`` key count two source facts.
+
+    Both A rows air in January 2026 and land on the single key ``(2026, brand:A)``,
+    yet each stored row states one eligible source fact. The coverage numerator
+    and the population must therefore be two, never one bucket.
+    """
+    rows = [
+        _covered_row("2026-01-05", "A", (100, 50, 300, 90)),
+        _covered_row("2026-01-12", "A", (150, 150, 200, 140)),
+    ]
+    chart = await _g03_chart(
+        covered_env, rows, date_interval={"start": "2026-01-01", "end": "2026-12-31"},
+    )
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    assert coverage.observed_facts == 2
+    assert coverage.applicable_facts == 2
+    assert coverage.measures["RtgPerSum"].observed == 2
+    assert coverage.measures["RtgPerSum"].available is True
+
+
+async def test_coverage_counts_an_explicit_zero_as_an_observation(covered_env: _Covered):
+    """A stored zero is an observed fact, never a missing one.
+
+    The single A fact airs with a rating of exactly 0. It is one observed source
+    fact, so the measure is available and its observation count is one.
+    """
+    rows = [_covered_row("2026-01-05", "A", (0, 0, 0, 0))]
+    chart = await _g03_chart(
+        covered_env, rows, date_interval={"start": "2026-01-01", "end": "2026-12-31"},
+    )
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    assert coverage.observed_facts == 1
+    assert coverage.measures["RtgPerSum"].observed == 1
+    assert coverage.measures["RtgPerSum"].available is True
+    assert coverage.unavailable_reason is None
+
+
+async def test_coverage_all_missing_group_populates_the_denominator_only(covered_env: _Covered):
+    """A fact missing the selected measure is a population fact, not an observation.
+
+    A observes ``RtgPerSum`` and B does not, so the population is two source facts
+    while the observation count is one. Both counts read the same window, so the
+    population equals the applicable and measured counts and strictly exceeds the
+    numerator.
+    """
+    rows = [
+        _covered_row("2026-01-05", "A", (100, 50, 300, 90)),
+        _covered_row("2026-01-12", "B", (250, 0, 500, 0), covered=("StandRtgPerSum",)),
+    ]
+    chart = await _g03_chart(
+        covered_env, rows, date_interval={"start": "2026-01-01", "end": "2026-12-31"},
+    )
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    assert coverage.observed_facts == 2
+    assert coverage.measures["RtgPerSum"].observed == 1
+    assert coverage.observed_facts > coverage.measures["RtgPerSum"].observed
+    assert coverage.observed_facts == coverage.applicable_facts
+    assert coverage.measured_facts == coverage.observed_facts
+
+
+async def test_coverage_survives_budget_truncation_with_the_same_counts(covered_env: _Covered):
+    """The bounded census keeps the refused chart's coverage exact.
+
+    Three real groups exceed a one-row budget, so the chart is refused with
+    ``output_limit`` and no payload. Its coverage is still present and states the
+    same source-fact population and observation count as the complete run over the
+    same data, because the census is one bounded aggregate over the window.
+    """
+    rows = [
+        _covered_row("2026-01-05", "A", (100, 50, 300, 90)),
+        _covered_row("2026-01-12", "B", (250, 0, 500, 0)),
+        _covered_row("2026-01-12", "C", (10, 10, 10, 10)),
+    ]
+    interval = {"start": "2026-01-01", "end": "2026-12-31"}
+    complete = await _g03_chart(covered_env, rows, date_interval=interval)
+    assert complete.status == DashboardQueryRowStatus.COMPLETE
+    complete_coverage = complete.metric_coverage
+    assert complete_coverage is not None
+
+    covered_env.service.max_rows_total = covered_env.service.max_rows_per_graph = 1
+    refused = await _run_g03(covered_env, date_interval=interval)
+    assert refused.status == DashboardQueryRowStatus.OUTPUT_LIMIT
+    assert refused.returned_row_count == 0
+    coverage = refused.metric_coverage
+    assert coverage is not None
+    assert coverage.observed_facts == complete_coverage.observed_facts
+    assert (coverage.measures["RtgPerSum"].observed
+            == complete_coverage.measures["RtgPerSum"].observed)
+
+
+async def test_legacy_store_still_omits_g03_metric_coverage(scope_env: _QueryEnv):
+    """The legacy G03 run keeps serializing no ``metric_coverage`` key.
+
+    ``scope_env`` seeds a legacy store (rows without the reserved object), so the
+    comparable-YTD chart must keep exactly the pre-coverage payload and omit the
+    additive key entirely.
+    """
+    response = await scope_env.client.post(scope_env.url, json=_request(scope_env, "G03"))
+    assert response.status_code == 200, response.text
+    (chart,) = response.json()["charts"]
+    assert chart["status"] == "complete"
+    assert "metric_coverage" not in chart

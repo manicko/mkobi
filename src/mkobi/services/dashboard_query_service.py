@@ -1034,13 +1034,24 @@ class DashboardQueryService:
         count, totals = await self.repo.comparable_ytd_totals(
             graph_id, dashboard_id, scope, first_year, cutoff, budget, db,
         )
-        census = await _census(self.repo, graph_id, dashboard_id, scope, db)
+        facts, observed_facts, store_covered = await self.repo.comparable_ytd_census(
+            graph_id, dashboard_id, scope, first_year, cutoff, db,
+        )
+        coverage = _measure_coverage(
+            selected_measure,
+            _ChartFacts(
+                (),
+                _ScopeCensus(facts=facts, covered_facts=facts, store_covered=store_covered),
+                observed_total=observed_facts,
+                scoped_population=facts,
+            ),
+            relevant_facts=facts,
+            measured_facts=facts,
+        )
         if count > budget:
             return self._finalize(
                 chart, [], [], [], [], [], scope, remaining_budget, count_override=count,
-                metric_coverage=_measure_coverage(
-                    selected_measure, _ChartFacts((), census),
-                ),
+                metric_coverage=coverage,
             )
 
         rows: list[TypedRow] = []
@@ -1071,18 +1082,7 @@ class DashboardQueryService:
             chart, rows, [], [], [], [], scope, remaining_budget,
             market_rank={group_id: index for index, group_id in enumerate(ranked_names)},
             comparable_ytd=metadata,
-            metric_coverage=_measure_coverage(
-                selected_measure,
-                _ChartFacts(
-                    # One comparable year/group bucket, each read from one
-                    # source fact per display group is not knowable here, so the
-                    # bucket population is the scope census and the observations
-                    # are the buckets whose value was observed.
-                    buckets=(),
-                    census=census,
-                    observed_total=sum(1 for total in totals if total[3] is not None),
-                ),
-            ),
+            metric_coverage=coverage,
         )
 
     async def _annual_chart(
