@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -31,10 +32,20 @@ from mkobi.models.dashboard_query import (
     DashboardPackageQueryRequest,
     DashboardPackageQueryResponse,
 )
-from mkobi.models.enums import DashboardQueryRowStatus, DashboardQueryValueReason
+from mkobi.db.repositories.dashboard_query_repo import RowScope
+from mkobi.models.enums import (
+    DashboardQueryRowStatus,
+    DashboardQueryValueReason,
+    PackagePeriodPolicy,
+)
+from mkobi.services.dashboard_query_service import (
+    _ScopeCensus,
+    _weekly_scatter_coverage,
+)
 from tests.dashboard_packages import query_fixtures as fx
 from tests.dashboard_packages.query_fixtures import FrozenClock
 from tests.dashboard_packages.test_package_lifecycle import package_env as package_env
+from tests.dashboard_packages.theiss_v2_package_rollback import frozen_v1_definition
 
 pytestmark = pytest.mark.usefixtures("setup_test_database")
 
@@ -900,3 +911,183 @@ def test_query_request_still_validates_without_coverage(covered_env: _Covered):
     DashboardPackageQueryRequest.model_validate({
         "audience": fx.AUDIENCE, "entity_scope": fx.entity_scope(),
     })
+
+
+# --- The legacy weekly-weight scatter (``current_iso_ytd``) ------------------
+#
+# The packaged resource replaces the legacy ISO-YTD weekly scatter with the
+# observed-week profile scatter, so ``_scatter_chart`` is unreachable through a
+# marked V2 request. Its chart definition still exists in the frozen V1 resource
+# and ``_scatter_chart`` reads only the definition's period, so a direct call
+# over a covered store exercises the exact production reduction whose numerator
+# and denominator task 133 changes.
+
+_FROZEN_V1_RESOURCE = Path(__file__).parent / "fixtures" / "theiss_frozen_v1"
+
+_LEGACY_SCATTER = next(
+    chart
+    for chart in frozen_v1_definition(_FROZEN_V1_RESOURCE).charts
+    if chart.period == PackagePeriodPolicy.CURRENT_ISO_YTD
+)
+
+
+async def _legacy_scatter_chart(
+    env: _Covered, payload: list[dict[str, Any]], *,
+    measure: str = "RtgPerSum", display_brands: tuple[str, ...] = ("A",),
+) -> Any:
+    """Seed stored rows, then run the legacy weekly scatter's real reduction."""
+    await fx.seed_observed(env.maker, env.result, payload)
+    graph_id = env.result.binding.runtime_ids.graphs[env.chart("G11")]
+    scope_base = RowScope(
+        audience=fx.AUDIENCE, measure=measure, display_brands=display_brands,
+    )
+    async with env.maker() as db:
+        chart, _ = await env.service._scatter_chart(
+            _LEGACY_SCATTER, graph_id, env.result.dashboard_id, scope_base, measure,
+            0.0, REFERENCE_DATE, 1000, db,
+        )
+    return chart
+
+
+def test_weekly_scatter_coverage_reports_source_facts_not_weeks():
+    """The numerator is the passed source-fact count; rated weeks stay separate."""
+    census = _ScopeCensus(facts=10, covered_facts=10, store_covered=True)
+    coverage = _weekly_scatter_coverage(
+        "RtgPerSum", [("brand", "A", 1, 1), ("brand", "B", 1, 0)], census, 4,
+    )
+    assert coverage is not None
+    assert coverage.observed_facts == 10
+    assert coverage.applicable_facts == 10
+    assert coverage.measured_facts == 10
+    assert coverage.measures["RtgPerSum"].observed == 4
+    assert coverage.measures["RtgPerSum"].available is True
+    # The counts entries only carry (observed weeks, rated weeks): one rated week,
+    # reported beside the four source facts the numerator states.
+    assert coverage.ratio_observed_weeks == 1
+
+
+def test_weekly_scatter_coverage_does_not_count_week_buckets():
+    """One group-window bucket holding several facts still counts every fact."""
+    census = _ScopeCensus(facts=4, covered_facts=4, store_covered=True)
+    coverage = _weekly_scatter_coverage("RtgPerSum", [("brand", "A", 1, 1)], census, 4)
+    assert coverage is not None
+    assert coverage.measures["RtgPerSum"].observed == 4
+
+
+def test_weekly_scatter_coverage_zero_observation_is_unavailable():
+    """No observed rating is unavailable with NO_DATA while the population stays."""
+    census = _ScopeCensus(facts=3, covered_facts=3, store_covered=True)
+    coverage = _weekly_scatter_coverage("RtgPerSum", [("brand", "A", 1, 0)], census, 0)
+    assert coverage is not None
+    assert coverage.observed_facts == 3
+    assert coverage.measures["RtgPerSum"].observed == 0
+    assert coverage.measures["RtgPerSum"].available is False
+    assert coverage.unavailable_reason == DashboardQueryValueReason.NO_DATA
+    assert coverage.ratio_observed_weeks == 0
+
+
+def test_weekly_scatter_coverage_legacy_store_is_absent():
+    """A legacy store keeps the exact legacy payload: no coverage object."""
+    census = _ScopeCensus(facts=0, covered_facts=0, store_covered=False)
+    assert _weekly_scatter_coverage("RtgPerSum", [], census, 0) is None
+
+
+async def test_legacy_scatter_counts_source_facts_across_both_windows(covered_env: _Covered):
+    """Both current and prior windows contribute their stored source facts once.
+
+    A on 2026-01-05 and 2026-01-06 (one ISO week, one group) plus B on 2026-01-12
+    are the current window's three facts; A and B on 2025-01-06 are the prior
+    window's two. A on 2024-06-03 falls outside both windows and must not be
+    counted, so the population is five and every fact observed the rating.
+    """
+    payload = [
+        fx.observed_row(fx.CURRENT_ROWS[0]),
+        fx.observed_row(replace(fx.CURRENT_ROWS[0], day=date(2026, 1, 6))),
+        fx.observed_row(fx.CURRENT_ROWS[2]),
+        fx.observed_row(fx.PRIOR_ROWS[0]),
+        fx.observed_row(fx.PRIOR_ROWS[1]),
+        fx.observed_row(replace(fx.CURRENT_ROWS[0], day=date(2024, 6, 3))),
+    ]
+    chart = await _legacy_scatter_chart(covered_env, payload)
+    assert chart.status == DashboardQueryRowStatus.COMPLETE
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    assert coverage.observed_facts == 5
+    assert coverage.applicable_facts == 5
+    assert coverage.measures["RtgPerSum"].observed == 5
+    assert coverage.measures["RtgPerSum"].available is True
+    # One rated week per (group, window): A and Others in each window.
+    assert coverage.ratio_observed_weeks == 4
+
+
+async def test_legacy_scatter_pools_selected_entities_with_others(covered_env: _Covered):
+    """A non-displayed brand folding to Others still counts once in the window."""
+    payload = [fx.observed_row(fx.CURRENT_ROWS[0]), fx.observed_row(fx.CURRENT_ROWS[2])]
+    chart = await _legacy_scatter_chart(covered_env, payload, display_brands=("A",))
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    assert coverage.observed_facts == 2
+    assert coverage.measures["RtgPerSum"].observed == 2
+    assert {point.group.id for point in chart.scatter_points} == {"brand:A", "others"}
+
+
+async def test_legacy_scatter_zero_is_an_observed_fact(covered_env: _Covered):
+    """A stored zero is one observed source fact, never a missing one."""
+    payload = [fx.observed_row(fx.with_ratings(fx.CURRENT_ROWS[0], (0.0, 50.0, 300.0, 90.0)))]
+    chart = await _legacy_scatter_chart(covered_env, payload)
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    assert coverage.observed_facts == 1
+    assert coverage.measures["RtgPerSum"].observed == 1
+    assert coverage.measures["RtgPerSum"].available is True
+
+
+async def test_legacy_scatter_unavailable_observation_only_sizes_the_window(
+    covered_env: _Covered,
+):
+    """A fact missing the measure adds to the denominator and not the numerator."""
+    payload = [
+        fx.observed_row(fx.CURRENT_ROWS[0]),
+        fx.observed_row(fx.CURRENT_ROWS[2], covered=("StandRtgPerSum",)),
+    ]
+    chart = await _legacy_scatter_chart(covered_env, payload)
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    assert coverage.observed_facts == 2
+    assert coverage.measures["RtgPerSum"].observed == 1
+    assert coverage.observed_facts > coverage.measures["RtgPerSum"].observed
+
+
+async def test_legacy_scatter_legacy_store_omits_coverage(covered_env: _Covered):
+    """A pre-coverage store keeps the exact legacy payload with no coverage."""
+    payload = [fx.stored_row(fx.CURRENT_ROWS[0]), fx.stored_row(fx.CURRENT_ROWS[2])]
+    chart = await _legacy_scatter_chart(covered_env, payload)
+    assert chart.metric_coverage is None
+
+
+async def test_legacy_scatter_sums_every_fact_in_one_week_and_group(covered_env: _Covered):
+    """Several source facts in one (week, group) bucket are counted once each.
+
+    Three A facts air in one ISO week (2026-01-05 and 2026-01-06) and therefore
+    share a single weekly bucket, which the chart renders as one point. The
+    coverage numerator and denominator must still state three source facts, and
+    the one fact that never carried ``RtgPerSum`` must lower the numerator to
+    two: a bucket count would report ``1 of 1``.
+    """
+    payload = [
+        fx.observed_row(fx.CURRENT_ROWS[0]),
+        fx.observed_row(replace(fx.CURRENT_ROWS[0], day=date(2026, 1, 6))),
+        # A distinct duration keeps a distinct stored row in the same week/group.
+        fx.observed_row(
+            replace(fx.CURRENT_ROWS[0], duration=30.0, position="30"),
+            covered=("StandRtgPerSum",),
+        ),
+    ]
+    chart = await _legacy_scatter_chart(covered_env, payload)
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    assert coverage.observed_facts == 3
+    assert coverage.applicable_facts == 3
+    assert coverage.measures["RtgPerSum"].observed == 2
+    # One (group, window) bucket is one plotted point, in weeks, not facts.
+    assert coverage.ratio_observed_weeks == 1

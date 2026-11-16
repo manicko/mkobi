@@ -1328,6 +1328,45 @@ class DashboardQueryRepository:
         )
         return int(await db.scalar(select(func.count()).select_from(groups)) or 0)
 
+    async def scatter_window_census(
+        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
+        windows: tuple[tuple[int, date, date], ...], db: AsyncSession,
+    ) -> tuple[int, int, bool]:
+        """Source-fact census over the union of the scatter's ISO YTD windows.
+
+        Returns ``(facts, observed, store_covered)`` summed over the same current
+        and prior ISO YTD windows and the same emitted-market scope the weekly
+        projection reads, so the chart's numerator and denominator describe the
+        source facts its current and prior weekly calculations used. One bounded
+        aggregate row.
+        """
+        _value, observed = self._measure_observation(scope.measure)
+        typed = self._filtered_relation(
+            graph_id, dashboard_id, scope,
+            extra_columns={
+                "measure_observed": observed,
+                "fact_count": self._row_fact_count(),
+            },
+        )
+        row = (await db.execute(
+            select(
+                func.sum(typed.c.fact_count).label("facts"),
+                func.sum(typed.c.measure_observed).label("observed"),
+                func.bool_or(typed.c.row_covered).label("covered"),
+                func.count().label("rows"),
+            ).where(
+                _any_of([
+                    self._scatter_window(typed, iso_year, start, end)
+                    for iso_year, start, end in windows
+                ])
+            )
+        )).one()
+        covered_rows = (
+            bool(row.covered) if int(row.rows or 0) > 0
+            else await self._graph_is_covered(dashboard_id, graph_id, db)
+        )
+        return int(row.facts or 0), int(row.observed or 0), covered_rows
+
     async def scatter_weekly(
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
         window_start: date, window_end: date, iso_year: int,

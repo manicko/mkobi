@@ -1528,6 +1528,9 @@ class DashboardQueryService:
                 graph_id, dashboard_id, scope, prior_start, prior_end, prior_year, weekly_budget, db
             ) if prior_start is not None and prior_end is not None else ([], [])
         )
+        facts, observed_facts, store_covered = await self.repo.scatter_window_census(
+            graph_id, dashboard_id, scope, tuple(windows), db,
+        )
         points, summaries = await self._scatter_math(
             current_weekly, prior_weekly, current_year, prior_year,
             active_week_threshold, display_brands, prior_reason,
@@ -1537,7 +1540,8 @@ class DashboardQueryService:
             scope_override=chart_scope, count_override=count,
             metric_coverage=_weekly_scatter_coverage(
                 scope.measure, current_counts + prior_counts,
-                await _census(self.repo, graph_id, dashboard_id, scope_base, db),
+                _ScopeCensus(facts=facts, covered_facts=facts, store_covered=store_covered),
+                observed_facts,
             ),
         )
 

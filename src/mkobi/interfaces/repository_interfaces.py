@@ -642,6 +642,11 @@ class IDashboardQueryRepository(Protocol):
         windows: tuple[tuple[int, date, date], ...], db: AsyncSession,
     ) -> int: ...
 
+    async def scatter_window_census(
+        self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope",
+        windows: tuple[tuple[int, date, date], ...], db: AsyncSession,
+    ) -> tuple[int, int, bool]: ...
+
     async def scatter_weekly(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", window_start: date,
         window_end: date, iso_year: int, weekly_budget: int, db: AsyncSession,
