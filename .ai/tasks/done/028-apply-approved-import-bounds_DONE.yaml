@@ -1,0 +1,25 @@
+id: '028'
+title: Apply approved import bounds
+roadmap_milestone: B07
+type: implementation
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['098']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Acceptance evidence
+description: Apply only measured and approved capacity overrides to the B07 environment.
+related_plan: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+approved_bounds: .ai/plans/codex/29-theiss-b07-approved-bounds.json
+approved_bounds_sha256: '0dd51b11ab7f633f0dd3d68260d90f0a4c1d8fd4703e56cc506fb522ffcd5b5d'
+files:
+  - path: docker/docker-compose.b07.override.yml
+changes:
+  - Verify the bounds manifest delivered by 098 against the complete 047 report, approved candidate and Compose project. The planned override is docker/docker-compose.b07.override.yml. Use the exact path in the approved manifest.
+  - Apply the manifest values exclusively in the B07 overlay. Use the same MANAGED_BATCH__ projection in app and rq-worker. Preserve the base profile and lease, heartbeat and DB timeout settings. Set the app TMPDIR to the approved writable path for multipart spooling.
+  - Return a verified no-change result when the manifest approves current values. Return to Codex if any value, target or environment identity is missing.
+acceptance_criteria:
+  - API and worker resolve the exact approved nonsecret settings and coherent positive lease, row, storage and memory limits. No import or deployment runs in this task.
+  - Render the explicit base and B07 override with the production profile and project mkobi-b07. Compare an allowlisted projection to the manifest, including both managed settings, the effective 16 MiB managed member ceiling, edge framing allowance, worker CPU and equal memory and memory-plus-swap limits, and the shared writable app_data mount. Record the 4 GiB free-space floor for the live preflight. Keep raw environment and credentials out of evidence.
+tests_to_run:
+  - Run tests/test_config.py with the managed_batch selection and tests/dashboard_packages/test_batch_preparation.py.

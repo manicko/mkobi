@@ -1,0 +1,66 @@
+# B07 managed import bounds — approved by Codex (task 098, plan 29).
+# Approved bounds manifest: .ai/plans/codex/29-theiss-b07-approved-bounds.json
+#   SHA-256 0dd51b11ab7f633f0dd3d68260d90f0a4c1d8fd4703e56cc506fb522ffcd5b5d
+# Derived from the 047 measurement run-20261116T154208Z-r2 (35/35 members complete).
+#
+# This overlay overrides ONLY measured and approved values. Everything else —
+# the production profile of nginx, the lease/heartbeat/DB-timeout settings, and
+# every other service — is inherited unchanged from docker-compose.yml.
+#
+# Operational preflight (not expressible here, live G-REAL-DATA gate only):
+#   shared_staging.minimum_free_bytes_before_live_run = 4294967296 (4 GiB free
+#   on the disk-backed app_data volume before a live import is started).
+services:
+  app:
+    environment:
+      # Multipart spool target on the shared writable app_data volume.
+      # manifest infrastructure_overrides.api.tmpdir
+      TMPDIR: /app/data/tmp_uploads
+      # manifest infrastructure_overrides.api.upload_max_file_size_mb
+      # Equal to the base default (100 MiB); pinned so the overlay reads as the manifest.
+      UPLOAD__MAX_FILE_SIZE_MB: "100"
+      # manifest managed_batch_overrides
+      MANAGED_BATCH__MAX_MEMBERS: "35"
+      MANAGED_BATCH__MAX_MEMBER_COMPRESSED_BYTES: "16777216"
+      MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES: "402653184"
+      MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES: "268435456"
+      MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES: "5368709120"
+      MANAGED_BATCH__MAX_INTERMEDIATE_BYTES: "2147483648"
+      MANAGED_BATCH__MAX_AGGREGATE_ROWS: "20000000"
+      MANAGED_BATCH__JOB_TIMEOUT_SECONDS: "1800"
+
+  rq-worker:
+    # manifest infrastructure_overrides.worker: memory_bytes and
+    # memory_plus_swap_bytes are equal, so swap is disabled (measured swap = 0).
+    # deploy.resources has no swap key, so the pair is declared at the top level.
+    mem_limit: 5368709120
+    memswap_limit: 5368709120
+    deploy:
+      resources:
+        limits:
+          # manifest infrastructure_overrides.worker.cpu_limit
+          cpus: '4.0'
+          # manifest infrastructure_overrides.worker.memory_bytes
+          # Compose refuses a bare integer here; this must be a quoted string.
+          memory: "5368709120"
+    environment:
+      # manifest infrastructure_overrides.worker.upload_max_file_size_mb
+      UPLOAD__MAX_FILE_SIZE_MB: "100"
+      # The same managed projection as app: one bound for API and worker.
+      MANAGED_BATCH__MAX_MEMBERS: "35"
+      MANAGED_BATCH__MAX_MEMBER_COMPRESSED_BYTES: "16777216"
+      MANAGED_BATCH__MAX_TOTAL_COMPRESSED_BYTES: "402653184"
+      MANAGED_BATCH__MAX_MEMBER_EXPANDED_BYTES: "268435456"
+      MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES: "5368709120"
+      MANAGED_BATCH__MAX_INTERMEDIATE_BYTES: "2147483648"
+      MANAGED_BATCH__MAX_AGGREGATE_ROWS: "20000000"
+      MANAGED_BATCH__JOB_TIMEOUT_SECONDS: "1800"
+
+  nginx:
+    environment:
+      # manifest infrastructure_overrides.edge.client_max_body_size — the edge
+      # framing allowance. It stays above the effective managed member ceiling
+      # (min(UPLOAD__MAX_FILE_SIZE_MB, max_member_compressed_bytes) = 16 MiB), so
+      # the application remains authoritative. The template and render script
+      # stay in the base compose; the production profile is not redeclared.
+      NGINX_CLIENT_MAX_BODY_SIZE: 512m
