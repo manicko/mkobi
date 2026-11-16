@@ -618,12 +618,13 @@ class IDashboardQueryRepository(Protocol):
 
     async def scope_census(
         self, graph_id: UUID, dashboard_id: UUID,
-        date_start: date | None, date_end: date | None, db: AsyncSession,
+        scope: "RowScope | None", db: AsyncSession, *,
+        date_start: date | None = None, date_end: date | None = None,
     ) -> tuple[int, int, bool]: ...
 
     async def profile_scatter(
         self, graph_id: UUID, dashboard_id: UUID, scope: "RowScope", budget: int, db: AsyncSession,
-    ) -> tuple[int, tuple[int, float, int, int], list[tuple[str, float, int, int, int]]]: ...
+    ) -> tuple[int, tuple[int, float, int, int, int, int], list[tuple[str, float, int, int, int]]]: ...
 
     async def option_page(
         self, graph_id: UUID, dashboard_id: UUID, dim_key: str, context: "RowScope",

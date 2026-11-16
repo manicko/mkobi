@@ -172,19 +172,32 @@ async def _census(
     repository: IDashboardQueryRepository, graph_id: UUID, dashboard_id: UUID,
     scope: RowScope, db: AsyncSession,
 ) -> _ScopeCensus:
-    """The source-fact census of a chart's scope."""
+    """The source-fact census of a chart's own frozen scope.
+
+    The population is read with the chart's full scope predicate (audience,
+    category, advertisers, entity selection and profile year), so it is the
+    same population the chart's buckets are drawn from and the denominator of
+    "N of M facts observed" always describes the chart the user is looking at.
+    """
     return _ScopeCensus.read(await repository.scope_census(
-        graph_id, dashboard_id, scope.date_start, scope.date_end, db,
+        graph_id, dashboard_id, scope, db,
     ))
 
 
 @dataclass(frozen=True)
 class _ChartFacts:
-    """What one chart read, all in the ``__mkobi_coverage`` source-fact unit."""
+    """What one chart read, all in the ``__mkobi_coverage`` source-fact unit.
+
+    ``scoped_population`` overrides the census when the chart's reduction can
+    state its own population more precisely than a second query can: the
+    entity-dimension scatter sums the selected entities' ``eligible_facts`` from
+    the rows it already read, which is the exact numerator's population.
+    """
 
     buckets: tuple[ObservedBucket, ...]
     census: _ScopeCensus
     observed_total: int | None = None
+    scoped_population: int | None = None
 
     @property
     def covered(self) -> bool:
@@ -212,11 +225,13 @@ class _ChartFacts:
     def population(self) -> int:
         """The chart's source-fact population: every fact in the chart's scope.
 
-        This is the same unit as the stored ``eligible_facts``, summed over the
-        rows the chart's scope read. It is the denominator of "N of M facts
-        observed", so it never depends on how many chart rows the reduction
-        happens to render.
+        This is the same unit as the stored ``eligible_facts``. It is the
+        denominator of "N of M facts observed", so it never depends on how many
+        chart rows the reduction happens to render, and a reduction that knows
+        its own exact population (the entity scatter) states it here.
         """
+        if self.scoped_population is not None:
+            return self.scoped_population
         return self.census.facts
 
     @property
@@ -236,9 +251,12 @@ def _measure_coverage(
     that carried the measure and the denominator the chart's whole population,
     both summed from the stored ``eligible_facts`` / ``measures[m].observed``.
     A measure no fact observed is unavailable with ``NO_DATA``; the population
-    that scope read is still reported beside it. ``measured_facts`` overrides the
-    fact-derived count when a reduction's own inputs are not single source facts,
-    such as one plotted entity per scatter point.
+    that scope read is still reported beside it.
+
+    ``measured_facts`` is the exception: it counts the reduction's own inputs,
+    so a reduction whose inputs are not source facts overrides the fact-derived
+    count. The entity-dimension scatter is the one such chart, and it passes its
+    **plotted entity** count here, not a fact count.
     """
     if not facts.covered:
         return None
@@ -294,16 +312,21 @@ def _family_average(ratio: FamilyRatio, scale: float) -> TypedValue:
 
 def _scatter_coverage(
     measure: str, entities: Sequence[tuple[str, float, int, int, int]],
-    census: _ScopeCensus,
+    census: _ScopeCensus, *, scoped_facts: int,
 ) -> MeasureCoverage | None:
     """Coverage of one observed profile scatter chart.
 
     The chart plots one point per entity, so its own dimension is the entity:
-    ``observed_facts`` is the scope's source-fact population, ``measured_facts``
-    the plotted entities, and ``ratio_observed_weeks`` the summed **rated** weeks
-    of those entities. The measure's own observation count is the summed stored
-    observed counts of the selected measure, never the whole eligible-fact
-    population of an aggregate that merely contains an observation.
+    ``observed_facts`` and ``applicable_facts`` are ``scoped_facts`` — the
+    source-fact population of the **selected** entities, unrated ones included —
+    ``measured_facts`` the plotted entities, and ``ratio_observed_weeks`` the
+    summed **rated** weeks of those entities. The measure's own observation count
+    is the summed stored observed counts of the selected measure, never the whole
+    eligible-fact population of an aggregate that merely contains an observation.
+
+    Numerator and denominator therefore describe the same scope: a selected
+    entity that never observed the measure adds to its population and to nothing
+    else, exactly as the rendered "N of M facts observed" sentence reads.
     """
     if not census.store_covered:
         return None
@@ -316,8 +339,9 @@ def _scatter_coverage(
             buckets=(),
             census=census,
             observed_total=observed_facts,
+            scoped_population=scoped_facts,
         ),
-        relevant_facts=census.facts,
+        relevant_facts=scoped_facts,
         ratio_observed_weeks=rated_weeks,
         measured_facts=measured_facts,
     )
@@ -1394,16 +1418,30 @@ class DashboardQueryService:
         count = market_size = market_weeks = market_rating_weeks = 0
         market_rating = 0.0
         entities: list[tuple[str, float, int, int, int]] = []
+        # ``scoped_facts`` / ``scoped_observed`` describe the selection itself,
+        # summed from the rows the scatter already read: they are the coverage
+        # denominator and numerator over the same selected entities, and they
+        # are aggregate rows, so they survive the truncation path below.
+        scoped_facts = scoped_observed = 0
         if scope.date_start is not None:
-            count, (market_size, market_rating, market_weeks, market_rating_weeks), entities = (
-                await self.repo.profile_scatter(graph_id, dashboard_id, scope, budget, db)
-            )
+            (
+                count,
+                (
+                    market_size, market_rating, market_weeks, market_rating_weeks,
+                    scoped_facts, scoped_observed,
+                ),
+                entities,
+            ) = await self.repo.profile_scatter(graph_id, dashboard_id, scope, budget, db)
         census = await _census(self.repo, graph_id, dashboard_id, scope, db)
         if count > budget:
             return self._finalize(
                 chart, [], [], [], [], [], scope, remaining_budget, count_override=count,
                 metric_coverage=_measure_coverage(
-                    scope.measure, _ChartFacts((), census),
+                    scope.measure,
+                    _ChartFacts(
+                        (), census, observed_total=scoped_observed,
+                        scoped_population=scoped_facts,
+                    ),
                 ),
             )
 
@@ -1434,7 +1472,9 @@ class DashboardQueryService:
         return self._finalize(
             chart, [], [], [], [], [], scope, remaining_budget, count_override=count,
             market_rank=structure_rank, profile_scatter=metadata,
-            metric_coverage=_scatter_coverage(scope.measure, entities, census),
+            metric_coverage=_scatter_coverage(
+                scope.measure, entities, census, scoped_facts=scoped_facts,
+            ),
         )
 
     async def _scatter_chart(

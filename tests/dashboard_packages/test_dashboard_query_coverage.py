@@ -595,6 +595,160 @@ async def test_legacy_store_scatter_keeps_points_and_centres(covered_env: _Cover
     assert scatter["y_center"]["reason"] is None
 
 
+# --- The scatter pair describes one selected scope ---------------------------
+
+async def test_scatter_coverage_pair_is_scoped_to_the_selection(covered_env: _Covered):
+    """Under a selection, numerator and denominator describe the same scope.
+
+    A holds four source facts in total (two stored rows, ``eligible_facts`` 2 and
+    2) of which three observed ``RtgPerSum``; B adds two facts that the request
+    excludes. Selecting A alone must pair A's two observations with A's four
+    facts, so the coverage sentence reads ``2 of 4`` — never B's facts and never
+    the whole window's six. A is the only plotted entity, so ``measured_facts``
+    stays the one point the reduction plotted.
+    """
+    rows = [
+        fx.observed_row(fx.CURRENT_ROWS[0]),
+        fx.observed_row(fx.CURRENT_ROWS[1]),
+        fx.observed_row(fx.CURRENT_ROWS[2]),
+    ]
+    await fx.seed_observed(covered_env.maker, covered_env.result, rows)
+    request = fx.scoped_request(
+        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A"]),
+        profile_year=CURRENT_YEAR, chart_ids=[covered_env.chart("G11")],
+    )
+    response = await covered_env.service.query(covered_env.result.dashboard_id, request)
+    chart = _chart(response, covered_env, "G11")
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    # A is the selection: two rows, every one of them observed RtgPerSum.
+    assert coverage.observed_facts == 2
+    assert coverage.applicable_facts == 2
+    assert coverage.measures["RtgPerSum"].observed == 2
+    assert coverage.measured_facts == 1
+    assert chart.true_row_count == 1
+    assert [point.group.id for point in chart.profile_scatter.points] == ["brand:A"]
+
+
+async def test_scatter_selection_pair_excludes_an_unselected_entity(covered_env: _Covered):
+    """An unselected entity's facts never reach the denominator.
+
+    A is fully rated and B is not selected at all, so the pair is A's two
+    observed facts of A's two facts; the sentence reads ``2 of 2``, not ``2 of 4``.
+    """
+    rows = [
+        fx.observed_row(fx.CURRENT_ROWS[0]),
+        fx.observed_row(fx.CURRENT_ROWS[1]),
+        fx.observed_row(fx.CURRENT_ROWS[2]),
+    ]
+    await fx.seed_observed(covered_env.maker, covered_env.result, rows)
+    request = fx.scoped_request(
+        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A"]),
+        profile_year=CURRENT_YEAR, chart_ids=[covered_env.chart("G11")],
+    )
+    response = await covered_env.service.query(covered_env.result.dashboard_id, request)
+    serialized = next(
+        chart for chart in response.model_dump(mode="json")["charts"]
+        if chart["chart_id"] == covered_env.chart("G11")
+    )
+    coverage = serialized["metric_coverage"]
+    assert coverage["observed_facts"] == 2
+    assert coverage["applicable_facts"] == 2
+    assert coverage["measures"]["RtgPerSum"]["observed"] == 2
+    assert coverage["measured_facts"] == 1
+
+
+async def test_scatter_unselected_query_pairs_the_scope_population(covered_env: _Covered):
+    """Without a selection the pair is the chart scope's own population.
+
+    A (two facts, one of them unobserved) and B (one fact, observed) are both in
+    scope, so the denominator is three and the numerator two — the same numbers
+    the other chart types report for this scope.
+    """
+    rows = [
+        fx.observed_row(fx.CURRENT_ROWS[0]),
+        fx.observed_row(fx.CURRENT_ROWS[1], covered=("StandRtgPerSum",)),
+        fx.observed_row(fx.CURRENT_ROWS[2]),
+    ]
+    await fx.seed_observed(covered_env.maker, covered_env.result, rows)
+    request = fx.scoped_request(
+        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(),
+        profile_year=CURRENT_YEAR, chart_ids=[covered_env.chart("G11")],
+    )
+    response = await covered_env.service.query(covered_env.result.dashboard_id, request)
+    coverage = _chart(response, covered_env, "G11").metric_coverage
+    assert coverage is not None
+    assert coverage.observed_facts == 3
+    assert coverage.applicable_facts == 3
+    assert coverage.measures["RtgPerSum"].observed == 2
+    assert coverage.measured_facts == 2
+
+
+async def test_scatter_unrated_entity_stays_in_the_denominator(covered_env: _Covered):
+    """An unrated entity in the selection is counted as a fact and not plotted.
+
+    The selection is A, B and C, all airing in the profile year. A and B carry the
+    selected rating; C's single fact never does, so C is a selected entity that
+    contributes no point. C must still count in the denominator, so the pair is
+    ``3 of 4`` with two plotted entities: the chart reports the missing
+    observation instead of pretending C was never in scope. (Selecting only A and
+    B would pool B into the OTHERS display key and the window census would never
+    see C, so C must be a selected entity too.)
+    """
+    c_row = replace(fx.CURRENT_ROWS[2], day=date(2026, 2, 2), brand="C")
+    rows = [
+        fx.observed_row(fx.CURRENT_ROWS[0]),
+        fx.observed_row(fx.CURRENT_ROWS[1]),
+        fx.observed_row(fx.CURRENT_ROWS[2]),
+        fx.observed_row(c_row, covered=("StandRtgPerSum",)),
+    ]
+    await fx.seed_observed(covered_env.maker, covered_env.result, rows)
+    request = fx.scoped_request(
+        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B", "C"]),
+        profile_year=CURRENT_YEAR, chart_ids=[covered_env.chart("G11")],
+    )
+    response = await covered_env.service.query(covered_env.result.dashboard_id, request)
+    chart = _chart(response, covered_env, "G11")
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    # A (2 facts), B (1 fact, observed) and C (1 fact, never rated this year).
+    assert coverage.observed_facts == 4
+    assert coverage.applicable_facts == 4
+    assert coverage.measures["RtgPerSum"].observed == 3
+    assert coverage.measured_facts == 2
+    assert {point.group.id for point in chart.profile_scatter.points} == {"brand:A", "brand:B"}
+
+
+async def test_scatter_truncation_keeps_the_scoped_population(covered_env: _Covered):
+    """A refused scatter still states its selected scope's population.
+
+    Three entities are selected and rated, so three points exceed a budget of
+    one. The chart refuses with no payload, and its coverage still pairs the
+    selection's observations with the selection's facts (three of three), not
+    with any unselected window total.
+    """
+    rows = [
+        fx.observed_row(fx.CURRENT_ROWS[0]),
+        fx.observed_row(fx.with_ratings(fx.CURRENT_ROWS[1], (150.0, 150.0, 200.0, 140.0))),
+        fx.observed_row(replace(fx.CURRENT_ROWS[0], brand="C")),
+    ]
+    await fx.seed_observed(covered_env.maker, covered_env.result, rows)
+    covered_env.service.max_rows_per_graph = covered_env.service.max_rows_total = 1
+    request = fx.scoped_request(
+        audience=fx.AUDIENCE, entity_scope=fx.entity_scope(entities=["A", "B", "C"]),
+        profile_year=CURRENT_YEAR, chart_ids=[covered_env.chart("G11")],
+    )
+    response = await covered_env.service.query(covered_env.result.dashboard_id, request)
+    chart = _chart(response, covered_env, "G11")
+    assert chart.status == DashboardQueryRowStatus.OUTPUT_LIMIT
+    assert chart.profile_scatter is None
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    assert coverage.observed_facts == 3
+    assert coverage.applicable_facts == 3
+    assert coverage.measures["RtgPerSum"].observed == 3
+
+
 # --- Serialized shape -------------------------------------------------------
 
 async def test_serialized_chart_carries_metric_coverage_keys(covered_env: _Covered):

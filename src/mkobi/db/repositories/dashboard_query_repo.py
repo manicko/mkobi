@@ -985,39 +985,49 @@ class DashboardQueryRepository:
 
     async def scope_census(
         self, graph_id: UUID, dashboard_id: UUID,
-        date_start: date | None, date_end: date | None, db: AsyncSession,
+        scope: RowScope | None, db: AsyncSession, *,
+        date_start: date | None = None, date_end: date | None = None,
     ) -> tuple[int, int, bool]:
         """The chart scope's source-fact population and its coverage state.
 
         Returns ``(facts, covered_facts, store_covered)`` where ``facts`` is the
-        source-fact population of the rows in the window (the stored
-        ``eligible_facts``, the same unit as every chart count), ``covered_facts``
-        the part of it carried by rows that state coverage, and
-        ``store_covered`` whether the store holds any covered row at all.
+        source-fact population of the rows the chart scopes (the stored
+        ``eligible_facts``, the same unit as every chart count and as the
+        measure's own ``observed`` count), ``covered_facts`` the part of it
+        carried by rows that state coverage, and ``store_covered`` whether the
+        store holds any covered row at all.
 
-        The third value is what makes the states total. A window with no stored
-        row is **legacy** (nothing was read, so nothing can be claimed) even
-        though ``0 == 0`` would otherwise look like complete coverage; a window
-        whose rows are all legacy is legacy too; a covered store yields a
-        covered chart even when the window itself reads no row.
+        ``scope`` is the chart's own frozen scope, so the population carries the
+        request's audience/category/advertiser, entity selection and profile
+        year exactly like the buckets it is paired with. Passing ``None`` with an
+        explicit ``date_start``/``date_end`` keeps the date-window census used by
+        an aggregate that has no other scope predicate.
+
+        The third value is what makes the states total. A graph with no covered
+        row is **legacy** (nothing can be claimed) even though ``0 == 0`` would
+        otherwise look like complete coverage; a graph with a covered row yields
+        a covered chart even when the window itself reads no row.
         """
-        conditions: list[Any] = [
-            Model.dashboard_id == dashboard_id,
-            Model.graph_id == graph_id,
-        ]
-        typed_day = self._typed_date()
-        if date_start is not None:
-            start: Any = (
-                cast(literal(date_start.isoformat()), Date)
-                if date_start in (date.min, date.max) else date_start
-            )
-            conditions.append(typed_day >= start)
-        if date_end is not None:
-            end: Any = (
-                cast(literal(date_end.isoformat()), Date)
-                if date_end in (date.min, date.max) else date_end
-            )
-            conditions.append(typed_day <= end)
+        if scope is not None:
+            conditions = self.row_conditions(graph_id, dashboard_id, scope)
+        else:
+            conditions = [
+                Model.dashboard_id == dashboard_id,
+                Model.graph_id == graph_id,
+            ]
+            typed_day = self._typed_date()
+            if date_start is not None:
+                start: Any = (
+                    cast(literal(date_start.isoformat()), Date)
+                    if date_start in (date.min, date.max) else date_start
+                )
+                conditions.append(typed_day >= start)
+            if date_end is not None:
+                end: Any = (
+                    cast(literal(date_end.isoformat()), Date)
+                    if date_end in (date.min, date.max) else date_end
+                )
+                conditions.append(typed_day <= end)
         covered = Model.metrics[COVERAGE_KEY].is_not(None)
         row = (await db.execute(
             select(
@@ -1119,18 +1129,23 @@ class DashboardQueryRepository:
 
     async def profile_scatter(
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope, budget: int, db: AsyncSession,
-    ) -> tuple[int, tuple[int, float, int, int], list[tuple[str, float, int, int, int]]]:
-        """Return visible count, market (entities, rating, weeks, rated weeks), and points.
+    ) -> tuple[int, tuple[int, float, int, int, int, int], list[tuple[str, float, int, int, int]]]:
+        """Return visible count, market tuple, and points.
 
         Exactly one point per real entity **that has at least one observed
         selected-rating week**; an entirely unrated entity is omitted rather than
         served as a false zero. ``observed_weeks`` is the entity's total airing
         weeks (the X metric, including zero-rating weeks), ``rating_weeks`` the
         weeks that carried the selected rating, and ``rating_facts`` the summed
-        stored observed counts of the selected measure behind those weeks. The
-        market tuple ``(entity_count, total_rating, total_weeks, rated_weeks)`` is
-        computed over ALL real entities before any selection, so the centres do
-        not move with the selected entities.
+        stored observed counts of the selected measure behind those weeks.
+
+        The market tuple ``(entity_count, total_rating, total_weeks, rated_weeks,
+        scoped_facts, scoped_observed)`` is computed over ALL real entities before
+        any selection, so the centres do not move with the selected entities.
+        ``scoped_facts`` and ``scoped_observed`` describe the **selected**
+        entities only (unrated ones included): they are the coverage denominator
+        and numerator of the same scope, and they are available even when the
+        point transfer below is refused.
         """
         if (
             scope.entity_scope is None or scope.profile_year is None
@@ -1146,6 +1161,7 @@ class DashboardQueryRepository:
                 extract("week", day).label("iso_week"),
                 self._measure_value(scope.measure).label("rating"),
                 observed.label("rating_observed"),
+                self._row_fact_count().label("fact_count"),
                 (Model.metrics[COVERAGE_KEY].is_not(None)).label("row_covered"),
             )
             .where(*self.row_conditions(graph_id, dashboard_id, scope))
@@ -1156,6 +1172,7 @@ class DashboardQueryRepository:
                 facts.c.entity,
                 func.sum(facts.c.rating).label("week_rating"),
                 func.sum(facts.c.rating_observed).label("week_rating_observed"),
+                func.sum(facts.c.fact_count).label("week_facts"),
                 func.bool_or(facts.c.row_covered).label("week_covered"),
             )
             .where(facts.c.entity.is_not(None))
@@ -1189,6 +1206,10 @@ class DashboardQueryRepository:
                 # the entity's weeks: the same number as ``measures[m].observed``,
                 # never the whole eligible-fact population of an aggregate.
                 func.sum(weeks.c.week_rating_observed).label("rating_facts"),
+                # The entity's own source-fact population (the stored
+                # ``eligible_facts``), so the scoped census below can pair the
+                # numerator with the same population in the same window.
+                func.sum(weeks.c.week_facts).label("entity_facts"),
             )
             .group_by(weeks.c.entity)
             .subquery()
@@ -1198,21 +1219,34 @@ class DashboardQueryRepository:
         # A drawable point is a visible real entity that actually has an observed
         # selected-rating week; an entirely unrated entity is not drawn at all.
         in_scope = and_(visible, entities.c.rating_weeks > 0)
+        # ``visible`` is the selection, not the drawable predicate: every entity
+        # the request scopes counts in the coverage population, including an
+        # unrated one that contributes no point. It is an aggregate row, so the
+        # population is available even when the chart truncates below.
         summary = (await db.execute(select(
             func.count().filter(in_scope).label("visible_count"),
             func.count().label("entity_count"),
             func.sum(entities.c.total_rating).label("market_rating"),
             func.sum(entities.c.observed_weeks).label("market_weeks"),
             func.sum(entities.c.rating_weeks).label("market_rating_weeks"),
+            func.sum(
+                case((visible, entities.c.entity_facts), else_=literal(0)),
+            ).label("scoped_facts"),
+            # The numerator over the same selected entities, so the truncated
+            # path can still state the exact pair without a partial payload.
+            func.sum(
+                case((visible, entities.c.rating_facts), else_=literal(0)),
+            ).label("scoped_observed"),
         ).select_from(entities))).one()
         count = int(summary.visible_count)
         market_size = int(summary.entity_count)
         market = (
             (
                 market_size, float(summary.market_rating), int(summary.market_weeks),
-                int(summary.market_rating_weeks),
+                int(summary.market_rating_weeks), int(summary.scoped_facts or 0),
+                int(summary.scoped_observed or 0),
             )
-            if market_size else (0, 0.0, 0, 0)
+            if market_size else (0, 0.0, 0, 0, 0, 0)
         )
         if count == 0 or count > budget:
             return count, market, []

@@ -390,9 +390,10 @@ class MeasureCoverage(QueryContract):
     """Per-measure observation evidence attached beside one chart's values.
 
     This is deliberately separate from :class:`CoverageMetadata`, which reports
-    only the observed eligible *date range*. Its counts are all **source facts**
-    in the same unit as ``__mkobi_coverage``: two source facts in one chart
-    bucket count twice.
+    only the observed eligible *date range*. Its population and observation
+    counts are **source facts** in the same unit as ``__mkobi_coverage``: two
+    source facts in one chart bucket count twice. ``measured_facts`` is the one
+    deliberate exception and states the reduction's own inputs.
 
     The three states are disjoint and total:
 
@@ -405,17 +406,22 @@ class MeasureCoverage(QueryContract):
       while ``observed_facts`` still states the population the chart read. A zero
       population is exactly what this reason describes.
 
-    ``observed_facts`` is the chart's source-fact population,
+    ``observed_facts`` is the chart's source-fact population and
     ``applicable_facts`` the part the chart's own dimension renders in a row
-    (a fact without a duration cannot be a duration segment),
-    ``missing_dimension_facts`` the facts that dimension left out, and
-    ``measured_facts`` the facts the chart's reduction actually read. An empty
+    (a fact without a duration cannot be a duration segment);
+    ``missing_dimension_facts`` is the facts that dimension left out. An empty
     ``applicable_facts`` with a positive ``missing_dimension_facts`` is the
     explicit state of a chart whose dimension placed none of its facts; there
     ``observed_facts`` is that excluded population, so the measure is reported
     as unavailable rather than as a zero. Otherwise
     ``observed_facts = applicable_facts + missing_dimension_facts`` holds, and
     ``measured_facts <= applicable_facts``.
+
+    ``measured_facts`` counts the **reduction's own inputs**, not source facts,
+    so it is the same unit as ``observed_facts`` only for the charts that reduce
+    source facts directly. For the entity-dimension scatter the reduction's
+    inputs are entities, so ``measured_facts`` is the number of **plotted
+    entities** (0 when nothing is plotted), never a count of source facts.
 
     ``ratio_observed_weeks`` appears only where a calculation reports two week
     counts: it is the number of observed weeks that also carried the selected
