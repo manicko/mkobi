@@ -31,9 +31,13 @@ import {
   describeMeasureCoverage,
 } from '../managedMetricCoverage'
 
+/** A complete covered object: every source fact rendered and observed. */
 function coverage(overrides: Partial<MeasureCoverage> = {}): MeasureCoverage {
   return {
+    strict: true,
     observed_facts: 10,
+    applicable_facts: 10,
+    measured_facts: 10,
     missing_dimension_facts: 0,
     ratio_observed_weeks: null,
     measures: { RtgPerSum: { observed: 10, available: true } },
@@ -123,12 +127,29 @@ describe('export snapshot — metric coverage projection', () => {
   it('names an unavailable measure as unobserved, never as a zero', () => {
     const unavailable = coverage({
       observed_facts: 0,
+      applicable_facts: 0,
+      measured_facts: 0,
       measures: { RtgPerSum: { observed: 0, available: false } },
       unavailable_reason: 'no_data',
     })
     const { metadata } = embedded(pdfCapture(unavailable))
     expect(metadata.charts).toEqual(declaredWith(marketVolume.id, 'unavailable', 'No observations'))
     expect(JSON.stringify(metadata)).not.toContain('"note":"0"')
+  })
+
+  it('exports an empty window over a covered store as unobserved, never as an absent fallback', () => {
+    // `observed_facts === 0` with `no_data` is the covered/empty case: the
+    // artifact states the no-data entry rather than dropping the coverage.
+    const emptyWindow = coverage({
+      observed_facts: 0,
+      applicable_facts: 0,
+      measured_facts: 0,
+      measures: { RtgPerSum: { observed: 0, available: false } },
+      unavailable_reason: 'no_data',
+    })
+    const { metadata, snapshot } = embedded(pngCapture(emptyWindow))
+    expect(snapshot.results[marketVolume.id].metric_coverage?.strict).toBe(true)
+    expect(metadata.charts).toEqual([{ chart_id: marketVolume.id, state: 'unavailable', note: 'No observations' }])
   })
 
   it('carries the same coverage statement in a single-chart PNG projection', () => {
@@ -140,7 +161,7 @@ describe('export snapshot — metric coverage projection', () => {
     const cases = [
       coverage(),
       coverage({ measures: { RtgPerSum: { observed: 4, available: true } } }),
-      coverage({ observed_facts: 0, measures: { RtgPerSum: { observed: 0, available: false } }, unavailable_reason: 'no_data' }),
+      coverage({ observed_facts: 0, applicable_facts: 0, measured_facts: 0, measures: { RtgPerSum: { observed: 0, available: false } }, unavailable_reason: 'no_data' }),
     ]
     for (const chartCoverage of cases) {
       const { metadata, snapshot } = embedded(pdfCapture(chartCoverage))

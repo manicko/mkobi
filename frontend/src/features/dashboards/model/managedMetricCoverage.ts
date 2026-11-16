@@ -1,14 +1,17 @@
 /**
  * Per-measure observation coverage presentation for one managed chart result.
  *
- * The API already reports which measures were observed (task 127): each chart
- * result may carry {@link MeasureCoverage}, where `unavailable_reason` is
- * `no_data` when no fact observed the selected measure, `observed` counts the
- * facts that carried a numeric value, and `observed_facts` counts the facts the
- * chart read. This module turns exactly that response data into the three
- * states a reader must be able to tell apart — complete, partial and
- * unavailable — and keeps a visible observed zero distinct from an unavailable
- * measure.
+ * The API already reports which measures were observed (task 127): a chart
+ * result may carry {@link MeasureCoverage}. All of its counts are **source
+ * facts** — the unit the stored `__mkobi_coverage` uses — so two source facts
+ * that land on the same `(year, group)` key count twice. `observed_facts` is the
+ * chart's source-fact population, `applicable_facts` the part its own dimension
+ * renders, `measured_facts` the part the reduction read, and
+ * `measures[m].observed` the facts that carried measure `m`.
+ *
+ * This module turns exactly that response data into the states a reader must
+ * tell apart — complete, partial and unavailable (never a zero) — and keeps a
+ * visible observed zero distinct from an unavailable measure.
  *
  * It is the single derivation both the chart card chrome and the callable export
  * projection read (Agent-First parity, rule 18): the card renders
@@ -20,9 +23,16 @@
  * already renders: that line reports the observed eligible date range and says
  * nothing about how much of the measure was observed.
  *
- * An older response carries no `metric_coverage` at all. It stays
- * {@link classifyMeasureCoverage | absent}, so the card and the artifact keep
- * exactly the presentation they had before coverage existed.
+ * The states are total and disjoint (task 127's contract):
+ *
+ * - a legacy store, a window of only legacy rows, or a window with no rows at
+ *   all carries **no** `metric_coverage` object, and is
+ *   {@link classifyMeasureCoverage | absent} — the card and the artifact keep
+ *   exactly the presentation they had before coverage existed;
+ * - any present object is the covered contract (`strict: true`), so an empty
+ *   window in a covered store is still covered: it reports `observed_facts = 0`
+ *   and `unavailable_reason = 'no_data'`, which renders the no-data state, never
+ *   a zero and never a fallback to legacy rendering.
  */
 
 import type {
@@ -33,18 +43,12 @@ import type {
 import type { DashboardQueryValueReason } from '../../../shared/types/enums'
 
 /**
- * The three visible metric-coverage states, the neutral "observed but not
- * classified on its own" fallback, and the legacy absence.
- *
- * `available` is reported only when the coverage exists and at least one
- * measure was observed, but the chart body itself decides completeness through
- * {@link classifyMeasureCoverage}: `complete`/`partial` are the classified
- * states a rendered chart carries.
+ * The visible metric-coverage states: the covered/partial split, the
+ * never-observed state, and the legacy absence.
  */
 export type MeasureCoverageState =
   | { kind: 'absent' }
   | { kind: 'unavailable'; observed: 0 }
-  | { kind: 'available' }
   | { kind: 'partial' }
   | { kind: 'complete' }
 
@@ -52,10 +56,11 @@ export type MeasureCoverageState =
  * The tone the card and the artifact give a coverage state.
  *
  * `missing` warns that the measure has no observation at all and must never be
- * read as zero; `partial` warns that the value covers only part of the facts;
- * `observed_zero` marks a measured zero; `complete` and `available` are neutral.
+ * read as zero; `partial` warns that the value covers only part of the facts the
+ * chart can render; `observed_zero` marks a measured zero; `complete` is
+ * neutral.
  */
-export type MeasureCoverageTone = 'missing' | 'partial' | 'observed_zero' | 'complete' | 'available'
+export type MeasureCoverageTone = 'missing' | 'partial' | 'observed_zero' | 'complete'
 
 /** One coverage statement shared by the card affordance and the export. */
 export interface MeasureCoverageStatement {
@@ -74,8 +79,6 @@ export function coverageNote(state: MeasureCoverageState): string | null {
       return null
     case 'unavailable':
       return 'No observations'
-    case 'available':
-      return 'Available'
     case 'partial':
       return 'Partial coverage'
     case 'complete':
@@ -86,47 +89,55 @@ export function coverageNote(state: MeasureCoverageState): string | null {
 /**
  * Classify one accepted chart result's metric coverage.
  *
- * The classification reads only the accepted response. A result with no
- * `metric_coverage`, or with an empty measure map, predates stored coverage and
- * is `absent`; a result whose measures were never observed is `unavailable`; a
- * result whose every measure observed all of its facts is `complete`; anything
- * in between is `partial`.
+ * The classification reads only the accepted response:
+ *
+ * - no `metric_coverage`, or an empty measure map, is `absent` — a legacy
+ *   payload keeps its exact shape and the reader falls back to the value alone;
+ * - a present object whose selected measure no fact observed
+ *   (`unavailable_reason === 'no_data'`, or every measure unavailable) is
+ *   `unavailable`, even when `observed_facts` is 0 in an otherwise covered store;
+ * - every present measure observed all of the facts the chart's own dimension
+ *   renders is `complete`;
+ * - anything in between is `partial`.
  */
 export function classifyMeasureCoverage(result: ChartResult): MeasureCoverageState {
   const coverage: MeasureCoverage | undefined = result.metric_coverage
   if (!coverage) return { kind: 'absent' }
   const observed = Object.values(coverage.measures)
   if (observed.length === 0) return { kind: 'absent' }
+  if (coverage.unavailable_reason === 'no_data') return { kind: 'unavailable', observed: 0 }
   if (observed.every((measure) => !measure.available)) return { kind: 'unavailable', observed: 0 }
-  if (observed.every((measure) => measure.available && measure.observed >= coverage.observed_facts)) {
+  if (observed.every((measure) => measure.available && measure.observed >= coverage.applicable_facts)) {
     return { kind: 'complete' }
   }
   return { kind: 'partial' }
 }
 
-/** The neutral state for a chart whose observed coverage is not drawn. */
-export function availableCoverage(): MeasureCoverageState {
-  return { kind: 'available' }
-}
-
 /**
- * The facts one measure could have observed.
+ * The denominator of "N of M facts observed", never below the observation.
  *
- * A chart reports one fact count for the whole chart, so a measure's own
- * observation is compared with it; a measure observed more often than the chart
- * read facts is never reported against fewer facts than it observed.
+ * `applicable_facts` is the facts the chart's **own dimension** renders, so a
+ * chart that legitimately cannot place some facts (a blank duration, for
+ * example) is measured against what it can show rather than against the whole
+ * scope. Using `observed_facts` there would make such a chart permanently
+ * `partial` even when every fact it can render was observed; the facts the
+ * dimension leaves out are reported on their own as
+ * `missing_dimension_facts`. A measure observed more often than the dimension
+ * renders facts is never reported against fewer facts than it observed.
  */
 function factsFor(coverage: MeasureCoverage, observed: number): number {
-  return Math.max(coverage.observed_facts, observed)
+  return Math.max(coverage.applicable_facts, observed)
 }
 
 /**
  * The visible coverage statement for one accepted chart result, or `null` when
  * the response is legacy and the card/artifact must stay exactly as before.
  *
- * The statement names the measure observation, never the chart's fact count: a
- * chart that read ten facts but observed the measure three times is
- * `Partial: 3 of 10 facts observed`.
+ * The statement names the measure observation against the facts the chart's
+ * dimension renders: a chart with ten applicable facts whose measure was read
+ * four times is `Partial: 4 of 10 facts observed`. Facts the dimension cannot
+ * place are reported separately — they are missing from the chart, not missing
+ * observations.
  */
 export function describeMeasureCoverage(result: ChartResult): MeasureCoverageStatement | null {
   const state = classifyMeasureCoverage(result)
@@ -138,9 +149,6 @@ export function describeMeasureCoverage(result: ChartResult): MeasureCoverageSta
       tone: 'missing',
       text: 'No observations: the measure was not observed, which is not zero',
     })
-  }
-  if (state.kind === 'available') {
-    return Object.freeze({ label: 'Available', tone: 'available', text: 'Available' })
   }
   const measures = Object.values(coverage.measures)
   const observed = Math.min(...measures.map((measure) => measure.observed))
@@ -166,8 +174,8 @@ function observedCount(coverage: MeasureCoverage, measureId: string): number | n
  * A visible observed-zero statement for a chart that displays a zero.
  *
  * A zero the reader sees is only evidence when coverage names the measure as
- * observed: `RtgPerSum: 0 observed over 10 facts`. An unavailable measure is
- * never described as a zero, and a legacy response says nothing at all.
+ * observed: `RtgPerSum: 0 observed of 10 facts`. An unavailable measure is never
+ * described as a zero, and a legacy response says nothing at all.
  */
 export function measureCoverageNote(
   result: ChartResult,

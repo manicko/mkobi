@@ -437,12 +437,14 @@ describe('ManagedChartCard — V2 PNG action presence', { timeout: SUITE_TIMEOUT
 
 describe('ManagedChartCard — metric coverage', { timeout: SUITE_TIMEOUT_MS }, () => {
   const complete = {
-    observed_facts: 10, missing_dimension_facts: 0, ratio_observed_weeks: null,
-    measures: { RtgPerSum: { observed: 10, available: true } }, unavailable_reason: null,
+    strict: true,
+    observed_facts: 4, applicable_facts: 4, measured_facts: 4,
+    missing_dimension_facts: 0, ratio_observed_weeks: null,
+    measures: { RtgPerSum: { observed: 4, available: true } }, unavailable_reason: null,
   } as const
-  const partial = { ...complete, measures: { RtgPerSum: { observed: 4, available: true } } } as const
+  const partial = { ...complete, observed_facts: 10, applicable_facts: 10, measured_facts: 10 } as const
   const unavailable = {
-    ...complete, observed_facts: 0,
+    ...complete, observed_facts: 0, applicable_facts: 0, measured_facts: 0,
     measures: { RtgPerSum: { observed: 0, available: false } }, unavailable_reason: 'no_data',
   } as const
 
@@ -497,6 +499,19 @@ describe('ManagedChartCard — metric coverage', { timeout: SUITE_TIMEOUT_MS }, 
     expect(screen.queryByTestId('managed-chart-coverage-zero-c')).not.toBeInTheDocument()
   })
 
+  it('renders the no-data affordance for a covered store with zero facts, never a zero', () => {
+    // A covered store's empty window: the object is present (`strict: true`),
+    // `observed_facts` is 0 and the measure is NO_DATA. That is the covered
+    // no-data state, not the legacy fallback and never a zero.
+    const emptyWindow = result({ metric_coverage: unavailable, status: 'empty' })
+    renderCard({ result: emptyWindow })
+    expect(screen.getByTestId('managed-chart-card-c').getAttribute('data-metric-coverage')).toBe('unavailable')
+    const chip = screen.getByTestId('managed-chart-coverage-c')
+    expect(chip.textContent).toContain('No observations')
+    expect(chip.textContent).toContain('which is not zero')
+    expect(screen.queryByTestId('managed-chart-coverage-zero-c')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Observed zero/)).not.toBeInTheDocument()
+  })
   it('distinguishes a visible observed zero from an unavailable measure on the same chart', () => {
     renderCard({ result: drawnMeasureZero(0) })
     expect(screen.getByTestId('managed-chart-coverage-c').textContent).toContain('Partial coverage')

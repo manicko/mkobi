@@ -14,9 +14,10 @@
  * second affordance derived by {@link describeMeasureCoverage} from the same
  * response data the export projection freezes: a chart whose measure was never
  * observed says so and is never read as zero, a partially observed chart names
- * how many facts the value covers, and a visible zero the response recorded as
- * observed is stated as a measured zero. A legacy response without
- * `metric_coverage` carries neither affordance and renders exactly as before.
+ * how many of the facts its dimension renders the value covers, and a visible
+ * zero the response recorded as observed is stated as a measured zero. A legacy
+ * response without `metric_coverage` carries neither affordance and renders
+ * exactly as before.
  *
  * An OUTPUT_LIMIT card shows the TRUE row count and carries no partial
  * data/summary/annotation. Every other gap state (empty, no prior/current data,
