@@ -292,7 +292,7 @@ initial_run_authorization:
   private_manifest_sha256: 'be6ed3e4f69353661f1645448dd1b1880b66c09dd397155c303d73766fbe9ee7'
   note: Use the approved 35-member local inventory and the existing bounded operator command. Earlier typed stops apply to the previous processor and remain historical evidence.
 
-# Appended 2026-11-16 — DeepSeek V4.1 Flash (implementor), 047 run outcome.
+# Appended 2026-11-16 - DeepSeek V4.1 Flash (implementor), 047 run outcome.
 # All prior content above is preserved unchanged. G-SIZING stays blocked.
 historical_run_outcome:
   outcome: blocked
@@ -405,7 +405,7 @@ historical_run_outcome:
     098 must not consume this run. There is no complete 35-member report, so no
     sizing decision can be made from this evidence.
 
-# Appended 2026-11-16 — DeepSeek V4.1 Flash (implementor), 047 typed stop (cap hit).
+# Appended 2026-11-16 - DeepSeek V4.1 Flash (implementor), 047 typed stop (cap hit).
 # All prior content above is preserved unchanged. G-SIZING stays blocked.
 historical_cap_hit:
   outcome: blocked
@@ -559,7 +559,7 @@ run_authorization:
   private_manifest_sha256: 'e56863a51d6864f2eddc1beefa83a3c232db2ce8e79bd0964a33ba7f853eae34'
   note: Run all 35 approved inputs in a fresh owned workspace. The new measurement envelope allows 2 GiB cumulative intermediate writes, 3 GiB scratch and 5 GiB memory. The previous authorization is historical.
 
-# Appended 2026-11-16 — DeepSeek V4.1 Flash (implementor), 047 r2 outcome (complete).
+# Appended 2026-11-16 - DeepSeek V4.1 Flash (implementor), 047 r2 outcome (complete).
 # All prior content above is preserved unchanged. G-SIZING is measured, decision pending.
 run_outcome_r2:
   outcome: passed
@@ -614,6 +614,7 @@ run_outcome_r2:
       member_part_bytes: 717462221
       merge_output_bytes: 724336930
       residual_bytes: 0
+      intermediate_rows_note: '14279226 = member aggregate_rows sum 7166806 + graph rows sum 7112420, residual 0; Budget.rows is charged for both member parts and the merge, so it is definitional, not a defect.'
     contents_digest_match: true
     inventory_digest_match: true
   envelope:
