@@ -867,35 +867,47 @@ describe('transport failure versus a server-reported FAILED status', { timeout: 
 })
 
 describe('bounded reconciliation', { timeout: SUITE_TIMEOUT_MS }, () => {
-  it('stops polling at the hard 300-read cap even while the batch stays healthy', async () => {
+  it('keeps the hard 300-read cap as an unconditional ceiling over any window', async () => {
     expect(OBSERVATION_LIMITS.maxPollReads).toBe(300)
     expect(OBSERVATION_LIMITS.pollBudgetMs).toBe(900_000)
+    expect(OBSERVATION_LIMITS.maxAdvertisedWindowMs).toBe(3_600_000)
     const owned = await ownedBatch()
     const { lane, api, scheduler } = owned
 
     void lane.observeKnownBatch(REVISION())
     await settle()
-    api.reads[owned.reads].answer({ kind: 'resolve', value: status({ status: IngestionBatchStatus.QUEUED }) })
+    // The largest window a client will honour: 60 minutes at the 15 s steady
+    // cadence is ~267 polls, so the elapsed arm binds before the read cap. The
+    // cap stays a defence for any future cadence, never a reachable stop here.
+    api.reads[0].answer({
+      kind: 'resolve',
+      value: status({ status: IngestionBatchStatus.QUEUED, observation_window_seconds: 99_999 }),
+    })
     await settle()
 
-    // Every poll answers healthy; after the cap the loop pauses instead of
-    // scheduling read 301. Each answer settles through the microtask queue,
-    // so 300 reads stay far below one real second.
+    const startedAt = scheduler.now()
     for (let read = 1; read < OBSERVATION_LIMITS.maxPollReads; read += 1) {
-      await scheduler.tick(POLL)
-      api.reads[owned.reads + read].answer({
+      if (lane.getSnapshot().observation.stop !== null) break
+      // The delay was chosen when the timer was armed, i.e. before this tick.
+      const armedAt = scheduler.now()
+      await scheduler.tick(armedAt - startedAt < 60_000 ? POLL : 15_000)
+      const pending = api.reads[read]
+      if (!pending) break
+      pending.answer({
         kind: 'resolve',
-        value: status({ status: IngestionBatchStatus.PREPARING }),
+        value: status({ status: IngestionBatchStatus.PREPARING, observation_window_seconds: 99_999 }),
       })
       await Promise.resolve()
     }
     await settle()
 
-    expect(api.calls).toHaveLength(OBSERVATION_LIMITS.maxPollReads)
-    expect(scheduler.delays()).toEqual([])
+    // Stopped on its own, below the hard cap, and never dispatched a read at
+    // or past it.
     expect(lane.getSnapshot().observation).toMatchObject({ active: false, stop: 'budget' })
-    await scheduler.advance(POLL * 5)
-    expect(api.calls).toHaveLength(OBSERVATION_LIMITS.maxPollReads)
+    expect(api.calls.length).toBeLessThan(OBSERVATION_LIMITS.maxPollReads)
+    expect(scheduler.delays()).toEqual([])
+    await scheduler.advance(STEADY * 5)
+    expect(lane.getSnapshot().observation.reads).toBe(api.calls.length)
   })
 
   it('allows at most three status GETs in 45 seconds for an uncertain write', async () => {
@@ -1506,5 +1518,332 @@ describe('stale results and pause conditions', { timeout: SUITE_TIMEOUT_MS }, ()
     expect(lane.getSnapshot().observation).toMatchObject({ active: false, stop: 'disposed' })
     await scheduler.advance(POLL * 3)
     expect(api.calls).toEqual(['getStatus'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 145 · observe a managed import for its advertised window.
+//
+// The producer advertises `observation_window_seconds` on a status read. The
+// observer freezes a VALID advertised value on the FIRST healthy read of a run,
+// keeps the accepted legacy numbers when the hint is absent or malformed, and
+// clamps the frozen value to 60 minutes. Cadence is 2 s for the first minute of
+// a run, then 15 s. Both budget arms (the elapsed window and the hard 300-read
+// cap) are enforced before healthy AND transient polling and are never rebased
+// on a response.
+// ---------------------------------------------------------------------------
+
+/** The steady cadence an advertised run uses after its first minute. */
+const STEADY = OBSERVATION_LIMITS.steadyPollIntervalMs
+
+/** A still-running status that advertises `seconds` (or no hint when null). */
+function advertised(seconds: number | null, overrides: Partial<BatchStatus> = {}): BatchStatus {
+  return status({ status: IngestionBatchStatus.QUEUED, observation_window_seconds: seconds, ...overrides })
+}
+
+/** The terminal publication every window case finally reaches. */
+function completedRun(): BatchStatus {
+  return publishedTerminal()
+}
+
+/**
+ * Run the lane's poll loop, answering every outstanding read with `value()` and
+ * moving the injected clock ahead by one cadence, until the run stops or the
+ * step budget is spent. The cadence follows the frozen policy: 2 s for the
+ * first minute of the run, 15 s after.
+ *
+ * A step that neither dispatched a read nor left one outstanding means the loop
+ * stopped arming: the case ends there instead of spinning on an empty timer.
+ */
+async function drive(
+  harness: { lane: ManagedBatchController, api: ReturnType<typeof createApiPort>, scheduler: ReturnType<typeof createScheduler> },
+  value: () => BatchStatus,
+  options: { steps?: number, cadence?: (elapsedMs: number) => number } = {},
+): Promise<number> {
+  const { lane, api, scheduler } = harness
+  const steps = options.steps ?? 5_000
+  const cadence = options.cadence ?? ((elapsedMs: number) =>
+    elapsedMs < 60_000 ? POLL : STEADY)
+  const start = scheduler.now()
+  for (let step = 0; step < steps; step += 1) {
+    if (lane.getSnapshot().observation.stop !== null) return step
+    for (const read of [...api.reads]) read.answer({ kind: 'resolve', value: value() })
+    await settle()
+    if (lane.getSnapshot().observation.stop !== null) return step
+    const before = lane.getSnapshot().observation.reads
+    await scheduler.tick(cadence(scheduler.now() - start))
+    if (lane.getSnapshot().observation.reads === before && api.reads.length === 0) return step
+  }
+  return steps
+}
+
+describe('advertised observation window', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('observes a 2700-second import to terminal rendering after 35 simulated minutes', async () => {
+    const harness = await ownedBatch()
+    const { lane, api, scheduler } = harness
+    await settle()
+    // The admission's own handoff read advertises the producer's window.
+    api.reads[0].answer({ kind: 'resolve', value: advertised(2_700) })
+    await settle()
+    expect(lane.getSnapshot().observation.active).toBe(true)
+
+    const start = scheduler.now()
+    const step = (): number => (scheduler.now() - start < 60_000 ? POLL : STEADY)
+    let readsAtFifteen = 0
+    while (scheduler.now() - start < 35 * 60_000) {
+      for (const read of [...api.reads]) read.answer({ kind: 'resolve', value: advertised(2_700) })
+      await settle()
+      const elapsed = scheduler.now() - start
+      if (elapsed >= OBSERVATION_LIMITS.pollBudgetMs && readsAtFifteen === 0) {
+        // The legacy 15-minute cap has passed and the run is still observing.
+        readsAtFifteen = lane.getSnapshot().observation.reads
+        expect(lane.getSnapshot().observation.stop).toBeNull()
+        expect(lane.getSnapshot().observation.active).toBe(true)
+      }
+      expect(lane.getSnapshot().observation.stop).not.toBe('budget')
+      await scheduler.tick(step())
+    }
+
+    // Past the old 15-minute cap the run is still alive, and the steady cadence
+    // kept it well inside the hard read cap while it observed the full window.
+    expect(readsAtFifteen).toBeGreaterThan(0)
+    expect(lane.getSnapshot().observation).toMatchObject({ active: true, stop: null })
+    expect(lane.getSnapshot().observation.reads).toBeGreaterThan(30)
+    expect(lane.getSnapshot().observation.reads).toBeLessThan(OBSERVATION_LIMITS.maxPollReads)
+
+    // The import finally completes; the next armed poll reads and renders it.
+    await scheduler.tick(STEADY)
+    for (const read of [...api.reads]) read.answer({ kind: 'resolve', value: completedRun() })
+    await settle()
+
+    expect(lane.getSnapshot().observation).toMatchObject({ active: false, stop: 'terminal' })
+    expect(batchView(lane)).toMatchObject({ status: IngestionBatchStatus.COMPLETED, terminal: true })
+    // No write was ever re-sent during 35 minutes of observation, and no manual
+    // read was needed: the harness never calls focus() or refreshStatus.
+    expect(api.calls.filter((call) =>
+      call === 'create' || call === 'upload' || call === 'finalize' || call === 'load'
+    )).toEqual([])
+    expect(scheduler.delays()).toEqual([])
+  })
+
+  it('never exceeds the hard read cap and stays recoverable after the stop', async () => {
+    const harness = await ownedBatch()
+    const { lane, api, scheduler } = harness
+    await settle()
+    // The largest window a client honours, so the loop runs as long as it can.
+    api.reads[0].answer({ kind: 'resolve', value: advertised(99_999) })
+    await settle()
+    const start = scheduler.now()
+
+    // Poll by poll, answering each read until the run stops on its own.
+    for (let guard = 0; guard < OBSERVATION_LIMITS.maxPollReads + 4; guard += 1) {
+      if (lane.getSnapshot().observation.stop !== null) break
+      for (const read of [...api.reads]) read.answer({ kind: 'resolve', value: advertised(99_999) })
+      await settle()
+      if (lane.getSnapshot().observation.stop !== null) break
+      await scheduler.tick(scheduler.now() - start < 60_000 ? POLL : STEADY)
+    }
+    for (const read of [...api.reads]) read.answer({ kind: 'resolve', value: advertised(99_999) })
+    await settle()
+
+    const capped = lane.getSnapshot()
+    expect(capped.observation).toMatchObject({ active: false, stop: 'budget' })
+    // The hard cap is an unconditional ceiling: the loop never reads at or past
+    // it, and every dispatched read was counted against the run's own budget.
+    expect(capped.observation.reads).toBeLessThanOrEqual(OBSERVATION_LIMITS.maxPollReads)
+    // Dispatch never exceeds the cap either. The counted reads are the polls
+    // after the first settled read; that opening read is the run's own.
+    expect(api.calls.filter((call) => call === 'getStatus').length)
+      .toBeLessThanOrEqual(OBSERVATION_LIMITS.maxPollReads)
+    expect(capped.observation.reads).toBeGreaterThan(200)
+    // The existing read-only status action is still admitted afterwards.
+    const recovery = lane.refreshStatus(REVISION())
+    await settle()
+    api.reads[api.reads.length - 1].answer({ kind: 'resolve', value: advertised(99_999) })
+    await expect(recovery).resolves.toMatchObject({ ok: true })
+    expect(batchView(lane).terminal).toBe(false)
+  })
+
+  it('stops a nonterminal batch at the frozen elapsed window and stays recoverable', async () => {
+    const harness = await ownedBatch()
+    const { lane, api, scheduler } = harness
+    await settle()
+    // A short window, so the ELAPSED arm binds far below the read cap.
+    api.reads[0].answer({ kind: 'resolve', value: advertised(120) })
+    await settle()
+    const start = scheduler.now()
+
+    await drive(harness, () => advertised(120))
+
+    const stopped = lane.getSnapshot()
+    expect(stopped.observation).toMatchObject({ active: false, stop: 'budget' })
+    expect(stopped.observation.reads).toBeLessThan(OBSERVATION_LIMITS.maxPollReads)
+    expect(scheduler.now() - start).toBeGreaterThanOrEqual(120_000)
+    // The existing read-only status action is still admitted: the run stopped on
+    // its budget, not on the lane, so a recovery read is served normally.
+    const recovery = lane.refreshStatus(REVISION())
+    await settle()
+    api.reads[api.reads.length - 1].answer({ kind: 'resolve', value: advertised(120) })
+    await expect(recovery).resolves.toMatchObject({ ok: true })
+  })
+
+  it('keeps the accepted legacy window when the hint is absent', async () => {
+    const harness = await ownedBatch()
+    const { lane, api, scheduler } = harness
+    await settle()
+    api.reads[0].answer({ kind: 'resolve', value: status({ status: IngestionBatchStatus.QUEUED }) })
+    await settle()
+    // The legacy run keeps the 2 s cadence for its opening minute.
+    expect(scheduler.delays()).toEqual([POLL])
+    const start = scheduler.now()
+
+    await drive(harness, () => status({ status: IngestionBatchStatus.QUEUED }))
+
+    const stopped = lane.getSnapshot()
+    // The legacy elapsed arm is the one that binds: 900 s at the shared cadence
+    // is ~87 polls, far below the hard read cap, and the run stops on time.
+    expect(stopped.observation.stop).toBe('budget')
+    expect(stopped.observation.reads).toBeLessThan(OBSERVATION_LIMITS.maxPollReads)
+    expect(scheduler.now() - start).toBeGreaterThanOrEqual(OBSERVATION_LIMITS.pollBudgetMs)
+  })
+
+  it.each([['zero', 0], ['negative', -3], ['not a number', Number.NaN], ['infinite', Number.POSITIVE_INFINITY]])(
+    'falls back to the legacy policy for a malformed hint (%s)',
+    async (_label, hint) => {
+      const harness = await ownedBatch()
+      const { lane, api, scheduler } = harness
+      await settle()
+      api.reads[0].answer({ kind: 'resolve', value: advertised(hint) })
+      await settle()
+
+      // The first armed delay is the accepted 2 s cadence: no cadence or window
+      // came from the unusable hint.
+      expect(scheduler.delays()).toEqual([POLL])
+      const start = scheduler.now()
+      await drive(harness, () => advertised(hint))
+
+      const stopped = lane.getSnapshot()
+      // The legacy 900 s window still governs, exactly as with no hint at all.
+      expect(stopped.observation).toMatchObject({ stop: 'budget', active: false })
+      expect(stopped.observation.reads).toBeLessThan(OBSERVATION_LIMITS.maxPollReads)
+      expect(scheduler.now() - start).toBeGreaterThanOrEqual(OBSERVATION_LIMITS.pollBudgetMs)
+    },
+  )
+
+  it('does not extend an active run when a later read advertises a longer window', async () => {
+    const harness = await ownedBatch()
+    const { lane, api, scheduler } = harness
+    await settle()
+    // The run freezes 120 s on its first healthy read...
+    api.reads[0].answer({ kind: 'resolve', value: advertised(120) })
+    await settle()
+    const start = scheduler.now()
+
+    // ...while every later read advertises an hour.
+    await drive(harness, () => advertised(3_600))
+
+    const stopped = lane.getSnapshot()
+    expect(stopped.observation.stop).toBe('budget')
+    expect(stopped.observation.reads).toBeLessThan(OBSERVATION_LIMITS.maxPollReads)
+    expect(scheduler.now() - start).toBeLessThan(600_000)
+  })
+
+  it('clamps an over-large advertisement to 60 minutes', async () => {
+    const harness = await ownedBatch()
+    const { lane, api, scheduler } = harness
+    await settle()
+    api.reads[0].answer({ kind: 'resolve', value: advertised(99_999) })
+    await settle()
+    const start = scheduler.now()
+
+    await drive(harness, () => advertised(99_999))
+
+    const stopped = lane.getSnapshot()
+    expect(stopped.observation.stop).toBe('budget')
+    // One hour at the 15 s steady cadence is ~240 polls: clamped, not the raw
+    // 99 999 s advert, and still under the hard read cap.
+    expect(scheduler.now() - start).toBeGreaterThanOrEqual(3_600_000)
+    expect(scheduler.now() - start).toBeLessThan(4_000_000)
+    expect(stopped.observation.reads).toBeLessThan(OBSERVATION_LIMITS.maxPollReads)
+  })
+
+  it('stops at the frozen deadline instead of arming a transient backoff past it', async () => {
+    const harness = await ownedBatch()
+    const { lane, api, scheduler } = harness
+    await settle()
+    // A 60 s window; the transient rungs are 2 s, 5 s and 10 s.
+    api.reads[0].answer({ kind: 'resolve', value: advertised(60) })
+    await settle()
+
+    // Healthy polls until the next arm would fall past the 60 s deadline.
+    const start = scheduler.now()
+    while (60_000 - (scheduler.now() - start) > STEADY) {
+      for (const read of [...api.reads]) read.answer({ kind: 'resolve', value: advertised(60) })
+      await settle()
+      expect(lane.getSnapshot().observation.stop).toBeNull()
+      await scheduler.tick(STEADY)
+    }
+
+    // One more healthy poll arms the final timer inside the window.
+    for (const read of [...api.reads]) read.answer({ kind: 'resolve', value: advertised(60) })
+    await settle()
+    expect(lane.getSnapshot().observation.stop).toBeNull()
+    await scheduler.tick(STEADY)
+    const transientRead = api.reads[api.reads.length - 1]
+    expect(transientRead).toBeDefined()
+
+    // That final read fails transiently. A 2 s retry would cross the deadline,
+    // so none may be armed: the run stops on its budget instead.
+    transientRead.answer({ kind: 'reject', error: networkFault('ECONNABORTED') })
+    await settle()
+
+    const stopped = lane.getSnapshot()
+    expect(stopped.observation.stop).toBe('budget')
+    expect(stopped.observation.active).toBe(false)
+    expect(scheduler.delays()).toEqual([])
+    // No further read was dispatched past the deadline.
+    await scheduler.advance(STEADY * 5)
+    expect(api.reads[api.reads.length - 1]).toBe(transientRead)
+  })
+
+  it('keeps terminal, hidden and revoked owners unchanged under an advertised window', async () => {
+    // Terminal: an advertised run still ends on its first terminal read.
+    const terminal = await ownedBatch()
+    const { scheduler: terminalScheduler } = terminal
+    await settle()
+    terminal.api.reads[0].answer({ kind: 'resolve', value: advertised(2_700) })
+    await settle()
+    // One armed poll reads the completed batch and stops the run.
+    await terminalScheduler.tick(STEADY)
+    terminal.api.reads[terminal.api.reads.length - 1].answer({ kind: 'resolve', value: completedRun() })
+    await settle()
+    expect(terminal.lane.getSnapshot().observation).toMatchObject({ active: false, stop: 'terminal' })
+    expect(batchView(terminal.lane).terminal).toBe(true)
+    expect(terminalScheduler.delays()).toEqual([])
+    terminal.lane.dispose()
+
+    // Hidden: the run freezes without a read and arms nothing.
+    const hidden = await ownedBatch()
+    await settle()
+    hidden.api.reads[0].answer({ kind: 'resolve', value: advertised(2_700) })
+    await settle()
+    hidden.lane.setVisible(false)
+    expect(hidden.lane.getSnapshot().observation.stop).toBe('hidden')
+    expect(hidden.scheduler.delays()).toEqual([])
+    hidden.lane.dispose()
+
+    // Revoked: the run ends as revoked and sends nothing further.
+    const revoked = await ownedBatch()
+    await settle()
+    revoked.api.reads[0].answer({ kind: 'resolve', value: advertised(2_700) })
+    await settle()
+    const callsBefore = revoked.api.calls.length
+    revokeAuthenticatedSession()
+    expect(revoked.lane.getSnapshot().revoked).toBe(true)
+    expect(revoked.lane.getSnapshot().observation.active).toBe(false)
+    expect(revoked.scheduler.delays()).toEqual([])
+    await revoked.scheduler.advance(STEADY * 10)
+    expect(revoked.api.calls).toHaveLength(callsBefore)
+    revoked.lane.dispose()
   })
 })

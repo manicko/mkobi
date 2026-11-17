@@ -70,7 +70,9 @@ import {
 } from './managedBatchPersistence'
 import * as intentStore from './managedBatchPersistence'
 import {
+  advertisedWindowMs,
   boundedReadBudgetSpent,
+  healthyCadenceMs,
   pauseStop,
   transientDelay,
 } from './managedBatchObservationPolicy'
@@ -173,8 +175,21 @@ export const OBSERVATION_LIMITS = Object.freeze({
   pollIntervalMs: 2_000,
   /** Hard cap on polls after that settled read, so the loop cannot run forever. */
   maxPollReads: 300,
-  /** The 15-minute observation budget measured from the first poll. */
+  /** The legacy observation budget measured from the first poll. */
   pollBudgetMs: 900_000,
+  /**
+   * How long a run keeps the fast cadence. The rest of an advertised window
+   * runs at the steady cadence, which is what makes a long window affordable
+   * inside {@link maxPollReads}.
+   */
+  fastCadenceMs: 60_000,
+  /** Delay between two polls once a run is past its fast opening minute. */
+  steadyPollIntervalMs: 15_000,
+  /**
+   * The largest advertised window a client will honour, whatever the producer
+   * sends. The advert is a recommendation; this ceiling is the client's own.
+   */
+  maxAdvertisedWindowMs: 3_600_000,
   /** Backoff after each transient read; the fourth transient pauses the loop. */
   transientBackoffMs: Object.freeze([2_000, 5_000, 10_000]),
   /** The largest finite `Retry-After` a transient read may request. */
@@ -739,6 +754,12 @@ interface ObservationState {
   retries: number
   reads: number
   startedAt: number | null
+  /**
+   * The elapsed window this run froze from the first healthy read: an accepted
+   * advertised value, or the legacy budget. `null` before the first poll opens.
+   * Never rebuilt from a later read.
+   */
+  windowMs: number | null
   stop: ManagedBatchObservationStop | null
   /** The one read coalesced from foreground events, when any. */
   foreground: Promise<ManagedBatchCommandResult> | null
@@ -947,6 +968,7 @@ export function createManagedBatchController(
     retries: 0,
     reads: 0,
     startedAt: null,
+    windowMs: null,
     stop: null,
     foreground: null,
     uncertain: null,
@@ -1936,6 +1958,15 @@ export function createManagedBatchController(
         publish()
         return rejection(read.failure.kind, { failure: read.failure })
       }
+      // A transient retry is polling too, so the same finite budget must hold
+      // before it is armed: a rung that would fire past the run's frozen
+      // deadline (or beyond its read cap) stops the run at the deadline instead
+      // of reading again.
+      if (observation.pollArmed && observationBudgetSpent()) {
+        stopObservation('budget')
+        publish()
+        return rejection(read.failure.kind, { failure: read.failure })
+      }
       // A transient gap may heal on its own, so the status is re-read on the
       // backoff ladder; the dispatched answer itself is never replayed.
       observation.signal = 'transient'
@@ -1968,7 +1999,7 @@ export function createManagedBatchController(
       publish()
       // The first healthy foreground read opens the poll budget; every later
       // healthy poll re-arms within the same finite budget.
-      if (!observation.pollArmed) armFirstPoll(token)
+      if (!observation.pollArmed) armFirstPoll(token, read.value)
       else if (token !== null) armTimer(token)
     }
     return Object.freeze({
@@ -1983,29 +2014,50 @@ export function createManagedBatchController(
     return state.draft.length > 0 ? 'draft' : 'idle'
   }
 
-  /** Arm the poll loop after the first settled healthy foreground read. */
-  function armFirstPoll(token: number | null): void {
+  /**
+   * Arm the poll loop after the first settled healthy foreground read.
+   *
+   * This is where a run's elapsed budget opens, so it is also where the
+   * producer's advertised window is frozen: a valid `observation_window_seconds`
+   * replaces the legacy budget for the whole run, and every later hint is
+   * ignored. Freezing here (not at run start) keeps a write that triggered the
+   * handoff out of the decision — only a healthy read is evidence.
+   */
+  function armFirstPoll(token: number | null, read: BatchStatus): void {
     observation.pollArmed = true
     observation.startedAt = clock()
+    observation.windowMs = advertisedWindowMs(read)
     observation.stop = null
     if (token === null) return
     armTimer(token)
   }
 
   /**
+   * Whether this run's finite budget is spent.
+   *
+   * The elapsed arm uses the run's own frozen window and the read arm is the
+   * shared hard cap; neither is ever rebased on a response.
+   */
+  function observationBudgetSpent(): boolean {
+    const startedAt = observation.startedAt
+    return boundedReadBudgetSpent({
+      reads: observation.reads,
+      elapsedMs: startedAt === null ? 0 : clock() - startedAt,
+      windowMs: observation.windowMs ?? OBSERVATION_LIMITS.pollBudgetMs,
+    })
+  }
+
+  /**
    * Arm one poll only while the finite budget holds, and only while visible.
    *
-   * The budget is checked on every arm: at most 300 reads and at most 15
-   * minutes after the settled read. Exhausting it pauses, never fails.
+   * The budget is checked on every arm: the shared 300-read cap and the run's
+   * frozen elapsed window (the legacy 15-minute one when the producer advertised
+   * nothing usable). The cadence is 2 s for the run's first minute and 15 s
+   * afterwards. Exhausting the budget pauses, never fails.
    */
   function armTimer(token: number): void {
     if (observation.token !== token) return
-    const startedAt = observation.startedAt
-    const exhausted = boundedReadBudgetSpent({
-      reads: observation.reads,
-      elapsedMs: startedAt === null ? 0 : clock() - startedAt,
-    })
-    if (exhausted) {
+    if (observationBudgetSpent()) {
       stopObservation('budget')
       publish()
       return
@@ -2016,11 +2068,13 @@ export function createManagedBatchController(
       return
     }
     if (observation.timer !== null) cancelTimeout(observation.timer)
+    const startedAt = observation.startedAt
+    const cadence = healthyCadenceMs(startedAt === null ? 0 : clock() - startedAt)
     observation.timer = scheduleTimeout(() => {
       if (observation.token !== token) return
       observation.timer = null
       void observeRead(token)
-    }, OBSERVATION_LIMITS.pollIntervalMs)
+    }, cadence)
     publish()
   }
 
@@ -2066,6 +2120,8 @@ export function createManagedBatchController(
     observation.pollArmed = false
     observation.reads = 0
     observation.startedAt = null
+    // A fresh run freezes its window again from its own first healthy read.
+    observation.windowMs = null
     observation.retries = 0
     observation.stop = null
     observation.signal = null

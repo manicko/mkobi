@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest'
+import type { BatchStatus } from '../../../../shared/types/ingestionBatch.types'
 import {
   OBSERVATION_LIMITS,
   type ManagedBatchFailure,
   type ManagedBatchObservationStop,
 } from '../useManagedBatchController'
 import {
+  advertisedWindowMs,
   boundedReadBudgetSpent,
   finiteRetryAfterMs,
+  healthyCadenceMs,
   pauseStop,
   transientDelay,
 } from '../managedBatchObservationPolicy'
@@ -22,6 +25,11 @@ import {
 
 const BACKOFF = OBSERVATION_LIMITS.transientBackoffMs
 const MAX_RETRY_AFTER = OBSERVATION_LIMITS.maxRetryAfterMs
+
+/** The minimal read outcome the window hint is read from; no other field matters. */
+function statusWith(hint: unknown): BatchStatus {
+  return { observation_window_seconds: hint } as unknown as BatchStatus
+}
 
 function retryAfterError(seconds: string | number): Error {
   const error = new Error('too many requests') as Error & {
@@ -111,6 +119,55 @@ describe('managed batch observation policy', () => {
       expect(boundedReadBudgetSpent({ reads: OBSERVATION_LIMITS.maxPollReads, elapsedMs: 0 })).toBe(true)
       expect(boundedReadBudgetSpent({ reads: 1, elapsedMs: OBSERVATION_LIMITS.pollBudgetMs - 1 })).toBe(false)
       expect(boundedReadBudgetSpent({ reads: 1, elapsedMs: OBSERVATION_LIMITS.pollBudgetMs })).toBe(true)
+    })
+
+    it('measures the elapsed arm against the run’s own frozen window, not a constant', () => {
+      // An advertised run carries its own window; the hard read cap is shared.
+      expect(boundedReadBudgetSpent({ reads: 1, elapsedMs: 59_999, windowMs: 60_000 })).toBe(false)
+      expect(boundedReadBudgetSpent({ reads: 1, elapsedMs: 60_000, windowMs: 60_000 })).toBe(true)
+      expect(boundedReadBudgetSpent({ reads: OBSERVATION_LIMITS.maxPollReads, elapsedMs: 0, windowMs: 60_000_000 }))
+        .toBe(true)
+    })
+  })
+
+  // -------------------------------------------------------------------------
+  // 145 · an advertised window narrows or widens the policy, but is only ever
+  // a recommendation: it is clamped, it is frozen once per run, and a client
+  // that never sees it keeps the accepted legacy numbers exactly.
+  // -------------------------------------------------------------------------
+
+  describe('advertisedWindowMs', () => {
+    it('returns the advertised value in milliseconds', () => {
+      expect(advertisedWindowMs(statusWith(2_700))).toBe(2_700_000)
+      expect(advertisedWindowMs(statusWith(900))).toBe(900_000)
+    })
+
+    it('keeps the legacy window when the hint is absent or null', () => {
+      expect(advertisedWindowMs(statusWith(undefined))).toBe(OBSERVATION_LIMITS.pollBudgetMs)
+      expect(advertisedWindowMs(statusWith(null))).toBe(OBSERVATION_LIMITS.pollBudgetMs)
+      expect(advertisedWindowMs(undefined)).toBe(OBSERVATION_LIMITS.pollBudgetMs)
+    })
+
+    it.each([['zero', 0], ['negative', -5], ['not a number', Number.NaN],
+      ['infinite', Number.POSITIVE_INFINITY], ['a string', '2700' as unknown as number],
+      ['an object', {} as unknown as number]])('keeps the legacy window for a malformed hint (%s)', (_label, hint) => {
+      expect(advertisedWindowMs(statusWith(hint))).toBe(OBSERVATION_LIMITS.pollBudgetMs)
+    })
+
+    it('clamps an advertisement to the 60-minute ceiling', () => {
+      expect(advertisedWindowMs(statusWith(99_999))).toBe(OBSERVATION_LIMITS.maxAdvertisedWindowMs)
+      expect(OBSERVATION_LIMITS.maxAdvertisedWindowMs).toBe(3_600_000)
+      expect(advertisedWindowMs(statusWith(3_600))).toBe(3_600_000)
+    })
+  })
+
+  describe('healthyCadenceMs', () => {
+    it('polls every 2 seconds for the first minute and every 15 seconds afterwards', () => {
+      expect(healthyCadenceMs(0)).toBe(OBSERVATION_LIMITS.pollIntervalMs)
+      expect(healthyCadenceMs(59_999)).toBe(OBSERVATION_LIMITS.pollIntervalMs)
+      expect(healthyCadenceMs(60_000)).toBe(OBSERVATION_LIMITS.steadyPollIntervalMs)
+      expect(healthyCadenceMs(35 * 60_000)).toBe(OBSERVATION_LIMITS.steadyPollIntervalMs)
+      expect(OBSERVATION_LIMITS.steadyPollIntervalMs).toBe(15_000)
     })
   })
 })

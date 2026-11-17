@@ -1,0 +1,19 @@
+id: '145'
+title: Keep the managed batch observer active for the advertised window
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: blocked
+priority: high
+depends_on: ['143']
+blocked_by: ['143']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Full browser observation
+files:
+  - path: frontend/src/features/upload/model/useManagedBatchController.ts
+  - path: frontend/src/features/upload/model/managedBatchObservationPolicy.ts
+changes:
+  - Freeze a valid advertised observation window on the first healthy status read of an observation run. Preserve the legacy policy when the field is absent or invalid. Retain the hard 300-read cap and clamp the advertised window to at most 60 minutes.
+  - For advertised windows use the existing 2-second healthy cadence for the first minute, then 15 seconds. Enforce the same elapsed and read caps before healthy or transient polling, without rebasing them on responses. Preserve visibility, authority, single-read admission and the separate uncertain-write budget.
+acceptance_criteria:
+  - Drive the ordinary rendered Start flow with fake time and a 2700-second advertised window. Prove automatic terminal rendering after a 35-minute import, one finalize, and no Refresh click or write replay. A nonterminal batch stops within both finite caps and remains recoverable through the existing read-only status action where admitted.
+  - Cover absent and malformed hints, subsequent hints that would extend an active run, terminal states, hidden and revoked owners, and a timer or transient retry that crosses the deadline.

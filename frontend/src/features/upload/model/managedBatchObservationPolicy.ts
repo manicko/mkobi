@@ -23,6 +23,7 @@ import type {
   ManagedBatchFailure,
   ManagedBatchObservationStop,
 } from './useManagedBatchController'
+import type { BatchStatus } from '../../../shared/types/ingestionBatch.types'
 
 /** What the poll budget measures: reads dispatched and time since the first poll. */
 export interface BoundedReadBudget {
@@ -78,11 +79,48 @@ export function pauseStop(failure: ManagedBatchFailure): ManagedBatchObservation
 /**
  * Whether the finite poll budget is spent: the read cap or the elapsed window.
  *
- * Exhausting it pauses the loop, never fails the lane.
+ * `windowMs` is the run's own frozen elapsed window — an advertised value when
+ * the producer offered a valid one, the legacy budget otherwise. The hard read
+ * cap is shared by every run and is never raised by an advertisement. Neither
+ * arm is rebased on a response: `reads` and `elapsedMs` are the run's own
+ * counters. Exhausting the budget pauses the loop, never fails the lane.
  */
-export function boundedReadBudgetSpent(budget: BoundedReadBudget): boolean {
+export function boundedReadBudgetSpent(
+  budget: BoundedReadBudget & { readonly windowMs?: number },
+): boolean {
   return (
     budget.reads >= OBSERVATION_LIMITS.maxPollReads ||
-    budget.elapsedMs >= OBSERVATION_LIMITS.pollBudgetMs
+    budget.elapsedMs >= (budget.windowMs ?? OBSERVATION_LIMITS.pollBudgetMs)
   )
+}
+
+/**
+ * The elapsed window a run should use, from the read that opened its budget.
+ *
+ * The producer's `observation_window_seconds` is a recommendation, not a
+ * deadline and not a completion promise, so it is consumed defensively:
+ * absent, `null`, non-finite, non-positive or non-numeric all keep the accepted
+ * legacy window, and a valid value is clamped to the 60-minute ceiling. The
+ * returned number is in milliseconds.
+ */
+export function advertisedWindowMs(read: BatchStatus | undefined): number {
+  const advertised = read?.observation_window_seconds
+  if (typeof advertised !== 'number' || !Number.isFinite(advertised) || advertised <= 0) {
+    return OBSERVATION_LIMITS.pollBudgetMs
+  }
+  return Math.min(advertised * 1000, OBSERVATION_LIMITS.maxAdvertisedWindowMs)
+}
+
+/**
+ * The healthy poll cadence at `elapsedMs` into a run: the accepted 2 seconds for
+ * the first minute, then the steady 15 seconds.
+ *
+ * The fast opening minute keeps a short import feeling immediate; the steady
+ * cadence afterwards is what makes a long advertised window affordable inside
+ * the hard read cap.
+ */
+export function healthyCadenceMs(elapsedMs: number): number {
+  return elapsedMs < OBSERVATION_LIMITS.fastCadenceMs
+    ? OBSERVATION_LIMITS.pollIntervalMs
+    : OBSERVATION_LIMITS.steadyPollIntervalMs
 }
