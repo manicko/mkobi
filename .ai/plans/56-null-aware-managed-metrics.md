@@ -832,3 +832,53 @@ Decisions and open items:
    controller); the discriminating ones are named in the validation report.
 
 — Tech Lead
+
+### 2026-11-17 — Task 141 measured; Task 139 reopened/fixed
+
+**141 — full publication measured on the frozen `2b1b4453` candidate.** The run used the
+candidate images only (no host `src/` mount), the approved settings, a scratch 2400 s
+`MANAGED_BATCH__JOB_TIMEOUT_SECONDS` on app and worker, and the public API driver
+(`theiss_v2_managed_batch_rehearsal`, recipe 8) for one dashboard and one finalize.
+
+| Quantity | Measured |
+|---|---|
+| finalize → all 35 prepared | 541.38 s |
+| finalize → first store flush | 553.91 s |
+| publication store span | 1,519.0 s |
+| publication basis (total − preparation) | 1,537.53 s |
+| finalize → complete | **2,078.91 s** of the 2,400 s diagnostic (321.09 s margin) |
+| storage calls / rows / max | **893 / 7,112,420 / 8,000**, zero over |
+| terminal | `completed`, revision 1, 35/35 members, progress 100 |
+| reconciliation | source 3,421,233; eligible 2,152,877; excluded 1,268,356; digests `d8340def…`/`57f903b8…` |
+| coverage diagnostics | 6 members, 12,289 rows, 34,523 blank cells, 5 headers, truncated |
+
+The 1,800 s deadline would still have missed by 278.91 s, which matches the 6,533,306/7,112,420
+row stop. The 2400 s figure is a diagnostic basis, not a production limit, and does not close
+`G-REAL-DATA`. Evidence `fc50cac4…` (relabelled to `b80d55b1…` when the duration names were
+disambiguated).
+
+**139 — reopened and fixed.** The cooperative deadline rolls back the publication
+transaction, which also discards every in-transaction lease renewal; the committed lease is
+then expired, `_terminal`'s lease-liveness predicate matched zero rows, and the batch stayed
+`preparing`. `ca995dbe` adds `settle_deadline_failure`, one CAS in a new bounded transaction
+on the exact observed claim (id, generation, status, token, observed lease, non-terminal,
+executing, `expires_at > now`, deliberately **no** lease-liveness predicate). It clears the
+token and lease and never renews. A concurrent recovery winner or terminal batch makes it
+return `False` and leaves the winner intact. `INVALID_TRANSITION` still routes through
+`repo.fail`, preserving the live-deadline/redeliver behaviour.
+
+Validator verdict: **accept 141 and the 139 reopen.** Gates: 55 passed; ruff clean;
+`mypy src/` 0 errors (144 files).
+
+Open follow-ups, each with an owner:
+
+1. **Post-publication staging cleanup** reports incomplete (`FILE_PROCESSING_ERROR`) on a
+   fully successful import. The revision and rows are committed; the staging tree is not
+   reclaimed. Owner: Codex / next B07 task.
+2. **The reconciler's own `repo.fail`** (`ingestion_batch_reconciliation.py`) still uses the
+   live-lease CAS, so a lapsed candidate can end the sweep with no committed status. Schedule
+   it onto `settle_deadline_failure` before the next recovery-path change.
+3. **Transfer wall-clock is unrecorded** for 141 because the driver JWT expired during the
+   long poll; all 35 uploads provably completed before finalize. Owner: `G-REAL-DATA`.
+
+— Tech Lead
