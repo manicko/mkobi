@@ -45,3 +45,12 @@ codex_review:
     - Keep the RQ grace and the existing global lease policy. Add a dedicated post-rollback failure settlement for the unchanged generation, token and observed committed lease. Permit recording failure for that expired claim only while the same identity and non-terminal status still hold and the batch lifetime has not expired.
     - Use one CAS in a new bounded transaction after rollback. Do not renew the claim or grant an expired owner any successful write. If recovery or expiry already won, leave its result intact and record that settlement lost ownership.
     - Reproduce with real PostgreSQL under a deliberately short lease. Renew inside the long publishing transaction, roll it back after the committed lease expires, and assert that public status reads FAILED with an error and no new revision. Show the red baseline. Also prove the old worker cannot overwrite a concurrent recovery winner or a terminal batch.
+
+codex_recheck:
+  verdict: reopened
+  revision: ca995dbe
+  finding: The exact-claim CAS fixes the observed deadline path. The caller also uses it for unrelated exceptions and shutdown cancellation, bypassing the old live-lease guard for those cases. The recovery-winner test calls recover on a terminal FAILED record and never establishes a new generation.
+  required_revision:
+    - Limit the expired-claim exception to the managed execution deadline. Distinguish expiration of the owned asyncio timeout from an unrelated TimeoutError and account for the cooperative deadline check in preparation. Other exceptions and external cancellation retain the existing live-lease failure and recovery behavior.
+    - Build the recovery test from an expired executing lease and capture the old observation. Prove the reconciler actually advances the generation in PostgreSQL before assertion of the old CAS refusal. Also prove a terminal winner and an expired batch lifetime are fenced.
+    - Exercise terminal FAILED and its error through the public status route after the actual controlled deadline. Verify no partial revision and prove an unrelated error with an expired claim remains recoverable. Preserve the already verified RQ grace and the hard-kill fallback.

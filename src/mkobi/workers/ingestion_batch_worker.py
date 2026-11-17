@@ -438,13 +438,18 @@ async def run_ingestion_batch(
             cancelled.wait(0.05)
 
     writer: asyncio.Task[PreparedBatch] | None = None
+    scope: asyncio.Timeout | None = None
     try:
         # The managed deadline, deliberately not widened: the RQ ceiling is this
         # value plus ``MANAGED_DELIVERY_GRACE_SECONDS`` (``core/task_queue``), so
         # the broker fires strictly after this cancel. That grace lets the block
         # below roll publication back and commit a terminal failure for the
         # still-owned generation instead of being SIGKILLed mid-commit.
-        async with asyncio.timeout(config.managed_batch.job_timeout_seconds):
+        #
+        # The scope object is kept so the failure handler can tell this worker's
+        # own deadline apart from any other ``TimeoutError``: only a scope that
+        # actually expired is a managed deadline.
+        async with (scope := asyncio.timeout(config.managed_batch.job_timeout_seconds)):
             writer = asyncio.create_task(asyncio.to_thread(prepare_owned))
             prepared = await drain_thread(writer, cancelled)
             await publish_prepared(
@@ -464,6 +469,20 @@ async def run_ingestion_batch(
         logger.warning(
             "Managed batch execution stopped: batch_id=%s", batch_id, exc_info=True
         )
+        # The expired-claim settlement is only for this worker's own managed
+        # deadline. The owned scope proves it for a ``TimeoutError`` it raised
+        # (``expired()`` is true only when the scope itself fired); a passed
+        # monotonic deadline also covers the cooperative ``check_cancelled``
+        # raise inside preparation, which is an ``AppException`` and not a
+        # timeout. Every other failure -- a real processing error, a stalled
+        # progress write, a heartbeat fault, or an external cancellation -- keeps
+        # the live-lease failure and the reconciler redelivery fallback.
+        deadline_expired = (
+            scope is not None and scope.expired() and isinstance(exc, TimeoutError)
+        ) or time.monotonic() >= deadline
+        external_cancel = isinstance(exc, asyncio.CancelledError) and not (
+            scope is not None and scope.expired()
+        )
         async with maker() as db:
             await install_timeouts(db, config)
             batch = await repo.get(batch_id, db)
@@ -481,23 +500,10 @@ async def run_ingestion_batch(
                 for member in await repo.members(batch_id, db):
                     if member.status == MemberState.PREPARING:
                         await repo.record_member_failure(claim, member.id, failure, db)
-                # The publication transaction renews the lease in-session, and
-                # its rollback discarded those renewals: the committed lease may
-                # already be expired here. Settle the failure for the exact
-                # observed claim instead of the live-lease ``fail`` CAS, so a
-                # controlled deadline always leaves a terminal error.
-                #
-                # A lost claim (``INVALID_TRANSITION`` -- the lease expired while
-                # the commit was in flight, so nothing was published) is left to
-                # the reconciler, which redelivers it under a new generation; that
-                # fallback must keep working.
-                if (
-                    isinstance(exc, AppException)
-                    and exc.code == ErrorCode.INVALID_TRANSITION
-                ):
-                    await repo.fail(observation(batch), failure, db)
-                    await db.commit()
-                else:
+                if deadline_expired and not external_cancel:
+                    # The publication transaction renewed the lease in-session
+                    # and its rollback discarded those renewals, so the committed
+                    # lease may already be expired here. Settle this exact claim.
                     settled = await repo.settle_deadline_failure(
                         observation(batch), failure, db
                     )
@@ -509,6 +515,12 @@ async def run_ingestion_batch(
                             batch_id,
                             generation,
                         )
+                else:
+                    # Not the deadline: the live-lease CAS, which refuses an
+                    # expired claim and leaves it to the reconciler to redeliver
+                    # under a new generation.
+                    await repo.fail(observation(batch), failure, db)
+                    await db.commit()
         if isinstance(exc, asyncio.CancelledError):
             raise
     finally:
