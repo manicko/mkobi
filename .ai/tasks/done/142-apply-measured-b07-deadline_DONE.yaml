@@ -1,0 +1,16 @@
+id: '142'
+title: Apply the approved 2400-second B07 execution deadline
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['028', '141']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: B07 operating deadline approval
+files:
+  - path: docker/docker-compose.b07.override.yml
+changes:
+  - Apply the approved job_timeout_seconds value of 2400 to app and rq-worker. Reference the approval beside the changed settings. Preserve the original sizing manifest as historical evidence.
+acceptance_criteria:
+  - Render base plus B07 override under the production profile. Both roles resolve to 2400 and satisfy ManagedBatchSettings validation. Compared with the prior overlay only those two effective values change.
+  - Check the existing delivery calculation gives an RQ timeout of 2460. Capture the sanitized configuration projection. Codex owns the final import and release decision.

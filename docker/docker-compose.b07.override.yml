@@ -27,7 +27,16 @@ services:
       MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES: "5368709120"
       MANAGED_BATCH__MAX_INTERMEDIATE_BYTES: "2147483648"
       MANAGED_BATCH__MAX_AGGREGATE_ROWS: "20000000"
-      MANAGED_BATCH__JOB_TIMEOUT_SECONDS: "1800"
+      # B07 operating deadline approval: plan 29
+      # .ai/plans/codex/29-theiss-b07-sizing-gate.md#b07-operating-deadline-approval
+      # Approves 2400 s on both roles from the 141 measurement (2,078.91 s finalize to
+      # completion: 541.38 s preparation + 1,537.53 s from preparation to completion,
+      # 321.09 s to spare).
+      # The 098/028 sizing manifest's job_timeout_seconds: 1800 was derived from
+      # preparation time alone (476.7 s) and stays historical evidence; it is superseded
+      # for this overlay only, and every other sizing limit above remains in force.
+      # RQ delivery timeout is 2400 + 60 = 2460 s; the monitor ceiling is 2520 s.
+      MANAGED_BATCH__JOB_TIMEOUT_SECONDS: "2400"
 
   rq-worker:
     # manifest infrastructure_overrides.worker: memory_bytes and
@@ -54,7 +63,11 @@ services:
       MANAGED_BATCH__MAX_TOTAL_EXPANDED_BYTES: "5368709120"
       MANAGED_BATCH__MAX_INTERMEDIATE_BYTES: "2147483648"
       MANAGED_BATCH__MAX_AGGREGATE_ROWS: "20000000"
-      MANAGED_BATCH__JOB_TIMEOUT_SECONDS: "1800"
+      # B07 operating deadline approval, same value as app on purpose: the API enqueues
+      # with this deadline and the worker self-cancels with it, so the two must agree.
+      # plan 29 .ai/plans/codex/29-theiss-b07-sizing-gate.md#b07-operating-deadline-approval
+      # (141: 2,078.91 s end-to-end). The 098/028 manifest's 1800 stays historical.
+      MANAGED_BATCH__JOB_TIMEOUT_SECONDS: "2400"
 
   nginx:
     environment:
