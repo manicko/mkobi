@@ -1,0 +1,122 @@
+id: '141'
+title: Measure full B07 publication under a finite diagnostic deadline
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+type: verification
+status: pending
+priority: high
+depends_on: ['138', '140']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Full-run review on 2b1b4453
+evidence: .ai/tmp/codex-b07-2b1b4453/publication-stop-proof.json
+diagnostic_authorization:
+  candidate_revision: '2b1b4453'
+  operating_bounds: .ai/plans/codex/29-theiss-b07-approved-bounds.json
+  inventory_authorization: .ai/tmp/codex-129-19038507-135/sizing/codex-retry-authorization/authorization.json
+  installed_evidence: .ai/tmp/codex-b07-2b1b4453/installed/installed-release.json
+  installed_sha256: '8e81397535819bad3473b388fb114c171797f77168e46669cb55d8ca0a89b186'
+  role_parity_evidence: .ai/tmp/codex-b07-2b1b4453/parity-final/role-parity.json
+  role_parity_sha256: 'b21b299e52d82c938ca5efbf7c1e8249b1070d1b8577a59c5acd1c2a5a984b19'
+  managed_deadline_seconds: 2400
+description: Candidate 2b1b4453 reached the 1800-second deadline after 6533306 of the expected 7112420 aggregate rows had been written inside the rolled-back transaction. Measure completion before changing the production deadline.
+verification_steps:
+  - Use the installed and parity records for candidate 2b1b4453 and the existing authorized 35-file inventory. Rehash the inputs. Use a fresh disposable project with separate database and staging. Keep the approved CPU, memory, ingress, row and byte settings and the shipped images.
+  - For this measurement only, supply a 2400-second MANAGED_BATCH__JOB_TIMEOUT_SECONDS to both app and worker using a scratch override. Keep the existing RQ grace and bound the observer to 2600 seconds. Run one fresh dashboard and one finalize through the public API. Keep inputs and credentials private.
+  - Record transfer, preparation and publication durations, cumulative completed storage calls and their maximum size, terminal status, revision and exact committed counts. Check coverage diagnostics. If any stop occurs, record its phase and cause without retrying the writes.
+pass_criteria:
+  - All 35 files publish exactly one revision. Reconcile 7112420 aggregate rows, the existing 047 source counts and the exact input hashes. Keep the result sanitized and verify teardown.
+  - Supply a measured basis for Codex to approve a finite operating timeout. The diagnostic deadline is not a production limit and does not itself close G-REAL-DATA.
+failure_action: Report the exact stop and clean up the diagnostic project. Do not deploy or change the approved overlay.
+
+# Appended 2026-11-17 by DeepSeek V4.1 Flash (implementor) -- 141 run outcome.
+# The original task text above is preserved unchanged.
+verification_outcome:
+  outcome: passed
+  gate: G-REAL-DATA
+  gate_state: measured_pending_codex_decision
+  attributed_to: implementor (DeepSeek V4.1 Flash), 141 on candidate 2b1b4453
+  recorded_at: '2026-11-17T09:30:00Z'
+  candidate:
+    revision: 2b1b4453
+    wheel_sha256: ce7551a32f2f08506d549dbc78d8a63d890ea5d09f617d78984b0c3ab515da63
+    worker_image: mkobi/b07-review@sha256:4b270c67deefff9ba1737b94b82bcb964f80f2740bf156b72f3490ee01ede256
+    edge_image: mkobi/b07-edge@sha256:85f67a1f469a41afc95cfbe7fb40e18b5e3516e4ac53f03f99ad151ed4607d62
+    source_mount: none
+    pre_fix_139: true
+  envelope:
+    managed_deadline_seconds: 2400
+    rq_job_timeout_seconds: 2460
+    rq_monitor_kill_seconds: 2520
+    observer_bound_seconds: 2600
+    cpu_quota: 4.0
+    worker_memory_bytes: 5368709120
+    worker_memory_swap_bytes: 5368709120
+    diagnostic_not_production: true
+  terminal:
+    status: completed
+    published_revision: 1
+    uploaded_members: 35
+    prepared_members: 35
+    progress: 100
+    member_statuses: 'completed: 35'
+    cleanup_status: failed
+    cleanup_error: 'FILE_PROCESSING_ERROR: Bounded cleanup pass is incomplete; cleanup will retry'
+    cleanup_note: >-
+      Post-publication staging cleanup is a bounded pass that reports incomplete and
+      retries; it does not affect the committed publication.
+  durations_seconds:
+    finalize_to_all_members_prepared: 541.38
+    finalize_to_first_store_flush: 553.91
+    publication_store_span: 1519.0
+    finalize_to_publication_complete: 2078.91
+    worker_job_total: 2061.0
+    transfer_seconds: null
+    transfer_note: >-
+      The client transfer wall-clock was lost: the driver JWT expired during the long poll,
+      so its own file was never written. All 35 uploads succeeded before finalize
+      (uploaded_members 35), so transfer did not fail; only its duration is unrecorded.
+      Not re-run, per the task's no-retry instruction.
+  storage:
+    completed_storage_calls: 893
+    largest_completed_write_rows: 8000
+    writes_exceeding_8000: 0
+    sum_of_flushed_rows: 7112420
+    method: counted from worker 'Upserted N aggregates' log lines; sum equals committed rows
+  reconciliation:
+    aggregate_rows: 7112420
+    aggregate_rows_match: true
+    source_rows: 3421233
+    eligible_rows: 2152877
+    excluded_rows: 1268356
+    eligible_plus_excluded_equals_source: true
+    published_exactly_one_revision: true
+    inputs_reverified: true
+    ordered_contents_sha256: d8340def9050137b938578cf8de31f310580e81a12eb1e47465a3b7304984564
+    ordered_inputs_sha256: 57f903b8dcb6beb5e1897e674da327dd59076fa6fa73a1dd1664eb2bc5a043c1
+  coverage_diagnostics:
+    members_with_diagnostics: 6
+    affected_rows_sum: 12289
+    blank_cells_sum: 34523
+    headers: ["QuantitySum", "RtgPerSum", "SalesRtgPerSum", "StandRtgPerSum", "StandSalesRtgPerSum"]
+    details_truncated_any: true
+    note: >-
+      Blanks are diagnostics only; eligible + excluded == source is unaffected.
+  measured_basis_for_operating_timeout:
+    preparation_seconds: 541.38
+    publication_seconds: 1537.53
+    total_finalize_to_complete_seconds: 2078.91
+  evidence:
+    path: .ai/tmp/codex-b07-2b1b4453/publication-141/publication-evidence.json
+    sha256: fc50cac487dd2440db34ecbabaa41416afd199eb920d648547aa8d07afa564b4
+    sanitized: true
+    prior_stop_proof_preserved: true
+  cleanup:
+    project: mkobi-b07-141
+    containers_remaining: 0
+    volumes_remaining: 0
+    networks_remaining: 0
+    other_projects_untouched: true
+    secrets_env_deleted: true
+  consumer_note: >-
+    Supply this as the measured basis for a finite operating timeout. The 2400 s diagnostic
+    deadline is not a production limit and does not close G-REAL-DATA.
