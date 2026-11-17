@@ -481,8 +481,34 @@ async def run_ingestion_batch(
                 for member in await repo.members(batch_id, db):
                     if member.status == MemberState.PREPARING:
                         await repo.record_member_failure(claim, member.id, failure, db)
-                await repo.fail(observation(batch), failure, db)
-                await db.commit()
+                # The publication transaction renews the lease in-session, and
+                # its rollback discarded those renewals: the committed lease may
+                # already be expired here. Settle the failure for the exact
+                # observed claim instead of the live-lease ``fail`` CAS, so a
+                # controlled deadline always leaves a terminal error.
+                #
+                # A lost claim (``INVALID_TRANSITION`` -- the lease expired while
+                # the commit was in flight, so nothing was published) is left to
+                # the reconciler, which redelivers it under a new generation; that
+                # fallback must keep working.
+                if (
+                    isinstance(exc, AppException)
+                    and exc.code == ErrorCode.INVALID_TRANSITION
+                ):
+                    await repo.fail(observation(batch), failure, db)
+                    await db.commit()
+                else:
+                    settled = await repo.settle_deadline_failure(
+                        observation(batch), failure, db
+                    )
+                    await db.commit()
+                    if not settled:
+                        logger.warning(
+                            "Managed batch settlement lost ownership: batch_id=%s "
+                            "generation=%s",
+                            batch_id,
+                            generation,
+                        )
         if isinstance(exc, asyncio.CancelledError):
             raise
     finally:

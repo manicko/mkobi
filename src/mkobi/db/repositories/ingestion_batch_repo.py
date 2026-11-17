@@ -531,6 +531,48 @@ class IngestionBatchRepository(IIngestionBatchRepository):
         # locators and member diagnostics for cleanup and historical progress.
         return batch is not None
 
+    async def settle_deadline_failure(
+        self, observation: RecoveryObservation, failure: BatchFailure, db: AsyncSession
+    ) -> bool:
+        """Record a deadline failure for the exact observed claim, expired or not.
+
+        The publication transaction renews the lease in-session, so a rollback
+        discards those renewals and the committed lease can already be in the
+        past when the worker tries to write the failure. ``_terminal`` requires
+        a live lease, so that settlement would match zero rows and the batch
+        would stay ``preparing`` with no error until recovery happened to notice.
+
+        This is a deliberately narrow sibling instead of a change to ``_claim``
+        or ``_terminal``: it relaxes *only* the lease-liveness predicate, and only
+        for the single row that is still the exact observed claim -- same id,
+        generation, non-terminal status, owner token and the exact observed
+        (possibly expired) ``lease_deadline`` -- while the batch lifetime has not
+        expired. It writes the terminal status and error and nothing else: no
+        renewal, no publication output, and no revival of the claim. If recovery
+        already advanced the generation or a terminal writer won, the CAS matches
+        nothing and returns ``False`` so the winner is left intact.
+        """
+        predicate = and_(
+            Batch.id == observation.batch_id,
+            Batch.generation == observation.generation,
+            Batch.status == observation.status,
+            Batch.execution_token == observation.token,
+            Batch.lease_deadline == observation.lease_deadline,
+            Batch.status.not_in(TERMINAL),
+            Batch.status.in_(EXECUTING),
+            Batch.expires_at > func.clock_timestamp(),
+        )
+        batch = await self._change(
+            db,
+            predicate,
+            status=State.FAILED,
+            error=failure.model_dump(mode="json"),
+            finished_at=func.clock_timestamp(),
+            execution_token=None,
+            lease_deadline=None,
+        )
+        return batch is not None
+
     async def revoke_and_redeliver(
         self,
         observation: RecoveryObservation,

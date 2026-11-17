@@ -14,7 +14,9 @@ files:
     targets: [_ensure_batch_delivery]
   - path: src/mkobi/workers/ingestion_batch_worker.py
     targets: [run_ingestion_batch]
+  - path: src/mkobi/db/repositories/ingestion_batch_repo.py
   - path: tests/test_task_queue.py
+  - path: tests/dashboard_packages/test_batch_publication.py
 changes:
   - Keep the managed execution deadline and add one finite 60-second RQ grace beyond it at the shared managed delivery seam. Initial delivery and redelivery must apply the same rule.
   - On a controlled deadline, stop publication, roll back before committing failure for the still-owned generation, and preserve the existing hard-kill reconciliation fallback. Do not revive an expired lease or allow a stale generation to publish.
@@ -24,3 +26,22 @@ acceptance_criteria:
 out_of_scope:
   - Changing B07 work limits, optimizing the publication writer or using real source inputs.
 handoff: Codex verifies clean terminal handling and generation ownership on the next B07 candidate.
+
+prior_codex_review:
+  verdict: accepted
+  revision: '319c5b32'
+  implementation: '3430b58c'
+  focused_suite: .ai/tmp/codex-136-139-tests.log
+  live_evidence: .ai/tmp/codex-b07-review-319c5b32/139-hard-rq.json
+  verification: Actual RQ monitor force-killed the non-cooperative fixture at 150.041 s. Its alarm was 62 s, threshold 122 s and monitor interval 30 s. Focused tests covered controlled rollback and terminal status.
+
+
+codex_review:
+  verdict: reopened
+  revision: '2b1b4453'
+  evidence: .ai/tmp/codex-b07-2b1b4453/publication-stop-proof.json
+  finding: The cooperative timeout now precedes RQ and rolls back the publication transaction. Rollback removes the in-transaction lease renewals. The committed lease has expired, so the existing failure CAS refuses and the API still reports preparing with no error or revision. The short controlled test leaves its committed lease live.
+  required_revision:
+    - Keep the RQ grace and the existing global lease policy. Add a dedicated post-rollback failure settlement for the unchanged generation, token and observed committed lease. Permit recording failure for that expired claim only while the same identity and non-terminal status still hold and the batch lifetime has not expired.
+    - Use one CAS in a new bounded transaction after rollback. Do not renew the claim or grant an expired owner any successful write. If recovery or expiry already won, leave its result intact and record that settlement lost ownership.
+    - Reproduce with real PostgreSQL under a deliberately short lease. Renew inside the long publishing transaction, roll it back after the committed lease expires, and assert that public status reads FAILED with an error and no new revision. Show the red baseline. Also prove the old worker cannot overwrite a concurrent recovery winner or a terminal batch.

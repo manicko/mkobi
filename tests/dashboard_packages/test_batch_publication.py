@@ -10,7 +10,7 @@ from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.repositories.dashboard_filter_values_repo import (
     DashboardFilterValuesRepository,
 )
-from mkobi.models.enums import FileExtensionEnum, IngestionBatchStatus as State
+from mkobi.models.enums import ErrorCode, FileExtensionEnum, IngestionBatchStatus as State
 from mkobi.models.ingestion_batch import BatchCreateRequest, BatchInput
 from mkobi.services.ingestion_batch_service import IngestionBatchService
 from mkobi.services.managed_dashboard_guard import (
@@ -1097,3 +1097,135 @@ async def test_publication_splits_a_multi_ceiling_part_without_graph_spanning(
     assert max(count for count, _graph in calls) <= ceiling
     _assert_single_graph_per_write(calls)
     assert len(written) == len(set(written)) == total
+
+
+async def _expired_claim_case(managed_case, monkeypatch):
+    """Publish once, then arm a deadline whose rollback leaves an expired lease.
+
+    The publication transaction renews the lease in-session and holds the batch
+    row, so the heartbeat's separate-session renewal blocks on that row and hits
+    the one-second statement timeout. No renewal commits while the publication
+    is open; when the deadline cancels and the publication rolls back, the
+    committed lease reverts to a value that has already expired.
+    """
+    import asyncio
+
+    from mkobi.workers import ingestion_batch_worker as worker
+
+    maker, _service, _activated, config = managed_case
+    await run(managed_case, await admit(managed_case, [[source_row()]]))
+    before = await snapshot(managed_case)
+    config.managed_batch = config.managed_batch.model_copy(update={
+        "job_timeout_seconds": 4,
+        "db_statement_timeout_seconds": 1,
+        "db_lock_timeout_seconds": 1,
+        "lease_safety_margin_seconds": 1,
+        "heartbeat_seconds": 1,
+        "execution_lease_seconds": 3,
+    })
+    original = worker.StorageManager.save_aggregates
+    writes = {"count": 0}
+
+    async def slow(store, *args, **kwargs):
+        writes["count"] += 1
+        # Longer than the lease, so the committed lease expires while this
+        # write holds the publication transaction open.
+        await asyncio.sleep(5)
+        return await original(store, *args, **kwargs)
+
+    monkeypatch.setattr(worker.StorageManager, "save_aggregates", slow)
+    batch = await admit(managed_case, [[source_row(researchDate="2025-01-01")]])
+    result = await asyncio.wait_for(run(managed_case, batch), timeout=90)
+    return maker, batch, result, before, writes
+
+
+async def test_deadline_failure_settles_an_expired_claim(managed_case, monkeypatch):
+    """A deadline failure is recorded even when the committed lease expired.
+
+    The in-transaction renewals are discarded by the publication rollback, so
+    the committed lease is already past when the failure is written. The
+    settlement CAS must still record ``failed`` for the exact observed claim,
+    because recovery would otherwise be the only thing that ever ends the batch.
+    """
+    from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+
+    maker, batch, result, before, writes = await _expired_claim_case(
+        managed_case, monkeypatch
+    )
+
+    assert writes["count"] > 0, "the deadline never reached the publication writer"
+    assert result.status == State.FAILED
+    assert result.error is not None and result.error.code
+    assert result.result is None and result.progress < 100
+    assert await snapshot(managed_case) == before, "the prior revision changed"
+    async with maker() as db:
+        current = await IngestionBatchRepository().get(batch.id, db)
+        assert current.generation == batch.generation
+        assert current.execution_token is None
+        assert current.lease_deadline is None
+
+
+async def test_settlement_cannot_overwrite_a_recovery_winner(managed_case, monkeypatch):
+    """The old worker cannot overwrite a recovery that already advanced the batch."""
+    from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+    from mkobi.models.ingestion_batch import BatchFailure
+    from mkobi.services.ingestion_batch_reconciliation import IngestionBatchReconciler
+    from mkobi.workers.ingestion_batch_worker import observation
+
+    maker, batch, _result, _before, _writes = await _expired_claim_case(
+        managed_case, monkeypatch
+    )
+    _maker, _service, activated, config = managed_case
+
+    async def deliver(*args):
+        return None
+
+    monkeypatch.setattr(
+        "mkobi.services.ingestion_batch_reconciliation.ensure_batch_delivery", deliver
+    )
+    async with maker() as db:
+        stale = await IngestionBatchRepository().get(batch.id, db)
+    await IngestionBatchReconciler(config).recover(stale, maker)
+    async with maker() as db:
+        winner = await IngestionBatchRepository().get(batch.id, db)
+        won = await IngestionBatchRepository().settle_deadline_failure(
+            observation(stale), BatchFailure(code=ErrorCode.PROCESSING_FAILED, detail="late"), db,
+        )
+        await db.commit()
+    assert won is False, "the settlement overwrote the recovery winner"
+    async with maker() as db:
+        after = await IngestionBatchRepository().get(batch.id, db)
+        assert after.generation == winner.generation
+        assert after.status == winner.status
+
+
+async def test_settlement_cannot_overwrite_a_terminal_batch(managed_case, monkeypatch):
+    """A terminal batch keeps its winner's status and error.
+
+    The worker always settles the expired claim first, so by the time a late
+    settlement arrives the batch is already terminal. The CAS must refuse it and
+    leave the recorded failure untouched.
+    """
+    from mkobi.db.repositories.ingestion_batch_repo import IngestionBatchRepository
+    from mkobi.models.ingestion_batch import BatchFailure
+    from mkobi.workers.ingestion_batch_worker import observation
+
+    maker, batch, result, _before, _writes = await _expired_claim_case(
+        managed_case, monkeypatch
+    )
+    assert result.status == State.FAILED
+    async with maker() as db:
+        stale = await IngestionBatchRepository().get(batch.id, db)
+        winner = stale.error
+        won = await IngestionBatchRepository().settle_deadline_failure(
+            observation(stale),
+            BatchFailure(code=ErrorCode.PROCESSING_FAILED, detail="again"),
+            db,
+        )
+        await db.commit()
+    assert won is False, "the settlement overwrote a terminal batch"
+    async with maker() as db:
+        after = await IngestionBatchRepository().get(batch.id, db)
+        assert after.status == State.FAILED
+        assert after.error == winner
+        assert after.generation == stale.generation
