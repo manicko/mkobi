@@ -882,3 +882,34 @@ Open follow-ups, each with an owner:
    long poll; all 35 uploads provably completed before finalize. Owner: `G-REAL-DATA`.
 
 — Tech Lead
+
+### 2026-11-17 — 139 (r3), 142–145 DONE (deadline, window, refresh)
+
+| Task | Commit | What landed |
+|---|---|---|
+| 139 r3 | `f47ae37f` | The expired-claim settlement is gated on the **owned** `asyncio.timeout` scope or the monotonic deadline. Unrelated errors and external cancellation keep the live-lease `fail` + reconciler; cancellation propagates. The recovery-winner test now starts from an expired executing lease and proves `generation == G+1` before the CAS refusal; terminal and expired-lifetime fences and the public-status `FAILED` are covered |
+| 142 | `4f0a3931` | `MANAGED_BATCH__JOB_TIMEOUT_SECONDS` 1800 → **2400** on app and rq-worker only. The 098/028 sizing manifest stays byte-identical (`0dd51b11…`) as history; the render shows both roles 2400 and RQ 2460 / monitor 2520 |
+| 143 | `cc35b6d4` | `BatchStatus.observation_window_seconds = job_timeout_seconds + 300` (B07: **2700**), optional and `gt=0`, on every write response and GET; the hand-maintained TS mirror updated. No OpenAPI→TS codegen exists — documented deviation |
+| 144 | `68c084d2` | Only the status GET opts out of `skipAuthRefresh`; the existing interceptor refreshes once and replays exactly one GET, preserving authority and abort. All mutations keep no-refresh/no-replay |
+| 145 | `e8eae13b` | The advertised window is frozen on the first healthy read (legacy 900 s when absent/invalid, clamp 60 min); 2 s cadence for 60 s then 15 s; the frozen window and 300-read cap gate healthy **and** transient polling without rebasing. A 2700 s / 35-minute import renders terminal with one finalize and no Refresh |
+| — | `a66626e9` | Comment records why the 2700 s client window deliberately outlives the 2520 s broker kill |
+
+Validator verdict: **ship all five**, 0 blockers. Gates: backend selection **81 passed**; `fe-test` **77 files / 1355 passed**; `ruff` clean; `mypy src/` 0 errors (144 files); `fe-lint` and `tsc -b` clean.
+
+Decisions and residuals:
+
+1. **The client window intentionally exceeds the broker ceiling.** 2700 s advertised vs
+   2520 s effective kill (2400 + 60 grace + 60 monitor). The surplus keeps a slow status
+   read observable while the server rolls back and records the terminal settlement.
+2. **The 300-read cap is a ceiling, not a reachable stop.** Under the 60-minute clamp the
+   elapsed window binds first (≈240–267 polls); the test now asserts the cap is never
+   exceeded rather than that polling stops at read 300.
+3. **No TypeScript codegen exists.** The response-model mirror is hand-maintained; only
+   StrEnum families have a parity test, so a future field can drift silently. A mirror
+   parity guard is a worthwhile follow-up.
+4. **The reconciler still uses the live-lease `repo.fail`** (`ingestion_batch_reconciliation.py`)
+   and can silently refuse a lapsed candidate's failure. It must move onto
+   `settle_deadline_failure` before the next recovery-path change. Owner: next recovery task.
+5. **DONE yamls keep `status: pending`** by process.
+
+— Tech Lead
