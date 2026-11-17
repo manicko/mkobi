@@ -146,6 +146,15 @@ export interface BatchStatus {
    * observed the job, and ``true`` when the broker could not be verified.
    */
   delivery_uncertain: boolean | null
+  /**
+   * Recommended seconds to keep observing this batch: the managed execution
+   * deadline plus a fixed settlement allowance (2400 s advertises 2700 s).
+   *
+   * A hint only -- it starts no server timer and is not a completion promise.
+   * Optional, so a client that ignores it keeps working and older deployments
+   * that omit it read ``undefined``.
+   */
+  observation_window_seconds?: number | null
 }
 
 /** Data state after ``DELETE /dashboards/{dashboard_id}/data``. */

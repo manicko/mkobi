@@ -426,3 +426,97 @@ async def test_cancelled_admission_rolls_back_owned_transaction_and_lock(managed
         assert await observer.get(IngestionBatch, identities[0]) is None
         assert await observer.scalar(text("SELECT pg_try_advisory_xact_lock(:key)"),
             {"key": dashboard_rebuild_lock_key(activated.dashboard_id)})
+
+
+async def _admit_through_api(client, base, *, compressed=False):
+    """Create and upload one member through the ASGI routes."""
+    extension = "csv.gz" if compressed else "csv"
+    created = await client.post(
+        base + "/ingestion-batches",
+        json={"members": [{"filename": "small." + extension, "extension": extension}]},
+    )
+    assert created.status_code == 201, created.text
+    value = created.json()
+    batch = base + "/ingestion-batches/" + value["id"]
+    member = batch + "/members/" + value["members"][0]["id"]
+    payload = input_bytes([source_row()])
+    uploaded = await client.put(
+        member,
+        files={
+            "file": (
+                "upload.csv",
+                gzip.compress(payload) if compressed else payload,
+                "text/csv",
+            )
+        },
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    return created.json(), batch, member, uploaded.json()
+
+
+@pytest.mark.parametrize(
+    ("timeout_seconds", "advertised"),
+    [(2400, 2700), (1800, 2100), (900, 1200)],
+)
+async def test_status_advertises_the_observation_window(
+    api_case, timeout_seconds, advertised
+):
+    """Every status response advertises the managed deadline plus the allowance.
+
+    The value is deployment-derived, so one deployment reports one number on the
+    create, upload, finalize, cancel and GET responses that share the status
+    projection.
+    """
+    client, base, case = api_case
+    config = case[3]
+    config.managed_batch = config.managed_batch.model_copy(
+        update={"job_timeout_seconds": timeout_seconds}
+    )
+    created, batch, member, uploaded = await _admit_through_api(client, base)
+
+    finalized = await client.post(batch + "/finalize")
+    assert finalized.status_code == 202, finalized.text
+    fetched = await client.get(batch)
+    cancelled = await client.post(batch + "/cancel")
+
+    for response in (
+        created, uploaded, finalized.json(), fetched.json(), cancelled.json(),
+    ):
+        assert response["observation_window_seconds"] == advertised
+    assert fetched.status_code == 200 and cancelled.status_code == 200
+
+
+def test_observation_window_is_optional_and_positive():
+    """The field is optional and rejects a non-positive window."""
+    from pydantic import ValidationError
+
+    from mkobi.models.ingestion_batch import (
+        OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS,
+        BatchStatus,
+    )
+
+    field = BatchStatus.model_fields["observation_window_seconds"]
+    assert not field.is_required() and field.default is None
+    assert OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS == 300
+
+    base = {
+        "id": uuid4(), "dashboard_id": uuid4(), "generation": 0,
+        "status": "queued", "members": (), "uploaded_members": 0,
+        "prepared_members": 0, "progress": 0, "cleanup_status": "pending",
+    }
+    assert BatchStatus(**base).observation_window_seconds is None
+    accepted = BatchStatus(**base, observation_window_seconds=2700)
+    assert accepted.observation_window_seconds == 2700
+    for rejected in (0, -1):
+        with pytest.raises(ValidationError):
+            BatchStatus(**base, observation_window_seconds=rejected)
+
+
+def test_openapi_exposes_the_observation_window_on_batch_status():
+    """The generated schema declares the optional field on BatchStatus."""
+    from mkobi.main import app
+
+    schema = app.openapi()
+    status_schema = schema["components"]["schemas"]["BatchStatus"]
+    assert "observation_window_seconds" in status_schema["properties"]
+    assert "observation_window_seconds" not in status_schema.get("required", [])

@@ -105,6 +105,16 @@ BLANK_SAMPLES_MAX = 3
 #: with an ellipsis so the response stays bounded whatever the source declares.
 BLANK_HEADER_MAX_LENGTH = 120
 
+#: Seconds a client should keep observing a managed batch beyond the managed
+#: execution allowance, covering queue wait and deadline settlement.
+#:
+#: ``BatchStatus.observation_window_seconds`` is the managed deadline plus this
+#: allowance, so a 2400-second deployment advertises 2700. It is a recommendation
+#: for the observer: it starts no server timer and promises no completion. It
+#: lives here, beside the other named bounds, so the policy is independent of the
+#: dashboard package, the import source and the endpoint.
+OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS = 300
+
 
 def bounded_header(value: str) -> str:
     """One single-line, bounded header label."""
@@ -473,6 +483,11 @@ class BatchStatus(BatchContract):
     error: BatchFailure | None = None
     result: BatchPublicationResult | None = None
     delivery_uncertain: bool | None = None
+    #: Recommended seconds to keep observing this batch: the managed execution
+    #: deadline plus :data:`OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS`. A hint for
+    #: the client only -- it starts no server timer and is not a completion
+    #: promise. Optional so an older or partial projection stays valid.
+    observation_window_seconds: int | None = Field(default=None, gt=0)
 
 
 class BatchClearResult(BatchContract):

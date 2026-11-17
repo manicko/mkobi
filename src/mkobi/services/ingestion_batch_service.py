@@ -42,6 +42,7 @@ from mkobi.models.enums import (
     PackageDataStatus,
 )
 from mkobi.models.ingestion_batch import (
+    OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS,
     BatchAdmission,
     BatchClearResult,
     BatchCreateRequest,
@@ -300,6 +301,13 @@ class IngestionBatchService(IIngestionBatchService):
             result=BatchPublicationResult.model_validate(batch.result)
             if batch.result
             else None,
+            # The managed deadline plus the named settlement allowance, so an
+            # observer keeps watching through queue wait and a timeout
+            # settlement. A recommendation only: no timer starts here.
+            observation_window_seconds=(
+                self.config.managed_batch.job_timeout_seconds
+                + OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS
+            ),
         )
         await db.commit()
         return payload

@@ -1,0 +1,17 @@
+id: '143'
+title: Expose the managed import observation window in batch status
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['141']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Full browser observation
+files:
+  - path: src/mkobi/models/ingestion_batch.py
+  - path: src/mkobi/services/ingestion_batch_service.py
+changes:
+  - Add observation_window_seconds to the shared BatchStatus contract as a positive, backward-compatible optional response field. Populate it in the common status projection from ManagedBatchSettings.job_timeout_seconds plus a named 300-second allowance for queue and settlement. The field recommends an observation duration, starts no timer on the server, and is not a completion promise.
+  - Update the existing OpenAPI and generated TypeScript contract using the repository's generation commands. Keep the policy independent of dashboard package, import source and endpoint.
+acceptance_criteria:
+  - Use public API status responses to prove a deployment with a 2400-second execution allowance advertises 2700 seconds and a second configuration advertises its corresponding value. The field is present consistently on write responses that use the shared status projection and on GET. Existing clients can ignore it.
