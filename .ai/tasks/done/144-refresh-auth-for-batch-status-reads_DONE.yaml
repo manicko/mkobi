@@ -1,0 +1,16 @@
+id: '144'
+title: Refresh expired credentials for managed batch status reads
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['141']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Full browser observation
+files:
+  - path: frontend/src/features/upload/api/ingestionBatchApi.ts
+  - path: frontend/src/features/upload/api/__tests__/ingestionBatchApi.test.ts
+changes:
+  - Let the existing Axios session refresh path handle a 401 for the status GET only. Preserve the captured authority and abort signal. All batch mutations keep their existing no-refresh and no-replay request policy.
+acceptance_criteria:
+  - Exercise the real interceptor with a 401, successful refresh and one status GET replay. Failed refresh, abort, and a session authority change refuse the stale read. Prove no mutation replays and no second refresh loop occurs.

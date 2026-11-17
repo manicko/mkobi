@@ -12,9 +12,11 @@
  * - Each call captures the session authority revision before dispatch and
  *   passes it as ``authSessionRevision``; the shared request interceptor
  *   rejects a call whose authority already moved.
- * - ``skipAuthRefresh`` makes a 401 terminal for these calls. A mutation that
+ * - ``skipAuthRefresh`` makes a 401 terminal for the six writes. A mutation that
  *   may already have been accepted by the producer must never be replayed
- *   behind the caller's back, and there is no retry or queue here at all.
+ *   behind the caller's back, and there is no retry or queue here at all. The
+ *   status GET is the one exception: it is idempotent, so it opts into the
+ *   shared session refresh and at most one replay of the same read.
  * - ``skipErrorToast`` leaves error surfacing to the caller, which classifies
  *   failures through the shared RFC 9457 ``extractApiError`` path.
  * - ``timeout`` follows the shared timing contract: 10 s for status reads,
@@ -133,6 +135,8 @@ function requestConfig(
     signal: options.signal,
     timeout,
     authSessionRevision: options.sessionRevision,
+    // A write may already have been accepted, so any 401 answers it terminally:
+    // replaying it could accept the same member or publication twice.
     skipAuthRefresh: true,
     skipErrorToast: true,
   }
@@ -217,7 +221,14 @@ export async function getBatchStatus(
   return dispatch(options.sessionRevision, async () => {
     const { data } = await axiosInstance.get<BatchStatus>(
       ingestionBatchPath(dashboardId, batchId),
-      requestConfig(options, INGESTION_READ_TIMEOUT_MS),
+      {
+        ...requestConfig(options, INGESTION_READ_TIMEOUT_MS),
+        // The read is idempotent, so an expired credential may be refreshed by
+        // the shared session path and the SAME request replayed once. Only this
+        // read opts in: a refreshed read moves no batch state, and the captured
+        // authority and abort signal ride along on the replay.
+        skipAuthRefresh: false,
+      },
     )
     return data
   })

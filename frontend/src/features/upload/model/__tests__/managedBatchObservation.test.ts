@@ -462,6 +462,36 @@ describe('admission hands off to bounded observation', { timeout: SUITE_TIMEOUT_
     expect(api.calls).toHaveLength(ADMISSION_TRANSPORT.length + 2)
   })
 
+  it('counts a refreshed read once and never re-arms or replays a write for it', async () => {
+    const admitted = await admittedWith(status({ status: IngestionBatchStatus.QUEUED }))
+    const { lane, api, scheduler } = admitted
+    await settle()
+    // Answer the admission's handoff read so one healthy poll is armed.
+    api.reads[0].answer({ kind: 'resolve', value: status({ status: IngestionBatchStatus.QUEUED }) })
+    await settle()
+    expect(scheduler.delays()).toEqual([POLL])
+    const readsBefore = lane.getSnapshot().observation.reads
+    api.calls.length = 0
+
+    // 144: the status GET now refreshes an expired credential and replays the
+    // SAME read. That replay is one transport retry inside a single `readOnce`,
+    // so it must look like one read to the observation budget.
+    await scheduler.advance(POLL)
+    expect(api.calls).toEqual(['getStatus'])
+    expect(lane.getSnapshot().observation.reads).toBe(readsBefore + 1)
+    api.reads[1].answer({ kind: 'resolve', value: status({ status: IngestionBatchStatus.PREPARING }) })
+    await settle()
+
+    // Still exactly one read per poll: the refresh did not double-poll...
+    expect(api.calls).toEqual(['getStatus'])
+    expect(lane.getSnapshot().observation.reads).toBe(readsBefore + 1)
+    expect(scheduler.delays()).toEqual([POLL])
+    // ...and no write was re-sent to get there.
+    expect(api.calls.filter((call) =>
+      call === 'create' || call === 'upload' || call === 'finalize' || call === 'load'
+    )).toEqual([])
+  })
+
   it('sends no read for an admission that already answered terminal', async () => {
     const admitted = await admittedWith(publishedTerminal())
     const { lane, api, scheduler, started } = admitted

@@ -294,6 +294,30 @@ describe('ingestionBatchApi request contract', () => {
   })
 })
 
+/** The exact status-GET route the read always uses. */
+const STATUS_URL = `/dashboards/${DASHBOARD_ID}/ingestion-batches/${BATCH_ID}`
+
+/**
+ * An adapter that 401s the first `refusals` status reads and then answers 200.
+ *
+ * Every dispatch is recorded, so a case can prove how many HTTP attempts one
+ * client call made and that a replay carried the refreshed credential.
+ */
+function readAdapter(refusals: number) {
+  const attempts: InternalAxiosRequestConfig[] = []
+  const errors: AxiosError[] = []
+  const adapter = vi.fn((config: InternalAxiosRequestConfig) => {
+    attempts.push(config)
+    if (attempts.length <= refusals) {
+      const error = unauthorized(config)
+      errors.push(error)
+      return Promise.reject(error)
+    }
+    return Promise.resolve(response(config, 200, makeStatus()))
+  })
+  return { adapter, attempts, errors }
+}
+
 describe('ingestionBatchApi 401 handling', () => {
   it.each([
     ['create', (revision: number) =>
@@ -302,8 +326,6 @@ describe('ingestionBatchApi 401 handling', () => {
       ingestionBatchApi.uploadMember(DASHBOARD_ID, BATCH_ID, MEMBER_ID, new File(['x'], 'a.csv'), { sessionRevision: revision })],
     ['finalize', (revision: number) =>
       ingestionBatchApi.finalize(DASHBOARD_ID, BATCH_ID, { sessionRevision: revision })],
-    ['getStatus', (revision: number) =>
-      ingestionBatchApi.getStatus(DASHBOARD_ID, BATCH_ID, { sessionRevision: revision })],
     ['load', (revision: number) =>
       ingestionBatchApi.load(DASHBOARD_ID, BATCH_ID, { generation: 1, warning_revision: 0 }, { sessionRevision: revision })],
     ['cancel', (revision: number) =>
@@ -336,6 +358,153 @@ describe('ingestionBatchApi 401 handling', () => {
     expect(config.authSessionRevision).toBe(tokens.getAuthenticatedSessionAuthority().revision)
     expect(typeof config.timeout).toBe('number')
     expect(ingestionBatchApi.classifyError(errors[0]).status).toBe(401)
+  })
+
+  it('hands the status read to the shared refresh path instead of ending it', async () => {
+    const instance = await sharedAxiosInstance()
+    const { registerRefreshHandler } = await import('../../../../shared/api/refreshHandler')
+    const tokens = await import('../../../../shared/auth/tokenStore')
+    const refresh = vi.fn(() => Promise.resolve({ access_token: accessToken(), token_type: 'bearer' }))
+    registerRefreshHandler(refresh)
+    const { adapter, attempts } = readAdapter(1)
+    instance.defaults.adapter = adapter
+    const revision = tokens.beginAuthenticatedSession(accessToken())
+
+    await ingestionBatchApi.getStatus(DASHBOARD_ID, BATCH_ID, { sessionRevision: revision })
+
+    // The read opted in: it is not skipped by the terminal-401 guard.
+    expect(attempts[0].skipAuthRefresh).toBe(false)
+    expect(attempts[0].skipErrorToast).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 144 · the status GET opts into the session refresh; the writes never do.
+//
+// These cases drive the REAL shared interceptor pair and the REAL token store:
+// only the adapter (the wire) and the refresh handler (the credential source)
+// are doubles, so what is proven is the production request path, not a copy.
+// ---------------------------------------------------------------------------
+
+describe('ingestionBatchApi status read refresh', () => {
+  it('refreshes once and replays exactly one status GET after a 401', async () => {
+    const instance = await sharedAxiosInstance()
+    const { registerRefreshHandler } = await import('../../../../shared/api/refreshHandler')
+    const tokens = await import('../../../../shared/auth/tokenStore')
+    const refreshed = accessToken()
+    const refresh = vi.fn(() => Promise.resolve({ access_token: refreshed, token_type: 'bearer' }))
+    registerRefreshHandler(refresh)
+    const { adapter, attempts } = readAdapter(1)
+    instance.defaults.adapter = adapter
+    const revision = tokens.beginAuthenticatedSession(accessToken())
+
+    const status = await ingestionBatchApi.getStatus(DASHBOARD_ID, BATCH_ID, { sessionRevision: revision })
+
+    expect(status).toMatchObject({ id: BATCH_ID, dashboard_id: DASHBOARD_ID })
+    expect(adapter).toHaveBeenCalledTimes(2)
+    expect(refresh).toHaveBeenCalledOnce()
+    // The replay is the same read under the captured authority, carrying the
+    // credential the refresh just installed.
+    const [original, replay] = attempts
+    expect(original.method).toBe('get')
+    expect(replay.method).toBe('get')
+    expect(replay.url).toBe(STATUS_URL)
+    expect(replay.authRefreshAttempted).toBe(true)
+    expect(replay.authSessionRevision).toBe(revision)
+    expect(replay.headers.get('Authorization')).toBe(`Bearer ${refreshed}`)
+    expect(tokens.getToken()).toBe(refreshed)
+  })
+
+  it('refuses the stale read when the refresh itself fails', async () => {
+    const instance = await sharedAxiosInstance()
+    const { registerRefreshHandler } = await import('../../../../shared/api/refreshHandler')
+    const tokens = await import('../../../../shared/auth/tokenStore')
+    const refusal = new Error('refresh refused')
+    const refresh = vi.fn(() => Promise.reject(refusal))
+    registerRefreshHandler(refresh)
+    const { adapter } = readAdapter(99)
+    instance.defaults.adapter = adapter
+    const revision = tokens.beginAuthenticatedSession(accessToken())
+
+    // The shared policy surfaces the refresh failure itself, and the read it
+    // was serving is refused: nothing is replayed and the credential is gone.
+    await expect(ingestionBatchApi.getStatus(DASHBOARD_ID, BATCH_ID, { sessionRevision: revision }))
+      .rejects.toBe(refusal)
+
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(adapter).toHaveBeenCalledOnce()
+    expect(tokens.getToken()).toBeNull()
+  })
+
+  it('refuses the read when the caller aborts while the refresh is in flight', async () => {
+    const instance = await sharedAxiosInstance()
+    const { registerRefreshHandler } = await import('../../../../shared/api/refreshHandler')
+    const tokens = await import('../../../../shared/auth/tokenStore')
+    let settleRefresh!: (token: { access_token: string; token_type: string }) => void
+    const refresh = vi.fn(() => new Promise<{ access_token: string; token_type: string }>((resolve) => {
+      settleRefresh = resolve
+    }))
+    registerRefreshHandler(refresh)
+    const { adapter, attempts } = readAdapter(1)
+    instance.defaults.adapter = adapter
+    const revision = tokens.beginAuthenticatedSession(accessToken())
+    const controller = new AbortController()
+
+    const read = ingestionBatchApi.getStatus(DASHBOARD_ID, BATCH_ID, {
+      sessionRevision: revision, signal: controller.signal,
+    })
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce())
+    controller.abort()
+    settleRefresh({ access_token: accessToken(), token_type: 'bearer' })
+
+    await expect(read).rejects.toThrow()
+    // The abort reached the read: only the first (401) attempt crossed the wire.
+    expect(attempts).toHaveLength(1)
+    expect(attempts[0].signal?.aborted).toBe(true)
+  })
+
+  it('refuses the read when the session authority changed during the refresh', async () => {
+    const instance = await sharedAxiosInstance()
+    const { registerRefreshHandler } = await import('../../../../shared/api/refreshHandler')
+    const tokens = await import('../../../../shared/auth/tokenStore')
+    let settleRefresh!: (token: { access_token: string; token_type: string }) => void
+    const refresh = vi.fn(() => new Promise<{ access_token: string; token_type: string }>((resolve) => {
+      settleRefresh = resolve
+    }))
+    registerRefreshHandler(refresh)
+    const { adapter } = readAdapter(1)
+    instance.defaults.adapter = adapter
+    const revision = tokens.beginAuthenticatedSession(accessToken())
+
+    const read = ingestionBatchApi.getStatus(DASHBOARD_ID, BATCH_ID, { sessionRevision: revision })
+    const refusal = expect(read).rejects.toBeInstanceOf(tokens.AuthSessionSupersededError)
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce())
+    // A new session takes over before the old refresh could publish.
+    tokens.revokeAuthenticatedSession()
+    tokens.beginAuthenticatedSession(accessToken())
+    settleRefresh({ access_token: accessToken(), token_type: 'bearer' })
+    await refusal
+
+    // The stale read never reaches the wire a second time under a new owner.
+    expect(adapter).toHaveBeenCalledOnce()
+  })
+
+  it('stops after one refresh attempt when the replayed read is refused again', async () => {
+    const instance = await sharedAxiosInstance()
+    const { registerRefreshHandler } = await import('../../../../shared/api/refreshHandler')
+    const tokens = await import('../../../../shared/auth/tokenStore')
+    const refresh = vi.fn(() => Promise.resolve({ access_token: accessToken(), token_type: 'bearer' }))
+    registerRefreshHandler(refresh)
+    const { adapter } = readAdapter(99)
+    instance.defaults.adapter = adapter
+    const revision = tokens.beginAuthenticatedSession(accessToken())
+
+    await expect(ingestionBatchApi.getStatus(DASHBOARD_ID, BATCH_ID, { sessionRevision: revision }))
+      .rejects.toThrow('unauthorized')
+
+    // Two dispatches, one refresh: the single-replay guard fences the loop.
+    expect(adapter).toHaveBeenCalledTimes(2)
+    expect(refresh).toHaveBeenCalledOnce()
   })
 })
 
