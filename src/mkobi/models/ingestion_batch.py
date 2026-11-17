@@ -108,11 +108,21 @@ BLANK_HEADER_MAX_LENGTH = 120
 #: Seconds a client should keep observing a managed batch beyond the managed
 #: execution allowance, covering queue wait and deadline settlement.
 #:
-#: ``BatchStatus.observation_window_seconds`` is the managed deadline plus this
-#: allowance, so a 2400-second deployment advertises 2700. It is a recommendation
-#: for the observer: it starts no server timer and promises no completion. It
-#: lives here, beside the other named bounds, so the policy is independent of the
-#: dashboard package, the import source and the endpoint.
+#: ``BatchStatus.observation_window_seconds`` is ``job_timeout_seconds`` plus this
+#: allowance, so the approved 2400-second B07 deployment advertises a 2700-second
+#: client window. That window deliberately outlives the broker: delivery asks RQ
+#: for ``job_timeout_seconds + 60`` (``MANAGED_DELIVERY_GRACE_SECONDS``) = 2460,
+#: and RQ's monitor force-kills the work horse 60 seconds after that, so the
+#: effective kill under B07 is 2400 + 60 + 60 = 2520. The extra ~180 seconds are
+#: intentional, not a mistake and not an instruction for the client to stop at
+#: 2520: after the kill the server still has to roll the publication back and
+#: record the terminal settlement, and a slow status read issued around the kill
+#: keeps observing until that settlement is visible.
+#:
+#: It is a recommendation for the observer: it starts no server timer and
+#: promises no completion. It lives here, beside the other named bounds, so the
+#: policy is independent of the dashboard package, the import source and the
+#: endpoint.
 OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS = 300
 
 
