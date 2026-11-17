@@ -64,11 +64,13 @@ verification_outcome:
     cleanup_note: >-
       Post-publication staging cleanup is a bounded pass that reports incomplete and
       retries; it does not affect the committed publication.
+    cleanup_follow_up_owner: Codex / next B07 task
   durations_seconds:
     finalize_to_all_members_prepared: 541.38
     finalize_to_first_store_flush: 553.91
-    publication_store_span: 1519.0
-    finalize_to_publication_complete: 2078.91
+    publication_store_span_seconds: 1519.0
+    publication_basis_seconds: 1537.53
+    finalize_to_complete_seconds: 2078.91
     worker_job_total: 2061.0
     transfer_seconds: null
     transfer_note: >-
@@ -76,6 +78,7 @@ verification_outcome:
       so its own file was never written. All 35 uploads succeeded before finalize
       (uploaded_members 35), so transfer did not fail; only its duration is unrecorded.
       Not re-run, per the task's no-retry instruction.
+    transfer_follow_up_owner: Codex / G-REAL-DATA
   storage:
     completed_storage_calls: 893
     largest_completed_write_rows: 8000
@@ -102,12 +105,22 @@ verification_outcome:
     note: >-
       Blanks are diagnostics only; eligible + excluded == source is unaffected.
   measured_basis_for_operating_timeout:
+    duration_semantics: >-
+      preparation_seconds + publication_basis_seconds = finalize_to_complete_seconds.
+      publication_store_span_seconds is the first-to-last store flush and is not the
+      basis for the deadline.
     preparation_seconds: 541.38
-    publication_seconds: 1537.53
-    total_finalize_to_complete_seconds: 2078.91
+    publication_store_span_seconds: 1519.0
+    publication_basis_seconds: 1537.53
+    finalize_to_complete_seconds: 2078.91
+    diagnostic_deadline_seconds: 2400
+    margin_seconds: 321.09
+    note: >-
+      Measured on the frozen 2b1b4453 candidate with the 2400 s diagnostic deadline.
+      The diagnostic deadline is not a production limit and does not close G-REAL-DATA.
   evidence:
     path: .ai/tmp/codex-b07-2b1b4453/publication-141/publication-evidence.json
-    sha256: fc50cac487dd2440db34ecbabaa41416afd199eb920d648547aa8d07afa564b4
+    sha256: b80d55b134ba7159bab05bb6c42c5532561ce4f3b89fec3dfe8ce7540460634d
     sanitized: true
     prior_stop_proof_preserved: true
   cleanup:
