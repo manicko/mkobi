@@ -42,7 +42,10 @@ async def test_real_redis_unique_concurrent_delivery_and_explicit_timeout(
     job = Job.fetch(job_id, connection=queue.connection)
     assert job.func_name == task_queue.BATCH_WORKER_FUNCTION
     assert job.args == (str(batch_id), 1) and job.kwargs == {}
-    assert job.timeout == task_queue.managed_delivery_timeout(900) and job.origin == task_queue.DEFAULT_QUEUE_NAME
+    assert (
+        job.timeout == task_queue.managed_delivery_timeout(900)
+        and job.origin == task_queue.DEFAULT_QUEUE_NAME
+    )
     for status, expected in (
         (JobStatus.STARTED, Delivery.RUNNING),
         (JobStatus.FINISHED, Delivery.TERMINAL),
