@@ -10,13 +10,50 @@ from typing import Any, cast
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import raiseload, selectinload
 
 from mkobi.core.logging_config import get_logger
 from mkobi.db.models import access as access_model, dashboard as dashboard_model
 from mkobi.interfaces.repository_interfaces import IDashboardRepository
 
 logger = get_logger(__name__)
+
+#: Dashboard relationships no public metadata read consumes.
+#:
+#: Every one is ``lazy="selectin"`` on the model, so an unadorned entity read
+#: fires a batched select for each. Two of them reach ``aggregated_data`` -- the
+#: dashboard's own, and ``Graph.aggregated_data`` transitively, because loading
+#: ``graphs`` loads ``Graph`` instances whose relationship is also eager -- which
+#: is why a metadata read scaled with stored aggregate volume. They are refused
+#: by name rather than with a wildcard: a wildcard also covers ``layout`` (the one
+#: relationship the detail DTO reads) and no option ordering reliably brings it
+#: back, while naming the refusals keeps the single allowed load explicit.
+_UNUSED_RELATIONSHIPS = (
+    "accesses",
+    "users",
+    "graphs",
+    "aggregated_data",
+    "filters",
+    "processing_config",
+    "processing_logs",
+    "filter_values",
+)
+
+
+def _metadata_only(*, with_layout: bool = False):
+    """Loader options for a dashboard metadata read.
+
+    Refuses every relationship the DTO never reads, so the read is bounded and
+    independent of the aggregate volume, and any accidental access raises an
+    ``InvalidRequestError`` instead of silently loading. ``layout`` is loaded
+    only where the caller needs it: the detail DTO reads scalars plus ``layout``,
+    the list DTOs read scalars only.
+    """
+    options = [raiseload(getattr(dashboard_model.Dashboard, name))
+               for name in _UNUSED_RELATIONSHIPS]
+    if with_layout:
+        options.append(selectinload(dashboard_model.Dashboard.layout))
+    return options
 
 
 class DashboardRepository(IDashboardRepository):
@@ -29,7 +66,10 @@ class DashboardRepository(IDashboardRepository):
     """
 
     async def get(self, id: UUID, db: AsyncSession) -> dashboard_model.Dashboard | None:
-        """Get dashboard by ID.
+        """Get dashboard by ID with its layout and no other relationship.
+
+        The detail DTO reads scalars plus ``layout``; every other relationship is
+        refused, so the read never touches the dashboard's aggregate volume.
 
         Args:
             id: Dashboard identifier (UUID).
@@ -41,7 +81,7 @@ class DashboardRepository(IDashboardRepository):
             result = await db.execute(
                 select(dashboard_model.Dashboard)
                 .where(dashboard_model.Dashboard.id == id)
-                .options(selectinload(dashboard_model.Dashboard.layout))
+                .options(*_metadata_only(with_layout=True))
             )
             dashboard = result.scalar_one_or_none()
             if dashboard:
@@ -80,7 +120,7 @@ class DashboardRepository(IDashboardRepository):
             if is_admin:
                 # Admin bypass: return all dashboards without access check
                 query = select(dashboard_model.Dashboard).options(
-                    selectinload(dashboard_model.Dashboard.layout)
+                    *_metadata_only()
                 )
                 if limit is not None:
                     query = query.offset(skip).limit(limit)
@@ -97,7 +137,7 @@ class DashboardRepository(IDashboardRepository):
                 select(dashboard_model.Dashboard, access_model.DashboardAccess.permission)
                 .join(access_model.DashboardAccess)
                 .where(access_model.DashboardAccess.user_id == user_id)
-                .options(selectinload(dashboard_model.Dashboard.layout))
+                .options(*_metadata_only())
             )
             if limit is not None:
                 query = query.offset(skip).limit(limit)
@@ -234,7 +274,7 @@ class DashboardRepository(IDashboardRepository):
         """
         try:
             query = select(dashboard_model.Dashboard).options(
-                selectinload(dashboard_model.Dashboard.layout)
+                *_metadata_only()
             )
             if limit is not None:
                 query = query.offset(skip).limit(limit)
@@ -267,7 +307,7 @@ class DashboardRepository(IDashboardRepository):
             result = await db.execute(
                 select(dashboard_model.Dashboard)
                 .where(dashboard_model.Dashboard.name == name)
-                .options(selectinload(dashboard_model.Dashboard.layout))
+                .options(*_metadata_only(with_layout=True))
             )
             dashboard = result.scalar_one_or_none()
             if dashboard:

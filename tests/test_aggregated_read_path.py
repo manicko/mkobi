@@ -25,10 +25,13 @@ the ceiling named in that test's docstring.
 import re
 from uuid import UUID, uuid4
 
+import pytest
 from fastapi import status
 from httpx import AsyncClient
+from sqlalchemy import select, update
 
 from mkobi.data.storage.manager import StorageManager
+from mkobi.db.models.dashboard import Dashboard
 from mkobi.db.repositories.access_repo import AccessRepository
 from mkobi.db.repositories.dashboard_repo import DashboardRepository
 from mkobi.models.enums import DashboardPermission
@@ -36,6 +39,7 @@ from mkobi.services.dashboard_service import DashboardService
 from mkobi.services.graph_service import GraphService
 from mkobi.db.repositories.graph_repo import GraphRepository
 from mkobi.models.graph import GraphCreate
+from mkobi.utils.exceptions import AppException
 
 
 async def _setup_dashboard_with_aggregates(
@@ -1001,3 +1005,194 @@ class TestAggregateGraphScoping:
         )
         assert response.status_code == status.HTTP_403_FORBIDDEN
         assert response.json()["code"] != "GRAPH_NOT_FOUND"
+
+
+class TestDashboardMetadataReads:
+    """Public dashboard detail, user-list and admin-list read metadata only.
+
+    Every ``Dashboard`` relationship is ``lazy="selectin"``, so an unadorned
+    entity read cascades into nine batched selects -- including
+    ``Dashboard.aggregated_data`` and, transitively through the loaded ``Graph``
+    entities, ``Graph.aggregated_data``. The defect is structural and scales with
+    the stored aggregate volume, not with the metadata, which is what turned a
+    fresh browser reload of the representative import into a 502.
+
+    These tests pin the fix: each public read issues only the metadata statements
+    it needs, never touches an aggregate or a transitively loaded relationship,
+    and completes under a listener that refuses aggregate selects.
+    """
+
+    #: Statement fragments that name a relationship the DTO never reads.
+    #:
+    #: ``dashboard_access`` is deliberately absent: the access-control check is a
+    #: separate query on the authorization path, not part of the ORM cascade, and
+    #: conflating the two is exactly the measurement error the aggregate read path
+    #: already documents. The cascade reaches it through ``Dashboard.accesses``
+    #: and ``Dashboard.users``, which are covered by ``from users`` and by the
+    #: statement-count assertion.
+    UNRELATED = (
+        "from aggregated_data",
+        "from users",
+        "from graphs",
+        "from processing_logs",
+        "from registration_requests",
+        "from filters",
+        "from filter_values",
+        "from processing_config",
+    )
+
+    async def _service(self, async_db_session, owner_id):
+        """A dashboard with a stored layout, a graph and five aggregate rows.
+
+        The layout is what the detail DTO reads, so it must actually be stored;
+        without it ``dashboard.layout`` is ``None`` and the loader would never be
+        exercised.
+        """
+        from mkobi.db.models.layout import Layout
+        from mkobi.db.repositories.access_repo import AccessRepository
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+        from mkobi.services.dashboard_service import DashboardService
+
+        dashboard_id, _graph_id = await _setup_dashboard_with_aggregates(
+            async_db_session, owner_id, rows=5
+        )
+        layout = Layout(
+            name=f"metadata-layout-{uuid4().hex[:8]}",
+            definition={"grid": [{"w": 12}]},
+        )
+        async_db_session.add(layout)
+        await async_db_session.flush()
+        await async_db_session.execute(
+            update(Dashboard)
+            .where(Dashboard.id == dashboard_id)
+            .values(layout_id=layout.id)
+        )
+        await async_db_session.commit()
+        return dashboard_id, DashboardService(
+            DashboardRepository(), AccessRepository()
+        )
+
+    @staticmethod
+    def _assert_metadata_only(counter: "_StatementCounter") -> None:
+        """No statement reads an aggregate or walks a relationship cascade."""
+        for fragment in TestDashboardMetadataReads.UNRELATED:
+            assert counter.count_matching(fragment) == 0, (
+                f"{fragment!r} in {counter.statements}"
+            )
+
+    async def test_detail_read_issues_two_statements_and_no_aggregate(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """``DashboardRepository.get`` reads the row and its layout, nothing else.
+
+        Before the fix this read issued 12 statements with two aggregate selects;
+        the DTO consumes only scalars plus ``layout``.
+        """
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+
+        dashboard_id, _service = await self._service(async_db_session, test_user["id"])
+        connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(connection) as counter:
+            dashboard = await DashboardRepository().get(dashboard_id, async_db_session)
+
+        assert dashboard is not None
+        self._assert_metadata_only(counter)
+        assert len(counter.statements) == 2
+        assert counter.count_matching("from layouts") == 1
+
+    async def test_detail_dto_carries_the_stored_layout_and_access_still_denied(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """The narrowed read still serves the layout and still denies strangers."""
+
+        dashboard_id, service = await self._service(async_db_session, test_user["id"])
+        stored_layout_id = await async_db_session.scalar(
+            select(Dashboard.layout_id).where(Dashboard.id == dashboard_id)
+        )
+        connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(connection) as counter:
+            detail = await service.get_dashboard(
+                dashboard_id, test_user["id"], async_db_session, user_role="user"
+            )
+        assert detail is not None
+        assert detail.layout is not None
+        assert str(detail.layout.id) == str(stored_layout_id)
+        self._assert_metadata_only(counter)
+
+        with pytest.raises(AppException):
+            await service.get_dashboard(
+                dashboard_id, uuid4(), async_db_session, user_role="user"
+            )
+
+    async def test_user_list_reads_no_aggregate_and_keeps_the_permission(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """``get_by_user`` returns the granted permission without any join walk."""
+
+        dashboard_id, service = await self._service(async_db_session, test_user["id"])
+        connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(connection) as counter:
+            listed = await service.get_user_dashboards(
+                test_user["id"], async_db_session, user_role="user"
+            )
+        self._assert_metadata_only(counter)
+        summary = next(item for item in listed if str(item.id) == str(dashboard_id))
+        assert summary.permission == DashboardPermission.VIEW
+
+        with _StatementCounter(connection) as counter:
+            admin_listed = await service.get_user_dashboards(
+                test_user["id"], async_db_session, user_role="admin"
+            )
+        self._assert_metadata_only(counter)
+        assert any(str(item.id) == str(dashboard_id) for item in admin_listed)
+
+    async def test_admin_list_reads_no_aggregate_and_still_paginates(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """``get_all`` bounds by ``limit``/``skip`` without loading relationships."""
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+
+        await self._service(async_db_session, test_user["id"])
+        connection = (await async_db_session.connection()).sync_connection
+        with _StatementCounter(connection) as counter:
+            page = await DashboardRepository().get_all(
+                async_db_session, limit=1, skip=0
+            )
+        self._assert_metadata_only(counter)
+        assert len(page) == 1
+
+    async def test_refusing_aggregate_listener_lets_the_metadata_routes_complete(
+        self, async_db_session, test_user: dict
+    ) -> None:
+        """A listener that raises on any aggregate select does not fire.
+
+        This is the acceptance criterion in its strongest form: if any metadata
+        read still reached ``aggregated_data`` it would raise here.
+        """
+        from sqlalchemy import event
+        from sqlalchemy.exc import ProgrammingError
+
+        from mkobi.db.repositories.dashboard_repo import DashboardRepository
+
+        dashboard_id, service = await self._service(async_db_session, test_user["id"])
+        connection = (await async_db_session.connection()).sync_connection
+
+        def refuse(conn, cursor, statement, parameters, context, executemany):
+            if "from aggregated_data" in statement.lower():
+                raise ProgrammingError(
+                    "aggregated_data is forbidden on a metadata read", None, None
+                )
+
+        event.listen(connection, "before_cursor_execute", refuse)
+        try:
+            assert await DashboardRepository().get(dashboard_id, async_db_session)
+            await service.get_user_dashboards(
+                test_user["id"], async_db_session, user_role="user"
+            )
+            await DashboardRepository().get_all(async_db_session, limit=5)
+            assert await DashboardRepository().get_by_name(
+                (await DashboardRepository().get(dashboard_id, async_db_session)).name,
+                async_db_session,
+            )
+        finally:
+            event.remove(connection, "before_cursor_execute", refuse)

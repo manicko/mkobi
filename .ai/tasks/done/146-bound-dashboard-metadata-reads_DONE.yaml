@@ -1,0 +1,22 @@
+id: '146'
+title: Bound public dashboard detail and listing reads independently of aggregate volume
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: high
+depends_on: ['137']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Dashboard metadata reload
+description: A fresh browser reload after the representative import received two 502 responses from GET dashboard detail. An independent query listener stopped DashboardRepository.get at its third statement because it selected aggregated_data. A metadata query loading only the required layout executed two statements with zero aggregate reads. The DTO does not include aggregates.
+files:
+  - path: src/mkobi/db/repositories/dashboard_repo.py
+  - path: src/mkobi/services/dashboard_service.py
+  - path: src/mkobi/interfaces/repository_interfaces.py
+changes:
+  - Trace detail, user-list and admin-list DTO construction and their repository callers. Use explicit metadata-only query options for these public reads, loading layout only where the existing DTO requires it and using raiseload for unneeded relationships. Keep authorization, pagination, ordering and response fields unchanged.
+  - Reuse the existing repository reads where all their callers require metadata only. If a shared method has callers that require other relationships, add a narrowly named metadata read and switch the read-only service callers. Preserve mutation and legacy caller contracts and avoid changing global ORM relationship defaults.
+acceptance_criteria:
+  - With real PostgreSQL and retained aggregate rows, exercise the normal public detail, user-list and admin-list routes. Count SQL statements and prove none reads aggregated_data or walks users, graphs or processing-log relationships transitively. Required layout and permission fields remain correct. A query listener that refuses aggregate selects must allow the metadata routes to complete.
+  - Keep unauthorized access, admin access, list pagination and existing dashboard mutation tests passing. Show the failing baseline against 554df565. Supply the exact changed read paths and SQL counts for Codex to repeat through the shipped browser.
+evidence: .ai/tmp/codex-b07-554df565-lf/metadata-proof.json
+handoff: Codex verifies fresh dashboard reload and chart controls after publication. Independent full-size storage evidence can be reused only after verifying unchanged worker, binding, data, limits and persistence paths.
