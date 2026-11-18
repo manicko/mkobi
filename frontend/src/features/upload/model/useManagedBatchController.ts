@@ -75,6 +75,7 @@ import {
   healthyCadenceMs,
   pauseStop,
   transientDelay,
+  withinWindowDelay,
 } from './managedBatchObservationPolicy'
 
 // ---------------------------------------------------------------------------
@@ -1899,6 +1900,16 @@ export function createManagedBatchController(
     if (token !== null && (observation.token !== token || state.disposed || state.revoked)) {
       return refusal('stale_session')
     }
+    // An AUTOMATIC read re-checks the budget at dispatch, before it is counted
+    // and before the GET: a callback that runs late, a coalesced foreground read,
+    // or a re-arm after a stall must not read past the frozen window. A user
+    // admitted foreground read (`token === null`) is not subject to the run
+    // budget — that action stays available after exhaustion.
+    if (token !== null && observation.pollArmed && observationBudgetSpent()) {
+      stopObservation('budget')
+      publish()
+      return refusal('budget')
+    }
     const { operationId } = beginOperation('observing')
     const startedAt = observation.startedAt ?? clock()
     observation.startedAt = startedAt
@@ -1968,16 +1979,15 @@ export function createManagedBatchController(
         return rejection(read.failure.kind, { failure: read.failure })
       }
       // A transient gap may heal on its own, so the status is re-read on the
-      // backoff ladder; the dispatched answer itself is never replayed.
+      // backoff ladder; the dispatched answer itself is never replayed. The rung
+      // is bounded exactly like a healthy cadence, so a retry may not land past
+      // the frozen window.
       observation.signal = 'transient'
       observation.retries += 1
       if (observation.pollArmed) observation.stop = null
-      if (observation.timer !== null) cancelTimeout(observation.timer)
-      observation.timer = scheduleTimeout(() => {
-        if (observation.token !== token) return
-        observation.timer = null
-        void observeRead(token)
-      }, delay)
+      if (!scheduleBoundedRead(token, delay)) {
+        return rejection(read.failure.kind, { failure: read.failure })
+      }
       publish()
       return rejection(read.failure.kind, { failure: read.failure })
     }
@@ -2036,7 +2046,9 @@ export function createManagedBatchController(
    * Whether this run's finite budget is spent.
    *
    * The elapsed arm uses the run's own frozen window and the read arm is the
-   * shared hard cap; neither is ever rebased on a response.
+   * shared hard cap; neither is ever rebased on a response. Before the first
+   * poll has opened the budget (`windowMs === null`) the legacy window applies,
+   * exactly as it did before a window could be advertised.
    */
   function observationBudgetSpent(): boolean {
     const startedAt = observation.startedAt
@@ -2047,13 +2059,49 @@ export function createManagedBatchController(
     })
   }
 
+  /** The frozen window still left, in milliseconds; `0` once it has passed. */
+  function remainingWindowMs(): number {
+    const startedAt = observation.startedAt
+    const window = observation.windowMs ?? OBSERVATION_LIMITS.pollBudgetMs
+    return Math.max(0, window - (startedAt === null ? 0 : clock() - startedAt))
+  }
+
+  /**
+   * Schedule one automatic read, bounded by the frozen window.
+   *
+   * A cadence or backoff rung is a desire, never a permission to read after the
+   * window: the delay is clamped to what is left, and a window with nothing left
+   * stops the run on its budget instead of arming a timer that would land past
+   * it. The dispatch itself re-checks the budget too, so a late callback is
+   * still safe.
+   *
+   * Returns whether a timer was armed.
+   */
+  function scheduleBoundedRead(token: number, wantedDelayMs: number): boolean {
+    if (observation.token !== token) return false
+    const remaining = remainingWindowMs()
+    if (remaining <= 0 || observation.reads >= OBSERVATION_LIMITS.maxPollReads) {
+      stopObservation('budget')
+      publish()
+      return false
+    }
+    if (observation.timer !== null) cancelTimeout(observation.timer)
+    observation.timer = scheduleTimeout(() => {
+      if (observation.token !== token) return
+      observation.timer = null
+      void observeRead(token)
+    }, withinWindowDelay(wantedDelayMs, remaining))
+    return true
+  }
+
   /**
    * Arm one poll only while the finite budget holds, and only while visible.
    *
    * The budget is checked on every arm: the shared 300-read cap and the run's
    * frozen elapsed window (the legacy 15-minute one when the producer advertised
    * nothing usable). The cadence is 2 s for the run's first minute and 15 s
-   * afterwards. Exhausting the budget pauses, never fails.
+   * afterwards, clipped to whatever is left of the window. Exhausting the
+   * budget pauses, never fails.
    */
   function armTimer(token: number): void {
     if (observation.token !== token) return
@@ -2067,20 +2115,22 @@ export function createManagedBatchController(
       publish()
       return
     }
-    if (observation.timer !== null) cancelTimeout(observation.timer)
     const startedAt = observation.startedAt
     const cadence = healthyCadenceMs(startedAt === null ? 0 : clock() - startedAt)
-    observation.timer = scheduleTimeout(() => {
-      if (observation.token !== token) return
-      observation.timer = null
-      void observeRead(token)
-    }, cadence)
+    scheduleBoundedRead(token, cadence)
     publish()
   }
 
   /** The poll timer fired: one read, then re-arm or stop. */
   async function observeRead(token: number): Promise<void> {
     if (!observation.visible || observation.token !== token || state.disposed || state.revoked) return
+    // Re-checked at dispatch, not only when the timer was armed: a callback that
+    // executes after a stall must not read past the frozen window.
+    if (observation.pollArmed && observationBudgetSpent()) {
+      stopObservation('budget')
+      publish()
+      return
+    }
     await readOnce(token)
   }
 

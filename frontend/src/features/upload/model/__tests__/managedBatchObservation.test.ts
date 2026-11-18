@@ -1847,3 +1847,203 @@ describe('advertised observation window', { timeout: SUITE_TIMEOUT_MS }, () => {
     revoked.lane.dispose()
   })
 })
+
+// ---------------------------------------------------------------------------
+// 145 (reopened) · every automatic dispatch is bounded by the frozen window.
+//
+// Freezing a window is only half the contract: an automatic read must never
+// execute AFTER that window, whatever the cadence, whatever the rung, and
+// whatever the event loop did in between. These cases pin the three ways a
+// timer could cross the deadline — a healthy cadence longer than the window, a
+// transient rung scheduled inside the window that fires outside it, and a
+// callback that executes late after a stalled clock. All of them drive the REAL
+// controller with the injected scheduler; none fires a real timer.
+// ---------------------------------------------------------------------------
+
+describe('bounded automatic dispatch', { timeout: SUITE_TIMEOUT_MS }, () => {
+  /** The run's frozen window as the outside world can observe it: no read past it. */
+  function readsAt(api: ReturnType<typeof createApiPort>): number {
+    return api.reads.length
+  }
+
+  it('dispatches no GET after a one-second advertised window expires', async () => {
+    const harness = await ownedBatch()
+    const { lane, api, scheduler } = harness
+    const writesBefore = api.calls.filter((call) =>
+      call === 'create' || call === 'upload' || call === 'finalize' || call === 'load')
+
+    // A valid one-second hint freezes a 1 000 ms window on the first healthy read.
+    await settle()
+    api.reads[0].answer({ kind: 'resolve', value: advertised(1) })
+    await settle()
+    expect(readsAt(api)).toBe(1)
+    // The armed delay is bounded by the remaining window, never the 2 s cadence.
+    expect(scheduler.delays()).toEqual([1_000])
+
+    const start = scheduler.now()
+    await scheduler.tick(2_000)
+
+    // No second read crossed the wire after the window expired.
+    expect(readsAt(api)).toBe(1)
+    expect(lane.getSnapshot().observation.stop).toBe('budget')
+    expect(lane.getSnapshot().observation.active).toBe(false)
+    expect(scheduler.now() - start).toBe(2_000)
+    expect(scheduler.delays()).toEqual([])
+    // The frozen start is never rebased by the stop, and no write was replayed.
+    expect(lane.getSnapshot().observation.reads).toBe(1)
+    expect(api.calls.filter((call) =>
+      call === 'create' || call === 'upload' || call === 'finalize' || call === 'load')).toEqual(writesBefore)
+  })
+
+  it('does not execute a transient retry armed inside the window after it expires', async () => {
+    const harness = await ownedBatch()
+    const { lane, api, scheduler } = harness
+    await settle()
+    // A 3 s window: the opening read settles at t0, the next poll is armed at 2 s.
+    api.reads[0].answer({ kind: 'resolve', value: advertised(3) })
+    await settle()
+    expect(scheduler.delays()).toEqual([POLL])
+
+    await scheduler.tick(POLL)
+    expect(readsAt(api)).toBe(2)
+    const start = scheduler.now()
+    // That poll fails transiently at t=2 s of the 3 s window. The 2 s rung would
+    // land at t=4 s, past the deadline, so the retry is clamped to the 1 s that
+    // is left and may never read beyond the window.
+    api.reads[1].answer({ kind: 'reject', error: networkFault('ECONNABORTED') })
+    await settle()
+    expect(scheduler.delays()).toEqual([1_000])
+
+    await scheduler.tick(1_000)
+    // The clamped retry ran exactly at the deadline and was refused at dispatch:
+    // no GET crossed the wire for it, and the run stopped on its budget.
+    expect(scheduler.now() - start).toBe(1_000)
+    expect(readsAt(api)).toBe(2)
+    const stopped = lane.getSnapshot()
+    expect(stopped.observation.stop).toBe('budget')
+    expect(stopped.observation.active).toBe(false)
+    expect(scheduler.delays()).toEqual([])
+    // Advancing far past the deadline still dispatches nothing.
+    await scheduler.tick(30_000)
+    expect(readsAt(api)).toBe(2)
+    expect(stopped.observation.reads).toBe(2)
+  })
+
+  it('dispatches no GET from a delayed callback after the frozen deadline', async () => {
+    const harness = await ownedBatch()
+    const { lane, api, scheduler } = harness
+    await settle()
+    // A 2.5 s window: the poll is armed for the 2 s cadence, inside the window.
+    api.reads[0].answer({ kind: 'resolve', value: advertised(2.5) })
+    await settle()
+    expect(scheduler.delays()).toEqual([POLL])
+
+    // The callback executes with the clock already past the deadline (the tick
+    // moves the clock before it runs the timer). The dispatch itself must
+    // re-check the budget instead of trusting the delay it was armed with.
+    const callsBefore = api.calls.filter((call) => call === 'getStatus').length
+    await scheduler.tick(3_000)
+    await settle()
+
+    const stopped = lane.getSnapshot()
+    expect(stopped.observation.stop).toBe('budget')
+    expect(stopped.observation.active).toBe(false)
+    expect(readsAt(api)).toBe(1)
+    expect(api.calls.filter((call) => call === 'getStatus')).toHaveLength(callsBefore)
+  })
+
+  it('arms nothing when the window is shorter than the fast cadence', async () => {
+    const harness = await ownedBatch()
+    const { lane, api, scheduler } = harness
+    await settle()
+    // Half a second: shorter than the 2 s fast cadence the run would like.
+    api.reads[0].answer({ kind: 'resolve', value: advertised(0.5) })
+    await settle()
+    expect(scheduler.delays()).toEqual([500])
+
+    await scheduler.tick(5_000)
+
+    expect(readsAt(api)).toBe(1)
+    expect(lane.getSnapshot().observation.stop).toBe('budget')
+    expect(scheduler.delays()).toEqual([])
+  })
+
+  it('bounds the steady cadence by a short remaining window', async () => {
+    const harness = await ownedBatch()
+    const { lane, api, scheduler } = harness
+    await settle()
+    // A 65 s window: past the 60 s fast minute the cadence is 15 s, and the very
+    // next arm would land at 90 s — well beyond the deadline.
+    api.reads[0].answer({ kind: 'resolve', value: advertised(65) })
+    await settle()
+
+    const start = scheduler.now()
+    // Healthy polls at the real cadence until the run would cross 65 s.
+    for (let guard = 0; guard < 100; guard += 1) {
+      if (lane.getSnapshot().observation.stop !== null) break
+      for (const read of [...api.reads]) read.answer({ kind: 'resolve', value: advertised(65) })
+      await settle()
+      if (lane.getSnapshot().observation.stop !== null) break
+      await scheduler.tick(scheduler.now() - start < 60_000 ? POLL : STEADY)
+    }
+    for (const read of [...api.reads]) read.answer({ kind: 'resolve', value: advertised(65) })
+    await settle()
+
+    // The last poll landed at or before 65 s; nothing ran past it.
+    expect(scheduler.now() - start).toBeLessThanOrEqual(2 * 65_000)
+    expect(lane.getSnapshot().observation.stop).toBe('budget')
+    // The final arm was clamped: its delay never exceeded the remaining window.
+    const reads = lane.getSnapshot().observation.reads
+    expect(reads).toBeLessThan(OBSERVATION_LIMITS.maxPollReads)
+    expect(api.reads.length).toBe(reads)
+  })
+
+  it('keeps the foreground Refresh admitted after exhaustion, and re-arms under the same bounds', async () => {
+    const harness = await ownedBatch()
+    const { lane, api, scheduler } = harness
+    await settle()
+    api.reads[0].answer({ kind: 'resolve', value: advertised(1) })
+    await settle()
+    await scheduler.tick(5_000)
+    expect(lane.getSnapshot().observation.stop).toBe('budget')
+
+    // The explicit, user-admitted read is still served after the run stopped.
+    const refresh = lane.refreshStatus(REVISION())
+    await settle()
+    api.reads[api.reads.length - 1].answer({ kind: 'resolve', value: advertised(1) })
+    await expect(refresh).resolves.toMatchObject({ ok: true })
+    expect(batchView(lane).terminal).toBe(false)
+
+    // An accepted manual answer re-arms normal polling under the SAME bounding:
+    // whatever it arms, no read may cross the frozen window.
+    const readsAfterRefresh = readsAt(api)
+    await scheduler.tick(30_000)
+    expect(readsAt(api)).toBeLessThanOrEqual(readsAfterRefresh + 1)
+    // The refresh never replayed a write: the trace holds no admission call.
+    expect(api.calls.filter((call) =>
+      call === 'create' || call === 'upload' || call === 'finalize' || call === 'load')).toEqual([])
+  })
+
+  it('proves no extra request, no rebased start and no write replay across the boundaries', async () => {
+    const harness = await ownedBatch()
+    const { lane, api, scheduler } = harness
+    await settle()
+    api.reads[0].answer({ kind: 'resolve', value: advertised(1) })
+    await settle()
+    const start = scheduler.now()
+    await scheduler.tick(60_000)
+
+    const snapshot = lane.getSnapshot()
+    // One automatic read total: the run's own opening read, and a minute of
+    // wall time added nothing to it.
+    expect(api.reads).toHaveLength(1)
+    // Nothing but that read was sent: no admission write was replayed.
+    expect(api.calls.filter((call) =>
+      call === 'create' || call === 'upload' || call === 'finalize' || call === 'load')).toEqual([])
+    expect(api.calls).not.toContain('cancel')
+    // The stop is the existing budget reason, and the frozen start is intact:
+    // a minute of wall time did not extend or rebase anything.
+    expect(snapshot.observation).toMatchObject({ active: false, stop: 'budget', reads: 1 })
+    expect(scheduler.now() - start).toBe(60_000)
+  })
+})

@@ -12,6 +12,7 @@ import {
   healthyCadenceMs,
   pauseStop,
   transientDelay,
+  withinWindowDelay,
 } from '../managedBatchObservationPolicy'
 
 // ---------------------------------------------------------------------------
@@ -158,6 +159,23 @@ describe('managed batch observation policy', () => {
       expect(advertisedWindowMs(statusWith(99_999))).toBe(OBSERVATION_LIMITS.maxAdvertisedWindowMs)
       expect(OBSERVATION_LIMITS.maxAdvertisedWindowMs).toBe(3_600_000)
       expect(advertisedWindowMs(statusWith(3_600))).toBe(3_600_000)
+    })
+  })
+
+  describe('withinWindowDelay', () => {
+    it('keeps the wanted delay while the window has room for it', () => {
+      expect(withinWindowDelay(2_000, 10_000)).toBe(2_000)
+      expect(withinWindowDelay(15_000, 15_000)).toBe(15_000)
+    })
+
+    it('clamps to the remaining window when the cadence would overrun it', () => {
+      expect(withinWindowDelay(2_000, 1_000)).toBe(1_000)
+      expect(withinWindowDelay(15_000, 400)).toBe(400)
+    })
+
+    it('yields nothing for an already-expired window', () => {
+      expect(withinWindowDelay(2_000, 0)).toBe(0)
+      expect(withinWindowDelay(2_000, -50)).toBe(0)
     })
   })
 

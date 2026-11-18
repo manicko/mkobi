@@ -2,10 +2,10 @@ id: '145'
 title: Keep the managed batch observer active for the advertised window
 roadmap_milestone: B07
 executor: DeepSeek V4.1 Flash
-status: blocked
+status: pending
 priority: high
 depends_on: ['143']
-blocked_by: ['143']
+blocked_by: []
 source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
 source_section: Full browser observation
 files:
@@ -17,3 +17,15 @@ changes:
 acceptance_criteria:
   - Drive the ordinary rendered Start flow with fake time and a 2700-second advertised window. Prove automatic terminal rendering after a 35-minute import, one finalize, and no Refresh click or write replay. A nonterminal batch stops within both finite caps and remains recoverable through the existing read-only status action where admitted.
   - Cover absent and malformed hints, subsequent hints that would extend an active run, terminal states, hidden and revoked owners, and a timer or transient retry that crosses the deadline.
+
+codex_review:
+  verdict: reopened
+  revision: '554df565'
+  implementation: e8eae13b
+  passed: All 107 focused frontend tests passed. The advertised-window and credential paths are being independently consumed in the shipped browser.
+  evidence: .ai/tmp/codex-b07-554df565/dispatch-boundary.test.ts
+  finding: A valid one-second hint arms a two-second timer. Advancing that timer dispatches another GET after expiration. The budget is checked when arming but observeRead and readOnce do not enforce it at automatic dispatch. A delayed event loop or transient retry can cross a longer window in the same way. The existing transient test receives the error after expiration and misses this case.
+  required_revision:
+    - Bound healthy and transient timer delays by the remaining frozen observation window, and recheck elapsed and read budgets at automatic dispatch. On exhaustion stop with the existing budget reason. Preserve the admitted foreground Refresh action and the independent uncertain-write budget.
+    - Add failing-before-fix cases for a one-second window, a retry scheduled inside the window that would execute outside it, and a delayed callback after the frozen deadline. Prove no additional API request, no rebased start, and no write replay. Keep the existing 35-minute rendered flow passing.
+  downstream: Codex continues the independent publication and token-refresh check on this candidate. The bounded-dispatch criterion remains open. A narrowly scoped timer fix may reuse long-import evidence after Codex reviews its exact diff and focused checks.

@@ -124,3 +124,15 @@ export function healthyCadenceMs(elapsedMs: number): number {
     ? OBSERVATION_LIMITS.pollIntervalMs
     : OBSERVATION_LIMITS.steadyPollIntervalMs
 }
+
+/**
+ * Bound a wanted delay by the frozen window left: `min(wanted, remaining)`.
+ *
+ * A cadence or backoff rung is a *desire*, never a permission to read after the
+ * run's frozen window. A window shorter than the cadence therefore yields the
+ * remainder, and an already-expired window yields `0` — which the caller must
+ * treat as "spent", not as "fire now".
+ */
+export function withinWindowDelay(wantedMs: number, remainingMs: number): number {
+  return Math.max(0, Math.min(wantedMs, remainingMs))
+}
