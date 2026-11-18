@@ -913,3 +913,29 @@ Decisions and residuals:
 5. **DONE yamls keep `status: pending`** by process.
 
 — Tech Lead
+
+### 2026-11-18 — 145 (r2) and 146 DONE; full suite green
+
+| Task | Commit | What landed |
+|---|---|---|
+| 145 r2 | `48e08272` | Automatic timers are clamped to the remaining frozen window (`scheduleBoundedRead`); `observeRead`/`readOnce` re-check the elapsed and read budgets at dispatch before counting and before the GET. A 1 s window arms one 1 s timer and stops on `budget`; a retry that cannot fit is refused; a late callback cannot dispatch. Foreground Refresh and the uncertain-write budget are unchanged |
+| 146 | `cd2d63ce` | Public dashboard reads refuse the eight unused relationships by name and load only `layout` for detail. `get` 12 → **2** statements with aggregate reads 2 → **0**; `get_by_name` 2/0; `get_by_user` both branches and `get_all` bounded/0. A listener that refuses `from aggregated_data` lets all metadata routes complete; layout, permission, pagination and mutations unchanged |
+| — | `2644be32`, `33810d4b` | The transport test now expects the graced RQ timeout (`managed_delivery_timeout(900) = 960`) instead of the stale 900 |
+
+Validator verdict: **ship all three**. **Full backend suite: 3474 passed, 37 skipped, 1 deselected, 0 failed** (18 m 49 s). `fe-test` 77 files / 1365 passed; `ruff` clean; `mypy src/` 0 errors (144 files); `fe-lint` and `tsc -b` clean.
+
+Decisions and residuals:
+
+1. **A keyword selection is not a gate.** The full suite had been red since `3430b58c` because
+   every prior gate used `-k` selections that exclude `test_batch_transport`. The full
+   `.\Makefile.ps1 test` target is now the gate for changes the narrow selections miss.
+2. **The 145 window is enforced twice.** The earlier ad-hoc transient check from `e8eae13b`
+   remains alongside `scheduleBoundedRead`; both use the same predicate. Harmless but
+   redundant — collapse it when the policy is next touched.
+3. **146 refuses relationships by name, not `raiseload("*")`.** A wildcard also refused
+   `layout`, which no option ordering restored; naming the eight unused relationships keeps
+   the one allowed load explicit.
+4. **The TS mirror remains hand-maintained** (no codegen), so a future field can drift.
+5. **DONE yamls keep `status: pending`** by process.
+
+— Tech Lead
