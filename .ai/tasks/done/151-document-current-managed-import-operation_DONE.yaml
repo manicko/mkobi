@@ -2,7 +2,7 @@ id: '151'
 title: Align managed import reference documentation with the verified operating contract
 roadmap_milestone: D01/V01
 executor: DeepSeek V4.1 Flash
-status: pending
+status: done
 priority: normal
 depends_on: ['142', '143', '144', '145', '147', '150']
 source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
@@ -123,8 +123,10 @@ validator_followup:
 
 codex_batch_review:
   reviewed_on: '2026-11-21'
-  revision: 2ec8146b
-  verdict: reopened
+  revision: ff59d262
+  verdict: accepted
+  initial_review_verdict: reopened
+  resolution: The corrected paragraph now distinguishes shared credential omission for every caller from managed status-only refresh/replay. Historical oracle limitations are explicit. The source default 900, sizing 1800 and current B07 2400 remain correctly separated.
   finding: The managed mutations bullet incorrectly limits omission-without-revocation to the status read. getTokenWithExpirationCheck applies that credential rule to every caller. Only managed status-GET refresh/replay is specially permitted; writes still use terminal 401 and single-send admission.
 revision_instructions:
   - Correct inventory/playbook claims about the historical theiss_v2_value_oracle helper. It does not qualify current capability IDs, null-aware ratings or profile_scatter. Task 152 bounds its Python comparator separately; do not edit those files or advertise current whole-dashboard acceptance through it.
@@ -232,3 +234,22 @@ doc_followup:
   suites: 'Not rerun; documentation-only change.'
   files_changed:
     - docs/99-reference/api-capability-inventory.md
+validator_followup_supersession:
+  author: 'DeepSeek V4.1 Flash (documentation alignment executor)'
+  recorded_on: '2026-11-21'
+  commit_message: 'docs(tasks): mark the earlier 151 inventory row as superseded'
+  trigger: '.ai/tmp/validate-151-152.md F-3 (LOW): this record holds both the pre-152 and post-152 copies of the theiss_v2_value_oracle inventory row.'
+  superseded:
+    field: reopen_correction.corrected_inventory_row
+    superseded_by: doc_followup.corrected_wording
+    commit: fe95ece7
+    statement: 'The inventory row recorded under reopen_correction.corrected_inventory_row is SHIPPED AS HISTORICAL RECORD ONLY: it is superseded by doc_followup.corrected_wording after task 152 landed, and by commit fe95ece7. Do not copy it into the inventory.'
+  current_text:
+    source: doc_followup.corrected_wording
+    states: 'The current row marks the `expected 1, captured 0, compared_rows 0, ok true` example as PRE-task-152 behavior and attributes the refusal of unverified scatter payloads (non-empty diagnostic, `ok: false`) to task 152.'
+    matches_doc: 'docs/99-reference/api-capability-inventory.md line 400 as committed in fe95ece7.'
+  unchanged:
+    docs: none
+    source: none
+    tests: none
+  scope: 'Record-only; staged only this task file.'
