@@ -73,3 +73,39 @@ implementation_addendum:
   poppler: 'pdftotext version 26.09.0 (real host Poppler; no substitution, the real A3 case ran, not skipped).'
   production_behavior_changed: false
   blockers: []
+# ---------------------------------------------------------------------------
+# Evidence correction — appended 2026-11-21 by DeepSeek V4.1 Flash, on the
+# validator finding in .ai/tmp/validate-148.md. Task-record only: no code,
+# no test file and no commit under review was changed.
+# ---------------------------------------------------------------------------
+evidence_correction:
+  attribution: >-
+    Recorded by DeepSeek V4.1 Flash at the request of the coordinator, on the
+    validator report .ai/tmp/validate-148.md (warnings 1 and 2 and "Required
+    fixes" 1 and 2). Earlier blocks above are preserved unchanged.
+  verified_revision:
+    commit_under_review: '1cdc16b1166faefe0fa4fd460ad8022f914a915a'
+    basis_revision: 'e6362ec85f21653a567a9510680560e34719bd73 (parent; the addendum above recorded it as the implementation revision, and it is the tree the gates were started from)'
+    tested_worktree: 'The focused run and both full gates executed on the uncommitted worktree whose test file is byte-identical to 1cdc16b1:test.ts — SHA-256 6CA63286A9315478D17B9073D7F792EA4388DA7663E8445F80C4D9938D373020, 77300 bytes, 1565 lines including the final empty line (1564 newline-terminated lines), LF only. The hash of the committed blob and of the working tree are identical, so the recorded results apply to 1cdc16b1.'
+  confirmed_gate_results:
+    full_gates: 'Two complete covered gates, each Test Files 78 passed (78) and Tests 1371 passed (1371), 0 failed, no timeouts; coverage identical in both: Statements 86.34% (6790/7864), Branches 80.25% (4978/6203), Functions 86.34% (1556/1802), Lines 89% (6036/6782). Gate durations 134.63 s and 122.26 s.'
+    real_a3_case: '4408.64 ms in the full covered JSON run (78 files, 1371/1371), and 997.62 ms focused — both far inside the 20000 ms budget.'
+    evidence_files: '.ai/tmp/148-gate-1.log, .ai/tmp/148-gate-2.log, .ai/tmp/148-focused.json, .ai/tmp/148-full-json.json.'
+  process_deviation:
+    what_happened: >-
+      The first task commit 4145a73c was created from an add/add state, because
+      the todo task file was untracked and both its index entry and the done copy
+      were staged as adds. The implementor then removed the stray todo entry from
+      the index and amended that commit, producing 1cdc16b1.
+    rule_violated: 'The repository rule "no amend" was violated by that amend.'
+    consequence: >-
+      None to published history: 4145a73c was never pushed — it is absent from
+      origin/feat/react and exists only in the local reflog, so no shared history
+      was rewritten and no other clone saw it. The final tree is unaffected.
+    final_history_state:
+      - 'No add/add remains: the only reachable 148 YAML is the A (add) of .ai/tasks/done/148-budget-real-poppler-integration-test_DONE.yaml; the duplicated todo entry exists only in the unreachable 4145a73c.'
+      - 'The task move is an A of the done file, not a git rename, because todo/148 was never committed in any ancestor of HEAD; that is cleaner than a rename and is stated here explicitly rather than claimed as a rename.'
+      - 'No placeholder subject: the commit subject is "test(frontend): give the real A3 Poppler case a measured 20 s budget".'
+    clean_path: 'A non-amend path would have been a follow-up commit deleting the stray todo entry, or not staging the untracked todo file at all. Recorded so downstream agents do not assume an amend-free history for this delivery.'
+  production_behavior_changed: false
+  blockers: []
