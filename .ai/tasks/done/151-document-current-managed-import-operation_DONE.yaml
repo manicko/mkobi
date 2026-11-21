@@ -120,3 +120,91 @@ validator_followup:
     approval_manifest: none
   suites: 'Not run; documentation-only change.'
   scope: 'Staged only the four repaired docs plus this task file.'
+
+codex_batch_review:
+  reviewed_on: '2026-11-21'
+  revision: 2ec8146b
+  verdict: reopened
+  finding: The managed mutations bullet incorrectly limits omission-without-revocation to the status read. getTokenWithExpirationCheck applies that credential rule to every caller. Only managed status-GET refresh/replay is specially permitted; writes still use terminal 401 and single-send admission.
+revision_instructions:
+  - Correct inventory/playbook claims about the historical theiss_v2_value_oracle helper. It does not qualify current capability IDs, null-aware ratings or profile_scatter. Task 152 bounds its Python comparator separately; do not edit those files or advertise current whole-dashboard acceptance through it.
+  - Correct only that distinction in docs/07-frontend/upload-ui.md. State that expired credentials are omitted by the shared request-time helper for all callers; within the managed batch client, only status GET may refresh/replay. Keep mutation single-send/terminal-401 and logout/failed-refresh/actor fences explicit.
+  - Keep the verified 900-second source default, historical 1800-second sizing authorization, and 2400-second B07 operation distinct. The original task's generic-default wording was wrong; the source takes precedence and the delivered 900-second correction is correct.
+  - No source changes or suite reruns are needed. Preserve other participants' edits and provide the exact corrected paragraph for Codex review.
+
+reopen_correction:
+  author: 'DeepSeek V4.1 Flash (documentation alignment executor)'
+  recorded_on: '2026-11-21'
+  trigger: 'codex_batch_review reopened at 2ec8146b (managed-mutations bullet + historical oracle claim)'
+  commit_message: 'docs(managed-import): scope the credential omission to all callers and bound the oracle claim'
+  docs_only: true
+  corrected_status_read_paragraph:
+    path: docs/07-frontend/upload-ui.md
+    section: '### Status-read authentication'
+    change: 'The omission-without-revocation rule now covers every caller of the shared request-time helper; inside the managed batch client only the status GET refreshes and replays; the six writes keep terminal-401 single-send admission; failed-refresh, logout and actor-change fences stay explicit.'
+    text: |-
+      ### Status-read authentication
+      
+      The shared HTTP client omits an expired credential for **every** caller, managed or
+      not: the request-time check ([Frontend Security](frontend-security.md),
+      [Auth Flow](auth-flow.md)) returns no token and leaves the stored session
+      untouched, so no mounted authenticated view — the upload region included — is
+      revoked because a credential aged out mid-observation. Within the managed batch
+      client, however, only the status `GET` opts into the shared session refresh; the
+      six writes treat a `401` as terminal. The shared
+      [Frontend Architecture → HTTP Client](architecture.md#http-client) and
+      [Frontend Security](frontend-security.md) descriptions state the refresh-and-replay
+      behaviour without this carve-out; read both through this section. The reasons
+      are deliberate:
+      
+      - **An expired access token is omitted for every caller, not a sign-out.** The
+        shared request-time credential check returns no token when the remembered one
+        has expired and leaves stored state untouched. This is the HTTP client's rule
+        for all callers; it is not a managed-batch special case, so the mounted
+        authenticated view is never revoked because a credential aged out.
+      - **Within the managed client, only the status read refreshes and replays.** The
+        read is idempotent, so a `401` on the managed status `GET` may refresh the
+        session and replay that read once, carrying the captured authority revision and
+        abort signal. The six managed writes do not opt in.
+      - **Fences survive a failed refresh, logout and actor change.** A failed refresh
+        that clears the credential, an explicit logout, a new authenticated session and
+        an authority revision change all invalidate the pending read.
+      - **Managed mutations are never replayed.** A managed write uses terminal-`401`
+        single-send admission: a write that may already have been accepted answers a
+        `401` terminally, with no automatic resend and no refresh replay. The shared
+        omission rule above is about the credential sent on a request; it never
+        authorizes replaying a write.
+      
+      See [Frontend Security](frontend-security.md) and
+      [Auth Flow](auth-flow.md) for the shared refresh contract; the managed carve-out
+      lives here.
+  corrected_inventory_row:
+    path: docs/99-reference/api-capability-inventory.md
+    line: 400
+    change: 'theiss_v2_value_oracle.py is now labelled a historical fixture reference for legacy G01-G11 ids, not the current V2 real-data gate; it compares rows/annotations only, never scatter points or centres, and does not qualify current capability ids, null-aware ratings or profile_scatter.'
+    text: |-
+      | `theiss_v2_value_oracle.py` | **Historical fixture reference — not the current V2 real-data gate.** An independent arithmetic oracle for the **legacy G01–G11 chart vocabulary**: it imports no production reduction path (its import allow-list is asserted) and re-derives the expected **row and annotation** numbers in plain grouped arithmetic over Polars. It does **not** qualify current named capability IDs (`annual-brand-volume` … `weekly-weight-scatter`), null-aware ratings, or the current `profile_scatter` payload: its scatter branch uses older positive-threshold/two-period semantics and its comparator never checks expected scatter points or centres, so a missing or changed G11 capture can still report success (`expected 1, captured 0, compared_rows 0, ok true`). Task 152 bounds that Python comparator separately; whole-dashboard real-data acceptance is **not** obtained through this helper. | `test_theiss_v2_value_oracle.py` |
+  contract_citations:
+    - 'frontend/src/shared/auth/tokenStore.ts:250-267 - getTokenWithExpirationCheck omits an expired credential and never clears it; the rule applies to every caller, managed or not.'
+    - 'frontend/src/features/upload/api/ingestionBatchApi.ts - getBatchStatus sends skipAuthRefresh: false (line 230, the only reader); the six writes send skipAuthRefresh: true (line 140), so a 401 is terminal and they are single-send.'
+    - 'frontend/src/shared/api/axiosInstance.ts:101-127 - the refresh branch refuses when skipAuthRefresh or authRefreshAttempted is set, requires the captured authority revision to still be current, replays once, and raises AuthSessionSupersededError when the revision moved.'
+    - 'tests/dashboard_packages/theiss_v2_value_oracle.py module docstring - it declares itself a historical fixture oracle for G01-G11 ids, not the G-REAL-DATA gate, and reports unverifiable scatter as unsupported.'
+  task_152_boundary:
+    statement: 'tests/dashboard_packages/theiss_v2_value_oracle.py and its test were NOT edited by this task; task 152 (commit cfb13fff, .ai/tasks/done/152-refuse-unverified-historical-oracle-results_DONE.yaml) owns them.'
+    note: 'cfb13fff already makes unverifiable scatter results report ok: false, so the parenthesised `expected 1, captured 0, compared_rows 0, ok true` in the inventory row is the pre-152 observation. The claim it supports (the comparator judges rows/annotations, not scatter points or centres) still holds; refreshing that example is task 152 scope, not this correction.'
+  preserved:
+    settings_default: '900 s (src/mkobi/config.py:617)'
+    historical_sizing: '1800 / 1860 / 1920 s (.ai/plans/codex/29-theiss-b07-approved-bounds.json, immutable)'
+    b07_operation: '2400 / 2460 / 2520 s (docker/docker-compose.b07.override.yml); the hint is 2700 s'
+    statement: 'The 900 / 1800 / 2400 distinction is unchanged by this correction.'
+    prior_blocks: 'documentation_evidence, validator_followup and codex_batch_review are preserved verbatim.'
+  unchanged:
+    source: none
+    tests: none
+    config: none
+    approval_manifest: none
+  suites: 'Not rerun; documentation-only change.'
+  files_changed:
+    - docs/07-frontend/upload-ui.md
+    - docs/99-reference/api-capability-inventory.md
+  scope: 'Staged only the two corrected docs plus this task file; task 152 and other agents'' changes are excluded.'

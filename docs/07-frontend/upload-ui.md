@@ -344,26 +344,35 @@ deadline and not a completion promise:
 
 ### Status-read authentication
 
-Only the managed status `GET` opts into the shared session refresh; the six
-writes treat a `401` as terminal. The shared
+The shared HTTP client omits an expired credential for **every** caller, managed or
+not: the request-time check ([Frontend Security](frontend-security.md),
+[Auth Flow](auth-flow.md)) returns no token and leaves the stored session
+untouched, so no mounted authenticated view — the upload region included — is
+revoked because a credential aged out mid-observation. Within the managed batch
+client, however, only the status `GET` opts into the shared session refresh; the
+six writes treat a `401` as terminal. The shared
 [Frontend Architecture → HTTP Client](architecture.md#http-client) and
 [Frontend Security](frontend-security.md) descriptions state the refresh-and-replay
 behaviour without this carve-out; read both through this section. The reasons
 are deliberate:
 
-- **An expired access token is omitted, not a sign-out.** The request-time
-  credential check returns no token when the remembered one has expired and
-  leaves stored state untouched, so the mounted authenticated view is not
-  revoked mid-observation.
-- **Only the status read is refreshed and replayed.** The read is idempotent, so
-  a `401` may refresh the session and replay the same read once, carrying the
-  captured authority revision and abort signal.
+- **An expired access token is omitted for every caller, not a sign-out.** The
+  shared request-time credential check returns no token when the remembered one
+  has expired and leaves stored state untouched. This is the HTTP client's rule
+  for all callers; it is not a managed-batch special case, so the mounted
+  authenticated view is never revoked because a credential aged out.
+- **Within the managed client, only the status read refreshes and replays.** The
+  read is idempotent, so a `401` on the managed status `GET` may refresh the
+  session and replay that read once, carrying the captured authority revision and
+  abort signal. The six managed writes do not opt in.
 - **Fences survive a failed refresh, logout and actor change.** A failed refresh
   that clears the credential, an explicit logout, a new authenticated session and
   an authority revision change all invalidate the pending read.
-- **Managed mutations are never replayed.** The omission-without-revocation
-  behaviour above applies only to the status read; a write that may already have
-  been accepted answers a `401` terminally, with no automatic resend.
+- **Managed mutations are never replayed.** A managed write uses terminal-`401`
+  single-send admission: a write that may already have been accepted answers a
+  `401` terminally, with no automatic resend and no refresh replay. The shared
+  omission rule above is about the credential sent on a request; it never
+  authorizes replaying a write.
 
 See [Frontend Security](frontend-security.md) and
 [Auth Flow](auth-flow.md) for the shared refresh contract; the managed carve-out
