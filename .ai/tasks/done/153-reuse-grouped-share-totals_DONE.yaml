@@ -1,0 +1,135 @@
+id: '153'
+title: Derive share denominators from grouped rows without duplicate source scans
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: ['149']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Remaining full-data query cost
+files:
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+  - path: tests/dashboard_packages/test_dashboard_query_structure.py
+  - path: tests/dashboard_packages/test_dashboard_query_coverage.py
+  - path: tests/dashboard_packages/test_dashboard_query_calculations.py
+description: The index is valid and used, and full publication completes within the 2400-second profile. Normal concurrent four-chart market and seven-chart structure requests still time out. Fresh ANALYZE and a diagnostic two-CPU/2-GiB database envelope did not resolve this. A sequential market request took 26.25 seconds; structure exhausted 30 seconds. Plans show profile share queries reducing the same filtered raw rows separately for segment and group totals, then repeating that work for count/fetch. Annual shares similarly joins separate annual and eligible-year reductions.
+design:
+  boundary: Repository SQL reduction only. Keep the indexed predicates, business scopes, service orchestration, DTOs and browser behavior unchanged.
+  profile: Keep the existing per-group/per-segment reduction. Derive group_total, group_observed, group_facts and group_covered with SQL window aggregates over those grouped rows, partitioned by group_kind and group_value. SUM and BOOL_OR preserve the existing null-aware evidence. Missing segment rows must stay excluded from both numerator and denominator exactly as today. NULL Others group values form one partition without a special join.
+  annual: Derive year_total and year_observed from the existing annual display-group relation with window SUM partitioned by year. Named groups plus Others still partition the complete eligible market. Preserve the existing returned coverage/denominator fields and source-fact units; do not repair unrelated semantics in this task.
+  bounds: Keep count-before-fetch and the existing _count_and_fetch contract. An over-budget relation must return the exact true count without fetching or transferring its rows. Remove a replaced private helper only if it has no remaining caller.
+changes:
+  - Replace the duplicate raw totals joins in profile_segments and annual_shares with the specified grouped-row windows. Preserve labels, sorting, channel rank_segments order, ranking, date/audience/category/entity filters and legacy behavior.
+  - Keep the 30-second request deadline, all row/pixel/output caps, snapshot contracts, source preparation and publication settings unchanged. Do not introduce a global cache, force planner flags, add another index, materialized view or storage schema for this fix.
+acceptance_criteria:
+  - Compare old and new responses for all-null, genuine zero, mixed observed/missing, selected names plus Others, NULL group values, unknown text segments and missing numeric duration. Fact/week coverage counts and null reasons stay exact; numeric totals follow the existing floating-point tolerance. Verify G02 annual denominators still cover the whole eligible year.
+  - With real PostgreSQL, capture plans for the count and bounded fetch paths. Each profile/annual share statement must have one raw aggregate-table scan path rather than two separately reduced source branches. Prove the mechanism with plan structure, not SQL spelling or elapsed time alone.
+  - Preserve exact overflow counts and prove no payload fetch when the budget is exceeded. Keep ordering/rank_segments behavior and request-wide snapshot/deadline tests passing.
+  - Run focused query/calculation/structure/coverage/row-budget tests plus lint and source typecheck. Record supported legacy and V2 parity. Do not rerun the 35-file import; producer, migration and publication are unchanged.
+  - Provide the exact revision and plans to Codex. Codex owns both concurrent normal UI requests and exports against the retained 7112420-row inventory under the approved profile. Synthetic or forced-plan success alone cannot close G-REAL-DATA.
+coordination: You are not alone in the repository. Own only these query reductions and their focused tests; preserve other edits. Keep this as one SQL-algebra change, without a new abstraction layer.
+evidence:
+  market: .ai/tmp/codex-b07-ca2e8f4e/profile-4.json
+  structure: .ai/tmp/codex-b07-ca2e8f4e/profile-7.json
+  plans: .ai/tmp/codex-b07-ca2e8f4e/query-plans.json
+  failed_ui_requests: .ai/tmp/codex-b07-ca2e8f4e/full-surface/before-analyze-responses.jsonl
+  source_annual_check: .ai/tmp/codex-b07-ca2e8f4e/source-annual-comparison.json
+handoff: Codex retains the private 722677390-byte full-data archive and its hash in .ai/tmp/codex-b07-ca2e8f4e/retained-full-data.json. Codex owns isolated restoration and row/generation/contract verification before query-only revalidation. Only the specified repository SQL and focused tests may change; input data, producer/preparation semantics, deadlines and database resource limits must stay unchanged.
+
+implementation_evidence:
+  author: DeepSeek V4.1 Flash (implementor, task 153)
+  date: '2026-11-21'
+  revision: '000000000003'
+  design: >
+    One SQL-algebra change inside src/mkobi/db/repositories/dashboard_query_repo.py.
+    No index, migration, cache, planner flag, materialized view, schema, DTO,
+    service, deadline, cap, snapshot, publication or browser change.
+  window_design:
+    profile_segments: >
+      Kept the ``grouped`` relation verbatim (same ``where(segment IS NOT NULL)``,
+      same group_by(group_kind, group_value, segment), same SUM/BOOL_OR/fact_count
+      columns). Deleted the separate ``totals`` subquery and the
+      ``_null_safe_eq`` join. Derived group_total, group_observed, group_facts and
+      group_covered as SUM/BOOL_OR window aggregates over ``grouped`` partitioned
+      by (group_kind, group_value). A NULL group_value (pooled OTHERS) is one
+      partition with no special join; SUM stays null-aware and is not coalesced,
+      so a group where every segment summed to NULL still yields NULL. Missing
+      segment rows remain excluded from numerator and denominator because the
+      ``segment IS NOT NULL`` predicate stays inside ``grouped``. ---
+      labels/sorting/rank_segments/ranking/filters/legacy behavior unchanged.
+    annual_shares: >
+      Reuses ``_annual_relation`` and adds SUM(total) and SUM(observed_facts)
+      window aggregates partitioned by ``year``. Returned column names
+      year_total/year_observed/bucket_facts and source-fact units are unchanged,
+      so ``_observed_bucket`` denominators are untouched; named groups + Others
+      still partition the complete eligible year because they all live in the
+      year partition. ``bucket_facts`` continues to read the group's facts (the
+      pre-existing unit, not repaired).
+  removed_helpers:
+    _eligible_year_relation: >
+      Removed. Caller proof: grep of the source before the change showed exactly
+      one reference in the file body, at annual_shares (pre-fix line 582); after
+      the window change the method had zero callers.
+    _null_safe_eq: >
+      Removed. Caller proof: the only reference was the totals join in
+      profile_segments (pre-fix line 866); after removing the join there were zero
+      callers (the remaining ``and_(...)`` uses at lines ~636/688/... are unrelated
+      predicates, and the ``and_`` import is still required there).
+  _count_and_fetch: >
+    Unchanged. The count strips ORDER BY and counts the complete final relation;
+    an over-budget relation returns the exact true count with [] and never reaches
+    the bounded fetch.
+  pre_fix_failure:
+    test: tests/dashboard_packages/test_dashboard_query_generic_plan.py::test_profile_and_annual_shares_scan_the_source_once
+    recorded: >
+      With the pre-fix source restored, every chart (G05/G06/G08/G10) failed with
+      "assert 2 == 1": the plan contained TWO source scan arms under a Nested Loop
+      (one per segment and one for the group total), matching the audited
+      query-plans.json (two equal Index Scan arms under a Hash Join). The count and
+      the bounded fetch statements both carried the duplicate reduction.
+  post_fix_plan_evidence:
+    path: .ai/tmp/task153-postfix-plans.log
+    summary: >
+      Every profile/annual share statement now has exactly one source scan arm and
+      no two-arm join; the reduction is a WindowAgg chain over that single scan
+      (G10 shows two WindowAgg nodes -- group partition and segment_volume -- over
+      the same one scan). No equal-predicate Hash Join/Nested Loop/Merge Join
+      between two source arms remains. Index choice is a cost decision on the tiny
+      fixture (graph_id vs the 149 expression index); the 149 Index Cond match is
+      proven separately in the same module.
+  tests_added:
+    tests:
+      - tests/dashboard_packages/test_dashboard_query_generic_plan.py::test_profile_and_annual_shares_scan_the_source_once (structural, G05/G06/G08/G10)
+      - tests/dashboard_packages/test_dashboard_query_calculations.py::test_g02_mixed_coverage_keeps_source_fact_denominator
+      - tests/dashboard_packages/test_dashboard_query_calculations.py::test_g02_overflow_returns_exact_count_without_fetch
+      - tests/dashboard_packages/test_dashboard_query_calculations.py::test_profile_others_null_group_is_its_own_window_partition
+    note: >
+      The structural plan test lives in test_dashboard_query_generic_plan.py
+      (not one of the three listed files) because it reuses that module's
+      EXPLAIN/nodes helpers; the three parity tests live in the calculations module
+      (also not one of the three listed files) for the same fixture reuse. No
+      existing assertion was weakened or deleted.
+  files_changed:
+    - src/mkobi/db/repositories/dashboard_query_repo.py
+    - tests/dashboard_packages/test_dashboard_query_generic_plan.py
+    - tests/dashboard_packages/test_dashboard_query_calculations.py
+    - .ai/tasks/done/153-reuse-grouped-share-totals_DONE.yaml
+  parity_results:
+    matrix: 'P1-P10 all pass (all-null, genuine zero, mixed, selected+Others, NULL group values, unknown text segments, missing numeric duration, fact/week coverage + null reasons, numeric tolerance, G02 whole-year denominator).'
+    calculations_and_coverage: '147 passed'
+    structure_container: '40 passed'
+    snapshot_deadline_plan: '58 passed'
+  check_results:
+    plan_tests: 'test_dashboard_query_generic_plan.py — 8 passed (4 structural + 4 existing)'
+    calculations_coverage: 'tests/dashboard_packages/test_dashboard_query_calculations.py + test_dashboard_query_coverage.py — 147 passed in 72.20s'
+    structure: 'tests/dashboard_packages/test_dashboard_query_structure.py (container) — 40 passed in 22.33s'
+    snapshot_deadline_plan: 'test_dashboard_query_snapshot.py + test_dashboard_query_deadline.py + test_dashboard_query_generic_plan.py — 58 passed in 25.09s'
+    ruff: 'uv run ruff check (changed files) — All checks passed!'
+    ruff_repo: '.\Makefile.ps1 lint — All checks passed!'
+    mypy: 'uv run mypy src/mkobi/db/repositories/dashboard_query_repo.py — Success: no issues found in 1 source file'
+  outstanding:
+    owner: Codex
+    items:
+      - 'Live concurrent four-chart market and seven-chart structure UI requests plus exports on the retained 7112420-row inventory under the approved profile.'
+      - 'Synthetic or forced-plan success alone cannot close G-REAL-DATA; only measured live acceptance can.'
+    unchanged: 'Deadlines (30 s), caps (2000/20000), snapshot, source preparation, producer, migration and publication are unchanged.'

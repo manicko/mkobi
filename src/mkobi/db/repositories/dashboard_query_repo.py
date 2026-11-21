@@ -483,30 +483,6 @@ class DashboardQueryRepository:
             .subquery()
         )
 
-    def _eligible_year_relation(
-        self, graph_id: UUID, dashboard_id: UUID, scope: RowScope
-    ) -> Any:
-        """Full eligible-year denominator: year -> observed measure."""
-        _value, observed = self._measure_observation(scope.measure)
-        typed = self._filtered_relation(
-            graph_id, dashboard_id, scope,
-            extra_columns={
-                "measure_observed": observed,
-                "fact_count": self._row_fact_count(),
-            },
-        )
-        return (
-            select(
-                extract("year", typed.c.typed_date).label("year"),
-                func.sum(typed.c.measure_value).label("year_total"),
-                func.sum(typed.c.measure_observed).label("year_observed"),
-                func.sum(typed.c.fact_count).label("year_facts"),
-                func.bool_or(typed.c.row_covered).label("covered"),
-            )
-            .group_by(extract("year", typed.c.typed_date))
-            .subquery()
-        )
-
     async def _count_and_fetch(
         self, query: Select[Any], budget: int, db: AsyncSession,
         *, all_columns: bool = False,
@@ -577,16 +553,23 @@ class DashboardQueryRepository:
         self, graph_id: UUID, dashboard_id: UUID, scope: RowScope,
         budget: int, db: AsyncSession,
     ) -> tuple[int, list[AnnualShare]]:
-        """Count/fetch G02 groups joined to their complete eligible-year totals."""
+        """Count/fetch G02 groups with their complete eligible-year totals.
+
+        The year total is a ``SUM`` window over the same annual display-group rows,
+        partitioned by ``year``. Every named group and the pooled OTHERS rows share
+        the year partition, so the denominator still covers the complete eligible
+        market — but the filtered source rows are reduced once instead of joined to
+        a second, independent year reduction.
+        """
         annual = self._annual_relation(graph_id, dashboard_id, scope)
-        eligible = self._eligible_year_relation(graph_id, dashboard_id, scope)
         query = (
             select(
                 annual,
-                eligible.c.year_total.label("year_total"),
-                eligible.c.year_observed.label("year_observed"),
+                func.sum(annual.c.total).over(partition_by=annual.c.year).label("year_total"),
+                func.sum(annual.c.observed_facts).over(
+                    partition_by=annual.c.year
+                ).label("year_observed"),
             )
-            .select_from(annual.join(eligible, annual.c.year == eligible.c.year))
             .order_by(annual.c.year, annual.c.group_kind, annual.c.group_value)
         )
         count, rows = await self._count_and_fetch(query, budget, db, all_columns=True)
@@ -805,6 +788,12 @@ class DashboardQueryRepository:
         duration) are excluded from the segment reduction *and* from the group
         total it is compared with, and they are reported as
         ``missing_dimension_facts``; they are never folded in as a zero segment.
+
+        The group total, group observation count, group fact population and group
+        coverage are ``SUM``/``BOOL_OR`` windows over the same per-(group, segment)
+        rows, partitioned by ``(group_kind, group_value)``. A NULL group value (the
+        pooled OTHERS rows) is its own partition, so the filtered source rows are
+        reduced once instead of joining a second group-level reduction.
         """
         if segment_key not in _PROFILE_SEGMENT_KEYS:
             raise ValueError(f"Unsupported segment key: {segment_key}")
@@ -831,19 +820,7 @@ class DashboardQueryRepository:
             .group_by(typed.c.group_kind, typed.c.group_value, typed.c.segment)
             .subquery()
         )
-        totals = (
-            select(
-                typed.c.group_kind.label("group_kind"),
-                typed.c.group_value.label("group_value"),
-                func.sum(typed.c.measure_value).label("group_total"),
-                func.sum(typed.c.measure_observed).label("observed_facts"),
-                func.sum(typed.c.fact_count).label("bucket_facts"),
-                func.bool_or(typed.c.row_covered).label("covered"),
-            )
-            .where(typed.c.segment.is_not(None))
-            .group_by(typed.c.group_kind, typed.c.group_value)
-            .subquery()
-        )
+        group_partition = (grouped.c.group_kind, grouped.c.group_value)
         query = (
             select(
                 grouped.c.group_kind,
@@ -853,19 +830,18 @@ class DashboardQueryRepository:
                 grouped.c.observed_facts,
                 grouped.c.bucket_facts,
                 grouped.c.covered,
-                totals.c.group_total,
-                totals.c.observed_facts.label("group_observed"),
-                totals.c.bucket_facts.label("group_facts"),
-                totals.c.covered.label("group_covered"),
-            )
-            .select_from(
-                grouped.join(
-                    totals,
-                    and_(
-                        grouped.c.group_kind == totals.c.group_kind,
-                        _null_safe_eq(grouped.c.group_value, totals.c.group_value),
-                    ),
-                )
+                func.sum(grouped.c.segment_total).over(
+                    partition_by=group_partition
+                ).label("group_total"),
+                func.sum(grouped.c.observed_facts).over(
+                    partition_by=group_partition
+                ).label("group_observed"),
+                func.sum(grouped.c.bucket_facts).over(
+                    partition_by=group_partition
+                ).label("group_facts"),
+                func.bool_or(grouped.c.covered).over(
+                    partition_by=group_partition
+                ).label("group_covered"),
             )
             .order_by(grouped.c.group_kind, grouped.c.group_value, grouped.c.segment)
         )
@@ -1502,11 +1478,6 @@ def _same_group(left: Any, right: tuple[str, str | None]) -> bool:
 def _any_of(conditions: list[Any]) -> Any:
     """OR the given predicates, or match nothing when the list is empty."""
     return or_(*conditions) if conditions else literal(False)
-
-
-def _null_safe_eq(left: Any, right: Any) -> Any:
-    """NULL-safe equality for joining on the pooled-OTHERS null group value."""
-    return left.is_not_distinct_from(right)
 
 
 def _matches_values(column: ColumnElement[Any], values: tuple[str, ...]) -> ColumnElement[bool]:

@@ -21,7 +21,9 @@ from __future__ import annotations
 from datetime import date
 
 import pytest
+from sqlalchemy import delete
 
+from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.models.dashboard_query import DashboardPackageQueryRequest, QueryDateInterval
 from mkobi.models.enums import DashboardQueryRowStatus, DashboardQueryValueReason
 from tests.dashboard_packages import query_fixtures as fx
@@ -121,8 +123,108 @@ async def test_g02_denominator_equals_eligible_year_total(managed_query_env):
     assert rows[(CURRENT_YEAR, "others")].values["share"].value == pytest.approx(0.5)
 
 
-# --- G03: brand comparison by year ------------------------------------------
+async def test_g02_mixed_coverage_keeps_source_fact_denominator(managed_query_env):
+    """G02 derives the year total from grouped rows without changing coverage.
 
+    The window ``SUM`` reads the same per-group rows the join did, so a year where
+    one fact is unobserved still reports ``observed_facts`` as the source-fact
+    population (3) and the observed measure count (2). A's first fact observed
+    ``RtgPerSum`` 100; its second fact observed only ``StandRtgPerSum`` (a real
+    NULL for this measure), and B observed 250. The eligible-year denominator is
+    therefore the *observed* year total 350, so A's share is ``100 / 350`` and B's
+    is ``250 / 350`` — the unobserved fact is excluded from the numerator but the
+    coverage counts still state all three source facts.
+    """
+    maker, _, service, result = managed_query_env
+    rows = [
+        fx.observed_row(fx.CURRENT_ROWS[0]),
+        fx.observed_row(fx.CURRENT_ROWS[1], covered=("StandRtgPerSum",)),
+        fx.observed_row(fx.CURRENT_ROWS[2]),
+    ]
+    async with maker() as db:
+        await db.execute(delete(AggregatedData).where(
+            AggregatedData.dashboard_id == result.dashboard_id))
+        await db.commit()
+    await fx.seed_observed(maker, result, rows)
+    response = await _run(service, result, measure="RtgPerSum",
+                          entity_scope=fx.entity_scope(entities=["A", "B"]),
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, "G02")])
+    chart = _chart(result, response, "G02")
+    shares = {(r.key["year"], r.key["group"]): r for r in chart.rows}
+    # A observed 100; B observed 250; observed year total 350.
+    assert shares[(CURRENT_YEAR, "brand:A")].values["value"].value == 100.0
+    assert shares[(CURRENT_YEAR, "brand:A")].values["share"].value == pytest.approx(100 / 350)
+    assert shares[(CURRENT_YEAR, "brand:B")].values["share"].value == pytest.approx(250 / 350)
+    coverage = chart.metric_coverage
+    assert coverage is not None
+    # Three source facts populate the year; two carried RtgPerSum.
+    assert coverage.observed_facts == 3
+    assert coverage.measures["RtgPerSum"].observed == 2
+
+
+async def test_g02_overflow_returns_exact_count_without_fetch(managed_query_env):
+    """An over-budget G02 refuses with the exact true count and no payload fetch.
+
+    The window-wrapped annual relation is counted whole; the guard returns the
+    exact group count and skips the bounded fetch entirely, so no share rows are
+    transferred when the budget is exceeded.
+    """
+    maker, _, service, result = managed_query_env
+    chart_id = fx.chart_id_for(result.binding.snapshot, "G02")
+    service.max_rows_per_graph = service.max_rows_total = 1
+    with fx.capture_query_reads(maker) as reads:
+        response = await _run(service, result, entity_scope=fx.entity_scope(entities=["A", "B"]),
+                              chart_ids=[chart_id])
+    chart = _chart(result, response, "G02")
+    # 2026 A, 2026 B and the folded groups of the prior year -> the complete count.
+    assert chart.true_row_count > 1
+    assert chart.returned_row_count == 0
+    assert chart.status == DashboardQueryRowStatus.OUTPUT_LIMIT
+    assert chart.rows == []
+    # The reduction is counted once; every read transfers a single scalar/row, and
+    # no bounded fetch of the share relation follows the refusal.
+    share_reads = [r for r in reads if "year_total" in r.sql or "group_value" in r.sql]
+    assert share_reads, [r.sql[:120] for r in reads]
+    assert all(r.limit() is None for r in share_reads)
+
+
+async def test_profile_others_null_group_is_its_own_window_partition(managed_query_env):
+    """A pooled OTHERS group (NULL group_value) forms one window partition.
+
+    The window reduction partitions by ``(group_kind, group_value)``; a NULL
+    ``group_value`` still groups into a single OTHERS partition without the
+    NULL-safe join the old totals branch needed. When a named group and OTHERS
+    share the same segment value, each keeps its own group total, so the pooled
+    share is measured against the pooled market, never merged with the named
+    group.
+    """
+    maker, _, service, result = managed_query_env
+    # A is selected; B (unselected) is pooled as OTHERS. Both carry duration 20,
+    # so the same ``20`` segment appears under ``brand:A`` and ``others``.
+    from dataclasses import replace
+
+    rows = [
+        replace(fx.CURRENT_ROWS[0], brand="A", duration=20.0, ratings=(100.0, 50.0, 300.0, 90.0)),
+        replace(fx.CURRENT_ROWS[1], brand="B", duration=20.0, ratings=(200.0, 150.0, 200.0, 140.0)),
+    ]
+    async with maker() as db:
+        await db.execute(delete(AggregatedData).where(
+            AggregatedData.dashboard_id == result.dashboard_id))
+        await db.commit()
+    await fx.seed_bases(maker, result, tuple(rows))
+    response = await _run(service, result, measure="RtgPerSum", profile_year=CURRENT_YEAR,
+                          entity_scope=fx.entity_scope(entities=["A"]),
+                          chart_ids=[fx.chart_id_for(result.binding.snapshot, "G05")])
+    chart = _chart(result, response, "G05")
+    shares = {(r.key["group"], r.key["segment"]): r.values["share"].value for r in chart.rows}
+    # Each group holds one duration-20 segment, so each segment is the whole of its
+    # own group total: A 100/100 and OTHERS 200/200. A merged partition would give
+    # 100/300 and 200/300.
+    assert shares[("brand:A", "20")] == pytest.approx(1.0)
+    assert shares[("others", "20")] == pytest.approx(1.0)
+
+
+# --- G03: brand comparison by year ------------------------------------------
 async def test_g03_annual_values_by_year_missing_groups_omitted(managed_query_env):
     """G03 returns the same literal annual values; missing groups are omitted."""
     _, _, service, result = managed_query_env

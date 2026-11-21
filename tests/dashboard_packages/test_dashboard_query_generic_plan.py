@@ -28,6 +28,7 @@ from sqlalchemy import select
 
 from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.db.repositories.dashboard_query_repo import DashboardQueryRepository
+from tests.dashboard_packages import query_fixtures as fx
 
 pytestmark = pytest.mark.usefixtures("setup_test_database")
 
@@ -102,6 +103,94 @@ def test_bound_key_control_is_not_the_index_expression() -> None:
     # ``dims ->> :…`` is a parameter, so it can never match ``(dims ->> 'audience')``.
     assert "dims ->> :" in rendered
     assert "dims ->> 'audience'" not in rendered
+
+
+def _count_raw_scan_arms(nodes: list[dict[str, Any]]) -> int:
+    """Every scan of the source relation (``aggregated_data``) in the plan."""
+    return sum(
+        1 for node in nodes
+        if node.get("Node Type") in (
+            "Index Scan", "Index Only Scan", "Bitmap Index Scan", "Seq Scan",
+        )
+    )
+
+
+def _equal_predicate_join(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Join nodes whose two subtrees each scan the source (the duplicate reduction)."""
+    joins: list[dict[str, Any]] = []
+
+    def arms(node: Any) -> int:
+        if not isinstance(node, dict):
+            return 0
+        self_scan = 1 if node.get("Node Type") in (
+            "Index Scan", "Index Only Scan", "Bitmap Index Scan", "Seq Scan",
+        ) else 0
+        return self_scan + sum(arms(child) for child in node.values())
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            if node.get("Node Type") in ("Hash Join", "Nested Loop", "Merge Join") and arms(node) >= 2:
+                joins.append(node)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk({"Plan": nodes} if isinstance(nodes, list) else nodes)
+    return joins
+
+
+async def _explain_executed(maker: Any, sql: str, parameters: tuple[Any, ...]) -> list[dict[str, Any]]:
+    """EXPLAIN one captured statement on the real database and return its plan nodes."""
+    async with maker() as db:
+        connection = (await (await db.connection()).get_raw_connection()).driver_connection
+        rows = await connection.fetch(f"EXPLAIN (FORMAT JSON) {sql}", *parameters)
+    payload = rows[0][0]
+    if isinstance(payload, (str, bytes, bytearray)):
+        payload = json.loads(payload)
+    plan = payload[0]["Plan"] if isinstance(payload, list) else payload["Plan"]
+    return _nodes(plan)
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["G05", "G06", "G08", "G10"],
+)
+async def test_profile_and_annual_shares_scan_the_source_once(
+    managed_query_env: Any, code: str,
+) -> None:
+    """Each profile-share statement reduces the filtered rows in one scan arm.
+
+    The pre-fix plan reduced the same filtered raw rows twice — one arm per
+    segment and one for the group total — under a join on the
+    ``(group_kind, group_value)`` key (evidence ``query-plans.json``). The window
+    reduction derives the group total from the grouped rows, so the count and the
+    bounded fetch each read ``aggregated_data`` exactly once; the plan shows a
+    ``WindowAgg`` chain over a single scan, never two separately reduced source
+    branches beneath a join. Whether the planner reaches the audience expression
+    index or a cheaper prefix index on the tiny fixture is a cost choice, so the
+    assertion is the arm count, not the index name; the expression index's
+    ``Index Cond`` match is proven separately in this module on the 149 probe.
+    """
+    maker, _actor, service, result = managed_query_env
+    chart_id = fx.chart_id_for(result.binding.snapshot, code)
+    with fx.capture_query_reads(maker) as reads:
+        response = await service.query(
+            result.dashboard_id,
+            fx.scoped_request(
+                audience=fx.AUDIENCE, profile_year=2026, chart_ids=[chart_id],
+            ),
+        )
+    assert response.charts[0].status.value in ("complete", "output_limit")
+    # The chart's own reduction is the statement that resolves the segment/group
+    # columns; its count has no LIMIT and its fetch carries ``LIMIT $n``.
+    share_reads = [r for r in reads if "group_kind" in r.sql or "group_value" in r.sql]
+    assert len(share_reads) >= 2, [r.sql[:120] for r in reads]
+    for read in share_reads:
+        nodes = await _explain_executed(maker, read.sql, read.parameters)
+        assert not _equal_predicate_join(nodes), _detail(nodes)
+        assert _count_raw_scan_arms(nodes) == 1, _detail(nodes)
 
 
 @pytest.mark.parametrize("audience", [AUDIENCE_A, AUDIENCE_B])
