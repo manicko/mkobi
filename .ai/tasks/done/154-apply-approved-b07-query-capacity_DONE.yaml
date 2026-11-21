@@ -1,0 +1,153 @@
+id: '154'
+title: Apply the measured B07 database query capacity
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: ['153']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Database query capacity approval
+files:
+  - path: docker/docker-compose.b07.override.yml
+  - path: docs/10-deployment/deployment.md
+description: With the 153 SQL, original one-CPU/1-GiB database limits still time out for the concurrent normal scopes, including after ANALYZE. Two CPUs with only 1 GiB is also insufficient. Two CPUs and 2 GiB produced both responses in 24.88/25.95 seconds and all eleven cards plus PNG/PDF downloads. Codex approves that measured database envelope for the B07 overlay only.
+changes:
+  - Add the db service override with deploy.resources.limits.cpus '2.0' and memory '2147483648'. Set mem_limit and memswap_limit both to 2147483648 bytes so the measured no-swap envelope is explicit and consistent with Compose. Follow the existing resource declaration style; no duplicate PostgreSQL configuration or service.
+  - Link the approval beside the database settings and correct the overlay header's claim that every other service is unchanged. Keep the historical 098/028 bounds manifest immutable. Preserve app/worker settings, execution and query deadlines, edge policy, secrets, mounts, ports, images and all PostgreSQL GUCs.
+  - Add only a concise note to the existing B07 deployment section naming the database requirement and its scope. The setting is a measured operating profile, not a throughput SLA or universal sizing claim.
+acceptance_criteria:
+  - Render base plus B07 overlay under the production profile. Database effective limits are exactly two CPUs, 2147483648 memory bytes and the same combined memory/swap allowance. Compared with the prior render only those database resource values change; every other service projection is identical.
+  - Preserve worker four-CPU/5-GiB/no-swap bounds, both 2400-second managed deadlines, staging preflight and the 30-second managed query budget. No source, migration, package, dependency or historical approval-manifest changes.
+  - Record the render command and sanitized numeric projection. Run the existing configuration/coherence checks relevant to the overlay; do not add tests that only mirror the YAML or rerun the real import.
+  - Codex owns application to its isolated restored dataset, repeated concurrent UI requests and independent full-data PNG/PDF inspection. A Docker update diagnostic is evidence for this approval, not a substitute for the committed overlay.
+coordination: You are not alone in the repository. Own only the database resource block/header and the short deployment note. Preserve other participants' changes and do not modify Codex-owned roadmap or evidence.
+evidence:
+  original_profile: .ai/tmp/codex-b07-6c261c85/full-surface/before-analyze-responses.jsonl
+  measured_envelope: .ai/tmp/codex-b07-6c261c85/db-envelope-control.json
+  successful_requests: .ai/tmp/codex-b07-6c261c85/full-surface/query-timings.json
+  successful_artifacts: .ai/tmp/codex-b07-6c261c85/full-surface/artifact-proof.json
+  cpu_only_control: .ai/tmp/codex-b07-6c261c85/full-surface/cpu-only-driver.log
+implementation_evidence:
+  changed_files:
+    - docker/docker-compose.b07.override.yml
+    - docs/10-deployment/deployment.md
+    - .ai/tasks/done/154-apply-approved-b07-query-capacity_DONE.yaml
+  db_block: |
+      db:
+        # B07 database query-capacity approval: plan 29
+        # .ai/plans/codex/29-theiss-b07-sizing-gate.md#database-query-capacity-approval
+        # Approves two CPUs, 2147483648 memory bytes and 2147483648 combined
+        # memory/swap bytes for db under this overlay only. Same retained facts,
+        # code and PostgreSQL settings as the base; only the owned container's
+        # resource limits move. This raises the base db limits (1 CPU / 1 GiB).
+        # mem_limit == memswap_limit disables swap (measured swap = 0); the pair is
+        # declared at the top level because deploy.resources has no swap key.
+        mem_limit: 2147483648
+        memswap_limit: 2147483648
+        deploy:
+          resources:
+            limits:
+              cpus: '2.0'
+              # Compose refuses a bare integer here; this must be a quoted string.
+              memory: "2147483648"
+  db_block_notes: >
+    Appended as the last service under services:, after nginx, following the
+    file's per-service plain-mapping style. No image, environment, volumes,
+    healthcheck, port or command keys; no PostgreSQL configuration redeclared.
+    reservations left to the base (512 MiB). The resource declaration mirrors the
+    existing rq-worker shape: top-level mem_limit/memswap_limit for the explicit
+    no-swap envelope plus deploy.resources.limits for cpus/memory, memory a
+    quoted string.
+  header_correction: |
+    Before:
+    # This overlay overrides ONLY measured and approved values. Everything else —
+    # the production profile of nginx, the lease/heartbeat/DB-timeout settings, and
+    # every other service — is inherited unchanged from docker-compose.yml.
+    After:
+    # This overlay overrides ONLY measured and approved values. It raises the base
+    # db container limits to the approved two-CPU / 2-GiB no-swap envelope and raises
+    # the rq-worker limits; PostgreSQL settings stay base. Everything else — the
+    # production profile of nginx, the lease/heartbeat/DB-timeout settings, and every
+    # remaining service — is inherited unchanged from docker-compose.yml.
+  deployment_note: >
+    In the existing "B07 managed-import profile" section of
+    docs/10-deployment/deployment.md: the layered-values sentence now names the
+    database CPU/memory limits ("the worker CPU/memory limits, the database
+    CPU/memory limits, the edge body-size allowance ..."), and one short paragraph
+    ("Database query capacity") was added after the deadline list. It states the
+    measured 2 CPU / 2 GiB / no-swap envelope, that it applies under this overlay
+    only with no PostgreSQL setting changed, that 1 CPU / 1 GiB and 2 CPU / 1 GiB
+    both exceeded the 30 s managed query budget on the concurrent normal scopes
+    including after ANALYZE while 2 CPU / 2 GiB served them in 24.88 s / 25.95 s
+    plus all eleven cards and the PNG/PDF downloads, and that this is a measured
+    operating profile, not a throughput SLA or universal sizing claim. It links
+    the plan-29 approval anchor #database-query-capacity-approval.
+  render_command: >-
+    docker compose -p mkobi --env-file .env -f docker/docker-compose.yml
+    -f docker/docker-compose.b07.override.yml --profile production config
+    (add --format json for the numeric projection)
+  render_artifacts:
+    before_yaml: .ai/tmp/154-render/before.yaml
+    before_json: .ai/tmp/154-render/before.json
+    after_yaml: .ai/tmp/154-render/after.yaml
+    after_json: .ai/tmp/154-render/after.json
+    before_exit: 0
+    after_exit: 0
+    stderr: empty for all four renders
+  projection_diff_db:
+    changed:
+      deploy.resources.limits.cpus: '1 -> 2'
+      deploy.resources.limits.memory: '1073741824 -> 2147483648'
+    added:
+      mem_limit: 'absent -> 2147483648'
+      memswap_limit: 'absent -> 2147483648'
+    unchanged:
+      deploy.resources.reservations.memory: '536870912'
+      image: 'postgres:18-bookworm@sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650'
+      restart: unless-stopped
+      environment: 'MKOBI_APP_PASSWORD, POSTGRES_DB, POSTGRES_INITDB_ARGS, POSTGRES_PASSWORD, POSTGRES_USER (identical attempt)'
+      volumes: identical
+      healthcheck: identical
+      command: identical
+  projection_diff_proof:
+    yaml_text_diff: >
+      Compare-Object of before.yaml vs after.yaml returned exactly four Difference
+      lines: cpus: 2 and memory: "2147483648" on the right (=>), cpus: 1 and
+      memory: "1073741824" on the left (<=). No other line differs in the text
+      render.
+    services_set: 'app, db, migrate, nginx, redis, rq-worker — identical before and after'
+    other_services_identical: >
+      Field-flattened JSON comparison: app identical: True, migrate identical: True,
+      nginx identical: True, redis identical: True, rq-worker identical: True.
+  preserved_bounds:
+    rq_worker_mem_limit: '5368709120 (unchanged)'
+    rq_worker_memswap_limit: '5368709120 (unchanged)'
+    rq_worker_cpus: '4 (unchanged)'
+    rq_worker_memory: '5368709120 (unchanged)'
+    app_job_timeout_seconds: '2400 (unchanged)'
+    rq_worker_job_timeout_seconds: '2400 (unchanged)'
+    nginx_client_max_body_size: '512m (unchanged)'
+    app_upload_max_file_size_mb: '100 (unchanged)'
+    managed_query_timeout_seconds: >
+      30 — a tracked setting default (src/mkobi/config.py:683), not an overlay
+      value; the overlay does not set it. src/, tests/, migrations/,
+      pyproject.toml and uv.lock have an empty git diff.
+    staging_preflight: >
+      4294967296 (4 GiB) stays an operator check documented in the overlay header;
+      it is not rendered into compose (0 occurrences in the render), unchanged.
+    postgres_configuration: >
+      No POSTGRES_* / GUC change; db environment keys and values identical, only
+      the resource limits moved.
+  check_results:
+    layered_production_render: 'docker compose ... --profile production config — exit 0, empty stderr (yaml and json)'
+    layered_default_render: 'docker compose ... config (no --profile) --quiet — exit 0'
+    base_alone: 'docker compose -f docker/docker-compose.yml --profile production config --quiet — exit 0'
+    overlay_alone: 'docker compose -f docker/docker-compose.b07.override.yml config --quiet — exit 1 with "service \"app\" has neither an image nor a build context specified: invalid compose project"; expected, the overlay is a partial file that must layer the base'
+    new_tests: 'none added (acceptance forbids YAML-mirroring tests; no existing script or test inspects the overlay)'
+    scope_guard: 'git diff --name-only -- docker/ docs/ src/ tests/ lists only docker/docker-compose.b07.override.yml and docs/10-deployment/deployment.md; no source, migration, package, dependency or historical-manifest edit by this task'
+  outstanding:
+    owner: Codex
+    items:
+      - 'Application of this committed overlay to the isolated restored 7112420-row dataset.'
+      - 'Repeated concurrent normal-scope UI requests plus independent full-data PNG/PDF artifact inspection on that restored dataset.'
+      - 'Not produced and not claimed by this task; the recorded Docker update diagnostic is approval evidence only, not a substitute for the live run.'

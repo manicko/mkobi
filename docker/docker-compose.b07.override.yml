@@ -3,9 +3,11 @@
 #   SHA-256 0dd51b11ab7f633f0dd3d68260d90f0a4c1d8fd4703e56cc506fb522ffcd5b5d
 # Derived from the 047 measurement run-20261116T154208Z-r2 (35/35 members complete).
 #
-# This overlay overrides ONLY measured and approved values. Everything else —
-# the production profile of nginx, the lease/heartbeat/DB-timeout settings, and
-# every other service — is inherited unchanged from docker-compose.yml.
+# This overlay overrides ONLY measured and approved values. It raises the base
+# db container limits to the approved two-CPU / 2-GiB no-swap envelope and raises
+# the rq-worker limits; PostgreSQL settings stay base. Everything else — the
+# production profile of nginx, the lease/heartbeat/DB-timeout settings, and every
+# remaining service — is inherited unchanged from docker-compose.yml.
 #
 # Operational preflight (not expressible here, live G-REAL-DATA gate only):
 #   shared_staging.minimum_free_bytes_before_live_run = 4294967296 (4 GiB free
@@ -77,3 +79,21 @@ services:
       # the application remains authoritative. The template and render script
       # stay in the base compose; the production profile is not redeclared.
       NGINX_CLIENT_MAX_BODY_SIZE: 512m
+
+  db:
+    # B07 database query-capacity approval: plan 29
+    # .ai/plans/codex/29-theiss-b07-sizing-gate.md#database-query-capacity-approval
+    # Approves two CPUs, 2147483648 memory bytes and 2147483648 combined
+    # memory/swap bytes for db under this overlay only. Same retained facts,
+    # code and PostgreSQL settings as the base; only the owned container's
+    # resource limits move. This raises the base db limits (1 CPU / 1 GiB).
+    # mem_limit == memswap_limit disables swap (measured swap = 0); the pair is
+    # declared at the top level because deploy.resources has no swap key.
+    mem_limit: 2147483648
+    memswap_limit: 2147483648
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          # Compose refuses a bare integer here; this must be a quoted string.
+          memory: "2147483648"

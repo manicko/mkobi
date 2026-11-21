@@ -308,13 +308,14 @@ See [Docker Guide](../11-guides/docker.md#rq-worker) for its dependencies, envir
 The `THEISS-B07` managed-import deployment is a **compose overlay**, not a
 separate profile. `docker/docker-compose.b07.override.yml` layers measured and
 approved values onto the base production stack — the managed member and aggregate
-bounds, the API multipart spool, the worker CPU/memory limits, the edge body-size
-allowance and the 2400 s managed deadline on both `app` and `rq-worker`. Every
-value it does not name (the nginx production profile, lease, heartbeat,
-database timeouts and every other service) is inherited unchanged from the base
-file. Layer it explicitly when starting production, from the repository root, and
-pass the project name and env file the rest of this guide uses — the base file
-requires them through `${VAR:?}` and aborts interpolation without them:
+bounds, the API multipart spool, the worker CPU/memory limits, the database
+CPU/memory limits, the edge body-size allowance and the 2400 s managed deadline
+on both `app` and `rq-worker`. Every value it does not name (the nginx production
+profile, lease, heartbeat, database timeouts and every other service) is
+inherited unchanged from the base file. Layer it explicitly when starting
+production, from the repository root, and pass the project name and env file the
+rest of this guide uses — the base file requires them through `${VAR:?}` and
+aborts interpolation without them:
 
 ```powershell
 docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.b07.override.yml --profile production up -d --wait
@@ -341,6 +342,16 @@ The B07 deadline numbers appear in three places that must stay distinct:
   [Backend Architecture → Job timeout](../06-backend/architecture.md#worker-topology-and-throughput-ceiling-prf-7).
 - **The tracked settings default is unchanged.** `900 s` remains the default
   when no overlay is applied.
+
+**Database query capacity.** Under this overlay only, `db` is raised from the base
+1 CPU / 1 GiB to **2 CPUs and 2 GiB with no swap** (`mem_limit` =
+`memswap_limit` = 2147483648 bytes, no PostgreSQL setting changed). The base
+1-CPU / 1-GiB envelope, and 2 CPUs with 1 GiB, still exceeded the 30 s managed
+query budget on the concurrent normal scopes, including after `ANALYZE`; 2 CPUs /
+2 GiB served them in 24.88 s and 25.95 s together with all eleven cards and the
+PNG/PDF downloads. This is a **measured operating profile**, not a throughput SLA
+or a universal sizing claim — see
+[the plan-29 approval](../../.ai/plans/codex/29-theiss-b07-sizing-gate.md#database-query-capacity-approval).
 
 **Index operator procedure.** A populated deployment must build the audience
 expression index out of band before the revision that depends on it runs; the
