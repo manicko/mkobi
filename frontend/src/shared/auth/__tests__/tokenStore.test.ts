@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   getToken,
   setToken,
@@ -9,6 +9,7 @@ import {
   beginAuthenticatedSession,
   getAuthenticatedSessionAuthority,
   revokeAuthenticatedSession,
+  subscribeToken,
 } from '../tokenStore'
 
 // In test environment (DEV), USE_MEMORY_STORAGE is false, so sessionStorage is used.
@@ -166,15 +167,56 @@ describe('authToken', () => {
       expect(getTokenWithExpirationCheck()).toBe(token)
     })
 
-    it('returns null and removes token when it is expired', () => {
+    it('omits an expired token without clearing it or notifying subscribers', () => {
       const pastExp = Math.floor(Date.now() / 1000) - 3600
       const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
       const payload = btoa(JSON.stringify({ sub: '123', exp: pastExp }))
       const token = `${header}.${payload}.signature`
+      // A mounted route guard and every lane observe this listener; expiration
+      // of the credential is not revocation of the session, so it stays silent.
+      const listener = vi.fn()
+      const unsubscribe = subscribeToken(listener)
 
       setToken(token)
+      listener.mockClear()
+      expect(getTokenWithExpirationCheck()).toBeNull()
+      // The request omits the credential...
+      expect(listener).not.toHaveBeenCalled()
+      // ...but the remembered session credential is retained for the refresh path.
+      expect(getToken()).toBe(token)
+      expect(getAuthenticatedSessionAuthority().revoked).toBe(false)
+      unsubscribe()
+      expect(getTokenWithExpirationCheck()).toBeNull()
+    })
+
+    it('omits a malformed token without clearing it', () => {
+      const listener = vi.fn()
+      const unsubscribe = subscribeToken(listener)
+
+      setToken('not-a-jwt')
+      listener.mockClear()
+      expect(getTokenWithExpirationCheck()).toBeNull()
+      expect(listener).not.toHaveBeenCalled()
+      expect(getToken()).toBe('not-a-jwt')
+      unsubscribe()
+    })
+
+    it('still clears the credential when an explicit logout wins', () => {
+      const futureExp = Math.floor(Date.now() / 1000) + 3600
+      const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
+      const payload = btoa(JSON.stringify({ sub: '123', exp: futureExp }))
+      const token = `${header}.${payload}.signature`
+      const listener = vi.fn()
+      const unsubscribe = subscribeToken(listener)
+
+      setToken(token)
+      const revision = revokeAuthenticatedSession()
+
+      expect(listener).toHaveBeenCalledWith(null)
       expect(getTokenWithExpirationCheck()).toBeNull()
       expect(getToken()).toBeNull()
+      expect(getAuthenticatedSessionAuthority()).toEqual({ revision, revoked: true })
+      unsubscribe()
     })
   })
 })

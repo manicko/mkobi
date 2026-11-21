@@ -1,0 +1,118 @@
+id: '147'
+title: Preserve the active authenticated view while refreshing an expired access token
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: ['144', '145']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Access-token expiry during a managed import
+description: In a shipped-browser check using a valid server-issued 20-second access token and the real refresh cookie, the batch published once but the page navigated to login and disposed its observer. getTokenWithExpirationCheck calls removeToken before the status GET can finish the refresh path. ProtectedRoute treats that temporary absence as sign-out.
+files:
+  - path: frontend/src/shared/auth/tokenStore.ts
+  - path: frontend/src/shared/api/axiosInstance.ts
+  - path: frontend/src/shared/components/ProtectedRoute.tsx
+  - path: frontend/src/shared/auth/identity.ts
+changes:
+  - Keep access-token expiration separate from revocation of the authenticated session. The minimal design is for getTokenWithExpirationCheck to omit an expired credential from the request without clearing the remembered token or notifying the mounted route of sign-out. Let the existing refresh path replace the credential or clear it on failure. Add further state only if a verified caller needs it.
+  - Audit callers and preserve explicit logout, actor changes, aborts, failed refresh and stale-response fences. Refresh only the already permitted safe reads. Keep every managed mutation on its current single-send policy.
+acceptance_criteria:
+  - Exercise the real request interceptor, identity cache and ProtectedRoute around an active managed upload. Expire a valid access token after finalize, accept one refresh, and prove the same route and batch controller remain mounted, polling resumes and terminal completion renders without Refresh or another write. The test must fail against 3f8ae528 through the normal expiration check.
+  - Prove the expired credential is absent from request headers, failed refresh ends the session, explicit logout wins over a delayed refresh, and a newer actor never receives the old response. Keep existing auth, batch API and observer tests passing.
+  - Provide a rendered application test that includes the route guard. The controller or Axios seam alone does not exercise the unmount that caused this failure. Codex repeats the real-cookie check on the shipped candidate and reviews reuse of the completed full-inventory publication evidence.
+evidence: .ai/tmp/codex-b07-3f8ae528/expiry-proof.json
+
+implementation:
+  executor: DeepSeek V4.1 Flash
+  implemented_at: '2026-11-21'
+  base_revision: '3f8ae528'
+  change: >-
+    getTokenWithExpirationCheck now OMITS an expired credential from the request
+    (returns null) without calling removeToken, clearing storage or notifying token
+    subscribers. The interceptor's existing token === null path deletes the
+    Authorization header, the already permitted status-GET refresh path replaces
+    the credential, and the failed-refresh fence clears it. No other clear path
+    was touched.
+  files:
+    - path: frontend/src/shared/auth/tokenStore.ts
+      note: getTokenWithExpirationCheck omits instead of clears; documented contract.
+    - path: frontend/src/shared/auth/__tests__/tokenStore.test.ts
+      note: >-
+        The old case pinning "returns null and removes token when it is expired"
+        now pins omission (no clear, no notify); added a malformed-token omission
+        case and an explicit-logout-still-clears case.
+    - path: frontend/src/features/upload/__tests__/authenticatedViewTokenRefresh.test.tsx
+      note: >-
+        New rendered regression test. Real ProtectedRoute inside MemoryRouter,
+        real identity query, real createManagedBatchController over the real batch
+        client and the real Axios interceptor; only the wire adapter and the refresh
+        handler are doubles. Lives under features/ because shared/ may not import
+        features/ (enforced by src/shared/__tests__/layering.test.ts).
+  pre_fix_failure:
+    revision: '3f8ae52881a94804d8c3e0ea00719dd9f23ff73c'
+    method: >-
+      The final rendered test file was run at HEAD with the production change
+      reverted (git stash of tokenStore.ts only, then popped). Failures come
+      through the normal expiration check.
+    rendered: >-
+      4 tests: 3 passed, 1 failed. Failing: "keeps the route and the lane mounted
+      and polls to terminal after one refresh" -- TestingLibraryElementError:
+      Unable to find an element by: [data-testid="dashboard-route"], because
+      removeToken() inside getTokenWithExpirationCheck notified ProtectedRoute with
+      null and the real Navigate rendered /login, unmounting the lane.
+    token_store: >-
+      22 tests: 20 passed, 2 failed. "omits an expired token without clearing it or
+      notifying subscribers" and "omits a malformed token without clearing it":
+      AssertionError: expected "vi.fn()" to not be called at all, but actually been
+      called 1 times.
+    artifacts:
+      - .ai/tmp/147-prefix-rendered.json
+      - .ai/tmp/147-prefix-final-rendered.json
+      - .ai/tmp/147-prefix-tokenstore.json
+  refresh_and_mutation_audit:
+    refresh_opt_in: >-
+      The batch status GET remains the only caller with skipAuthRefresh: false
+      (ingestionBatchApi.getStatus). Every managed mutation keeps
+      skipAuthRefresh: true through requestConfig, so a 401 stays terminal and is
+      never replayed. skipAuthRefresh, the 401 terminal gate, the single-replay
+      fence (authRefreshAttempted) and revision capture were not modified.
+    clear_paths_preserved:
+      - Explicit logout: shared/auth/actions.ts logout -> revokeLocalAuthenticatedSession -> revokeAuthenticatedSession (clears + notifies).
+      - beginAuthenticatedSession(undefined) / actor change: clearTokenStorage + notify, unchanged.
+      - Failed refresh: axiosInstance.refreshAccess catch -> removeToken + toast(SESSION_EXPIRED_MESSAGE) + window.location '/login', fenced by isAuthenticatedSessionCurrent.
+      - Identity/login catches: useAuth.ts loadIdentity/login/getProfile, authApi.logoutClient -> removeToken, unchanged.
+      - Aborts and stale-response fences: AuthSessionSupersededError at request/response interceptor and batch dispatch, unchanged.
+    behavior_delta: >-
+      Before and after the change a skipAuthRefresh: true write with an expired
+      token went out credential-less and was terminally refused; only the storage
+      clear + subscriber notify side effects are removed, and only on the shared
+      request path.
+  verification:
+    focused:
+      command: npx vitest run src/shared/auth src/shared/api src/shared/components src/features/auth src/features/upload/api src/features/upload/model src/features/upload/__tests__ src/features/dashboards
+      result: 65 files passed, 1269 tests passed.
+    new_and_updated:
+      command: npx vitest run src/features/upload/__tests__/authenticatedViewTokenRefresh.test.tsx src/shared/auth/__tests__/tokenStore.test.ts
+      result: 2 files passed, 26 tests passed (rendered 4, tokenStore 22).
+    full_suite:
+      command: npm run test
+      result: 78 files passed, 1371 tests passed. Coverage 86.34% statements, 80.25% branches, 86.34% functions, 89% lines.
+    lint:
+      command: npm run lint
+      result: exit 0, no problems.
+    typecheck:
+      command: npx tsc -b --noEmit
+      result: exit 0, no diagnostics.
+    build:
+      command: npm run build
+      result: exit 0, built in 8.75s; only the pre-existing chunk-size and plugin-timing warnings.
+  outstanding:
+    - id: real-cookie-shipped-candidate
+      owner: Codex
+      status: not_produced_not_claimed
+      detail: >-
+        The real server-issued short-lifetime token and real refresh-cookie check
+        on a shipped candidate was not run by this implementation and is not
+        claimed. The rendered test doubles only the wire adapter and the refresh
+        handler; it does not exercise a real cookie. Codex repeats that check and
+        reviews reuse of the completed full-inventory publication evidence.

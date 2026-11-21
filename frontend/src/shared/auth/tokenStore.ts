@@ -247,15 +247,22 @@ export function isTokenExpired(token: string): boolean {
   }
 }
 
+/**
+ * The credential to send with an authenticated request, or `null` to send none.
+ *
+ * An expired credential is OMITTED from the request, never cleared here: its
+ * absence is a request-time decision, not a sign-out. Clearing the remembered
+ * token would notify every subscriber — including the mounted route guard — and
+ * a still-valid session would be unmounted mid-observation. The already
+ * permitted refresh path replaces the credential, and the failed-refresh fence
+ * clears it when no new credential can be obtained. An explicit logout, a new
+ * authenticated session, that failed refresh and the identity/login catches
+ * remain the only paths that clear the remembered credential.
+ */
 export function getTokenWithExpirationCheck(): string | null {
   const token = getToken()
   if (!token) return null
-
-  if (isTokenExpired(token)) {
-    removeToken()
-    return null
-  }
-
+  if (isTokenExpired(token)) return null
   return token
 }
 
