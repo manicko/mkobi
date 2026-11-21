@@ -92,6 +92,26 @@ import { POPPLER_BIN_ENV, missingPdfTools, resolvePdfTools } from './pdfToolchai
  */
 const SUITE_TIMEOUT_MS = 8_000
 
+/**
+ * The single real A3 full-pass case, and why it carries a budget of its own.
+ *
+ * It encodes a fresh A3 fixture and forks the committed CLI four times
+ * (`pdfinfo -custom`, `pdffonts`, `pdftotext -raw`, `pdftotext -bbox-layout`)
+ * against the real binaries, so it competes for process scheduling with the
+ * fourteen other forked workers of the complete gate. Its work did not grow:
+ * the measured duration is non-monotonic, so this is a tail under contention,
+ * never a regression. Measured in the full covered gate (`fe-test`, 15 workers):
+ * 8 178 ms on `554df565`, 10 859 ms on `3f8ae528` (which finished with 1 364
+ * passes and this one 8 000 ms timeout), and a quiet full rerun on `554df565`
+ * passed. 20 000 ms is the observed maximum with ~9 s of scheduling margin.
+ *
+ * Applied as the numeric last argument of that one `it`, which overrides the
+ * enclosing `describe` budget; every other case in the file keeps
+ * `SUITE_TIMEOUT_MS`. The CLI bounds each tool run at 60 s, so a genuinely hung
+ * tool still fails the case rather than smuggling past this allowance.
+ */
+const REAL_POPPLER_CASE_TIMEOUT_MS = 20_000
+
 const PNG_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAABjklEQVR42g3LkQJAIQxA0XAYDodhOByG4XAYhuH99PeOn9Ya0ugNbVhjNGbDG9FYjd3IRjVO4zZeozVBhC6oYMIQpuBCCEvYQgolHOEKT/7QkU7vaMc6ozM73onO6uxOdqpzOrfz+h8UUbqiiilDmYoroSxlK6mUcpSrPP2DIUY31DBjGNNwI4xlbCONMo5xjWd/GMigD3RggzGYAx/EYA32IAc1OIM7eOMPE5n0iU5sMiZz4pOYrMme5KQmZ3Inb/7BEac76pgznOm4E85ytpNOOce5zvM/BBL0QAMLRjADDyJYwQ4yqOAEN3jxh4Us+kIXthiLufBFLNZiL3JRi7O4i7f+sJFN3+jGNmMzN76JzdrsTW5qczZ38/YfEkl6ooklI5mJJ5GsZCeZVHKSm7z8QyFFL7SwYhSz8CKKVewiiypOcYtXfzjIoR/0YIdxmAc/xGEd9iEPdTiHe3jnDxe59Ite7DIu8+KXuKzLvuSlLudyL+/+4SGP/tCHPcZjPvwRj/XYj3zU4zzu4z0+C0f4ARbfv+oAAAAASUVORK5CYII='
 
@@ -586,7 +606,7 @@ describe.skipIf(!completeToolchainInstalled())('REAL POPPLER: the fixture passes
     // The three tools really ran and reported their version lines.
     expect(Object.keys(real.artifact.tool_versions).sort()).toEqual(['pdffonts', 'pdfinfo', 'pdftotext'])
     for (const version of Object.values(real.artifact.tool_versions)) expect(version).toMatch(/version \d+\.\d+/)
-  })
+  }, REAL_POPPLER_CASE_TIMEOUT_MS)
 
   it('separates measured geometry from the planned layout in the evidence', async () => {
     const fixture = await writeRealFixture()

@@ -1,0 +1,75 @@
+id: '148'
+title: Give the real Poppler integration case a measured finite test budget
+roadmap_milestone: D01/V01
+executor: DeepSeek V4.1 Flash
+status: done
+priority: normal
+depends_on: []
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Current quality gates
+files:
+  - path: frontend/src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.test.ts
+description: The real A3 full-pass case exceeded its 8000 ms budget in the complete gate on both 554df565 and 3f8ae528. The latest run measured 10859 ms and finished with 1364 passes and one timeout. A previous quiet full rerun passed. This prevents a reproducible final frontend gate.
+changes:
+  - Give only the real A3 full-pass integration case a named 20000 ms budget. Its measured maximum of 10859 ms leaves about nine seconds of scheduling margin. Preserve the existing budgets for the other cases and the global configuration. Update the timing comment with the actual full-gate evidence.
+  - Verify that fixture encoding and the real CLI remain finite and preserve the actual Poppler executions, assertions, evidence checks and defect controls.
+acceptance_criteria:
+  - Run the focused inspector suite and two complete covered frontend gates. All assertions and coverage thresholds pass with the real installed Poppler toolchain. Record the slow case durations and exact revision. Do not skip the integration test or substitute mocked tool results.
+  - The only behavioral change is this test's execution allowance. No production export deadline, encoder, frontend build configuration or assertion changes.
+evidence: .ai/tmp/codex-b07-3f8ae528/frontend-full.log
+
+# ---------------------------------------------------------------------------
+# Implementation addendum — DeepSeek V4.1 Flash — 2026-11-21
+# Appended below the task above, which is otherwise unchanged.
+# ---------------------------------------------------------------------------
+implementation_addendum:
+  attribution: >-
+    Implemented by DeepSeek V4.1 Flash on 2026-11-21 at revision
+    e6362ec85f21653a567a9510680560e34719bd73, against the audit
+    .ai/tmp/audit-148.md and the evidence logs it cites.
+  status: done
+  edits:
+    file: frontend/src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.test.ts
+    only_file_changed: true
+    items:
+      - 'Added `const REAL_POPPLER_CASE_TIMEOUT_MS = 20_000` beside `SUITE_TIMEOUT_MS = 8_000`, with a timing comment carrying the measured full-gate evidence.'
+      - 'Passed it as the numeric last argument of ONLY the real A3 full-pass case `it(''accepts the real A3 fixture with a full pass and records the tool versions'', …, REAL_POPPLER_CASE_TIMEOUT_MS)`.'
+      - 'Replaced the stale timing comment with the actual evidence: 8178 ms on 554df565, 10859 ms on 3f8ae528 (the run that ended with 1 364 passes and this one 8 000 ms timeout), a quiet full rerun on 554df565 that passed, and 20000 ms as the observed maximum with ~9 s of scheduling margin.'
+    unchanged:
+      - 'SUITE_TIMEOUT_MS = 8_000 stays the describe budget for every describe in the file; the eight other describe budgets are untouched.'
+      - 'The other four cases in the REAL POPPLER describe keep the 8 000 ms describe budget.'
+      - 'No production export deadline, pdfmake encoder, fixture generator, vite.config.ts, assertion, evidence check or defect control was touched.'
+      - 'The A3 integration case is not skipped, mocked or recorded; the fixture encoding and the real CLI stay finite.'
+  evidence_log_confirmation:
+    - '.ai/tmp/codex-b07-3f8ae528/frontend-full.log:12 — `× accepts the real A3 fixture … 10859ms`; :18 `Test timed out in 8000ms.`; :32 `Tests 1 failed | 1364 passed (1365)`; :34 `Duration 166.00s`.'
+    - '.ai/tmp/codex-b07-554df565-lf/frontend-full.log:12 — the same case at `8178ms` with the same 8 000 ms timeout.'
+    - '.ai/tmp/codex-b07-554df565-lf/frontend-full-retry.log — quiet full rerun `77 passed / 1355 passed`.'
+    - 'The measured duration is non-monotonic (8178 ms on the older revision, 10859 ms on the newer), so it is a contention tail, not a work regression — the comment says so explicitly.'
+  focused:
+    command: '.\Makefile.ps1 fe-test-fast src/features/dashboards/inspection/pdf/inspectManagedDashboardPdf.test.ts'
+    result: 'Test Files 1 passed (1); Tests 52 passed (52); Duration 10.14s; exit 0.'
+    real_a3_case: 'passed, 997.62 ms (measured with the JSON reporter over the same focused file; no source change).'
+  full_gate_1:
+    command: '.\Makefile.ps1 fe-test'
+    result: 'Test Files 78 passed (78); Tests 1371 passed (1371); no failures, no timeouts.'
+    duration: '134.63s (transform 27.88s, setup 41.72s, import 416.72s, tests 344.87s, environment 322.65s)'
+    real_a3_case: 'passed inside the 20000 ms budget; it fell below Vitest''s slow-case print threshold in this run, so the duration was captured in the JSON full-suite run (see full_json_run) rather than here.'
+    coverage_thresholds: 'met and reported: Statements 86.34% (6790/7864), Branches 80.25% (4978/6203), Functions 86.34% (1556/1802), Lines 89% (6036/6782).'
+  full_gate_2:
+    command: '.\Makefile.ps1 fe-test'
+    result: 'Test Files 78 passed (78); Tests 1371 passed (1371); no failures, no timeouts.'
+    duration: '122.26s (transform 26.39s, setup 38.27s, import 376.57s, tests 320.37s, environment 298.39s)'
+    real_a3_case: 'passed inside the 20000 ms budget (see full_json_run for the measured duration).'
+    coverage_thresholds: 'identical to gate 1: Statements 86.34%, Branches 80.25%, Functions 86.34%, Lines 89%.'
+  full_json_run:
+    command: 'npm --prefix frontend run test -- --reporter=json --outputFile=../.ai/tmp/148-full-json.json'
+    purpose: 'Same full covered suite and same coverage output; added only to read the per-case duration Vitest does not print for fast cases. No global reporter configuration was changed.'
+    result: 'Test Files 78, Tests 1371 passed (1371), failed 0.'
+    real_a3_case: 'passed, 4408.64 ms.'
+    conclusion: 'The slow case never approached 20000 ms in three green full runs, so the new budget is not masking a regression; the historical 8178/10859 ms tail is what it covers.'
+  lint: 'npm --prefix frontend run lint — eslint ., exit 0.'
+  build: 'npm --prefix frontend run build — vite build succeeded in 6.23s, exit 0 (only the pre-existing >500 kB chunk advisory).'
+  revision: 'e6362ec85f21653a567a9510680560e34719bd73'
+  poppler: 'pdftotext version 26.09.0 (real host Poppler; no substitution, the real A3 case ran, not skipped).'
+  production_behavior_changed: false
+  blockers: []
