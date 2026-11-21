@@ -103,7 +103,7 @@ A single Axios instance (`frontend/src/shared/api/axiosInstance.ts`) is configur
 - **Base URL:** resolved by `getApiBaseUrl()` from `frontend/src/shared/config/env.ts`. When the `VITE_API_URL` environment variable is set and non-empty, its value is used; otherwise the same-origin default `/api/v1` applies. That default is the single declared backend prefix (`src/mkobi/app.py::API_PREFIX`), checked for drift by the cross-language parity test in `env.test.ts`.
 - **Credentials:** `withCredentials: true`
 - **Request interceptor:** Attaches `Authorization: Bearer <token>` header after checking token expiration.
-- **Response interceptor:** On `401` responses, removes the token, shows a toast notification, and redirects to `/login`.
+- **Response interceptor:** An expired credential is omitted from the request without clearing the session; on a `401` response, the permitted refresh replaces it and replays the request. Only a failed refresh removes the token, shows a toast notification, and redirects to `/login`; explicit logout, a new authenticated session (actor change), and the identity/login catches also clear the session.
 
 ### Environment Variables
 

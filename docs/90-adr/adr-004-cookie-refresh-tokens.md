@@ -45,7 +45,7 @@ Switch to a **cookie-based refresh token** architecture:
 
 4. **Frontend silent refresh:** The frontend automatically attempts a silent token refresh on app initialization using the httpOnly cookie, keeping users logged in across page refreshes.
 
-5. **Request queue for concurrent 401s:** The axios interceptor queues failed requests during token refresh to prevent race conditions.
+5. **Single refresh per session revision:** The axios interceptor shares one in-flight refresh among concurrent `401`s that captured the same session revision; each awaiting request is replayed once, so concurrent failures cannot trigger duplicate refreshes or be replayed under a superseded session.
 
 ### Cookie Attributes
 
@@ -82,7 +82,7 @@ Switch to a **cookie-based refresh token** architecture:
 - **Positive:** Seamless session continuity across page refreshes
 - **Positive:** Short-lived access tokens limit exposure window
 - **Neutral:** CSRF risk is mitigated by `SameSite=Strict` but requires proper CORS configuration
-- **Neutral:** Slightly more complex frontend interceptor logic (request queue, silent refresh)
+- **Neutral:** Slightly more complex frontend interceptor logic (per-revision refresh sharing, silent refresh)
 - **Negative:** Requires `withCredentials: true` on all API calls, which means CORS must be properly configured with explicit origins (no wildcards)
 
 ## Related

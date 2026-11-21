@@ -46,8 +46,10 @@ Every API request triggers an expiration check via `getTokenWithExpirationCheck(
 
 1. Decode the JWT payload (base64).
 2. Read the `exp` field.
-3. If `Date.now() >= exp * 1000`, the token is removed and `null` is returned.
-4. The Axios request interceptor then sends the request without a token, resulting in a `401` from the backend.
+3. If `Date.now() >= exp * 1000`, the credential is **omitted from that request** and `null` is returned. The remembered token is **not** cleared and subscribers are **not** notified — the absence is a request-time decision, not a sign-out, so the mounted route and its observers stay alive.
+4. The Axios request interceptor then sends the request without an `Authorization` header. A `401` from the backend enters the response interceptor's silent refresh; the already-permitted refresh replaces the credential, and a failed refresh clears the session.
+
+The session is cleared only by explicit logout, a new authenticated session (`beginAuthenticatedSession` / actor change), a failed refresh, or the identity/login catches. The expiration check is never one of them.
 
 ## Login Flow
 
@@ -142,9 +144,9 @@ Browser              FastAPI              Database
 Two guard components enforce access control at the route level:
 
 **`ProtectedRoute`** (`shared/components/ProtectedRoute.tsx`):
-- Checks if `useAuth().user` is set.
-- If not authenticated: redirects to `/login` (preserving the intended destination in `location.state`).
-- If loading: shows a `CircularProgress` spinner.
+- Reads the token snapshot via `useAuthToken()` and the identity loading flag via `useAuthIdentity().isLoading`.
+- If no access token is present: redirects to `/login` (preserving the intended destination in `location.state`).
+- If identity is loading: shows a `CircularProgress` spinner.
 
 **`RoleBasedAccess`** (`shared/components/RoleBasedAccess.tsx`):
 - Checks if `useAuth().user.role` is in the allowed `roles` array.
@@ -222,10 +224,11 @@ as "your session is not valid".
 
 When multiple requests fail with `401` simultaneously (e.g., right after token expiry), the axios interceptor ensures only one refresh call is made:
 
-- The first `401` triggers the refresh and sets `isRefreshing = true`.
-- Subsequent `401`s are queued in `failedQueue`.
-- After the refresh completes, all queued requests are retried with the new access token.
-- If the refresh fails, all queued requests are rejected and the user is redirected to login.
+- The first `401` on a given session revision starts the refresh; the result is held per revision, so callers cannot share a refresh across sessions.
+- Later `401`s that captured the same session revision await that same in-flight refresh instead of starting another.
+- After the refresh completes, each awaiting request is replayed once with the new access token (a single replay per request).
+- If the refresh fails, its waiters reject and the session is cleared (token removed, error toast, redirect to `/login`).
+- A request whose session revision is no longer current is rejected as superseded rather than replayed.
 
 ### Silent Refresh on App Initialization
 

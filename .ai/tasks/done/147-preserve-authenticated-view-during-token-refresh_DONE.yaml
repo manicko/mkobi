@@ -116,3 +116,44 @@ implementation:
         claimed. The rendered test doubles only the wire adapter and the refresh
         handler; it does not exercise a real cookie. Codex repeats that check and
         reviews reuse of the completed full-inventory publication evidence.
+
+evidence_correction:
+  attributed_to: DeepSeek V4.1 Flash
+  corrected_at: '2026-11-21'
+  addresses: .ai/tmp/validate-147.md findings 8 and 9 (evidence provenance)
+  implementation_revision: c796de11
+  post_fix_baseline_revision: 3f8ae528
+  no_code_change: >-
+    Production and test code were not modified. The committed tokenStore.ts was
+    temporarily replaced with 3f8ae528's copy, the committed tests were run, and
+    the committed blob was restored (git checkout -- for that one file).
+  committed_test_path: frontend/src/features/upload/__tests__/authenticatedViewTokenRefresh.test.tsx
+  artifacts:
+    - path: .ai/tmp/147-prefix-final-rendered.json
+      sha256: B00AF716802650FC56083C125D0E7870B59A4D6A092A802A9F4D9648992D0EE8
+      source: committed rendered test against 3f8ae528's tokenStore.ts
+      counts: 4 tests, 3 passed, 1 failed
+      failing_assertion: >-
+        TestingLibraryElementError: Unable to find an element by:
+        [data-testid="dashboard-route"] -- the real ProtectedRoute followed the
+        real Navigate to /login after removeToken() notified subscribers inside
+        getTokenWithExpirationCheck.
+    - path: .ai/tmp/147-prefix-tokenstore.json
+      sha256: E4374B3B5BCD584A5C1DD1F16EE9A6912B5AE12EFD21706DC2BFAE7D61D17A84
+      source: committed tokenStore test against 3f8ae528's tokenStore.ts
+      counts: 22 tests, 20 passed, 2 failed
+      failing_assertion: >-
+        AssertionError: expected "vi.fn()" to not be called at all, but actually
+        been called 1 times -- the expired-token and malformed-token omission
+        cases observed a subscriber notification.
+  superseded_artifacts:
+    - path: .ai/tmp/147-prefix-rendered.json
+      reason: >-
+        Captured from an intermediate copy of the test at
+        frontend/src/shared/components/__tests__/authenticatedViewTokenRefresh.test.tsx
+        (2 passed / 2 failed), a path that existed neither at 3f8ae528 nor at
+        c796de11. Removed and replaced by a pointer note.
+      replaced_by: .ai/tmp/147-prefix-rendered.SUPERSEDED.md
+  integrity:
+    production_fix: unchanged; tokenStore.ts SHA-256 2A47643F055C23D84AD8CBB736C6E7B11388BAAB71E309D1B467096E98EEDC82 equals the c796de11 blob.
+    frontend_status_after_recapture: clean; git status --porcelain -- frontend/ produced no output.

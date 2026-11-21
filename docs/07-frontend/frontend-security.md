@@ -52,18 +52,21 @@ The Axios request interceptor checks token expiration before every API request:
 
 1. Decode the JWT payload (base64).
 2. Read the `exp` claim.
-3. If expired: remove the token, return `null` (request proceeds without auth header).
-4. The backend returns `401`, triggering the response interceptor.
+3. If expired: omit the credential for this request only, return `null` (request proceeds without auth header). The remembered token is **not** cleared and subscribers are **not** notified, so the mounted route and its observers stay alive.
+4. The backend returns `401`, which enters the response interceptor's silent refresh; a successful refresh replaces the credential, and a failed refresh clears the session.
+
+The session is cleared only by explicit logout, a new authenticated session (actor change), a failed refresh, or the identity/login catches.
 
 ### Axios Interceptors
 
 **Request interceptor** (`shared/api/axiosInstance.ts`):
 - Calls `getTokenWithExpirationCheck()` before each request.
 - If a valid token exists: adds `Authorization: Bearer <token>` header.
-- If the token is expired: removes the token, sends request without auth.
+- If the token is expired or malformed: omits the credential for that request, sends it without auth, and leaves the stored session untouched.
 
 **Response interceptor**:
-- On `401` responses: removes the token, displays toast error ("Session expired. Please login again."), redirects to `/login`.
+- On `401` responses (except `skipAuthRefresh`, already-replayed, or login/refresh/logout/register-request/client-errors calls): attempts one silent refresh, then replays the request once.
+- On a failed refresh: removes the token, displays toast error ("Session expired. Please login again."), and redirects to `/login`.
 
 ### Token Refresh
 
@@ -71,16 +74,12 @@ The frontend implements an automatic cookie-based token refresh mechanism:
 
 **Silent refresh on mount:** When the app initializes and no access token exists in memory, the frontend automatically attempts a silent refresh by calling `POST /api/v1/auth/refresh` with `withCredentials: true`. This sends the httpOnly refresh cookie to the backend without any user interaction. If successful, the user stays logged in across page refreshes.
 
-**Request queue for concurrent 401s:** The axios response interceptor implements a request queuing mechanism to handle concurrent token expiries:
+**Single refresh per session revision:** The axios response interceptor shares one in-flight refresh among concurrent `401`s:
 
-1. When a `401` is received and no refresh is in progress (`isRefreshing = false`):
-   - Sets `isRefreshing = true`
-   - Calls `POST /api/v1/auth/refresh` with the httpOnly cookie
-   - On success: updates the in-memory access token, retries all queued requests
-   - On failure: clears the token, redirects to `/login`
-2. When a `401` is received while a refresh is already in progress (`isRefreshing = true`):
-   - The failed request is added to the `failedQueue`
-   - After the refresh completes, all queued requests are retried with the new token
+1. The first `401` for a session revision starts the refresh and stores its result against that revision.
+2. Later `401`s that captured the same revision await that same refresh instead of starting another; a request on any other revision cannot share it.
+3. On success: the new access token is stored and each awaiting request is replayed once.
+4. On failure: the token is removed, an error toast is shown, and the user is redirected to `/login`.
 
 This prevents race conditions where multiple concurrent requests could trigger duplicate refresh calls.
 
