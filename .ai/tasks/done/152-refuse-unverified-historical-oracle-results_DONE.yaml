@@ -23,6 +23,16 @@ acceptance_criteria:
 coordination: You are not alone in the repository. Preserve other edits. Own only these two Python tool/test files; task 151 owns public reference pages and corrects their oracle claims separately.
 evidence: .ai/tmp/codex-b07-ca2e8f4e/oracle-gap.json
 handoff: Current Codex verification uses independent literal query fixtures and a separate source-derived annual reference. This task bounds historical claims instead of expanding the helper into another calculator.
+
+codex_batch_review:
+  reviewed_on: '2026-11-21'
+  revision: cfb13fff
+  verdict: accepted
+  checks:
+    - Independently reran all 34 focused oracle tests, including supported numeric mutations, unsupported scatter/CLI refusal and import-isolation checks.
+    - Reviewed the comparison boundary and legacy payload handling. Unverified scatter is explicitly refused and is not reported as verified arithmetic.
+    - Current release evidence uses a separate source-derived annual reference; the historical helper is not used as a current V2 oracle.
+  evidence: .ai/tmp/codex-b07-ca2e8f4e/oracle-fix-tests.log
 implementation_evidence:
   refusal_contract:
     label: "The module docstring, the main docstring, the CLI argparse description and the CLI section header now label the helper HISTORICAL FIXTURE ORACLE for legacy chart IDs; the G-REAL-DATA gate claim is removed. The module path is unchanged."
@@ -70,3 +80,22 @@ implementation_evidence:
     - "This helper is NOT the current V2 whole-dashboard or G-REAL-DATA acceptance gate. No current acceptance is claimed by it. It supports only the historical legacy chart IDs and its row/annotation comparisons; current UUID captures and nested ProfileScatter payloads are refused, not verified, and must be verified by the independent Codex literal-query fixtures and the source-derived reference instead."
     - "RD-1 (pre-existing, out of scope): test_week_53_has_no_prior_in_2019_and_week_one_does at lines 322-323 assigns week_53 twice with the same expression; the first assignment is dead. Left untouched."
     - "RD-2 (pre-existing, out of scope): OracleContext.display_brands is stored but never read by comparison logic."
+validator_followup:
+  attributed_to: "Kilo read-only architecture validator, batch 151/152, 2026-11-21; report .ai/tmp/validate-151-152.md (verdict PASS, 0 blocking findings)"
+  revision_reviewed: cfb13fff
+  corrections:
+    - id: F-1
+      severity: MEDIUM-DOC
+      target: implementation_evidence.refusal_contract.compared_rows_semantics
+      finding: "The clause 'compared_rows now counts oracle rows actually found and compared in the capture rather than merely lens of expected rows; unsupported and missing rows contribute 0' omits the status-mismatch zeroing path. The word 'now' implied the new semantics covered only found/missing/unsupported."
+      correction: "compare_response continues on a chart whose published status differs from the oracle status at tests/dashboard_packages/theiss_v2_value_oracle.py:890-892, before _compare_rows runs. A chart whose status mismatches therefore also contributes 0 compared rows, even when its rows would otherwise match. This is pre-existing behaviour, not a regression of task 152."
+      citation: "tests/dashboard_packages/theiss_v2_value_oracle.py:890-892 (if chart.status.value != expected.status: append, continue). The three zeroing paths are: missing from the capture (:886-888, before the per-chart count is meaningful), status mismatch (:890-892), and rows not found or unsupported (:895-903 plus _compare_rows at :952-968)."
+      code_change_required: false
+    - id: F-2
+      severity: LOW
+      target: implementation_evidence.refusal_contract.cli
+      finding: "The record's 'a requested or default scope containing G11 ... is never ok and the CLI exits 1' implies a requested-scope mechanism. main exposes only fixed flags --slice, --response, --context and --out; there is no scope selector, and evaluate always derives every STANDARD_CHARTS entry, so a requested scope is unreachable through the CLI."
+      correction: "The CLI has no scope selector. Its fixed flags are --slice, --response, --context and --out, and evaluate always covers every STANDARD_CHARTS entry, so the default scope is the only reachable CLI scope. After task 152 every real full-scope CLI run (any capture that includes a scatter chart carrying scatter expectations) exits 1 by design at :1120 (return 0 if report.ok else 1); the whole-dashboard CLI path is permanently ok false, which is the intended honesty outcome of not manufacturing a pass. A supported-only comparison is reachable only through the callable compare_response (for example comparing G01 expectations directly), which remains fully usable and unchanged. The helper must not be used in CI as a 'does it pass?' check over a real full capture."
+      citation: "tests/dashboard_packages/theiss_v2_value_oracle.py:1104-1107 (add_argument --slice/--response/--context/--out only), :1076-1081 (evaluate over every STANDARD_CHARTS entry), :1120 (return 0 if report.ok else 1). Validator re-run corroboration: .ai/tmp/validate-151-152.md re-runs 8 and 9, pre-fix ok true EXIT 0 versus post-fix ok false EXIT 1 on the same full-scope capture."
+      code_change_required: false
+  scope: "Record-only follow-up. No code, test or production change; only this 152 task record was edited."
