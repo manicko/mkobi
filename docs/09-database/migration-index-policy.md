@@ -304,8 +304,8 @@ surface as drift. The one index not declared by a model is
 `alembic_version_pkc`, which belongs to Alembic's own version table, not to the
 application schema.
 
-The measured census — 13 base tables, 13 foreign-key constraints, 6 PostgreSQL
-ENUM types, 37 indexes — is recorded in
+The measured census — 15 base tables, 14 application tables, 16 foreign-key
+constraints, 9 PostgreSQL ENUM types, 46 indexes — is recorded in
 [Database Indexes](./indexes.md#modelchain-index-census).
 
 The drift assertion is still mandatory before every landing, not because it is

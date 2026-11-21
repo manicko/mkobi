@@ -19,9 +19,11 @@ related:
 
 ## Overview
 
-This document lists all indexes defined across the 13 database tables (12
-application tables plus Alembic's own `alembic_version`). Indexes are created in the single baseline migration
-(`alembic/versions/000000000000_initial_schema.py`), and every one of them is
+This document lists all indexes defined across the 15 database tables (14
+application tables plus Alembic's own `alembic_version`). Most indexes are created
+in the single baseline migration (`alembic/versions/000000000000_initial_schema.py`);
+revisions `000000000002` and `000000000003` add the remainder (see the
+[Model/chain index census](#modelchain-index-census)). Every index is
 declared in the ORM models under `src/mkobi/db/models/` so `alembic check` stays
 clean.
 
@@ -274,16 +276,15 @@ stack (`.\Makefile.ps1 test-up`). The figures are the live ones, not the plan's.
 | Quantity                        | Measured |
 | ------------------------------- | -------- |
 | Base tables (incl. `alembic_version`) | 15 |
-| Application tables              | 12 |
-| Foreign-key constraints         | 13 |
-| PostgreSQL ENUM types           | 6 |
+| Application tables              | 14 |
+| Foreign-key constraints         | 16 |
+| PostgreSQL ENUM types           | 9 |
 | Indexes (all, incl. primary keys) | 46 |
 
 The table count includes the two `ingestion_batches` tables added by revision
-`000000000002` (12 application tables plus `alembic_version` is 13; the two
-ingestion tables bring the base-table total to 15). The index total includes the
-managed audience expression index added by revision `000000000003`
-(`idx_aggregated_data_dashboard_graph_audience`), which raises
+`000000000002` (14 application tables plus `alembic_version` is 15). The index
+total includes the managed audience expression index added by revision
+`000000000003` (`idx_aggregated_data_dashboard_graph_audience`), which raises
 `aggregated_data` to seven indexes.
 
 Indexes declared by a model versus created by the chain: **every index on an
