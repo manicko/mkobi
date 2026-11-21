@@ -314,6 +314,77 @@ model change (or its inverse) would be caught here.
 
 ---
 
+## 5. The audience expression index: operator path and retry
+
+Revision `000000000003` adds the managed audience access path — a B-tree over
+`(dashboard_id, graph_id, (dims ->> 'audience'))` named
+`idx_aggregated_data_dashboard_graph_audience`. It is the predicate form the
+managed dashboard query emits when the trusted `audience` key is rendered as a
+SQL literal, so a generic prepared plan can include the audience in the **Index
+Cond** instead of filtering heap rows the dashboard/graph prefix already returned.
+
+Shape (per 1.3): the revision runs in-transaction and issues
+`CREATE INDEX IF NOT EXISTS`. It never issues the concurrent form (1.1-1.2). It is
+a **state no-op** when the valid index already exists.
+
+### 5.1 Populated deployment: build out of band first
+
+A non-concurrent build on the populated inventory takes a **table-wide write lock
+for the whole build** (1.4). On a populated deployment build the index out of band
+against the live database, outside Alembic, then land the revision (a no-op):
+
+```sql
+-- Out of band against the populated database, outside any transaction block:
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_aggregated_data_dashboard_graph_audience
+  ON aggregated_data (dashboard_id, graph_id, (dims ->> 'audience'));
+```
+
+Then assert no model/schema drift:
+
+```powershell
+.\Makefile.ps1 migration-check
+```
+
+The reverse is also out of band:
+
+```sql
+DROP INDEX CONCURRENTLY IF EXISTS idx_aggregated_data_dashboard_graph_audience;
+```
+
+### 5.2 Populated table with the index absent or INVALID: the revision refuses
+
+If an operator skips 5.1 and runs the revision against a populated table, the
+revision **does not build under lock and does not accept an INVALID index**: it
+raises the typed `AudienceIndexRequiresOutOfBandBuild` error whose message names
+the exact statement in 5.1. Its probe:
+
+```sql
+SELECT to_regclass('idx_aggregated_data_dashboard_graph_audience');
+SELECT i.indisvalid, i.indisready FROM pg_index i
+  JOIN pg_class c ON c.oid = i.indexrelid
+ WHERE c.relname = 'idx_aggregated_data_dashboard_graph_audience';
+```
+
+### 5.3 Invalid-index retry (interrupted concurrent build)
+
+An interrupted `CREATE INDEX CONCURRENTLY` leaves the named index with
+`indisvalid = false` (the fingerprint in section 3). The revision refuses that
+state. The retry lives in the operator path — **never accept an invalid index**:
+
+1. Probe `indisvalid` / `indisready` (5.2). Accept only when **both are true**.
+2. Index absent → build with 5.1.
+3. Index present and `indisvalid IS FALSE` → `DROP INDEX CONCURRENTLY IF EXISTS
+   idx_aggregated_data_dashboard_graph_audience`, then rebuild with 5.1.
+4. Re-probe; only `indisvalid IS TRUE AND indisready IS TRUE` is acceptance. Then
+   land the revision (`.\Makefile.ps1 migration-check`).
+
+The evidence for the access path is structural (a forced generic plan puts
+`(dims ->> 'audience')` in the Index Cond). Live acceptance of the two concurrent
+UI requests, exports and publication overhead on the real inventory is a separate,
+Codex-owned measurement.
+
+---
+
 ## Cross-References
 
 - [Database Indexes](./indexes.md) — index inventory

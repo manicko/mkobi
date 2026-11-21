@@ -1,0 +1,218 @@
+id: '149'
+title: Add an audience access path that remains usable by prepared chart queries
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: ['146']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Full-inventory chart query performance
+files:
+  - path: src/mkobi/db/models/aggregated_data.py
+  - path: src/mkobi/db/repositories/dashboard_query_repo.py
+  - path: alembic/versions/000000000003_add_aggregate_audience_index.py
+  - path: tests/dashboard_packages/theiss_installed_release_check.py
+description: On the published 7112420-row inventory, a valid audience selection makes both normal UI chart requests exceed the 30-second bound. A two-chart service request also times out. Refreshing statistics alone still times out. An experimental index improved a fresh two-chart request to 8.93 seconds, but a generic prepared plan with the JSON key bound still took 28.09 seconds. With that same index and the trusted audience key rendered as a SQL literal, the generic-plan request took 5.93 seconds.
+changes:
+  - Declare a B-tree index over dashboard_id, graph_id and the text expression dims->>'audience'. Add a forward and reverse Alembic migration linked to head 000000000002. Use concurrent creation and removal inside the required autocommit block for an existing populated PostgreSQL deployment. A retry after interrupted creation must detect and replace an invalid index rather than silently accepting it.
+  - Use one typed repository expression for the trusted normalized audience key. Render that constant key in SQL so PostgreSQL can match the expression index even with a generic prepared plan. Reuse it for audience predicates, observed coverage and audience option expressions. All client values remain bind parameters. Keep extraction and equality semantics, grouping, denominators, sorting, coverage and refusal behavior intact.
+  - Update the version-pinned role-parity migration expectation and its head-coherence test in the same change. Earlier evidence remains historical. The new candidate requires Codex installation and role acceptance at the new migration head.
+acceptance_criteria:
+  - Prove upgrade, downgrade and retry behavior with PostgreSQL and ensure the model index matches the migration. Preserve the rest of the schema and the existing snapshots and data contract.
+  - Verify a generic prepared plan can include the audience predicate in the index condition. Checking only the index name is insufficient because it can serve the dashboard and graph prefix while still filtering audience from heap rows. Keep client values bound and exercise at least two audience values.
+  - Run existing query, coverage, row-budget and migration tests. Compare responses with the baseline, including observed zero, missing ratings, Others, selected entities and ordering. Keep the request deadline and row caps unchanged.
+  - Provide measured query plans for the normal market and structure requests on the real inventory when available, or preserve an explicit live handoff for Codex. A small synthetic query or forced planner flag is structural evidence only. Codex must verify both concurrent UI requests, exports and publication overhead under the approved profile before release acceptance.
+evidence:
+  baseline: .ai/tmp/codex-b07-3f8ae528/query-profile.json
+  statistics_control: .ai/tmp/codex-b07-3f8ae528/query-fresh-stats.json
+  generic_bound_key: .ai/tmp/codex-b07-3f8ae528/query-generic-bound.json
+  generic_literal_key: .ai/tmp/codex-b07-3f8ae528/query-generic-literal.json
+handoff: The experimental index was removed from the disposable validation database after profiling. Implement the persistent change through migration. Codex requalifies the exact candidate and checks whether the extra index changes the measured 2400-second publication allowance.
+addenda:
+  - author: Planner
+    date: '2026-11-21'
+    roadmap: .ai/plans/57-index-managed-audience-queries.md
+    scope: resolution of the concurrent-index conflict (changes[0]) — original text unchanged
+    conflict: >
+      changes[0] requires "concurrent creation and removal inside the required
+      autocommit block for an existing populated PostgreSQL deployment". The
+      audit (.ai/tmp/audit-149.md, B1/B2) and the test-guarded policy
+      (docs/09-database/migration-index-policy.md §1.1-1.5;
+      tests/test_migration_index_policy.py) show that CREATE INDEX CONCURRENTLY
+      is NOT expressible in an Alembic revision under this repository's async
+      alembic/env.py. Any such revision aborts with ActiveSQLTransactionError.
+    resolution_d1: >
+      Migration shape is option (a): an in-transaction revision using
+      CREATE INDEX IF NOT EXISTS (and DROP INDEX IF EXISTS on downgrade) that is
+      a no-op when the valid index already exists, plus a DOCUMENTED out-of-band
+      operator path that runs CREATE INDEX CONCURRENTLY via psql against the
+      populated production database before the revision lands. Option (c)
+      (change env.py to add autocommit) is rejected as not a small change and
+      outside task 149's declared files. On a populated table with the index
+      absent or INVALID, the revision raises a typed refusal naming the
+      out-of-band operator step instead of silently building under lock; the
+      non-concurrent build otherwise takes a table-wide write lock for the whole
+      build (documented trade-off).
+    resolution_d2: >
+      The invalid-index retry lives in the out-of-band operator path, not the
+      revision (an in-transaction failure rolls back and leaves nothing). The
+      path probes pg_index.indisvalid/indisready for the named index; if the
+      index is present and indisvalid IS FALSE it is DROP INDEX CONCURRENTLY'd
+      and rebuilt — never silently accepted. State is accepted only when
+      indisvalid IS TRUE AND indisready IS TRUE.
+    resolution_d3: >
+      One typed repository helper _audience_key() renders the trusted normalized
+      audience KEY as a SQL literal (Model.dims[literal(_AUDIENCE)].astext) so a
+      generic prepared plan matches the (dims ->> 'audience') expression index.
+      All client values remain bind parameters. It is reused by the audience
+      predicate (row_conditions), observed coverage (observed_range) and the
+      audience option expression (option_page). Extraction, equality, grouping,
+      denominators, sorting, coverage and refusal semantics are unchanged. No
+      new abstraction beyond this helper.
+    resolution_d4: >
+      PINNED_MIGRATION_HEAD becomes "000000000003" in
+      tests/dashboard_packages/theiss_installed_release_check.py, and the
+      migration_head fixture default becomes "000000000003" in
+      tests/dashboard_packages/test_theiss_installed_release_check.py. The
+      head-coherence test derives the head by walking alembic/versions and needs
+      no assertion edit; the new candidate requires Codex installation and role
+      acceptance at head 000000000003.
+    resolution_d5: >
+      Tests: tests/dashboard_packages/test_audience_index_migration.py (new;
+      upgrade/downgrade/retry, model-index vs migration match), a generic
+      prepared-plan test asserting (dims ->> 'audience') appears in the Index
+      Cond with two audience values and the value bound (index name alone is
+      insufficient), response parity (observed zero, missing ratings, Others,
+      selected entities, ordering) and unchanged row caps/deadline.
+    resolution_d6: >
+      Codex owns live acceptance: both concurrent UI requests, exports and
+      publication overhead on the real inventory, and whether the extra index
+      changes the 2400-second publication allowance. The implementor produces
+      only local structural evidence (plans, parity tests) and must preserve the
+      explicit live handoff.
+    original_changes0: >
+      Superseded for implementation by this addendum. The intent (a valid
+      audience access path usable by prepared chart queries without a production
+      write outage) is satisfied by the option (a) shape plus the documented
+      out-of-band concurrent operator path.
+
+implementation_evidence:
+  author: DeepSeek V4.1 Flash (implementor, task 149)
+  date: '2026-11-21'
+  design: >
+    Implemented under the Planner addendum (D1-D6). Option (a) migration shape:
+    in-transaction CREATE INDEX IF NOT EXISTS with a typed populated-table refusal
+    and a documented out-of-band CONCURRENTLY operator path. Changing env.py to
+    add autocommit was rejected as outside the task's files.
+  units:
+    U1_model_index:
+      file: src/mkobi/db/models/aggregated_data.py
+      object: >
+        Index("idx_aggregated_data_dashboard_graph_audience", "dashboard_id",
+        "graph_id", text("(dims ->> 'audience'::text)")) in AggregatedData.__table_args__.
+        The "::text" form is PostgreSQL's own normalized rendering; without it
+        alembic check reported the index as "removed" (measured).
+    U2_migration:
+      file: alembic/versions/000000000003_add_aggregate_audience_index.py
+      revision: '000000000003'
+      down_revision: '000000000002'
+      forward: 'CREATE INDEX IF NOT EXISTS idx_aggregated_data_dashboard_graph_audience ON aggregated_data (dashboard_id, graph_id, (dims ->> ''audience''))'
+      reverse: 'DROP INDEX IF EXISTS idx_aggregated_data_dashboard_graph_audience'
+      guard: >
+        AudienceIndexRequiresOutOfBandBuild (RuntimeError). upgrade() probes
+        pg_index.indisvalid for the named index: absent index + populated table
+        raises naming the out-of-band step; present-and-INVALID index raises the
+        same typed error. It never issues CONCURRENTLY (policy guard passes).
+    U3_repository_expression:
+      file: src/mkobi/db/repositories/dashboard_query_repo.py
+      helper: >
+        DashboardQueryRepository._audience_key() returns
+        literal_column("dims ->> 'audience'") — the trusted server constant key,
+        rendered as a SQL literal. Reused by row_conditions (audience predicate),
+        observed_range (coverage) and option_page (audience column). The audience
+        VALUE stays a bind parameter.
+      rendered_sql_proof: >
+        select(...).where(_audience_key() == "W 30-50") compiles to
+        "WHERE dims ->> 'audience' = %(dims_->>_'audience'_1)s"; the value never
+        appears in the SQL text. The pre-fix predicate compiles to
+        "dims ->> :dims_1 = :...", which cannot match the index expression.
+    U4_head_pins:
+      pins:
+        - 'tests/dashboard_packages/theiss_installed_release_check.py: PINNED_MIGRATION_HEAD = "000000000003"'
+        - 'tests/dashboard_packages/test_theiss_installed_release_check.py: _role_evidence migration_head default = "000000000003"'
+      head_coherence_test: 'test_pinned_migration_head_is_the_tracked_head_revision derives the head by walking alembic/versions; no assertion edit needed (passes).'
+    U6_harness_mount:
+      file: docker/docker-compose.test.yml
+      change: 'test-migrate now mounts ../src:/app/src'
+      why: >
+        Invoke-MigrationCheck runs "alembic check" inside test-migrate. Before this
+        mount that service compared the migrated schema against the image's baked
+        ORM model (which lacked the new index), reporting the index as "removed".
+        test-app already mounts ../src for the same class of blindness, and the dev
+        migrate override mounts it too. Required for the mandatory migration-check
+        gate to grade the real model.
+  files_changed:
+    - src/mkobi/db/models/aggregated_data.py
+    - src/mkobi/db/repositories/dashboard_query_repo.py
+    - alembic/versions/000000000003_add_aggregate_audience_index.py
+    - tests/dashboard_packages/test_audience_index_migration.py
+    - tests/dashboard_packages/test_dashboard_query_generic_plan.py
+    - tests/dashboard_packages/test_dashboard_query_options.py
+    - tests/dashboard_packages/test_dashboard_query_deadline.py
+    - tests/dashboard_packages/test_theiss_installed_release_check.py
+    - tests/dashboard_packages/theiss_installed_release_check.py
+    - docker/docker-compose.test.yml
+    - docs/09-database/migration-index-policy.md
+    - docs/09-database/indexes.md
+  tests_added:
+    - 'tests/dashboard_packages/test_audience_index_migration.py (6): revision link + no CONCURRENTLY, model-vs-migration expression, upgrade/downgrade/re-upgrade, no-op over a valid out-of-band index, populated-table typed refusal, INVALID-index refusal.'
+    - 'tests/dashboard_packages/test_dashboard_query_generic_plan.py (4): helper literal/key-shape, bound-key control, and two audience values whose generic-plan Index Cond carries (dims ->> ''audience'') on an isolated temp table carrying only the composite index.'
+    - 'tests/dashboard_packages/test_dashboard_query_options.py: test_audience_option_page_is_unchanged_by_the_literal_key.'
+    - 'tests/dashboard_packages/test_dashboard_query_deadline.py: test_audience_index_leaves_the_request_deadline_and_row_caps_unchanged (30 s / 2,000 / 20,000).'
+  pre_fix_failures:
+    method: >
+      Temporary container probe (not committed, .ai/tmp) built the chain at
+      000000000002, inserted the two-audience population, recorded absence, built
+      the operator index out of band, then compared generic PLAN output for the
+      pre-fix (key bound) and fixed (key literal) predicates. Artifact:
+      .ai/tmp/task149-structural-plan-evidence.json.
+    recorded:
+      - 'index_present_at_000000000002: false (the expression index does not exist before the revision).'
+      - 'prefix_bound_key_generic_conditions: Seq Scan, Filter: ((dashboard_id = $3) AND (graph_id = $4) AND ((dims ->> $1) = $2)) — the audience is a heap filter.'
+      - 'fixed_literal_key_generic_conditions: Bitmap Index Scan, Index Cond: ((dashboard_id = $2) AND (graph_id = $3) AND ((dims ->> ''audience''::text) = $1)) — the audience is in the index condition.'
+    note: >
+      The generic-plan test asserts the same property deterministically on a
+      dedicated temp table, because the production planner may (legitimately)
+      choose a different index by cost on the shared, statistics-dependent test
+      database.
+  check_results:
+    test_up: '.\\Makefile.ps1 test-up — test-db and test-redis healthy.'
+    migration_check: '.\\Makefile.ps1 migration-check — "No new upgrade operations detected."'
+    focused:
+      audience_index_migration: '6 passed'
+      dashboard_query_generic_plan: '4 passed'
+      pinned_migration_head_is_the_tracked_head_revision: '1 passed'
+      migration_index_policy: '5 passed'
+      dashboard_query_coverage: '40 passed'
+      dashboard_query_api: '11 passed'
+      dashboard_query_structure: '40 passed'
+      dashboard_query_options: '16 passed'
+      dashboard_query_deadline: '26 passed'
+      theiss_installed_release_check: '280 passed'
+    lint: '.\\Makefile.ps1 lint — All checks passed!'
+    typecheck: '.\\Makefile.ps1 typecheck — Success: no issues found in 145 source files'
+    full_suite: '.\\Makefile.ps1 test — 3486 passed, 37 skipped, 1 deselected, 41 warnings in 1140.64s'
+  plan_evidence_path: .ai/tmp/task149-structural-plan-evidence.json
+  unchanged_contracts:
+    - 'Request deadline (30 s), row caps (2,000/graph, 20,000 total) and publication settings untouched (asserted by test_audience_index_leaves_the_request_deadline_and_row_caps_unchanged).'
+    - 'Extraction/equality/grouping/denominators/sorting/coverage/refusal semantics unchanged; only the trusted KEY is a literal, every client value stays bound.'
+    - 'No other table/column/snapshot or data-contract change; downgrade leaves the rest of the schema intact.'
+  outstanding:
+    owner: Codex
+    items:
+      - 'Live acceptance on the real 7.1M-row inventory: both concurrent UI requests, exports and publication overhead under the approved profile.'
+      - 'Whether the extra index changes the measured 2400-second publication allowance.'
+      - 'Installation and role acceptance at head 000000000003 (PINNED_MIGRATION_HEAD and the role-parity fixture moved in lock-step).'
+    structural_only: >
+      Local evidence (plans, parity, migration rehearsal) is structural. It does
+      not claim live acceptance; the handoff above remains explicit and unchanged.

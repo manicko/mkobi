@@ -319,7 +319,7 @@ PINNED_QUEUE_JOB = "mkobi.workers.ingestion_batch_worker.process_ingestion_batch
 # The Alembic head the release expects. It is the harness's declaration, never
 # inferred from the report it judges: a role reports the head it observed and the
 # comparison holds that observation to this value.
-PINNED_MIGRATION_HEAD = "000000000002"
+PINNED_MIGRATION_HEAD = "000000000003"
 
 # How a candidate image holds its source. ``editable`` is the documented image
 # behaviour (``uv sync --frozen`` installs the project editable from ``/app/src``),

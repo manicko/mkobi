@@ -25,8 +25,9 @@ application tables plus Alembic's own `alembic_version`). Indexes are created in
 declared in the ORM models under `src/mkobi/db/models/` so `alembic check` stays
 clean.
 
-**Total indexes:** 37 (measured on the migrated schema; see
-[Model/chain index census](#modelchain-index-census)).
+**Total indexes:** 46 (measured on the migrated schema; see
+[Model/chain index census](#modelchain-index-census)). The managed audience
+expression index added by revision `000000000003` is among them.
 
 ---
 
@@ -200,6 +201,7 @@ The following indexes are also defined in the schema:
 | `idx_processing_logs_status_started_at`   | `processing_logs`    | B-tree    | `status`, `started_at` | Status-based filtering for stale-log cleanup |
 | `idx_processing_logs_started_at`          | `processing_logs`    | B-tree    | `started_at`           | Satisfy the repository's unconditional `ORDER BY started_at DESC` |
 | `uq_aggregated_data_dashboard_graph_dims` | `aggregated_data`    | `UNIQUE`  | `dashboard_id`, `graph_id`, `((dims)::text)` | UPSERT conflict detection (expression index) |
+| `idx_aggregated_data_dashboard_graph_audience` | `aggregated_data` | B-tree | `dashboard_id`, `graph_id`, `((dims ->> 'audience'))` | Managed audience predicate access path (expression index) |
 | `uq_dashboard_filter_values`              | `dashboard_filter_values` | `UNIQUE` | `dashboard_id`, `filter_name`, `filter_value` | Idempotent filter value writes |
 | `idx_dashboard_filter_values_lookup`      | `dashboard_filter_values` | B-tree | `dashboard_id`, `filter_name` | Fast lookup of filter values by dashboard + name |
 
@@ -232,6 +234,24 @@ text("((dims)::text)")
 
 A plain column reference (`AggregatedData.dims`) would fail with `InvalidColumnReferenceError` because no unique index matches that specification.
 
+### `idx_aggregated_data_dashboard_graph_audience`
+
+The managed audience access path, created by revision
+`000000000003` (not the baseline). It is a B-tree over the dashboard/graph prefix
+and the text expression for the audience dimension:
+
+```sql
+CREATE INDEX idx_aggregated_data_dashboard_graph_audience
+ON aggregated_data (dashboard_id, graph_id, ((dims ->> 'audience')));
+```
+
+The managed query repository renders the trusted `audience` key as a SQL
+**literal** (`DashboardQueryRepository._audience_key`) so this expression matches
+the predicate even under a generic prepared plan; every client value stays a bind
+parameter. The operator path for a populated database (concurrent build and the
+invalid-index retry) is the section 5 procedure in
+[Migration Index-DDL Policy](./migration-index-policy.md).
+
 ---
 
 ## Index Strategy Summary
@@ -253,11 +273,18 @@ stack (`.\Makefile.ps1 test-up`). The figures are the live ones, not the plan's.
 
 | Quantity                        | Measured |
 | ------------------------------- | -------- |
-| Base tables (incl. `alembic_version`) | 13 |
+| Base tables (incl. `alembic_version`) | 15 |
 | Application tables              | 12 |
 | Foreign-key constraints         | 13 |
 | PostgreSQL ENUM types           | 6 |
-| Indexes (all, incl. primary keys) | 37 |
+| Indexes (all, incl. primary keys) | 46 |
+
+The table count includes the two `ingestion_batches` tables added by revision
+`000000000002` (12 application tables plus `alembic_version` is 13; the two
+ingestion tables bring the base-table total to 15). The index total includes the
+managed audience expression index added by revision `000000000003`
+(`idx_aggregated_data_dashboard_graph_audience`), which raises
+`aggregated_data` to seven indexes.
 
 Indexes declared by a model versus created by the chain: **every index on an
 application table is both created by the chain and declared in a model**, which

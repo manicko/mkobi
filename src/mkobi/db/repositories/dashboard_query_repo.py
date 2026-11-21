@@ -50,6 +50,7 @@ from sqlalchemy import (
     extract,
     func,
     literal,
+    literal_column,
     or_,
     select,
 )
@@ -278,6 +279,19 @@ class DashboardQueryRepository:
         return cast(Model.metrics[COVERAGE_KEY]["eligible_facts"].astext, Integer)
 
     @staticmethod
+    def _audience_key() -> Any:
+        """The trusted, server-derived audience dimension as text.
+
+        The KEY is the module constant ``_AUDIENCE``, never a client value, so it
+        is rendered as a SQL literal. PostgreSQL can then match the expression
+        index ``idx_aggregated_data_dashboard_graph_audience`` on
+        ``(dims ->> 'audience')`` even under a generic prepared plan, instead of
+        filtering heap rows the ``dashboard_id, graph_id`` prefix returned. The
+        audience VALUE compared against this expression stays a bind parameter.
+        """
+        return literal_column(f"dims ->> '{_AUDIENCE}'")
+
+    @staticmethod
     def _segment_value(key: str) -> Any:
         """A typed numeric or text segment from the stored JSONB dimension."""
         if key not in _PROFILE_SEGMENT_KEYS:
@@ -313,7 +327,7 @@ class DashboardQueryRepository:
             Model.graph_id == graph_id,
         ]
         if scope.audience is not None:
-            conditions.append(Model.dims[_AUDIENCE].astext == scope.audience)
+            conditions.append(self._audience_key() == scope.audience)
         if scope.category is not None:
             conditions.append(Model.dims[_CATEGORY].astext == scope.category)
         if scope.entity_scope and scope.entity_scope.category_ids:
@@ -420,7 +434,7 @@ class DashboardQueryRepository:
             Model.graph_id == graph_id,
         ]
         if audience is not None:
-            conditions.append(Model.dims[_AUDIENCE].astext == audience)
+            conditions.append(self._audience_key() == audience)
         row = (
             await db.execute(
                 select(
@@ -1123,7 +1137,9 @@ class DashboardQueryRepository:
             raise ValueError(f"Unsupported option dimension: {dim_key}")
         value = (
             cast(extract("year", self._typed_date()), Model.dims[_DATE].astext.type)
-            if dim_key == "year" else Model.dims[dim_key].astext
+            if dim_key == "year"
+            else self._audience_key() if dim_key == _AUDIENCE
+            else Model.dims[dim_key].astext
         )
         conditions = self.row_conditions(
             graph_id, dashboard_id, context,

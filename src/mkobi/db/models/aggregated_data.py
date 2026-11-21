@@ -51,6 +51,16 @@ class AggregatedData(Base):
         Index("idx_aggregated_data_dashboard_id", "dashboard_id"),
         Index("idx_aggregated_data_dashboard_graph", "dashboard_id", "graph_id"),
         Index("idx_aggregated_data_dims_gin", "dims", postgresql_using="gin"),
+        # Managed audience access path: the trusted ``audience`` key rendered as a
+        # SQL literal by ``DashboardQueryRepository._audience_key`` matches this
+        # expression even under a generic prepared plan, while every client value
+        # stays a bind parameter. Created by revision ``000000000003``.
+        Index(
+            "idx_aggregated_data_dashboard_graph_audience",
+            "dashboard_id",
+            "graph_id",
+            text("(dims ->> 'audience'::text)"),
+        ),
         # Unique index for UPSERT support (JSONB requires cast to text for uniqueness)
         Index(
             "uq_aggregated_data_dashboard_graph_dims",

@@ -10,7 +10,9 @@ true complete-relation total alongside a bounded sorted page.
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import delete
 
+from mkobi.db.models.aggregated_data import AggregatedData
 from mkobi.models.dashboard_query import DashboardPackageQueryRequest, QueryOptionControl
 from mkobi.models.enums import DashboardQueryRowStatus
 from tests.dashboard_packages import query_fixtures as fx
@@ -258,6 +260,40 @@ async def test_sql_option_page_counts_all_candidates_and_bounds_membership_trans
     assert reads[0].sql.lower().startswith("select count(*)") and reads[0].limit() is None
     assert reads[1].limit() == 7 and "ORDER BY" in reads[1].sql and "OFFSET" in reads[1].sql
     assert reads[2].limit() == 2 and "= ANY (" in reads[2].sql
+
+
+async def test_audience_option_page_is_unchanged_by_the_literal_key(managed_query_env):
+    """The audience option relation is identical under the trusted literal key.
+
+    ``option_page`` renders the audience column through ``_audience_key`` so its
+    DISTINCT expression matches the expression index. The candidate set, count and
+    selected membership must be exactly what the request context implies.
+    """
+    from dataclasses import replace
+
+    maker, _, service, result = managed_query_env
+    async with maker() as db:
+        await db.execute(
+            delete(AggregatedData).where(AggregatedData.dashboard_id == result.dashboard_id)
+        )
+        await db.commit()
+    rows = (
+        replace(fx.CURRENT_ROWS[0], audience="A1"),
+        replace(fx.CURRENT_ROWS[0], brand="B2", audience="A2"),
+        replace(fx.CURRENT_ROWS[0], brand="B3", audience="A3"),
+        replace(fx.CURRENT_ROWS[0], brand="C4", audience="A3"),
+    )
+    await fx.seed_bases(maker, result, rows)
+    response = await _options(
+        service, result, audience="A1", entity_scope=fx.entity_scope(entities=["A"]),
+        options=_control_options("audience"),
+    )
+    page = _page(response, "audience")
+    # Every observed audience is a candidate; the selected one is excluded from the
+    # page but stays valid against the complete relation.
+    assert [value.value for value in page.values] == ["A2", "A3"]
+    assert page.total_count == 2
+    assert page.validity.valid == ["A1"] and page.validity.invalid == []
 
 
 @pytest.mark.parametrize("mutation", ["publication", "reset"])

@@ -118,6 +118,12 @@ services:
       # Without this mount a new migration would stay invisible to the image's
       # baked copy, exactly like the test-app defect. Mirrors the dev override.
       - ../alembic:/app/alembic
+      # ``alembic check`` compares the migrated schema against the ORM metadata
+      # from src/. Without this mount the drift assertion grades the image's baked
+      # model, so a new model index (revision 000000000003) reads as "removed"
+      # even though the migration created it. test-app mounts it for the same
+      # reason.
+      - ../src:/app/src
       # tests/test_migration_index_policy.py reads the policy document via
       # Path(__file__).parent.parent / "docs"; without this mount the source
       # contract asserts against a path the image does not carry.

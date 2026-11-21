@@ -801,3 +801,18 @@ async def test_failed_creation_close_shares_grace_and_drains_repeated_cancellati
     assert await backend_observer.scalar(text("SELECT 42")) == 42
     assert engine.pool.checkedout() == 0
     assert not _pending_cleanup()
+
+
+def test_audience_index_leaves_the_request_deadline_and_row_caps_unchanged():
+    """The access-path task changes no time budget, row cap or publication setting.
+
+    The audience index and the literal trusted key alter only how the audience
+    predicate is evaluated; the managed-query deadline and both row caps are the
+    accepted values from the sizing gate and must not move with this change.
+    """
+    from mkobi.config import DataSettings
+
+    settings = DataSettings()
+    assert settings.managed_query_timeout_seconds == 30
+    assert settings.max_rows_per_graph == 2_000
+    assert settings.max_rows_total == 20_000
