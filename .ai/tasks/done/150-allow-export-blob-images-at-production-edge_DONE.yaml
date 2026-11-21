@@ -81,3 +81,30 @@ implementation_evidence:
       status: NOT_PRODUCED
       claimed: false
       detail: "The PNG and PDF download on the shipped source-built candidate with a full inventory was not performed here and is Codex-owned. The recorded probe used a synthetic five-fact fixture only (see artifact-inspection.json limits) and full-inventory requests still need task 149. No Vite development server was used as evidence; the local evidence covers the policy served by the real nginx entrypoint only."
+documentation_followup:
+  author: "docs specialist, reviewed and committed by the implementation agent"
+  committed_in: "docs(security): attribute the edge CSP to nginx and document the export blobs"
+  separate_from: "3fb81c1d (the code and task-move commit); the docs are committed on their own so the behaviour change and its documentation remain individually attributable"
+  validator_findings:
+    - id: 1
+      finding: "frontend-security.md attributed the whole CSP to the application and did not say that nginx owns the SPA document policy."
+      resolution: "New Edge CSP (nginx) subsection names nginx as the owner of the SPA document policy."
+    - id: 3
+      finding: "security-overview.md presented the middleware as setting the full CSP, so the edge and middleware policies were indistinguishable."
+      resolution: "Intro and CSP table row now split ownership and state that the table value is rendered by nginx."
+    - id: 4
+      finding: "SPEC.md described a production CSP on every middleware response without distinguishing the baseline from the edge policy."
+      resolution: "The security headers bullet now says the application CSP is the baseline only and names nginx as the source of the full policy."
+  corrected_ownership_split:
+    middleware: "SecurityHeadersMiddleware in src/mkobi/core/security_headers.py sets only the baseline default-src 'self' on application responses."
+    nginx: "The full policy for the SPA document is rendered from docker/nginx/nginx.conf.template at the production edge and is the policy that governs the document."
+  scoped_blob_allowances:
+    img_src: "blob: so the PNG export can load the object URL it mints from the rendered chart bytes"
+    worker_src: "blob: so the bundled pdfmake deflate worker can spawn from a blob: URL"
+    unchanged: "script-src 'self', connect-src 'self', frame-ancestors 'none' stay locked down and unsafe-eval is absent"
+  docs_files:
+    - docs/07-frontend/frontend-security.md
+    - docs/08-security/security-overview.md
+    - docs/SPEC.md
+  excluded: "docs/06-backend/architecture.md carries an unrelated RQ monitor paragraph edit and is not part of this documentation follow-up; it was left out of the commit."
+  scope: "Documentation only; no source, test, configuration or other task file is part of this commit."

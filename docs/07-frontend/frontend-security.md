@@ -228,6 +228,10 @@ The backend independently validates email format and checks against a configurab
 
 The codebase does not use `eval()`, `new Function()`, or React's `dangerouslySetInnerHTML`, preventing code injection via user input.
 
+### Edge CSP (nginx)
+
+The production CSP for the SPA document is owned by **nginx**, not the application middleware: the policy is rendered from `docker/nginx/nginx.conf.template` at the production edge, while `SecurityHeadersMiddleware` contributes only a baseline `default-src 'self'` on application responses. The edge policy grants `blob:` in exactly two scoped places, both export-only: `img-src` so the PNG export can load the object URL it mints from the rendered chart bytes, and `worker-src` so the bundled pdfmake deflate worker can spawn from a `blob:` URL. `script-src 'self'`, `connect-src 'self'`, and `frame-ancestors 'none'` remain locked down, and `unsafe-eval` is absent.
+
 ### Dependency Management
 
 Frontend dependencies are managed via `package.json` and should be audited regularly (`npm audit`).

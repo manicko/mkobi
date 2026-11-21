@@ -484,12 +484,12 @@ The `core/security.py` module provides `set_secure_cookie()` and `delete_secure_
 
 ## Security Headers Middleware
 
-The FastAPI application includes a `SecurityHeadersMiddleware` in `core/security_headers.py` that sets defense-in-depth HTTP security headers on every response. In the deployed production topology, nginx also sets security headers (including `X-Frame-Options: SAMEORIGIN`), so the application-layer middleware is defence-in-depth for tiers where nginx is absent or misconfigured.
+The FastAPI application includes a `SecurityHeadersMiddleware` in `core/security_headers.py` that sets defense-in-depth HTTP security headers on every response. The middleware's production `Content-Security-Policy` is only the baseline `default-src 'self'`; the full directive blocklist below is rendered by the **nginx** production edge from `docker/nginx/nginx.conf.template`, which is the policy that governs the SPA document. In the deployed production topology, nginx also sets security headers (including `X-Frame-Options: SAMEORIGIN`), so the application-layer middleware is defence-in-depth for tiers where nginx is absent or misconfigured.
 
 | Header | Value | Purpose |
 | --- | --- | --- |
 | `X-Content-Type-Options` | `nosniff` | Prevents MIME-type sniffing attacks |
-| `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'` | Restricts resource loading sources (production tier only) |
+| `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'` | Full policy rendered by the nginx production edge (`docker/nginx/nginx.conf.template`) for the SPA document. `img-src` admits `blob:` for the PNG export image, and `worker-src` admits `blob:` for the bundled pdfmake worker; every other directive stays locked down (`script-src 'self'`, `connect-src 'self'`, `frame-ancestors 'none'`, no `unsafe-eval`). The application middleware itself sets only the baseline `default-src 'self'` |
 | `X-XSS-Protection` | `1; mode=block` | Enables browser XSS filter (legacy browsers) |
 | `Referrer-Policy` | `strict-origin-when-cross-origin` | Limits referrer information leakage on cross-origin requests |
 
