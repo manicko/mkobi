@@ -133,3 +133,95 @@ implementation_evidence:
       - 'Live concurrent four-chart market and seven-chart structure UI requests plus exports on the retained 7112420-row inventory under the approved profile.'
       - 'Synthetic or forced-plan success alone cannot close G-REAL-DATA; only measured live acceptance can.'
     unchanged: 'Deadlines (30 s), caps (2000/20000), snapshot, source preparation, producer, migration and publication are unchanged.'
+validator_followup:
+  author: DeepSeek V4.1 Flash (implementor follow-up, task 153)
+  date: '2026-11-21'
+  validator_report: .ai/tmp/validate-153.md
+  findings_addressed: [F-01, F-02]
+  corrections:
+    - id: F-01
+      finding: >
+        .ai/tmp/task153-postfix-plans.log was a summary log, not plan evidence:
+        no node chain, no WindowAgg, no annual statement, and a stale graph-id set.
+      correction: >
+        Replaced by real per-statement EXPLAIN (FORMAT JSON) captures with the
+        recorded driver at .ai/tmp/153-plans/. The artifact task153-statements.json
+        holds, per statement, the executed SQL, bind parameters, LIMIT, PostgreSQL
+        version, a summary (node chain, scan arms with Index Name/Index Cond, raw
+        scan arm count, WindowAgg count) and the full plan tree. README.md records
+        the exact driver command, fixture, revision 0a7712bf and PostgreSQL 18.6.
+    - id: F-02
+      finding: >
+        test_profile_and_annual_shares_scan_the_source_once did not cover the
+        annual statement or the bounded fetch, and its group_kind/group_value
+        filter admitted reads (market_entity_rank, group_missing_dimension_facts)
+        that never had the duplicate join.
+      correction: >
+        Replaced by test_share_reductions_scan_the_source_once. It selects each
+        share statement by its own output columns (group_total+segment_total for
+        profile, year_total+year_observed for annual) and its LIMIT (count has
+        none, fetch has one), and asserts BOTH the count and the bounded fetch for
+        G05/G06/G08/G10 (profile) and G02 (annual). The broad filter is gone.
+  evidence_paths:
+    directory: .ai/tmp/153-plans/
+    statements: .ai/tmp/153-plans/task153-statements.json
+    driver: .ai/tmp/153-plans/driver.py
+    readme: .ai/tmp/153-plans/README.md
+    run_log: .ai/tmp/153-plans/driver-run.log
+  covered_statements:
+    - G05_count (profile share count, no LIMIT)
+    - G05_fetch (profile share bounded fetch, LIMIT 2000)
+    - G02_count (annual share count, no LIMIT)
+    - G02_fetch (annual share bounded fetch, LIMIT 2000)
+  recorded_plan_result:
+    revision: 0a7712bf
+    postgres: '18.6 (Debian 18.6-1.pgdg12+2)'
+    per_statement: >
+      raw_scan_arms=1 for all four; G05_fetch and G02_fetch each evaluate one
+      WindowAgg over that single scan; the count statements omit WindowAgg because
+      the count does not need the window value, still one scan. Index on the tiny
+      fixture is idx_aggregated_data_graph_id (cost choice); the 149 audience
+      expression index Index Cond match is proven separately in the same module.
+  pre_fix_failures:
+    method: >
+      Temporarily restored src/mkobi/db/repositories/dashboard_query_repo.py from
+      parent commit 0a7712bf~1 (the true pre-fix), ran the test, then restored
+      0a7712bf byte-for-byte (SHA256 EDA8F6F599BC0279F0794793B2D1D89FE82EFC379F91E17B77A940A3388F70C5;
+      git diff empty). The failed run is in .ai/tmp/pre_fix_failures.log.
+    per_statement:
+      G05_count: 'assert 2 == 1 — two source scan arms under a Nested Loop'
+      G05_fetch: 'assert 2 == 1 (probe: arms=2, Nested Loop over two Aggregate/Sort/Index Scan branches)'
+      G06_count: 'assert 2 == 1'
+      G06_fetch: 'assert 2 == 1 (same shape as G05)'
+      G08_count: 'assert 2 == 1'
+      G08_fetch: 'assert 2 == 1 (same shape as G05)'
+      G10_count: 'assert 2 == 1'
+      G10_fetch: 'assert 2 == 1 (same shape as G05)'
+      G02_count: 'assert 2 == 1 — annual_shares joined annual to eligible-year, two arms'
+      G02_fetch: 'assert 2 == 1 (probe: arms=2, Nested Loop over two reduction branches)'
+    coverage: >
+      Every covered statement (profile count, profile fetch, annual count, annual
+      fetch) fails pre-fix. The pytest run reports the first failing assertion per
+      case (the count); the companion probe recorded arms=2 for the fetch of both
+      profile and annual, so no covered statement is vacuously passing.
+  rerun_results:
+    plan_test: 'tests/dashboard_packages/test_dashboard_query_generic_plan.py — 9 passed in 3.24s (5 statement cases + 4 pre-existing)'
+    calculations_coverage: 'test_dashboard_query_calculations.py + test_dashboard_query_coverage.py — 147 passed in 56.55s'
+    structure: 'test_dashboard_query_structure.py (container) — 40 passed in 17.45s'
+    snapshot_deadline: 'test_dashboard_query_snapshot.py + test_dashboard_query_deadline.py — 50 passed in 18.42s'
+    ruff: 'uv run ruff check (test + repo files) — All checks passed!'
+    mypy: 'uv run mypy (test + repo files) — Success: no issues found in 2 source files'
+  claim_correction: >
+    The original implementation_evidence claimed the plan test proved one-scan
+    behaviour "for both the count and the bounded fetch for every profile and the
+    annual share". That was over-broad: the shipped test covered only the profile
+    count path (its filter admitted unrelated reads and never selected the annual
+    or the fetch). The corrected claim, backed by the regenerated artifacts and
+    the expanded test, is exactly the four statements in covered_statements above.
+    No SQL reduction changed in this follow-up; implementation_evidence is left
+    intact and this block corrects its evidence claim.
+  outstanding:
+    owner: Codex
+    items:
+      - 'Live concurrent four-chart market and seven-chart structure UI requests plus exports on the 7112420-row inventory under the approved profile.'
+      - 'Synthetic and forced-plan success (these artifacts) cannot close G-REAL-DATA; only measured live acceptance can.'

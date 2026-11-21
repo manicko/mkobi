@@ -141,6 +141,30 @@ def _equal_predicate_join(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return joins
 
 
+# The share reductions are identified by their own output columns, never by a
+# broad ``group_kind``/``group_value`` match (which also admits the market-rank and
+# missing-fact reads that never had the duplicate join).
+_PROFILE_SHARE_MARKERS = ("group_total", "segment_total")
+_ANNUAL_SHARE_MARKERS = ("year_total", "year_observed")
+
+
+def _share_statements(
+    reads: list[fx.QueryRead], markers: tuple[str, ...],
+) -> dict[str, fx.QueryRead]:
+    """The count (no LIMIT) and bounded fetch (LIMIT) of one share reduction.
+
+    Both reads must carry every marker column, so only the statement the fix
+    changed is selected. The count wraps the reduction in ``count(*)`` and carries
+    no LIMIT; the fetch is the same reduction followed by ``LIMIT $n``.
+    """
+    matched = [r for r in reads if all(marker in r.sql for marker in markers)]
+    count = [r for r in matched if r.limit() is None]
+    fetch = [r for r in matched if r.limit() is not None]
+    assert len(count) == 1, [r.sql[:160] for r in matched]
+    assert len(fetch) == 1, [r.sql[:160] for r in matched]
+    return {"count": count[0], "fetch": fetch[0]}
+
+
 async def _explain_executed(maker: Any, sql: str, parameters: tuple[Any, ...]) -> list[dict[str, Any]]:
     """EXPLAIN one captured statement on the real database and return its plan nodes."""
     async with maker() as db:
@@ -153,44 +177,52 @@ async def _explain_executed(maker: Any, sql: str, parameters: tuple[Any, ...]) -
     return _nodes(plan)
 
 
-@pytest.mark.parametrize(
-    "code",
-    ["G05", "G06", "G08", "G10"],
-)
-async def test_profile_and_annual_shares_scan_the_source_once(
-    managed_query_env: Any, code: str,
-) -> None:
-    """Each profile-share statement reduces the filtered rows in one scan arm.
+async def _assert_single_scan(maker: Any, read: fx.QueryRead) -> None:
+    """The statement reads the source once, with no two-source join above it."""
+    nodes = await _explain_executed(maker, read.sql, read.parameters)
+    assert not _equal_predicate_join(nodes), _detail(nodes)
+    assert _count_raw_scan_arms(nodes) == 1, _detail(nodes)
 
-    The pre-fix plan reduced the same filtered raw rows twice — one arm per
-    segment and one for the group total — under a join on the
-    ``(group_kind, group_value)`` key (evidence ``query-plans.json``). The window
-    reduction derives the group total from the grouped rows, so the count and the
-    bounded fetch each read ``aggregated_data`` exactly once; the plan shows a
-    ``WindowAgg`` chain over a single scan, never two separately reduced source
-    branches beneath a join. Whether the planner reaches the audience expression
-    index or a cheaper prefix index on the tiny fixture is a cost choice, so the
-    assertion is the arm count, not the index name; the expression index's
-    ``Index Cond`` match is proven separately in this module on the 149 probe.
+
+@pytest.mark.parametrize(
+    "code, period",
+    [("G05", 2026), ("G06", 2026), ("G08", 2026), ("G10", 2026), ("G02", None)],
+)
+async def test_share_reductions_scan_the_source_once(
+    managed_query_env: Any, code: str, period: int | None,
+) -> None:
+    """Each share count *and* bounded fetch reduces the filtered rows in one scan.
+
+    The pre-fix reduction read the same filtered raw rows twice — one arm per
+    segment and one for the group total — and joined them on
+    ``(group_kind, group_value)`` (G05-G10) or ``year`` (G02), evidence
+    ``query-plans.json``. The window reduction derives the total from the grouped
+    rows, so both the exact-count statement and the ``LIMIT``-bounded fetch read
+    ``aggregated_data`` exactly once; the plan is a ``WindowAgg`` chain over a
+    single scan and never two source branches beneath a join. The structural proof
+    is per statement, so the count and the fetch are asserted separately, and the
+    annual (G02 ``annual_shares``) statement is covered on its own.
+
+    Whether the planner reaches the audience expression index or a cheaper prefix
+    index on the tiny fixture is a cost choice, so the assertion is the arm count,
+    not the index name; the expression-index ``Index Cond`` match is proven
+    separately in this module on the 149 probe.
     """
     maker, _actor, service, result = managed_query_env
     chart_id = fx.chart_id_for(result.binding.snapshot, code)
+    request_kwargs: dict[str, Any] = {"chart_ids": [chart_id]}
+    if period is not None:
+        request_kwargs["profile_year"] = period
     with fx.capture_query_reads(maker) as reads:
         response = await service.query(
             result.dashboard_id,
-            fx.scoped_request(
-                audience=fx.AUDIENCE, profile_year=2026, chart_ids=[chart_id],
-            ),
+            fx.scoped_request(audience=fx.AUDIENCE, **request_kwargs),
         )
-    assert response.charts[0].status.value in ("complete", "output_limit")
-    # The chart's own reduction is the statement that resolves the segment/group
-    # columns; its count has no LIMIT and its fetch carries ``LIMIT $n``.
-    share_reads = [r for r in reads if "group_kind" in r.sql or "group_value" in r.sql]
-    assert len(share_reads) >= 2, [r.sql[:120] for r in reads]
-    for read in share_reads:
-        nodes = await _explain_executed(maker, read.sql, read.parameters)
-        assert not _equal_predicate_join(nodes), _detail(nodes)
-        assert _count_raw_scan_arms(nodes) == 1, _detail(nodes)
+    assert response.charts[0].status.value == "complete"
+    markers = _ANNUAL_SHARE_MARKERS if code == "G02" else _PROFILE_SHARE_MARKERS
+    statements = _share_statements(reads, markers)
+    await _assert_single_scan(maker, statements["count"])
+    await _assert_single_scan(maker, statements["fetch"])
 
 
 @pytest.mark.parametrize("audience", [AUDIENCE_A, AUDIENCE_B])
