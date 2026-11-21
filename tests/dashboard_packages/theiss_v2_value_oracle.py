@@ -1,8 +1,13 @@
-"""Independent, bounded arithmetic oracle for Theiss V2 chart results.
+"""HISTORICAL FIXTURE ORACLE for legacy Theiss V2 chart IDs; not the current gate.
 
-The oracle sits outside the production reduction path. It consumes an
-explicitly supplied projected source slice plus an explicitly supplied query
-context, and derives every expected number in plain grouped Python arithmetic.
+This helper recomputes every number it publishes in plain grouped Python
+arithmetic, independently of the production reduction path. It is a
+**historical fixture oracle**: its chart vocabulary (``G01``-``G11`` with
+synthesized ``chart-gNN`` ids) and its flat scatter shape predate the current
+query contract and are kept to defend the historical arithmetic only. It is
+NOT the current ``G-REAL-DATA`` gate: current captures carry resolved UUID
+chart ids and a nested ``ProfileScatter`` payload, which this helper reports as
+unsupported rather than translating.
 
 Independence is structural, not stylistic:
 
@@ -17,10 +22,13 @@ Independence is structural, not stylistic:
 ``ALLOWED_IMPORT_ROOTS`` is the exact import allow-list and the independence
 test asserts it against the module's own source.
 
-``main`` is the ``G-REAL-DATA`` entry point. It reads a captured API response,
-a projected slice (CSV) and a query context (JSON) as explicit inputs and
-writes a numeric report. It never connects to a database and never reads
-credentials.
+``main`` is the historical fixture CLI. It reads a captured API response, a
+projected slice (CSV) and a query context (JSON) as explicit inputs and writes
+a bounded numeric report. It never connects to a database and never reads
+credentials. Any comparison it cannot verify (scatter points, summaries,
+centres, current UUID chart ids, nested ``ProfileScatter``) is reported as
+unsupported, so the report is never ``ok`` for those charts and the CLI exits
+nonzero.
 """
 
 from __future__ import annotations
@@ -38,7 +46,7 @@ from typing import Any
 
 import polars as pl
 
-from mkobi.models.dashboard_query import DashboardPackageQueryResponse, TypedValue
+from mkobi.models.dashboard_query import ChartResult, DashboardPackageQueryResponse, TypedValue
 from mkobi.models.enums import (
     DashboardQueryValueReason,
     PackageMeasureFamily,
@@ -331,12 +339,19 @@ class ChartExpectations:
 
 @dataclass(frozen=True)
 class ComparisonReport:
-    """The bounded comparison outcome; only aggregate evidence leaves the oracle."""
+    """The bounded comparison outcome; only aggregate evidence leaves the oracle.
+
+    ``compared_rows`` counts the oracle rows that were actually compared against
+    the capture. ``unsupported_comparisons`` counts the in-scope charts whose
+    numeric payload this historical helper cannot verify; they are never added
+    to ``compared_rows`` and always force ``ok`` to ``False``.
+    """
 
     ok: bool
     compared_charts: int
     compared_rows: int
     mismatches: tuple[str, ...]
+    unsupported_comparisons: int = 0
 
 
 def share(numerator: float, denominator: float) -> Expectation:
@@ -783,14 +798,35 @@ def _published_chart(expectation: ChartExpectation) -> dict[str, Any]:
             {"key": annotation.key, "kind": "duration_average", "dimensions": {"group": annotation.key},
              "value": _typed(annotation.value).model_dump(mode="json", exclude_none=True)}
             for annotation in expectation.annotations],
-        "scatter_points": [],
-        "scatter_summaries": [],
+        "scatter_points": _scatter_points_payload(expectation.scatter),
+        "scatter_summaries": [_summary_payload(summary) for summary in expectation.summaries],
         "true_row_count": len(expectation.rows),
         "returned_row_count": len(expectation.rows),
     }
     if expectation.status == "empty":
         payload["unavailable_reason"] = (expectation.reason or DashboardQueryValueReason.NO_DATA).value
     return payload
+
+
+def _scatter_points_payload(scatter: Sequence[ScatterExpectation]) -> list[dict[str, Any]]:
+    """The historical flat scatter shape; served so the refusal path sees a real payload."""
+    return [
+        {
+            "group": _group_payload(point.group), "iso_year": point.iso_year,
+            "x": {"value": point.active_weeks},
+            "y": _typed(point.value).model_dump(mode="json", exclude_none=True),
+            "active_weeks": {"value": point.active_weeks},
+        }
+        for point in scatter
+    ]
+
+
+def _summary_payload(summary: SummaryExpectation) -> dict[str, Any]:
+    return {
+        "iso_year": summary.iso_year,
+        "mean_aww": _typed(summary.mean_aww).model_dump(mode="json", exclude_none=True),
+        "mean_active_weeks": _typed(summary.mean_active_weeks).model_dump(mode="json", exclude_none=True),
+    }
 
 
 def _group_payload(group_id: str) -> dict[str, Any]:
@@ -817,17 +853,36 @@ def _typed(expectation: Expectation) -> TypedValue:
 # --- Comparison ---------------------------------------------------------------
 
 
+#: The chart-id prefix this historical fixture oracle can resolve.
+HISTORICAL_CHART_ID_PREFIX = "chart-"
+
+#: The current nested scatter payload, never translated by this helper.
+CURRENT_PROFILE_SCATTER_FIELD = "profile_scatter"
+
+
 def compare_response(
     response: DashboardPackageQueryResponse, expectations: ChartExpectations,
 ) -> ComparisonReport:
-    """Compare only the published chart payloads; never the generation or scope echoes."""
+    """Compare only the published chart payloads; never the generation or scope echoes.
+
+    A chart whose numeric payload this historical helper cannot verify — scatter
+    points, per-year summaries, market centres, a current UUID chart id or a
+    nested ``ProfileScatter`` capture — is reported as unsupported. It is never
+    silently skipped, never counted as compared arithmetic, and always forces a
+    non-``ok`` report, so matching status with empty row lists cannot pass.
+    """
     published = {chart.chart_id: chart for chart in response.charts}
     mismatches: list[str] = []
     compared_rows = 0
     compared_charts = 0
+    unsupported = 0
+    codes = list(expectations.charts)
+    for chart in _current_charts(response, codes):
+        mismatches.append(_unsupported_current_id(chart))
+        unsupported += 1
     for code in chart_code_order(expectations.charts):
         expected = expectations.charts[code]
-        chart = published.get(f"chart-{code.lower()}")
+        chart = published.get(f"{HISTORICAL_CHART_ID_PREFIX}{code.lower()}")
         if chart is None:
             mismatches.append(f"{code}: missing from the capture")
             continue
@@ -837,28 +892,80 @@ def compare_response(
             continue
         if expected.status != "complete":
             continue
-        mismatches += _compare_rows(code, chart, expected)
-        compared_rows += len(expected.rows)
+        rows, row_problems = _compare_rows(code, chart, expected)
+        mismatches += row_problems
+        compared_rows += rows
         mismatches += _compare_comparisons(code, chart, expected)
         mismatches += _compare_annotations(code, chart, expected)
+        refusal = _compare_scatter(code, chart, expected)
+        if refusal is not None:
+            mismatches.append(refusal)
+            unsupported += 1
     return ComparisonReport(ok=not mismatches, compared_charts=compared_charts,
-                            compared_rows=compared_rows, mismatches=tuple(mismatches))
+                            compared_rows=compared_rows, mismatches=tuple(mismatches),
+                            unsupported_comparisons=unsupported)
 
 
-def _compare_rows(code: str, chart: Any, expected: ChartExpectation) -> list[str]:
+def _current_charts(
+    response: DashboardPackageQueryResponse, codes: Sequence[str],
+) -> list[ChartResult]:
+    """Captured charts whose ids this historical helper cannot resolve to a code.
+
+    ``chart_id`` is the only key the response carries, so a chart whose id is
+    not the historical ``chart-gNN`` form of an in-scope code is a current
+    capture (for example a resolved UUID). It cannot be mapped onto the frozen
+    ``G01``-``G11`` vocabulary without guessing, so it is returned for refusal.
+    """
+    historical = {f"{HISTORICAL_CHART_ID_PREFIX}{code.lower()}" for code in codes}
+    return [chart for chart in response.charts if chart.chart_id not in historical]
+
+
+def _unsupported_current_id(chart: ChartResult) -> str:
+    nested = (" with a nested profile_scatter capture"
+              if chart.profile_scatter is not None else "")
+    return (f"chart {chart.chart_id}: unsupported current chart id{nested}; "
+            "the historical fixture oracle cannot map it to a G-code or verify it")
+
+
+def _compare_scatter(
+    code: str, chart: ChartResult, expected: ChartExpectation,
+) -> str | None:
+    """Refuse any scatter expectation: the historical helper cannot verify its numeric payload."""
+    if not (expected.scatter or expected.summaries or expected.centres is not None):
+        return None
+    return (_scatter_refusal(code, chart)
+            or f"{code} scatter: unsupported historical oracle contract; "
+               "the numeric payload is not verified")
+
+
+def _scatter_refusal(code: str, chart: ChartResult) -> str | None:
+    """A concrete diagnostic when the capture's scatter payload is missing or renamed."""
+    if chart.profile_scatter is not None:
+        return f"{code} scatter: unsupported {CURRENT_PROFILE_SCATTER_FIELD} capture; not verified"
+    if not chart.scatter_points:
+        return f"{code} scatter: published no point; the scatter payload is not verified"
+    if not chart.scatter_summaries:
+        return f"{code} scatter: published no summary; the scatter payload is not verified"
+    return None
+
+
+def _compare_rows(code: str, chart: Any, expected: ChartExpectation) -> tuple[int, list[str]]:
+    """Compare expected rows; return how many were found and the disagreements."""
     problems: list[str] = []
+    compared = 0
     found = {_key_digest(row.key): row for row in chart.rows}
     for index, row in enumerate(expected.rows):
         actual = found.get(_key_digest(row.key))
         if actual is None:
             problems.append(f"{code} {_key_text(row.key)}: missing from the capture")
             continue
+        compared += 1
         for name in row.fields:
             want: Expectation = row.value if name == "value" else row.share  # type: ignore[assignment]
             if want is None:
                 continue
             problems += _compare_cell(f"{code} rows[{index}].{name}", actual.values.get(name), want)
-    return problems
+    return compared, problems
 
 
 def _compare_comparisons(code: str, chart: Any, expected: ChartExpectation) -> list[str]:
@@ -926,11 +1033,12 @@ def report_payload(report: ComparisonReport) -> dict[str, Any]:
         "ok": report.ok,
         "compared_charts": report.compared_charts,
         "compared_rows": report.compared_rows,
+        "unsupported_comparisons": report.unsupported_comparisons,
         "mismatches": list(report.mismatches),
     }
 
 
-# --- G-REAL-DATA entry point --------------------------------------------------
+# --- Historical fixture CLI ---------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -983,8 +1091,16 @@ def run(inputs: OracleInputs) -> ComparisonReport:
 
 
 def main(argv: Iterable[str] | None = None) -> int:
-    """CLI: emit the bounded numeric report; exit 0 on agreement, 1 on mismatches."""
-    parser = argparse.ArgumentParser(description="Independent Theiss V2 chart value oracle")
+    """Historical fixture oracle CLI: never the current V2 ``G-REAL-DATA`` gate.
+
+    Emits the bounded numeric report and exits 0 only when every in-scope
+    comparison was actually verified. Unsupported comparisons (scatter points,
+    summaries, centres, current UUID chart ids, nested ``ProfileScatter``)
+    always appear in ``mismatches``, so a requested or default scope containing
+    one exits 1 and is never silently omitted.
+    """
+    parser = argparse.ArgumentParser(
+        description="HISTORICAL FIXTURE ORACLE for legacy Theiss V2 chart ids; not the G-REAL-DATA gate")
     parser.add_argument("--slice", required=True, type=Path, dest="slice_csv")
     parser.add_argument("--response", required=True, type=Path, dest="response_json")
     parser.add_argument("--context", required=True, type=Path, dest="context_json")
@@ -998,9 +1114,11 @@ def main(argv: Iterable[str] | None = None) -> int:
         arguments.out.write_text(rendered, encoding="utf-8")
     else:
         sys.stdout.write(rendered + "\n")
-    logger.info("oracle compared %d charts, %d rows, ok=%s", report.compared_charts,
-                report.compared_rows, report.ok)
+    logger.info("oracle compared %d charts, %d rows, %d unsupported, ok=%s",
+                report.compared_charts, report.compared_rows,
+                report.unsupported_comparisons, report.ok)
     return 0 if report.ok else 1
+
 
 
 if __name__ == "__main__":

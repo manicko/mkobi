@@ -145,7 +145,7 @@ def test_oracle_takes_only_pure_vocabulary_besides_polars() -> None:
 
     assert oracle.Expectation.__module__ == "tests.dashboard_packages.theiss_v2_value_oracle"
     source = Path(oracle.__file__).read_text(encoding="utf-8")
-    assert "from mkobi.models.dashboard_query import DashboardPackageQueryResponse, TypedValue" in source
+    assert "from mkobi.models.dashboard_query import ChartResult, DashboardPackageQueryResponse, TypedValue" in source
     assert "from mkobi.models.enums import (" in source
     assert sys.modules["mkobi.models.dashboard_query"].TypedValue.__module__ == "mkobi.models.dashboard_query"
 
@@ -384,6 +384,16 @@ def _capture(source: pl.DataFrame, codes: tuple[str, ...]):
     return expectations, published
 
 
+def _g11_capture(source: pl.DataFrame):
+    """One G11 capture: expectations plus the published wire payload."""
+    return _capture(source, ("G11",))
+
+
+def _compare(expectations, published) -> oracle.ComparisonReport:
+    response = DashboardPackageQueryResponse.model_validate(published)
+    return oracle.compare_response(response, expectations)
+
+
 def test_a_validated_capture_that_agrees_with_the_oracle_reports_ok() -> None:
     source = source_of(row(), row(brandName_clean="Other", RtgPerSum="1,0"))
     expectations, published = _capture(source, ("G01", "G02"))
@@ -425,3 +435,116 @@ def test_report_payload_is_numeric_and_free_of_host_paths(tmp_path: Path) -> Non
     assert payload["ok"] is True
     assert payload["compared_charts"] == 1
     assert payload["mismatches"] == []
+
+
+# --- Refusing unverified scatter results --------------------------------------
+
+
+def test_g11_scatter_is_never_reported_as_a_verified_pass() -> None:
+    """Reproduces the recorded false positive: one expected point, no captured points.
+
+    Evidence ``.ai/tmp/codex-b07-ca2e8f4e/oracle-gap.json`` records
+    ``expected_scatter_points=1``, ``captured_scatter_points=0``,
+    ``reported_ok=true`` and ``compared_rows=0`` at HEAD. The reproduction below
+    replays that exact payload shape (status ``complete``, no rows, no scatter
+    points) against the fixed comparator. Pre-fix it returned
+    ``ComparisonReport(ok=True, compared_charts=1, compared_rows=0, mismatches=())``;
+    it must now be refused explicitly.
+    """
+    source = source_of(row(researchDate=week_date(2024, 1), RtgPerSum="1,0"))
+    expectations, published = _g11_capture(source)
+    expected = expectations.charts["G11"]
+    assert len(expected.scatter) == 1, "the recorded case expects one scatter point"
+    capture = published["charts"][0]
+    capture["status"] = "complete"
+    capture["rows"] = []
+    capture["scatter_points"] = []
+    capture["scatter_summaries"] = []
+    capture.pop("profile_scatter", None)
+    report = _compare(expectations, published)
+    assert report.ok is False
+    assert report.compared_rows == 0
+    assert report.unsupported_comparisons == 1
+    assert "G11 scatter: published no point; the scatter payload is not verified" in report.mismatches
+
+
+def test_missing_scatter_payload_is_refused_even_when_the_chart_id_matches() -> None:
+    """The oracle's own chart id is not enough: no published scatter point is a failure."""
+    source = source_of(row(researchDate=week_date(2024, 1), RtgPerSum="1,0"))
+    expectations, published = _g11_capture(source)
+    published["charts"][0]["scatter_points"] = []
+    published["charts"][0]["scatter_summaries"] = []
+    report = _compare(expectations, published)
+    assert report.ok is False
+    assert any("G11 scatter: published no point" in message for message in report.mismatches)
+
+
+def test_a_changed_scatter_payload_is_still_refused_as_unverified() -> None:
+    """A populated scatter payload does not launder the comparison into a pass."""
+    source = source_of(row(researchDate=week_date(2024, 1), RtgPerSum="1,0"))
+    expectations, published = _g11_capture(source)
+    published["charts"][0]["scatter_points"] = [{
+        "group": {"kind": "brand", "value": "Brand", "id": "brand:Brand", "label": "Brand"},
+        "iso_year": 2024,
+        "x": {"value": 99.0},
+        "y": {"value": 99.0},
+        "active_weeks": {"value": 1.0},
+    }]
+    report = _compare(expectations, published)
+    assert report.ok is False
+    assert report.unsupported_comparisons == 1
+    assert any("unsupported historical oracle contract" in message for message in report.mismatches)
+
+
+def test_a_current_profile_scatter_capture_is_reported_as_unsupported() -> None:
+    """A current UUID chart id with nested ``ProfileScatter`` cannot be translated or passed."""
+    source = source_of(row(researchDate=week_date(2024, 1), RtgPerSum="1,0"))
+    expectations, published = _g11_capture(source)
+    chart_payload = published["charts"][0]
+    chart_payload["chart_id"] = "6f0f2f2e-1f7f-4c40-9f5e-0f0f0f0f0f0f"
+    chart_payload["profile_scatter"] = {
+        "year": 2024,
+        "points": [{
+            "group": {"kind": "brand", "value": "Brand", "id": "brand:Brand", "label": "Brand"},
+            "total_rating": 1.0, "observed_weeks": 1, "aww": 1.0,
+        }],
+        "x_center": {"value": 1.0},
+        "y_center": {"value": 1.0},
+    }
+    report = _compare(expectations, published)
+    assert report.ok is False
+    assert report.compared_charts == 0
+    assert any(message.startswith("chart 6f0f2f2e-") and "nested profile_scatter" in message
+               for message in report.mismatches), report.mismatches
+    assert "G11: missing from the capture" in report.mismatches
+    # The current contract is refused and never counted as compared arithmetic.
+    assert report.unsupported_comparisons == 1
+    assert report.compared_rows == 0
+
+
+def test_supported_legacy_rows_compare_and_catch_a_changed_value() -> None:
+    """G01/G02 keep their row arithmetic; a changed number is still a hard failure."""
+    source = source_of(row(), row(brandName_clean="Other", RtgPerSum="1,0"))
+    expectations, published = _capture(source, ("G01", "G02"))
+    agreeing = _compare(expectations, published)
+    assert agreeing.ok is True
+    assert agreeing.compared_rows == 4      # G01 two rows + G02 two rows
+    assert agreeing.unsupported_comparisons == 0
+    published["charts"][0]["rows"][0]["values"]["value"]["value"] = 9.75
+    mutated = _compare(expectations, published)
+    assert mutated.ok is False
+    assert mutated.mismatches == ("G01 rows[0].value: published 9.75, oracle 1.5",)
+
+
+# --- Historical fixture label -------------------------------------------------
+
+
+def test_the_helper_labels_itself_as_a_historical_fixture_oracle() -> None:
+    """The module and CLI must not claim to be the current G-REAL-DATA gate."""
+    module_doc = oracle.__doc__ or ""
+    cli_doc = oracle.main.__doc__ or ""
+    for text in (module_doc, cli_doc):
+        assert "historical fixture oracle" in text.lower()
+        assert "G-REAL-DATA" in text
+        assert "never the current" in text.lower() or "not the current" in text.lower()
+    assert "HISTORICAL FIXTURE ORACLE" in Path(oracle.__file__).read_text(encoding="utf-8")

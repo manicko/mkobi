@@ -1,0 +1,72 @@
+id: '152'
+title: Refuse unverified scatter results in the historical value oracle
+roadmap_milestone: D01/V01
+executor: DeepSeek V4.1 Flash
+status: done
+priority: normal
+depends_on: []
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Candidate ca2e8f4e review
+files:
+  - path: tests/dashboard_packages/theiss_v2_value_oracle.py
+  - path: tests/dashboard_packages/test_theiss_v2_value_oracle.py
+description: The helper claims to be the G-REAL-DATA entry point, but uses older chart IDs and positive-threshold/two-period scatter semantics. Its comparator never checks expected scatter points or centres. Codex reproduced one expected point, no captured points, zero compared rows and ok true. This is a false verification result, not a production-calculation defect.
+changes:
+  - Label the helper and CLI as historical fixture references, not the current V2 real-data gate. Preserve the path and genuinely supported row/annotation comparisons. Do not rebuild a second G01-G11 engine or change production calculations.
+  - Explicitly refuse scatter/profile-scatter comparisons whose numeric payload is not verified. Matching status and empty row lists must not produce ok for missing or changed G11 points/centres. Current capability IDs and profile_scatter captures must report the unsupported contract clearly, without speculative translations or counting unsupported as compared arithmetic.
+  - Keep CLI failure nonzero and diagnostic when its requested or default scope contains unsupported comparisons. Do not silently omit G11 to produce a whole-dashboard pass. Preserve useful direct callable comparisons for supported legacy charts.
+  - Preserve the historical arithmetic and calculator import-isolation tests. Add decisive negative controls for missing/changed scatter data and unsupported current captures, plus a supported-row positive case and numeric mutation control.
+acceptance_criteria:
+  - Reproduce the recorded false positive before the fix. The fixed callable and CLI refuse it explicitly, and a current profile_scatter capture cannot pass.
+  - Supported legacy row/annotation comparisons succeed and catch changed values. No unsupported or unverified numeric branch is reported as verified. Tests exercise the actual comparator.
+  - Run focused oracle/import-isolation checks. No production source, dependency, package resource or real inventory changes. No full import or broad suite rerun is needed.
+coordination: You are not alone in the repository. Preserve other edits. Own only these two Python tool/test files; task 151 owns public reference pages and corrects their oracle claims separately.
+evidence: .ai/tmp/codex-b07-ca2e8f4e/oracle-gap.json
+handoff: Current Codex verification uses independent literal query fixtures and a separate source-derived annual reference. This task bounds historical claims instead of expanding the helper into another calculator.
+implementation_evidence:
+  refusal_contract:
+    label: "The module docstring, the main docstring, the CLI argparse description and the CLI section header now label the helper HISTORICAL FIXTURE ORACLE for legacy chart IDs; the G-REAL-DATA gate claim is removed. The module path is unchanged."
+    unverified_scatter: "compare_response calls _compare_scatter for every expectation carrying scatter, summaries or centres. It never returns silently: the chart always contributes exactly one diagnostic when the historical helper cannot verify its numeric payload, and the chart is counted in unsupported_comparisons, never in compared_rows."
+    required_diagnostic_precedence:
+      - "profile_scatter present => G11 scatter: unsupported profile_scatter capture; not verified"
+      - "no scatter_points => GNN scatter: published no point; the scatter payload is not verified"
+      - "no scatter_summaries => GNN scatter: published no summary; the scatter payload is not verified"
+      - "points and summaries present but unverified => GNN scatter: unsupported historical oracle contract; the numeric payload is not verified"
+    assumed_last: "Each chart's status and row/comparison/annotation checks run first and keep the existing early-continue on a status mismatch; the scatter refusal runs last so a missing or changed G11 payload is always reported even when status matches and the row list is empty."
+    unsupported_current_ids: "_current_charts returns every captured chart whose chart_id is not the historical chart-gNN form of an in-scope code. Each is refused by _unsupported_current_id (named by its own id, never mapped to a G-code), counted in unsupported_comparisons and excluded from compared_charts and compared_rows. No speculative translation of the nested ProfileScatter shape is performed."
+    cli: "main keeps return 0 if report.ok else 1. Because every unsupported comparison lands in mismatches, a requested or default scope containing G11 (or a current UUID capture) is never ok and the CLI exits 1 with the diagnostic. G11 is never silently omitted to manufacture a whole-dashboard pass."
+    report_shape: "ComparisonReport gained a default-zero unsupported_comparisons field and report_payload exposes it, so unsupported comparisons stay numerically distinct from compared arithmetic."
+    compared_rows_semantics: "compared_rows now counts oracle rows actually found and compared in the capture rather than merely lens of expected rows; unsupported and missing rows contribute 0."
+    publish_fix: "publish/_published_chart no longer hardcodes empty scatter_points and scatter_summaries; _scatter_points_payload and _summary_payload emit the oracle's own historical flat scatter shape so the refusal path is exercised against a real payload rather than an always-empty one."
+  false_positive_reproduction:
+    recorded_evidence: ".ai/tmp/codex-b07-ca2e8f4e/oracle-gap.json => expected_scatter_points 1, captured_scatter_points 0, reported_ok true, compared_rows 0, mismatches []"
+    pre_fix_run: "Against unmodified HEAD 2ec8146b, uv run python -m pytest tests/dashboard_packages/test_theiss_v2_value_oracle.py -q -k test_g11_scatter_is_never_reported_as_a_verified_pass failed with: assert True is False, where True = ComparisonReport(ok=True, compared_charts=1, compared_rows=0, mismatches=()).ok. This is the same mechanism as the Codex record: G11 status complete, zero expected rows, scatter never inspected."
+    pre_fix_head_facts: "git show HEAD:tests/dashboard_packages/theiss_v2_value_oracle.py contains the literal \"scatter_points\": [] and compared_rows += len(expected.rows), confirming both the hardcoded empty payload and the expected-row counting."
+    post_fix: "The same test now replays that payload shape (status complete, no rows, no scatter points) and asserts ok is False, compared_rows 0, unsupported_comparisons 1 and the exact diagnostic G11 scatter: published no point; the scatter payload is not verified."
+    cli_control: "A full self-produced capture (every row chart agreeing, G11 points present) run through main still exits 1 with G11 scatter: unsupported historical oracle contract; the numeric payload is not verified and unsupported_comparisons 1. The whole-dashboard pass the old helper could emit is gone."
+  files_changed:
+    - tests/dashboard_packages/theiss_v2_value_oracle.py
+    - tests/dashboard_packages/test_theiss_v2_value_oracle.py
+    - ".ai/tasks/todo/152-refuse-unverified-historical-oracle-results.yaml moved to .ai/tasks/done/152-refuse-unverified-historical-oracle-results_DONE.yaml"
+  tests_added:
+    - "test_g11_scatter_is_never_reported_as_a_verified_pass: reproduces the recorded false positive and asserts explicit refusal"
+    - "test_missing_scatter_payload_is_refused_even_when_the_chart_id_matches: control for missing points/summaries under the historical id"
+    - "test_a_changed_scatter_payload_is_still_refused_as_unverified: control that a populated but unverified scatter payload cannot pass"
+    - "test_a_current_profile_scatter_capture_is_reported_as_unsupported: current UUID id plus nested ProfileScatter is refused, not compared"
+    - "test_supported_legacy_rows_compare_and_catch_a_changed_value: G01/G02 positive case (compared_rows 4, unsupported 0) plus a numeric mutation that fails"
+    - "test_the_helper_labels_itself_as_a_historical_fixture_oracle: module and CLI docstrings carry the historical-fixture label and no longer claim the live gate"
+  check_results:
+    focused_oracle: "uv run python -m pytest tests/dashboard_packages/test_theiss_v2_value_oracle.py -q => 34 passed in 2.44s (28 pre-existing + 6 new)"
+    import_isolation_and_calculators: "uv run python -m pytest tests/dashboard_packages/test_theiss_v2_value_oracle.py -q -k \"imports_no_service or clean_interpreter or pure_vocabulary\" => 3 passed, 31 deselected; the broader arithmetic selection (>k \"... or wrong_duration_scale or each_supplied_measure or share or average or comparable_ytd or scatter\") => 22 passed, 12 deselected"
+    lint: "uv run ruff check on both files => All checks passed!"
+    mypy_oracle: "uv run mypy tests/dashboard_packages/theiss_v2_value_oracle.py => Success: no issues found in 1 source file"
+    mypy_test_file: "uv run mypy tests/dashboard_packages/test_theiss_v2_value_oracle.py => 1 error at line 94 (_share: Returning Any from function declared to return float | None [no-any-return]). PRE-EXISTING: the identical error is reported for the HEAD version of the file; _share was not modified by this task and was left untouched."
+  preserved:
+    - "The import allow-list ALLOWED_IMPORT_ROOTS and its independence assertions are unchanged; the vocabulary import line only gained ChartResult, which is the response's own pure contract type."
+    - "The historical arithmetic (share, average, _annual, _comparable_ytd, _weekly, _profile, _scatter, _market_centres, _weekly_pool) is unchanged."
+    - "All 28 pre-existing tests pass unchanged apart from one source-text import assertion updated for the added ChartResult name."
+  scope_discipline: "No production source, dependency, package resource, real inventory or task 151 documentation was modified. Only the two owned Python files were edited."
+  outstanding:
+    - "This helper is NOT the current V2 whole-dashboard or G-REAL-DATA acceptance gate. No current acceptance is claimed by it. It supports only the historical legacy chart IDs and its row/annotation comparisons; current UUID captures and nested ProfileScatter payloads are refused, not verified, and must be verified by the independent Codex literal-query fixtures and the source-derived reference instead."
+    - "RD-1 (pre-existing, out of scope): test_week_53_has_no_prior_in_2019_and_week_one_does at lines 322-323 assigns week_53 twice with the same expression; the first assignment is dead. Left untouched."
+    - "RD-2 (pre-existing, out of scope): OracleContext.display_brands is stored but never read by comparison logic."
