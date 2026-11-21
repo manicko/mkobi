@@ -1,0 +1,90 @@
+id: '151'
+title: Align managed import reference documentation with the verified operating contract
+roadmap_milestone: D01/V01
+executor: DeepSeek V4.1 Flash
+status: pending
+priority: normal
+depends_on: ['142', '143', '144', '145', '147', '150']
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Candidate ca2e8f4e review
+files:
+  - path: docs/06-backend/architecture.md
+  - path: docs/07-frontend/upload-ui.md
+  - path: docs/10-deployment/deployment.md
+  - path: docs/99-reference/api-capability-inventory.md
+  - path: docs/99-reference/agent-verification-playbook.md
+description: Reference architecture still calls B07's managed/RQ/monitor values 1800/1860/1920 seconds. The applied overlay uses 2400/2460/2520. The managed upload documentation omits the deployment-derived observation hint, frozen observation window and safe status-read refresh behavior. Correct these known contracts without waiting for or claiming full-inventory release acceptance.
+changes:
+  - Correct the B07 operating values in the architecture's Job timeout paragraph. Distinguish the generic 1800-second settings default and historical sizing authorization from the current 2400-second B07 overlay. Explain that the RQ monitor checks its threshold on an interval; 2520 is not an exact wall-clock kill guarantee. Preserve the narrowed owned-deadline settlement and generation fences.
+  - In the managed section of upload-ui, document optional positive observation_window_seconds, server job timeout plus 300, B07's 2700-second hint, freezing at the first healthy read, 900-second legacy fallback, 60-minute clamp, 2-second initial/15-second later cadence, and the existing finite read cap. Verify each value and boundary against the implementation. Explain automatic handoff after queued admission or settled Load, terminal UI, foreground/authority fences and read-only recovery without write replay. Keep legacy upload descriptions separate.
+  - Document that only the managed status GET opts into existing auth refresh and an expired access token is omitted without revoking the mounted authenticated view. Failed refresh, logout and actor changes retain their existing fences. Do not imply managed mutations can be replayed.
+  - Add a concise B07 production-profile deployment note linking the existing override, index migration operator procedure and export CSP ownership. Retain the 4 GiB staging free-space preflight. Keep the historical sizing manifest immutable and distinguish operating amendments. Never include credentials or claim this review deployed production.
+  - Update only the affected capability-inventory and verification-playbook entries to expose the same API/CLI verification path. Reference the existing status route and export inspector CLIs; do not invent endpoints, generators or a second runbook. Use absolute artifact paths in npm inspector examples because npm --prefix changes the child working directory.
+acceptance_criteria:
+  - Documentation matches the tracked settings, overlay, delivery helper, observation DTO/policy, token store and production CSP. Check the numerical relationships and preserve the distinction between defaults, historical measurements and current B07 operation.
+  - Every changed link resolves. Examples use existing commands and flags, separate read-only inspection from a write/import, and contain no private data, secrets or scratch-only driver dependency.
+  - No source, settings, tests, approval manifest or business rules change. Do not rerun the full inventory or suites for documentation-only edits. Codex performs final release/evidence acceptance separately.
+  - Submit a documentation-only commit with a compact file/section-to-source mapping. Preserve other participants' working-tree edits; docs/06-backend/architecture.md already contains unrelated uncommitted work.
+coordination: You are not alone in the repository. Do not revert, stage wholesale or overwrite another participant's edits. Own only the described documentation sections and accommodate concurrent changes.
+evidence:
+  verified_candidate: ca2e8f4e
+  operation: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+  frontend_quality: .ai/tmp/codex-b07-ca2e8f4e/frontend-full.log
+  shipped_export: .ai/tmp/codex-b07-ca2e8f4e/pdf-inspection.json
+
+documentation_evidence:
+  author: 'DeepSeek V4.1 Flash (documentation alignment executor)'
+  committed_on: '2026-11-21'
+  verified_candidate: ca2e8f4e
+  docs_only: true
+  commit_message: 'docs(managed-import): align the operating contract with the verified B07 candidate'
+  files:
+    - docs/06-backend/architecture.md
+    - docs/07-frontend/upload-ui.md
+    - docs/10-deployment/deployment.md
+    - docs/99-reference/api-capability-inventory.md
+    - docs/99-reference/agent-verification-playbook.md
+  source_mapping:
+    docs/06-backend/architecture.md:
+      section: 'Job timeout (two deadlines paragraph, PRF-7)'
+      settings_default_900s: 'src/mkobi/config.py:617 (`job_timeout_seconds: int = Field(default=900, gt=0)`)'
+      rq_delivery_grace_60s: 'src/mkobi/core/task_queue.py:63-68 (`MANAGED_DELIVERY_GRACE_SECONDS = 60`, `managed_delivery_timeout`)'
+      historical_1800_1860_1920: '.ai/plans/codex/29-theiss-b07-approved-bounds.json:27 (`job_timeout_seconds: 1800`; manifest left immutable)'
+      b07_overlay_2400_2460_2520: 'docker/docker-compose.b07.override.yml:39,70 (`MANAGED_BATCH__JOB_TIMEOUT_SECONDS: "2400"` on app and rq-worker); 2460/2520 stated in the overlay header, mirrored by src/mkobi/core/task_queue.py and src/mkobi/models/ingestion_batch.py:114'
+      monitor_interval_caveat: 'RQ monitor polls on its 30-second interval, so 2520 s is the first monitor tick at or after the threshold, not an exact kill time'
+    docs/07-frontend/upload-ui.md:
+      sections: ['Observation window', 'Status-read authentication']
+      observation_window:
+        server_hint: 'src/mkobi/models/ingestion_batch.py:126 (`OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS = 300`), :497-500 (`observation_window_seconds`); src/mkobi/services/ingestion_batch_service.py:309'
+        freeze_and_limits: 'frontend/src/features/upload/model/useManagedBatchController.ts:174-193 (`OBSERVATION_LIMITS`: 2000/300/900_000/60_000/15_000/3_600_000), :2036-2039 (`armFirstPoll`), :1878 (`readAdmission`), :2155 (`handOffToObservation`)'
+        policy: 'frontend/src/features/upload/model/managedBatchObservationPolicy.ts:92-125 (`advertisedWindowMs`, clamp, cadence)'
+      status_read_auth:
+        only_status_get_opts_in: 'frontend/src/features/upload/api/ingestionBatchApi.ts:216-235 (`skipAuthRefresh: false` on `getBatchStatus` only)'
+        expired_token_omitted: 'frontend/src/shared/auth/tokenStore.ts:250-267 (`getTokenWithExpirationCheck` returns null, never clears)'
+        refresh_and_fences: 'frontend/src/shared/api/axiosInstance.ts:101-127 (401 refresh, authority revision, replay once)'
+    docs/10-deployment/deployment.md:
+      section: 'B07 managed-import profile'
+      overlay: 'docker/docker-compose.b07.override.yml (compose overlay, not a profile)'
+      preflight: '4 GiB free (`shared_staging.minimum_free_bytes_before_live_run = 4294967296`), operator check only'
+      immutable_manifest_vs_amendment: 'manifest 1800 s immutable; overlay 2400 s is the operating amendment; tracked default 900 s unchanged'
+      index_operator_procedure: 'docs/09-database/migration-index-policy.md §5'
+      export_csp_ownership: 'docker/nginx/nginx.conf.template:65 (nginx owns the SPA CSP incl. img-src blob: and worker-src blob:)'
+    docs/99-reference/api-capability-inventory.md:
+      section: 'Observation-window hint + managed controller entry'
+      status_route: 'existing managed status GET route; `BatchStatus.observation_window_seconds` on src/mkobi/models/ingestion_batch.py'
+      controller_and_policy: 'useManagedBatchController.ts + model/managedBatchObservationPolicy.ts (`OBSERVATION_LIMITS`, `advertisedWindowMs`)'
+    docs/99-reference/agent-verification-playbook.md:
+      sections: ['Batch status read/auth note and observation hint', 'Export inspector recipes']
+      inspector_clis: '`npm --prefix frontend run inspect:png|inspect:pdf|fixture:pdf` (fixture:pdf writes, inspectors are read-only)'
+      absolute_npm_paths: 'npm --prefix changes the child CWD, so examples use absolute C:\work paths'
+  coordination:
+    architecture_md_merge: 'Merged onto another participant''s uncommitted prose; that prose is preserved and line 531 and the PRF-7 heading (line 567) are untouched (only hunk @@ -593,12 +593,32 @@).'
+    staging: 'Staged only the five docs and this moved task file; other .ai/plans/** and .ai/tasks/** peer changes were left unstaged.'
+  unchanged:
+    source: none
+    tests: none
+    settings: none
+    approval_manifest: none (29-theiss-b07-approved-bounds.json left unmodified)
+    business_rules: none
+  link_check: 'All added/touched links resolve by path and slug anchor (architecture.md#worker-topology-and-throughput-ceiling-prf-7, 07-frontend/architecture.md#cache-fence-after-a-data-write, upload-ui.md#observation-window, migration-index-policy.md#5-the-audience-expression-index-operator-path-and-retry, api-capability-inventory.md#ingestion-batches-managed-seven-operations, 11-guides/docker.md#rq-worker).'
+  suites: 'Not run; documentation-only change.'

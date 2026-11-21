@@ -303,6 +303,54 @@ or not a profile is passed:
 
 See [Docker Guide](../11-guides/docker.md#rq-worker) for its dependencies, environment and mounts.
 
+### B07 managed-import profile
+
+The B07 managed-import deployment is a **compose overlay**, not a separate
+profile. `docker/docker-compose.b07.override.yml` layers measured and approved
+values onto the base production stack — the managed member and aggregate bounds,
+the API multipart spool, the worker CPU/memory limits, the edge body-size
+allowance and the 2400 s managed deadline on both `app` and `rq-worker`. Every
+value it does not name (the nginx production profile, lease, heartbeat,
+database timeouts and every other service) is inherited unchanged from the base
+file. Layer it explicitly when starting production:
+
+```powershell
+docker compose -f docker/docker-compose.yml -f docker/docker-compose.b07.override.yml --profile production up -d --wait
+```
+
+Before a live managed import, verify the operational preflight the overlay
+cannot express: the disk-backed `app_data` volume needs **at least 4 GiB free**
+(`minimum_free_bytes_before_live_run = 4294967296`). Nothing enforces this; it
+is an operator check.
+
+The B07 deadline numbers appear in three places that must stay distinct:
+
+- **The sizing manifest is immutable.**
+  `.ai/plans/codex/29-theiss-b07-approved-bounds.json` still records
+  `job_timeout_seconds: 1800`; it is historical sizing evidence and is not
+  edited.
+- **The operating amendment is the overlay.** The overlay's 2400 s is the
+  current operating deadline for this deployment; RQ delivery asks for 2460 s and
+  the monitor threshold is 2520 s. See
+  [Backend Architecture → Job timeout](../06-backend/architecture.md#worker-topology-and-throughput-ceiling-prf-7).
+- **The tracked settings default is unchanged.** `900 s` remains the default
+  when no overlay is applied.
+
+**Index operator procedure.** A populated deployment must build the audience
+expression index out of band before the revision that depends on it runs; the
+revision refuses a populated table without the index, and an interrupted
+concurrent build leaves an INVALID index that needs a retry. The full procedure
+is [Migration Index-DDL Policy → the audience expression index](../09-database/migration-index-policy.md#5-the-audience-expression-index-operator-path-and-retry).
+
+**Export CSP ownership.** The SPA document's `Content-Security-Policy` — including
+the two export-only `blob:` allowances for the PNG image and the pdfmake worker
+— is set by **nginx** (`docker/nginx/nginx.conf.template`). The FastAPI security
+headers middleware sets only the baseline `default-src 'self'` for API
+responses; it does not own the export policy.
+
+This section records the operating contract; it does not assert that this
+document was produced by a production deployment.
+
 ### Start Order and Readiness
 
 Services are started in a fixed order, and every edge names a *condition*

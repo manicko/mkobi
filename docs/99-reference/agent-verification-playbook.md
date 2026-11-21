@@ -515,6 +515,18 @@ Notes:
   stale-processing reconciler (liveness, lease state, counters).
 - `/admin/logs/` filters by `dashboard_id`, `status_filter`, `date_from`/
   `date_to`, and pages with `skip`/`limit` (≤1000).
+- **Batch status is the one read that opts into the session refresh.** The status
+  `GET` (call 2) is idempotent, so an expired access token may be refreshed and
+  the same read replayed once; the six ingestion-batch writes treat a `401` as
+  terminal and are never replayed. An expired token is omitted from the request
+  without revoking the mounted view, and a failed refresh, a logout or an actor
+  change keeps its fence.
+- **`observation_window_seconds` is a hint, not a deadline.** When the status
+  response carries it, it is the server's managed `job_timeout_seconds` + 300 s
+  (2700 s under the B07 overlay). A client may use it to bound its own polling,
+  clamped to 60 minutes and never above its finite read cap; it is absent, `null`
+  or ignored the same way. See
+  [Upload UI → Observation window](../07-frontend/upload-ui.md#observation-window).
 
 **Negative cases.** `/health/detailed` anonymously → 401; `/admin/logs/` as
 non-admin → 403 `PERMISSION_DENIED`; unknown `task_id`/`log_id` → 404.
@@ -590,14 +602,18 @@ body, no `queryIdentity`.
 
 ```powershell
 # PNG (084) — pass / refusal; exit 0 pass, 1 refusal, 3 usage/IO
-npm --prefix frontend run inspect:png -- --png <file.png> --expect-snapshot <snapshot.json> --chart-id <id> [--evidence <out.json>]
+npm --prefix frontend run inspect:png -- --png C:\work\chart.png --expect-snapshot C:\work\snapshot.json --chart-id <id> --evidence C:\work\out.json
 
 # PDF (085) — build a real synthetic A3-landscape fixture with the production writer, then inspect it with Poppler.
-# Both paths are relative to frontend/ (npm --prefix runs the script with that as its CWD).
-npm --prefix frontend run fixture:pdf -- --out ../.ai/tmp/export/dashboard.pdf --expect ../.ai/tmp/export/dashboard.expect.json
-npm --prefix frontend run inspect:pdf -- --pdf ../.ai/tmp/export/dashboard.pdf --expect ../.ai/tmp/export/dashboard.expect.json --evidence ../.ai/tmp/export/dashboard.inspection.json
+# Use absolute paths: npm --prefix runs the script with frontend/ as its CWD, so a
+# shell-relative path would resolve against the wrong directory.
+npm --prefix frontend run fixture:pdf -- --out C:\work\export\dashboard.pdf --expect C:\work\export\dashboard.expect.json
+npm --prefix frontend run inspect:pdf -- --pdf C:\work\export\dashboard.pdf --expect C:\work\export\dashboard.expect.json --evidence C:\work\export\dashboard.inspection.json
 #   exit 0 pass · 1 artifact defect (or a refused evidence destination that aliases an input) · 2 typed unavailable (names the missing tool) · 3 usage/IO
 ```
+
+`fixture:pdf` writes a fixture; `inspect:png` and `inspect:pdf` are read-only.
+Run the writer first when you need a PDF, and never present the two as one step.
 
 Both inspectors refuse an `--evidence` destination that resolves to one of the files
 they read (the artifact or the expectation): the CLI exits `1` with
@@ -655,6 +671,11 @@ one.
   completes a member, a load or a batch.
 - Hide and navigation never issue Load or Cancel; clear requires an explicit
   confirmation and a dashboard permission of EDIT or ADMIN.
+- The observer freezes its window from the first settled healthy read: a usable
+  `observation_window_seconds` replaces the 900 s legacy window (clamped to 60
+  minutes), the cadence is 2 s for the first minute then 15 s, and the 300-read
+  cap is shared and never raised by a hint. Exhausting the window or the cap
+  pauses, never fails.
 
 **Twin tests.**
 `frontend/src/features/dashboards/model/managedDashboardExport.test.ts`,

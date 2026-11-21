@@ -590,18 +590,38 @@ each symbol:
 seam rather than in the worker constructor. Two deadlines sit one above the
 other:
 
-- The **managed execution deadline** is `job_timeout_seconds` — **1800 s** under
-  `THEISS-B07`. This is the deadline the managed loop enforces itself.
-- The **RQ `job_timeout`** passed at that seam is managed + **60 s** — **1860 s**
-  under `THEISS-B07`. Initial delivery and redelivery apply the same rule.
+- The **managed execution deadline** is `job_timeout_seconds`. Its tracked
+  settings default is **900 s** (`ManagedBatchSettings.job_timeout_seconds`).
+  This is the deadline the managed loop enforces itself.
+- The **RQ `job_timeout`** passed at that seam is managed + **60 s**
+  (`MANAGED_DELIVERY_GRACE_SECONDS`, via `managed_delivery_timeout`). Initial
+  delivery and redelivery apply the same rule.
 
-RQ's own monitor margin raises the **effective non-cooperative ceiling** to
-**1920 s** (1860 s plus rq's default 60 s grace before the monitor kills the
-job). Within that ordering a **controlled deadline has 60 s to roll back and
-commit a terminal `failed` status for the generation it still owns** — no
-partial aggregates, no revived lease, no stale generation published. The
-**hard-kill reconciliation fallback** is unchanged and still covers an execution
-that does not cooperate with the deadline at all.
+Two other number sets are often confused with those defaults, and they are
+distinct:
+
+- **Historical sizing authorization — 1800 / 1860 / 1920 s.** The approved
+  bounds manifest sizes the managed deadline at **1800 s**, the RQ delivery at
+  **1860 s**, and the RQ monitor threshold at **1920 s**. These were derived from
+  preparation time alone and remain the immutable sizing evidence; they are not
+  the tracked settings default.
+- **Current B07 overlay — 2400 / 2460 / 2520 s.**
+  `docker/docker-compose.b07.override.yml` sets
+  `MANAGED_BATCH__JOB_TIMEOUT_SECONDS: "2400"` on both `app` and `rq-worker`, so
+  RQ delivery asks for **2460 s** and the monitor threshold is **2520 s**. The
+  overlay supersedes the manifest values **for that deployment only**; every
+  other sizing limit stays in force.
+
+For a non-cooperative job, the RQ monitor checks for elapsed time above
+**2520 s** on its default 30-second interval. A controlled deadline can roll back
+and commit a terminal `failed` status for the generation it still owns during
+the 60-second delivery grace. Existing hard-kill reconciliation covers
+executions that outlast that grace.
+
+Because the monitor polls on an interval rather than watching a wall clock, the
+**2520 s** threshold is not an exact kill time: the kill lands on the first
+monitor tick at or after it. The narrowed owned-deadline settlement and the
+generation fences above are unchanged by that interval.
 
 **Retry policy and backoff.** `rq_worker_wrapper.py` retries the **startup**
 connection only: `MAX_RETRIES = 3`, `BASE_DELAY_SECONDS = 2`, with exponential

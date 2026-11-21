@@ -310,6 +310,59 @@ Behaviour that is deliberate and must not be "improved":
   filter options never describe the previous data. See
   [Frontend Architecture → Cache fence](architecture.md#cache-fence-after-a-data-write).
 
+### Observation window
+
+After queued admission or a settled Load the controller hands the lane to its
+own read-only observer (`handOffToObservation`): it re-checks authority,
+visibility, ownership and the terminal budget, sends the status `GET` only, and
+never replays a write. Without that handoff the lane would settle into
+`observing` with nothing armed and the surface would learn the outcome only on a
+manual Refresh.
+
+The observer's elapsed window is a recommendation the server sends, not a
+deadline and not a completion promise:
+
+| Element | Value | Behaviour |
+| --- | --- | --- |
+| `observation_window_seconds` | optional, positive integer | The server's hint: its managed `job_timeout_seconds` **+ 300 s** (`OBSERVATION_SETTLEMENT_ALLOWANCE_SECONDS`). Absent, `null`, non-numeric, non-finite or non-positive keeps the legacy window. Under the B07 overlay (2400 s managed deadline) the hint is **2700 s**. |
+| Freeze point | first settled healthy foreground read | A valid hint replaces the legacy window for the whole run (`armFirstPoll`); later hints are ignored. Freezing after the read, not at run start, keeps the write that triggered the handoff out of the decision — only a healthy read is evidence. |
+| Legacy fallback | **900 s** (15 minutes) | The window used when the producer advertises nothing usable (`OBSERVATION_LIMITS.pollBudgetMs`). |
+| Clamp | **60 minutes** | The largest advertised window the client honours, whatever the producer sends (`maxAdvertisedWindowMs`). |
+| Cadence | **2 s** for the first minute, **15 s** afterwards | The fast opening keeps a short import responsive; the steady cadence makes a long advertised window affordable inside the read cap. |
+| Read cap | **300** reads (`maxPollReads`) | Shared by every run and **never raised** by an advertisement. Exhausting the window or the cap pauses observation, never fails the lane. |
+
+- **Terminal UI.** A terminal status (`completed`, `failed`, `cancelled`,
+  `expired`) renders the outcome explicitly and arms nothing further.
+- **Foreground and authority fences.** A read is refused while the surface is
+  hidden, the session is stale, a write holds the slot, the batch id is unknown,
+  or the current view is terminal (`readAdmission`). Reconciling an unknown write
+  outcome reuses the same fences: reads are allowed only while uncertainty
+  remains and the view is non-terminal.
+- **Read-only recovery without write replay.** Recovery is always a status
+  `GET`. A dispatched write whose outcome is unknown is reconciled, never resent,
+  so recovery can never accept a member or publication twice.
+
+### Status-read authentication
+
+Only the managed status `GET` opts into the shared session refresh; the six
+writes treat a `401` as terminal. The reasons are deliberate:
+
+- **An expired access token is omitted, not a sign-out.** The request-time
+  credential check returns no token when the remembered one has expired and
+  leaves stored state untouched, so the mounted authenticated view is not
+  revoked mid-observation.
+- **Only the status read is refreshed and replayed.** The read is idempotent, so
+  a `401` may refresh the session and replay the same read once, carrying the
+  captured authority revision and abort signal.
+- **Fences survive a failed refresh, logout and actor change.** A failed refresh
+  that clears the credential, an explicit logout, a new authenticated session and
+  an authority revision change all invalidate the pending read.
+- **Managed mutations are never replayed.** A write that may already have been
+  accepted answers a `401` terminally; there is no automatic resend.
+
+See [Frontend Security](frontend-security.md) and
+[Auth Flow](auth-flow.md) for the shared refresh contract.
+
 The managed client mirrors those limits and adds none of its own; the server is
 the authority for every status transition.
 
