@@ -208,3 +208,27 @@ reopen_correction:
     - docs/07-frontend/upload-ui.md
     - docs/99-reference/api-capability-inventory.md
   scope: 'Staged only the two corrected docs plus this task file; task 152 and other agents'' changes are excluded.'
+
+doc_followup:
+  author: 'DeepSeek V4.1 Flash (documentation alignment executor)'
+  recorded_on: '2026-11-21'
+  commit_message: 'docs(reference): mark the oracle false positive as pre-152 behavior'
+  docs_only: true
+  staleness_found:
+    - 'Cross-task staleness discovered after cfb13fff (task 152) had already landed: ff59d262 still read as if the oracle comparator could report `ok true` on a missing G11 capture in the present tense.'
+  corrected_wording:
+    path: docs/99-reference/api-capability-inventory.md
+    line: 400
+    change: 'The row now marks `expected 1, captured 0, compared_rows 0, ok true` as PRE-task-152 behavior and records that task 152 refuses unverified scatter payloads with a non-empty diagnostic and `ok: false`.'
+    text: |-
+      | `theiss_v2_value_oracle.py` | **Historical fixture reference — not the current V2 real-data gate.** An independent arithmetic oracle for the **legacy G01–G11 chart vocabulary**: it imports no production reduction path (its import allow-list is asserted) and re-derives the expected **row and annotation** numbers in plain grouped arithmetic over Polars. It does **not** qualify current named capability IDs (`annual-brand-volume` … `weekly-weight-scatter`), null-aware ratings, or the current `profile_scatter` payload: its scatter branch uses older positive-threshold/two-period semantics and it never checks expected scatter points or centres. Before task 152 a missing or changed G11 capture could still report success (`expected 1, captured 0, compared_rows 0, ok true`); task 152 now refuses any unverified scatter payload with an explicit non-empty diagnostic and `ok: false` (a missing scatter point, a missing summary, or a nested `profile_scatter` capture is named, never silently skipped). Whole-dashboard real-data acceptance is **not** obtained through this helper. | `test_theiss_v2_value_oracle.py` |
+  ownership:
+    statement: 'The refusal behavior is task 152''s (cfb13fff, .ai/tasks/done/152-refuse-unverified-historical-oracle-results_DONE.yaml); this task only corrected the reference row''s tense and attribution.'
+    source_check: 'tests/dashboard_packages/theiss_v2_value_oracle.py `compare_response` returns `ok=not mismatches` and names each unverifiable payload (current UUID id, historical scatter contract, nested `profile_scatter` capture), so a missing scatter can no longer pass.'
+  unchanged:
+    source: none
+    tests: none
+    config: none
+  suites: 'Not rerun; documentation-only change.'
+  files_changed:
+    - docs/99-reference/api-capability-inventory.md
