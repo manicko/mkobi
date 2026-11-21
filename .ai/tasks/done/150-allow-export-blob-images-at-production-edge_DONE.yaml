@@ -1,0 +1,83 @@
+id: '150'
+title: Permit the image and worker blobs required by export at the production edge
+roadmap_milestone: B07
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/29-theiss-b07-sizing-gate.md
+source_section: Production export policy
+files:
+  - path: docker/nginx/nginx.conf.template
+  - path: tests/test_nginx_edge_listener.py
+description: The shipped production edge refuses PNG export even on a five-row dashboard. The browser records an img-src violation with blockedURI blob and the UI reports render_failed. Adding blob to img-src allows the PNG to download, but PDF then records worker-src blob violations from the bundled pdfmake chunk and times out. Local frontend export tests do not exercise this production policy.
+changes:
+  - Add blob to img-src and an explicit worker-src self blob directive in the existing production CSP. Preserve the existing directives and nginx rendering and response-header behavior. Explain the two export allowances in the adjacent policy comment. Do not add unsafe-eval or broaden script, connection, frame or default sources.
+  - Extend the existing edge verification only as needed to check the rendered response policy. Keep export rendering and its business logic unchanged.
+acceptance_criteria:
+  - Serve the built frontend through the real production nginx entrypoint and capture its response CSP. Check the blob image and worker allowances and unchanged remaining directives, including script-src self and frame-ancestors none. Preserve IPv4 health and proxy behavior.
+  - Record negative controls on c796de11 for the image refusal and, with only the image allowance, the worker refusal. The corrected shipped edge must download both PNG and PDF without these violations. Codex completes artifact inspection on the final candidate; a Vite development server is insufficient evidence.
+  - Run the focused edge checks and nginx configuration validation. No export deadline, snapshot contract, encoder or calculation changes.
+evidence:
+  baseline: .ai/tmp/codex-b07-c796de11/export-csp-baseline.json
+  worker_baseline: .ai/tmp/codex-b07-c796de11/export-worker-csp-baseline.json
+  isolated_policy_change: .ai/tmp/codex-b07-c796de11/nginx.csp-probe.template
+  png_after_isolated_change: .ai/tmp/codex-b07-c796de11/live-g11.png
+  both_artifacts_after_isolated_change: .ai/tmp/codex-b07-c796de11/artifact-inspection.json
+handoff: Independent of task 149. The policy probe is an uncommitted sandbox mount, not an accepted production fix. Both fixes must be present before final real-data acceptance.
+implementation_evidence:
+  csp_before: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'"
+  csp_after: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'"
+  policy_comment: "The comment above the add_header line names both export allowances - the PNG image blob under img-src and the pdfmake deflate worker blob under worker-src - and states that worker-src keeps the grant off default-src."
+  invariant_directives:
+    default-src: "'self'"
+    script-src: "'self'"
+    connect-src: "'self'"
+    frame-ancestors: "'none'"
+    unsafe_eval: absent
+  rendered_policy_capture:
+    path: tests/test_nginx_edge_listener.py::test_rendered_policy_is_exactly_the_export_allowances
+    method: "The template is rendered with the entrypoint's single substitution of the body-size variable, inactive comment blocks are excluded, and the add_header value is compared for exact string and directive-set equality."
+    result: PASSED
+  live_header_capture:
+    path: tests/test_nginx_edge_listener.py::test_live_entrypoint_serves_the_export_policy
+    method: "docker run nginx:1.27-alpine with --entrypoint /etc/nginx/entrypoint-render.sh and the production command '-c /tmp/nginx.conf -g daemon off;', template and entrypoint bind-mounted read-only, read-only root with tmpfs /tmp, published on a free 127.0.0.1 port, NGINX_CLIENT_MAX_BODY_SIZE=512m, --add-host app:127.0.0.1, then GET / with Host localhost must answer exactly one Content-Security-Policy header equal to the expected policy."
+    capture_host: "Windows host, Docker Desktop 29.9.2, linux engine"
+    captured_header: "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'"
+    other_headers: "X-Frame-Options SAMEORIGIN and Referrer-Policy strict-origin-when-cross-origin were also present"
+    spa_fallback: "GET /nested/path served the same single CSP header"
+    result: PASSED
+  configuration_validation:
+    command: "docker run --rm --network mkobi_default --entrypoint /etc/nginx/entrypoint-render.sh nginx:1.27-alpine sh -c 'nginx -t -c /tmp/nginx.conf'"
+    output: "nginx: the configuration file /tmp/nginx.conf syntax is ok; nginx: configuration file /tmp/nginx.conf test is successful"
+    note: "The compose DNS for app:8000 is required because the config proxies to it; standalone the test fails only on host resolution, not on syntax."
+    result: PASSED
+  negative_controls_reused:
+    png_image_refusal: ".ai/tmp/codex-b07-c796de11/export-csp-baseline.json - one img-src/blob violation on c796de11"
+    worker_refusal_with_image_only: ".ai/tmp/codex-b07-c796de11/export-worker-csp-baseline.json - 11 worker-src/blob violations from assets/pdfmake-Cm0-0bPI.js"
+    test_assertions:
+      - "test_baseline_refused_the_png_blob reads the recorded JSON and asserts the exact violation and that the baseline img-src has no blob:"
+      - "test_baseline_image_only_allowance_still_refused_the_worker reads the recorded 11 violations and asserts the image-only template carries img-src blob: but no worker-src, so default-src without blob: governs the worker"
+      - "test_live_entrypoint_with_image_only_allowance_refuses_the_worker is the live control that the image-only template serves a policy failing the worker-src allowance check"
+    provenance: "The recorded evidence produced by the Codex artifact run on c796de11 is reused; nothing was fabricated."
+  files_changed:
+    - docker/nginx/nginx.conf.template
+    - tests/test_nginx_edge_listener.py
+    - ".ai/tasks/todo/150-allow-export-blob-images-at-production-edge.yaml moved to .ai/tasks/done/150-allow-export-blob-images-at-production-edge_DONE.yaml"
+  check_results:
+    focused_live_host: "uv run pytest tests/test_nginx_edge_listener.py -k nginx_edge -v --no-cov => 12 passed in about 3.3 s; both live tier tests executed against Docker Desktop"
+    focused_canonical: "the test-select target on tests/test_nginx_edge_listener.py with -k nginx_edge -v -rs => 10 passed, 2 skipped; the live tier skips because the test image ships neither a docker CLI nor a forwarded daemon, and the skip reason is printed"
+    lint: "the lint target => All checks passed"
+    typecheck: "the typecheck target => Success, no issues found in 145 source files"
+    file_lint_and_types: "uv run ruff check, ruff format and mypy on tests/test_nginx_edge_listener.py => clean"
+  preserved_checks:
+    - "The IPv4 listen and IPv6 listen assertions are unchanged"
+    - "The no ipv6only assertion is unchanged"
+    - "The healthcheck assertion probes the IPv4 literal and not localhost and is unchanged"
+    - "A proxy behavior assertion was added for location /api, the health location, location /, proxy_pass to app:8000 and the SPA try_files fallback"
+  scope_discipline: "No change to export rendering, the export deadline, the snapshot contract, encoders or calculations. entrypoint-render.sh, docker-compose.yml, the Dockerfile and src/mkobi/core/security_headers.py are untouched."
+  outstanding:
+    codex_owned_final_artifact_inspection:
+      status: NOT_PRODUCED
+      claimed: false
+      detail: "The PNG and PDF download on the shipped source-built candidate with a full inventory was not performed here and is Codex-owned. The recorded probe used a synthetic five-fact fixture only (see artifact-inspection.json limits) and full-inventory requests still need task 149. No Vite development server was used as evidence; the local evidence covers the policy served by the real nginx entrypoint only."

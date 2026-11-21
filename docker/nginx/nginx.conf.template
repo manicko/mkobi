@@ -56,7 +56,13 @@ http {
         # Note: React SPA uses external scripts only (no inline scripts), so 'self' directive is sufficient.
         # Nonce-based CSP is not required as there are no inline <script> tags.
         # style-src allows 'unsafe-inline' for React CSS-in-JS styling patterns.
-        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'" always;
+        # Two export allowances, both narrow and export-only:
+        # - img-src allows blob: so the on-demand PNG export can load the object
+        #   URL it mints from the rendered chart bytes.
+        # - worker-src allows blob: because the lazily imported pdfmake chunk
+        #   spawns its deflate worker from a blob: URL; an explicit worker-src
+        #   keeps that grant there instead of widening default-src.
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'" always;
 
         # /api prefix is intentional -- matches the API prefix declared once as
         # API_PREFIX in src/mkobi/app.py (/api/v1/*). Requests to /api/v1/* are
