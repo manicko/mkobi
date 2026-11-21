@@ -605,23 +605,32 @@ distinct:
   **1860 s**, and the RQ monitor threshold at **1920 s**. These were derived from
   preparation time alone and remain the immutable sizing evidence; they are not
   the tracked settings default.
-- **Current B07 overlay — 2400 / 2460 / 2520 s.**
+- **Current `THEISS-B07` overlay — 2400 / 2460 / 2520 s.**
   `docker/docker-compose.b07.override.yml` sets
   `MANAGED_BATCH__JOB_TIMEOUT_SECONDS: "2400"` on both `app` and `rq-worker`, so
-  RQ delivery asks for **2460 s** and the monitor threshold is **2520 s**. The
-  overlay supersedes the manifest values **for that deployment only**; every
-  other sizing limit stays in force.
+  RQ delivery asks for **2460 s** and the monitor threshold is **2520 s** — the
+  2460 s `job_timeout` plus the monitor's own 60 s grace. The overlay supersedes
+  the manifest values **for that deployment only**; every other sizing limit
+  stays in force.
 
 For a non-cooperative job, the RQ monitor checks for elapsed time above
-**2520 s** on its default 30-second interval. A controlled deadline can roll back
-and commit a terminal `failed` status for the generation it still owns during
-the 60-second delivery grace. Existing hard-kill reconciliation covers
+**2520 s** on its default 30-second interval. Within that ordering a
+**controlled deadline has 60 s to roll back and commit a terminal `failed`
+status for the generation it still owns** — no partial aggregates, no revived
+lease, no stale generation published. Existing hard-kill reconciliation covers
 executions that outlast that grace.
 
 Because the monitor polls on an interval rather than watching a wall clock, the
 **2520 s** threshold is not an exact kill time: the kill lands on the first
 monitor tick at or after it. The narrowed owned-deadline settlement and the
-generation fences above are unchanged by that interval.
+generation fences just stated are unchanged by that interval.
+
+The client observation hint is deliberately larger than the kill: the server
+advertises `job_timeout_seconds` + **300 s**, so **2700 s** under `THEISS-B07`.
+That hint outlives the 2520 s monitor threshold on purpose — after the kill the
+server still has to roll the publication back and record the terminal
+settlement — so the hint never promises observation past the kill. See
+[Upload UI → Observation window](../07-frontend/upload-ui.md#observation-window).
 
 **Retry policy and backoff.** `rq_worker_wrapper.py` retries the **startup**
 connection only: `MAX_RETRIES = 3`, `BASE_DELAY_SECONDS = 2`, with exponential

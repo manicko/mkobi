@@ -88,3 +88,35 @@ documentation_evidence:
     business_rules: none
   link_check: 'All added/touched links resolve by path and slug anchor (architecture.md#worker-topology-and-throughput-ceiling-prf-7, 07-frontend/architecture.md#cache-fence-after-a-data-write, upload-ui.md#observation-window, migration-index-policy.md#5-the-audience-expression-index-operator-path-and-retry, api-capability-inventory.md#ingestion-batches-managed-seven-operations, 11-guides/docker.md#rq-worker).'
   suites: 'Not run; documentation-only change.'
+validator_followup:
+  author: 'DeepSeek V4.1 Flash (documentation alignment executor)'
+  recorded_on: '2026-11-21'
+  trigger: 'validator FAIL on commit e0611ec9'
+  commit_message: 'docs(managed-import): restore settlement guarantees and runnable operator commands'
+  docs_only: true
+  findings_addressed:
+    R-1: 'Guarantee restored: architecture.md again states that within the 2400/2460/2520 ordering a controlled deadline has 60 s to roll back and commit a terminal `failed` status for the generation it still owns - no partial aggregates, no revived lease, no stale generation published.'
+    R-2: 'Dangling reference fixed: "the generation fences above" became "the generation fences just stated", and the guarantee is restated inline before that sentence.'
+    R-4: 'Compose command fixed in deployment.md: `docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.b07.override.yml --profile production up -d --wait`, matching every other invocation in the guide (base file requires five `${VAR:?}` variables and aborts interpolation without `--env-file .env`).'
+    R-5: 'chart-id example fixed in agent-verification-playbook.md: `--chart-id <id>` replaced with the verified fixture id `chart-H2-1.0` (G01), confirmed at frontend/src/features/dashboards/inspection/png/inspectManagedChartPng.test.ts:88; absolute paths and `npm --prefix` commands retained, plus a note that a mismatch refuses `chart_id_mismatch`.'
+    R-6: '2520 derivation made explicit in both architecture.md and deployment.md: 2460 s `job_timeout` plus the monitor''s own 60 s grace equals 2520 s (matches docker/docker-compose.b07.override.yml header "RQ delivery timeout is 2400 + 60 = 2460 s; the monitor ceiling is 2520 s").'
+    R-7: '`THEISS-B07` label restored and the 2700 > 2520 rationale stated: the hint (job_timeout_seconds + 300 s) outlives the 2520 s kill on purpose so the server can roll back and record the terminal settlement, and never promises observation past the kill.'
+    M-B: 'Batch carve-out added to docs/07-frontend/upload-ui.md: the omission-without-revocation behaviour applies only to the managed status read; mutations answer 401 terminally and are never replayed. The section now points at the shared HTTP Client and Frontend Security descriptions, which lack this carve-out.'
+  findings_rejected:
+    R-3:
+      verdict: rejected-with-proof
+      claim: 'The `npm --prefix frontend run` inspector recipe does not resolve.'
+      proof: '`npm --prefix frontend run inspect:pdf -- --help` exits 0 and prints `usage: inspect:pdf --pdf <file> --expect <file.expect.json> [--evidence <file>]`; npm runs it as `node scripts/inspect-managed-dashboard-pdf.mjs --help` with CWD frontend/, and frontend/scripts/inspect-managed-dashboard-pdf.mjs exists (frontend/package.json declares inspect:pdf -> node scripts/inspect-managed-dashboard-pdf.mjs).'
+      action: 'npm recipe and absolute paths left unchanged.'
+  files_changed:
+    - docs/06-backend/architecture.md
+    - docs/10-deployment/deployment.md
+    - docs/99-reference/agent-verification-playbook.md
+    - docs/07-frontend/upload-ui.md
+  unchanged:
+    source: none
+    tests: none
+    config: none
+    approval_manifest: none
+  suites: 'Not run; documentation-only change.'
+  scope: 'Staged only the four repaired docs plus this task file.'

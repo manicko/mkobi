@@ -345,7 +345,11 @@ deadline and not a completion promise:
 ### Status-read authentication
 
 Only the managed status `GET` opts into the shared session refresh; the six
-writes treat a `401` as terminal. The reasons are deliberate:
+writes treat a `401` as terminal. The shared
+[Frontend Architecture → HTTP Client](architecture.md#http-client) and
+[Frontend Security](frontend-security.md) descriptions state the refresh-and-replay
+behaviour without this carve-out; read both through this section. The reasons
+are deliberate:
 
 - **An expired access token is omitted, not a sign-out.** The request-time
   credential check returns no token when the remembered one has expired and
@@ -357,11 +361,13 @@ writes treat a `401` as terminal. The reasons are deliberate:
 - **Fences survive a failed refresh, logout and actor change.** A failed refresh
   that clears the credential, an explicit logout, a new authenticated session and
   an authority revision change all invalidate the pending read.
-- **Managed mutations are never replayed.** A write that may already have been
-  accepted answers a `401` terminally; there is no automatic resend.
+- **Managed mutations are never replayed.** The omission-without-revocation
+  behaviour above applies only to the status read; a write that may already have
+  been accepted answers a `401` terminally, with no automatic resend.
 
 See [Frontend Security](frontend-security.md) and
-[Auth Flow](auth-flow.md) for the shared refresh contract.
+[Auth Flow](auth-flow.md) for the shared refresh contract; the managed carve-out
+lives here.
 
 The managed client mirrors those limits and adds none of its own; the server is
 the authority for every status transition.

@@ -602,7 +602,9 @@ body, no `queryIdentity`.
 
 ```powershell
 # PNG (084) — pass / refusal; exit 0 pass, 1 refusal, 3 usage/IO
-npm --prefix frontend run inspect:png -- --png C:\work\chart.png --expect-snapshot C:\work\snapshot.json --chart-id <id> --evidence C:\work\out.json
+# --chart-id must be the chart id the PNG was exported for: the repo's export
+# fixture exports chart-H2-1.0 (G01), so that is the value its snapshot expects.
+npm --prefix frontend run inspect:png -- --png C:\work\chart-H2-1.0.png --expect-snapshot C:\work\chart-H2-1.0.snapshot.json --chart-id chart-H2-1.0 --evidence C:\work\chart-H2-1.0.out.json
 
 # PDF (085) — build a real synthetic A3-landscape fixture with the production writer, then inspect it with Poppler.
 # Use absolute paths: npm --prefix runs the script with frontend/ as its CWD, so a
@@ -614,6 +616,12 @@ npm --prefix frontend run inspect:pdf -- --pdf C:\work\export\dashboard.pdf --ex
 
 `fixture:pdf` writes a fixture; `inspect:png` and `inspect:pdf` are read-only.
 Run the writer first when you need a PDF, and never present the two as one step.
+
+There is no PNG writer script: an exported PNG comes from the browser export, so
+`--chart-id` must match the id that export captured (a mismatch refuses
+`chart_id_mismatch`). The example above uses `chart-H2-1.0`, the chart the repo's
+export fixture renders; for another artifact, substitute the id it was exported
+for, which the PNG's own snapshot metadata also carries.
 
 Both inspectors refuse an `--evidence` destination that resolves to one of the files
 they read (the artifact or the expectation): the CLI exits `1` with

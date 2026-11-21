@@ -305,17 +305,19 @@ See [Docker Guide](../11-guides/docker.md#rq-worker) for its dependencies, envir
 
 ### B07 managed-import profile
 
-The B07 managed-import deployment is a **compose overlay**, not a separate
-profile. `docker/docker-compose.b07.override.yml` layers measured and approved
-values onto the base production stack — the managed member and aggregate bounds,
-the API multipart spool, the worker CPU/memory limits, the edge body-size
+The `THEISS-B07` managed-import deployment is a **compose overlay**, not a
+separate profile. `docker/docker-compose.b07.override.yml` layers measured and
+approved values onto the base production stack — the managed member and aggregate
+bounds, the API multipart spool, the worker CPU/memory limits, the edge body-size
 allowance and the 2400 s managed deadline on both `app` and `rq-worker`. Every
 value it does not name (the nginx production profile, lease, heartbeat,
 database timeouts and every other service) is inherited unchanged from the base
-file. Layer it explicitly when starting production:
+file. Layer it explicitly when starting production, from the repository root, and
+pass the project name and env file the rest of this guide uses — the base file
+requires them through `${VAR:?}` and aborts interpolation without them:
 
 ```powershell
-docker compose -f docker/docker-compose.yml -f docker/docker-compose.b07.override.yml --profile production up -d --wait
+docker compose -p mkobi --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.b07.override.yml --profile production up -d --wait
 ```
 
 Before a live managed import, verify the operational preflight the overlay
@@ -331,7 +333,11 @@ The B07 deadline numbers appear in three places that must stay distinct:
   edited.
 - **The operating amendment is the overlay.** The overlay's 2400 s is the
   current operating deadline for this deployment; RQ delivery asks for 2460 s and
-  the monitor threshold is 2520 s. See
+  the monitor threshold is **2520 s** (2460 s `job_timeout` plus the monitor's own
+  60 s grace). The client observation hint is `job_timeout_seconds` + 300 s, so
+  **2700 s** under `THEISS-B07`: it deliberately exceeds the 2520 s kill so the
+  server can roll back and record the terminal settlement the hint conveys, and it
+  never promises observation past the kill. See
   [Backend Architecture → Job timeout](../06-backend/architecture.md#worker-topology-and-throughput-ceiling-prf-7).
 - **The tracked settings default is unchanged.** `900 s` remains the default
   when no overlay is applied.
