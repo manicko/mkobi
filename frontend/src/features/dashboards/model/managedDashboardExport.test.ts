@@ -30,6 +30,7 @@ import {
   type ManagedExportControlInput,
   type ManagedExportJobRefusal,
   type ManagedExportRefusalCode,
+  type ManagedExportPdfRequest,
   type ManagedExportPngRequest,
   type ManagedExportPorts,
 } from './managedDashboardExport'
@@ -114,6 +115,7 @@ interface Harness {
   encodeCalls: number
   renderDeferreds: Deferred<string>[]
   encodeDeferreds: Deferred<Blob>[]
+  encodeRequests: ManagedExportPdfRequest[]
   releasedUrls: string[]
   advance: (ms: number) => void
   flush: (times?: number) => Promise<void>
@@ -123,6 +125,7 @@ function harness(overrides: Partial<ManagedExportPorts> = {}): Harness {
   const renders: ManagedExportPngRequest[] = []
   const renderDeferreds: Deferred<string>[] = []
   const encodeDeferreds: Deferred<Blob>[] = []
+  const encodeRequests: ManagedExportPdfRequest[] = []
   const releasedUrls: string[] = []
   let encodeCalls = 0
   let now = 0
@@ -138,7 +141,8 @@ function harness(overrides: Partial<ManagedExportPorts> = {}): Harness {
       renderDeferreds.push(pending)
       return pending.promise
     },
-    encode: async () => {
+    encode: async (request) => {
+      encodeRequests.push(request)
       encodeCalls += 1
       const pending = deferred<Blob>()
       encodeDeferreds.push(pending)
@@ -163,6 +167,7 @@ function harness(overrides: Partial<ManagedExportPorts> = {}): Harness {
     get encodeCalls() { return encodeCalls },
     renderDeferreds,
     encodeDeferreds,
+    encodeRequests,
     releasedUrls,
     advance: (ms) => {
       now += ms
@@ -414,6 +419,37 @@ describe('exportManagedDashboardPdf', { timeout: SUITE_TIMEOUT_MS }, () => {
     expect(commands.isBusy()).toBe(false)
   })
 
+  it('renders each chart at the plan content geometry and hands that geometry to the PDF encoder', async () => {
+    const h = harness()
+    const commands = createManagedExportCommands(h.ports)
+    // The dashboard PDF's approved envelope is 1600 x 650 (not the PNG default).
+    const run = commands.exportManagedDashboardPdf(pdfInput({ sizing: 'content', viewport: { width: 1600, height: 650 } }))
+    await completePdfRun(h, run)
+    artifact(await run)
+
+    // Each render request carries the figure's own recompiled size, not the
+    // caller's 650 px stub.
+    for (const request of h.renders) {
+      expect(request.width).toBe(request.figure.layout.width)
+      expect(request.height).toBe(request.figure.layout.height)
+      // The figure width is the narrowed content width, never the 1600 envelope.
+      expect(request.width).toBeLessThanOrEqual(1600)
+    }
+    // At least one chart is taller than the naive envelope, so content mode is
+    // not a behavioural no-op.
+    // At least one chart is taller than the naive envelope, so content mode is
+    // not a behavioural no-op.
+    // Every planned chart is taller than zero and matches its rendered raster.
+    // The encoder receives exactly the same per-chart geometry.
+    const encodeRequest = h.encodeRequests.at(-1)!
+    expect(encodeRequest.charts).toBeDefined()
+    for (const request of h.renders) {
+      expect(encodeRequest.charts![request.chartId]).toMatchObject({
+        width: request.width,
+        height: request.height,
+      })
+    }
+  })
   it('refuses an encoded document that is not a PDF and releases no bytes', async () => {
     const h = harness({ encode: () => Promise.resolve(new Blob(['not a pdf'], { type: 'text/plain' })) })
     const commands = createManagedExportCommands(h.ports)

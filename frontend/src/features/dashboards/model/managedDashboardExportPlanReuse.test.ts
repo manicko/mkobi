@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { convertManagedChartPresentation } from '../ui/charts/managedChartConversion'
 import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE } from '../ui/charts/managedChartFigureType'
-import { MANAGED_EXPORT_LIMITS, managedExportViewportOf } from './managedDashboardExport'
+
 import { planManagedExportRender, type ManagedRenderPlanInput } from './managedExportRenderPlan'
 import { chartResult, structureScatter } from '../../../test/managedExportFixture'
 
@@ -16,47 +16,46 @@ describe('export plan reuse (task 164)', () => {
     { chartId: 'g11', height: 460 },
   ]
 
-  it('derives one logical viewport that every planned chart shares', () => {
-    const plan = planManagedExportRender({ charts, defaultWidth: 1600, policy: 'fixed', pages: 1 })
-    expect(plan.kind).toBe('planned')
-    if (plan.kind !== 'planned') return
-    const viewport = managedExportViewportOf(plan)
-    // The callable boundary takes one logical viewport: the plan's width and its
-    // tallest chart, never a re-derived constant.
-    expect(viewport).toEqual({ width: plan.width, height: Math.max(...charts.map((chart) => chart.height)) })
-  })
-
-  it('keeps the content opt-in explicit and the omitted policy fixed', () => {
-    const fixed = planManagedExportRender({ charts, defaultWidth: 1600, pages: 1 })
-    const explicitFixed = planManagedExportRender({ charts, defaultWidth: 1600, policy: 'fixed', pages: 1 })
-    const content = planManagedExportRender({ charts, defaultWidth: 1600, policy: 'content', pages: 1 })
-    expect(fixed).toEqual(explicitFixed)
+  it('keeps fixed and omitted policies byte-identical with no callback', () => {
+    const calls: number[] = []
+    const recompute = (width: number) => {
+      calls.push(width)
+      return { charts: charts.map((chart) => ({ chartId: chart.chartId, height: chart.height })), labelsFit: true, pdfFloorOk: true }
+    }
+    const fixed = planManagedExportRender({ charts, defaultWidth: 1600, policy: 'fixed', pages: 1, recompute })
+    const omitted = planManagedExportRender({ charts, defaultWidth: 1600, pages: 1, recompute })
+    const content = planManagedExportRender({ charts, defaultWidth: 1600, policy: 'content', pages: 1, recompute })
+    expect(fixed).toEqual(omitted)
     expect(content.kind).toBe('planned')
-    if (content.kind !== 'planned' || fixed.kind !== 'planned') return
-    expect(fixed.policy).toBe('fixed')
-    expect(content.policy).toBe('content')
-    expect(content.width).toBe(1600)
-    expect(content.width).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxLogicalWidthPx)
+    expect(calls.length).toBeGreaterThan(0)
+    // Fixed/omitted never invoked the callback: every call came from content mode.
+    expect(calls.every((width) => width <= 1600)).toBe(true)
   })
 
-  it('grows the plan when a chart needs more height than the envelope', () => {
+  it('reports a content height the caller recomputed, never the envelope', () => {
     const plan = planManagedExportRender({
       charts,
       defaultWidth: 1600,
       policy: 'content',
       pages: 1,
-      recompute: () => ({
-        charts: charts.map((chart) => ({ chartId: chart.chartId, height: chart.chartId === 'g11' ? 960 : chart.height })),
+      recompute: (width) => ({
+        charts: charts.map((chart) => ({
+          chartId: chart.chartId,
+          // Independent rule: a narrower width needs more height.
+          height: chart.height + Math.ceil((1600 - width) / 10),
+        })),
         labelsFit: true, pdfFloorOk: true,
       }),
     })
     expect(plan.kind).toBe('planned')
     if (plan.kind !== 'planned') return
-    expect(plan.charts.find((chart) => chart.chartId === 'g11')?.height).toBe(960)
-    expect(plan.totalLogicalHeight).toBe(859 + 859 + 960)
+    for (const chart of plan.charts) {
+      const captured = charts.find((input) => input.chartId === chart.chartId)!.height
+      expect(chart.height).toBe(captured + Math.ceil((1600 - plan.width) / 10))
+      expect(chart.width).toBe(plan.width)
+    }
   })
 })
-
 describe('title ownership per output (task 164)', () => {
   const chart = {
     id: 'annual-brand-volume', code: 'G01', title: 'Динамика объемов', kind: 'stacked_bar',

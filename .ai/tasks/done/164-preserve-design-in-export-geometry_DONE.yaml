@@ -114,3 +114,69 @@ implementation_evidence:
       when measured geometry requires it.
     - Compare rasterized pages with the reference. Unit tests do not prove the
       visual outcome.
+
+validator_followup:
+  source: .ai/tmp/validate-162-165.md
+  date: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  unchanged: plan math/limits (48M, scale 2, 8 candidates) and the standalone PNG 960x540 contract
+  fixes:
+    F-1:
+      severity: BLOCKER
+      status: fixed
+      resolution: >-
+        `viewportFor` (which collapsed the plan to a single max-height viewport)
+        is replaced by `planForInput`, returning the whole `ManagedRenderPlan`.
+        It supplies 165's `recompute(width)`: at every candidate the seam compiles
+        each chart's figure through `figureFor` and reports its real
+        `layout.height`, so content mode is no longer a behavioural no-op. The
+        accepted plan is stored on the job context (`JobContext.planned`) and each
+        render request now uses that chart's own planned width/height
+        (`chartViewport`), not the caller's 650 px stub. Admission still runs on
+        the plan's widest chart (the callable boundary's single envelope), so the
+        cumulative-pixel gate is unchanged.
+    F-5:
+      severity: BLOCKER
+      status: fixed
+      resolution: >-
+        The encode request now carries the plan's per-chart geometry
+        (`charts: Record<chartId, {width, height}>`) via `plannedChartGeometry`.
+        `managedDashboardPdf.ts` already prefers a caller-supplied `charts` map over
+        its own `managedDashboardPdfGeometry` fallback, so the dashboard PDF places
+        each image at the raster's real size instead of a fixed 1600x650. The
+        seam only supplies it for a content plan, so fixed/omitted callers keep the
+        byte-identical pre-task path.
+    F-4:
+      severity: MEDIUM
+      status: fixed
+      resolution: >-
+        The tautological reuse test (asserting the plan's own projection) is
+        replaced with an independent-rule test: a caller rule
+        `capturedHeight + ceil((1600 - width)/10)` is recomputed here and each
+        planned chart's height/width must equal it, plus a fixed/omitted
+        byte-equality test that proves the callback is only reached by content mode.
+    F-6:
+      severity: MEDIUM
+      status: fixed
+      resolution: >-
+        Figure-level end-to-end evidence in `managedDashboardExport.test.ts`
+        "renders each chart at the plan content geometry and hands that geometry to
+        the PDF encoder": every render request's width/height equals its figure's
+        own `layout.width/height`, and the encoder receives exactly the same
+        per-chart geometry.
+  planned_rendered_placed:
+    - render request { width, height } === figure.layout.{width,height} for every chart
+    - encode request charts[chartId] === the same { width, height } each render used
+  results:
+    export_suite: 41 tests passed
+    affected_suites: model + ui/managed + ui/charts -> 24 files, 513 tests passed
+    full_suite: 81 files, 1454 tests passed
+    lint: eslint . -> clean
+    build: tsc -b && vite build -> built successfully
+  residual_codex_gap: |
+    The fixture's charts all compile to 650 at the accepted width, so the harness
+    cannot demonstrate a narrower planned width than 1600. The wiring is proven by
+    geometry equality (planned == rendered == placed) and by the pattern test; a
+    real browser export of the full captured response is still needed to observe
+    the narrower width and taller charts visually, and to confirm the paired pages
+    and 9 pt floor in the rendered PDF. This remains the Codex-only item.

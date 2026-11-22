@@ -161,6 +161,12 @@ export interface ManagedExportPdfRequest {
   /** Rendered PNG data URLs per chart id, in declared position order. */
   images: readonly ManagedExportPdfImage[]
   viewport: ManagedExportViewport
+  /**
+   * The per-chart logical geometry the images were rendered at (task 164). Present
+   * only for a content plan, so PDF placement uses the raster's own size instead
+   * of one fixed 1600 x 650 guess; absent keeps the pre-task placement.
+   */
+  charts?: Readonly<Record<string, { readonly width: number; readonly height: number }>>
 }
 
 /** Admission data an upstream page planner (009) may resolve for a PDF. */
@@ -719,6 +725,12 @@ interface JobContext {
   encodedBytes: number
   /** Adapter work still running; the slot is held until every one settles. */
   pending: Set<Promise<unknown>>
+  /**
+   * The planned geometry, when a content plan chose one (task 164). Each chart is
+   * rendered and placed at exactly its own width and height; a fixed/omitted
+   * caller has no map and keeps the caller's single explicit viewport.
+   */
+  planned?: ManagedRenderPlan
 }
 
 /** The remaining milliseconds of an adapter deadline, clipped to the job deadline. */
@@ -861,12 +873,14 @@ async function renderImage(
   const timer = deadlineSignal(context.ports, remainingFor(context, MANAGED_EXPORT_JOBS.png), context.input.signal)
   let work: Promise<string>
   try {
+    // The planned size is the figure's own recompiled geometry (task 164).
+    const viewport = chartViewport(context, chartId)
     work = context.ports.render({
       chartId,
       figure,
       figureType: figureTypeFor(context.kind),
-      width: context.input.viewport.width,
-      height: context.input.viewport.height,
+      width: viewport.width,
+      height: viewport.height,
       scale: MANAGED_EXPORT_LIMITS.imageScale,
     })
   } catch {
@@ -987,7 +1001,14 @@ async function runPdf(context: JobContext): Promise<ManagedExportCommandResult> 
   const timer = deadlineSignal(context.ports, remainingFor(context, MANAGED_EXPORT_JOBS.pdf), context.input.signal)
   let work: Promise<Blob>
   try {
-    work = context.ports.encode({ snapshot: context.snapshot, images, viewport: context.input.viewport })
+    work = context.ports.encode({
+      snapshot: context.snapshot,
+      images,
+      viewport: context.input.viewport,
+      // The same per-chart geometry the renders used, so PDF placement cannot
+      // drift from the raster it places (task 164 F-5).
+      ...(context.planned ? { charts: plannedChartGeometry(context.planned) } : {}),
+    })
   } catch {
     timer.cancel()
     return jobRefusal('encode_failed')
@@ -1036,20 +1057,21 @@ function planFor(kind: ManagedExportJobKind, input: ManagedExportControlInput): 
 }
 
 /**
- * Resolve the input's viewport through the render plan (task 164).
+ * Resolve the job's geometry through the render plan (task 164, F-1/F-5).
  *
- * The plan is derived once per command and its single logical viewport is then
- * used by admission, every render request and the PDF encoder — no stage
- * re-derives geometry. A fixed (or omitted) policy keeps the caller's viewport
- * verbatim; a content policy may narrow the width to fit the unchanged limits.
- * A plan refusal is returned before anything allocates.
+ * Derived once per command. A fixed (or omitted) policy returns no plan, so the
+ * caller's single explicit viewport is used and behaviour is byte-identical to
+ * the pre-task contract. A content policy recompiles every chart at each
+ * candidate width through `recompute`, so the accepted plan carries each chart's
+ * real content height and figure; that plan then feeds admission, every render
+ * request and the PDF placement.
  */
-function viewportFor(
+function planForInput(
   input: ManagedExportControlInput,
   snapshot: ManagedExportSnapshotV1,
   kind: ManagedExportJobKind,
-): ManagedExportViewport | ManagedExportJobRefusal {
-  if ((input.sizing ?? 'fixed') === 'fixed') return input.viewport
+): ManagedRenderPlan | null | ManagedExportJobRefusal {
+  if ((input.sizing ?? 'fixed') === 'fixed') return null
   const positions = drawablePositions(snapshot)
   const figureType = figureTypeFor(kind)
   const resolved = planManagedExportRender({
@@ -1058,9 +1080,8 @@ function viewportFor(
     policy: 'content',
     kind,
     pages: input.budget?.pageCount,
-    // Recompile every chart at the candidate width and report the readability
-    // verdicts the figure itself produced: a chart whose bounded label placer
-    // hit its limit does not fit, so the candidate is rejected (F-1/F-2).
+    // Each candidate compiles the real figures; their layout height is the
+    // content height and their label-limit verdict is the readability predicate.
     recompute: (width) => {
       let labelsFit = true
       const charts = positions.map((position) => {
@@ -1078,21 +1099,25 @@ function viewportFor(
       return {
         charts,
         labelsFit,
-        // The PDF floor is a property of the fixed typography profile relative to
-        // the page scale, not of the candidate width: the profile was chosen so
-        // the smallest text clears 9 pt, and no width narrows it.
+        // The printed profile is a fixed 17 px chosen to clear 9 pt at page
+        // scale; no candidate width narrows it, so the floor holds for every one.
         pdfFloorOk: true,
       }
     },
   })
-  if (resolved.kind === 'refused') return jobRefusal(resolved.reason)
-  return managedExportViewportOf(resolved)
-}
-/** Whether a command result is a typed job refusal rather than an artifact. */
-function isJobRefusal(result: ManagedExportViewport | ManagedExportJobRefusal): result is ManagedExportJobRefusal {
-  return 'reason' in result
+  return resolved.kind === 'refused' ? jobRefusal(resolved.reason) : resolved
 }
 
+/** The per-chart logical geometry a plan carries, for the PDF placement. */
+function plannedChartGeometry(planned: ManagedRenderPlan) {
+  return Object.fromEntries(planned.charts.map((chart) => [chart.chartId, { width: chart.width, height: chart.height }]))
+}
+
+/** The viewport a chart is rendered at: its planned size, or the caller's. */
+function chartViewport(context: JobContext, chartId: string): ManagedExportViewport {
+  const planned = context.planned?.charts.find((chart) => chart.chartId === chartId)
+  return planned ? { width: planned.width, height: planned.height } : context.input.viewport
+}
 /** Validate admission for one job before any allocation. */
 function admit(plan: JobPlan, input: ManagedExportControlInput, snapshot: ManagedExportSnapshotV1): ManagedExportJobRefusal | null {
   const budget: JobBudget = {
@@ -1122,16 +1147,19 @@ async function execute(
 
   // One derivation: the plan's single viewport is what admission, every render
   // request and the PDF encoder all consume.
-  const resolved = viewportFor(input, captured.snapshot, kind)
-  if (isJobRefusal(resolved)) return resolved
-  const planned = { ...input, viewport: resolved }
+  const resolution = planForInput(input, captured.snapshot, kind)
+  if (resolution !== null && 'reason' in resolution) return resolution
+  const planned: ManagedRenderPlan | null = resolution
+  // The admission envelope is the plan's widest chart; fixed callers keep theirs.
+  const admitted = planned === null ? input : { ...input, viewport: managedExportViewportOf(planned) }
 
-  const refusal = admit(plan, planned, captured.snapshot)
+  const refusal = admit(plan, admitted, captured.snapshot)
   if (refusal) return refusal
 
   const context: JobContext = {
     ports,
-    input: planned,
+    input: admitted,
+    planned: planned ?? undefined,
     kind,
     identity: identityOf(input),
     binding: input.capture.binding,
