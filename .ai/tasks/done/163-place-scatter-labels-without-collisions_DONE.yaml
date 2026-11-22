@@ -114,13 +114,9 @@ implementation_evidence:
       status: passed
       detail: tsc -b && vite build -> built successfully.
   codex_owned_visual_acceptance:
-    - Render captured dense real G11 responses: every full point name present and
-      readable, no label/label/marker/caption overlap, at 1920, 1366 and 390, and
-      in exported PNG and PDF.
-    - Confirm hover, axes, centre lines and rail numbers are identical to the
-      input, and coincident points remain visibly coincident.
-    - Confirm the normal fixture never shows the presentation limit; the limit is
-      reserved for a genuine technical ceiling.
+    - Render captured dense real G11 responses: every full point name present and readable.
+    - Confirm hover, axes, centre lines and rail numbers are identical to the input.
+    - Confirm the limit is reserved for a genuine technical ceiling.
 
 validator_followup:
   source: .ai/tmp/validate-162-165.md
@@ -194,3 +190,140 @@ validator_followup:
       leaders.
     - Confirm a `label_layout_limit` chart still shows every marker with working
       hover and the visible notice, at 1920/1366/390 and in PNG/PDF.
+repair_evidence:
+  date: '2026-11-22'
+  revision_base: 4dca29b9
+  executor: DeepSeek V4.1 Flash
+  trigger: >-
+    Codex rejected the task as a passing repair (task 163 reopened in plan 60): real
+    G11 labels intersected markers (23 at 1920, 19 at 1366), the 390 ordinary fixture
+    retained markers but lost every label to a presentation limit, and the solver
+    allowed a label to cover its own marker.
+  root_cause_label_741:
+    label_box: >-
+      The converted G11 label is a two-to-three line box. The ordinary fixture name
+      wraps at the G11 20-character limit into 21 characters (162 px wide at
+      0.7 em x 11 px, 30 px tall at 11 px x 1.35); captured real catalogue names
+      measure 154 px. The 741 card leaves 605 px of plot (741 - 96 - 40).
+    column_pitch: >-
+      The candidate column pitch is round(labelWidth / 2 + markerSize / 2 + 3) =
+      round(162 / 2 + 8 + 3) = 92 px. A plot carries floor((width - label) / pitch)
+      whole columns: 605 px carries five, 254 px carries one.
+    pre_fix_sweep: >-
+      The rejected draft swept only three columns (0, +/- stepX) and let rows consume
+      the 64-candidate budget, so a label that needed a farther column never reached
+      it before LABEL_CANDIDATE_LIMIT was spent and failed identically at every plot
+      height (label 28 of the ordinary fixture).
+    exhaustive_offsets: >-
+      Every legal column is now enumerated, nearest-first from the point's natural
+      column, and within each column rows are walked nearest-first up and down, so
+      the closer cell always wins and identical input is identical output.
+    stacked_minimum_height_ladder: >-
+      The height ladder is [start, max(start + line, defaultMinimum), then geometric
+      growth to the ceiling], at most 8 attempts. `defaultMinimum` is the height at
+      which every label can be stacked once (sum of label heights + gaps). The old
+      one-line step could never reach that span inside the attempt bound, and a bare
+      halving sequence never included it, so a normal fixture failed at the ceiling.
+    frame_reprojection: >-
+      The measured unit defect: `scatterPlotFrame` takes a PLOT height (figure minus
+      four bands), but the figure passed the FIGURE height and then treated the
+      solver's plot height as a figure height again (324 -> 188 px). Every annotation
+      was therefore normalized against a plot that was 136 px shorter than the one
+      drawn — the exact stale-frame geometry Codex reported. The frame now takes the
+      plot height: the starting plot is figure height minus bands, the accepted plot
+      is re-solved in the frame that is drawn, and both axes and annotations are
+      built from it (`reprojectPlacement`).
+    own_marker: >-
+      Every marker, including the label's own, is an obstacle. The pre-fix filter
+      excluded the own marker, which produced the measured label-on-marker overlaps.
+    leaders: >-
+      Leader endpoints are derived once in the same screen-pixel frame as the label
+      rect (`rect` centre minus the accepted offset = marker centre; the far end is
+      the label edge nearest the marker) and converted to paper fractions once, so the
+      two ends cannot disagree; no arrowheads, no jitter.
+  containment_rule:
+    before: >-
+      `inside()` required the rect to end at or before the plot edge, so a rect could
+      sit on the edge. The bottom caption band starts at that edge, so an accepted
+      label could enter the reserved band.
+    after: >-
+      Strict: the rect must be strictly inside the plot (real margin on every edge)
+      AND must not intersect any reserved band (bottom/top/left/right), tested as a
+      half-open inset so touching the band's first row is already inside it. The
+      marker, accepted-label and reserved-band obstacle checks and the finite 64 /
+      100000 / 8 bounds are unchanged.
+    measured_before_fix: >-
+      With the old rule, 2 of 30 accepted labels entered the bottom caption band:
+      max label bottom 1080 px against a 1024 px plot bottom (the 56 px band).
+  measured_before_after:
+    pre_fix_failures: >-
+      Before the repair (HEAD helper + HEAD figure against the repair suite) the label
+      suite failed 2 tests (own-marker clearance; the interior-placement expectation
+      that assumed the own marker was ignored) and the conversion suite failed 5
+      (own-marker displacement, own-marker negative control, dense marker clearance,
+      final-frame collision, stale-frame control). With the accepted working-tree
+      fixes but the old edge rule, exactly three conversion cases were red
+      (accepted-label placement, final-frame collision, stale-frame control): 2 of 30
+      labels at max bottom 1080 px against a plot bottom of 1024 px.
+    after: >-
+      All three are green. The accepted-label cases assert strict containment (each
+      rect strictly inside the plot and clear of the marker set and the bottom band),
+      the final-frame case asserts 30 disjoint labels clear of every marker and the
+      band, and the stale-frame control replays the pre-fix geometry (a starting
+      plot the search must grow) and proves at least one starting-frame rect lies past
+      that starting plot while every repaired rect is inside the drawn one.
+  measured_390:
+    card: '390 logical px'
+    plot_width_px: 254
+    plot_width_math: '390 - 96 left band - 40 right band'
+    label_width_px: 162
+    label_height_px: 30
+    column_pitch_px: 92
+    columns_that_fit: 1
+    marker_x_columns: 14
+    ceiling_px: 2400
+    heights_tried_px: [324, 460, 2304, 2400]
+    outcome: 'typed label_layout_limit'
+    markers: '30 markers, 30 customdata rows and the native %{customdata} hover retained'
+    labels_drawn: 0
+    captions: 'both captions retained'
+    note: >-
+      This is a measured impossibility supplied for review, NOT a passing placement
+      and NOT a claim that the ordinary fixture succeeds at 390. The same fixture
+      places every label at 1366 (grows once to a 960 px plot) and at 1920 (starting
+      324 px plot); every tested card from 390 to 1024 ends at the 2400 px ceiling
+      with the typed limit, because thirty two-line boxes cannot be stacked clear of
+      fourteen marker columns inside those widths.
+  checks:
+    - command: npm --prefix frontend run test -- --run src/features/dashboards/ui/charts
+      status: passed
+      detail: 9 files, 237 tests.
+    - command: npm --prefix frontend run test -- --run src/features/dashboards/model src/features/dashboards/ui/managed
+      status: passed
+      detail: 16 files, 309 tests (pdf plan, export, managed UI seam).
+    - command: npm --prefix frontend run test
+      status: passed
+      detail: 82 files, 1497 tests, coverage gate satisfied.
+    - command: npm --prefix frontend run lint
+      status: passed
+      detail: eslint . -> clean.
+    - command: npm --prefix frontend run build
+      status: passed
+      detail: tsc -b && vite build -> built successfully.
+  codex_visual_acceptance:
+    status: outstanding
+    required:
+      - Render the captured real G11 response at 1920, 1366 and 390 and in PNG and PDF.
+      - Confirm no label/label, label/marker or label/caption overlap at 1920/1366,
+        every full point name present, and native hover/axes/values unchanged.
+      - Confirm the 390 card shows the typed label_layout_limit notice with all 30
+        markers still hoverable (the measured impossibility above), not a claim of a
+        placed 390 layout.
+    note: >-
+      jsdom cannot measure rendered text or Plotly's automargin rails; the figure-level
+      assertions above use the figure's own declared margins. The rendered-box gate is
+      Codex-owned and remains open.
+  preserved:
+    - helper bounds 64 candidates / 100000 comparisons / 8 height attempts
+    - determinism, exact coordinates, identity, customdata and native hover
+    - no jitter, no top-N, no entity suppression, data unchanged

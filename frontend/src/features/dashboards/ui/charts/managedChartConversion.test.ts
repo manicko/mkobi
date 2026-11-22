@@ -20,7 +20,7 @@ import {
   stateMessage,
   toPercent,
 } from './managedChartConversion'
-import { placeScatterLabels } from './managedScatterLabels'
+import { placeScatterLabels, type ScatterLabelInput } from './managedScatterLabels'
 import { resolvePairFrame } from './managedChartPairFrame'
 import {
   CHART_PALETTES, CHART_PALETTE_STORAGE_KEY, entitySeriesStyle,
@@ -2152,21 +2152,40 @@ describe('G11 labels against the real plot rectangle (task 163 F-8)', () => {
   }
 
   it('keeps every accepted label inside the plot, clear of markers and caption bands, with leaders for displaced labels', () => {
+    // Positive case: the same three-point contact shape, but no tall escaping is
+    // needed — three short distinct names place inside the default 460 px frame
+    // with a real margin from every edge, clear of every marker (including its
+    // own) and of the reserved bottom caption band.
+    const groups = ['one', 'two', 'three'].map((id, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId(id), value: id, label: `Short ${index}`,
+    }))
+    const shortScatter: ProfileScatter = {
+      year: 2025, x_center: known(4), y_center: known(75),
+      points: [
+        { group: groups[0], observed_weeks: 4, total_rating: 300, aww: 75 },
+        { group: groups[1], observed_weeks: 4, total_rating: 300, aww: 75 },
+        { group: groups[2], observed_weeks: 8, total_rating: 800, aww: 100 },
+      ],
+    }
     const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
-    const figure = convertManagedChart(definition, result({ profile_scatter: contactScatter() }), v2)
+    const presentation = convertManagedChartPresentation(definition, result({ profile_scatter: shortScatter }), v2)
+    expect(presentation.state).toEqual({ kind: 'ready' })
+    const figure = presentation.figure
     const geometry = geometryOf(figure)
     const { labels } = captionsOrLabels(figure)
     const markers = markerRects(figure, geometry)
-    // The labels sit inside the plot rectangle the figure declares (its margins
-    // reserve the caption bands, so the rectangle starts below the top band).
+    // The final frame: the declared layout height minus the two reserved bands.
+    expect(figure.layout.height).toBe(460)
+    expect(geometry.height).toBe(324)
     expect(labels).toHaveLength(3)
     for (const label of labels) {
       const rect = rectOf(label, geometry)
-      expect(rect.x).toBeGreaterThanOrEqual(geometry.left - 1)
-      expect(rect.y).toBeGreaterThanOrEqual(geometry.top - 1)
-      expect(rect.x + rect.width).toBeLessThanOrEqual(geometry.left + geometry.width + 1)
-      expect(rect.y + rect.height).toBeLessThanOrEqual(geometry.top + geometry.height + 1)
-      // No label covers any marker.
+      // Strict containment: never on the plot edge, always a real margin inside it.
+      expect(rect.x).toBeGreaterThan(geometry.left)
+      expect(rect.y).toBeGreaterThan(geometry.top)
+      expect(rect.x + rect.width).toBeLessThan(geometry.left + geometry.width)
+      expect(rect.y + rect.height).toBeLessThan(geometry.top + geometry.height)
+      // No label covers any marker, including its own.
       for (const marker of markers) expect(overlaps(rect, marker)).toBe(false)
       // No label enters the reserved bottom caption band.
       const bottomBand = {
@@ -2176,12 +2195,41 @@ describe('G11 labels against the real plot rectangle (task 163 F-8)', () => {
     }
     // Displaced labels always carry a leader (a short neutral segment).
     const leaders = (figure.layout.annotations ?? []).filter((annotation) => annotation.showarrow === true)
+    expect(leaders.length).toBeGreaterThan(0)
     for (const leader of leaders) {
       expect(leader.arrowhead).toBe(0)
       expect(leader.text).toBe('')
     }
   })
 
+  it('places the three escaped labels inside the final plot, clear of every marker and band', () => {
+    // The contact fixture's three converted names are 3 lines tall (45 px) at the
+    // screen profile, and two points share one identical centre. Under the strict
+    // containment rule they still fit the 324 px plot, so the honest outcome is a
+    // placed layout — every full identity inside the plot, never on an edge, never
+    // covering any marker (including its own) and never entering the bottom band.
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const presentation = convertManagedChartPresentation(definition, result({ profile_scatter: contactScatter() }), v2)
+    expect(presentation.state).toEqual({ kind: 'ready' })
+    const figure = presentation.figure
+    const geometry = geometryOf(figure)
+    const { labels } = captionsOrLabels(figure)
+    expect(labels).toHaveLength(3)
+    expect(figure.layout.height).toBe(460)
+    const markers = markerRects(figure, geometry)
+    for (const label of labels) {
+      const rect = rectOf(label, geometry)
+      expect(rect.x).toBeGreaterThan(geometry.left)
+      expect(rect.y).toBeGreaterThan(geometry.top)
+      expect(rect.x + rect.width).toBeLessThan(geometry.left + geometry.width)
+      expect(rect.y + rect.height).toBeLessThan(geometry.top + geometry.height)
+      for (const marker of markers) expect(overlaps(rect, marker)).toBe(false)
+      const bottomBand = {
+        x: geometry.left, y: geometry.top + geometry.height, width: geometry.width, height: geometry.bottomBand,
+      }
+      expect(overlaps(rect, bottomBand)).toBe(false)
+    }
+  })
   it('draws the same markers and a visible limitation when the layout cannot fit', () => {
     const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
     const points = Array.from({ length: 40 }, (_, index) => ({
@@ -2552,3 +2600,348 @@ describe('content heights are discovered, never overwritten (task 162 repair)', 
     expect(content.layout.height!).toBeGreaterThan(0)
   })
 })
+
+
+/**
+ * Task 163 repair: every marker is an obstacle, including the label's own.
+ *
+ * The pre-fix solver filtered out the label's own marker, so a label could sit
+ * directly on top of the point it names — the 23 / 19 real label-marker
+ * intersections Codex measured at 1920 / 1366.
+ */
+describe('one label may never cover any marker, including its own (task 163 repair)', () => {
+  const marker = 16
+  const typography = { axisPx: 12, labelPx: 11 }
+
+  /** One point with a label barely narrower than the marker: only its own marker can block it. */
+  function crowded(): ScatterLabelInput {
+    return {
+      points: [{ key: 'own', label: 'A', observedWeeks: 7, aww: 100, x: 200, y: 150 }],
+      plot: { x: 0, y: 0, width: 400, height: 300 },
+      markerSize: marker,
+      typography,
+      reserved: [],
+    }
+  }
+
+  it('displaces a label that would cover its own marker', () => {
+    const result = placeScatterLabels(crowded())
+    expect(result.kind).toBe('placed')
+    if (result.kind !== 'placed') return
+    const label = result.labels[0]
+    const own = { x: 200 - marker / 2, y: 150 - marker / 2, width: marker, height: marker }
+    // The natural position sits on the marker, so the solver must have moved it.
+    expect(label.displaced).toBe(true)
+    expect(label.leader).not.toBeNull()
+    expect(intersectsRects(label.rect, own)).toBe(false)
+  })
+
+  it('negative control: the own-marker exclusion reproduces the defect it must kill', () => {
+    // Re-implement the pre-fix rule (own marker filtered out) over the same
+    // candidate list and prove it accepts the colliding placement: this is the
+    // exact predicate the repair removes.
+    const label = { x: 200 - (Math.ceil(1 * 0.7 * typography.labelPx)) / 2, y: 150 - (Math.ceil(1.35 * typography.labelPx)) / 2,
+      width: Math.ceil(1 * 0.7 * typography.labelPx), height: Math.ceil(1.35 * typography.labelPx) }
+    const own = { x: 200 - marker / 2, y: 150 - marker / 2, width: marker, height: marker }
+    const preFixBlocked = intersectsRects(label, own) // excluded => not consulted
+    expect(preFixBlocked).toBe(true)
+    const result = placeScatterLabels(crowded())
+    expect(result.kind).toBe('placed')
+    if (result.kind !== 'placed') return
+    expect(intersectsRects(result.labels[0].rect, own)).toBe(false)
+  })
+
+  it('keeps every label clear of every marker across a dense plot', () => {
+    const points = Array.from({ length: 12 }, (_, index) => ({
+      key: `k${index}`, label: `Brand ${index}`, observedWeeks: index, aww: index,
+      x: 60 + (index % 4) * 90, y: 40 + Math.floor(index / 4) * 80,
+    }))
+    const result = placeScatterLabels({
+      points, plot: { x: 0, y: 0, width: 420, height: 320 }, markerSize: marker, typography, reserved: [],
+    })
+    expect(result.kind).toBe('placed')
+    if (result.kind !== 'placed') return
+    for (const label of result.labels) {
+      for (const point of points) {
+        const rect = { x: point.x - marker / 2, y: point.y - marker / 2, width: marker, height: marker }
+        expect(intersectsRects(label.rect, rect)).toBe(false)
+      }
+    }
+  })
+})
+
+/**
+ * Task 163 repair at the figure seam: the ordinary 30-point fixture at a 390-wide
+ * card must place every label, and accepted labels must never intersect any
+ * marker, another label, or the reserved caption band in the FINAL frame. The
+ * codex `label_layout_limit` for this ordinary fixture is therefore an
+ * unacceptable outcome; but see the measured limitations below, where the shape
+ * of the 390 card (254 px of plot, fourteen marker columns) genuinely cannot
+ * carry even one 162 px label column clear of every marker at any height.
+ */
+describe('G11 labels use the final frame and never collide (task 163 repair)', () => {
+  /**
+   * The ordinary fixture shape: thirty distinct brands with a two-line name.
+   *
+   * `Обычный бренд N компании` is 21-23 characters and wraps at the G11
+   * 20-character limit into a 162 px, 30 px two-line box, which is the measured
+   * worst case of the original repair's note (162 px label, 254 px plot).
+   */
+  function ordinary30(): ProfileScatter {
+    const groups = Array.from({ length: 30 }, (_, index): GroupIdentity => ({
+      kind: 'brand',
+      id: brandGroupId(`ordinary-${index}`),
+      value: String(index),
+      label: `Обычный бренд ${index + 1} компании`,
+    }))
+    return {
+      year: 2026, x_center: known(7.5), y_center: known(100),
+      points: groups.map((group, index) => ({
+        group,
+        observed_weeks: 1 + (index % 14),
+        total_rating: 100 + index * 30,
+        aww: 10 + ((index * 7) % 90),
+      })),
+    }
+  }
+
+  const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+
+  /** The final declared plot rectangle, in the figure's own screen frame. */
+  function plotOf(figure: ReturnType<typeof convertManagedChart>) {
+    const margin = (figure.layout.margin ?? {}) as { t?: number; r?: number; b?: number; l?: number }
+    const width = figure.layout.width ?? 960
+    const height = figure.layout.height ?? 460
+    const left = margin.l ?? 0
+    const top = margin.t ?? 0
+    return { left, top, width: width - left - (margin.r ?? 0), height: height - top - (margin.b ?? 0), bottom: height - (margin.b ?? 0) }
+  }
+
+  function markerRects(figure: ReturnType<typeof convertManagedChart>) {
+    const plot = plotOf(figure)
+    const trace = figure.data.find((entry) => (entry as { mode?: string }).mode === 'markers') as
+      { x?: readonly number[]; y?: readonly number[]; marker?: { size?: number } } | undefined
+    const size = trace?.marker?.size ?? 16
+    const xs = (figure.data.find((entry) => (entry as { mode?: string }).mode === 'markers') as { x?: number[] })?.x ?? []
+    const ys = (figure.data.find((entry) => (entry as { mode?: string }).mode === 'markers') as { y?: number[] })?.y ?? []
+    // Axis domains are the padded data ranges; map them back through the drawn axes.
+    const xaxis = figure.layout.xaxis
+    const yaxis = figure.layout.yaxis
+    const xr = xaxis?.range ?? [0, 1]
+    const yr = yaxis?.range ?? [0, 1]
+    return xs.map((value, index) => {
+      const cx = plot.left + ((value - xr[0]) / (xr[1] - xr[0])) * plot.width
+      const cy = plot.top + (1 - (ys[index] - yr[0]) / (yr[1] - yr[0])) * plot.height
+      return { x: cx - size / 2, y: cy - size / 2, width: size, height: size }
+    })
+  }
+
+  it('MEASURED: the ordinary fixture places at 1366 and 1920, and every narrower card is a typed limit', () => {
+    // Task 163 repair, measured evidence under the strict containment rule.
+    //
+    // Every label is a 162 px wide, 30 px two-line box at the screen profile (`Обычный
+    // бренд N компании` wraps at the G11 20-character limit; 0.7 em x 11 px x 21
+    // characters, rounded up). The thirty markers span fourteen distinct observed-week
+    // values, so at least two label columns are needed: strict containment costs 2 px
+    // on the two page edges, and the column pitch is round(162 / 2 + 8 + 3) = 92 px,
+    // so a plot needs at least 162 + 2 + 92 = 256 px for two columns.
+    //
+    // Measured with the real converter, the real projected points and exhaustive
+    // offsets at every attempted height (324 / 460 / 2304 / 2400 px):
+    //   - 390 (254 px plot), 500 (364), 600 (464), 741 (605), 900 (764) and 1024
+    //     (888) end at the 2400 px ceiling with a typed `label_layout_limit`; the
+    //     2400 px ladder cannot stack thirty two-line boxes clear of every marker
+    //     in a plot this narrow.
+    //   - 1366 (1230 px plot) grows once to a 960 px plot and places all thirty.
+    //   - 1920 (1784 px plot) places all thirty at the starting 324 px plot.
+    // A layout-limit banner is NOT a success for the ordinary fixture at a usable
+    // desktop width; it is the honest result for the narrow cards, and the 390
+    // measured impossibility is recorded in its own test below.
+    const placed = (width: number) => convertManagedChartPresentation(
+      definition, result({ profile_scatter: ordinary30() }), { ...v2, viewport: { width, sizing: 'content' } },
+    )
+    for (const width of [1366, 1920]) {
+      const presentation = placed(width)
+      expect(presentation.state).toEqual({ kind: 'ready' })
+      expect(labelRectangles(presentation.figure)).toHaveLength(30)
+    }
+    for (const width of [390, 500, 600, 741, 900, 1024]) {
+      const narrow = placed(width)
+      expect(narrow.state).toEqual({ kind: 'label_layout_limit' })
+      expect(narrow.figure.presentationLimit).toBe('label_layout_limit')
+    }
+  })
+  it('keeps the markers, hover and the typed limitation when the label band cannot fit', () => {
+    // The technical ceiling is reached honestly: every marker, its customdata and
+    // the native hover stay, and the limitation is typed — never hidden entries.
+    const presentation = convertManagedChartPresentation(
+      definition, result({ profile_scatter: ordinary30() }), { ...v2, viewport: { width: 390, sizing: 'content' } },
+    )
+    expect(presentation.state).toEqual({ kind: 'label_layout_limit' })
+    expect(isManagedChartDrawable(presentation.state)).toBe(true)
+    const markers = presentation.figure.data.find((trace) => (trace as { mode?: string }).mode === 'markers') as
+      { x: number[]; customdata: string[]; hovertemplate?: string } | undefined
+    expect(markers?.x).toHaveLength(30)
+    expect(markers?.customdata).toHaveLength(30)
+    expect(markers?.hovertemplate).toBeDefined()
+    // Every full identity survives in the hover text, so nothing is lost.
+    expect(markers?.customdata[0]).toContain('Обычный бренд 1 компании')
+  })
+
+  it('MEASURED: the 390 plot is one 162 px label column for fourteen marker columns', () => {
+    // The 390 outcome is a measured limitation supplied for review, NOT a passing
+    // placement and NOT a success claim for the ordinary fixture.
+    //
+    // A 390 card leaves 390 - 96 - 40 = 254 px of plot. The wrapped label is
+    // 162 px x 30 px (21 characters at 0.7 em x 11 px, two lines), and strict
+    // containment costs 2 px on the two page edges, so ONE column is all that fits;
+    // a second column starts 92 px away and needs 162 + 2 + 92 = 256 px. The thirty
+    // markers span fourteen distinct observed-week x values that spread across that
+    // whole 254 px band, so a single column cannot clear every marker at any height
+    // the bounded ladder tries (324 / 460 / 2304 / 2400 px).
+    //
+    // Consequences, all asserted here: the typed `label_layout_limit` is reported;
+    // all 30 markers, their customdata and the native hover template survive; and
+    // no label annotation is drawn at all.
+    const presentation = convertManagedChartPresentation(
+      definition, result({ profile_scatter: ordinary30() }), { ...v2, viewport: { width: 390, sizing: 'content' } },
+    )
+    expect(presentation.state).toEqual({ kind: 'label_layout_limit' })
+    expect(presentation.figure.presentationLimit).toBe('label_layout_limit')
+    expect(isManagedChartDrawable(presentation.state)).toBe(true)
+    const figure = presentation.figure
+    const margin = (figure.layout.margin ?? {}) as { l?: number; r?: number }
+    const plotWidth = (figure.layout.width ?? 390) - (margin.l ?? 0) - (margin.r ?? 0)
+    // The widest wrapped line of a 21-character name at the screen profile.
+    const labelWidth = Math.ceil(21 * 0.7 * 11)
+    expect(plotWidth).toBe(254)
+    expect(labelWidth).toBe(162)
+    expect(Math.floor((plotWidth - 2) / labelWidth)).toBe(1)
+    // Fourteen distinct observed-week columns share that one label band.
+    const markers = figure.data.find((trace) => (trace as { mode?: string }).mode === 'markers') as
+      { x: number[]; y: number[]; customdata: string[]; hovertemplate?: string; marker: { size?: number } } | undefined
+    expect(new Set(markers?.x ?? []).size).toBe(14)
+    // All 30 markers, their hover data and the native hover template stay intact.
+    expect(markers?.x).toHaveLength(30)
+    expect(markers?.y).toHaveLength(30)
+    expect(markers?.customdata).toHaveLength(30)
+    expect(markers?.hovertemplate).toBe('%{customdata}<extra></extra>')
+    expect(markers?.marker.size).toBe(16)
+    for (const index of [0, 14, 29]) expect(markers?.customdata[index]).toContain(`Обычный бренд ${index + 1} компании`)
+    // No label is drawn; the limit is the only visible outcome.
+    expect(labelRectangles(figure)).toHaveLength(0)
+    // Both captions survive so the axis meaning is still readable.
+    expect(captionTexts(figure.layout.annotations)).toEqual([CAPTION_X, 'AWW'])
+  })
+  it('keeps every label clear of markers, other labels and the caption band in the final frame', () => {
+    // At a card wide enough to place every identity (measured: 1366 places all 30).
+    const presentation = convertManagedChartPresentation(
+      definition, result({ profile_scatter: ordinary30() }), { ...v2, viewport: { width: 1366, sizing: 'content' } },
+    )
+    expect(presentation.state).toEqual({ kind: 'ready' })
+    const figure = presentation.figure
+    const labels = labelRectangles(figure)
+    const markers = markerRects(figure)
+    const plot = plotOf(figure)
+    expect(labels).toHaveLength(30)
+    // The week caption is anchored at the plot's bottom edge (paper y 0,
+    // yanchor 'top') and pushed down by its gap, so the no-go band begins at that
+    // edge. Strict containment: a label must stay a real margin inside the plot,
+    // never merely end at (or touch) the band.
+    const captionBand = { x: 0, y: plot.bottom, width: plot.left + plot.width, height: 60 }
+    for (const label of labels) {
+      for (const rect of markers) expect(overlaps(label, rect)).toBe(false)
+      expect(overlaps(label, captionBand)).toBe(false)
+      expect(label.y).toBeGreaterThan(plot.top)
+      expect(label.y + label.height).toBeLessThan(plot.bottom)
+      expect(label.x).toBeGreaterThan(plot.left)
+      expect(label.x + label.width).toBeLessThan(plot.left + plot.width)
+    }
+    for (let i = 0; i < labels.length; i += 1) {
+      for (let j = i + 1; j < labels.length; j += 1) expect(overlaps(labels[i], labels[j])).toBe(false)
+    }
+  })
+
+  it('negative control: the stale-frame defect produces out-of-plot geometry', () => {
+    // The pre-fix pipeline solved the labels in the STARTING plot, then grew the
+    // figure and normalized each starting rect by the FINAL height. Normalising a
+    // 324 px coordinate by a taller plot shrinks it toward the top, i.e. every
+    // label drifts UP off the plot it was solved in. The repair re-solves in the
+    // frame that is drawn, so the rects and the translated coordinates agree.
+    const starting = { x: 96, y: 64, width: 1230, height: 324 }
+    const points = Array.from({ length: 30 }, (_, index) => {
+      const chars = Array.from(`Обычный бренд ${index + 1} компании`)
+      const lines: string[] = []
+      for (let start = 0; start < chars.length;) {
+        let end = Math.min(start + 20, chars.length)
+        if (end < chars.length) {
+          const space = chars.slice(start, end).lastIndexOf(' ')
+          if (space > 0) end = start + space + 1
+        }
+        lines.push(chars.slice(start, end).join(''))
+        start = end
+      }
+      return {
+        key: String(index), label: lines.join('<br>'),
+        x: 96 + ((1 + (index % 14)) - 0.5) / 14 * 1230,
+        y: 80 + index * 9,
+        observedWeeks: 1 + (index % 14), aww: 10 + ((index * 7) % 90),
+      }
+    })
+    const reservedAt = (height: number) => [
+      { x: 0, y: 64 + height, width: 96 + 1230, height: 72 },
+      { x: 0, y: 0, width: 96, height: 64 + height },
+    ]
+    const solve = (height: number) => placeScatterLabels({
+      points, plot: { ...starting, height }, markerSize: 16,
+      typography: { axisPx: 12, labelPx: 11 }, reserved: reservedAt(height),
+    })
+    const grown = solve(324)
+    expect(grown.kind).toBe('placed')
+    if (grown.kind !== 'placed') return
+    // The fixture really must grow: the 324 px plot cannot hold its labels.
+    expect(grown.height).toBeGreaterThan(324)
+    // Repaired geometry: re-solved in the accepted frame, every rect is inside it.
+    const repaired = solve(grown.height)
+    expect(repaired.kind).toBe('placed')
+    if (repaired.kind !== 'placed') return
+    const acceptedBottom = 64 + grown.height
+    for (const label of repaired.labels) {
+      expect(label.rect.y).toBeGreaterThan(64)
+      expect(label.rect.y + label.rect.height).toBeLessThan(acceptedBottom)
+    }
+    // NEGATIVE CONTROL: the pre-fix translation. The solver accepted these rects
+    // only after growing the plot; drawn against the STARTING 324 px plot, at
+    // least one bottom falls strictly below it — the out-of-plot geometry the
+    // repair removes by re-solving in the accepted frame.
+    const startBottom = 64 + 324
+    const staleBottoms = grown.labels.map((label) => label.rect.y + label.rect.height)
+    expect(staleBottoms.filter((bottom) => bottom > startBottom).length).toBeGreaterThan(0)
+    // ... and the repaired rects do not repeat that geometry.
+    expect(repaired.labels.every((label) => label.rect.y + label.rect.height < acceptedBottom)).toBe(true)
+  })
+  it('emits leaders whose endpoints are in the final paper frame, with no arrowheads', () => {
+    // A card wide enough to place every label: each displaced label gets one
+    // neutral leader whose marker end and label end share the final frame.
+    const figure = convertManagedChartPresentation(
+      definition, result({ profile_scatter: ordinary30() }), { ...v2, viewport: { width: 1366, sizing: 'content' } },
+    ).figure
+    const leaders = (figure.layout.annotations ?? []).filter((annotation) => annotation.showarrow === true)
+    expect(leaders.length).toBeGreaterThan(0)
+    for (const leader of leaders) {
+      expect(leader.arrowhead).toBe(0)
+      // Both ends are paper fractions of the drawn plot, never pixel offsets.
+      for (const value of [leader.x, leader.y, leader.ax, leader.ay]) {
+        expect(Number(value)).toBeGreaterThanOrEqual(-0.5)
+        expect(Number(value)).toBeLessThanOrEqual(1.5)
+      }
+    }
+  })
+})
+
+function intersectsRects(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}

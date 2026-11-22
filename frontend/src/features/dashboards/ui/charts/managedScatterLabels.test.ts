@@ -18,13 +18,19 @@ function plot(overrides: Partial<ScatterLabelInput['plot']> = {}): ScatterLabelI
   return { x: 96, y: 64, width: 1304, height: 324, ...overrides }
 }
 
+/**
+ * A point inside the default 96/64 plot, offset from its origin.
+ *
+ * The coordinates are plot-relative: a label must be placeable inside the plot
+ * rectangle, so the fixture's points sit inside it rather than at the origin.
+ */
 function point(
   label: string,
   observedWeeks: number,
   aww: number,
   index: number,
 ): ScatterLabelInput['points'][number] {
-  return { key: `brand:${index}`, label, observedWeeks, aww, x: index * 40, y: index * 30 }
+  return { key: `brand:${index}`, label, observedWeeks, aww, x: 96 + index * 40, y: 64 + index * 30 }
 }
 
 /** Two points at identical coordinates and two more a few pixels apart. */
@@ -90,25 +96,28 @@ describe('placeScatterLabels — contract', () => {
     expect(new Set(a.labels.map((label) => rectangleKey(label.rect))).size).toBe(a.labels.length)
   })
 
-  it('leaves well-separated interior labels where they are, without a leader', () => {
-    // Three short labels in the middle of a large plot: nothing to avoid.
+  it('places a lone label beside its point, clear of its own marker', () => {
+    // Three short labels in a large plot with nothing nearby but their own
+    // markers. Every marker counts, including the own one (task 163 repair), so
+    // each label takes a short step out of its marker and keeps a leader.
+    const points = [
+      { ...point('One', 10, 5, 0), x: 300, y: 200 },
+      { ...point('Two', 30, 10, 1), x: 720, y: 230 },
+      { ...point('Three', 50, 15, 2), x: 1140, y: 260 },
+    ]
     const input: ScatterLabelInput = {
-      ...screen,
-      plot: plot({ x: 0, y: 0, width: 1440, height: 460 }),
-      reserved: [],
-      points: [
-        { ...point('One', 10, 5, 0), x: 300, y: 200 },
-        { ...point('Two', 30, 10, 1), x: 720, y: 230 },
-        { ...point('Three', 50, 15, 2), x: 1140, y: 260 },
-      ],
+      ...screen, plot: plot({ x: 0, y: 0, width: 1440, height: 460 }), reserved: [], points,
     }
     const result = placeScatterLabels(input)
     expect(result.kind).toBe('placed')
     if (result.kind !== 'placed') return
-    for (const label of result.labels) {
-      expect(label.leader).toBeNull()
-      expect(label.displaced).toBe(false)
-      expect(label.offset).toEqual({ dx: 0, dy: 0 })
+    for (const [index, label] of result.labels.entries()) {
+      const source = points[index]
+      const ownMarker = { x: source.x - 8, y: source.y - 8, width: 16, height: 16 }
+      expect(intersects(label.rect, ownMarker)).toBe(false)
+      // Nothing else is nearby, so one short clearance step is enough.
+      expect(Math.abs(label.offset.dx) + Math.abs(label.offset.dy)).toBeLessThanOrEqual(48)
+      expect(label.leader).not.toBeNull()
     }
   })
 
@@ -169,6 +178,84 @@ describe('placeScatterLabels — contract', () => {
     expect(result.kind).toBe('placed')
     if (result.kind !== 'placed') return
     expect(result.labels).toEqual([])
+  })
+})
+
+/**
+ * Task 163 repair: strict containment.
+ *
+ * A label rect must be strictly inside the plot and must clear every reserved
+ * band. The pre-fix rule let a rect *end* on the plot edge, and the bottom caption
+ * band starts at that very edge — measured: 2 of 30 real labels, max bottom
+ * 1080 px against a 1024 px plot bottom, i.e. the 56 px band.
+ */
+describe('placeScatterLabels — strict containment (task 163 repair)', () => {
+  /** The fixture with its single point moved to the given plot coordinates. */
+  function withPoint(input: ScatterLabelInput, at: { x: number; y: number }): ScatterLabelInput {
+    return { ...input, points: [{ ...input.points[0], ...at }] }
+  }
+
+  /** A plot with a bottom caption band anchored at its own bottom edge. */
+  function banded(): ScatterLabelInput {
+    const frame = { x: 0, y: 0, width: 400, height: 300 }
+    return {
+      points: [{ key: 'a', label: 'A', observedWeeks: 1, aww: 1, x: 200, y: 150 }],
+      plot: frame,
+      markerSize: 16,
+      typography: { axisPx: 12, labelPx: 11 },
+      reserved: [{ x: 0, y: frame.y + frame.height, width: frame.width, height: 56 }],
+    }
+  }
+
+  it('never places a label touching a plot edge', () => {
+    // A point pinned to the bottom-left corner: the only legal cells lie strictly
+    // inside, so none of the label rects may start or end on an edge.
+    const input = withPoint(banded(), { x: 4, y: 296 })
+    const result = placeScatterLabels(input)
+    expect(result.kind).toBe('placed')
+    if (result.kind !== 'placed') return
+    for (const label of result.labels) {
+      expect(label.rect.x).toBeGreaterThan(input.plot.x)
+      expect(label.rect.y).toBeGreaterThan(input.plot.y)
+      expect(label.rect.x + label.rect.width).toBeLessThan(input.plot.x + input.plot.width)
+      expect(label.rect.y + label.rect.height).toBeLessThan(input.plot.y + input.plot.height)
+    }
+  })
+
+  it('keeps every accepted label clear of the reserved bottom band', () => {
+    // A point near the plot bottom: a natural placement would end at or below the
+    // band's first row (which starts at the plot's bottom edge), so the solver must
+    // move the label up instead of letting it cross the band.
+    const input = withPoint(banded(), { x: 200, y: 296 })
+    const result = placeScatterLabels(input)
+    expect(result.kind).toBe('placed')
+    if (result.kind !== 'placed') return
+    const band = input.reserved[0]
+    for (const label of result.labels) {
+      expect(intersects(label.rect, band)).toBe(false)
+      // Strict: the label ends above the band's first row, never on it.
+      expect(label.rect.y + label.rect.height).toBeLessThan(band.y)
+    }
+  })
+
+  it('negative control: the pre-fix edge rule accepts the band-entering rect', () => {
+    // The old rule only required the rect to end at the plot edge, so a label whose
+    // rect reached past the plot bottom was still accepted. That overshoot is what
+    // measured 2 of 30 real labels inside the caption band (max bottom 1080 px
+    // against a 1024 px plot bottom). This reproduces the defect.
+    const input = banded()
+    const labelH = Math.ceil(1 * 11 * 1.35)
+    const rect = { x: 100, y: input.plot.y + input.plot.height - 6, width: 40, height: labelH }
+    const band = input.reserved[0]
+    // Pre-fix: the rect "ends at or past" the plot bottom and was accepted because
+    // only the top edge was checked against the band's start.
+    const preFixAccepted = rect.y + rect.height >= input.plot.y + input.plot.height
+    expect(preFixAccepted).toBe(true)
+    // The rect enters the band that starts at that same edge.
+    expect(intersects(rect, band)).toBe(true)
+    // The strict rule rejects it: the bottom is not strictly inside the plot.
+    const strictlyInside = rect.y + rect.height < input.plot.y + input.plot.height
+    expect(strictlyInside).toBe(false)
   })
 })
 

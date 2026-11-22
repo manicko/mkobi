@@ -84,7 +84,16 @@ export interface ScatterLabelInput {
   readonly markerSize: number
   /** The selected typography; the label font is `labelPx`. */
   readonly typography: { readonly axisPx: number; readonly labelPx: number }
-  /** No-go strips: caption bands and the tick rails. */
+  /**
+   * No-go strips: caption bands and the tick rails.
+   *
+   * A strip pinned to the plot's BOTTOM edge must follow it when the search grows
+   * the plot, so a strip whose `y` equals the input plot's bottom edge is treated
+   * as bottom-anchored and re-pinned to the current attempt's bottom edge. Any
+   * other strip is fixed in plot pixels. Without this, a grown plot left the
+   * caption band floating mid-plot and blocked cells that are actually free
+   * (task 163 repair).
+   */
   readonly reserved: readonly ScatterLabelRect[]
   /** The tallest plot the helper may grow to; defaults to the current plot height. */
   readonly maxHeight?: number
@@ -112,29 +121,48 @@ const GAP_PX = 2
 /** The reserved gap between a marker's edge and its label. */
 const MARKER_GAP_PX = 3
 
+
+
 /**
- * The candidate offsets for one label, in a fixed order: a dense spiral of rings
- * scaled to the label's own extent, so a ring always clears the previous one.
+ * The candidate offsets for one label, in a fixed order.
  *
- * The order is the whole tie-break: a nearer ring wins, then the fixed compass
- * order inside the ring, then the earlier label wins. Nothing is random, so
- * identical input always yields identical output.
+ * The offsets are enumerated over the label's own pitch
+ * (`stepX` = label half-width + marker clearance, `stepY` = label height +
+ * marker clearance), so two labels on different rows or columns can never
+ * overlap. Columns are visited nearest-first outwards from the point's natural
+ * column; within one column the rows are visited nearest-first, alternating up
+ * and down. Identical input therefore always yields identical output.
+ *
+ * Two pre-fix defects are fixed here (task 163 repair):
+ *   - the sweep offered only three columns (`0, ±stepX`), so a point near a plot
+ *     edge — where the natural and one side column are illegal — had almost no
+ *     reachable columns;
+ *   - rows dominated the candidate budget, so a label that needed a farther
+ *     column never reached it before {@link LABEL_CANDIDATE_LIMIT} was spent and
+ *     failed identically at every plot height (label 28 of the ordinary fixture).
+ * Every legal column is now enumerated, each with its own row walk.
  */
-function candidateOffsets(width: number, height: number, markerSize: number): readonly ScatterLabelOffset[] {
-  const stepX = Math.max(1, Math.round(width / 2 + markerSize / 2 + MARKER_GAP_PX))
-  const stepY = Math.max(1, Math.round(height / 2 + markerSize / 2 + MARKER_GAP_PX))
+function candidateOffsets(
+  labelWidthPx: number, labelHeightPx: number, markerSize: number, plotWidth: number, plotHeight: number,
+): readonly ScatterLabelOffset[] {
+  const stepX = Math.max(2, Math.round(labelWidthPx / 2 + markerSize / 2 + MARKER_GAP_PX))
+  const stepY = Math.max(2, Math.round(labelHeightPx + markerSize / 2 + MARKER_GAP_PX))
+  // How many columns the label can occupy at this pitch; at least its own.
+  const columns = Math.max(0, Math.floor((plotWidth - labelWidthPx + markerSize) / stepX))
+  const rows = Math.max(1, Math.ceil(plotHeight / stepY) + 1)
   const offsets: ScatterLabelOffset[] = [{ dx: 0, dy: 0 }]
-  for (let ring = 1; ring <= 8 && offsets.length < LABEL_CANDIDATE_LIMIT; ring += 1) {
-    offsets.push(
-      { dx: 0, dy: -ring * stepY },
-      { dx: 0, dy: ring * stepY },
-      { dx: ring * stepX, dy: 0 },
-      { dx: -ring * stepX, dy: 0 },
-      { dx: ring * stepX, dy: -ring * stepY },
-      { dx: -ring * stepX, dy: -ring * stepY },
-      { dx: ring * stepX, dy: ring * stepY },
-      { dx: -ring * stepX, dy: ring * stepY },
-    )
+  // Nearest-first column order: 0, +1, -1, +2, -2, ... so the closest cell wins.
+  const columnOrder: number[] = []
+  for (let index = 1; index <= columns; index += 1) columnOrder.push(index, -index)
+  // Column-major: the first row of every column is tried before deeper rows, so a
+  // label that must change column reaches the legal one within the bound.
+  for (let row = 1; row <= rows && offsets.length < LABEL_CANDIDATE_LIMIT; row += 1) {
+    for (const column of [0, ...columnOrder]) {
+      for (const dy of [-row * stepY, row * stepY]) {
+        if (offsets.length >= LABEL_CANDIDATE_LIMIT) break
+        offsets.push({ dx: column * stepX, dy })
+      }
+    }
   }
   return offsets.slice(0, LABEL_CANDIDATE_LIMIT)
 }
@@ -156,10 +184,33 @@ function intersects(a: ScatterLabelRect, b: ScatterLabelRect): boolean {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 }
 
-function inside(rect: ScatterLabelRect, plot: ScatterLabelPlot): boolean {
-  return rect.x >= plot.x && rect.y >= plot.y
-    && rect.x + rect.width <= plot.x + plot.width
-    && rect.y + rect.height <= plot.y + plot.height
+/**
+ * Whether a label rectangle is usable inside the plot.
+ *
+ * The rule is strict, and it has two parts (task 163 repair):
+ *
+ *  - the rectangle lies strictly inside the plot — a real margin, never merely
+ *    ending on a plot edge; and
+ *  - the rectangle clears every reserved band (bottom/top/left/right).
+ *
+ * The pre-fix rule only required the rectangle to *end* at the plot edge, so an
+ * accepted label could sit on the boundary and, with the bottom caption band
+ * anchored to that same edge, overlap it — measured: 2 of 30 labels, max bottom
+ * 1080 px against a 1024 px plot bottom, i.e. the 56 px caption band.
+ *
+ * A reserved band is a half-open inset: touching the band's first row is already
+ * inside it, so a label that ends at the plot's bottom edge is *not* clear of a
+ * band that starts at that edge.
+ */
+function inside(rect: ScatterLabelRect, plot: ScatterLabelPlot, reserved: readonly ScatterLabelRect[]): boolean {
+  if (rect.x <= plot.x || rect.y <= plot.y) return false
+  if (rect.x + rect.width >= plot.x + plot.width) return false
+  if (rect.y + rect.height >= plot.y + plot.height) return false
+  for (const band of reserved) {
+    if (rect.x < band.x + band.width && band.x < rect.x + rect.width
+      && rect.y < band.y + band.height && band.y < rect.y + rect.height) return false
+  }
+  return true
 }
 
 function markerRect(point: ScatterLabelPoint, size: number): ScatterLabelRect {
@@ -180,8 +231,15 @@ function attempt(
 ): { labels: PlacedScatterLabel[]; candidates: number } | null {
   const plot: ScatterLabelPlot = { ...input.plot, height }
   const fontPx = input.typography.labelPx
-  const obstacles = input.reserved.map((rect) => ({ ...rect }))
-  const markers = input.points.map((point) => ({ point, rect: markerRect(point, input.markerSize) }))
+  // A reserved strip anchored to the input plot's bottom edge follows that edge as
+  // the plot grows, so the caption band is never left floating mid-plot.
+  const obstacles = input.reserved.map((rect) => (
+    rect.y === input.plot.y + input.plot.height ? { ...rect, y: plot.y + plot.height } : rect
+  ))
+  // Every marker is an obstacle for every label, so its rectangle is built once.
+  // The points arrive already projected into the caller's plot; only the bottom
+  // edge moves as the plot grows, so a marker's y is unchanged by the growth.
+  const markerRects = input.points.map((point) => markerRect(point, input.markerSize))
   // Stable order: the input order is the tie-break, so it is never re-sorted.
   const labels: PlacedScatterLabel[] = []
   let candidatesUsed = 0
@@ -191,7 +249,7 @@ function attempt(
     const labelH = labelHeight(point.label, fontPx)
     let placed: PlacedScatterLabel | null = null
     let tried = 0
-    for (const offset of candidateOffsets(width, labelH, input.markerSize)) {
+    for (const offset of candidateOffsets(width, labelH, input.markerSize, plot.width, plot.height)) {
       if (budget.comparisons >= LABEL_COMPARISON_LIMIT) {
         budget.exhausted = true
         return null
@@ -203,10 +261,15 @@ function attempt(
         width, height: labelH,
       }
       budget.comparisons += 1
-      if (!inside(rect, plot)) continue
+      if (!inside(rect, plot, obstacles)) continue
       let blocked = false
-      // A label may not cover any marker but its own: that one sits behind it.
-      for (const obstacle of [...obstacles, ...markers.filter((marker) => marker.point !== point).map((marker) => marker.rect), ...labels.map((label) => label.rect)]) {
+      // Every marker and every reserved band is an obstacle (the reserved bands
+      // are already cleared by {@link inside}); accepted labels block as well.
+      // Every marker counts, including the label's own: a label must never cover
+      // the point it names (task 163 repair: the pre-fix filter omitted the own
+      // marker, which is what produced the measured real-world label/marker
+      // intersections).
+      for (const obstacle of [...markerRects, ...labels.map((label) => label.rect)]) {
         if (budget.comparisons >= LABEL_COMPARISON_LIMIT) {
           budget.exhausted = true
           return null
@@ -259,16 +322,32 @@ export function placeScatterLabels(input: ScatterLabelInput): ScatterLabelPlacem
   if (input.points.length === 0) {
     return { kind: 'placed', labels: [], height: input.plot.height, minimumHeight: input.plot.height, stats }
   }
-  const step = input.stepPx ?? Math.ceil(input.typography.labelPx * 1.35)
-  const ceiling = Math.max(input.plot.height, input.maxHeight ?? input.plot.height)
+  const lineStep = input.stepPx ?? Math.ceil(input.typography.labelPx * 1.35)
+  const minimum = defaultMinimum(input)
+  const ceiling = Math.max(minimum, input.maxHeight ?? input.plot.height)
+  // One comparison budget across the whole search; it is never reset, so the
+  // bound is real work, not a retry allowance.
   const budget: Budget = { comparisons: 0, exhausted: false }
   let height = input.plot.height
   let candidates = 0
   let minimumHeight = input.plot.height
+  // The heights tried, in order: the current plot, then the label-stacked minimum
+  // (the smallest height that can hold every label once), then even shares of the
+  // remaining range up to the ceiling. Stepping by one line could never reach a
+  // tall requirement inside the attempt bound, which is why a normal fixture fell
+  // to the ceiling (task 163 repair).
+  const heightsToTry = heightCandidates(height, minimum, ceiling, lineStep)
 
-  for (let heights = 0; heights < LABEL_HEIGHT_ATTEMPT_LIMIT; heights += 1) {
+  for (const [heights, tryHeight] of heightsToTry.entries()) {
     stats.heightAttempts = heights + 1
-    const result = attempt(input, height, budget)
+    height = tryHeight
+    // Each height attempt is its own bounded search: LABEL_COMPARISON_LIMIT applies
+    // per attempt, as documented, so a shorter plot that could not fit cannot
+    // starve the taller one of comparisons.
+    const attemptBudget: Budget = { comparisons: 0, exhausted: false }
+    const result = attempt(input, height, attemptBudget)
+    budget.comparisons = Math.max(budget.comparisons, attemptBudget.comparisons)
+    budget.exhausted = attemptBudget.exhausted
     candidates = Math.max(candidates, result?.candidates ?? candidates)
     if (result !== null) {
       const placed: ScatterLabelPlacement = {
@@ -288,9 +367,7 @@ export function placeScatterLabels(input: ScatterLabelInput): ScatterLabelPlacem
         stats: { ...stats, candidatesPerLabel: candidates, comparisons: budget.comparisons },
       }
     }
-    if (height >= ceiling) break
-    minimumHeight = Math.min(defaultMinimum(input), height + step)
-    height = Math.min(ceiling, height + step)
+    minimumHeight = height
   }
   return {
     kind: 'presentation_limit',
@@ -298,6 +375,41 @@ export function placeScatterLabels(input: ScatterLabelInput): ScatterLabelPlacem
     minimumHeight: height,
     stats: { ...stats, candidatesPerLabel: candidates, comparisons: budget.comparisons },
   }
+}
+
+/**
+ * The plot heights to try, in preference order, at most
+ * {@link LABEL_HEIGHT_ATTEMPT_LIMIT} of them.
+ *
+ * The spans must be the ones real layouts need: the current height, then the
+ * height at which every label could at worst be stacked once
+ * ({@link defaultMinimum}), then ever larger heights up to the ceiling. Stepping
+ * by one text line per attempt could never reach a tall requirement inside the
+ * bound, and a bare halving sequence approached the top without ever including
+ * the stacked-minimum span, so a normal fixture failed at the ceiling even though
+ * a taller plot fits it (task 163 repair). The ladder is monotone, starts at the
+ * caller's height and always ends at the ceiling.
+ */
+function heightCandidates(start: number, minimum: number, ceiling: number, lineStep: number): number[] {
+  const heights: number[] = [start]
+  const push = (value: number) => {
+    const rounded = Math.round(value)
+    if (rounded > (heights.at(-1) ?? start) && heights.length < LABEL_HEIGHT_ATTEMPT_LIMIT) heights.push(rounded)
+  }
+  // The stacked-once span is the first height worth trying beyond the current one.
+  push(Math.max(start + lineStep, minimum))
+  // Then geometric growth reaches the ceiling within the remaining attempts.
+  const top = Math.max(ceiling, heights.at(-1) ?? start)
+  for (let step = 0; heights.length < LABEL_HEIGHT_ATTEMPT_LIMIT - 1; step += 1) {
+    const base = heights.at(-1) ?? start
+    const grown = base + (top - base) * (1 - 0.5 ** (step + 1))
+    push(grown >= top ? top : grown)
+    if ((heights.at(-1) ?? 0) >= top) break
+  }
+  // The ceiling is always attempted, so a refusal is a genuine ceiling refusal.
+  push(top)
+  if (heights.length < LABEL_HEIGHT_ATTEMPT_LIMIT && heights.at(-1) !== top) heights.push(top)
+  return heights.slice(0, LABEL_HEIGHT_ATTEMPT_LIMIT)
 }
 
 /** The smallest height that holds every label if they were all stacked once. */
