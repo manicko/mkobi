@@ -201,12 +201,18 @@ function dashboardPdfEncoder(): ManagedDashboardPdfEncoder {
  * the binding made `planFromSnapshot` return `null`, so every dashboard PDF ended
  * as `plan_refused` → `encode_failed`.
  */
-function dashboardPdfPort(): ProductionPdfEncoder {
-  const encoder = dashboardPdfEncoder()
+/**
+ * The production PDF port: forwards the command's planned per-chart geometry to
+ * the encoder (task 164 G-1). Exported with an injectable encoder so the
+ * production boundary itself is testable headlessly.
+ */
+export function dashboardPdfPort(encoder: ManagedDashboardPdfEncoder = dashboardPdfEncoder()): ProductionPdfEncoder {
   return (request, binding) => {
-    // The geometry is keyed by the frozen snapshot's own drawable positions and
-    // measured from the PDF typography profile, exactly as 011 preflighted.
-    const geometry = managedDashboardPdfGeometry(request.snapshot)
+    // Forward the command's planned per-chart geometry (task 164 G-1): the raster
+    // was rendered at exactly these sizes, so placement must use them. Only a
+    // caller that supplied none falls back to the pre-task measured geometry,
+    // keyed by the frozen snapshot's own drawable positions.
+    const geometry = request.charts ?? managedDashboardPdfGeometry(request.snapshot)
     return encoder.encode({ ...request, binding, charts: geometry }).then(
       (outcome) => {
         if (outcome.ok) return outcome.blob

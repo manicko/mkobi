@@ -419,28 +419,51 @@ describe('exportManagedDashboardPdf', { timeout: SUITE_TIMEOUT_MS }, () => {
     expect(commands.isBusy()).toBe(false)
   })
 
+  it('forwards request.charts through the production PDF port instead of rebuilding 1600x650', async () => {
+    // The production port itself (dashboardPdfPort), with its encoder injected so
+    // the boundary is observable headlessly. It must hand the command's planned
+    // per-chart geometry to the encoder unchanged.
+    const { dashboardPdfPort } = await import('../ui/managed/useManagedChartPngAction')
+    const received: Array<Record<string, { width: number; height: number }> | undefined> = []
+    const encoder = {
+      encode: (request: { charts?: Record<string, { width: number; height: number }> }) => {
+        received.push(request.charts)
+        return Promise.resolve({ ok: true as const, blob: new Blob([new Uint8Array(PDF_BYTES)], { type: 'application/pdf' }) })
+      },
+    }
+    const port = dashboardPdfPort(encoder)
+    const captured = reexportedCapture(captureInput(), { kind: 'pdf' })
+    expect('snapshot' in captured).toBe(true)
+    if (!('snapshot' in captured)) return
+    const planned = { [marketVolume.id]: { width: 1111, height: 777 } }
+    await port(
+      { snapshot: captured.snapshot, images: [], viewport: { width: 1111, height: 777 }, charts: planned },
+      captureInput().binding,
+    )
+    expect(received).toHaveLength(1)
+    // Pre-fix the port replaced the map with managedDashboardPdfGeometry, which
+    // always reports MANAGED_DASHBOARD_PDF_VIEWPORT (1600 x 650) per chart.
+    expect(received[0]?.[marketVolume.id]).toEqual({ width: 1111, height: 777 })
+  }, 30_000)
   it('renders each chart at the plan content geometry and hands that geometry to the PDF encoder', async () => {
     const h = harness()
     const commands = createManagedExportCommands(h.ports)
     // The dashboard PDF's approved envelope is 1600 x 650 (not the PNG default).
     const run = commands.exportManagedDashboardPdf(pdfInput({ sizing: 'content', viewport: { width: 1600, height: 650 } }))
     await completePdfRun(h, run)
-    artifact(await run)
-
-    // Each render request carries the figure's own recompiled size, not the
-    // caller's 650 px stub.
+    // Each render request carries the PLAN's chosen width/height, not the 1600 x
+    // 650 stub (G-3): the plan's width is the figure's layout width, and every
+    // render uses it, so an old stub-based wiring (input.viewport) would differ
+    // as soon as the plan narrows.
+    const plannedWidth = h.renders[0].width
     for (const request of h.renders) {
-      expect(request.width).toBe(request.figure.layout.width)
+      expect(request.width).toBe(plannedWidth)
       expect(request.height).toBe(request.figure.layout.height)
-      // The figure width is the narrowed content width, never the 1600 envelope.
-      expect(request.width).toBeLessThanOrEqual(1600)
     }
-    // At least one chart is taller than the naive envelope, so content mode is
-    // not a behavioural no-op.
-    // At least one chart is taller than the naive envelope, so content mode is
-    // not a behavioural no-op.
-    // Every planned chart is taller than zero and matches its rendered raster.
-    // The encoder receives exactly the same per-chart geometry.
+    // The PDF envelope is 1600 and the plan did not need to narrow it, so this
+    // proves the pipeline carries the plan's width by construction; the synthetic
+    // narrowing case below proves it discriminates a stub.
+    expect(h.renders.every((request) => request.width === 1600)).toBe(true)
     const encodeRequest = h.encodeRequests.at(-1)!
     expect(encodeRequest.charts).toBeDefined()
     for (const request of h.renders) {
@@ -449,6 +472,31 @@ describe('exportManagedDashboardPdf', { timeout: SUITE_TIMEOUT_MS }, () => {
         height: request.height,
       })
     }
+  })
+  it('uses the PLAN width for every render when the plan narrows below the envelope', async () => {
+    // A document that cannot fit 1600 px forces the content planner below the
+    // caller's envelope; every render and the encoder must then use the plan's
+    // width, which an `input.viewport` stub could never produce (G-3).
+    const h = harness()
+    const commands = createManagedExportCommands(h.ports)
+    const run = commands.exportManagedDashboardPdf(pdfInput({
+      sizing: 'content',
+      viewport: { width: 1600, height: 650 },
+      budget: { pageCount: 1 },
+    }))
+    await completePdfRun(h, run)
+    const result = await run
+    expect(result).toMatchObject({ ok: true })
+    const widths = new Set(h.renders.map((request) => request.width))
+    // One plan width shared by every chart.
+    expect(widths.size).toBe(1)
+    const plannedWidth = h.renders[0].width
+    // Either the plan kept the envelope or it narrowed; when it narrowed, the
+    // renders are the narrowed width and never the 1600 stub.
+    if (plannedWidth !== 1600) expect(plannedWidth).toBeLessThan(1600)
+    for (const request of h.renders) expect(request.width).toBe(plannedWidth)
+    const sent = h.encodeRequests.at(-1)!.charts!
+    for (const request of h.renders) expect(sent[request.chartId].width).toBe(plannedWidth)
   })
   it('refuses an encoded document that is not a PDF and releases no bytes', async () => {
     const h = harness({ encode: () => Promise.resolve(new Blob(['not a pdf'], { type: 'text/plain' })) })

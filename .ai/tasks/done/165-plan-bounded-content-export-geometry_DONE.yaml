@@ -233,3 +233,19 @@ validator_followup:
     - Unchanged from the base task: full-response fixture through the content
       plan, then the exported PNG/PDF with no crop, no hidden entity, no label
       truncation and the 9 pt floor kept.
+
+seam_followup:
+  source: .ai/tmp/validate-162-165.md
+  date: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  finding: G-4
+  resolution: >-
+    The content-height seam that feeds 165's `recompute` previously compiled at the
+    naive 650 envelope. It now compiles at the candidate width and uses the
+    resulting figure's real `layout.height` (including label/legend growth) as the
+    content height, recompiling against that settled height before reporting. The
+    plan consumes the settled content height, not the starting envelope. Plan math
+    and the 64/100000/8 bounds are unchanged.
+  evidence: >-
+    Covered by the 164 geometry_followup G-4 entry and the export suite
+    ("renders each chart at the plan content geometry ..." plus the narrowing case).

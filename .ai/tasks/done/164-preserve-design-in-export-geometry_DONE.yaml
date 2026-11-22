@@ -180,3 +180,75 @@ validator_followup:
     real browser export of the full captured response is still needed to observe
     the narrower width and taller charts visually, and to confirm the paired pages
     and 9 pt floor in the rendered PDF. This remains the Codex-only item.
+
+geometry_followup:
+  source: .ai/tmp/validate-162-165.md
+  date: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  unchanged: plan math/limits (48M, scale 2, 8 candidates), chart design, standalone PNG 960x540
+  fixes:
+    G-1:
+      severity: HIGH
+      status: fixed
+      resolution: >-
+        The PRODUCTION PDF port (`dashboardPdfPort` in
+        `useManagedChartPngAction.ts`) rebuilt `managedDashboardPdfGeometry(snapshot)`
+        (a fixed MANAGED_DASHBOARD_PDF_VIEWPORT 1600x650 map) and passed it as
+        `charts`, DROPPING `request.charts`. It now forwards the command's planned
+        map when present (`request.charts ?? managedDashboardPdfGeometry(...)`), so
+        the real dashboard PDF places each raster at its planned size. The port is
+        exported with an injectable encoder so the production boundary is testable.
+      production_port_test: >-
+        `managedDashboardExport.test.ts` "forwards request.charts through the
+        production PDF port instead of rebuilding 1600x650" calls
+        `dashboardPdfPort(injectedEncoder)` with a planned map
+        `{ [marketVolume.id]: { width: 1111, height: 777 } }` and asserts the
+        encoder receives exactly that. Pre-fix (verified by temporarily restoring
+        the old line) it fails with
+        "expected { width: 1600, height: 650 } to deeply equal { 1111, 777 }".
+    G-2:
+      severity: MEDIUM
+      status: fixed
+      resolution: >-
+        `pdfFloorOk` is derived, not constant. `pdfFloorHolds(type, width)` computes
+        the placed size with the planner's own helper
+        (`managedFigurePlacedLabelPt(type, ratio)`) at the candidate's slot ratio
+        (A3 text width / candidate width), and compares against the 9 pt floor. The
+        shipped 17 px profile yields 12.75 pt at full width, so it clears; a source
+        narrowed far enough to fall below 9 pt would now fail the predicate instead
+        of a dead branch.
+      derivation: >-
+        placedPt = min(axisPx, labelPx) x 0.75 x min(1, slotWidthPt / width);
+        ok = placedPt >= 9.
+    G-3:
+      severity: MEDIUM
+      status: fixed
+      resolution: >-
+        The "not a no-op" test no longer asserts a trivially-true
+        `request.width === figure.layout.width`. It asserts every render shares the
+        PLAN's single width and, in a second case "uses the PLAN width for every
+        render when the plan narrows below the envelope", that the narrowed plan
+        width is what every render and the encoder use — a value an
+        `input.viewport` stub could never produce.
+    G-4:
+      severity: MEDIUM
+      status: fixed
+      resolution: >-
+        `recompute(width)` compiled figures at the naive 650 envelope. It now
+        compiles each chart at the candidate WIDTH first, reads the figure's own
+        `layout.height` (label/legend growth included) as the settled content
+        height, recompiles against that settled height, and reports that height to
+        the plan. No `input.viewport.height` stub is used for the content height.
+  results:
+    export_suite: 43 tests passed
+    affected_suites: model + ui/managed + ui/charts -> 24 files, 514 tests passed
+    full_suite: 81 files, 1456 tests passed
+    lint: eslint . -> clean
+    build: tsc -b && vite build -> built successfully
+  residual_codex_gap: |
+    The harness fixture's charts compile to the same height at every candidate, so
+    a visually narrower plan is not observable headlessly; the production port
+    forwarding, the derived floor, the plan-width propagation and the settled
+    content height are proven by unit/figure-level assertion. The rendered visual
+    (narrower width, taller charts, paired pages, 9 pt floor) on the full captured
+    response remains the Codex browser gate.

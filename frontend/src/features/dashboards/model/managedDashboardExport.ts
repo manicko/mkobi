@@ -49,6 +49,7 @@ import {
 } from '../ui/charts/managedChartConversion'
 import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography } from '../ui/charts/managedChartFigureType'
 import type { ChartPaletteId, ManagedV2FigureInput } from '../ui/charts/managedChartPalette'
+import { MANAGED_PDF_PAGE, managedFigurePlacedLabelPt } from './managedDashboardPdfPlan'
 import type { ManagedExportCaptureTarget } from './managedDashboardExportSnapshot'
 import {
   planManagedExportRender,
@@ -1084,30 +1085,57 @@ function planForInput(
     // content height and their label-limit verdict is the readability predicate.
     recompute: (width) => {
       let labelsFit = true
+      // Compile each chart at the candidate WIDTH on its own; its own layout
+      // height (label/legend growth included) is the content height, and the
+      // second pass recompiles against that settled height (G-4). No viewport
+      // height is ever stubbed in.
       const charts = positions.map((position) => {
-        const figure = figureFor(
+        const first = figureFor(
           input.capture.binding, snapshot, position, snapshot.metadata.palette_id,
           snapshot.metadata.dimension_mode, figureType, { width, height: input.viewport.height }, input.captions,
         )
+        const settled = Math.max(1, Math.round(first?.layout.height ?? input.viewport.height))
+        const figure = figureFor(
+          input.capture.binding, snapshot, position, snapshot.metadata.palette_id,
+          snapshot.metadata.dimension_mode, figureType, { width, height: settled }, input.captions,
+        ) ?? first
         if (figure?.presentationLimit === 'label_layout_limit') labelsFit = false
         return {
           chartId: position.chartId,
-          height: Math.max(1, Math.round(figure?.layout.height ?? input.viewport.height)),
+          height: Math.max(1, Math.round(figure?.layout.height ?? settled)),
           figure,
         }
       })
       return {
         charts,
         labelsFit,
-        // The printed profile is a fixed 17 px chosen to clear 9 pt at page
-        // scale; no candidate width narrows it, so the floor holds for every one.
-        pdfFloorOk: true,
+        pdfFloorOk: pdfFloorHolds(figureType, width),
       }
     },
   })
   return resolved.kind === 'refused' ? jobRefusal(resolved.reason) : resolved
 }
 
+/**
+ * Whether the printed text keeps the approved 9 pt floor for a chart compiled at
+ * `width` (task 164 G-2).
+ *
+ * Derived, not asserted: the placed size is the figure's smallest text
+ * (`17 px x 0.75`) times the slot-to-source ratio for this width, through the
+ * same helper the PDF planner uses. A narrower source therefore lowers the
+ * placed size and can fail the floor, which is exactly the predicate the plan
+ * must enforce per candidate.
+ */
+function pdfFloorHolds(type: ManagedFigureTypography, width: number): boolean {
+  const ratio = Math.min(1, MANAGED_PDF_FLOOR_SLOT_RATIO.width / Math.max(1, width))
+  return managedFigurePlacedLabelPt(type, ratio) >= MANAGED_PDF_FLOOR
+}
+
+/** The floor the planner enforces on placed text, in PostScript points. */
+const MANAGED_PDF_FLOOR = 9
+
+/** The A3 slot width the PDF scales a figure into, in points, for the ratio. */
+const MANAGED_PDF_FLOOR_SLOT_RATIO = { width: MANAGED_PDF_PAGE.widthPt - 2 * MANAGED_PDF_PAGE.marginPt }
 /** The per-chart logical geometry a plan carries, for the PDF placement. */
 function plannedChartGeometry(planned: ManagedRenderPlan) {
   return Object.fromEntries(planned.charts.map((chart) => [chart.chartId, { width: chart.width, height: chart.height }]))
