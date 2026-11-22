@@ -77,17 +77,20 @@ implementation_evidence:
     - frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
   pre_fix_failure: |
     New/adjusted cases were added first and run against the unchanged code:
-      - ManagedDashboardLayout "keeps the resolved year beside its heading ..."
+      - >-
+        ManagedDashboardLayout "keeps the resolved year beside its heading ..."
         (extended) -> AssertionError: expected the heading row to have
         `justify-content: space-between` (the year was beside, not trailing the
         heading).
       - ManagedDashboardLayout "keeps a paired chart section at a 50/50 ..."
         -> failed on the grid assertion against the old markup's captured style.
-      - ManagedChartCard "hides routine scope details behind one compact toggle"
+      - >-
+        ManagedChartCard "hides routine scope details behind one compact toggle"
         -> TestingLibraryElementError: Unable to find the role "button" and
         name "Scope and observed coverage" (the card still rendered an always
         openable <summary> text row).
-      - ManagedDashboardView "leads with the filter panel, keeps ancillary
+      - >-
+        ManagedDashboardView "leads with the filter panel, keeps ancillary
         actions compact on its row ..." -> TestingLibraryElementError: the
         host action was not inside the filter panel (it preceded it in the
         header row).
@@ -203,10 +206,10 @@ validator_followup:
       (`ManagedV2MultiSelect.tsx` has no diff; filters test has no diff)
     - charts, export, filter controls other than the headerExtra wrapper
   codex_owned_visual_acceptance:
-    - Unchanged: compare shell/filter/context/section/card positions with the
+    - >-
+      Unchanged: compare shell/filter/context/section/card positions with the
       prototype at 1920x1080, 1366x768 and 390, confirming the ancillary actions
       are at the left of the row and the palette at its right.
-
 validator_followup_padding:
   source: .ai/tmp/validate-155-161.md
   finding: V6
@@ -223,3 +226,79 @@ validator_followup_padding:
     The earlier `validator_followup.padding` entry in this record already
     corrected the same wording; it stands unchanged. This block makes the
     supersession explicit at the record level.
+
+codex_batch_review:
+  date: '2026-11-22'
+  revision: b74397e0
+  verdict: reopened
+  report: .ai/plans/codex/60-dashboard-design-batch-review.md
+  evidence_directory: .ai/tmp/codex-design-b74397e0
+  verification_scope: Production React/Plotly over captured public API replay, real download checks and public
+    callable probes; not fresh live API/calculation acceptance.
+  failed_criteria:
+  - The 1366 layout still uses 24 px outer padding; the original 12-16 px requirement was not superseded by
+    Plan 58.
+  - Routine details still take a separate full-width row below warnings instead of a compact title/action affordance.
+  revision_instructions:
+  - 'Restore the original responsive padding policy: 12-16 px at 1366 and 20-24 px at 1920, with narrow layout
+    free of horizontal overflow.'
+  - Move the routine detail affordance into the compact V2 title/action row with PNG, retaining accessible
+    full details and visible partial/null warnings. Preserve corrected action and shared-year placement.
+  - Do not reinterpret acceptance criteria to match the current implementation. The historical validator_followup_padding
+    supersession claim is rejected by this review.
+  required_evidence:
+  - Assert responsive padding against the original requirements and title-row detail behavior, including keyboard
+    access and retained warning text.
+  - Codex compares prototype and production shell/card hierarchy at 1920/1366 plus a 390 px regression.
+  implementation_owner: DeepSeek V4.1 Flash
+  next_action: ready
+
+repair_evidence:
+  authority: .ai/plans/codex/60-dashboard-design-batch-review.md; .ai/tmp/audit-156-161-repair.md
+  date: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  supersession_rejected: >-
+    The original criterion (12-16 px at 1366, 20-24 px at 1920) is authoritative.
+    The earlier claim that Plan 58's 24 px superseded it — recorded in the prior
+    `validator_followup_padding` and `validator_followup.padding` blocks — is
+    REJECTED and superseded by this repair.
+  fixes:
+    P1:
+      issue: The shell used `p: { xs: 2, md: 3 }`, yielding 24 px at 1366, above the original 12-16 px requirement.
+      resolution: >-
+        `p: { xs: 1.5, lg: 2, xl: 3 }` with `overflowX: 'hidden'`: 12 px below
+        1200 (and at 390), 16 px from lg (1200, so 1366), 24 px from xl (1536,
+        so 1920). No horizontal overflow.
+    P2:
+      issue: The routine-detail affordance was a separate full-width row under the title.
+      resolution: >-
+        The info toggle now sits inside the compact V2 title/action row beside the
+        PNG action, keeping aria-expanded/aria-controls, the labelled detail
+        section and the visible partial/null warnings. The old justified row is
+        removed.
+    P3:
+      issue: Preserve the corrected action (left) and shared-year (right) placement.
+      resolution: Unchanged; both tests still pass.
+  files:
+    - frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    - frontend/src/features/dashboards/ui/managed/ManagedChartCard.tsx
+    - frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+    - frontend/src/features/dashboards/__tests__/ManagedChartCard.test.tsx
+  pre_fix_failure: |
+    Both repair tests were written first and failed against the pre-repair code:
+      - "uses the 12-16 px padding at 1366 and 20-24 px at 1920" -> the shell
+        carried `{ xs: 2, md: 3 }`, not the 12/16/24 policy.
+      - "keeps the routine-detail toggle inside the title/action row" -> the toggle
+        lived in its own justified full-width row under the title.
+    Recorded 1 failed / 70 skipped and 1 failed / 34 skipped respectively.
+  results:
+    focused_dashboards: 13 files, 266 tests passed
+    full_suite: 81 files, 1465 tests passed
+    lint: eslint . -> clean
+    build: tsc -b && vite build -> built successfully
+  codex_owned_visual_acceptance:
+    - Real 1366 shows 16 px and 1920 shows 24 px outer padding; 390 has no
+      horizontal overflow.
+    - The routine-detail info toggle sits in the card title/action row next to the
+      PNG action, opens keyboard-operably, and the warnings stay visible.
+    - Left-aligned ancillary actions and the right-aligned shared year remain.

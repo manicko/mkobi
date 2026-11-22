@@ -158,6 +158,21 @@ function renderCard(props: Partial<Parameters<typeof ManagedChartCard>[0]> = {})
 }
 
 describe('ManagedChartCard', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('keeps the routine-detail toggle inside the title/action row, not a separate full-width row', () => {
+    renderCard({ v2: { paletteId: 'D', dimensionMode: 'brand' }, referenceDate: '2026-03-20' })
+    const toggle = screen.getByRole('button', { name: 'Scope and observed coverage' })
+    const title = screen.getByRole('heading', { level: 3 })
+    // The title row is the flex container that holds the title and its actions.
+    const titleRow = title.parentElement!
+    expect(titleRow).toContainElement(toggle)
+    // The toggle shares that row with the PNG action, which is the compact action set.
+    const png = screen.queryByRole('button', { name: 'Export chart as PNG' })
+    if (png) expect(toggle.parentElement).toBe(png.parentElement)
+    // It is NOT its own full-width row under the title: no wrapper whose only child
+    // is the icon button and which is justified to the far edge.
+    expect(toggle.parentElement).toBe(titleRow.lastElementChild)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  })
   it('hides routine scope details behind one compact toggle instead of a repeated text row', async () => {
     const user = userEvent.setup()
     renderCard({ v2: { paletteId: 'D', dimensionMode: 'brand' }, referenceDate: '2026-03-20' })

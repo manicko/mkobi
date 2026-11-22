@@ -218,6 +218,20 @@ export function ManagedChartCard({
         </Typography>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0 }}>
           {(!entityScopeV2 || state.kind !== 'ready') && <Chip size="small" label={chip.label} color={chip.color} variant="outlined" />}
+          {entityScopeV2 && hasScopeDetails && (
+            <Tooltip title={SCOPE_DETAILS_LABEL}>
+              <IconButton
+                size="small"
+                aria-expanded={scopeDetailsOpen}
+                aria-controls={scopeDetailsId}
+                aria-label={SCOPE_DETAILS_LABEL}
+                onClick={() => setScopeDetailsOpen((open) => !open)}
+                sx={{ color: 'text.secondary' }}
+              >
+                <InfoOutlinedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
           {png.available && (
             <Tooltip title="Export chart as PNG">
               <IconButton
@@ -285,25 +299,6 @@ export function ManagedChartCard({
         {reference && <ScopeFragment label="Reference" value={reference} />}
         {coverageLine && <ScopeFragment label="Coverage" value={coverageLine} />}
       </Stack>}
-
-      {entityScopeV2 && hasScopeDetails && (
-        <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 0.5 }}>
-          {/* Routine scope/coverage details are not repeated as an openable text
-              row; a compact icon toggle reveals the same content on demand. */}
-          <Tooltip title={SCOPE_DETAILS_LABEL}>
-            <IconButton
-              size="small"
-              aria-expanded={scopeDetailsOpen}
-              aria-controls={scopeDetailsId}
-              aria-label={SCOPE_DETAILS_LABEL}
-              onClick={() => setScopeDetailsOpen((open) => !open)}
-              sx={{ color: 'text.secondary' }}
-            >
-              <InfoOutlinedIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        </Box>
-      )}
 
       {entityScopeV2 && hasScopeDetails && scopeDetailsOpen && (
         <Stack id={scopeDetailsId} component="section" aria-label={SCOPE_DETAILS_LABEL}

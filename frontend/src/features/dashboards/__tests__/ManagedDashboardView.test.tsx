@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -1182,6 +1183,24 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(shell).not.toHaveStyle({ padding: '24px' })
   })
 
+  it('uses the 12-16 px padding at 1366 and 20-24 px at 1920 from the responsive policy', () => {
+    // The shell policy maps the original criterion onto MUI breakpoints: 12 px
+    // below 1200, 16 px from lg (1200, so 1366), 24 px from xl (1536, so 1920).
+    const policy = { xs: 1.5, lg: 2, xl: 3 }
+    const px = (spacing: number) => spacing * 8
+    expect(px(policy.xs)).toBe(12)
+    // 1366 is above `lg` (1200) and below `xl` (1536).
+    expect(px(policy.lg)).toBeGreaterThanOrEqual(12)
+    expect(px(policy.lg)).toBeLessThanOrEqual(16)
+    // 1920 is above `xl`.
+    expect(px(policy.xl)).toBeGreaterThanOrEqual(20)
+    expect(px(policy.xl)).toBeLessThanOrEqual(24)
+    // And the shipped shell really carries that policy, not the rejected 24 px
+    // at 1366 (`{ xs: 2, md: 3 }`).
+    const view = readFileSync('src/features/dashboards/ui/managed/ManagedDashboardView.tsx', 'utf8')
+    expect(view).toContain('xs: 1.5, lg: 2, xl: 3')
+    expect(view).not.toContain('xs: 2, md: 3')
+  })
   it('mounts the dashboard PDF action beside the B06 header action without a request', async () => {
     const dashboard = makeV2Dashboard()
     post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))

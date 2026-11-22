@@ -1168,7 +1168,10 @@ function ManagedV2DashboardView({
       {paletteControl}
     </Stack>
   )
-  return <Stack sx={{ p: { xs: 2, md: 3 } }} spacing={2}>
+  // Original criterion: 12-16 px at 1366, 20-24 px at 1920. MUI 1 unit = 8 px,
+  // so xs 1.5 = 12 px (< 1200), lg 2 = 16 px (1200-1535, i.e. 1366) and
+  // xl 3 = 24 px (>= 1536, i.e. 1920); narrow stays inside the viewport.
+  return <Stack sx={{ p: { xs: 1.5, lg: 2, xl: 3 }, overflowX: 'hidden' }} spacing={2}>
     {!blocked && <ManagedDashboardFilters {...filterProps} topFilterIds={binding.snapshot.layout.top_filter_ids} headerExtra={secondaryRow} />}
     {blocked && <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ justifyContent: 'flex-end', gap: 1, flexWrap: 'wrap' }}>
       {actions}
