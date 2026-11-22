@@ -206,3 +206,20 @@ validator_followup:
     - Unchanged: compare shell/filter/context/section/card positions with the
       prototype at 1920x1080, 1366x768 and 390, confirming the ancillary actions
       are at the left of the row and the palette at its right.
+
+validator_followup_padding:
+  source: .ai/tmp/validate-155-161.md
+  finding: V6
+  date: 2026-11-22
+  status: record_only_no_code_change
+  resolution: >-
+    The original task `changes` bullet's wording "12-16 px at 1366" (line 22
+    above) is SUPERSEDED. Plan 58 requires 24 px at 1366, and the delivered
+    implementation `p: { xs: 2, md: 3 }` yields 24 px at 1366 and 1920 (MUI `md`
+    is 900 px, so 1366 is above it); 16 px applies only below the breakpoint.
+  code_change: none
+  required_value: 24 px at 1366
+  prior_correction: >-
+    The earlier `validator_followup.padding` entry in this record already
+    corrected the same wording; it stands unchanged. This block makes the
+    supersession explicit at the record level.
