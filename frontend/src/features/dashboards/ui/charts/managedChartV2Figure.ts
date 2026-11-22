@@ -87,12 +87,29 @@ const hiddenValueAxis = { visible: false, showgrid: false, zeroline: false } as 
 /** The shared categorical-axis line length for every caller and profile (task 038's approved wrap). */
 const DEFAULT_LABEL_WIDTH = 25
 
+/**
+ * The measured logical viewport for the figure, or `null` when the host did not
+ * supply one (a legacy caller) or supplied a non-positive/non-finite size.
+ *
+ * The adapter already filters zero-size observations; this guard keeps a direct
+ * caller honest too, and a filtered viewport leaves the figure exactly as it was
+ * before the field existed.
+ */
+function validViewport(input: ManagedV2FigureInput): { width: number; height: number } | null {
+  const viewport = input.viewport
+  if (!viewport) return null
+  const { width, height } = viewport
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null
+  return { width: Math.round(width), height: Math.round(height) }
+}
+
 /** The figure builder shared by the screen, the PNG and the PDF paths. */
 function figure(
   chart: PackageChartDefinition,
   data: PlotTrace[],
   layout: Partial<Layout>,
   type: ManagedFigureTypography,
+  input?: ManagedV2FigureInput,
 ): ManagedChartFigure {
   const theme = themeOf(type)
   return {
@@ -100,7 +117,11 @@ function figure(
     data: data as Data[],
     layout: {
       title: { text: escapeHtml(chart.title) }, font: { ...theme.plotFont }, paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
-      ...theme.uniformLabels, ...layout,
+      ...theme.uniformLabels,
+      ...layout,
+      // A measured logical viewport is authoritative for both dimensions
+      // (task 162): the host's content width and the declared figure height.
+      ...(input ? validViewport(input) ?? {} : {}),
     },
     config: { responsive: true, displayModeBar: 'hover' },
   }
@@ -349,7 +370,7 @@ function marketStack(
     yaxis: { ...hiddenValueAxis, ...(share ? { range: [0, 100] } : {}) },
     annotations: chart.show_totals ? stackTotals(result, categories, categoryFor, type) : [],
     margin: { t: 48, r: 16, b: 54, l: 20 },
-  }, type)
+  }, type, input)
 }
 
 function comparableBars(
@@ -369,7 +390,7 @@ function comparableBars(
     height: 370, barmode: 'group', showlegend: true, legend: { ...theme.topLegend, font: { ...theme.plotFont } },
     xaxis: categoricalAxis(ids, result.groups.map(entityLabel), type), yaxis: { ...hiddenValueAxis },
     margin: { t: 76, r: 22, b: 58, l: 20 },
-  }, type)
+  }, type, input)
 }
 
 export function comparableWindowNotes(result: ChartResult): string[] {
@@ -464,7 +485,7 @@ function profileStack(
       t: topMargin, r: chart.show_duration_average ? 96 : 20, b: 54,
       l: horizontal ? horizontalLabelGutter(namesAxis.ticktext ?? [], type) : 20,
     },
-  }, type)
+  }, type, input)
 }
 
 // Plotly clamps linear ranges outside this finite safe interval internally.
@@ -759,7 +780,7 @@ function profileScatterFigure(
     ...geometry?.axes, height: SCATTER_HEIGHT_PX, showlegend: false, dragmode: false,
     margin: { t: SCATTER_TOP_BAND_PX, r: 40, b: SCATTER_BOTTOM_BAND_PX, l: SCATTER_LEFT_BAND_PX },
     annotations: scatterCaptions(type, input.measureLabel),
-  }, type)
+  }, type, input)
 }
 
 /**

@@ -1823,3 +1823,44 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     expect(screenTrace.textfont?.size).toBe(MANAGED_SCREEN_FIGURE_TYPE.labelPx)
   })
 })
+
+describe('optional logical viewport for the V2 figure (task 162)', () => {
+  function scatterDefinition() {
+    return chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+  }
+
+  function scatterFixture() {
+    return result({ profile_scatter: { year: 2024, points: [], x_center: { value: 7.5, reason: null }, y_center: { value: 0, reason: null } } })
+  }
+
+  it('uses a supplied viewport as the figure dimensions', () => {
+    const figure = convertManagedChart(scatterDefinition(), scatterFixture(), { ...v2, viewport: { width: 742, height: 300 } })
+    expect(figure.layout.width).toBe(742)
+    expect(figure.layout.height).toBe(300)
+  })
+
+  it('keeps a legacy caller without a viewport byte-for-byte unchanged', () => {
+    const legacy = convertManagedChart(scatterDefinition(), scatterFixture(), v2)
+    expect(legacy.layout.width).toBeUndefined()
+    const withViewport = convertManagedChart(scatterDefinition(), scatterFixture(), { ...v2, viewport: { width: 742, height: 300 } })
+    // The only difference is the two viewport dimensions.
+    expect({ ...withViewport.layout, width: undefined, height: legacy.layout.height }).toEqual(legacy.layout)
+  })
+
+  it('ignores a non-positive or non-finite viewport rather than drawing an invalid figure', () => {
+    const baseline = convertManagedChart(scatterDefinition(), scatterFixture(), v2).layout
+    for (const viewport of [
+      { width: 0, height: 300 }, { width: 742, height: 0 }, { width: -5, height: 300 },
+      { width: Number.NaN, height: 300 }, { width: 742, height: Number.POSITIVE_INFINITY },
+    ]) {
+      const figure = convertManagedChart(scatterDefinition(), scatterFixture(), { ...v2, viewport })
+      expect(figure.layout.width).toBeUndefined()
+      expect(figure.layout.height).toBe(baseline.height)
+    }
+  })
+
+  it('leaves the V1 caller without viewport support untouched', () => {
+    const figure = convertManagedChart(chart(), result({ groups: [BRAND_A], rows: [row({ year: 2024, group: BRAND_A.id }, { value: known(3) })] }))
+    expect(figure.layout.width).toBeUndefined()
+  })
+})

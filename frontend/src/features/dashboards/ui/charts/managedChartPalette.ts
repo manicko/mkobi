@@ -1,6 +1,7 @@
 import type { PatternShape } from 'plotly.js'
 import type { DashboardQueryDimensionMode } from '../../../../shared/types/enums'
 import type { GroupIdentity } from '../../../../shared/types/managedDashboard.types'
+import type { ManagedFigureViewport } from './managedChartFigureType'
 import semanticSlots from './theissV2PaletteSlots.json'
 
 export const CHART_PALETTE_IDS = ['A', 'B', 'C', 'D', 'E'] as const
@@ -18,6 +19,16 @@ export interface ManagedV2FigureInput {
    * truthfully. Optional: a legacy caller without it keeps a valid figure.
    */
   measureLabel?: string | null
+  /**
+   * The actual logical (CSS-pixel) viewport the host renders into, when known.
+   *
+   * Supplied by the screen's ResizeObserver adapter and by the export seam
+   * before its scale factor, so the figure can reason about real label geometry.
+   * It is a rendering input only: it is not part of the analytical scope, the
+   * query key or any export snapshot, and omitting it keeps a legacy caller's
+   * figure unchanged.
+   */
+  viewport?: ManagedFigureViewport
 }
 
 interface ChartPalette {

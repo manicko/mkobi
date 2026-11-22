@@ -42,3 +42,20 @@ export const MANAGED_SCREEN_FIGURE_TYPE: ManagedFigureTypography = Object.freeze
  * are raised to the same size.
  */
 export const MANAGED_PDF_FIGURE_TYPE: ManagedFigureTypography = Object.freeze({ axisPx: 17, labelPx: 17 })
+
+/**
+ * A logical (CSS-pixel) render viewport: the actual content width a host gives
+ * the plot and the logical figure height it draws into.
+ *
+ * This is a *rendering* input only. It is deliberately separate from the
+ * analytical scope, filter selections, the persisted palette, the query key and
+ * any serialized export snapshot: geometry must never change what is queried or
+ * what a frozen artifact records. It is never a device pixel ratio either — the
+ * scale an exporter applies is applied on top of these logical pixels.
+ */
+export interface ManagedFigureViewport {
+  /** The measured content width, in logical CSS pixels. */
+  readonly width: number
+  /** The logical figure height, in logical CSS pixels. */
+  readonly height: number
+}

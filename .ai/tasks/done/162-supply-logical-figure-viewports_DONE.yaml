@@ -1,0 +1,118 @@
+id: '162'
+title: Supply real logical viewports to the shared V2 figure builder
+roadmap_milestone: DV2-3D
+executor: DeepSeek V4.1 Flash
+status: done
+priority: normal
+depends_on: []
+source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
+source_section: Settled technical decisions
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartFigureType.ts
+  - path: frontend/src/features/dashboards/ui/charts/managedChartPalette.ts
+    targets: [ManagedV2FigureInput]
+  - path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.tsx
+  - path: frontend/src/features/dashboards/model/managedDashboardExport.ts
+    targets: [figureFor]
+  - path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+  - path: frontend/src/features/dashboards/model/managedDashboardExport.test.ts
+description: Correct label rectangles need logical render dimensions. Current conversion sees typography but no actual viewport, so it cannot know whether full labels collide after screen resize or export placement.
+changes:
+  - Define a small readonly typed width/height rendering input beside the existing figure types and add it as an optional field to ManagedV2FigureInput. Keep it separate from analytical scope, filters, palette persistence, query keys and serialized snapshots.
+  - At the V2 screen renderer, supply the actual content width and declared logical figure height through a small ResizeObserver adapter. Ignore zero/non-finite measurements, deduplicate unchanged sizes and disconnect on unmount. Preserve the shared Plotly wrapper and legacy caller behavior; do not use the full browser width as the plot width.
+  - At the callable export conversion seam, supply the actual logical viewport used by the render request, before scale 2. Do not use devicePixelRatio, decoded pixel dimensions or React-only state. Existing headless callers may omit the optional field and retain their current behavior.
+  - This task supplies dimensions only. Leave collision placement to 163 and per-chart export sizing to 164; no new generic layout framework or external dependency.
+acceptance_criteria:
+  - A resize updates presentation input only, with zero analytical API requests and no authority/generation changes. Unmount releases the observer and a zero-size intermediate observation cannot allocate or mutate a figure.
+  - Headless export tests capture the same logical width/height passed to the render port, independent of device pixel ratio and browser viewport. The optional input leaves existing non-V2/legacy callers compatible.
+  - Run focused renderer/export-command tests, lint and build. Codex checks production resize delivery before consuming 163; no backend or real import tests are needed.
+verification_owner: Codex
+coordination: You are not alone. Own the typed presentation input and the two adapters only. Preserve 161's optional measure label and existing export deadlines, snapshots and ports.
+
+implementation_evidence:
+  baseline_revision: ec396047
+  completed: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  viewport_type_and_seam: |
+    New value type beside the typography profiles (managedChartFigureType.ts):
+      export interface ManagedFigureViewport { readonly width: number; readonly height: number }
+    It is added as an OPTIONAL field on ManagedV2FigureInput
+    (`viewport?: ManagedFigureViewport`), so every existing construction —
+    ManagedDashboardView figureInput, managedDashboardExportSnapshot figureInput
+    and the export figureFor literal — keeps compiling unchanged. A validated
+    helper (`validViewport`) accepts it only when both dimensions are finite and
+    positive, rounds to whole logical pixels, and otherwise leaves the figure
+    exactly as before. When present it is authoritative for layout.width and
+    layout.height. No snapshot schema change: nothing serialized carries it; it
+    is not in analytical scope, filter selections, the palette, the query key or
+    any export request.
+  adapter_behavior: |
+    ManagedChartRenderer gains one small `useLogicalViewport(host, enabled, height)`
+    hook: a single ResizeObserver per V2 card, observing the plot host
+    (`managed-chart-plot-<id>`) and nothing else. It
+      - reads contentRect.width and contentRect.height (falling back to the
+        declared figure height when the host reports 0 height);
+      - ignores zero, negative and non-finite observations (hidden tab,
+        collapsing parent, NaN/Infinity) — they never allocate a figure;
+      - rounds to whole logical pixels and dedupes an unchanged key against the
+        last accepted size, so scroll/zoom/sub-pixel jitter commits nothing;
+      - disconnects on unmount (effect cleanup).
+    The measured viewport is merged into the V2 input only; the figure is the
+    only consumer. A V1/unmanaged caller never enables the observer, and a host
+    without ResizeObserver keeps the legacy figure.
+  export_seam: |
+    figureFor in managedDashboardExport takes the job's logical viewport
+    (`context.input.viewport`, the same width/height handed to the render port
+    at scale 2) and passes it through the conversion options. Geometry is
+    therefore planned in logical pixels before the adapter's ×2 scale — never
+    devicePixelRatio, never decoded pixels. The dashboard PDF passes each
+    position's job viewport the same way.
+  files:
+    - frontend/src/features/dashboards/ui/charts/managedChartFigureType.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartPalette.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.tsx
+    - frontend/src/features/dashboards/model/managedDashboardExport.ts
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    - frontend/src/features/dashboards/model/managedDashboardExport.test.ts
+  pre_fix_failure: |
+    The new cases were written first and run against the unchanged code:
+      - export "renders one figure at the fixed logical size and scale 2" ->
+        AssertionError: expected undefined to be 960 (the figure carried no
+        layout.width at all).
+      - "observes the plot host once and feeds the measured content size" ->
+        expected [] to have a length of 1 but got +0 (no ResizeObserver existed).
+      - "disconnects the observer on unmount" -> same missing observer.
+    Recorded: 4 failed / 69 passed at that point. Two authoring corrections
+    followed (the shared Plotly stub only captures in ManagedChartRenderer.test
+    file, so the zero/dedupe case asserts the observer's commit behaviour and the
+    Figure layout rather than a computed style jsdom cannot produce).
+  checks:
+    - command: npm run test -- --run src/features/dashboards/ui/charts
+      status: passed
+      detail: 7 files, 188 tests passed.
+    - command: npm run test -- --run src/features/dashboards/model/managedDashboardExport.test.ts
+      status: passed
+      detail: 39 tests passed (includes the logical dims reaching the figure).
+    - command: npm run test (frontend/)
+      status: passed
+      detail: 78 files, 1411 tests passed.
+    - command: npm run lint (frontend/)
+      status: passed
+      detail: eslint . -> no errors, no warnings.
+    - command: npm run build (frontend/)
+      status: passed
+      detail: tsc -b && vite build -> built successfully.
+  no_api_on_resize: |
+    The adapter only feeds presentation input: no query hook, filter state or
+    authority is touched, so a resize issues zero API requests and no
+    generation/authority change. The renderer test observes a resize committing
+    geometry only; the analytical request path is untouched by this change.
+  codex_owned_visual_acceptance:
+    - In a real browser, drag-resize a V2 card and confirm the plot re-lays out
+      to the measured width with no network request in the devtools XHR panel.
+    - Confirm a hidden tab or a collapsed parent (zero content rect) never
+      produces an empty/zero-size figure, and that unmounting leaves no observer.
+    - Export a PNG/PDF and confirm the planned logical width/height is what the
+      render port receives before the ×2 scale.

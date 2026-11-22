@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
+import { act, render, screen } from '@testing-library/react'
 import type { Data, Layout } from 'react-plotly.js'
 import type { Config } from 'plotly.js'
 import type { PlotData } from 'plotly.js'
@@ -137,6 +137,96 @@ function renderFigureV2(
   if (!figure) throw new Error('the Plotly stub was not rendered')
   return { figure, view }
 }
+
+describe('logical viewport adapter (task 162)', () => {
+  /** A controllable ResizeObserver: the test drives the entries a real host would emit. */
+  const observer = vi.hoisted(() => {
+    const instances: Array<{
+      callback: (entries: Array<{ contentRect: { width: number; height: number } }>) => void
+      observer: ResizeObserver
+      targets: Element[]
+    }> = []
+    return {
+      instances,
+      reset() { instances.length = 0 },
+      emit(width: number, height: number) {
+        const current = instances.at(-1)
+        current?.callback([{ contentRect: { width, height } }])
+      },
+    }
+  })
+
+  beforeEach(() => {
+    observer.reset()
+    vi.stubGlobal('ResizeObserver', class {
+      private readonly entry: (typeof observer.instances)[number]
+      constructor(callback: (entries: Array<{ contentRect: { width: number; height: number } }>) => void) {
+        this.entry = { callback, observer: this, targets: [] }
+        observer.instances.push(this.entry)
+      }
+      observe(target: Element) { this.entry.targets.push(target) }
+      unobserve(target: Element) { this.entry.targets = this.entry.targets.filter((item) => item !== target) }
+      disconnect() { this.entry.targets = [] }
+    })
+  })
+
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('observes the plot host once and feeds the measured content size into the figure input', () => {
+    const chartDef = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const chartResult = result({ profile_scatter: { year: 2024, points: [], x_center: { value: 7.5, reason: null }, y_center: { value: 0, reason: null } } })
+    render(<ManagedChartRenderer chart={chartDef} result={chartResult} v2={v2} />)
+    expect(observer.instances).toHaveLength(1)
+    expect(observer.instances[0].targets).toHaveLength(1)
+    const host = screen.getByTestId('managed-chart-plot-c')
+    expect(observer.instances[0].targets[0]).toBe(host)
+
+    act(() => observer.emit(742, 300))
+    // The measured viewport reaches the figure input: the host's content width
+    // and the figure height the host actually reports.
+    expect(plotProps.last?.layout.width).toBe(742)
+    expect(plotProps.last?.layout.height).toBe(300)
+  })
+
+  it('ignores zero and non-finite measurements and dedupes an unchanged size', () => {
+    const chartDef = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const chartResult = result({ profile_scatter: { year: 2024, points: [], x_center: { value: 7.5, reason: null }, y_center: { value: 0, reason: null } } })
+    render(<ManagedChartRenderer chart={chartDef} result={chartResult} v2={v2} />)
+    const declared = screen.getByTestId('managed-chart-plot-c').style.height
+    const emit = observer.instances[0].callback
+
+    // Zero and non-finite observations are never a viewport: the host keeps its
+    // declared height and the adapter commits nothing.
+    act(() => emit([{ contentRect: { width: 0, height: 320 } }]))
+    act(() => emit([{ contentRect: { width: 742, height: 0 } }]))
+    act(() => emit([{ contentRect: { width: Number.NaN, height: 320 } }]))
+    act(() => emit([{ contentRect: { width: 742, height: Number.POSITIVE_INFINITY } }]))
+    act(() => emit([{ contentRect: { width: -1, height: -1 } }]))
+    expect(screen.getByTestId('managed-chart-plot-c').style.height).toBe(declared)
+
+    // The first real measurement is accepted and re-derives the figure with that
+    // width; repeating the same logical size is deduped.
+    act(() => emit([{ contentRect: { width: 742, height: 460 } }]))
+    const settled = plotProps.last
+    act(() => emit([{ contentRect: { width: 742, height: 460 } }, { contentRect: { width: 742, height: 460 } }]))
+    expect(plotProps.last).toBe(settled)
+  })
+
+  it('disconnects the observer on unmount', () => {
+    const chartDef = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const chartResult = result({ profile_scatter: { year: 2024, points: [], x_center: { value: 7.5, reason: null }, y_center: { value: 0, reason: null } } })
+    const { unmount } = render(<ManagedChartRenderer chart={chartDef} result={chartResult} v2={v2} />)
+    const observed = observer.instances[0]
+    expect(observed.targets).toHaveLength(1)
+    unmount()
+    expect(observed.targets).toHaveLength(0)
+  })
+
+  it('never observes or measures for a V1/unmanaged caller', () => {
+    render(<ManagedChartRenderer chart={chart()} result={result()} />)
+    expect(observer.instances).toHaveLength(0)
+  })
+})
 
 describe('marked renderer admission', () => {
   it('renders a centres-only native plot without inventing a scatter point', () => {

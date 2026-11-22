@@ -9,7 +9,7 @@
  * conversion.
  */
 
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box } from '@mui/material'
 import type { Config, ModeBarDefaultButtons } from 'plotly.js'
 import type { PackageChartDefinition } from '../../../../shared/types/api.types'
@@ -23,6 +23,7 @@ import {
   type ManagedChartPresentationState,
 } from './managedChartConversion'
 import type { ManagedV2FigureInput } from './managedChartPalette'
+import type { ManagedFigureViewport } from './managedChartFigureType'
 import { PlotlyChart } from './PlotlyChart'
 
 /**
@@ -72,6 +73,43 @@ function plotlyConfig(
 }
 
 /**
+ * The measured logical viewport of a V2 plot host, or `null` until it is known.
+ *
+ * A rendering input only: it feeds nothing but the figure's geometry, so a
+ * resize never touches analytical state, the query key or the palette. Zoom,
+ * scroll and sub-pixel jitter of one logical pixel must not re-allocate a figure,
+ * so observations are rounded and compared with the last accepted size.
+ */
+function useLogicalViewport(
+  host: HTMLDivElement | null,
+  enabled: boolean,
+  height: number,
+): ManagedFigureViewport | null {
+  const [viewport, setViewport] = useState<ManagedFigureViewport | null>(null)
+  const accepted = useRef<string>('')
+  useEffect(() => {
+    // V1/unmanaged plots and hosts without an observer keep the pre-task figure.
+    if (!enabled || !host || typeof ResizeObserver === 'undefined') return undefined
+    const accept = (width: number, measured: number) => {
+      // Zero and non-finite observations (a hidden tab, a collapsing parent) are
+      // never a real viewport: ignoring them leaves the figure untouched.
+      if (!Number.isFinite(width) || !Number.isFinite(measured) || width <= 0 || measured <= 0) return
+      const next = { width: Math.round(width), height: Math.round(measured) }
+      const key = `${next.width}x${next.height}`
+      if (key === accepted.current) return
+      accepted.current = key
+      setViewport(next)
+    }
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) accept(entry.contentRect.width, entry.contentRect.height || height)
+    })
+    observer.observe(host)
+    return () => observer.disconnect()
+  }, [host, enabled, height])
+  return enabled ? viewport : null
+}
+
+/**
  * Render one managed chart result through the shared Plotly wrapper.
  *
  * The figure is capability-driven; the explicit presentation state (ready,
@@ -88,9 +126,25 @@ function plotlyConfig(
 export function ManagedChartRenderer({
   chart, result, onState, showTitle = true, v2, replacePngModeBarButton = false,
 }: ManagedChartRendererProps) {
-  const presentation = useMemo(
-    () => convertManagedChartPresentation(chart, result, v2),
+  // V2 plots reserve the measured host width and their declared figure height.
+  // The conversion without a viewport gives that declared logical height, so the
+  // adapter can supply it even before the host reports its own content height.
+  const enabledViewport = v2 !== undefined
+  const declaredHeight = useMemo(
+    () => v2 === undefined
+      ? MANAGED_CHART_HEIGHT
+      : convertManagedChartPresentation(chart, result, v2).figure.layout.height ?? MANAGED_CHART_HEIGHT,
     [chart, result, v2],
+  )
+  const [host, setHost] = useState<HTMLDivElement | null>(null)
+  const measured = useLogicalViewport(host, enabledViewport, declaredHeight)
+  const input = useMemo(
+    () => v2 === undefined || measured === null ? v2 : { ...v2, viewport: measured },
+    [v2, measured],
+  )
+  const presentation = useMemo(
+    () => convertManagedChartPresentation(chart, result, input),
+    [chart, result, input],
   )
   const message = stateMessage(presentation.state)
   const drawable = isManagedChartDrawable(presentation.state)
@@ -116,7 +170,11 @@ export function ManagedChartRenderer({
           {message}
         </Box>
       )}
-      {(!v2 || drawable) && <Box data-testid={`managed-chart-plot-${chart.id}`} sx={{ width: '100%', height: presentation.figure.layout.height ?? MANAGED_CHART_HEIGHT }}>
+      {(!v2 || drawable) && <Box
+        ref={setHost}
+        data-testid={`managed-chart-plot-${chart.id}`}
+        sx={{ width: '100%', height: presentation.figure.layout.height ?? MANAGED_CHART_HEIGHT }}
+      >
         <PlotlyChart
           data={presentation.figure.data}
           layout={showTitle ? presentation.figure.layout : { ...presentation.figure.layout, title: { text: '' } }}

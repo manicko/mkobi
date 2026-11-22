@@ -647,6 +647,7 @@ function figureFor(
   paletteId: ChartPaletteId,
   dimensionMode: DashboardQueryDimensionMode,
   figureType: ManagedFigureTypography,
+  viewport: ManagedExportViewport,
 ): ManagedChartFigure | null {
   const result: ChartResult | undefined = snapshot.results[position.chartId]
   const definition = chartDefinitionOf(binding, position.chartId)
@@ -656,7 +657,11 @@ function figureFor(
   // measure's display label (never the measure id). A snapshot without labels
   // keeps a valid figure with the unit standing alone.
   const measureLabel = snapshot.metadata.labels?.measure ?? null
-  return convertManagedChartPresentation(definition, result, { paletteId, dimensionMode, measureLabel }, figureType).figure
+  // The logical viewport of the render request, before the adapter applies its
+  // scale: geometry is planned in logical pixels, never device pixels.
+  return convertManagedChartPresentation(
+    definition, result, { paletteId, dimensionMode, measureLabel, viewport }, figureType,
+  ).figure
 }
 
 // ---------------------------------------------------------------------------
@@ -893,7 +898,7 @@ async function runPng(context: JobContext): Promise<ManagedExportCommandResult> 
   const position = input.chartId ? snapshot.positions.find((entry) => entry.chartId === input.chartId) : undefined
   if (!position) return jobRefusal('unknown_target')
   const figure = figureFor(
-    context.binding, snapshot, position, context.paletteId, context.dimensionMode, figureTypeFor(context.kind),
+    context.binding, snapshot, position, context.paletteId, context.dimensionMode, figureTypeFor(context.kind), input.viewport,
   )
   if (!figure) return jobRefusal('not_drawable')
 
@@ -932,7 +937,7 @@ async function runPdf(context: JobContext): Promise<ManagedExportCommandResult> 
     const stopped = boundary(context, { stage: 'render', figureIndex })
     if (stopped) return stopped
     const figure = figureFor(
-      context.binding, context.snapshot, position, context.paletteId, context.dimensionMode, figureTypeFor(context.kind),
+      context.binding, context.snapshot, position, context.paletteId, context.dimensionMode, figureTypeFor(context.kind), context.input.viewport,
     )
     if (!figure) continue
     const rendered = await renderImage(context, figure, position.chartId, figureIndex)

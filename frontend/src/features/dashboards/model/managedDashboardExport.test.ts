@@ -317,6 +317,10 @@ describe('exportManagedChartPng', { timeout: SUITE_TIMEOUT_MS }, () => {
     // The explicit logical size belongs to the request; the adapter applies it
     // to the figure it renders (007), so the figure itself carries the palette.
     expect(request.figure.layout).toMatchObject({ paper_bgcolor: '#ffffff' })
+    // Task 162: the same logical viewport reaches the figure builder before the
+    // adapter's ×2 scale, and never a device pixel ratio.
+    expect(request.figure.layout.width).toBe(VIEWPORT.width)
+    expect(request.figure.layout.height).toBe(VIEWPORT.height)
     expect(request.figure.data.length).toBeGreaterThan(0)
 
     h.renderDeferreds[0].resolve(PNG_URL)
