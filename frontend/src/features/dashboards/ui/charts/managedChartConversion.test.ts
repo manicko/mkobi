@@ -997,7 +997,121 @@ interface MarginContract {
   l?: number
   r?: number
   b?: number
+  t?: number
 }
+
+/**
+ * Task 160: the right legend must fit without internal scrolling, and paired
+ * horizontal structure charts must share one gutter/wrap policy and pitch.
+ *
+ * These cases assert the reservation POLICY and the HEIGHT MATH only. They never
+ * read a legend anchor or orientation: Plotly coerces the requested anchors at
+ * runtime, so only rendered boxes (Codex) can prove the visible outcome.
+ */
+describe('bounded content-aware legends and aligned paired rows (task 160)', () => {
+  /** The documented technical ceiling for a right-legend reservation. */
+  const MAX_LEGEND_HEIGHT_PX = 1200
+
+  /** The per-line legend row pitch the figure reserves at the given typography. */
+  function legendPitch(axisPx: number): number {
+    return Math.round(axisPx * 1.9)
+  }
+
+  function wideLegendBrand(id: string): GroupIdentity {
+    return { kind: 'brand', id: brandGroupId(id), value: id, label: LONG_BRAND.label }
+  }
+
+  /** Eight entities whose names wrap over several lines at the shared 25-character width. */
+  function longLegendGroups(): GroupIdentity[] {
+    return Array.from({ length: 8 }, (_, index): GroupIdentity => ({
+      kind: 'brand',
+      id: brandGroupId(`long-${index}`),
+      value: String(index),
+      label: `Синтетический бренд с очень длинным названием номер ${index} для проверки легенды`,
+    }))
+  }
+
+  function longLegendFixture(groups: GroupIdentity[]): ChartResult {
+    return result({
+      groups,
+      rows: groups.map((group, index) => row({ year: 2024, group: group.id }, { value: known(index + 1) })),
+    })
+  }
+
+  function legendLineCount(data: readonly { name?: string }[]): number {
+    return data.reduce((total, trace) => total + linesOf(trace.name ?? '').length, 0)
+  }
+
+  it('reserves a larger height than the trace-count-only rule did for a long multi-line legend', () => {
+    const groups = longLegendGroups()
+    const figure = convertManagedChart(chart(), longLegendFixture(groups), v2)
+    const lines = legendLineCount(figure.data)
+    const height = figure.layout.height ?? 0
+
+    // The case is genuinely multi-line: far more legend lines than traces.
+    expect(lines).toBeGreaterThanOrEqual(groups.length * 2)
+    // The pre-task rule reserved 80 + traces * 19, ignoring the wrap.
+    expect(height).toBeGreaterThan(Math.max(350, 80 + groups.length * 19))
+    // And the new floor is honoured for the actual wrapped line count.
+    expect(height).toBeGreaterThanOrEqual(80 + lines * legendPitch(MANAGED_SCREEN_FIGURE_TYPE.axisPx))
+  })
+
+  it('keeps the base height for short legends and only ever grows for wrapped ones', () => {
+    const short = convertManagedChart(chart(), longLegendFixture([BRAND_A, BRAND_B]), v2).layout.height ?? 0
+    const wrapped = convertManagedChart(chart(), longLegendFixture([wideLegendBrand('wide')]), v2).layout.height ?? 0
+    const more = convertManagedChart(chart(), longLegendFixture([wideLegendBrand('wide'), wideLegendBrand('wide-2')]), v2).layout.height ?? 0
+    const many = convertManagedChart(chart(), longLegendFixture(longLegendGroups()), v2).layout.height ?? 0
+    expect(short).toBe(350)
+    // The reservation is a floor: a few wrapped lines still fit under the 350 px base.
+    expect(wrapped).toBe(short)
+    expect(more).toBeGreaterThanOrEqual(wrapped)
+    // Past the floor it grows with the wrapped lines; it never shrinks.
+    expect(many).toBeGreaterThan(short)
+  })
+
+  it('reserves from the wrapped names at each typography and stays inside the ceiling', () => {
+    const fixture = longLegendFixture(longLegendGroups())
+    const screen = convertManagedChartPresentation(chart(), fixture, v2).figure
+    const pdf = convertManagedChartPresentation(chart(), fixture, v2, MANAGED_PDF_FIGURE_TYPE).figure
+
+    // Larger text reserves more height for the same wrapped names.
+    expect(pdf.layout.height ?? 0).toBeGreaterThan(screen.layout.height ?? 0)
+    expect(screen.layout.height ?? 0).toBeGreaterThanOrEqual(
+      80 + legendLineCount(screen.data) * legendPitch(MANAGED_SCREEN_FIGURE_TYPE.axisPx))
+    expect(pdf.layout.height ?? 0).toBeGreaterThanOrEqual(
+      80 + legendLineCount(pdf.data) * legendPitch(MANAGED_PDF_FIGURE_TYPE.axisPx))
+    // A technical ceiling applies instead of an unbounded height.
+    expect(Math.max(screen.layout.height ?? 0, pdf.layout.height ?? 0)).toBeLessThanOrEqual(MAX_LEGEND_HEIGHT_PX)
+  })
+
+  it('gives the paired horizontal structure charts one gutter, wrap policy and row pitch', () => {
+    const groups = longLegendGroups().slice(0, 6)
+    const rows = groups.map((group) => row({ group: group.id, segment: 'A' }, { value: known(1), share: known(1) }))
+    const definition = { period: 'profile_year' as const, denominator: 'display_group' as const, segment_field: 'ad_type', segment_labels: 'percent' as const, orientation: 'h' as const }
+    const share = convertManagedChart(chart({ ...definition, kind: 'share_bar' }), result({ groups, rows }), v2)
+    const stack = convertManagedChart(chart({ ...definition, kind: 'stacked_bar' }), result({ groups, rows }), v2)
+    const ticks = (figure: ReturnType<typeof convertManagedChart>) => (figure.layout.yaxis as AxisContract).ticktext ?? []
+
+    // One wrap policy: identical wrapped group labels.
+    expect(ticks(share)).toEqual(ticks(stack))
+    // One gutter and one pitch: equal left margin, top margin and height.
+    expect((share.layout.margin as MarginContract).l).toBe((stack.layout.margin as MarginContract).l)
+    expect((share.layout.margin as MarginContract).t).toBe((stack.layout.margin as MarginContract).t)
+    expect(share.layout.height).toBe(stack.layout.height)
+  })
+
+  it('keeps declared legend order, Others and the G05 Av rail while reserving the legend', () => {
+    const figure = convertManagedChart(chart(), longLegendFixture([BRAND_A, BRAND_OTHERS, POOLED]), v2)
+    expect(figure.data.map((trace) => (trace as { name?: string }).name)).toEqual(['A', 'OTHERS', 'Others'])
+    expect(figure.data.map((trace) => (trace as { legendrank?: number }).legendrank)).toEqual([3, 2, 1])
+
+    const rail = convertManagedChart(durationDefinition, durationResult(), v2)
+    expect(rail.layout.annotations).toMatchObject([
+      { x: 1.025, xref: 'paper', y: 0, xanchor: 'left', text: 'Av 17.5 s' },
+    ])
+    expect((rail.layout.margin as MarginContract).r).toBe(96)
+  })
+})
 
 describe('narrow-screen labels — G05 duration tick (task 116)', () => {
   it('wraps the full group tick within the G05 rule and reserves a gutter sized from its longest line', () => {
@@ -1022,13 +1136,15 @@ describe('narrow-screen labels — G05 duration tick (task 116)', () => {
     // The G05 names axis stays a native automargin category axis.
     expect(namesAxis).toMatchObject({ type: 'category', automargin: true })
 
-    // A non-duration profile stack keeps the shared 20 px gutter and the shared wrap.
+    // A non-duration horizontal profile stack now shares the same wrap/gutter
+    // policy (task 160), so a paired share bar lines up with its stack: a
+    // single-character group label still reserves only the shared 20 px floor.
     const share = convertManagedChart(
       chart({ kind: 'share_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'ad_type', segment_labels: 'percent' }),
-      result({ groups: [LONG_BRAND], rows: [row({ group: LONG_BRAND.id, segment: 'A' }, { share: known(1) })] }),
+      result({ groups: [BRAND_B], rows: [row({ group: BRAND_B.id, segment: 'A' }, { share: known(1) })] }),
       v2,
     )
-    expect((share.layout.margin as MarginContract).l).toBe(20)
+    expect((share.layout.margin as MarginContract).l).toBe(25)
   })
 
   it('keeps the right Av rail untouched while reserving the gutter', () => {

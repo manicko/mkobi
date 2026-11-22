@@ -1,0 +1,125 @@
+id: '160'
+title: Keep full legends readable and align paired structure plots
+roadmap_milestone: DV2-3D
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
+source_section: Evidence and findings
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets: [rightLegendHeight, marketStack, comparableBars, profileStack]
+  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+  - path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+description: Full-data right legends scroll instead of showing every item; wrapped horizontal legends and toolbar content compete for space, while G05/G06 use inconsistent group gutters and row origins.
+changes:
+  - Reserve sufficient actual legend area from wrapped names, selected typography and plot geometry. Right legends stay one complete vertical column; horizontal legends wrap only above the plot, without covering bars, titles or the hover toolbar. Grow chart height within existing bounds rather than shrinking fonts or hiding entries.
+  - Use the same group-label wrapping/gutter policy and row pitch for paired horizontal structure charts so corresponding entities align. Preserve G05 absolute bar lengths and Av rail, 100-percent widths on other profiles, declared rank and Others position.
+  - Keep G01/G02/G04 legend top-to-bottom order equal to stack top-to-bottom; keep G03's years above; keep G10 channels in the server-supplied order with the right legend matching the visible layer order. Do not sort/recalculate data in the UI.
+  - Replace inadequate fixed/trace-count-only spacing where needed with a small deterministic geometry calculation. Use actual rendered text/legend bounds for verification because Plotly can coerce requested layout anchors.
+acceptance_criteria:
+  - At 1920 and 1366 all legend items are visible without internal legend scrolling or clipping on the small reference-shaped fixture and captured dense response. Paired rows, full labels and Av values remain readable and aligned.
+  - Screen and PDF typography profiles reserve valid geometry. Existing geometry, ordering and value tests pass; add a long multiline legend case that fails the prior sizing rule. Run focused renderer/conversion tests, lint and build.
+  - Codex inspects actual Plotly legend and bar rectangles and exported images; no source orientation/height assertion substitutes for visual acceptance. Respect technical ceilings with explicit refusal rather than a product population cap.
+verification_owner: Codex
+coordination: You are not alone. Own bar-family geometry only; preserve 155/159/161 scatter/style changes and coordinate sequential edits to the shared figure file.
+
+implementation_evidence:
+  baseline_revision: e43dae88
+  completed: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  reservation_formula: |
+    rightLegendHeight(traces, minimum, type) =
+      min(MAX_LEGEND_HEIGHT_PX,
+          max(minimum,
+              LEGEND_BASE_HEIGHT_PX + lines * pitch(type)))
+    where
+      lines   = sum over traces of the number of `<br>`-split lines of its name
+                (so a wrapped long name counts once per rendered row, not once
+                per trace);
+      pitch   = round(axisPx * LEGEND_LINE_PITCH_EM), LEGEND_LINE_PITCH_EM = 1.9
+                (12 px -> 23, 17 px -> 32), so the reservation follows the
+                selected typography instead of the old fixed 19 px;
+      LEGEND_BASE_HEIGHT_PX = 80 (the legend container's own room above row 1);
+      MAX_LEGEND_HEIGHT_PX  = 1200 (a documented technical ceiling, not a
+                product population cap: the height stops there and the figure
+                refuses to grow further).
+    The reservation only ever grows: minimum floors (350 / 400 / 420) are kept,
+    no entry is hidden and no font is shrunk. It is computed from the plot's own
+    wrapped names, so the plot geometry is untouched and only the figure height
+    grows. Both call sites (marketStack right legend, profileStack vertical
+    legend) now pass their typography.
+  paired_row_alignment: |
+    One geometry policy for horizontal structure charts (profileStack):
+      - wrap: every horizontal chart uses categoricalAxis with the shared
+        DEFAULT_LABEL_WIDTH (the G05 duration column wraps at G05_LINE_LENGTH,
+        through the same function, so its narrower column is the same rule);
+      - gutter: horizontalLabelGutter(ticktext, type) replaces the
+        duration-only durationGutter and is applied to every horizontal chart,
+        so a paired share bar and stack reserve the same left margin from the
+        widest wrapped line;
+      - pitch: horizontalPlotHeight(rows, topMargin) applies one
+        HORIZONTAL_ROW_PITCH_PX = 24 (floored at 360) for every horizontal
+        chart, so paired plots place corresponding entities at the same
+        offsets, and the shared topMargin keeps the same origin.
+    Vertical profile stacks still use the legend reservation above.
+  not_asserted: >-
+    No test asserts a legend orientation or anchor. Plotly coerces the requested
+    TOP_LEGEND/RIGHT_LEGEND anchors at runtime, so only rendered boxes (Codex)
+    can prove the visible outcome. Tests cover the height math, the paired-pitch
+    and gutter equality, the technical ceiling and the preserved orders.
+  files:
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+  preserved:
+    - legend order (declared rank; G01/G02/G04 top-to-bottom = stack order;
+      G03 years above; G10 channels in server order with the reversed legend)
+    - Others and the neutral pooled grey
+    - the G05 Av rail (x 1.025, margin.r 96), absolute G05 bar lengths and
+      100-percent widths on the other profiles
+    - plot widths (only the horizontal left gutter is now shared) and all
+      other charts; captions, markers and bar colours untouched
+  pre_fix_failure: |
+    The new cases were run first against the fixed-rule code. Three failed for
+    the intended reasons:
+      - "reserves a larger height than the trace-count-only rule" ->
+        `expected 1600 to be greater than or equal to 1920`: the old
+        `80 + traces * 19` reserved 1600 px while the wrapped lines need 1920.
+      - "only ever grows" -> `expected 350 to be greater than 350`: a long
+        wrapped name reserved nothing beyond the base.
+      - "reserves from the wrapped names at each typography" ->
+        `expected 1600 to be greater than 1600`: the PDF's larger text got the
+        same reservation as the screen.
+      - the paired-row case already passed at first (both members used the same
+        height formula); it was tightened to also assert the shared gutter, and
+        the existing G05 test was corrected deliberately: a non-duration
+        horizontal stack now shares the gutter policy, so its long label no
+        longer keeps the 20 px floor.
+  checks:
+    - command: npm run test -- --run src/features/dashboards/ui/charts/managedChartConversion.test.ts (frontend/)
+      status: passed
+      detail: 1 file, 79 tests passed.
+    - command: npm run test -- --run src/features/dashboards/ui/charts
+      status: passed
+      detail: 7 files, 180 tests passed (conversion, export renderer, both renderers, Plotly, table, chart states).
+    - command: npm run test -- --run src/features/dashboards/model
+      status: passed
+      detail: 9 files, 189 tests passed (export, deadlines, snapshot, PDF plan).
+    - command: npm run test (frontend/)
+      status: passed
+      detail: 78 files, 1403 tests passed.
+    - command: npm run lint (frontend/)
+      status: passed
+      detail: eslint . -> no errors, no warnings.
+    - command: npm run build (frontend/)
+      status: passed
+      detail: tsc -b && vite build -> built successfully.
+  codex_owned_visual_acceptance:
+    - Inspect the actual rendered Plotly legend boxes and bar rectangles: no
+      internal legend scrollbar or clipping, every entry visible, on the small
+      reference-shaped fixture and the captured dense response.
+    - Paired G05/G06 (and the G01/G02 pair) rows aligned: corresponding entities
+      on the same baseline, equal left gutter and pitch.
+    - 1920, 1366 and 390 viewports, screen and PDF profiles, plus exported
+      PNG/PDF images. Source anchors are explicitly not evidence.

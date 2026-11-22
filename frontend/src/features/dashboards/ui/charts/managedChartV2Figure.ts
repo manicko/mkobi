@@ -187,16 +187,40 @@ function entityHoverLabel(group: GroupIdentity | undefined, id: string): string 
 }
 
 /**
+ * The row pitch of one legend entry line, as a multiple of the axis font size.
+ *
+ * A vertical legend stacks one row per (possibly wrapped) entry line, separated
+ * from its neighbour by the swatch gap, so the pitch has to scale with the
+ * selected typography rather than a fixed 19 px.
+ */
+const LEGEND_LINE_PITCH_EM = 1.9
+
+/** The room the legend container itself takes above its first row, in logical pixels. */
+const LEGEND_BASE_HEIGHT_PX = 80
+
+/**
+ * The documented technical ceiling for a reserved legend height.
+ *
+ * A dense response that would need more is a technical limit of the figure, not
+ * a product population cap: the height grows to the ceiling and stops there.
+ */
+export const MAX_LEGEND_HEIGHT_PX = 1200
+
+/**
  * The minimum right-legend height, in logical pixels.
  *
- * Deliberately independent of the typography profile: the legend is laid out by
- * the figure's own margins, and changing it with the text size would move the
- * PDF figure's height away from the one 009 measured (task 038 keeps the two
- * profiles identical apart from their four text sizes).
+ * Content-aware: every entry line — including each `<br>` wrap of a long name
+ * — takes one row of the selected typography's pitch, above the container's own
+ * base height. The reservation only ever grows, never hides an entry or shrinks
+ * a font, and stops at the documented ceiling. It is independent of the plot
+ * geometry by design, so the plot keeps its own height and the figure grows.
  */
-function rightLegendHeight(traces: readonly PlotTrace[], minimum: number): number {
+function rightLegendHeight(
+  traces: readonly PlotTrace[], minimum: number, type: ManagedFigureTypography,
+): number {
   const lines = traces.reduce((total, trace) => total + (trace.name?.split('<br>').length ?? 1), 0)
-  return Math.max(minimum, 80 + lines * 19)
+  const pitch = Math.round(themeOf(type).plotFont.size * LEGEND_LINE_PITCH_EM)
+  return Math.min(MAX_LEGEND_HEIGHT_PX, Math.max(minimum, LEGEND_BASE_HEIGHT_PX + lines * pitch))
 }
 
 function valueText(typed: TypedValue | undefined): string {
@@ -320,7 +344,7 @@ function marketStack(
   }
 
   return figure(chart, traces, {
-    height: rightLegendHeight(traces, weekly ? 420 : 350), barmode: 'stack', bargap: weekly ? 0.06 : 0.2,
+    height: rightLegendHeight(traces, weekly ? 420 : 350, type), barmode: 'stack', bargap: weekly ? 0.06 : 0.2,
     showlegend: true, legend: { ...theme.rightLegend, font: { ...theme.plotFont } }, xaxis: categoricalAxis(categories, undefined, type),
     yaxis: { ...hiddenValueAxis, ...(share ? { range: [0, 100] } : {}) },
     annotations: chart.show_totals ? stackTotals(result, categories, categoryFor, type) : [],
@@ -377,8 +401,25 @@ function durationRail(result: ChartResult, ids: readonly string[], type: Managed
  * accepts a shorter bar at a fixed SVG width (task 116 D1). Sized from the
  * widest wrapped line, which therefore stays inside its SVG at 390 px.
  */
-function durationGutter(ticktext: readonly string[], type: ManagedFigureTypography): number {
+/**
+ * The one geometry policy for a horizontal chart's group labels (task 160).
+ *
+ * A paired share/stack pair must line up: both members wrap the group names
+ * with the same rule, reserve the same left gutter from the widest wrapped line
+ * plus the documented breathing room (never below the shared 20 px floor), and
+ * place rows on the same pitch. The G05 duration column wraps narrower, so it
+ * narrows through the same formula rather than a second rule.
+ */
+const HORIZONTAL_ROW_PITCH_PX = 24
+
+/** The reserved left gutter: the widest wrapped group line, plus breathing room. */
+function horizontalLabelGutter(ticktext: readonly string[], type: ManagedFigureTypography): number {
   return ticktext.reduce((widest, line) => Math.max(widest, estimatedLineWidth(line, type) + GUTTER_ROOM_PX), 20)
+}
+
+/** The height of a horizontal structure plot: the shared top band, then one row per group. */
+function horizontalPlotHeight(rows: number, topMargin: number): number {
+  return Math.max(360, topMargin + 64 + rows * HORIZONTAL_ROW_PITCH_PX)
 }
 
 function profileStack(
@@ -414,14 +455,14 @@ function profileStack(
     : { tickformat: '~s', showgrid: false, zeroline: false }
   const topMargin = horizontal ? Math.max(76, 50 + traces.length * 6) : 48
   return figure(chart, traces, {
-    height: horizontal ? Math.max(360, topMargin + 64 + ids.length * 24) : rightLegendHeight(traces, 400),
+    height: horizontal ? horizontalPlotHeight(ids.length, topMargin) : rightLegendHeight(traces, 400, type),
     barmode: 'stack', showlegend: true, legend: { ...(horizontal ? theme.topLegend : theme.rightLegend), font: { ...theme.plotFont } },
     xaxis: horizontal ? valueAxis : namesAxis,
     yaxis: horizontal ? { ...namesAxis, autorange: 'reversed' } : { ...valueAxis, visible: false },
     annotations: chart.show_duration_average ? durationRail(result, ids, type) : [],
     margin: {
       t: topMargin, r: chart.show_duration_average ? 96 : 20, b: 54,
-      l: duration ? durationGutter(namesAxis.ticktext ?? [], type) : 20,
+      l: horizontal ? horizontalLabelGutter(namesAxis.ticktext ?? [], type) : 20,
     },
   }, type)
 }
