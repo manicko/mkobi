@@ -123,3 +123,52 @@ implementation_evidence:
       on the same baseline, equal left gutter and pitch.
     - 1920, 1366 and 390 viewports, screen and PDF profiles, plus exported
       PNG/PDF images. Source anchors are explicitly not evidence.
+
+validator_followup:
+  source: .ai/tmp/validate-155-161.md
+  date: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  finding: V4
+  option_chosen: A
+  resolution: |
+    A horizontal legend above the plot IS configured in production
+    (`TOP_LEGEND`, `orientation: 'h'`, y 1.02) by two charts: `comparableBars`
+    (the G03 year legend, fixed `margin.t: 76`) and `profileStack`'s horizontal
+    branch (G05/G06/G08/G10 segment legend, `max(76, 50 + n*6)`), so option B was
+    not applicable and the missing half is now implemented.
+    New `topLegendMargin(traces, minimum, type)` applies the same lines/pitch
+    rule as `rightLegendHeight`, upward:
+      t = min(1200, max(minimum, round(80 / 2) + lines x round(axisPx x 1.9)))
+    `lines` counts every `<br>`-wrapped entry line, so a long set of names grows
+    the band instead of being clipped or competing with the modebar. It is
+    grow-only (`max` with the chart's own minimum) and stops at the same
+    documented ceiling. The reserved band is real space: both charts add the
+    same growth to their figure height (`horizontalPlotHeight(...) + (t - 48)`,
+    `370 + (t - 76)`), so the plot keeps its drawing area and nothing is
+    squeezed or hidden.
+  preserved:
+    - the right (vertical) legend reservation from the base task
+    - the shared horizontal wrap/gutter/row-pitch policy and paired-row alignment
+    - legend order, Others, the G05 Av rail and plot widths
+  pre_fix_failure: |
+    "reserves a top band from the wrapped legend lines instead of a fixed guess"
+    failed against the fixed rule: `AssertionError: expected 122 to be greater
+    than or equal to 674` — the 12 long segment names wrap to 24 legend lines,
+    needing 40 + 24 x 23 = 592 px, while `max(76, 50 + 12 x 6) = 122` was
+    reserved. It passes with the reservation (592 px, height 588).
+  tests:
+    - "reserves a top band from the wrapped legend lines instead of a fixed guess"
+      asserts `margin.t === max(76, 50 + traces x 6, 40 + lines x pitch)` and a
+      grown figure height.
+    - "keeps a short top legend at the existing minimum band" asserts the
+      grow-only floor for a single-line legend.
+  results:
+    conversion_suite: 87 tests passed
+    chart_suites: 8 files, 201 tests passed
+    full_suite: 81 files, 1445 tests passed
+    lint: eslint . -> clean
+    build: tsc -b && vite build -> built successfully
+  codex_owned_visual_acceptance:
+    - Confirm in rendered Plotly boxes that a long G05/G10 segment legend sits
+      fully above the plot with no modebar overlap and no hidden entry, and that
+      the plot area is not squeezed; unchanged for short legends.

@@ -253,6 +253,24 @@ function rightLegendHeight(
   return Math.min(MAX_LEGEND_HEIGHT_PX, Math.max(minimum, LEGEND_BASE_HEIGHT_PX + lines * pitch))
 }
 
+/**
+ * The top margin for a horizontal legend above the plot, in logical pixels.
+ *
+ * A horizontal legend wraps entry by entry across the plot width, so a long set
+ * of names needs one row of the selected typography's pitch per wrapped line —
+ * the same lines/pitch rule as {@link rightLegendHeight}, applied upward. It is
+ * grow-only (`max` with the chart's own minimum band) and stops at the same
+ * documented ceiling, so the legend never competes with the modebar and no entry
+ * is hidden. The caller adds the same growth to the figure height, so the plot
+ * keeps its drawing area instead of being squeezed.
+ */
+function topLegendMargin(
+  traces: readonly PlotTrace[], minimum: number, type: ManagedFigureTypography,
+): number {
+  const lines = traces.reduce((total, trace) => total + (trace.name?.split('<br>').length ?? 1), 0)
+  const pitch = Math.round(themeOf(type).plotFont.size * LEGEND_LINE_PITCH_EM)
+  return Math.min(MAX_LEGEND_HEIGHT_PX, Math.max(minimum, Math.round(LEGEND_BASE_HEIGHT_PX / 2) + lines * pitch))
+}
 function valueText(typed: TypedValue | undefined): string {
   const value = numericValue(typed)
   if (value !== null) return String(value)
@@ -398,9 +416,11 @@ function comparableBars(
     verticalText: true, legendRank: index, offsetGroup: year,
   }, type))
   return figure(chart, traces, {
-    height: 370, barmode: 'group', showlegend: true, legend: { ...theme.topLegend, font: { ...theme.plotFont } },
+    // Same wrapped top-legend reservation, then the matching height growth.
+    height: 370 + (topLegendMargin(traces, 76, type) - 76),
+    barmode: 'group', showlegend: true, legend: { ...theme.topLegend, font: { ...theme.plotFont } },
     xaxis: categoricalAxis(ids, result.groups.map(entityLabel), type), yaxis: { ...hiddenValueAxis },
-    margin: { t: 76, r: 22, b: 58, l: 20 },
+    margin: { t: topLegendMargin(traces, 76, type), r: 22, b: 58, l: 20 },
   }, type, input, options)
 }
 
@@ -486,9 +506,15 @@ function profileStack(
   const valueAxis: Partial<Axis> = share
     ? { ticksuffix: '%', range: [0, 100], showgrid: false, zeroline: false }
     : { tickformat: '~s', showgrid: false, zeroline: false }
-  const topMargin = horizontal ? Math.max(76, 50 + traces.length * 6) : 48
+  // A horizontal legend sits above the plot and wraps entry by entry, so its band
+  // is reserved from the wrapped lines at the selected typography.
+  const topMargin = horizontal ? topLegendMargin(traces, Math.max(76, 50 + traces.length * 6), type) : 48
   return figure(chart, traces, {
-    height: horizontal ? horizontalPlotHeight(ids.length, topMargin) : rightLegendHeight(traces, 400, type),
+    height: horizontal
+      // The reserved band is real space: the height grows with it, so the plot
+      // keeps its own rows and nothing is squeezed or hidden.
+      ? horizontalPlotHeight(ids.length, topMargin) + (topMargin - 48)
+      : rightLegendHeight(traces, 400, type),
     barmode: 'stack', showlegend: true, legend: { ...(horizontal ? theme.topLegend : theme.rightLegend), font: { ...theme.plotFont } },
     xaxis: horizontal ? valueAxis : namesAxis,
     yaxis: horizontal ? { ...namesAxis, autorange: 'reversed' } : { ...valueAxis, visible: false },

@@ -1940,3 +1940,53 @@ describe('G11 label layout limit (task 163)', () => {
     expect(stateMessage({ kind: 'label_layout_limit' })).not.toBe(stateMessage({ kind: 'output_limit', trueRowCount: 3 }))
   })
 })
+
+describe('wrapped top legend reservation (task 160 V4)', () => {
+  /** Many long segment names: the top legend wraps over several rows. */
+  function wrappedTopLegendResult(): ChartResult {
+    const segments = Array.from({ length: 12 }, (_, index) => `Segment with a long descriptive name ${index}`)
+    const groups = Array.from({ length: 3 }, (_, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId(`top-${index}`), value: String(index), label: `Brand ${index}`,
+    }))
+    return result({
+      groups,
+      rows: groups.flatMap((group) => segments.map((segment) => row(
+        { group: group.id, segment }, { value: known(10), share: known(1 / segments.length) },
+      ))),
+    })
+  }
+
+  const definition = {
+    code: 'G05', kind: 'stacked_bar' as const, orientation: 'h' as const, period: 'profile_year' as const,
+    denominator: 'display_group' as const, segment_field: 'ad_type', segment_labels: 'percent' as const,
+  }
+
+  it('reserves a top band from the wrapped legend lines instead of a fixed guess', () => {
+    const figure = convertManagedChart(chart(definition), wrappedTopLegendResult(), v2)
+    const lines = figure.data.reduce((total, trace) => total + linesOf((trace as { name?: string }).name ?? '').length, 0)
+    const chartHeight = figure.layout.height ?? 0
+    // With enough rows the old fixed `max(76, 50 + n * 6)` cannot hold the wrapped
+    // legend, so the reservation must grow with the lines at the type pitch.
+    const pitch = Math.round(MANAGED_SCREEN_FIGURE_TYPE.axisPx * 1.9)
+    expect(lines).toBeGreaterThan(12)
+    // The same lines/pitch rule as the right legend, kept grow-only above the
+    // chart's own minimum band: a 40 px base plus one pitch per wrapped line.
+    expect((figure.layout.margin as { t?: number }).t)
+      .toBe(Math.max(76, 50 + figure.data.length * 6, 40 + lines * pitch))
+    // The extra reservation is real space, not a shrink of the plot: the height grows.
+    expect(chartHeight).toBeGreaterThan(360)
+  })
+
+  it('keeps a short top legend at the existing minimum band', () => {
+    const short = result({
+      groups: [BRAND_A, BRAND_B],
+      rows: [row({ group: BRAND_A.id, segment: 'A' }, { value: known(10), share: known(0.5) }),
+        row({ group: BRAND_B.id, segment: 'B' }, { value: known(10), share: known(0.5) })],
+    })
+    const figure = convertManagedChart(chart(definition), short, v2)
+    // One line per entry fits the base band, so the chart minimum stands.
+    const lines = figure.data.reduce((total, trace) => total + linesOf((trace as { name?: string }).name ?? '').length, 0)
+    const pitch = Math.round(MANAGED_SCREEN_FIGURE_TYPE.axisPx * 1.9)
+    expect((figure.layout.margin as { t?: number }).t).toBe(Math.max(76, 40 + lines * pitch))
+  })
+})
