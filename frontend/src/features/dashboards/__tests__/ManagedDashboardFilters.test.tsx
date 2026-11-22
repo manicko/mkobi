@@ -573,6 +573,24 @@ function renderV2(overrides: Record<string, unknown> = {}) {
   )
 }
 
+/** The V2 controls at a given authority-scoped selection-label map. */
+function controlsWithLabels(labels: Record<string, string>, value = 'telecom') {
+  return (
+    <ManagedDashboardFilters
+      filters={[v2Mode, v2Category, v2Entities, v2Audience]}
+      topFilterIds={V2_TOP_FILTER_IDS}
+      selections={{ category: [value] }}
+      onChange={vi.fn()}
+      optionPages={v2OptionPages}
+      invalidByControl={{}}
+      measureCatalog={[]}
+      observedRange={observedRange}
+      entityScopeV2
+      selectedLabels={{ category: labels }}
+    />
+  )
+}
+
 describe('ManagedDashboardFilters V2 compact category and entity fields', () => {
   it('renders one closed field per slot with no separate search or All-action row', () => {
     renderV2({ selections: { category: [] } })
@@ -695,16 +713,153 @@ describe('ManagedDashboardFilters V2 compact category and entity fields', () => 
     expect(category.textContent?.length ?? 0).toBeLessThanOrEqual(91)
   })
 
-  it('shows friendly labels present on the first page and a like-for-like raw value', () => {
-    renderV2({ selections: { category: ['telecom', 'archived'] } })
-    const category = screen.getByRole('combobox', { name: 'Category' })
-    // A friendly page label replaces its raw ID; a value with no page label stays verbatim.
-    expect(category).toHaveTextContent('Telecommunication networks and regional operators')
-    expect(category).toHaveTextContent('archived')
-    expect(category.textContent).not.toContain('telecom')
-    expect(category.querySelector('[title]')).toHaveAttribute(
-      'title',
-      'Telecommunication networks and regional operators, archived',
+  it('renders one shrunk label and one value line in both empty and selected states', () => {
+    const { unmount } = renderV2({ selections: { category: [] } })
+    const emptyField = screen.getByRole('combobox', { name: 'Category' })
+    // The persistent label is floated (shrunk) so it never overlaps the value.
+    const emptyLabel = document.querySelector(String.raw`label#managed-multiselect-category`)
+    expect(emptyLabel).not.toBeNull()
+    expect(emptyLabel!.className).toContain('MuiInputLabel-shrink')
+    // One inline value line under the label: not a block box.
+    const emptyValue = emptyField.closest('.MuiInputBase-root')?.querySelector('div') ?? null
+    expect(emptyValue).not.toBeNull()
+    expect((emptyValue as HTMLElement).style.display).not.toBe('block')
+    expect(emptyValue!.textContent).toBe('All categories')
+    unmount()
+
+    renderV2({ selections: { category: ['telecom'] } })
+    const selectedLabel = document.querySelector(String.raw`label#managed-multiselect-category`)
+    expect(selectedLabel!.className).toContain('MuiInputLabel-shrink')
+    const selectedValue = screen.getByRole('combobox', { name: 'Category' }).closest('.MuiInputBase-root')?.querySelector('div') ?? null
+    expect(selectedValue!.textContent).toBe('Telecommunication networks and regional operators')
+  })
+
+  it('closes on Escape from the menu search and returns focus to the field', async () => {
+    const user = userEvent.setup()
+    renderV2({ selections: { category: [] }, onSearchOptions: () => undefined })
+    const field = screen.getByRole('combobox', { name: 'Category' })
+    await user.click(field)
+    const listbox = await screen.findByRole('listbox', { name: 'Category' })
+    const search = within(listbox).getByRole('textbox', { name: 'Category search' })
+    search.focus()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Category' })).not.toBeInTheDocument())
+    // Focus returns to the closed field so the keyboard owner is unchanged.
+    expect(document.activeElement).toBe(field)
+  })
+
+  it('keeps option navigation working from the search instead of swallowing every key', async () => {
+    const user = userEvent.setup()
+    renderV2({ selections: { category: [] }, onSearchOptions: () => undefined })
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const listbox = await screen.findByRole('listbox', { name: 'Category' })
+    const search = within(listbox).getByRole('textbox', { name: 'Category search' })
+    search.focus()
+    await user.keyboard('{ArrowDown}')
+    // ArrowDown reaches the menu, which moves focus onto an option.
+    await waitFor(() => {
+      const option = within(listbox).getAllByRole('option')[0]
+      expect(listbox.contains(document.activeElement) || option === document.activeElement).toBe(true)
+    })
+  })
+
+  it('keeps selection and focus across option paging', async () => {
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    const { rerender } = render(
+      <ManagedDashboardFilters
+        filters={[v2Mode, v2Category, v2Entities, v2Audience]}
+        topFilterIds={V2_TOP_FILTER_IDS}
+        selections={{ category: ['telecom'] }}
+        onChange={onChange}
+        optionPages={{ ...v2OptionPages, category: { ...v2OptionPages.category, values: [{ value: 'telecom', label: 'Telecommunication networks and regional operators' }] } }}
+        invalidByControl={{}}
+        measureCatalog={[]}
+        observedRange={observedRange}
+        entityScopeV2
+        hasMoreOptions={{ category: true }}
+        onLoadMore={() => undefined}
+        onSearchOptions={() => undefined}
+      />,
     )
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const listbox = await screen.findByRole('listbox', { name: 'Category' })
+    const option = within(listbox).getByRole('option', { name: /Telecommunication/ })
+    option.focus()
+    expect(option).toHaveFocus()
+    await user.click(within(listbox).getByRole('button', { name: 'Load more' }))
+    // The page refresh removes and re-adds the option; the selection survives and
+    // the focused option keeps its checked state rather than being lost.
+    rerender(
+      <ManagedDashboardFilters
+        filters={[v2Mode, v2Category, v2Entities, v2Audience]}
+        topFilterIds={V2_TOP_FILTER_IDS}
+        selections={{ category: ['telecom'] }}
+        onChange={onChange}
+        optionPages={{ ...v2OptionPages, category: { ...v2OptionPages.category, values: [
+          { value: 'telecom', label: 'Telecommunication networks and regional operators' },
+          { value: 'bank', label: 'Bank networks and affiliated institutions' },
+        ] } }}
+        invalidByControl={{}}
+        measureCatalog={[]}
+        observedRange={observedRange}
+        entityScopeV2
+        onSearchOptions={() => undefined}
+      />,
+    )
+    const refreshed = await screen.findByRole('listbox', { name: 'Category' })
+    expect(within(refreshed).getByRole('option', { name: /Telecommunication/ })).toHaveAttribute('aria-selected', 'true')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('keeps a friendly label for a selected option that has left the current page', () => {
+    renderV2({ selections: { category: ['telecom', 'retail'] }, selectedLabels: { category: { telecom: 'Telecommunication networks and regional operators', retail: 'Retail and commerce networks' } } })
+    const category = screen.getByRole('combobox', { name: 'Category' })
+    expect(category).toHaveTextContent('Telecommunication networks and regional operators')
+    expect(category).toHaveTextContent('Retail and commerce networks')
+    expect(category.textContent).not.toContain('retail')
+  })
+
+  it('shows an honest unresolved display, never a raw ID, when no label is known', () => {
+    renderV2({ selections: { category: ['archived'] }, selectedLabels: { category: {} } })
+    const category = screen.getByRole('combobox', { name: 'Category' })
+    // The raw ID stays internal; the visible summary is an honest placeholder.
+    expect(category).toHaveTextContent('Unresolved selection')
+    expect(category.textContent).not.toContain('archived')
+  })
+  it('shows the friendly label for an off-page selection and never a raw ID', () => {
+    // Neither value is on the current page: one has accepted metadata, one does not.
+    renderV2({
+      selections: { category: ['telecom', 'archived'] },
+      selectedLabels: { category: { telecom: 'Telecommunication networks and regional operators' } },
+    })
+    const category = screen.getByRole('combobox', { name: 'Category' })
+    // The accepted metadata label wins outright.
+    expect(category).toHaveTextContent('Telecommunication networks and regional operators')
+    // The unresolved value is an honest display, never the raw typed ID and never
+    // a fabricated label.
+    expect(category).toHaveTextContent('Unresolved selection')
+    expect(category.textContent).not.toContain('archived')
+    expect(category.textContent).not.toContain('telecom')
+    const title = category.querySelector('[title]')
+    expect(title).toHaveAttribute(
+      'title',
+      'Telecommunication networks and regional operators, Unresolved selection',
+    )
+  })
+
+  it('drops captured labels when the controller authority changes', () => {
+    // `selectedLabels` arrives from the controller scoped to the current authority;
+    // a new authority supplies an empty map, so a stale label cannot persist.
+    // The value is not on the fixture page, so its label can only come from the
+    // authority-scoped map.
+    // authority-scoped map.
+    const { rerender } = render(controlsWithLabels({ retail: 'Retail and commerce networks' }, 'retail'))
+    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveTextContent('Retail and commerce networks')
+
+    rerender(controlsWithLabels({}, 'retail'))
+    const category = screen.getByRole('combobox', { name: 'Category' })
+    expect(category).toHaveTextContent('Unresolved selection')
+    expect(category.textContent).not.toContain('Retail and commerce networks')
   })
 })

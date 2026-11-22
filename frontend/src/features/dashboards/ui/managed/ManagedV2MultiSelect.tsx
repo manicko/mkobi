@@ -1,5 +1,5 @@
-import { useId, useState } from 'react'
-import type { KeyboardEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
+import type { FocusEvent, KeyboardEvent } from 'react'
 import {
   Box,
   Button,
@@ -27,6 +27,16 @@ const MANAGED_MULTISELECT_SUMMARY_MAX_LENGTH = 90
 
 /** The empty-selection hint when the resource declares no localized label. */
 const DEFAULT_EMPTY_HINT = 'All'
+
+/** The visible text for a selection whose friendly label cannot be resolved. */
+const UNRESOLVED_SELECTION_LABEL = 'Unresolved selection'
+
+/** Keys the search field must let through so MUI's option navigation keeps working. */
+const NAVIGATION_KEYS = new Set([
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'Home', 'End', 'PageUp', 'PageDown', 'Enter', 'Tab',
+])
+
 export interface ManagedV2MultiSelectProps {
   controlId: string
   label: string
@@ -35,6 +45,8 @@ export interface ManagedV2MultiSelectProps {
   options: OptionValue[]
   invalidValues: string[]
   onChange: (value: string[]) => void
+  /** Friendly labels for selected values that are no longer on the current page. */
+  selectedLabels?: Readonly<Record<string, string>>
   /** Server-backed option search; rendered inside the open surface only. */
   search?: { value: string; onChange: (text: string) => void }
   hasMore?: boolean
@@ -46,18 +58,28 @@ export interface ManagedV2MultiSelectProps {
   onClear: () => void
 }
 
-/** The compact closed label: friendly labels for the selected values, bounded at `limit`. */
+/**
+ * The compact closed label: friendly labels for the selected values, bounded at
+ * `limit`.
+ *
+ * A label is resolved from the current page first, then from the caller's
+ * accepted selection labels (which cover options that left the page under the
+ * current authority). A value with neither is shown as an honest placeholder —
+ * never the raw typed id, which stays internal.
+ */
 function managedMultiselectSummary(
   options: readonly OptionValue[],
   values: readonly string[],
   emptyHint: string,
+  selectedLabels: Readonly<Record<string, string>> = {},
   limit: number = MANAGED_MULTISELECT_SUMMARY_MAX_LENGTH,
 ): string {
   if (values.length === 0) {
     return emptyHint
   }
   const labelByValue = new Map(options.map((option) => [option.value, option.label] as const))
-  const labels = values.map((value) => labelByValue.get(value) ?? value)
+  const labels = values.map((value) =>
+    labelByValue.get(value) ?? selectedLabels[value] ?? UNRESOLVED_SELECTION_LABEL)
   const joined = labels.join(', ')
   if (joined.length <= limit) {
     return joined
@@ -76,10 +98,10 @@ function managedMultiselectSummary(
 /**
  * One compact V2 category/entity slot.
  *
- * The closed field is a single small outlined control that shows the resource
- * label and a bounded summary of the selected labels. Search, paging, retry and
- * clear live inside the open selection surface, so the closed state holds no
- * separate search field and no action row.
+ * The closed field is a single small outlined control with a floated label and
+ * one value line (the empty hint or the bounded selected-label summary). Search,
+ * paging, retry and clear live inside the open selection surface, so the closed
+ * state holds no separate search field and no action row.
  *
  * The ancillary rows carry `role="presentation"` so the menu's close-on-focus-out
  * validation never treats them as selectable options.
@@ -92,6 +114,7 @@ export function ManagedV2MultiSelect({
   options,
   invalidValues,
   onChange,
+  selectedLabels = {},
   search,
   hasMore,
   busy,
@@ -109,13 +132,38 @@ export function ManagedV2MultiSelect({
   const listboxId = `managed-multiselect-listbox-${controlId}`
   const emptyLabel = emptyHint ?? DEFAULT_EMPTY_HINT
   const invalid = invalidValues.length > 0
-  const summary = managedMultiselectSummary(options, values, emptyLabel)
+  const summary = managedMultiselectSummary(options, values, emptyLabel, selectedLabels)
   // The full selected labels stay reachable even when the closed summary ellipsizes.
-  const fullText = managedMultiselectSummary(options, values, emptyLabel, Number.MAX_SAFE_INTEGER)
+  const fullText = managedMultiselectSummary(options, values, emptyLabel, selectedLabels, Number.MAX_SAFE_INTEGER)
+  const triggerRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLUListElement>(null)
+  const focusedOptionRef = useRef<Element | null>(null)
+
+  useLayoutEffect(() => {
+    // A context refresh may remove the focused candidate. Keep keyboard events
+    // inside the open menu so navigation does not strand on the document body.
+    const focused = focusedOptionRef.current
+    if (open && focused !== null && !focused.isConnected && listRef.current) listRef.current.focus()
+  }, [options, open])
+
+  const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    // Escape closes the surface and returns focus to the closed field.
+    if (event.key === 'Escape') {
+      event.stopPropagation()
+      setOpen(false)
+      triggerRef.current?.focus()
+      return
+    }
+    // A navigation key reaches the menu so MUI moves focus between options; an
+    // ordinary typing key stays in the field and is never treated as a typeahead
+    // on the menu. Both are handled here, so the menu never sees a stray key.
+    if (NAVIGATION_KEYS.has(event.key)) return
+    event.stopPropagation()
+  }
 
   return (
     <FormControl fullWidth size="small" error={invalid}>
-      <InputLabel id={selectId}>{label}</InputLabel>
+      <InputLabel id={selectId} shrink>{label}</InputLabel>
       <Select<string[]>
         multiple
         displayEmpty
@@ -123,20 +171,32 @@ export function ManagedV2MultiSelect({
         id={selectId}
         label={label}
         value={values}
+        inputRef={triggerRef}
         onChange={(event: SelectChangeEvent<string[]>) => {
           const raw = event.target.value
           onChange(typeof raw === 'string' ? raw.split(',') : [...raw])
         }}
         renderValue={() => (values.length === 0
           ? <Box component="span" sx={{ fontStyle: 'italic' }}>{emptyLabel}</Box>
-          : <Box component="span" title={fullText} sx={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          : <Box
+            component="span"
+            title={fullText}
+            sx={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+          >
             {summary}
           </Box>)}
-        // Open state is owned here so a refreshed surface keeps the state MUI reports.
         open={open}
         onOpen={() => setOpen(true)}
         onClose={() => setOpen(false)}
-        MenuProps={{ id: listboxId }}
+        MenuProps={{ id: listboxId, slotProps: { list: {
+          ref: listRef,
+          onFocusCapture: (event: FocusEvent<HTMLUListElement>) => { focusedOptionRef.current = event.target },
+          onBlurCapture: (event: FocusEvent<HTMLUListElement>) => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+              focusedOptionRef.current = null
+            }
+          },
+        } } }}
       >
         {search && (
           <li key={`${idPrefix}-search`} role="presentation">
@@ -147,7 +207,7 @@ export function ManagedV2MultiSelect({
                 label={`${label} search`}
                 value={search.value}
                 onChange={(event) => search.onChange(event.target.value)}
-                slotProps={{ htmlInput: { onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => event.stopPropagation() } }}
+                slotProps={{ htmlInput: { onKeyDown: onSearchKeyDown } }}
               />
             </Stack>
           </li>

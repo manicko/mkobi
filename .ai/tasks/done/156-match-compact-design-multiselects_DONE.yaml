@@ -101,7 +101,95 @@ implementation_evidence:
   codex_owned_visual_acceptance:
     - Closed and open states at 1920, 1366 and 390 must be compared with the prototype
       before DV2-3C is re-accepted. Unit tests do not claim pixel conformance.
-    - Closed: each of the six filters occupies one slot at the same control height as
+    - >-
+      Closed: each of the six filters occupies one slot at the same control height as
       mode/audience/rating; no separate visible search field and no All-action row.
-    - Open: the surface exposes search, paging (Load more), error + Retry and Clear,
+    - >-
+      Open: the surface exposes search, paging (Load more), error + Retry and Clear,
       with checked options and keyboard navigation intact.
+
+codex_batch_review:
+  date: '2026-11-22'
+  revision: b74397e0
+  verdict: reopened
+  report: .ai/plans/codex/60-dashboard-design-batch-review.md
+  evidence_directory: .ai/tmp/codex-design-b74397e0
+  verification_scope: Production React/Plotly over captured public API replay, real download checks and public
+    callable probes; not fresh live API/calculation acceptance.
+  failed_criteria:
+  - Empty category/entity renderValue text overlaps a non-shrunk InputLabel at all tested widths.
+  - Escape from the focused menu search does not close the selection surface.
+  - managedMultiselectSummary falls back to raw typed IDs for selected off-page options.
+  revision_instructions:
+  - Use the correct MUI label/value association and shrink contract so the labelled 40 px field has one readable
+    value in both empty and selected states.
+  - Preserve search typing without swallowing Escape/navigation. Restore correct close, focus return and focus
+    reconciliation during paging or refreshed options.
+  - Retain or resolve friendly selected labels from accepted option/selection metadata across search and paging,
+    scoped to the current controller authority. Preserve IDs internally; an unresolved display must be honest
+    and must not expose raw IDs or fabricate a label. Reuse existing seams; add no endpoint.
+  required_evidence:
+  - Test empty and populated label/value state, keyboard Escape from search, selection and focused-option paging,
+    friendly labels after selected options leave the current page, and authority change cleanup.
+  - Codex checks real 1920/1366/390 controls and keyboard operation. Keep six-slot order and existing query/search/paging
+    semantics.
+  implementation_owner: DeepSeek V4.1 Flash
+  next_action: ready
+
+repair_evidence:
+  authority: .ai/plans/codex/60-dashboard-design-batch-review.md; .ai/tmp/audit-156-161-repair.md
+  date: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  fixes:
+    F-156a:
+      issue: The InputLabel had no shrink and no placeholder MenuItem while the value rendered as a block, so the 40 px field showed an overlapping label and value.
+      resolution: >-
+        `<InputLabel id={selectId} shrink>` floats the label, and renderValue keeps
+        a single inline value line (the empty hint in italics or the bounded
+        ellipsized summary). `multiple` and `displayEmpty` are retained, so the
+        empty hint and multi-select semantics are unchanged.
+    F-156b:
+      issue: The search onKeyDown stopped EVERY key, so Escape never reached the menu and the surface could not close; the compact control also lacked the legacy focus-return/reconciliation.
+      resolution: >-
+        The search handler now handles Escape explicitly (close + focus the field
+        via inputRef) and lets navigation keys (Arrow/Home/End/PageUp/PageDown/
+        Enter/Tab) bubble to the menu; only ordinary typing is held locally. The
+        legacy `useLayoutEffect` focus reconciliation is ported (list ref +
+        focusedOptionRef + onFocusCapture/onBlurCapture) so paging/refreshed
+        options never strand keyboard events.
+    F-156c:
+      issue: The summary used `labelByValue.get(v) ?? v`, exposing raw typed IDs for selected options that left the current page.
+      resolution: >-
+        `selectedLabels` (authority-scoped, supplied by the controller through the
+        accepted option/metadata seam) resolves off-page selections. A value with
+        neither a page label nor a captured label shows the honest
+        "Unresolved selection" placeholder; the raw ID never appears. IDs stay
+        internal and `onChange` semantics are unchanged. A new authority supplies
+        an empty map, so a stale label cannot cross authorities. No new endpoint.
+  files:
+    - frontend/src/features/dashboards/ui/managed/ManagedV2MultiSelect.tsx
+    - frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx
+    - frontend/src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
+  pre_fix_failure: |
+    The repair tests were written first and run against the pre-repair code:
+      - "renders one shrunk label and one value line ..." -> the label had no
+        MuiInputLabel-shrink class (label/value could overlap).
+      - "closes on Escape from the menu search ..." -> the surface stayed open
+        (every key was swallowed by the search handler).
+      - "keeps a friendly label for a selected option that has left the current
+        page" and "shows an honest unresolved display ..." -> the summary fell back
+        to the raw ID ('archived'), so both failed.
+    Recorded 4 failed / 7 passed in the compact V2 block before the fixes.
+  results:
+    focused_filters: 48 tests passed
+    filters_and_view: 2 files, 118 tests passed
+    full_suite: 81 files, 1463 tests passed
+    lint: eslint . -> clean
+    build: tsc -b && vite build -> built successfully
+  codex_owned_visual_acceptance:
+    - Real 1920/1366/390 rendering: the 40 px field shows one readable shrunk label
+      and one value line in empty and selected states with no overlap.
+    - Keyboard: Escape in the search closes and returns focus; arrows/Enter still
+      navigate options; paging keeps selection and focus.
+    - Selections that leave the page keep their friendly labels; an
+      unresolved one shows the honest placeholder, never a raw ID.

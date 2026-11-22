@@ -92,6 +92,11 @@ interface ManagedDashboardFiltersProps extends ManagedOptionActions {
   measureCatalog: MeasureOption[]
   observedRange: ManagedObservedRange
   headerExtra?: ReactNode
+  /**
+   * Friendly labels resolved for selected values, keyed by control id then value.
+   * They cover options that left the current page under the current authority.
+   */
+  selectedLabels?: Record<string, Record<string, string>>
 }
 
 /** The declared filters named by the layout's top_filter_ids, in declared order. */
@@ -139,6 +144,7 @@ export function ManagedDashboardFilters({
   entityScopeV2,
   optionSearch,
   onSearchOptions,
+  selectedLabels,
   headerExtra,
 }: ManagedDashboardFiltersProps) {
   const controls = topControls(filters, topFilterIds)
@@ -194,7 +200,7 @@ export function ManagedDashboardFilters({
               onSelectAll={onSelectAll}
               onLoadMore={onLoadMore}
               onRetryOptions={onRetryOptions}
-              hasMore={hasMoreOptions?.[filter.id]}
+              selectedLabels={selectedLabels?.[filter.id]}              hasMore={hasMoreOptions?.[filter.id]}
               busy={busyControlId === filter.id}
               actionError={optionErrors?.[filter.id]}
               actionsDisabled={optionActionsDisabled || !!busyControlId}
@@ -228,6 +234,8 @@ export interface ManagedFilterControlProps {
   entityScopeV2?: boolean
   searchValue?: string
   onSearchOptions?: (controlId: string, search: string) => void
+  /** Friendly labels for this control's selected values that left the page. */
+  selectedLabels?: Readonly<Record<string, string>>
 }
 
 /**
@@ -255,6 +263,7 @@ export function ManagedFilterControl({
   entityScopeV2 = false,
   searchValue,
   onSearchOptions,
+  selectedLabels,
 }: ManagedFilterControlProps) {
   const slot = resolveRequestSlot(filter, entityScopeV2)
   const label = filter.label
@@ -304,6 +313,7 @@ export function ManagedFilterControl({
             onLoadMore={onLoadMore}
             onRetry={onRetryOptions}
             onClear={() => onChange([])}
+            selectedLabels={selectedLabels}
           />
         )
       }
