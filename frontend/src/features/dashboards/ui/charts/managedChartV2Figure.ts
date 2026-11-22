@@ -254,7 +254,9 @@ function barTrace(series: BarSeries, type: ManagedFigureTypography): PlotTrace {
   return {
     type: 'bar', name: series.name, orientation: series.horizontal ? 'h' : 'v',
     x: series.horizontal ? values : categories, y: series.horizontal ? categories : values,
-    marker: { color: series.style.color, pattern: { shape: series.style.pattern, fgcolor: color, solidity: 0.12 } },
+    // Design fills are opaque catalogue colours: a bar carries its semantic
+    // colour and nothing else, so the per-variant hatch pattern is never applied.
+    marker: { color: series.style.color },
     text, textposition: 'inside', insidetextanchor: series.offsetGroup ? 'start' : 'middle',
     textangle: series.verticalText ? -90 : 0, textfont: { size: type.labelPx, color },
     constraintext: 'inside', customdata, hovertemplate: '%{customdata}<extra>%{fullData.name}</extra>',

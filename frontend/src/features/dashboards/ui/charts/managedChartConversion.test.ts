@@ -629,6 +629,101 @@ function entityMarkerFrom(trace: ReturnType<typeof convertManagedChart>['data'][
   return 'marker' in trace ? trace.marker : undefined
 }
 
+/**
+ * The design's G01-G10 family renders every bar with a solid catalogue fill. The
+ * per-variant hatch pattern must therefore be gone from every bar trace, while
+ * the colour identity (slot, semantic colour, Others grey) is unchanged.
+ */
+describe('solid V2 bar fills', () => {
+  function knownGroup(index: number): GroupIdentity {
+    return { kind: 'brand', id: `brand:e${index}`, value: String(index), label: `Entity ${index}` }
+  }
+
+  /** Fourteen entities (past the ten brand slots) plus the literal OTHERS brand. */
+  function catalogueFixture(): ChartResult {
+    const groups = [...Array.from({ length: 14 }, (_, index) => knownGroup(index)), BRAND_OTHERS]
+    return result({ groups, rows: groups.map((group, index) => row({ year: 2024, group: group.id }, { value: known(index + 1) })) })
+  }
+
+  type Bar = { name: string; type: string; marker: { color: string; pattern?: unknown } }
+
+  function bars(figure: ReturnType<typeof convertManagedChart>): Bar[] {
+    return figure.data.filter((trace) => trace.type === 'bar') as Bar[]
+  }
+
+  it('emits no marker.pattern on any bar trace of the wide catalogue', () => {
+    const fixture = catalogueFixture()
+    const traces = bars(convertManagedChart(chart(), fixture, v2))
+    expect(traces).toHaveLength(fixture.groups.length)
+    for (const trace of traces) {
+      expect(trace.marker).toBeDefined()
+      expect('pattern' in trace.marker).toBe(false)
+    }
+  })
+
+  it.each([['A'], ['B'], ['C'], ['D'], ['E']] as const)(
+    'fills every bar with its exact catalogue colour in palette %s',
+    (paletteId) => {
+      const fixture = catalogueFixture()
+      const palette = CHART_PALETTES[paletteId]
+      const colour = (group: GroupIdentity): string => entitySeriesStyle({ ...v2, paletteId }, group).color
+      const traces = bars(convertManagedChart(chart(), fixture, { ...v2, paletteId }))
+      // Identities are server order, unchanged; each trace keeps its slot colour.
+      expect(traces.map((trace) => trace.name)).toEqual(fixture.groups.map((group) => group.label))
+      expect(traces.map((trace) => trace.marker.color)).toEqual(fixture.groups.map((group) => colour(group)))
+      // Every fill is an opaque catalogue value; a literal OTHERS brand takes its
+      // own hash slot, never the reserved neutral pool grey.
+      const allowed = new Set(palette.brand)
+      for (const trace of traces) {
+        expect('pattern' in trace.marker).toBe(false)
+        expect(allowed.has(trace.marker.color)).toBe(true)
+        expect(trace.marker.color).not.toBe(palette.others)
+      }
+    },
+  )
+
+  it('keeps an unknown source category, the literal OTHERS brand and the pool solid', () => {
+    const unknown: GroupIdentity = { ...BRAND_A, value: 'Unverified', id: 'brand:unverified', label: 'Unverified' }
+    const groups = [BRAND_A, unknown, BRAND_OTHERS, POOLED]
+    const fixture = result({
+      groups,
+      rows: groups.map((group, index) => row({ year: 2024, group: group.id }, { value: known(index + 1) })),
+    })
+    const traces = bars(convertManagedChart(chart(), fixture, v2))
+    // Identities follow server order (the pool renders as 'Others'); only the
+    // literal OTHERS entity keeps the neutral grey fill. Every trace is solid.
+    expect(traces.map((trace) => trace.name)).toEqual(['A', 'Unverified', 'OTHERS', 'Others'])
+    for (const trace of traces) expect('pattern' in trace.marker).toBe(false)
+    expect(traces.map((trace) => trace.marker.color)).toEqual(groups.map((group) => entitySeriesStyle(v2, group).color))
+    expect(traces[2].marker.color).not.toBe(CHART_PALETTES.D.others)
+    expect(traces.at(-1)!.marker.color).toBe(CHART_PALETTES.D.others)
+  })
+
+  it('keeps trace identity, order, coordinates and values unchanged by the solid fill', () => {
+    const fixture = catalogueFixture()
+    const traces = convertManagedChart(chart(), fixture, v2).data as Array<Bar & { x?: unknown[]; y?: unknown[] }>
+    expect(traces.map((trace) => trace.name)).toEqual(fixture.groups.map((group) => group.label))
+    expect(traces.every((trace) => trace.type === 'bar')).toBe(true)
+    const last = traces.at(-1)!
+    expect(last.x).toEqual(['2024'])
+    expect(last.y).toEqual([fixture.groups.length])
+    // `color` is the only marker key: no pattern, no glyph, no opacity added.
+    expect(Object.keys(last.marker).sort()).toEqual(['color'])
+  })
+
+  it('keeps the year-semantic colours solid and distinct from the entity palette', () => {
+    const fixture = result({
+      groups: [BRAND_A],
+      rows: [row({ year: 2023, group: BRAND_A.id }, { value: known(5) }), row({ year: 2024, group: BRAND_A.id }, { value: known(7) })],
+      comparable_ytd: { cutoff: '2024-02-29', windows: [] },
+    })
+    const traces = bars(convertManagedChart(chart({ kind: 'grouped_bar', period: 'comparable_ytd' }), fixture, v2))
+    expect(traces.map((trace) => trace.name)).toEqual(['2023', '2024'])
+    for (const trace of traces) expect('pattern' in trace.marker).toBe(false)
+    expect(traces.map((trace) => trace.marker.color))
+      .toEqual([yearSeriesStyle('D', 2023).color, yearSeriesStyle('D', 2024).color])
+  })
+})
 describe('marked sparse chart figures', () => {
   it('renders only the supplied annual observations for a large sparse group catalogue', () => {
     const groups = Array.from({ length: 800 }, (_, index): GroupIdentity => ({

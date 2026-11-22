@@ -1,0 +1,100 @@
+id: '159'
+title: Render approved palette colours as solid V2 bar fills
+roadmap_milestone: DV2-3D
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
+source_section: Evidence and findings
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets: [barTrace]
+  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+  - path: frontend/src/features/dashboards/ui/charts/managedChartExportRenderer.test.ts
+description: All five palette catalogues already match the supplied RGB values exactly, but marker.pattern replaces many coloured areas with white hatch fills. The real response produces 121 non-solid bar traces, contrary to the design.
+changes:
+  - Stop applying variant hatch patterns to V2 bar traces. Apply the existing semantic style colour as an opaque solid fill for every entity/year/segment, including unfamiliar source categories. Keep contrast-aware labels and the existing colour identity mapping.
+  - Preserve exact A-E RGB catalogues, default D, neutral generated Others, stable entity ID/mode mapping, source-category semantics and channel/year palettes. Do not remap by rank, copy provider names or introduce a ten-entity visibility cap.
+  - Keep legacy bar/scatter styling and G11 marker policy separate; 155 owns the latter. Shared helpers may retain fields used by other callers; no cleanup-driven API rewrite is needed.
+acceptance_criteria:
+  - Real Plotly renders solid catalogue-coloured regions, not white hatch replacements, for all G01-G10 families in the captured real responses and a small reference-shaped fixture.
+  - Figure assertions cover known and unknown source categories, a repeated colour slot beyond ten entities, all five palettes, neutral Others and distinct year/channel semantics. Coordinates/order/values/hover remain identical.
+  - Run focused conversion/export-renderer tests, lint and build. Codex checks actual SVG/PNG/PDF fills; a marker.color property assertion alone cannot establish the visual outcome.
+verification_owner: Codex
+coordination: You are not alone. Own barTrace styling and its focused assertions. Other tasks touch the same figure module; serialize edits and preserve their changes.
+
+implementation_evidence:
+  baseline_revision: 672fe185
+  completed: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  solid_fill_change: |
+    `barTrace` in `managedChartV2Figure.ts` no longer sets `marker.pattern`. A
+    V2 bar trace now carries exactly `marker: { color: series.style.color }` —
+    one opaque fill of the semantic catalogue colour, with no hatch shape,
+    fgcolor or solidity remainder (the audit's `solidity: 0.12` even on
+    `shape:''`). The colour mapping itself is untouched: `entitySeriesStyle`
+    (hash slot on `mode:kind:id`, neutral `palette.others` only for the pooled
+    `kind:'others'` group), `yearSeriesStyle`, `segmentSeriesStyle` and
+    `sourceSlots` are unchanged, so exact A-E RGB values, rank-based slotting,
+    Others grey and contrast-aware inside labels all keep their identity. The
+    shared `SeriesStyle.pattern` field and its producer in `managedChartPalette`
+    are intentionally kept: the scatter path still consumes `symbol`, and the
+    task forbids cleanup-driven API rewrites. Legacy V1 (`convertManagedChart`)
+    and G11 markers (155) are separate paths and untouched.
+  files:
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts (barTrace marker)
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts (new "solid V2 bar fills" block)
+  preserved:
+    - exact A-E catalogue RGB, default D, neutral generated Others
+    - stable entity id/mode slot mapping and source-category semantics
+    - year/channel palettes and inside-text contrast colour
+    - trace identity, server order, coordinates, values and hover/customdata
+    - legacy bar/scatter styling and the G11 marker policy
+  pre_fix_failure: |
+    The new "solid V2 bar fills" cases were run against the unchanged `barTrace`
+    before the production edit and failed exactly on the hatch pattern, not on
+    colour, order or values:
+      - "emits no marker.pattern on any bar trace of the wide catalogue":
+        `expected true to be false` at the `'pattern' in trace.marker` check.
+      - "fills every bar with its exact catalogue colour in palette A..E"
+        (5 cases): same pattern-present assertion.
+      - "keeps an unknown source category, the literal OTHERS brand and the
+        pool solid": same pattern-present assertion.
+      - "keeps trace identity, order, coordinates and values unchanged":
+        `expected [ 'color', 'pattern' ] to deeply equal [ 'color' ]`.
+      - "keeps the year-semantic colours solid": same pattern-present assertion.
+    Baseline: 9 failed / 62 passed (71). Two iterations during authoring fixed
+    test-fixture expectations only (the pool renders as `Others` while the
+    literal OTHERS brand keeps its own hash slot and is never the reserved grey;
+    the widening fixture has no pooled group); these were test corrections, not
+    production changes, and the final block fails only on the pattern before the
+    fix and passes after it.
+  checks:
+    - command: npm --prefix frontend run test -- --run src/features/dashboards/ui/charts/managedChartConversion.test.ts
+      status: passed
+      detail: 1 file, 71 tests passed.
+    - command: npm --prefix frontend run test -- --run src/features/dashboards/ui/charts
+      status: passed
+      detail: >-
+        7 files, 172 tests passed (conversion, export renderer, both renderers,
+        Plotly, table, chart states). Note: run through the project script from
+        `frontend/`; a `vitest --root frontend` invocation makes the export
+        renderer's source-path guard (`existsSync(RENDERER_SOURCE)`) fail on the
+        cwd, unrelated to this change.
+    - command: npm --prefix frontend run lint
+      status: passed
+      detail: eslint . -> no errors, no warnings.
+    - command: npm --prefix frontend run build
+      status: passed
+      detail: tsc -b && vite build -> built successfully.
+  codex_owned_visual_acceptance:
+    - Render all five palettes (A-E) on dense real captured responses (G01-G10
+      families) in real Plotly; confirm solid catalogue-coloured regions with no
+      white hatch replacement, while Others stays neutral grey.
+    - Inspect exported PNG and PDF fills as well as the on-screen SVG; a
+      `marker.color` property assertion alone does not establish the visual
+      outcome.
+    - Confirm coordinates, order, hover text and inside-label contrast are
+      unchanged. A small reference-shaped fixture is also part of the
+      acceptance.
