@@ -1,0 +1,117 @@
+/**
+ * The dependency-free export geometry policy leaf (task 165 repair).
+ *
+ * The pure render planner needs the shared admission limits, the working-buffer
+ * estimator and the job's figure typography, but it must not import its
+ * consuming command module: that was a real import cycle
+ * (`managedExportRenderPlan` -> `managedDashboardExport` -> `managedExportRenderPlan`).
+ *
+ * Everything here is a value or a pure function over plain numbers, and the only
+ * imports are type-only, so this module has no runtime dependency at all — no
+ * command graph, no API, no React, no Plotly. `managedDashboardExport` re-exports
+ * the same names for compatibility, so no consumer had to change.
+ */
+import type { ManagedFigureTypography } from '../ui/charts/managedChartFigureType'
+
+/** The export job kinds that select a figure typography profile. */
+export type ManagedExportJobKind = 'png' | 'pdf'
+
+/** The typed reasons an export job can be refused, before and after allocation. */
+export type ManagedExportJobRefusalReason =
+  | 'busy'
+  | 'abort_requested'
+  | 'pixel_limit'
+  | 'encoded_limit'
+  | 'page_limit'
+  | 'buffer_limit'
+  | 'metadata_limit'
+  | 'timeout'
+  | 'render_failed'
+  | 'encode_failed'
+  | 'not_pdf'
+  | 'unknown_target'
+  | 'not_drawable'
+  | 'internal'
+
+/** The two approved typography profiles a figure is compiled with. */
+export type ManagedExportTypography = ManagedFigureTypography
+
+/**
+ * The screen and PDF typography profiles.
+ *
+ * These are re-exported, not re-declared: the figure compiler recognises a
+ * profile by object identity (`themeOf`), so a second frozen literal with the
+ * same numbers would be rejected as an unknown profile (task 165 repair).
+ */
+export { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE }
+import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE } from '../ui/charts/managedChartFigureType'
+
+/**
+ * Admission bounds for one export job.
+ *
+ * Per-image dimensions and decoded pixels are 007's own adapter limits; this
+ * table restates them so a job can be refused *before* anything is handed to an
+ * adapter. The cumulative rows (job pixels, job bytes, page count, buffer
+ * estimate) belong to the orchestrator and are enforced only against this table.
+ */
+export const MANAGED_EXPORT_LIMITS = Object.freeze({
+  maxLogicalWidthPx: 1920,
+  maxLogicalHeightPx: 2400,
+  imageScale: 2,
+  maxDecodedPixelsPerImage: 16_777_216,
+  maxDecodedPixelsPerJob: 48_000_000,
+  maxEncodedBytesPerImage: 12 * 1024 * 1024,
+  maxEncodedBytesPerJob: 48 * 1024 * 1024,
+  maxPdfBytes: 64 * 1024 * 1024,
+  maxPdfPages: 24,
+  maxMetadataBytes: 256 * 1024,
+  maxWorkingBufferBytes: 384 * 1024 * 1024,
+})
+
+/** The typography profile each job compiles its figures with. */
+export function figureTypeFor(kind: ManagedExportJobKind): ManagedExportTypography {
+  return kind === 'pdf' ? MANAGED_PDF_FIGURE_TYPE : MANAGED_SCREEN_FIGURE_TYPE
+}
+
+/** The budget facts the working-buffer estimate reads. */
+export interface ManagedExportBudget {
+  /** The logical width of one image. */
+  width: number
+  /** The logical height of one image. */
+  height: number
+  /** How many images the job holds decoded at once. */
+  imageCount: number
+  /** Captured metadata bytes. */
+  metadataBytes: number
+  /** The planned page count, when the caller knows it. */
+  pageCount?: number
+  /** Encoded bytes the caller keeps alive for the job's lifetime. */
+  encodedBytesRetained: number
+}
+
+/**
+ * Peak working buffer of one job, in bytes.
+ *
+ * Deliberately pessimistic: every decoded RGBA image is held at once, one
+ * encoded data URL per image is retained, one image is being encoded, the
+ * retained bytes and the final document plus metadata are buffered. Exceeding
+ * {@link MANAGED_EXPORT_LIMITS.maxWorkingBufferBytes} refuses a job before it
+ * allocates anything.
+ */
+export function estimateManagedExportWorkingBytes(budget: ManagedExportBudget): number {
+  const perImage = budget.width * budget.height * MANAGED_EXPORT_LIMITS.imageScale ** 2
+  const rgbaBytes = perImage * budget.imageCount * 4
+  const dataUrlBytes = perImage * budget.imageCount
+  return rgbaBytes + dataUrlBytes + perImage + budget.encodedBytesRetained
+    + MANAGED_EXPORT_LIMITS.maxPdfBytes + budget.metadataBytes
+}
+
+/**
+ * The working-buffer estimate for a document whose images have their own heights.
+ *
+ * The shared single-image estimator prices one `width x height` image plus the
+ * document overhead; a document's charts do not share a height, so each image is
+ * priced individually and the overhead is added once — the same arithmetic as
+ * {@link estimateManagedExportWorkingBytes}, without pretending the sum of
+ * heights is a single image.
+ */

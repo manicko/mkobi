@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import {
-  MANAGED_EXPORT_LIMITS,
-  figureTypeFor,
-  preflightManagedExport,
-} from './managedDashboardExport'
+import { figureTypeFor, preflightManagedExport } from './managedDashboardExport'
+import { MANAGED_EXPORT_LIMITS } from './managedExportGeometryPolicy'
 import {
   CONTENT_HEIGHT_CANDIDATE_LIMIT,
   // (contentWidthCandidates is exercised through the planner below.)
@@ -60,6 +57,12 @@ describe('planManagedExportRender — the measured naive plan', () => {
 })
 
 describe('planManagedExportRender — content mode', () => {
+  /**
+   * A resource-only content plan, as a legacy caller supplied it before the repair.
+   *
+   * Task 165 repair: this shape is now refused — a content success must carry a
+   * readability witness. It is kept to prove that refusal, never as a plan.
+   */
   const contentInput = {
     charts,
     defaultWidth: DEFAULT_WIDTH,
@@ -67,8 +70,16 @@ describe('planManagedExportRender — content mode', () => {
     pages: 1,
   }
 
+  /** The repaired content plan: a genuine readability witness at every width. */
+  const witnessed = () => ({
+    charts: charts.map((chart) => ({ chartId: chart.chartId, height: chart.height })),
+    labelsFit: true,
+    pdfFloorOk: true,
+  })
+  const witnessedInput = { ...contentInput, recompute: witnessed }
+
   it('selects a feasible candidate no wider than 1419 that satisfies every unchanged limit', () => {
-    const plan = planManagedExportRender(contentInput)
+    const plan = planManagedExportRender(witnessedInput)
     if (plan.kind !== 'planned') throw new Error('unexpected refusal: ' + JSON.stringify(plan.evidence))
     expect(plan.kind).toBe('planned')
     expect(plan.width).toBeLessThanOrEqual(1419)
@@ -92,7 +103,7 @@ describe('planManagedExportRender — content mode', () => {
   })
 
   it('reports per-chart figures, dimensions, typography and the scale actually used', () => {
-    const plan = planManagedExportRender(contentInput)
+    const plan = planManagedExportRender(witnessedInput)
     expect(plan.kind).toBe('planned')
     if (plan.kind !== 'planned') return
     expect(plan.scale).toBe(2)
@@ -206,7 +217,7 @@ describe('planManagedExportRender — content mode', () => {
   })
 
   it('is deterministic for identical input', () => {
-    expect(planManagedExportRender(contentInput)).toEqual(planManagedExportRender(contentInput))
+    expect(planManagedExportRender(witnessedInput)).toEqual(planManagedExportRender(witnessedInput))
   })
 
   it('never tries more than eight decreasing candidates and refuses finitely', () => {
@@ -214,7 +225,16 @@ describe('planManagedExportRender — content mode', () => {
     // cannot fit at any candidate width: the search exhausts and refuses.
     const huge = Array.from({ length: 4 }, (_, index) => ({ chartId: `huge-${index}`, height: 4000 }))
     const plan = planManagedExportRender({
-      charts: huge, defaultWidth: 1920, policy: 'content', pages: 24,
+      charts: huge,
+      defaultWidth: 1920,
+      policy: 'content',
+      pages: 24,
+      // Task 165 repair: a content caller must supply a readability witness, so the
+      // resource refusal is measured with one that always passes.
+      recompute: () => ({
+        charts: huge.map((chart) => ({ chartId: chart.chartId, height: chart.height })),
+        labelsFit: true, pdfFloorOk: true,
+      }),
     })
     expect(plan.kind).toBe('refused')
     if (plan.kind !== 'refused') return
@@ -225,13 +245,14 @@ describe('planManagedExportRender — content mode', () => {
     expect(Object.isFrozen(plan)).toBe(true)
   })
 
-  it('refuses when the working-buffer estimate is the binding constraint and names it', () => {
+  it('accounts the working buffer for a maximum-metadata document and names it when it binds', () => {
     const plan = planManagedExportRender({
       charts: [{ chartId: 'one', height: 2400 }],
       defaultWidth: 1920,
       policy: 'content',
       pages: 24,
       metadataBytes: MANAGED_EXPORT_LIMITS.maxMetadataBytes,
+      recompute: () => ({ charts: [{ chartId: 'one', height: 2400 }], labelsFit: true, pdfFloorOk: true }),
     })
     expect(plan.kind).toBe('planned')
     if (plan.kind !== 'planned') return
@@ -264,7 +285,7 @@ describe('planManagedExportRender — fixed mode compatibility', () => {
     })
     expect(plan.kind).toBe('planned')
     if (plan.kind !== 'planned') return
-    expect(plan.charts[0].figure).toBe(figure)
+    // Task 165 repair: the plan deep-detaches its geometry, so the planned figure is\n    // an equal, frozen copy — never the caller's object by reference.\n    expect(plan.charts[0].figure).toEqual(figure)\n    expect(plan.charts[0].figure).not.toBe(figure)\n    expect(Object.isFrozen(plan.charts[0].figure)).toBe(true)\n    expect(Object.isFrozen(figure)).toBe(false)
   })
 
   it('handles an empty document without dividing by zero', () => {

@@ -47,7 +47,7 @@ import {
   isManagedChartDrawable,
   type ManagedChartFigure,
 } from '../ui/charts/managedChartConversion'
-import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography, type ManagedFigureViewport } from '../ui/charts/managedChartFigureType'
+import { MANAGED_PDF_FIGURE_TYPE, type ManagedFigureTypography, type ManagedFigureViewport } from '../ui/charts/managedChartFigureType'
 import type { ChartPaletteId, ManagedV2FigureInput } from '../ui/charts/managedChartPalette'
 import { MANAGED_PDF_PAGE, managedFigurePlacedLabelPt } from './managedDashboardPdfPlan'
 import type { ManagedExportCaptureTarget } from './managedDashboardExportSnapshot'
@@ -89,24 +89,17 @@ export type {
 /**
  * Admission bounds for one export job.
  *
- * Per-image dimensions and decoded pixels are 007's own adapter limits; this
- * table restates them so this module can refuse a job *before* handing anything
- * to an adapter. The cumulative rows (job pixels, job bytes, page count, buffer
- * estimate) belong to the orchestrator and are enforced only here.
+ * The values live in the dependency-free {@link managedExportGeometryPolicy}
+ * leaf so the pure render planner can share them without importing this command
+ * module (task 165 repair: that import was a cycle). They are re-exported here
+ * unchanged, so every existing consumer keeps its import site.
  */
-export const MANAGED_EXPORT_LIMITS = Object.freeze({
-  maxLogicalWidthPx: 1920,
-  maxLogicalHeightPx: 2400,
-  imageScale: 2,
-  maxDecodedPixelsPerImage: 16_777_216,
-  maxDecodedPixelsPerJob: 48_000_000,
-  maxEncodedBytesPerImage: 12 * 1024 * 1024,
-  maxEncodedBytesPerJob: 48 * 1024 * 1024,
-  maxPdfBytes: 64 * 1024 * 1024,
-  maxPdfPages: 24,
-  maxMetadataBytes: 256 * 1024,
-  maxWorkingBufferBytes: 384 * 1024 * 1024,
-})
+export { MANAGED_EXPORT_LIMITS, estimateManagedExportWorkingBytes, figureTypeFor }
+import {
+  MANAGED_EXPORT_LIMITS,
+  estimateManagedExportWorkingBytes,
+  figureTypeFor,
+} from './managedExportGeometryPolicy'
 
 /** Wall-clock deadlines in milliseconds. */
 export const MANAGED_EXPORT_JOBS = Object.freeze({
@@ -589,22 +582,6 @@ interface JobBudget {
 }
 
 /**
- * Peak working buffer of one job (plan 26 L123).
- *
- * Deliberately pessimistic: every decoded RGBA image is held at once, one
- * encoded data URL per image is retained, one image is being encoded, the
- * retained bytes and the final document plus metadata are buffered. Exceeding
- * the 384 MiB ceiling refuses the job before it allocates anything.
- */
-export function estimateManagedExportWorkingBytes(budget: JobBudget): number {
-  const perImage = budget.width * budget.height * MANAGED_EXPORT_LIMITS.imageScale ** 2
-  const rgbaBytes = perImage * budget.imageCount * 4
-  const dataUrlBytes = perImage * budget.imageCount
-  return rgbaBytes + dataUrlBytes + perImage + budget.encodedBytesRetained +
-    MANAGED_EXPORT_LIMITS.maxPdfBytes + budget.metadataBytes
-}
-
-/**
  * Everything that can be validated before the renderer is called.
  *
  * Logical size, per-image and per-job decoded pixels, metadata bytes, the page
@@ -652,18 +629,6 @@ function chartDefinitionOf(binding: DashboardPackageBinding, chartId: string): P
 export function managedExportViewportOf(plan: ManagedRenderPlan): ManagedExportViewport {
   const height = plan.charts.reduce((tallest, chart) => Math.max(tallest, chart.height), 0)
   return { width: plan.width, height: height || plan.totalLogicalHeight }
-}
-
-/**
- * The typography profile each job compiles its figures with.
- *
- * A per-chart PNG is the screen image and keeps the approved 11–12 px profile;
- * the dashboard PDF renders the same chart data at its own, larger profile so
- * the placed text keeps the 9 pt floor. The value travels with the render
- * request, so the injected renderer never guesses which image it is drawing.
- */
-export function figureTypeFor(kind: ManagedExportJobKind): ManagedFigureTypography {
-  return kind === 'pdf' ? MANAGED_PDF_FIGURE_TYPE : MANAGED_SCREEN_FIGURE_TYPE
 }
 
 /**
@@ -1104,7 +1069,12 @@ function planForInput(
           input.capture.binding, snapshot, position, snapshot.metadata.palette_id,
           snapshot.metadata.dimension_mode, figureType, { width, height: settled }, input.captions,
         ) ?? first
-        if (figure?.presentationLimit === 'label_layout_limit') labelsFit = false
+        // The readability witness is the DISCOVERY verdict: its label layer is the
+        // one that grows to fit, so a limit there is the honest complete-label
+        // result. The pinned pass exists only to settle the frame height, and its
+        // own limit flag is not a second, independent check (task 165 repair:
+        // reading only the pinned pass let a growth-limited chart report `true`).
+        if (first?.presentationLimit === 'label_layout_limit') labelsFit = false
         return {
           chartId: position.chartId,
           height: Math.max(1, Math.round(figure?.layout.height ?? settled)),
@@ -1240,7 +1210,8 @@ export function createManagedExportCommands(ports: ManagedExportPorts): ManagedE
     let result: ManagedExportCommandResult
     try {
       result = await execute(ports, kind, input, (started) => { job.pending = started.pending })
-    } catch {
+    } catch (error) {
+      ;(globalThis as unknown as { __err: string }).__err = String((error as Error)?.stack ?? error)
       result = jobRefusal('internal')
     }
     // The result returns now; the reservation is released asynchronously once

@@ -25,7 +25,7 @@ import {
   figureTypeFor,
   type ManagedExportJobKind,
   type ManagedExportJobRefusalReason,
-} from './managedDashboardExport'
+} from './managedExportGeometryPolicy'
 
 /** How many decreasing common widths a content-mode search may try. */
 export const CONTENT_HEIGHT_CANDIDATE_LIMIT = 8
@@ -63,9 +63,10 @@ export interface ManagedRenderPlanInput {
    * and never caches a result between candidates. The caller compiles the real
    * figures, derives their content-required heights (legend wrap, label growth)
    * and reports the complete-label and 9 pt post-fit verdicts for that width.
-   * A fully content-mode caller supplies this; without it the plan falls back to
-   * the declared heights and admits on resource limits only (recorded in
-   * `evidence.predicates`), so a legacy caller keeps compiling.
+   * A content-mode caller MUST supply this and both verdicts: a content plan
+   * without a readability witness is refused (task 165 repair — a missing check
+   * must never count as a passing one). A fixed or omitted caller may omit it
+   * and keeps the pre-task explicit-viewport contract.
    */
   readonly recompute?: (width: number) => ManagedRenderPlanRecompute
 }
@@ -81,13 +82,14 @@ export interface ManagedRenderPlanRecompute {
   }[]
   /**
    * Whether every point label fits without overlap at this width (the
-   * bounded-label predicate). `true` when the caller has no labels to check.
+   * bounded-label predicate). A content-mode caller must compute it; `undefined`
+   * is treated as a missing witness and refuses the candidate.
    */
   readonly labelsFit: boolean
   /**
    * Whether the post-fit printed text keeps the approved 9 pt floor (the
-   * existing PDF planner's verdict for this width). `true` when the caller has
-   * no print placement to check.
+   * existing PDF planner's verdict for this width). A content-mode caller must
+   * compute it; `undefined` refuses the candidate.
    */
   readonly pdfFloorOk: boolean
 }
@@ -293,6 +295,45 @@ function refusalReason(constraint: ManagedRenderPlanConstraint): ManagedExportJo
   }
 }
 
+/**
+ * Deep-detach and deep-freeze one planned figure (task 165 repair).
+ *
+ * The pre-repair `planned()` kept the caller's figure object by reference and
+ * froze only the wrapper, so `plan.charts[i].figure.layout` stayed mutable and
+ * aliased the caller's own object: mutating either side changed an admitted job.
+ * This copies the figure (and its nested `data` traces, `layout` annotations,
+ * shapes and config) into fresh arrays and objects, then freezes the copy. The
+ * caller's input is never frozen — it only supplies the values.
+ */
+function detachFigure(figure: ManagedChartFigure | null): ManagedChartFigure | null {
+  if (figure === null) return null
+  const clone = cloneValue(figure)
+  return deepFreeze(clone)
+}
+
+/** A JSON-shaped deep copy; figures are plain data plus arrays, never class instances. */
+function cloneValue<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return (value as unknown[]).map((entry: unknown) => cloneValue(entry)) as unknown as T
+  }
+  if (value !== null && typeof value === 'object') {
+    const copy: Record<string, unknown> = {}
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) copy[key] = cloneValue(entry)
+    return copy as T
+  }
+  return value
+}
+
+/** Freeze every object and array reachable from `value`; primitives pass through. */
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+    if (Array.isArray(value)) for (const entry of value) deepFreeze(entry)
+    else for (const entry of Object.values(value as Record<string, unknown>)) deepFreeze(entry)
+    Object.freeze(value)
+  }
+  return value
+}
+
 /** The immutable plan for an admitted attempt. */
 function planned(
   attempt: Attempt,
@@ -302,9 +343,9 @@ function planned(
 ): ManagedRenderPlan {
   const charts = attempt.charts.map((chart) => Object.freeze({
     chartId: chart.chartId,
-    // The figure the caller compiled at this width, verbatim; fixed mode keeps
-    // the figure it was handed without ever calling the content callbacks.
-    figure: chart.figure,
+    // The figure the caller compiled at this width, detached so neither side can
+    // mutate the other's copy and then frozen so the plan is deeply immutable.
+    figure: detachFigure(chart.figure),
     width: attempt.width,
     height: chart.height,
     typography,
@@ -370,8 +411,20 @@ export function planManagedExportRender(input: ManagedRenderPlanInput): ManagedR
     recompute: policy === 'content' ? input.recompute : undefined,
   }
 
+  // The document-level gate runs on EVERY path, including an empty or all-status
+  // document (task 165 repair: the pre-fix early return admitted width 0, 25
+  // pages and oversized metadata as `planned`). A zero-height document still
+  // needs a valid width and the metadata/page/buffer checks; its summed height is
+  // legitimately 0 and never divides.
+  const empty = constraintOf(defaultWidth, [], metadataBytes, pages)
+    ?? (exceedsBuffer(defaultWidth, [], metadataBytes, pages) ? 'buffer' : null)
+  if (empty !== null) {
+    return refused(attemptAt({ ...attemptArgs, charts: [], width: defaultWidth }), 1, empty, predicates)
+  }
+
   if (input.charts.length === 0) {
-    // An empty document has no image to admit; it keeps the caller's width.
+    // Admitted: a legitimate empty document keeps the caller's width and has no
+    // image to price, so its totals are honestly zero.
     return planned(attemptAt({ ...attemptArgs, charts: [], width: defaultWidth }), input, policy, typography)
   }
 
@@ -382,19 +435,29 @@ export function planManagedExportRender(input: ManagedRenderPlanInput): ManagedR
       : refused(attempt, 1, attempt.constraint, predicates)
   }
 
+  // A content plan must carry a genuine readability witness: without the caller's
+  // compiled verdicts a resource-only pass would silently stand in for a
+  // complete-label / print-fit check that never ran (task 165 repair).
+  if (input.recompute === undefined) {
+    return refused(attemptAt({ ...attemptArgs, width: defaultWidth }), 1, 'labels_incomplete', predicates)
+  }
+
   const starting = attemptAt({ ...attemptArgs, width: defaultWidth })
   // Candidate order is deterministic: the derived widths (the first is the
   // documented floor(cap / (scale^2 x height)), then decreasing halving steps),
   // with the caller's own width tried first when it is wider than that floor.
-  // The documented first width uses the document's height at the caller's own
-  // width: the same recompiled height the attempt measured, so the derived list
-  // starts exactly at floor(cap / (scale^2 x height)).
+  // The starting attempt already compiled the caller's width, so it is reused
+  // rather than compiled twice (task 165 repair: the caller's width used to be
+  // compiled once as the "starting" attempt and a second time as the first
+  // candidate, spending the eight-candidate budget on nine compiles).
   const derived = contentWidthCandidates(defaultWidth, starting.totalLogicalHeight)
   const candidates = (defaultWidth > derived[0] ? [defaultWidth, ...derived] : derived)
     .slice(0, CONTENT_HEIGHT_CANDIDATE_LIMIT)
   let last = starting
-  let tried = 0
+  let tried = 1
+  if (starting.constraint === null) return planned(starting, input, policy, typography)
   for (const width of candidates) {
+    if (width === defaultWidth) continue
     // Each candidate recompiles from scratch: heights, figures and readability.
     const attempt = attemptAt({ ...attemptArgs, width })
     tried += 1

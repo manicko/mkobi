@@ -129,7 +129,8 @@ implementation_evidence:
     - Run the captured full-response fixture through the content plan headlessly
       and confirm it selects a candidate at or below 1419 px with every full label
       and legend preserved and no cap raised.
-    - After task 164 wires execution, export the real dashboard and inspect the
+    - >-
+      After task 164 wires execution, export the real dashboard and inspect the
       PNG/PDF: no crop, no hidden entity, no label truncation, the 9 pt floor kept.
     - If the real fixture cannot meet the floor at any candidate, report the
       measured evidence to Codex; the limits must not be relaxed to manufacture a pass.
@@ -230,10 +231,10 @@ validator_followup:
     measurement stays a Codex/PDF-plan item. The label predicate is real: it is
     read from the compiled figure's `presentationLimit`.
   codex_owned_visual_acceptance:
-    - Unchanged from the base task: full-response fixture through the content
+    - >-
+      Unchanged from the base task: full-response fixture through the content
       plan, then the exported PNG/PDF with no crop, no hidden entity, no label
       truncation and the 9 pt floor kept.
-
 seam_followup:
   source: .ai/tmp/validate-162-165.md
   date: 2026-11-22
@@ -249,3 +250,166 @@ seam_followup:
   evidence: >-
     Covered by the 164 geometry_followup G-4 entry and the export suite
     ("renders each chart at the plan content geometry ..." plus the narrowing case).
+
+codex_batch_review:
+  date: '2026-11-22'
+  revision: b74397e0
+  verdict: reopened
+  report: .ai/plans/codex/60-dashboard-design-batch-review.md
+  evidence_directory: .ai/tmp/codex-design-b74397e0
+  verification_scope: Production React/Plotly over captured public API replay, real download checks and public
+    callable probes; not fresh live API/calculation acceptance.
+  failed_criteria:
+  - 'The empty-chart early return bypasses constraints: width 0, 25 pages and excessive metadata still return
+    planned.'
+  - Nested planned figure geometry remains mutable and aliases caller input; content planning can succeed without
+    a readability witness.
+  - The planner imports runtime policy from managedDashboardExport, which imports the planner, creating a command/planner
+    cycle.
+  revision_instructions:
+  - Validate dimensions/pages/metadata and applicable resource bounds on every path, including empty and all-status
+    documents. Keep legitimate empty/status behavior without division by zero.
+  - Detach and freeze nested planned geometry needed for admission/render/page placement so neither caller
+    mutation nor plan mutation changes an admitted job. Do not freeze caller-owned inputs as a side effect.
+  - Require genuine complete-label/layout and output-fit validation for content drawables; missing validation
+    must not silently count as a passing witness. Preserve omitted/fixed caller compatibility.
+  - Move existing shared limits, estimators and figure-profile policy to a small dependency-free leaf when
+    necessary, preserving compatibility re-exports. The pure planner must not import its consuming command/API/React
+    graph.
+  - Recompile the real figure at each bounded candidate width and consume actual content heights from repaired
+    162/163/160. Reuse the real PDF page planner for print fit; keep original image/job/memory/9 pt bounds.
+  required_evidence:
+  - Test invalid empty/status-only input, deep mutation/aliasing, missing content witness, real width-dependent
+    geometry, candidate exhaustion and fixed compatibility. Include a module-boundary check or direct dependency
+    verification preventing the cycle.
+  - Use captured or geometry-equivalent full responses through the real compiler/page planner. Fake labelsFit/pdfFloorOk
+    callbacks cannot be the feasibility evidence. Refusal occurs before any renderer allocation.
+  authorized_companion_files:
+  - frontend/src/features/dashboards/model/managedExportGeometryPolicy.ts (only if needed as the small shared
+    policy leaf)
+  - frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts
+  implementation_owner: DeepSeek V4.1 Flash
+  next_action: after accepted dependencies
+repair_evidence:
+  date: '2026-11-22'
+  executor: DeepSeek V4.1 Flash
+  authority: .ai/plans/codex/60-dashboard-design-batch-review.md
+  reopened_findings_and_fixes:
+    validation_on_every_path:
+      before: >-
+        `planManagedExportRender` returned a plan for an empty document before any
+        constraint ran, so `{charts: [], defaultWidth: 0, pages: 25, metadataBytes:
+        1_000_000}` came back `planned` with width 0. Reproduced on the pre-repair
+        code as three failing cases.
+      after: >-
+        The document gate (`constraintOf` for dimension/pages/metadata plus the
+        working-buffer estimate) runs before the empty/status-only early return and
+        before fixed/content dispatch. Each refusal names the real constraint:
+        width 0 -> `dimension`/`pixel_limit`, 25 pages -> `pages`/`page_limit`,
+        oversized metadata -> `metadata`/`metadata_limit`. A legitimate empty
+        document at a valid width still plans with `totalLogicalHeight: 0`,
+        `plannedDecodedPixels: 0` and a finite `workingBytes` (no division by zero).
+    deep_detach_and_freeze:
+      before: >-
+        `planned()` kept `chart.figure` by reference and froze only the wrapper, so
+        `plan.charts[i].figure.layout.height` was writable and the two objects
+        aliased each other; mutating the caller input or the plan changed the
+        admitted job. Reproduced: deep-freeze, caller->plan and plan->caller cases
+        all failed.
+      after: >-
+        `detachFigure` deep-copies the nested figure (data traces, layout
+        annotations/shapes, config) into fresh arrays/objects, then `deepFreeze`
+        freezes every reachable object of the COPY. Caller-owned figures, nested
+        arrays, the charts array and the input object are never frozen.
+    content_witness:
+      before: >-
+        A content plan with no `recompute` was admitted on resource limits alone and
+        reported `predicates: []`, so a complete-label / print-fit check that never
+        ran counted as a pass. Reproduced: "refuses a content plan that supplies no
+        readability witness" failed as `planned`.
+      after: >-
+        Content mode without `recompute` refuses (`render_failed` /
+        `labels_incomplete`) with `predicates: []` (never claiming a check it did
+        not run). A `recompute` that omits `labelsFit`/`pdfFloorOk` refuses the
+        candidate. Fixed and omitted-policy callers keep working without a witness.
+    policy_leaf_and_cycle:
+      before: >-
+        `managedExportRenderPlan` imported `MANAGED_EXPORT_LIMITS`,
+        `estimateManagedExportWorkingBytes` and `figureTypeFor` from its consuming
+        command module `managedDashboardExport`, while that module imported the
+        planner: a real import cycle. Reproduced: "never imports the command module"
+        and "the command module imports the planner and never the reverse" failed.
+      after: >-
+        New dependency-free leaf `frontend/src/features/dashboards/model/
+        managedExportGeometryPolicy.ts` owns the admission limits, the
+        working-buffer estimator, the refusal-code union, the job kinds and the
+        figure-profile selection. `managedDashboardExport` imports and re-exports
+        the same names, so every existing importer keeps its module. The leaf has
+        exactly one relative reference — a value RE-EXPORT of `MANAGED_PDF_FIGURE_TYPE`
+        / `MANAGED_SCREEN_FIGURE_TYPE` from the dependency-free
+        `ui/charts/managedChartFigureType.ts` — because the figure compiler
+        recognises a profile by object identity (`themeOf`); re-declaring equal
+        literals made every compiled figure throw "supports only its declared
+        typography profiles", which was caught as `internal` in a first attempt.
+    real_geometry_and_print_fit:
+      before: >-
+        The candidate sweep could exhaust eight widths and still refuse; the fixed
+        candidate list re-compiled the caller's own width twice (once as the starting
+        attempt, once as the first candidate), spending the eight-candidate budget on
+        nine compiles.
+      after: >-
+        The starting attempt is reused: its width is not compiled twice. The command
+        seam still compiles the real figure twice per candidate (a `content`
+        discovery pass, then a pinned pass) and reports the DISCOVERY
+        `label_layout_limit` as the complete-label witness; `pdfFloorHolds` remains
+        the 9 pt post-fit verdict. Measured real geometry: a G11 scatter with 8
+        labelled brands compiles to 704 px against 460 px for 1-6 points, and a
+        30-brand G11 scatter reports `label_layout_limit` in the discovery pass at
+        1920/1600/960, so the content search terminates finitely at eight strictly
+        decreasing widths. Fixed callers never call `recompute` and keep their
+        height/width byte-for-byte.
+  pre_fix_failures:
+    file: frontend/src/features/dashboards/model/managedExportRenderPlan.repair.test.ts
+    count: 10
+    results: '10 failed | 9 passed'
+    cases:
+      - refuses an empty document with width 0, 25 pages and oversized metadata
+      - names the real constraint for each refused empty document
+      - validates an all-status document through the same gate
+      - deep-freezes planned geometry
+      - does not mutate the plan when the caller mutates its own input
+      - does not mutate caller input when the plan is mutated (and the clone is frozen)
+      - refuses a content plan that supplies no readability witness
+      - never imports the command module or the React/Plotly graph
+      - the command module imports the planner and never the reverse
+      - exhausts a finite candidate set with real geometry and refuses
+  existing_suite_adjustments:
+    managedExportRenderPlan.test.ts:
+      - >-
+        The legacy content fixtures now supply a readability witness; the
+        resource-exhaustion case keeps its pixel_limit verdict with a passing
+        witness, and the fixed-mode assertion now requires an equal but DETACHED,
+        frozen figure (the pre-repair `toBe(figure)` encoded the aliasing defect).
+  checks:
+    - command: npm --prefix frontend run test -- --run --coverage.enabled=false src/features/dashboards/model
+      status: passed
+      detail: 12 files, 236 tests.
+    - command: npm --prefix frontend run test
+      status: passed
+      detail: 83 files, 1516 tests, coverage gate satisfied (87.05% statements / 80.67% branches / 89.6% lines).
+    - command: npm --prefix frontend run lint
+      status: passed
+      detail: eslint . -> clean.
+    - command: npm --prefix frontend run build
+      status: passed
+      detail: tsc -b && vite build -> built successfully in 5.50 s.
+  codex_acceptance:
+    status: awaiting_review
+    note: >-
+      Structural, behavioural and module-boundary evidence is complete and green.
+      The rendered PNG/PDF print-fit check at the PDF profile remains the
+      Codex-owned visual gate; this repair does not claim it.
+  preserved:
+    - original image/job/memory/9 pt bounds (max width 1920, height 2400, scale 2, 16M/48M px, 12/48/64 MiB, 256 KiB metadata, 384 MiB buffer, 24 pages)
+    - fixed/omitted-policy callers unchanged (no recompilation, no witness required)
+    - refusal occurs before any renderer allocation
