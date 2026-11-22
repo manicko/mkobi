@@ -388,8 +388,18 @@ function v2MarkValues(result: ChartResult, chart: PackageChartDefinition): Typed
 }
 
 /** A status without plotted data can still draw both native market axes. */
+/**
+ * Whether a presentation state draws its marks.
+ *
+ * label_layout_limit is drawable: the bounded label placer could not fit
+ * every full name, but the markers, their coordinates, hover and the axes are
+ * all present, so hiding the chart would hide real entities — exactly what
+ * task 163 forbids. The limit is surfaced as a notice of the presentation
+ * state (and as figure.presentationLimit), never as an unavailable chart.
+ */
 export function isManagedChartDrawable(state: ManagedChartPresentationState): boolean {
   return state.kind === 'ready' || state.kind === 'profile_centres_only'
+    || state.kind === 'label_layout_limit'
 }
 
 /** Map one server unavailable reason to the explicit visible state it implies. */

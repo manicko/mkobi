@@ -121,3 +121,76 @@ implementation_evidence:
       input, and coincident points remain visibly coincident.
     - Confirm the normal fixture never shows the presentation limit; the limit is
       reserved for a genuine technical ceiling.
+
+validator_followup:
+  source: .ai/tmp/validate-162-165.md
+  date: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  fixes:
+    F-3:
+      severity: BLOCKER
+      status: fixed
+      resolution: >-
+        `isManagedChartDrawable` now returns true for `label_layout_limit`, so the
+        limit is a presentation state, not an unavailable chart. The figure keeps
+        its markers, coordinates, customdata/hover, axes and captions; the state
+        is surfaced through `data-chart-state="label_layout_limit"`,
+        `ManagedChartPresentationState` and `figure.presentationLimit`. No entity
+        is hidden and the helper's documented bounds (64 / 100000 / 8) are
+        unchanged.
+      drawability_test: >-
+        `managedChartConversion.test.ts` "keeps the limit chart drawable with its
+        markers, hover and captions": a 30-point coincident scatter in a
+        200x100 viewport reports `{ kind: 'label_layout_limit' }`,
+        `isManagedChartDrawable` is true, the marker trace keeps 30 x/y points and
+        customdata, the hovertemplate is intact and both captions survive.
+        `ManagedChartRenderer.test.tsx` "still draws a scatter whose label layout
+        hit its limit, alongside the visible notice": the card keeps
+        `data-chart-state="label_layout_limit"`, the plot exists and Plotly
+        receives `{ mode: 'markers', x: [4, 4, 8] }` with 3 customdata rows.
+    F-8:
+      severity: MEDIUM
+      status: fixed
+      resolution: >-
+        Labels are validated against the figure's real plot rectangle (figure
+        width/height minus the declared margin bands, which is where Plotly's
+        `automargin` rails sit), not against a paper-only abstraction.
+      geometry_test: >-
+        `managedChartConversion.test.ts` "keeps every accepted label inside the
+        plot, clear of markers and caption bands, with leaders for displaced
+        labels" builds the real G11 figure from the contact fixture (two coincident
+        points plus one apart, long wrapping names) and asserts every accepted
+        label rect lies inside the plot rectangle, does not overlap any marker
+        rect, does not enter the reserved bottom caption band, and that every
+        emitted leader is a text-less `arrowhead: 0` segment. "draws the same
+        markers and a visible limitation when the layout cannot fit" and "confirms
+        the comparison ceiling yields the typed limit with markers intact" cover
+        the limit path and bounded-budget termination.
+      residual_gap: >-
+        jsdom cannot lay out Plotly's `automargin` rails or render text, so this is
+        a figure-level assertion over the same geometry handed to Plotly, not a
+        runtime box measurement. The Codex browser gate remains: verify rendered
+        boxes at 1920/1366/390 and in PNG/PDF.
+  preserved:
+    - helper bounds 64 candidates / 100000 comparisons / 8 height attempts
+    - determinism, exact coordinates, identity, customdata and hover
+    - no jitter, no top-N, no entity suppression; data unchanged
+  checks:
+    - command: npm run test -- --run src/features/dashboards/ui/charts
+      status: passed
+      detail: 8 files, 205 tests.
+    - command: npm run test (frontend/)
+      status: passed
+      detail: 81 files, 1450 tests.
+    - command: npm run lint (frontend/)
+      status: passed
+      detail: eslint . -> clean.
+    - command: npm run build (frontend/)
+      status: passed
+      detail: tsc -b && vite build -> built successfully.
+  codex_owned_browser_gate:
+    - Render the contact fixture and a dense real G11 response in a real browser;
+      confirm no label/marker/caption overlap and that displaced labels show
+      leaders.
+    - Confirm a `label_layout_limit` chart still shows every marker with working
+      hover and the visible notice, at 1920/1366/390 and in PNG/PDF.

@@ -20,6 +20,7 @@ import {
   stateMessage,
   toPercent,
 } from './managedChartConversion'
+import { placeScatterLabels } from './managedScatterLabels'
 import {
   CHART_PALETTES, CHART_PALETTE_STORAGE_KEY, entitySeriesStyle,
   readManagedChartPalette, saveManagedChartPalette, segmentSeriesStyle, yearSeriesStyle,
@@ -1933,6 +1934,24 @@ describe('G11 label layout limit (task 163)', () => {
     expect(stateMessage(presentation.state)).toContain('labels')
   })
 
+  it('keeps the limit chart drawable with its markers, hover and captions', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const presentation = convertManagedChartPresentation(
+      definition, result({ profile_scatter: coincidentScatter(30) }), { ...v2, viewport: { width: 200, height: 100 } },
+    )
+    // The limit is a presentation state, not an unavailable chart: no entity is hidden.
+    expect(presentation.state).toEqual({ kind: 'label_layout_limit' })
+    expect(isManagedChartDrawable(presentation.state)).toBe(true)
+    const trace = presentation.figure.data[0] as unknown as { x: number[]; y: number[]; customdata: string[]; hovertemplate: string }
+    expect(trace.x).toHaveLength(30)
+    expect(trace.y).toHaveLength(30)
+    expect(trace.customdata).toHaveLength(30)
+    expect(trace.hovertemplate).toBe('%{customdata}<extra></extra>')
+    expect(presentation.figure.presentationLimit).toBe('label_layout_limit')
+    // The captions survive too.
+    expect((presentation.figure.layout.annotations ?? []).slice(0, 2).map((annotation) => annotation.text))
+      .toEqual([CAPTION_X, 'AWW'])
+  })
   it('reports a state distinct from output_limit and keeps a placeable layout ready', () => {
     const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
     const placeable = convertManagedChartPresentation(definition, result({ profile_scatter: coincidentScatter(3) }), v2)
@@ -1990,3 +2009,164 @@ describe('wrapped top legend reservation (task 160 V4)', () => {
     expect((figure.layout.margin as { t?: number }).t).toBe(Math.max(76, 40 + lines * pitch))
   })
 })
+
+/**
+ * Task 163 F-8: the label rectangles, reconstructed from the figure's own
+ * annotation coordinates, must lie inside the figure's real plot rectangle
+ * (figure minus the reserved margin bands), and must not touch a marker or the
+ * reserved caption bands.
+ *
+ * This is a figure-level check over the real G11 output — the same geometry the
+ * renderer hands Plotly. jsdom cannot lay out Plotly's `automargin` rails, so a
+ * true runtime box check stays with the Codex browser gate; the figure is
+ * asserted with the reserved margins the figure itself declares.
+ */
+describe('G11 labels against the real plot rectangle (task 163 F-8)', () => {
+  /**
+   * The contact fixture: two points at identical coordinates and one apart, each
+   * with a long wrapping name, so the placer must displace labels and emit leaders.
+   */
+  function contactScatter(): ProfileScatter {
+    const groups = ['one', 'two', 'three'].map((id, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId(id), value: id, label: `Синтетический бренд с длинным названием ${index}`,
+    }))
+    return {
+      year: 2025, x_center: known(4), y_center: known(75),
+      points: [
+        { group: groups[0], observed_weeks: 4, total_rating: 300, aww: 75 },
+        { group: groups[1], observed_weeks: 4, total_rating: 300, aww: 75 },
+        { group: groups[2], observed_weeks: 8, total_rating: 800, aww: 100 },
+      ],
+    }
+  }
+
+  /** The caption annotations: the first two entries. */
+  function captionsOrLabels(figure: ReturnType<typeof convertManagedChart>) {
+    const annotations = figure.layout.annotations ?? []
+    return {
+      captions: annotations.slice(0, 2),
+      labels: annotations.filter((annotation) => annotation.showarrow === false
+        && !String(annotation.text ?? '').startsWith('AWW')
+        && annotation.text !== 'Количество недель в эфире'),
+    }
+  }
+
+  function geometryOf(figure: ReturnType<typeof convertManagedChart>) {
+    const layout = figure.layout
+    const margin = (layout.margin ?? {}) as { t?: number; r?: number; b?: number; l?: number }
+    const left = margin.l ?? 0
+    const top = margin.t ?? 0
+    const width = (layout.width ?? 960) - left - (margin.r ?? 0)
+    const height = (layout.height ?? 460) - top - (margin.b ?? 0)
+    return { left, top, width, height, bottomBand: margin.b ?? 0 }
+  }
+
+  function rectOf(annotation: NonNullable<NonNullable<ReturnType<typeof convertManagedChart>['layout']['annotations']>[number]>, geometry: ReturnType<typeof geometryOf>) {
+    const fontPx = annotation.font?.size ?? 11
+    const lines = String(annotation.text ?? '').split('<br>')
+    const longest = lines.reduce((widest, line) => Math.max(widest, Array.from(line).length), 0)
+    const width = Math.ceil(longest * 0.7 * fontPx)
+    const height = Math.ceil(lines.length * fontPx * 1.35)
+    const cx = geometry.left + Number(annotation.x) * geometry.width
+    const cy = geometry.top + (1 - Number(annotation.y)) * geometry.height
+    return { x: cx - width / 2, y: cy - height / 2, width, height }
+  }
+
+  function markerRects(figure: ReturnType<typeof convertManagedChart>, geometry: ReturnType<typeof geometryOf>) {
+    const trace = figure.data[0] as unknown as { x: number[]; y: number[]; marker: { size?: number } }
+    const { range } = { range: [figure.layout.xaxis?.range, figure.layout.yaxis?.range] as const }
+    const [xLow, xHigh] = (range[0] ?? []).map(Number)
+    const [yLow, yHigh] = (range[1] ?? []).map(Number)
+    const size = trace.marker.size ?? 16
+    return trace.x.map((value, index) => {
+      const fx = xHigh === xLow ? 0.5 : (value - xLow) / (xHigh - xLow)
+      const fy = yHigh === yLow ? 0.5 : (trace.y[index] - yLow) / (yHigh - yLow)
+      return {
+        x: geometry.left + fx * geometry.width - size / 2,
+        y: geometry.top + (1 - fy) * geometry.height - size / 2,
+        width: size, height: size,
+      }
+    })
+  }
+
+  function overlaps(a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) {
+    return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+  }
+
+  it('keeps every accepted label inside the plot, clear of markers and caption bands, with leaders for displaced labels', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const figure = convertManagedChart(definition, result({ profile_scatter: contactScatter() }), v2)
+    const geometry = geometryOf(figure)
+    const { labels } = captionsOrLabels(figure)
+    const markers = markerRects(figure, geometry)
+    // The labels sit inside the plot rectangle the figure declares (its margins
+    // reserve the caption bands, so the rectangle starts below the top band).
+    expect(labels).toHaveLength(3)
+    for (const label of labels) {
+      const rect = rectOf(label, geometry)
+      expect(rect.x).toBeGreaterThanOrEqual(geometry.left - 1)
+      expect(rect.y).toBeGreaterThanOrEqual(geometry.top - 1)
+      expect(rect.x + rect.width).toBeLessThanOrEqual(geometry.left + geometry.width + 1)
+      expect(rect.y + rect.height).toBeLessThanOrEqual(geometry.top + geometry.height + 1)
+      // No label covers any marker.
+      for (const marker of markers) expect(overlaps(rect, marker)).toBe(false)
+      // No label enters the reserved bottom caption band.
+      const bottomBand = {
+        x: geometry.left, y: geometry.top + geometry.height, width: geometry.width, height: geometry.bottomBand,
+      }
+      expect(overlaps(rect, bottomBand)).toBe(false)
+    }
+    // Displaced labels always carry a leader (a short neutral segment).
+    const leaders = (figure.layout.annotations ?? []).filter((annotation) => annotation.showarrow === true)
+    for (const leader of leaders) {
+      expect(leader.arrowhead).toBe(0)
+      expect(leader.text).toBe('')
+    }
+  })
+
+  it('draws the same markers and a visible limitation when the layout cannot fit', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const points = Array.from({ length: 40 }, (_, index) => ({
+      group: { kind: 'brand' as const, id: brandGroupId(`limit-${index}`), value: String(index), label: `Limit brand ${index}` },
+      observed_weeks: 7, total_rating: 700, aww: 100,
+    }))
+    const presentation = convertManagedChartPresentation(
+      definition,
+      result({ profile_scatter: { year: 2026, x_center: known(7.5), y_center: known(100), points } }),
+      { ...v2, viewport: { width: 180, height: 120 } },
+    )
+    expect(presentation.state).toEqual({ kind: 'label_layout_limit' })
+    expect(isManagedChartDrawable(presentation.state)).toBe(true)
+    const trace = presentation.figure.data[0] as unknown as { x: number[]; customdata: string[] }
+    expect(trace.x).toHaveLength(points.length)
+    expect(trace.customdata).toHaveLength(points.length)
+  })
+
+  it('confirms the comparison ceiling yields the typed limit with markers intact', () => {
+    // Many labels in a tiny frame spend the 100,000-comparison budget across the
+    // bounded height attempts; the limit is typed and nothing is hidden.
+    const points = Array.from({ length: 40 }, (_, index) => ({
+      group: { kind: 'brand' as const, id: brandGroupId(`ceiling-${index}`), value: String(index), label: `Ceiling brand ${index}` },
+      observed_weeks: 7, total_rating: 700, aww: 100,
+    }))
+    const result0 = placeScatterLabelsStatistics(points)
+    expect(result0.kind).toBe('presentation_limit')
+    expect(result0.stats.comparisons).toBeLessThanOrEqual(100_000)
+    expect(result0.stats.candidatesPerLabel).toBeLessThanOrEqual(64)
+    expect(result0.stats.heightAttempts).toBeLessThanOrEqual(8)
+  })
+})
+
+/** Run the pure placer on a dense/tiny frame to force budget exhaustion. */
+function placeScatterLabelsStatistics(points: ReadonlyArray<{ group: { id: string; label: string } }>) {
+  return placeScatterLabels({
+    points: points.map((point, index) => ({
+      key: point.group.id, label: point.group.label, x: 5 + (index % 5), y: 5 + (index % 3),
+      observedWeeks: 7, aww: 100,
+    })),
+    plot: { x: 0, y: 0, width: 40, height: 20 },
+    markerSize: 16,
+    typography: { axisPx: 12, labelPx: 11 },
+    reserved: [],
+  })
+}

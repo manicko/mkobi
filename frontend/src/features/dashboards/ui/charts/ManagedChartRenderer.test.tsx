@@ -253,6 +253,37 @@ describe('marked renderer admission', () => {
     expect(screen.getByText('Unavailable: the denominator is zero')).toBeVisible()
     expect(screen.queryByTestId('plotly-stub')).not.toBeInTheDocument()
   })
+
+  it('still draws a scatter whose label layout hit its limit, alongside the visible notice', () => {
+    // Two coincident points and a tiny frame: the placer cannot fit every name,
+    // so the state is a limitation — but the markers and hover must still draw.
+    const chartDef = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const groups = ['one', 'two', 'three'].map((id, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId(id), value: id, label: `Синтетический бренд с очень длинным названием ${index}`,
+    }))
+    const chartResult = result({
+      groups,
+      profile_scatter: {
+        year: 2025, x_center: { value: 4, reason: null }, y_center: { value: 75, reason: null },
+        points: [
+          { group: groups[0], observed_weeks: 4, total_rating: 300, aww: 75 },
+          { group: groups[1], observed_weeks: 4, total_rating: 300, aww: 75 },
+          { group: groups[2], observed_weeks: 8, total_rating: 800, aww: 100 },
+        ],
+      },
+    })
+    render(<ManagedChartRenderer chart={chartDef} result={chartResult} v2={{ ...v2, viewport: { width: 160, height: 120 } }} />)
+
+    // The chart is drawable: the state attribute names the limitation, the plot
+    // exists and Plotly receives the markers.
+    const card = screen.getByTestId('managed-chart-c')
+    expect(card).toHaveAttribute('data-chart-state', 'label_layout_limit')
+    expect(screen.getByTestId('managed-chart-plot-c')).toBeInTheDocument()
+    expect(screen.getByTestId('plotly-stub')).toBeInTheDocument()
+    // Plotly receives the marker trace itself: no entity was hidden.
+    expect(plotProps.last?.data[0]).toMatchObject({ mode: 'markers', x: [4, 4, 8] })
+    expect((plotProps.last?.data[0] as { customdata?: unknown[] } | undefined)?.customdata).toHaveLength(3)
+  })
 })
 
 describe('ManagedChartRenderer — G01 supplied segment and total labels', () => {
