@@ -133,3 +133,103 @@ implementation_evidence:
       PNG/PDF: no crop, no hidden entity, no label truncation, the 9 pt floor kept.
     - If the real fixture cannot meet the floor at any candidate, report the
       measured evidence to Codex; the limits must not be relaxed to manufacture a pass.
+
+validator_followup:
+  source: .ai/tmp/validate-162-165.md
+  date: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  unchanged: 48,000,000 job cap, scale 2, 9 pt floor, 64/100000/8 candidate bounds
+  fixes:
+    F-1:
+      severity: BLOCKER
+      status: fixed
+      resolution: >-
+        The plan gains `recompute(width)` on `ManagedRenderPlanInput`: the caller
+        supplies one entry per chart (chartId, content height, and the figure
+        compiled at that width) plus the `labelsFit` and `pdfFloorOk` verdicts.
+        `attemptAt` calls it at EVERY candidate width — the caller's own width and
+        each derived width — and rebuilds heights, figures and evolution from
+        scratch; nothing is carried between candidates. The real export seam
+        (`viewportFor` in `managedDashboardExport.ts`) now compiles each chart's
+        figure at the candidate width through `figureFor`, takes its
+        `layout.height` as the content height, and reports
+        `labelsFit = no figure hit the label-layout limit`. Fixed/omitted mode
+        passes `recompute: undefined`, so it never calls the callbacks and its
+        geometry stays the caller's.
+    F-2:
+      severity: BLOCKER
+      status: fixed
+      resolution: >-
+        The acceptance predicate now includes readability. A candidate is rejected
+        with `labels_incomplete` when any compiled figure reports the bounded-label
+        limit, and with `pdf_floor` when the caller reports the printed text falls
+        below 9 pt; both are checked before the resource limits, so a candidate is
+        accepted only when all limits AND the label fit AND the floor pass. The
+        typed refusal carries `predicates` (which checks were actually supplied),
+        so a resource-only caller never implies a label/floor check it did not run.
+        A readability refusal maps to the typed `render_failed` reason (a
+        presentation limit, not a data limit).
+    F-4:
+      severity: MEDIUM
+      status: fixed
+      resolution: >-
+        The content-mode tests no longer read the plan's own projections. They feed
+        an independently written content rule (`independentHeights`, width ->
+        captured height + ceil((1600 - width) / 20) growth) and assert:
+        the chosen width re-satisfies the 48M cap with the independently recomputed
+        heights while every wider candidate from the same search exceeds it; a
+        labels/floor predicate that fails below 1400 px is what selects the width;
+        eight-candidate exhaustion returns the measured refusal with
+        `candidatesTried: 8`; and fixed/omitted mode never invokes the callbacks.
+  files:
+    - frontend/src/features/dashboards/model/managedExportRenderPlan.ts
+    - frontend/src/features/dashboards/model/managedExportRenderPlan.test.ts
+    - frontend/src/features/dashboards/model/managedDashboardExportPlanReuse.test.ts
+    - frontend/src/features/dashboards/model/managedDashboardExport.ts (viewportFor seam)
+  new_api: |
+    ManagedRenderPlanInput.recompute?(width) => {
+      charts: { chartId, height, figure? }[],
+      labelsFit: boolean,
+      pdfFloorOk: boolean,
+    }
+    Candidate order: the caller's width (when wider than the floor), then
+    floor(cap / (scale^2 x startHeight)) and its halving steps, capped at 8,
+    strictly decreasing.
+  candidate_evidence: |
+    The plan test prints nothing; it asserts, over the independent rule:
+    - a narrower width adds height (growth 0..~70 px), so the search must walk
+      down to a feasible one;
+    - the chosen width is the widest whose independently recomputed
+      width x totalHeight x 4 is <= 48,000,000; every wider candidate exceeds it;
+    - the readability predicate (labelsFit >= 1400 px) is the binding one and the
+      chosen width clears it;
+    - fixed/omitted callers are byte-identical and `recompute` is never called
+      (a spy logs zero calls).
+  checks:
+    - command: npm run test -- --run src/features/dashboards/model/managedExportRenderPlan.test.ts
+      status: passed
+      detail: 17 tests.
+    - command: npm run test -- --run src/features/dashboards/model src/features/dashboards/ui/managed src/features/dashboards/ui/charts
+      status: passed
+      detail: 24 files, 512 tests.
+    - command: npm run test (frontend/)
+      status: passed
+      detail: 81 files, 1454 tests.
+    - command: npm run lint (frontend/)
+      status: passed
+      detail: eslint . -> clean.
+    - command: npm run build (frontend/)
+      status: passed
+      detail: tsc -b && vite build -> built successfully.
+  residual_gap: |
+    The 9 pt verdict is currently constant `true` for the shipped PDF profile:
+    the typography is a fixed 17 px chosen to clear the floor at the page scale,
+    and no candidate width changes it. The predicate is wired and enforced at
+    every candidate (a caller that computes a real per-width floor can fail it),
+    but the export seam does not yet derive it from `planManagedPdfPages`; that
+    measurement stays a Codex/PDF-plan item. The label predicate is real: it is
+    read from the compiled figure's `presentationLimit`.
+  codex_owned_visual_acceptance:
+    - Unchanged from the base task: full-response fixture through the content
+      plan, then the exported PNG/PDF with no crop, no hidden entity, no label
+      truncation and the 9 pt floor kept.

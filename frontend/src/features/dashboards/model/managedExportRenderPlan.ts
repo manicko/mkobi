@@ -57,11 +57,39 @@ export interface ManagedRenderPlanInput {
   /** Captured metadata bytes, part of the working-buffer estimate. */
   readonly metadataBytes?: number
   /**
-   * The content-required height of one chart at a candidate width, when the
-   * caller has already recompiled its geometry. Defaults to the input height,
-   * which is the width-independent case.
+   * Recompile one candidate's full geometry (F-1/F-2).
+   *
+   * The plan calls it at EVERY candidate width — including the caller's own —
+   * and never caches a result between candidates. The caller compiles the real
+   * figures, derives their content-required heights (legend wrap, label growth)
+   * and reports the complete-label and 9 pt post-fit verdicts for that width.
+   * A fully content-mode caller supplies this; without it the plan falls back to
+   * the declared heights and admits on resource limits only (recorded in
+   * `evidence.predicates`), so a legacy caller keeps compiling.
    */
-  readonly heightOf?: (chart: ManagedRenderPlanChartInput, width: number) => number
+  readonly recompute?: (width: number) => ManagedRenderPlanRecompute
+}
+
+/** One candidate's recompiled geometry and its readability verdicts. */
+export interface ManagedRenderPlanRecompute {
+  /** One entry per input chart, same order and ids. */
+  readonly charts: readonly {
+    readonly chartId: string
+    readonly height: number
+    /** The figure compiled at this width, when the caller compiled one. */
+    readonly figure?: ManagedChartFigure | null
+  }[]
+  /**
+   * Whether every point label fits without overlap at this width (the
+   * bounded-label predicate). `true` when the caller has no labels to check.
+   */
+  readonly labelsFit: boolean
+  /**
+   * Whether the post-fit printed text keeps the approved 9 pt floor (the
+   * existing PDF planner's verdict for this width). `true` when the caller has
+   * no print placement to check.
+   */
+  readonly pdfFloorOk: boolean
 }
 
 /** One planned chart: its figure, its logical size and its typography. */
@@ -76,6 +104,8 @@ export interface ManagedRenderPlanChart {
 /** Which constraint refused a plan. */
 export type ManagedRenderPlanConstraint =
   | 'dimension'
+  | 'labels_incomplete'
+  | 'pdf_floor'
   | 'per_image_pixels'
   | 'job_pixels'
   | 'metadata'
@@ -95,6 +125,13 @@ export interface ManagedRenderPlanEvidence {
   readonly cumulativeDecodedPixels: number
   /** The working-buffer estimate of the last attempt, in bytes. */
   readonly workingBytes: number
+  /**
+   * Which readability predicates the caller supplied for this plan. An empty
+   * list means the caller supplied no 
+ecompute, so only the resource limits
+   * were applied — the plan never claims an unperformed label/floor check.
+   */
+  readonly predicates: readonly ManagedRenderPlanConstraint[]
 }
 
 /** A refused plan: a typed reason plus the evidence that produced it. */
@@ -138,17 +175,17 @@ export function firstContentWidth(totalHeight: number, width: number = MANAGED_E
 /** The deterministic decreasing candidate widths a content search tries. */
 export function contentWidthCandidates(startingWidth: number, totalHeight: number): number[] {
   const first = firstContentWidth(totalHeight, startingWidth)
-  const ceiling = Math.min(startingWidth, MANAGED_EXPORT_LIMITS.maxLogicalWidthPx)
   const candidates = [first]
-  // Every later candidate is a strictly smaller integer width, still fitting the
-  // job cap for this document: the search can only get cheaper.
-  for (let step = 2; step <= CONTENT_HEIGHT_CANDIDATE_LIMIT && candidates.length < CONTENT_HEIGHT_CANDIDATE_LIMIT; step += 1) {
-    const next = Math.min(first, Math.floor(ceiling / step))
-    if (next >= 1 && !candidates.includes(next)) candidates.push(next)
+  // Every later candidate is a strictly smaller integer width derived from the
+  // first one (halving steps), so the search can only get cheaper and never
+  // wanders outside the documented floor(cap / (scale^2 x height)) width.
+  for (let step = 2; candidates.length < CONTENT_HEIGHT_CANDIDATE_LIMIT; step += 1) {
+    const next = Math.floor(first / step)
+    if (next < 1) break
+    if (next < candidates[candidates.length - 1]) candidates.push(next)
   }
   return candidates
 }
-
 /** The constraint a preflight refusal names, in the plan's own vocabulary. */
 function constraintOf(
   width: number, heights: readonly number[], metadataBytes: number, pages: number,
@@ -195,6 +232,7 @@ function exceedsBuffer(width: number, heights: readonly number[], metadataBytes:
 /** One measured attempt at a candidate width. */
 interface Attempt {
   readonly width: number
+  readonly charts: readonly { chartId: string; height: number; figure: ManagedChartFigure | null }[]
   readonly heights: readonly number[]
   readonly totalLogicalHeight: number
   readonly cumulativeDecodedPixels: number
@@ -207,19 +245,34 @@ function attemptAt(input: {
   width: number
   metadataBytes: number
   pages: number
-  heightOf?: ManagedRenderPlanInput['heightOf']
+  recompute?: ManagedRenderPlanInput['recompute']
+  /** Which predicates the caller supplied, recorded in the evidence. */
+  predicates: readonly ManagedRenderPlanConstraint[]
 }): Attempt {
-  const heights = input.charts.map((chart) => Math.max(0, Math.round(
-    input.heightOf ? input.heightOf(chart, input.width) : chart.height,
-  )))
+  // Recompile the whole candidate: every height and figure is derived at THIS
+  // width, never carried over from another candidate (F-1).
+  const recompiled = input.recompute ? input.recompute(input.width) : undefined
+  const charts = input.charts.map((chart) => {
+    const next = recompiled?.charts.find((candidate) => candidate.chartId === chart.chartId)
+    return {
+      chartId: chart.chartId,
+      height: Math.max(0, Math.round(next ? next.height : chart.height)),
+      figure: next ? next.figure ?? null : chart.figure ?? null,
+    }
+  })
+  const heights = charts.map((chart) => chart.height)
   const totalLogicalHeight = heights.reduce((total, height) => total + height, 0)
   const cumulativeDecodedPixels = input.width * totalLogicalHeight * MANAGED_EXPORT_LIMITS.imageScale ** 2
   const workingBytes = estimateBuffer(input.width, heights, input.metadataBytes, input.pages)
-  const hard = constraintOf(input.width, heights, input.metadataBytes, input.pages)
+  // Readability first: a candidate whose labels do not fit or whose printed text
+  // falls below the 9 pt floor is rejected whatever its resource headroom (F-2).
+  const readability: ManagedRenderPlanConstraint | null = recompiled === undefined
+    ? null
+    : !recompiled.labelsFit ? 'labels_incomplete' : !recompiled.pdfFloorOk ? 'pdf_floor' : null
+  const hard = readability ?? constraintOf(input.width, heights, input.metadataBytes, input.pages)
   const constraint = hard ?? (exceedsBuffer(input.width, heights, input.metadataBytes, input.pages) ? 'buffer' : null)
-  return { width: input.width, heights, totalLogicalHeight, cumulativeDecodedPixels, workingBytes, constraint }
+  return { width: input.width, charts, heights, totalLogicalHeight, cumulativeDecodedPixels, workingBytes, constraint }
 }
-
 /** The typed job refusal a plan constraint maps to; keeps one vocabulary. */
 function refusalReason(constraint: ManagedRenderPlanConstraint): ManagedExportJobRefusalReason {
   switch (constraint) {
@@ -227,6 +280,10 @@ function refusalReason(constraint: ManagedRenderPlanConstraint): ManagedExportJo
     case 'per_image_pixels':
     case 'job_pixels':
       return 'pixel_limit'
+    case 'labels_incomplete':
+    case 'pdf_floor':
+      // A readability failure is a presentation limit, not a data limit.
+      return 'render_failed'
     case 'metadata':
       return 'metadata_limit'
     case 'pages':
@@ -243,12 +300,13 @@ function planned(
   policy: ManagedRenderSizingPolicy,
   typography: ManagedFigureTypography,
 ): ManagedRenderPlan {
-  const charts = attempt.heights.map((height, index) => Object.freeze({
-    chartId: input.charts[index].chartId,
-    // A caller-supplied figure is used verbatim; recompilation is 164's job.
-    figure: input.charts[index].figure ?? null,
+  const charts = attempt.charts.map((chart) => Object.freeze({
+    chartId: chart.chartId,
+    // The figure the caller compiled at this width, verbatim; fixed mode keeps
+    // the figure it was handed without ever calling the content callbacks.
+    figure: chart.figure,
     width: attempt.width,
-    height,
+    height: chart.height,
     typography,
   }))
   return Object.freeze({
@@ -267,7 +325,12 @@ function planned(
 }
 
 /** The immutable refusal for the last attempt. */
-function refused(attempt: Attempt, candidateCount: number, constraint: ManagedRenderPlanConstraint): ManagedRenderPlanRefusal {
+function refused(
+  attempt: Attempt,
+  candidateCount: number,
+  constraint: ManagedRenderPlanConstraint,
+  predicates: readonly ManagedRenderPlanConstraint[],
+): ManagedRenderPlanRefusal {
   return Object.freeze({
     kind: 'refused' as const,
     reason: refusalReason(constraint),
@@ -278,6 +341,7 @@ function refused(attempt: Attempt, candidateCount: number, constraint: ManagedRe
       totalLogicalHeight: attempt.totalLogicalHeight,
       cumulativeDecodedPixels: attempt.cumulativeDecodedPixels,
       workingBytes: attempt.workingBytes,
+      predicates,
     }),
   })
 }
@@ -296,29 +360,46 @@ export function planManagedExportRender(input: ManagedRenderPlanInput): ManagedR
   const metadataBytes = input.metadataBytes ?? 0
   const pages = input.pages ?? 1
   const defaultWidth = input.defaultWidth ?? MANAGED_EXPORT_LIMITS.maxLogicalWidthPx
+  // Recorded in the evidence so a refusal never implies a check it did not run.
+  const predicates: readonly ManagedRenderPlanConstraint[] = input.recompute
+    ? ['labels_incomplete', 'pdf_floor']
+    : []
+  const attemptArgs = {
+    charts: input.charts, metadataBytes, pages, predicates,
+    // Fixed mode never calls the content callbacks: its geometry is the caller's.
+    recompute: policy === 'content' ? input.recompute : undefined,
+  }
 
   if (input.charts.length === 0) {
     // An empty document has no image to admit; it keeps the caller's width.
-    return planned(attemptAt({ charts: [], width: defaultWidth, metadataBytes, pages, heightOf: input.heightOf }), input, policy, typography)
+    return planned(attemptAt({ ...attemptArgs, charts: [], width: defaultWidth }), input, policy, typography)
   }
 
   if (policy === 'fixed') {
-    const attempt = attemptAt({ charts: input.charts, width: defaultWidth, metadataBytes, pages, heightOf: input.heightOf })
+    const attempt = attemptAt({ ...attemptArgs, width: defaultWidth })
     return attempt.constraint === null
       ? planned(attempt, input, policy, typography)
-      : refused(attempt, 1, attempt.constraint)
+      : refused(attempt, 1, attempt.constraint, predicates)
   }
 
-  const starting = attemptAt({ charts: input.charts, width: defaultWidth, metadataBytes, pages, heightOf: input.heightOf })
-  const candidates = [defaultWidth, ...contentWidthCandidates(defaultWidth, starting.totalLogicalHeight)
-    .filter((width) => width !== defaultWidth)]
+  const starting = attemptAt({ ...attemptArgs, width: defaultWidth })
+  // Candidate order is deterministic: the derived widths (the first is the
+  // documented floor(cap / (scale^2 x height)), then decreasing halving steps),
+  // with the caller's own width tried first when it is wider than that floor.
+  // The documented first width uses the document's height at the caller's own
+  // width: the same recompiled height the attempt measured, so the derived list
+  // starts exactly at floor(cap / (scale^2 x height)).
+  const derived = contentWidthCandidates(defaultWidth, starting.totalLogicalHeight)
+  const candidates = (defaultWidth > derived[0] ? [defaultWidth, ...derived] : derived)
+    .slice(0, CONTENT_HEIGHT_CANDIDATE_LIMIT)
   let last = starting
   let tried = 0
-  for (const width of candidates.slice(0, CONTENT_HEIGHT_CANDIDATE_LIMIT)) {
-    const attempt = attemptAt({ charts: input.charts, width, metadataBytes, pages, heightOf: input.heightOf })
+  for (const width of candidates) {
+    // Each candidate recompiles from scratch: heights, figures and readability.
+    const attempt = attemptAt({ ...attemptArgs, width })
     tried += 1
     last = attempt
     if (attempt.constraint === null) return planned(attempt, input, policy, typography)
   }
-  return refused(last, tried, last.constraint ?? 'job_pixels')
+  return refused(last, tried, last.constraint ?? 'job_pixels', predicates)
 }

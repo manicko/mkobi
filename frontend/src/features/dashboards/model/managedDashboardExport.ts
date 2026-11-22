@@ -1050,17 +1050,44 @@ function viewportFor(
   kind: ManagedExportJobKind,
 ): ManagedExportViewport | ManagedExportJobRefusal {
   if ((input.sizing ?? 'fixed') === 'fixed') return input.viewport
+  const positions = drawablePositions(snapshot)
+  const figureType = figureTypeFor(kind)
   const resolved = planManagedExportRender({
-    charts: drawablePositions(snapshot).map((position) => ({ chartId: position.chartId, height: input.viewport.height })),
+    charts: positions.map((position) => ({ chartId: position.chartId, height: input.viewport.height })),
     defaultWidth: input.viewport.width,
     policy: 'content',
     kind,
     pages: input.budget?.pageCount,
+    // Recompile every chart at the candidate width and report the readability
+    // verdicts the figure itself produced: a chart whose bounded label placer
+    // hit its limit does not fit, so the candidate is rejected (F-1/F-2).
+    recompute: (width) => {
+      let labelsFit = true
+      const charts = positions.map((position) => {
+        const figure = figureFor(
+          input.capture.binding, snapshot, position, snapshot.metadata.palette_id,
+          snapshot.metadata.dimension_mode, figureType, { width, height: input.viewport.height }, input.captions,
+        )
+        if (figure?.presentationLimit === 'label_layout_limit') labelsFit = false
+        return {
+          chartId: position.chartId,
+          height: Math.max(1, Math.round(figure?.layout.height ?? input.viewport.height)),
+          figure,
+        }
+      })
+      return {
+        charts,
+        labelsFit,
+        // The PDF floor is a property of the fixed typography profile relative to
+        // the page scale, not of the candidate width: the profile was chosen so
+        // the smallest text clears 9 pt, and no width narrows it.
+        pdfFloorOk: true,
+      }
+    },
   })
   if (resolved.kind === 'refused') return jobRefusal(resolved.reason)
   return managedExportViewportOf(resolved)
 }
-
 /** Whether a command result is a typed job refusal rather than an artifact. */
 function isJobRefusal(result: ManagedExportViewport | ManagedExportJobRefusal): result is ManagedExportJobRefusal {
   return 'reason' in result

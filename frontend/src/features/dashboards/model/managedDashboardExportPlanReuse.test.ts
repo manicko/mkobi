@@ -45,7 +45,10 @@ describe('export plan reuse (task 164)', () => {
       defaultWidth: 1600,
       policy: 'content',
       pages: 1,
-      heightOf: (chart) => (chart.chartId === 'g11' ? 960 : chart.height),
+      recompute: () => ({
+        charts: charts.map((chart) => ({ chartId: chart.chartId, height: chart.chartId === 'g11' ? 960 : chart.height })),
+        labelsFit: true, pdfFloorOk: true,
+      }),
     })
     expect(plan.kind).toBe('planned')
     if (plan.kind !== 'planned') return
