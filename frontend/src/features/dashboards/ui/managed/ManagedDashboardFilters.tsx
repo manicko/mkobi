@@ -205,7 +205,7 @@ export function ManagedDashboardFilters({
           </Box>
         ))}
       </Stack>
-      {entityScopeV2 && headerExtra && <Stack direction="row" sx={{ justifyContent: 'flex-end', mt: 1 }}>{headerExtra}</Stack>}
+      {entityScopeV2 && headerExtra && <Box sx={{ mt: 1, width: '100%' }}>{headerExtra}</Box>}
     </Paper>
   )
 }

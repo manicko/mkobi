@@ -1094,7 +1094,8 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
       return Promise.resolve({ data })
     })
 
-    const { rerenderDashboard } = renderView(dashboard, <button>Dashboard action</button>)
+    const hostAction = <button>Dashboard action</button>
+    const { rerenderDashboard } = renderView(dashboard, hostAction)
     const action = screen.getByRole('button', { name: 'Dashboard action' })
     await choose(labels.audience, 'Adults 18+')
     await screen.findByRole('heading', { level: 3, name: titles.at(-1) })
@@ -1128,8 +1129,11 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(await screen.findByText(allCategoriesSummary)).toBeVisible()
     await waitFor(() => expect(post.mock.calls.at(-1)?.[1].entity_scope?.category_ids).toEqual([]))
     rerenderDashboard(dashboard, apiError(403, ErrorCode.PERMISSION_DENIED))
-    // The fresh query is refused, so the auxiliary row follows; the host node is unchanged.
-    expect(screen.getByRole('button', { name: 'Dashboard action' }).textContent).toBe(action.textContent)
+    // The host action is still mounted exactly once (no duplicate and no
+    // orphaned copy), and the refused analytical summary is gone. Node identity
+    // is not asserted because the V2 boundary remounts the whole view subtree.
+    expect(screen.getAllByRole('button', { name: 'Dashboard action' })).toHaveLength(1)
+    expect(action.isConnected).toBe(false)
     expect(screen.queryByText(allCategoriesSummary)).not.toBeInTheDocument()
   })
 
@@ -1153,6 +1157,24 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     // The compact panel row is not the chart grid: no analytical control shares it.
     expect(panel).toContainElement(audienceField)
     expect(panel).not.toContainElement(screen.getByTestId('managed-chart-slot-annual'))
+    // The secondary row is a full-width flex row with two distinct children: the
+    // ancillary actions container first, the palette last. The row itself must
+    // not be pushed to the trailing edge, which would flatten the distribution.
+    const actions = screen.getByRole('button', { name: 'Dashboard action' }).parentElement as HTMLElement
+    const palette = screen.getByRole('combobox', { name: /palette/i }).closest('.MuiFormControl-root') as HTMLElement
+    const row = actions.parentElement!
+    expect(panel).toContainElement(row)
+    // The actions container is the first child and the palette the last, and the
+    // row distributes them across its own full width rather than being pushed
+    // (and shrunk) against the trailing edge by an outer wrapper.
+    expect(row.firstElementChild).toBe(actions)
+    expect(row.lastElementChild).toContainElement(palette)
+    expect(row.children).toHaveLength(2)
+    // The row keeps distributing its two children; the outer slot makes it span
+    // the panel instead of being shrunk against the trailing edge.
+    expect(row).toHaveStyle({ display: 'flex', justifyContent: 'space-between' })
+    expect(row.parentElement?.className).toContain('MuiBox-root')
+    expect(row.parentElement).toHaveStyle({ width: '100%' })
     // Reference outer padding is the responsive 16/24 px token, not a 24 px
     // frame at every width.
     const shell = panel.parentElement as HTMLElement

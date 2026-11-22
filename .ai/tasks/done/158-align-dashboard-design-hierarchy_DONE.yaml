@@ -127,3 +127,82 @@ implementation_evidence:
       year control remain usable on narrow screens.
     - Confirm the routine coverage detail is unobtrusive while partial/
       unavailable/limit and null-coverage warnings remain visible and truthful.
+
+validator_followup:
+  source: .ai/tmp/validate-156-158.md
+  date: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  fixes:
+    F1:
+      severity: MEDIUM
+      status: fixed
+      resolution: >-
+        ManagedDashboardFilters no longer wraps the V2 headerExtra in a
+        `justifyContent:'flex-end'` Stack. It now renders it in a full-width
+        Box (`sx={{ mt: 1, width: '100%' }}`), so the view-owned
+        space-between row spans the panel and keeps the ancillary actions at
+        the left edge and the palette at the right edge as two distinct flex
+        items.
+      file: frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx
+      discriminating_test: >-
+        ManagedDashboardView "leads with the filter panel, keeps ancillary
+        actions compact on its row and follows with the analytical content"
+        now asserts the actions container is the row's first child, the
+        palette block its last child, exactly two children, the row itself
+        `display:flex` + `justify-content:space-between`, and that the outer
+        slot is a full-width MuiBox-root. Discriminates because the width belongs
+        to the outer slot: with the pre-fix flex-end Stack the assertions fail
+        at the outer-slot width check (verified by temporarily restoring the old
+        wrapper and re-running: 1 failed; with the fix: 1 passed).
+    F2:
+      severity: MEDIUM
+      status: corrected
+      resolution: >-
+        Corrected the record's baseline. The 50/50 grid case PASSED pre-fix and
+        is a retained invariant, not a failing-baseline claim; only the year
+        case failed among the layout changes. The view identity assertion was
+        restored from `.textContent` equality to a strong non-vacuous check:
+        exactly one host action node remains after the blocked re-render, and
+        the original node is detached. Node identity (`.toBe(action)`) is NOT
+        achievable here and was measured to be false: the V2 boundary keys the
+        view on authority/session and remounts the whole subtree when
+        `metadataError` is supplied, so every node is a new DOM node (probe:
+        `same:false, oldConnected:false`). The retained assertion guarantees no
+        duplication and no orphan, which the `.textContent` comparison did not.
+    F4:
+      severity: LOW
+      status: corrected
+      corrected_count: >-
+        ManagedDashboardView.test.tsx is 70 tests (recorded 71). Confirmed by a
+        fresh run: "1 file, 70 tests passed". The group of four total, 152
+        (41 filters + 70 view + 7 layout + 34 card), is unchanged.
+    padding:
+      status: no_code_change
+      resolution: >-
+        Plan 58 requires 24 px at 1366, and `p: { xs: 2, md: 3 }` yields 24 px at
+        1366 (MUI md = 900 px), so the code is correct. The historical wording
+        "12-16 px at 1366" in the earlier record is superseded: 16 px applies
+        only below the `md` breakpoint, 24 px at 1366/1920. No padding change.
+  environment:
+    node_modules: >-
+      `frontend/node_modules` had been externally wiped; `.\Makefile.ps1
+      fe-install` reinstalled 626 packages and the focused suite runs again.
+    probe: >-
+      No `zz-validator-probe.test.tsx` (or any `zz-*` file) was present under
+      `frontend/src` at the start of this follow-up and nothing untracked exists
+      in `frontend/`, so `npm run lint` was not blocked and no file needed
+      moving. Recorded for transparency: nothing was moved or deleted.
+  results:
+    focused_group_of_four: 4 files, 152 tests passed
+    view_suite: 70 tests passed
+    full_suite: 78 files, 1386 tests passed (current tip, includes peer task 155)
+    lint: eslint . -> clean
+    build: tsc -b && vite build -> built successfully
+  untouched:
+    - tasks 156/157 sources and tests are unchanged
+      (`ManagedV2MultiSelect.tsx` has no diff; filters test has no diff)
+    - charts, export, filter controls other than the headerExtra wrapper
+  codex_owned_visual_acceptance:
+    - Unchanged: compare shell/filter/context/section/card positions with the
+      prototype at 1920x1080, 1366x768 and 390, confirming the ancillary actions
+      are at the left of the row and the palette at its right.
