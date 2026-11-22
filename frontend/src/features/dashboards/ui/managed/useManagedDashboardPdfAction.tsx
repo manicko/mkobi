@@ -256,7 +256,13 @@ export function useManagedDashboardPdfAction(input: UseManagedDashboardPdfAction
     try {
       outcome = await commands.exportManagedDashboardPdf({
         capture,
+        // The dashboard PDF opts into the content sizing policy (task 164): the
+        // approved viewport is the starting envelope, and the shared render plan
+        // may narrow the width so the whole document fits the unchanged limits
+        // with complete labels. The figures, render requests and page placement
+        // all consume that one plan.
         viewport: { width: MANAGED_DASHBOARD_PDF_VIEWPORT.width, height: MANAGED_DASHBOARD_PDF_VIEWPORT.height },
+        sizing: 'content',
         signal: abort.signal,
         budget: { pageCount: accepted.plan.pageCount },
       })

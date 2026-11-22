@@ -399,6 +399,11 @@ describe('exportManagedDashboardPdf', { timeout: SUITE_TIMEOUT_MS }, () => {
     expect(h.renders.map((request) => request.chartId)).toEqual([
       marketVolume.id, marketShare.id, structureDuration.id, structureScatter.id,
     ])
+    // One title owner per output (task 164): the PDF prints the page caption, so
+    // no rendered figure repeats the chart title inside its raster.
+    for (const request of h.renders) {
+      expect(request.figure.layout.title).toBeUndefined()
+    }
     expect(h.encodeCalls).toBe(1)
     const encode = h.encodeCalls === 1 ? h.ports : null
     void encode

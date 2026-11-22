@@ -51,6 +51,11 @@ import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigure
 import type { ChartPaletteId } from '../ui/charts/managedChartPalette'
 import type { ManagedExportCaptureTarget } from './managedDashboardExportSnapshot'
 import {
+  planManagedExportRender,
+  type ManagedRenderPlan,
+  type ManagedRenderSizingPolicy,
+} from './managedExportRenderPlan'
+import {
   MANAGED_EXPORT_FALLBACK_STEM,
   MANAGED_EXPORT_FILENAME_PREFIX,
   managedExportFilenameStem,
@@ -182,6 +187,12 @@ export interface ManagedExportControlInput {
   palette?: ManagedExportPaletteSource
   /** Optional admission data an upstream planner resolved. */
   budget?: ManagedExportBudgetOverrides
+  /**
+   * The sizing policy (task 164). Omitted or `fixed` keeps today's explicit
+   * viewport contract byte-for-byte; `content` treats `viewport.width` as a
+   * starting envelope and lets the render plan narrow it to fit every limit.
+   */
+  sizing?: ManagedRenderSizingPolicy
 }
 
 /** How a command should behave when another export holds the reservation. */
@@ -620,6 +631,18 @@ function chartDefinitionOf(binding: DashboardPackageBinding, chartId: string): P
 }
 
 /**
+ * The single logical viewport a plan's render requests and PDF placement share.
+ *
+ * The callable boundary already carries one width/height pair, so a plan's
+ * varying per-chart heights are collapsed here once: the plan's common width and
+ * its tallest chart. Every consumer reads this value, so no stage re-derives it.
+ */
+export function managedExportViewportOf(plan: ManagedRenderPlan): ManagedExportViewport {
+  const height = plan.charts.reduce((tallest, chart) => Math.max(tallest, chart.height), 0)
+  return { width: plan.width, height: height || plan.totalLogicalHeight }
+}
+
+/**
  * The typography profile each job compiles its figures with.
  *
  * A per-chart PNG is the screen image and keeps the approved 11–12 px profile;
@@ -659,8 +682,11 @@ function figureFor(
   const measureLabel = snapshot.metadata.labels?.measure ?? null
   // The logical viewport of the render request, before the adapter applies its
   // scale: geometry is planned in logical pixels, never device pixels.
+  // The dashboard PDF prints each chart's title as its page caption, so the
+  // raster must not repeat it; the standalone PNG keeps its in-image title.
   return convertManagedChartPresentation(
     definition, result, { paletteId, dimensionMode, measureLabel, viewport }, figureType,
+    { omitTitle: figureType === MANAGED_PDF_FIGURE_TYPE },
   ).figure
 }
 
@@ -999,6 +1025,37 @@ function planFor(kind: ManagedExportJobKind, input: ManagedExportControlInput): 
   return { target: { kind: 'pdf' }, imageCount: (snapshot) => drawablePositions(snapshot).length, run: runPdf }
 }
 
+/**
+ * Resolve the input's viewport through the render plan (task 164).
+ *
+ * The plan is derived once per command and its single logical viewport is then
+ * used by admission, every render request and the PDF encoder — no stage
+ * re-derives geometry. A fixed (or omitted) policy keeps the caller's viewport
+ * verbatim; a content policy may narrow the width to fit the unchanged limits.
+ * A plan refusal is returned before anything allocates.
+ */
+function viewportFor(
+  input: ManagedExportControlInput,
+  snapshot: ManagedExportSnapshotV1,
+  kind: ManagedExportJobKind,
+): ManagedExportViewport | ManagedExportJobRefusal {
+  if ((input.sizing ?? 'fixed') === 'fixed') return input.viewport
+  const resolved = planManagedExportRender({
+    charts: drawablePositions(snapshot).map((position) => ({ chartId: position.chartId, height: input.viewport.height })),
+    defaultWidth: input.viewport.width,
+    policy: 'content',
+    kind,
+    pages: input.budget?.pageCount,
+  })
+  if (resolved.kind === 'refused') return jobRefusal(resolved.reason)
+  return managedExportViewportOf(resolved)
+}
+
+/** Whether a command result is a typed job refusal rather than an artifact. */
+function isJobRefusal(result: ManagedExportViewport | ManagedExportJobRefusal): result is ManagedExportJobRefusal {
+  return 'reason' in result
+}
+
 /** Validate admission for one job before any allocation. */
 function admit(plan: JobPlan, input: ManagedExportControlInput, snapshot: ManagedExportSnapshotV1): ManagedExportJobRefusal | null {
   const budget: JobBudget = {
@@ -1026,12 +1083,18 @@ async function execute(
   const captured = capture(ports, input, plan.target)
   if (!('snapshot' in captured)) return captured
 
-  const refusal = admit(plan, input, captured.snapshot)
+  // One derivation: the plan's single viewport is what admission, every render
+  // request and the PDF encoder all consume.
+  const resolved = viewportFor(input, captured.snapshot, kind)
+  if (isJobRefusal(resolved)) return resolved
+  const planned = { ...input, viewport: resolved }
+
+  const refusal = admit(plan, planned, captured.snapshot)
   if (refusal) return refusal
 
   const context: JobContext = {
     ports,
-    input,
+    input: planned,
     kind,
     identity: identityOf(input),
     binding: input.capture.binding,

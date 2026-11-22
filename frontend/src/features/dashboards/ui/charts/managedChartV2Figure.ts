@@ -115,13 +115,17 @@ function figure(
   layout: Partial<Layout>,
   type: ManagedFigureTypography,
   input?: ManagedV2FigureInput,
+  options: { omitTitle?: boolean } = {},
 ): ManagedChartFigure {
   const theme = themeOf(type)
   return {
     // The two omitted spellings are valid Plotly attributes, so the public contract is unchanged.
     data: data as Data[],
     layout: {
-      title: { text: escapeHtml(chart.title) }, font: { ...theme.plotFont }, paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
+      // A title has one owner per output: the PDF page caption suppresses the
+      // in-image copy, so no redundant title band is reserved.
+      ...(options.omitTitle ? {} : { title: { text: escapeHtml(chart.title) } }),
+      font: { ...theme.plotFont }, paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
       ...theme.uniformLabels,
       ...layout,
       // A measured logical viewport is authoritative for both dimensions
@@ -335,6 +339,7 @@ function stackTotals(
 
 function marketStack(
   chart: PackageChartDefinition, result: ChartResult, input: ManagedV2FigureInput, type: ManagedFigureTypography,
+  options: { omitTitle?: boolean } = {},
 ): ManagedChartFigure {
   const theme = themeOf(type)
   const weekly = chart.period === 'iso_week_previous_year'
@@ -375,11 +380,12 @@ function marketStack(
     yaxis: { ...hiddenValueAxis, ...(share ? { range: [0, 100] } : {}) },
     annotations: chart.show_totals ? stackTotals(result, categories, categoryFor, type) : [],
     margin: { t: 48, r: 16, b: 54, l: 20 },
-  }, type, input)
+  }, type, input, options)
 }
 
 function comparableBars(
   chart: PackageChartDefinition, result: ChartResult, input: ManagedV2FigureInput, type: ManagedFigureTypography,
+  options: { omitTitle?: boolean } = {},
 ): ManagedChartFigure {
   const theme = themeOf(type)
   const groups = new Map(result.groups.map((group) => [group.id, group]))
@@ -395,7 +401,7 @@ function comparableBars(
     height: 370, barmode: 'group', showlegend: true, legend: { ...theme.topLegend, font: { ...theme.plotFont } },
     xaxis: categoricalAxis(ids, result.groups.map(entityLabel), type), yaxis: { ...hiddenValueAxis },
     margin: { t: 76, r: 22, b: 58, l: 20 },
-  }, type, input)
+  }, type, input, options)
 }
 
 export function comparableWindowNotes(result: ChartResult): string[] {
@@ -450,6 +456,7 @@ function horizontalPlotHeight(rows: number, topMargin: number): number {
 
 function profileStack(
   chart: PackageChartDefinition, result: ChartResult, input: ManagedV2FigureInput, type: ManagedFigureTypography,
+  options: { omitTitle?: boolean } = {},
 ): ManagedChartFigure {
   const theme = themeOf(type)
   const groups = new Map(result.groups.map((group) => [group.id, group]))
@@ -490,7 +497,7 @@ function profileStack(
       t: topMargin, r: chart.show_duration_average ? 96 : 20, b: 54,
       l: horizontal ? horizontalLabelGutter(namesAxis.ticktext ?? [], type) : 20,
     },
-  }, type, input)
+  }, type, input, options)
 }
 
 // Plotly clamps linear ranges outside this finite safe interval internally.
@@ -765,6 +772,7 @@ function scatterRailTrace(geometry: ProfileScatterGeometry): PlotTrace {
 
 function profileScatterFigure(
   chart: PackageChartDefinition, scatter: ProfileScatter, input: ManagedV2FigureInput, type: ManagedFigureTypography,
+  options: { omitTitle?: boolean } = {},
 ): ManagedChartFigure {
   const points = scatter.points
   // One marker policy for every real point: the identity now lives in the label and the
@@ -818,7 +826,7 @@ function profileScatterFigure(
     showlegend: false, dragmode: false,
     margin: { t: SCATTER_TOP_BAND_PX, r: SCATTER_RIGHT_BAND_PX, b: SCATTER_BOTTOM_BAND_PX, l: SCATTER_LEFT_BAND_PX },
     annotations,
-  }, type, input)
+  }, type, input, options)
   // The bounded search could not place every identity: report it as a typed
   // presentation limit; the markers, their hover and every coordinate stay.
   return placement !== null && placement.kind === 'presentation_limit'
@@ -880,11 +888,12 @@ function leaderAnnotation(
 export function convertManagedV2Figure(
   chart: PackageChartDefinition, result: ChartResult, input: ManagedV2FigureInput,
   type: ManagedFigureTypography = MANAGED_SCREEN_FIGURE_TYPE,
+  options: { omitTitle?: boolean } = {},
 ): ManagedChartFigure {
   if (chart.kind === PackageChartKind.SCATTER && result.profile_scatter) {
-    return profileScatterFigure(chart, result.profile_scatter, input, type)
+    return profileScatterFigure(chart, result.profile_scatter, input, type, options)
   }
-  if (chart.period === 'profile_year') return profileStack(chart, result, input, type)
-  if (chart.period === 'comparable_ytd') return comparableBars(chart, result, input, type)
-  return marketStack(chart, result, input, type)
+  if (chart.period === 'profile_year') return profileStack(chart, result, input, type, options)
+  if (chart.period === 'comparable_ytd') return comparableBars(chart, result, input, type, options)
+  return marketStack(chart, result, input, type, options)
 }

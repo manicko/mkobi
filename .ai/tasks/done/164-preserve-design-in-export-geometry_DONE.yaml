@@ -1,0 +1,116 @@
+id: '164'
+title: Preserve design geometry and single titles in PNG and PDF
+roadmap_milestone: DV2-4
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: ['165']
+source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
+source_section: Settled technical decisions
+files:
+  - path: frontend/src/features/dashboards/model/managedDashboardExport.ts
+    targets: [figureFor, renderImage, export admission]
+  - path: frontend/src/features/dashboards/ui/managed/managedDashboardPdfPlan.ts
+    targets: [managedDashboardPdfGeometry]
+  - path: frontend/src/features/dashboards/ui/managed/useManagedChartPngAction.ts
+  - path: frontend/src/features/dashboards/ui/managed/managedDashboardPdf.ts
+  - path: frontend/src/features/dashboards/model/managedDashboardExport.test.ts
+  - path: frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts
+  - path: frontend/src/features/dashboards/ui/managed/managedDashboardPdfTypography.test.ts
+description: The PDF repeats each chart title as a page caption and inside the raster. Fixed PNG/PDF viewport heights also override content-dependent legend and row geometry, so a metadata/parser pass does not prove that full labels fit visually.
+changes:
+  - Give titles one owner per output. Standalone chart PNG retains its raster title. Dashboard PDF uses the existing full page caption and suppresses the duplicate title inside the figure, reserving no redundant title band. Preserve the UI card's single title.
+  - Consume 165's accepted immutable content render plan instead of re-deriving geometry or raising default heights independently. Opt the dashboard PNG/PDF actions into the additive content sizing policy; keep omitted/fixed policy callers on their existing explicit-dimension contract. Treat the current viewport values as content-mode starting envelopes, not unconditional height overrides.
+  - Consume exactly the same planned per-chart geometry in admission estimates, actual render-request width/height, viewport-aware label placement and PDF placement. Reuse existing dimension fields and callable boundaries; no parallel figure renderer or snapshot metadata schema change merely for style. Document the callable sizing opt-in in the existing capability inventory when wired.
+  - Keep the 9 pt printed floor, scale 2, cumulative pixel/memory/byte budgets, 24-page cap, deadlines, one active job, snapshot/binding lifetime and authority fences. Preserve pairs when measured geometry fits; split in original order or return a truthful typed refusal when it does not. Never force-fit/crop or lower the floor.
+  - Keep expected inspection metadata derived from the captured public inputs and planned geometry, not read back from the generated artifact. Update affected internal expectation plumbing and owning export documentation if its described sizing policy changes.
+acceptance_criteria:
+  - Tests prove one PDF title per chart, unchanged standalone PNG title ownership, a dense profile/scatter requiring greater height, identical planned/rendered dimensions, and refusal before allocation when actual geometry exceeds existing bounds.
+  - The small reference-shaped fixture retains correct chart pairs/order when they fit; the dense real capture has complete solid fills, legends, Av rail, full G11 labels and captions without clipping at the approved print floor. Legitimate measured split pages remain allowed.
+  - Run focused export-command, PDF plan/encoder, typography and renderer suites plus frontend lint/build. Preserve negative deadline/authority/snapshot tests and avoid tests asserting only duplicated constants.
+  - Codex independently inspects actual G01/G05/G10/G11 PNGs and the full dashboard PDF, compares rasterized pages with the reference and checks exact snapshots/fonts/geometry. No parser-only or unit-only release claim; no backend full-inventory rerun.
+verification_owner: Codex
+coordination: You are not alone. Own per-output title policy and render/plan geometry. Preserve completed viewport/label helpers and unrelated export contracts. Declare any necessary companion test/doc file in the delivery report.
+
+implementation_evidence:
+  baseline_revision: b18df82f
+  completed: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  plan_reuse: |
+    165's `planManagedExportRender` is now wired into the command shell, once per
+    job. `execute` captures the frozen snapshot, then `viewportFor(...)` derives
+    the single logical viewport from the plan and the job substitutes it into the
+    input before admission. Admission (`admit`), every `renderImage` request and
+    the PDF encoder all read `context.input.viewport`, so there is exactly one
+    derivation and no stage re-derives geometry. `managedExportViewportOf(plan)`
+    collapses the plan's per-chart heights to the callable boundary's single
+    width/height (plan width, tallest chart) without duplicating constants.
+    A plan refusal is returned before any render or allocation, with the plan's
+    typed reason.
+  content_opt_in: |
+    New additive `ManagedExportControlInput.sizing?: 'fixed' | 'content'`.
+    Omitted or `fixed` keeps today's explicit-viewport contract byte-for-byte
+    (the resolver returns the caller's viewport untouched). `content` treats the
+    caller's viewport as a starting envelope and lets the plan narrow the width
+    to satisfy every unchanged limit; caps, scale, budgets, the 9 pt floor,
+    page cap, deadlines, authority fences and snapshot lifetime are untouched.
+    The dashboard PDF action opts in (`sizing: 'content'`); the standalone PNG
+    action keeps its documented explicit 960x540 contract.
+  single_title_ownership: |
+    `convertManagedChartPresentation` gains an optional `{ omitTitle }`, threaded
+    to `convertManagedV2Figure` and each figure builder, which omit
+    `layout.title` when set. `figureFor` sets it for the dashboard PDF only
+    (`figureType === MANAGED_PDF_FIGURE_TYPE`), because the page caption already
+    prints the chart title and the PDF would otherwise repeat it. The standalone
+    PNG keeps its raster title; the UI card already suppresses it via
+    `showTitle={false}`. No snapshot schema change.
+  files:
+    - frontend/src/features/dashboards/model/managedDashboardExport.ts
+    - frontend/src/features/dashboards/model/managedDashboardExportPlanReuse.test.ts (new)
+    - frontend/src/features/dashboards/model/managedDashboardExport.test.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.ts
+    - frontend/src/features/dashboards/ui/managed/useManagedDashboardPdfAction.tsx
+  preserved:
+    - the plan's math, limits, typography floor and candidate policy (165)
+    - fixed/omitted callers' explicit dimensions and refusals
+    - chart design, filters, backend, PNG action contract
+  pre_fix_failure: |
+    The new suite was written first and run against the unfixed code:
+      - "suppresses the raster title for the dashboard PDF, whose page caption
+        owns it" -> AssertionError: expected { text: 'Динамика объемов' } to be
+        undefined (the raster title was present: the double title).
+      - "derives one logical viewport that every planned chart shares" ->
+        TypeError: managedExportViewportOf is not a function (no shared
+        plan viewport existed; execution read input.viewport directly).
+    Recorded 2 failed / 3 passed at that point.
+  checks:
+    - command: npm run test -- --run src/features/dashboards/model
+      status: passed
+      detail: 11 files, 207 tests (includes the reuse suite and the export suite
+        with the single-title render assertion).
+    - command: npm run test -- --run src/features/dashboards/ui/managed
+      status: passed
+      detail: 5 files, 92 tests (PDF plan, typography, encoder, action hooks).
+    - command: npm run test -- --run src/features/dashboards
+      status: passed
+      detail: 39 files, 849 tests.
+    - command: npm run test (frontend/)
+      status: passed
+      detail: 81 files, 1440 tests.
+    - command: npm run lint (frontend/)
+      status: passed
+      detail: eslint . -> clean.
+    - command: npm run build (frontend/)
+      status: passed
+      detail: tsc -b && vite build -> built successfully.
+  codex_owned_full_data_inspection:
+    - Export the real dashboard and inspect the G01/G05/G10/G11 PNGs: the title
+      is present once, solid fills/legends/Av rail/full G11 labels and captions
+      are complete with no clipping.
+    - Inspect the full dashboard PDF: each chart's title appears once (page
+      caption only, no in-image repeat), planned logical width/height equal the
+      rendered and placed geometry, the 9 pt floor holds and pairs split only
+      when measured geometry requires it.
+    - Compare rasterized pages with the reference. Unit tests do not prove the
+      visual outcome.

@@ -1151,11 +1151,12 @@ export function convertManagedChartPresentation(
   result: ChartResult,
   v2?: ManagedV2FigureInput,
   v2FigureType?: ManagedFigureTypography,
+  options: { omitTitle?: boolean } = {},
 ): ManagedChartPresentation {
   if (v2) {
     const state = classifyManagedChart(result, chart)
     const figure = isManagedChartDrawable(state)
-      ? convertManagedV2Figure(chart, result, v2, v2FigureType ?? MANAGED_SCREEN_FIGURE_TYPE)
+      ? convertManagedV2Figure(chart, result, v2, v2FigureType ?? MANAGED_SCREEN_FIGURE_TYPE, options)
       : stateFigure(chart, state)
     // A bounded label layout that could not place every identity is reported here,
     // beside the figure, without changing the data state or inventing a row count.
