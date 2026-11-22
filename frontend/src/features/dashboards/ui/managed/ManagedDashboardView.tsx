@@ -1150,13 +1150,26 @@ function ManagedV2DashboardView({
   else if (!marketRequest.audience) state = <Alert severity="info">{MANAGED_AUDIENCE_REQUIRED_MESSAGE}</Alert>
 
   if (!owned) return <Alert severity="error">{MANAGED_ACCESS_DENIED_MESSAGE}</Alert>
-  return <Stack sx={{ p: 3 }} spacing={2}>
-    <HeaderRegion dashboard={dashboard} actions={<>
+  // Filter-first analytical content: the filter panel leads, the ancillary
+  // actions ride its secondary row (trailing, compact) and the palette stays at
+  // the right edge; the analytical summary and cards follow.
+  const secondaryRow = (
+    <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
+      <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+        {actions}
+        {dataActions}
+        <ManagedDashboardPdfAction action={pdf} />
+      </Stack>
+      {paletteControl}
+    </Stack>
+  )
+  return <Stack sx={{ p: { xs: 2, md: 3 } }} spacing={2}>
+    {!blocked && <ManagedDashboardFilters {...filterProps} topFilterIds={binding.snapshot.layout.top_filter_ids} headerExtra={secondaryRow} />}
+    {blocked && <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ justifyContent: 'flex-end', gap: 1, flexWrap: 'wrap' }}>
       {actions}
       {dataActions}
       <ManagedDashboardPdfAction action={pdf} />
-    </>} showTitle={false} />
-    {!blocked && <ManagedDashboardFilters {...filterProps} topFilterIds={binding.snapshot.layout.top_filter_ids} headerExtra={paletteControl} />}
+    </Stack>}
     {!blocked && <Typography component="p" title={presentation.summary} sx={{ fontSize: { xs: 20, xl: 24 }, fontWeight: 700, overflowWrap: 'anywhere' }}>
       {presentation.summary}
     </Typography>}

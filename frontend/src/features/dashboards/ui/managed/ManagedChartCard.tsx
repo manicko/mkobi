@@ -35,10 +35,12 @@
  * so it holds no brand/audience/year knowledge.
  */
 
-import { Paper, Stack, Typography, Chip, IconButton, Tooltip } from '@mui/material'
+import { Box, Paper, Stack, Typography, Chip, IconButton, Tooltip } from '@mui/material'
 // Deep import, not the `@mui/icons-material` barrel: the barrel resolves every
 // icon module and costs ~100 s of test-module graph in this environment.
 import DownloadIcon from '@mui/icons-material/FileDownload'
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
+import { useId, useState } from 'react'
 import type {
   PackageChartDefinition,
 } from '../../../../shared/types/api.types'
@@ -90,6 +92,9 @@ export interface ManagedChartCardProps {
    */
   exportCapture?: ManagedExportCaptureInput | null
 }
+
+/** The accessible name of the routine scope/coverage disclosure toggle. */
+const SCOPE_DETAILS_LABEL = 'Scope and observed coverage'
 
 /** A compact `label: value` fragment; omitted entirely when the value is absent. */
 function ScopeFragment({ label, value }: { label: string; value: string }) {
@@ -192,6 +197,8 @@ export function ManagedChartCard({
   const dateRange = (scope.date_start || scope.date_end) && `${scope.date_start ?? '—'} to ${scope.date_end ?? '—'}`
   const comparable = result.comparable_ytd
   const hasScopeDetails = !!(isoScope || dateRange || scope.profile_year || coverageLine || reference || comparable)
+  const [scopeDetailsOpen, setScopeDetailsOpen] = useState(false)
+  const scopeDetailsId = useId()
   const png = useManagedChartPngAction({
     chart, result, v2, capture: exportCapture ?? null,
   })
@@ -280,30 +287,48 @@ export function ManagedChartCard({
       </Stack>}
 
       {entityScopeV2 && hasScopeDetails && (
-        <details style={{ marginBottom: 8, overflowWrap: 'anywhere' }}>
-          <summary>Scope and observed coverage</summary>
-          <Stack spacing={0.5} sx={{ mt: 0.5 }}>
-            {isoScope && <ScopeFragment label="ISO scope" value={isoScope} />}
-            {dateRange && <ScopeFragment label={isoScope ? 'Current ISO period' : 'Effective period'} value={dateRange} />}
-            {isoScope && <ScopeFragment label="Prior ISO period" value={priorScope} />}
-            {scope.profile_year !== null && <ScopeFragment label="Structure year" value={String(scope.profile_year)} />}
-            {reference && <ScopeFragment label="Reference" value={reference} />}
-            {coverageLine && <ScopeFragment label="Query coverage" value={coverageLine} />}
-            {comparable && <ScopeFragment label="Comparable YTD cutoff" value={comparable.cutoff} />}
-            {comparable && <Stack component="ul" sx={{ pl: 2, my: 0 }}>
-              {comparable.windows.map((window) => (
-                <Typography component="li" variant="caption" key={window.year}>
-                  {`${window.year} requested ${window.start} to ${window.end}, observed ${window.observed_start} to ${window.observed_end}`}
-                </Typography>
-              ))}
-            </Stack>}
-          </Stack>
-        </details>
+        <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 0.5 }}>
+          {/* Routine scope/coverage details are not repeated as an openable text
+              row; a compact icon toggle reveals the same content on demand. */}
+          <Tooltip title={SCOPE_DETAILS_LABEL}>
+            <IconButton
+              size="small"
+              aria-expanded={scopeDetailsOpen}
+              aria-controls={scopeDetailsId}
+              aria-label={SCOPE_DETAILS_LABEL}
+              onClick={() => setScopeDetailsOpen((open) => !open)}
+              sx={{ color: 'text.secondary' }}
+            >
+              <InfoOutlinedIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        </Box>
+      )}
+
+      {entityScopeV2 && hasScopeDetails && scopeDetailsOpen && (
+        <Stack id={scopeDetailsId} component="section" aria-label={SCOPE_DETAILS_LABEL}
+          spacing={0.5} sx={{ mb: 1, overflowWrap: 'anywhere' }}>
+          {isoScope && <ScopeFragment label="ISO scope" value={isoScope} />}
+          {dateRange && <ScopeFragment label={isoScope ? 'Current ISO period' : 'Effective period'} value={dateRange} />}
+          {isoScope && <ScopeFragment label="Prior ISO period" value={priorScope} />}
+          {scope.profile_year !== null && <ScopeFragment label="Structure year" value={String(scope.profile_year)} />}
+          {reference && <ScopeFragment label="Reference" value={reference} />}
+          {coverageLine && <ScopeFragment label="Query coverage" value={coverageLine} />}
+          {comparable && <ScopeFragment label="Comparable YTD cutoff" value={comparable.cutoff} />}
+          {comparable && <Stack component="ul" sx={{ pl: 2, my: 0 }}>
+            {comparable.windows.map((window) => (
+              <Typography component="li" variant="caption" key={window.year}>
+                {`${window.year} requested ${window.start} to ${window.end}, observed ${window.observed_start} to ${window.observed_end}`}
+              </Typography>
+            ))}
+          </Stack>}
+        </Stack>
       )}
 
       {scope.weekly_periods.length > 0 && (
-        <details style={{ marginBottom: 8 }}>
-          <summary>Weekly comparison periods ({scope.weekly_periods.length})</summary>
+        <Box component="details" data-testid={`managed-chart-weekly-${chart.id}`}
+          sx={{ mb: 1, '& > summary': { fontSize: 12, color: 'text.secondary', cursor: 'pointer' } }}>
+          <summary>{`Weekly comparison periods (${scope.weekly_periods.length})`}</summary>
           <Stack component="ul" spacing={1} sx={{ pl: 2, my: 1 }}>
             {scope.weekly_periods.map((week) => (
               <Typography component="li" variant="caption" key={`${week.iso_year}-${week.iso_week}`} sx={{ overflowWrap: 'anywhere' }}>
@@ -311,7 +336,7 @@ export function ManagedChartCard({
               </Typography>
             ))}
           </Stack>
-        </details>
+        </Box>
       )}
 
       {isOutputLimit && (

@@ -164,7 +164,12 @@ export function ManagedDashboardLayout({
         return (
           <Box component="section" aria-labelledby={headingId} key={section.id} data-testid={`managed-section-${section.id}`}>
             {entityScopeV2 && (heading || controls) && (
-              <Stack direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 2, mb: 2 }}>
+              // Heading first and the shared control trailing it: the reference
+              // seats the year at the right edge of the heading row.
+              <Stack
+                direction={heading ? 'row' : 'column'}
+                sx={{ ...(heading && { alignItems: 'center', justifyContent: 'space-between' }), flexWrap: 'wrap', gap: 2, mb: 2 }}
+              >
                 {heading}
                 {controls}
               </Stack>

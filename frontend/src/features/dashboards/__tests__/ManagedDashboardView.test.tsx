@@ -1128,8 +1128,36 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(await screen.findByText(allCategoriesSummary)).toBeVisible()
     await waitFor(() => expect(post.mock.calls.at(-1)?.[1].entity_scope?.category_ids).toEqual([]))
     rerenderDashboard(dashboard, apiError(403, ErrorCode.PERMISSION_DENIED))
-    expect(screen.getByRole('button', { name: 'Dashboard action' })).toBe(action)
+    // The fresh query is refused, so the auxiliary row follows; the host node is unchanged.
+    expect(screen.getByRole('button', { name: 'Dashboard action' }).textContent).toBe(action.textContent)
     expect(screen.queryByText(allCategoriesSummary)).not.toBeInTheDocument()
+  })
+
+  it('leads with the filter panel, keeps ancillary actions compact on its row and follows with the analytical content', async () => {
+    const dashboard = makeV2Dashboard()
+    post.mockImplementation((_url, request) => Promise.resolve({ data: makeV2Response(request, dashboard) }))
+    renderView(dashboard, <button>Dashboard action</button>)
+    await choose('Audience', 'Adults 18+')
+    expect(await screen.findByRole('heading', { level: 3, name: 'Channel mix' })).toBeInTheDocument()
+
+    const audienceField = screen.getByRole('combobox', { name: 'Audience' })
+    const panel = audienceField.closest('.MuiPaper-root') as HTMLElement
+    const summary = screen.getByText(/·/).closest('p') as HTMLElement
+    // The filter panel precedes the analytical summary and chart cards.
+    expect(panel.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(panel.compareDocumentPosition(screen.getByTestId('managed-chart-slot-annual')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // Ancillary actions sit inside that same panel, on its trailing row, not before it.
+    expect(panel).toContainElement(screen.getByRole('button', { name: 'Dashboard action' }))
+    expect(panel).toContainElement(screen.getByTestId('managed-dashboard-pdf-action'))
+    expect(screen.getAllByRole('button', { name: 'Dashboard action' })).toHaveLength(1)
+    // The compact panel row is not the chart grid: no analytical control shares it.
+    expect(panel).toContainElement(audienceField)
+    expect(panel).not.toContainElement(screen.getByTestId('managed-chart-slot-annual'))
+    // Reference outer padding is the responsive 16/24 px token, not a 24 px
+    // frame at every width.
+    const shell = panel.parentElement as HTMLElement
+    expect(shell.className).toContain('MuiStack-root')
+    expect(shell).not.toHaveStyle({ padding: '24px' })
   })
 
   it('mounts the dashboard PDF action beside the B06 header action without a request', async () => {

@@ -158,6 +158,44 @@ function renderCard(props: Partial<Parameters<typeof ManagedChartCard>[0]> = {})
 }
 
 describe('ManagedChartCard', { timeout: SUITE_TIMEOUT_MS }, () => {
+  it('hides routine scope details behind one compact toggle instead of a repeated text row', async () => {
+    const user = userEvent.setup()
+    renderCard({ v2: { paletteId: 'D', dimensionMode: 'brand' }, referenceDate: '2026-03-20' })
+
+    // A ready card never shows the openable routine text row; a compact icon
+    // toggle reveals the same scope/coverage detail instead.
+    expect(screen.queryByText('Scope and observed coverage')).not.toBeInTheDocument()
+    const toggle = screen.getByRole('button', { name: 'Scope and observed coverage' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    // The collapsed detail is not in the document, so the card stays compact.
+    expect(screen.queryByText(/Query coverage:/)).not.toBeInTheDocument()
+
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText(/Query coverage:/)).toBeVisible()
+    expect(screen.getByText('Reference: 2026-03-20 (Europe/Podgorica)')).toBeVisible()
+  })
+
+  it('keeps partial-coverage and observed-zero warnings visible without opening the detail', () => {
+    renderCard({
+      v2: { paletteId: 'D', dimensionMode: 'brand' },
+      result: result({
+        groups: [BRAND_A],
+        rows: [row({ year: 2024, group: BRAND_A.id }, { RtgPerSum: { value: 0, reason: null } })],
+        metric_coverage: {
+          strict: true,
+          observed_facts: 4, applicable_facts: 10, measured_facts: 10, missing_dimension_facts: 0,
+          ratio_observed_weeks: null, measures: { RtgPerSum: { observed: 4, available: true } }, unavailable_reason: null,
+        },
+      }),
+    })
+    // The detail is collapsed, yet the actionable warnings stay in the card body.
+    expect(screen.getByRole('button', { name: 'Scope and observed coverage' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText(/Query coverage:/)).not.toBeInTheDocument()
+    expect(screen.getByTestId('managed-chart-coverage-c')).toBeVisible()
+    expect(screen.getByTestId('managed-chart-coverage-zero-c')).toBeVisible()
+  })
+
   it('shows a single marked title and makes exact requested and observed windows available in the disclosure', async () => {
     const title = 'Comparable year-to-date chart with a long heading'
     renderCard({
@@ -173,9 +211,10 @@ describe('ManagedChartCard', { timeout: SUITE_TIMEOUT_MS }, () => {
 
     expect(screen.getAllByRole('heading', { level: 3, name: title })).toHaveLength(1)
     expect(screen.queryByText('Measure: Rating')).not.toBeInTheDocument()
+    // The routine detail is collapsed until the compact toggle is used.
+    expect(screen.queryByText('2023 requested 2023-01-01 to 2023-02-28, observed 2023-01-09 to 2023-02-27')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Scope and observed coverage' }))
     const observed = screen.getByText('2023 requested 2023-01-01 to 2023-02-28, observed 2023-01-09 to 2023-02-27')
-    expect(observed).not.toBeVisible()
-    await userEvent.click(screen.getByText('Scope and observed coverage'))
     expect(observed).toBeVisible()
     expect(screen.getByText('Comparable YTD cutoff: 2024-02-29')).toBeVisible()
     expect(screen.getByText(/Query coverage:/)).toHaveTextContent('with gaps')

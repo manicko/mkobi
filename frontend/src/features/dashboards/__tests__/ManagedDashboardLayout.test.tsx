@@ -94,12 +94,42 @@ describe('ManagedDashboardLayout', { timeout: SUITE_TIMEOUT_MS }, () => {
     const section = within(screen.getByRole('region', { name: heading }))
     const title = section.getByRole('heading', { level: 2, name: heading })
     const year = section.getByRole('group', { name: 'Year' })
-    expect(title.parentElement).toContainElement(year)
+    // The year sits in the heading row, immediately after the heading text, and
+    // that row places the heading first and the year at the trailing edge.
+    const headingRow = title.parentElement!
+    expect(headingRow).toContainElement(year)
+    expect(headingRow.firstElementChild).toBe(title)
+    expect(headingRow.lastElementChild?.querySelector('[aria-label="Year"]')).toBe(year)
+    expect(headingRow).toHaveStyle({ justifyContent: 'space-between' })
     expect(year).toHaveStyle({ flexWrap: 'wrap' })
     expect(within(year).getAllByRole('button')).toHaveLength(years.length)
     expect(within(year).getByRole('button', { name: '2025' })).toHaveAttribute('aria-pressed', 'true')
     expect(section.getAllByRole('heading', { level: 3 }).map((card) => card.textContent)).toEqual([chartA.title, chartB.title])
     expect(sectionGridColumns(2, true)).toEqual({ xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))' })
+  })
+
+  it('keeps a paired chart section at a 50/50 two-column grid without stacking', () => {
+    render(
+      <ManagedDashboardLayout
+        entityScopeV2
+        layout={layout}
+        charts={[chartA, chartB, chartC]}
+        filters={[]}
+        selections={{}}
+        onChange={vi.fn()}
+        optionPages={{}}
+        invalidByControl={{}}
+        measureCatalog={[]}
+        observedRange={observedRange}
+        renderChart={(chart) => <div data-testid={`rendered-${chart.id}`}>{chart.title}</div>}
+      />,
+    )
+    // Both pair members live in one grid whose two equal columns are the design's
+    // 50/50 split and whose slots may shrink, so no overflow is possible.
+    const pair = screen.getByTestId('managed-chart-slot-a').parentElement!
+    expect(pair).toContainElement(screen.getByTestId('managed-chart-slot-b'))
+    expect(pair).toHaveStyle({ display: 'grid' })
+    expect(screen.getByTestId('managed-chart-slot-a')).toHaveStyle({ minWidth: '0px' })
   })
 
   it('renders sections and calls renderChart for each resolved chart in declared order', () => {
