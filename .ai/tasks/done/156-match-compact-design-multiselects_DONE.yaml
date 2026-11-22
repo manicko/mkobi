@@ -1,0 +1,107 @@
+id: '156'
+title: Match the compact category and entity selection design
+roadmap_milestone: DV2-3C
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
+source_section: Evidence and findings
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx
+    targets: [ManagedFilterControl, MultiSelectControl]
+  - path: frontend/src/features/dashboards/ui/managed/ManagedV2MultiSelect.tsx
+    optional: true
+    purpose: Extract the focused compact control if needed to keep the existing filter module manageable.
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
+description: Category/entity slots currently show separate search inputs, blank closed selections and redundant All buttons under the field. The reference has one compact closed field per slot.
+changes:
+  - For V2 category/entity controls, keep one 40 px outlined closed field with its resource label and a visible All placeholder when empty. Display selected option labels with bounded ellipsis/count and full accessible text; do not display typed/raw entity IDs or an expanding wall of chips.
+  - Move the existing server-backed search, selection clearing, option paging and retry affordances into the open selection surface. Preserve every existing controller callback and request/selection semantic; clearing remains empty selection, not enumerating all IDs.
+  - Keep the exact six-slot order, dynamic brand/advertiser label, keyboard focus, checked state and selected options across paged/search responses. Leave legacy V1 controls unchanged.
+acceptance_criteria:
+  - At 1920 and 1366, closed category/entity fields each occupy one filter slot and have the same control height as mode/audience/rating; no separate visible search field or All-action row remains.
+  - Empty and selected displays show meaningful labels; full values remain accessible and export/state values are unchanged. Search, page, retry, clear and keyboard selection still invoke the existing callable/controller paths without local data filtering substitutes.
+  - Extend existing behavior tests for the new open/closed surfaces and label-vs-ID case. Run the focused filter/selection tests, lint and build. Codex compares actual production renders with the prototype before reaccepting DV2-3C.
+verification_owner: Codex
+coordination: Own only this control branch and necessary existing tests. You are not alone; preserve other edits. Tasks 157/158 may share the filter/view files and must run sequentially when they do.
+
+implementation_evidence:
+  baseline_revision: 3fe66a66
+  completed: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  compact_surface_design: |
+    V2 category/entity slots were extracted into ManagedV2MultiSelect.tsx: a single
+    small (40 px) outlined MUI Select per slot whose closed state shows the resource
+    label and a bounded, ellipsized summary of the selected option labels. When the
+    selection is empty the field shows the declared unselected hint (All categories /
+    All brands from `resolveV2DashboardPresentation`), falling back to "All". The full
+    selected labels stay reachable as the field's `title` text even when the summary
+    truncates. Search (server-backed `onSearchOptions`), option paging (`onLoadMore`),
+    the error text with Retry (`onRetryOptions`) and Clear (`onChange([])`, never an
+    enumerated ID list) now live inside the open selection surface as non-option rows
+    (`role="presentation"`), alongside the paged checkbox options. `ManagedFilterControl`
+    pins the Select open state (`open`/`onOpen`/`onClose`) so a settled/refreshed
+    surface keeps the state MUI reports, and it suppresses the former below-field
+    All/Load-more/Retry row for the compact V2 slot only. Legacy V1 multiselects keep
+    their separate search field and Select all/Clear/Load more/Retry row unchanged.
+  files:
+    - frontend/src/features/dashboards/ui/managed/ManagedV2MultiSelect.tsx (new)
+    - frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx (ManagedFilterControl MULTISELECT branch + action-row suppression)
+    - frontend/src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
+    - frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+  preserved:
+    - six-slot order via topControls
+    - dynamic brand/advertiser label and All hints from the V2 presentation
+    - controller callbacks (onSearchOptions/onLoadMore/onRetryOptions/onChange) and server-backed paging/search/clear
+    - keyboard open (Enter/Space), arrow navigation, Enter toggle, Escape close and focus return
+    - checked state and paged/searched option retention
+    - safe rendering when a selected value has no label on the current page (raw value shown)
+  pre_fix_failure: |
+    Three focused cases were added first and run against the unchanged code. All three
+    failed for the intended reasons:
+      1. "renders one closed field per slot with no separate search or All-action row"
+         -> TestingLibraryElementError: Found multiple elements with the role "button"
+            and name `/^All/` (the below-field All/All categories action row was still
+            rendered in the closed V2 state).
+      2. "opens the selection surface and exposes search, paging and retry there"
+         -> TestingLibraryElementError: Unable to find the role "textbox" and name
+            "Category search" inside the opened listbox (search was a separate field
+            outside the surface).
+      3. "keeps keyboard selection inside the open surface and applies it to the
+            closed field" -> the closed field did not render the friendly label after
+            a keyboard selection (chip wall / raw values instead of the compact label).
+    After implementation the affected focused run reported 4 failed / 34 passed while
+    several newly added assertions were still being refined (bounded summary length,
+    friendly-label-vs-raw-ID split); the final run reports 38/38 passing.
+  checks:
+    - command: npx --prefix frontend vitest run src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
+      status: passed
+      detail: >-
+        The repository has no root vitest/vite config, so the runnable equivalent
+        (project's frontend root) was used:
+        `npm --prefix frontend exec -- vitest --root frontend run src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx`
+        -> 1 file, 38 tests passed. (The bare command without `--root` also matches 21
+        unrelated .ai/tmp sources and fails on environment setup, not on this code.)
+    - command: focused dashboard suites (filters + view + layout)
+      status: passed
+      detail: >-
+        3 files, 112 tests passed.
+    - command: npm --prefix frontend run test
+      status: passed
+      detail: >-
+        Full vitest suite with the coverage gate: 78 files, 1377 tests passed; coverage
+        thresholds met.
+    - command: npm --prefix frontend run lint
+      status: passed
+      detail: eslint . -> no errors, no warnings.
+    - command: npm --prefix frontend run build
+      status: passed
+      detail: tsc -b && vite build -> built successfully.
+  codex_owned_visual_acceptance:
+    - Closed and open states at 1920, 1366 and 390 must be compared with the prototype
+      before DV2-3C is re-accepted. Unit tests do not claim pixel conformance.
+    - Closed: each of the six filters occupies one slot at the same control height as
+      mode/audience/rating; no separate visible search field and no All-action row.
+    - Open: the surface exposes search, paging (Load more), error + Retry and Clear,
+      with checked options and keyboard navigation intact.

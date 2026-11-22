@@ -46,6 +46,7 @@ import {
   type ManagedControlValue,
   type ManagedObservedRange,
 } from '../../model/managedDashboardState'
+import { ManagedV2MultiSelect } from './ManagedV2MultiSelect'
 
 /** Shown for a declared control this renderer cannot evaluate. */
 export const UNSUPPORTED_MANAGED_CONTROL_MESSAGE =
@@ -280,6 +281,29 @@ export function ManagedFilterControl({
       )
 
     case PackageControlKind.MULTISELECT:
+      if (entityScopeV2 && (slot === ManagedRequestSlot.ENTITY_IDS || slot === ManagedRequestSlot.CATEGORY)) {
+        return (
+          <ManagedV2MultiSelect
+            controlId={filter.id}
+            label={label}
+            emptyHint={filter.unselected_label}
+            values={Array.isArray(value) ? value : []}
+            options={options}
+            invalidValues={invalidValues}
+            onChange={(next) => onChange(next)}
+            search={onSearchOptions
+              ? { value: searchValue ?? '', onChange: (text) => onSearchOptions(filter.id, text) }
+              : undefined}
+            hasMore={hasMore}
+            busy={busy}
+            actionsDisabled={actionsDisabled}
+            actionError={actionError}
+            onLoadMore={onLoadMore}
+            onRetry={onRetryOptions}
+            onClear={() => onChange([])}
+          />
+        )
+      }
       return (
         <MultiSelectControl
           filter={filter}
@@ -338,10 +362,13 @@ export function ManagedFilterControl({
   }
   const optionBacked = filter.kind === PackageControlKind.SELECT ||
     filter.kind === PackageControlKind.MULTISELECT || filter.kind === PackageControlKind.SEGMENTED
+  // The compact V2 category/entity slot hosts its actions inside the open surface.
+  const compactV2 = entityScopeV2 &&
+    (slot === ManagedRequestSlot.ENTITY_IDS || slot === ManagedRequestSlot.CATEGORY)
   return (
     <Stack spacing={1}>
       {renderControl()}
-      {optionBacked && (
+      {optionBacked && !compactV2 && (
         <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
           {entityScopeV2 && (slot === ManagedRequestSlot.ENTITY_IDS || slot === ManagedRequestSlot.CATEGORY) ? (
             <Button size="small" onClick={() => onChange([])}>{filter.unselected_label ?? `All ${label}`}</Button>

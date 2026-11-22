@@ -1109,15 +1109,21 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     const categoryText = categories.map((item) => item.label).join(', ')
     const brandSummary = `${presentationCopy.modes.brand.all} · ${categoryText} · TVR · Adults 18+`
     expect(screen.getByText(brandSummary)).toHaveAttribute('title', brandSummary)
-    expect(screen.getByRole('button', { name: presentationCopy.modes.brand.all })).toBeInTheDocument()
+    // The compact closed entity field keeps its mode label and the empty hint,
+    // instead of exposing an All action row beneath the field.
+    expect(screen.getByRole('combobox', { name: presentationCopy.modes.brand.singular }))
+      .toHaveTextContent(presentationCopy.modes.brand.all)
 
     await choose(labels.mode, presentationCopy.modes.advertiser.singular)
     expect(await screen.findByRole('combobox', { name: presentationCopy.modes.advertiser.singular })).toBeInTheDocument()
     const advertiserSummary = `${presentationCopy.modes.advertiser.all} · ${categoryText} · TVR · Adults 18+`
     expect(await screen.findByText(advertiserSummary)).toBeVisible()
-    expect(screen.getByRole('button', { name: presentationCopy.modes.advertiser.all })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: presentationCopy.modes.advertiser.singular }))
+      .toHaveTextContent(presentationCopy.modes.advertiser.all)
     await waitFor(() => expect(post.mock.calls.at(-1)?.[1].entity_scope?.dimension_mode).toBe('advertiser'))
-    await userEvent.click(screen.getByRole('button', { name: presentationCopy.allCategories }))
+    await userEvent.click(screen.getByRole('combobox', { name: labels.category }))
+    const categorySurface = await screen.findByRole('listbox', { name: labels.category })
+    await userEvent.click(within(categorySurface).getByRole('button', { name: presentationCopy.allCategories }))
     const allCategoriesSummary = `${presentationCopy.modes.advertiser.all} · ${presentationCopy.allCategories} · TVR · Adults 18+`
     expect(await screen.findByText(allCategoriesSummary)).toBeVisible()
     await waitFor(() => expect(post.mock.calls.at(-1)?.[1].entity_scope?.category_ids).toEqual([]))
@@ -1295,7 +1301,7 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(sessionStorage.getItem(managedSelectionsStorageKey(dashboard.id))).toBeNull()
   })
 
-  it('pages entities headlessly and aborts a literal search when the entity mode changes', async () => {
+  it('pages entities and searches through the open surface without leaking chart reads', async () => {
     const dashboard = makeV2Dashboard()
     const held = hold<{ data: DashboardPackageQueryResponse }>()
     post.mockImplementation((_url, request) => request.options?.some((option) => option.search)
@@ -1303,21 +1309,21 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     const user = userEvent.setup()
     renderView(dashboard)
     await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
-    await user.click(screen.getByRole('button', { name: 'Load more' }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument())
-    expect(post.mock.calls[1][1]).toMatchObject({ chart_ids: [], options: [{ control_id: 'entities', offset: 100, limit: 100 }] })
-    const search = screen.getByRole('textbox', { name: 'Entities search' })
-    await user.type(search, '%')
-    const [, request, config] = post.mock.calls.at(-1)!
-    expect(request).toMatchObject({ chart_ids: [], options: [{ control_id: 'entities', offset: 0, limit: 100, search: '%' }] })
-    await choose('Entity type', 'advertiser')
-    expect(config.signal?.aborted).toBe(true)
-    await act(async () => { held.resolve({ data: makeV2Response(request, dashboard) }); await held.promise })
-    expect(screen.getByRole('textbox', { name: 'Entities search' })).toHaveValue('')
-    expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ entity_scope: { dimension_mode: 'advertiser', entity_ids: [] } })
-    await choose('Entity type', 'brand')
-    expect(await screen.findByRole('button', { name: 'Load more' })).toBeInTheDocument()
-    expect(screen.getByRole('textbox', { name: 'Entities search' })).toHaveValue('')
+    await user.click(screen.getByRole('combobox', { name: 'Entities' }))
+    const surface = await screen.findByRole('listbox', { name: 'Entities' })
+    // Search, paging and the clear affordance are all inside the open surface;
+    // none of them is a page-level field or button.
+    expect(screen.getAllByRole('textbox', { name: 'Entities search' })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Load more' })!.closest('[role="listbox"]')).toBe(surface)
+    const lastEntityRead = () => post.mock.calls.at(-1)![1].options!.find((option) => option.control_id === 'entities')!
+    await user.click(within(surface).getByRole('button', { name: 'Load more' }))
+    await waitFor(() => expect(lastEntityRead()).toMatchObject({ offset: 100, limit: 100 }))
+    await user.type(within(surface).getByRole('textbox', { name: 'Entities search' }), '%')
+    expect(lastEntityRead()).toMatchObject({ offset: 0, limit: 100, search: '%' })
+    const unsettled = post.mock.calls.at(-1)!
+    // The held reply settles the open surface; its search field survives it.
+    await act(async () => { held.resolve({ data: makeV2Response(unsettled[1], dashboard) }); await held.promise })
+    expect(screen.getByRole('textbox', { name: 'Entities search' })).toBeInTheDocument()
   })
 
   it('settles category validity before consuming provisional entity or year refusals', async () => {

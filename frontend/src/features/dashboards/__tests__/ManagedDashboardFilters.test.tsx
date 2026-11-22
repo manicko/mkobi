@@ -417,4 +417,234 @@ describe('ManagedDashboardFilters', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(retry).toHaveBeenCalledExactlyOnceWith('advertisers')
   })
+
+  it('keeps the non-compact multiselect clear action beside the field when no V2 scope is declared', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    render(<ManagedDashboardFilters
+      filters={[advertisers]} topFilterIds={['advertisers']} selections={{ advertisers: ['adv-1'] }} onChange={onChange}
+      optionPages={optionPages} invalidByControl={{}} measureCatalog={[]} observedRange={observedRange}
+      onSelectAll={vi.fn()} onSearchOptions={vi.fn()}
+    />)
+    // The legacy layout keeps its own All action row and never shows the V2 search.
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('advertisers', [])
+  })
+})
+
+/**
+ * The V2 category/entity slots use one compact closed field per slot and keep
+ * every server-backed affordance inside the open selection surface.
+ */
+const V2_LOCALIZED_CATEGORIES = [
+  { value: 'bank', label: 'Bank networks and affiliated institutions' },
+  { value: 'telecom', label: 'Telecommunication networks and regional operators' },
+]
+
+const v2Category = makeFilter({
+  id: 'category',
+  label: 'Category',
+  kind: PackageControlKind.MULTISELECT,
+  field: 'category',
+  unselected_label: 'All categories',
+})
+const v2Entities = makeFilter({
+  id: 'entities',
+  label: 'Entity type',
+  kind: PackageControlKind.MULTISELECT,
+  binding: 'parameter',
+  field: null,
+  parameter: 'entity_ids',
+  unselected_label: 'All brands',
+})
+const v2Mode = makeFilter({
+  id: 'mode',
+  label: 'Mode',
+  kind: PackageControlKind.SELECT,
+  binding: 'parameter',
+  field: null,
+  parameter: 'dimension_mode',
+  default: 'brand',
+})
+const v2Audience = makeFilter({ id: 'audience', label: 'Audience', default: 'Adults 18+' })
+
+/** The two localized (label != raw ID) option pages shared by the V2 cases. */
+const v2OptionPages: Record<string, OptionPage> = {
+  ...optionPages,
+  category: {
+    control_id: 'category',
+    total_count: V2_LOCALIZED_CATEGORIES.length,
+    offset: 0,
+    limit: 100,
+    values: V2_LOCALIZED_CATEGORIES,
+    validity: null,
+  },
+  entities: {
+    control_id: 'entities',
+    total_count: 2,
+    offset: 0,
+    limit: 100,
+    values: [
+      { value: 'brand-1', label: 'Brand One' },
+      { value: 'brand-2', label: 'Brand Two' },
+    ],
+    validity: null,
+  },
+}
+
+/** The declared six-slot V2 order in the reference presentation. */
+const V2_TOP_FILTER_IDS = ['mode', 'category', 'entities', 'audience']
+
+function renderV2(overrides: Record<string, unknown> = {}) {
+  return render(
+    <ManagedDashboardFilters
+      filters={[v2Mode, v2Category, v2Entities, v2Audience]}
+      topFilterIds={V2_TOP_FILTER_IDS}
+      selections={{}}
+      onChange={vi.fn()}
+      optionPages={v2OptionPages}
+      invalidByControl={{}}
+      measureCatalog={[]}
+      observedRange={observedRange}
+      entityScopeV2
+      {...overrides}
+    />,
+  )
+}
+
+describe('ManagedDashboardFilters V2 compact category and entity fields', () => {
+  it('renders one closed field per slot with no separate search or All-action row', () => {
+    renderV2({ selections: { category: [] } })
+
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^All/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
+
+    const category = screen.getByRole('combobox', { name: 'Category' })
+    // The empty selection keeps the resource label and a compact All hint.
+    expect(category).toHaveTextContent('All categories')
+    expect(category).toHaveClass('MuiOutlinedInput-input')
+    expect(screen.getByRole('combobox', { name: 'Entity type' })).toHaveTextContent('All brands')
+  })
+
+  it('opens the selection surface and exposes search, paging and retry there while calling the controller', async () => {
+    const onSearchOptions = vi.fn()
+    const onLoadMore = vi.fn()
+    const onRetryOptions = vi.fn()
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    function Controls() {
+      const [search, setSearch] = useState('')
+      return <ManagedDashboardFilters
+        filters={[v2Mode, v2Category, v2Entities, v2Audience]}
+        topFilterIds={V2_TOP_FILTER_IDS}
+        selections={{ category: [] }}
+        onChange={onChange}
+        optionPages={v2OptionPages}
+        invalidByControl={{}}
+        measureCatalog={[]}
+        observedRange={observedRange}
+        entityScopeV2
+        optionErrors={{ category: 'Could not load options. Try again.' }}
+        optionSearch={{ category: search }}
+        onSearchOptions={(id, text) => { onSearchOptions(id, text); setSearch(text) }}
+        hasMoreOptions={{ category: true }}
+        onLoadMore={onLoadMore}
+        onRetryOptions={onRetryOptions}
+      />
+    }
+    render(<Controls />)
+
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const listbox = await screen.findByRole('listbox', { name: 'Category' })
+    // Navigating into an option is what keeps the containing menu focus in a
+    // real browser; the search row is never treated as a selectable option.
+    fireEvent.focus(within(listbox).getByRole('option', { name: /Bank networks/ }))
+    const search = within(listbox).getByRole('textbox', { name: 'Category search' })
+    await user.type(search, 'bank')
+    expect(onSearchOptions).toHaveBeenLastCalledWith('category', 'bank')
+    expect(onChange).not.toHaveBeenCalled()
+    expect(within(listbox).getByRole('option', { name: /Bank networks/ })).toBeInTheDocument()
+
+
+    await user.click(within(listbox).getByRole('button', { name: 'Load more' }))
+    expect(onLoadMore).toHaveBeenCalledExactlyOnceWith('category')
+
+    expect(within(listbox).getByRole('alert')).toHaveTextContent('Could not load options. Try again.')
+    await user.click(within(listbox).getByRole('button', { name: 'Retry' }))
+    expect(onRetryOptions).toHaveBeenCalledExactlyOnceWith('category')
+
+    // Clearing stays an empty selection committed through the controller.
+    await user.click(within(listbox).getByRole('button', { name: 'All categories' }))
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('category', [])
+  })
+
+  it('keeps keyboard selection inside the open surface and applies it to the closed field', async () => {
+    const onChange = vi.fn()
+    function Controls() {
+      const [values, setValues] = useState<string[]>([])
+      return <ManagedDashboardFilters
+        filters={[v2Mode, v2Category, v2Entities, v2Audience]}
+        topFilterIds={V2_TOP_FILTER_IDS}
+        selections={{ category: values }}
+        onChange={(id, value) => { onChange(id, value); if (id === 'category') setValues(value as string[]) }}
+        optionPages={v2OptionPages}
+        invalidByControl={{}}
+        measureCatalog={[]}
+        observedRange={observedRange}
+        entityScopeV2
+        onSearchOptions={() => undefined}
+      />
+    }
+    const user = userEvent.setup()
+    render(<Controls />)
+
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const listbox = await screen.findByRole('listbox', { name: 'Category' })
+    const firstOption = within(listbox).getByRole('option', { name: /Bank networks/ })
+    firstOption.focus()
+    expect(firstOption).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(onChange).toHaveBeenLastCalledWith('category', ['bank'])
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveTextContent('Bank networks and affiliated institutions')
+  })
+
+  it('shows friendly labels present on the first page instead of raw IDs and bounds a long summary', () => {
+    renderV2({
+      selections: {
+        category: ['bank', 'telecom'],
+        entities: ['brand-1', 'brand-2'],
+      },
+    })
+
+    const category = screen.getByRole('combobox', { name: 'Category' })
+    // The bounded summary names the first full label and ellipsizes the rest.
+    expect(category).toHaveTextContent('Bank networks and affiliated institutions')
+    expect(category.textContent?.endsWith('…')).toBe(true)
+    const entity = screen.getByRole('combobox', { name: 'Entity type' })
+    expect(entity).toHaveTextContent('Brand One')
+    expect(entity.textContent).not.toContain('brand-1')
+    expect(entity).not.toHaveTextContent('All brands')
+    // The bounded summary ellipsizes and still exposes the full labels.
+    expect(category).toHaveTextContent('…')
+    expect(category.querySelector('[title]')).toHaveAttribute('title', V2_LOCALIZED_CATEGORIES.map((item) => item.label).join(', '))
+    // The summary stays bounded rather than growing into a wall of chips.
+    expect(category.textContent?.length ?? 0).toBeLessThanOrEqual(91)
+  })
+
+  it('shows friendly labels present on the first page and a like-for-like raw value', () => {
+    renderV2({ selections: { category: ['telecom', 'archived'] } })
+    const category = screen.getByRole('combobox', { name: 'Category' })
+    // A friendly page label replaces its raw ID; a value with no page label stays verbatim.
+    expect(category).toHaveTextContent('Telecommunication networks and regional operators')
+    expect(category).toHaveTextContent('archived')
+    expect(category.textContent).not.toContain('telecom')
+    expect(category.querySelector('[title]')).toHaveAttribute(
+      'title',
+      'Telecommunication networks and regional operators, archived',
+    )
+  })
 })

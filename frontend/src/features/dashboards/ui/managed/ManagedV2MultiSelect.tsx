@@ -1,0 +1,196 @@
+import { useId, useState } from 'react'
+import type { KeyboardEvent } from 'react'
+import {
+  Box,
+  Button,
+  Checkbox,
+  CircularProgress,
+  Divider,
+  FormControl,
+  FormHelperText,
+  InputLabel,
+  ListItemText,
+  MenuItem,
+  Select,
+  Stack,
+  TextField,
+} from '@mui/material'
+import type { SelectChangeEvent } from '@mui/material/Select'
+import type { OptionValue } from '../../../../shared/types/managedDashboard.types'
+import { MANAGED_INVALID_SELECTION_MESSAGE } from './ManagedDashboardFilters'
+
+/**
+ * Longest rendered closed-field summary before it ellipsizes. The full labels
+ * stay reachable as the control's accessible text and its title.
+ */
+const MANAGED_MULTISELECT_SUMMARY_MAX_LENGTH = 90
+
+/** The empty-selection hint when the resource declares no localized label. */
+const DEFAULT_EMPTY_HINT = 'All'
+export interface ManagedV2MultiSelectProps {
+  controlId: string
+  label: string
+  emptyHint?: string | null
+  values: string[]
+  options: OptionValue[]
+  invalidValues: string[]
+  onChange: (value: string[]) => void
+  /** Server-backed option search; rendered inside the open surface only. */
+  search?: { value: string; onChange: (text: string) => void }
+  hasMore?: boolean
+  busy?: boolean
+  actionsDisabled?: boolean
+  actionError?: string | null
+  onLoadMore?: (controlId: string) => void
+  onRetry?: (controlId: string) => void
+  onClear: () => void
+}
+
+/** The compact closed label: friendly labels for the selected values, bounded at `limit`. */
+function managedMultiselectSummary(
+  options: readonly OptionValue[],
+  values: readonly string[],
+  emptyHint: string,
+  limit: number = MANAGED_MULTISELECT_SUMMARY_MAX_LENGTH,
+): string {
+  if (values.length === 0) {
+    return emptyHint
+  }
+  const labelByValue = new Map(options.map((option) => [option.value, option.label] as const))
+  const labels = values.map((value) => labelByValue.get(value) ?? value)
+  const joined = labels.join(', ')
+  if (joined.length <= limit) {
+    return joined
+  }
+  const bounded = labels
+    .reduce<string[]>((kept, label) => {
+      const candidate = [...kept, label].join(', ')
+      return kept.length === 0 || candidate.length <= limit - 1
+        ? [...kept, label]
+        : kept
+    }, [])
+    .join(', ')
+  return `${bounded}…`
+}
+
+/**
+ * One compact V2 category/entity slot.
+ *
+ * The closed field is a single small outlined control that shows the resource
+ * label and a bounded summary of the selected labels. Search, paging, retry and
+ * clear live inside the open selection surface, so the closed state holds no
+ * separate search field and no action row.
+ *
+ * The ancillary rows carry `role="presentation"` so the menu's close-on-focus-out
+ * validation never treats them as selectable options.
+ */
+export function ManagedV2MultiSelect({
+  controlId,
+  label,
+  emptyHint,
+  values,
+  options,
+  invalidValues,
+  onChange,
+  search,
+  hasMore,
+  busy,
+  actionsDisabled,
+  actionError,
+  onLoadMore,
+  onRetry,
+  onClear,
+}: ManagedV2MultiSelectProps) {
+  const idPrefix = useId()
+  // MUI reports a close request from the menu root and from the backdrop; the
+  // open state is owned here so the surface never depends on portal focus alone.
+  const [open, setOpen] = useState(false)
+  const selectId = `managed-multiselect-${controlId}`
+  const listboxId = `managed-multiselect-listbox-${controlId}`
+  const emptyLabel = emptyHint ?? DEFAULT_EMPTY_HINT
+  const invalid = invalidValues.length > 0
+  const summary = managedMultiselectSummary(options, values, emptyLabel)
+  // The full selected labels stay reachable even when the closed summary ellipsizes.
+  const fullText = managedMultiselectSummary(options, values, emptyLabel, Number.MAX_SAFE_INTEGER)
+
+  return (
+    <FormControl fullWidth size="small" error={invalid}>
+      <InputLabel id={selectId}>{label}</InputLabel>
+      <Select<string[]>
+        multiple
+        displayEmpty
+        labelId={selectId}
+        id={selectId}
+        label={label}
+        value={values}
+        onChange={(event: SelectChangeEvent<string[]>) => {
+          const raw = event.target.value
+          onChange(typeof raw === 'string' ? raw.split(',') : [...raw])
+        }}
+        renderValue={() => (values.length === 0
+          ? <Box component="span" sx={{ fontStyle: 'italic' }}>{emptyLabel}</Box>
+          : <Box component="span" title={fullText} sx={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {summary}
+          </Box>)}
+        // Open state is owned here so a refreshed surface keeps the state MUI reports.
+        open={open}
+        onOpen={() => setOpen(true)}
+        onClose={() => setOpen(false)}
+        MenuProps={{ id: listboxId }}
+      >
+        {search && (
+          <li key={`${idPrefix}-search`} role="presentation">
+            <Stack sx={{ px: 2, py: 1 }}>
+              <TextField
+                size="small"
+                fullWidth
+                label={`${label} search`}
+                value={search.value}
+                onChange={(event) => search.onChange(event.target.value)}
+                slotProps={{ htmlInput: { onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => event.stopPropagation() } }}
+              />
+            </Stack>
+          </li>
+        )}
+        {options.map((option) => (
+          <MenuItem key={option.value} value={option.value} selected={values.includes(option.value)}>
+            <Checkbox checked={values.includes(option.value)} />
+            <ListItemText primary={option.label} />
+          </MenuItem>
+        ))}
+        {(hasMore || actionError) && (
+          <li key={`${idPrefix}-paging`} role="presentation">
+            <Stack spacing={1} sx={{ px: 2, py: 1 }}>
+              {actionError && <FormHelperText error role="alert">{actionError}</FormHelperText>}
+              <Stack direction="row" spacing={1}>
+                {hasMore && (
+                  <Button size="small" disabled={actionsDisabled} onClick={() => onLoadMore?.(controlId)}>
+                    Load more
+                  </Button>
+                )}
+                {actionError && (
+                  <Button size="small" disabled={actionsDisabled} onClick={() => onRetry?.(controlId)}>
+                    Retry
+                  </Button>
+                )}
+              </Stack>
+            </Stack>
+          </li>
+        )}
+        <Divider role="presentation" />
+        <li key={`${idPrefix}-clear`} role="presentation">
+          <Stack direction="row" spacing={1} sx={{ px: 2, py: 1, alignItems: 'center' }}>
+            <Button size="small" onClick={onClear}>{emptyLabel}</Button>
+            {busy && (
+              <>
+                <CircularProgress size={16} />
+                <span>Loading options…</span>
+              </>
+            )}
+          </Stack>
+        </li>
+      </Select>
+      {invalid && <FormHelperText>{MANAGED_INVALID_SELECTION_MESSAGE}</FormHelperText>}
+    </FormControl>
+  )
+}
