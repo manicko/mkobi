@@ -9,7 +9,7 @@ import {
   MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography,
 } from './managedChartFigureType'
 import {
-  entitySeriesStyle, segmentSeriesStyle, yearSeriesStyle,
+  CHART_PALETTES, entitySeriesStyle, resolveManagedChartPalette, segmentSeriesStyle, yearSeriesStyle,
   type ManagedV2FigureInput, type SeriesStyle,
 } from './managedChartPalette'
 import {
@@ -587,6 +587,15 @@ export function profileScatterAxes(
  */
 const G11_LINE_LENGTH = 20
 
+/**
+ * The G11 marker diameter, in logical pixels.
+ *
+ * One value for every point and both typography profiles: the approved design
+ * draws visibly larger circles so a real point reads at a glance, and the size
+ * is a function of nothing but this constant.
+ */
+const G11_MARKER_SIZE = 16
+
 /** The plot fraction within which a point label is pushed away from the edge it sits near. */
 const EDGE_FRACTION = 0.15
 
@@ -662,7 +671,9 @@ function profileScatterFigure(
   chart: PackageChartDefinition, scatter: ProfileScatter, input: ManagedV2FigureInput, type: ManagedFigureTypography,
 ): ManagedChartFigure {
   const points = scatter.points
-  const styles = points.map((point) => entitySeriesStyle(input, point.group))
+  // One marker policy for every real point: the identity now lives in the label and the
+  // native hover, not in a per-point colour or symbol (the approved G11 override).
+  const markerColor = CHART_PALETTES[resolveManagedChartPalette(input.paletteId)].brand[0]
   // One geometry for the axes and the placement, so labels are placed in the frame the axes draw.
   const geometry = profileScatterGeometry(scatter, type)
   const data: PlotTrace[] = points.length > 0 ? [{
@@ -672,8 +683,7 @@ function profileScatterFigure(
       labelGeometry(point, geometry.xDomain, geometry.yDomain),
     )),
     textfont: { size: type.labelPx, color: PLOT_TEXT_COLOR },
-    marker: { size: 10, color: styles.map((style) => style.color), symbol: styles.map((style) => style.symbol),
-      line: { color: '#ffffff', width: 1 } },
+    marker: { size: G11_MARKER_SIZE, color: markerColor, symbol: 'circle', line: { color: '#ffffff', width: 1 } },
     customdata: points.map((point) => [escapeHtml(point.group.label), `Weeks ${point.observed_weeks}`,
       `Total rating ${point.total_rating}`, `AWW ${point.aww}`].join('<br>')),
     hovertemplate: '%{customdata}<extra></extra>',

@@ -1,0 +1,155 @@
+id: '155'
+title: Enlarge G11 dots and use one circular shape and colour
+roadmap_milestone: DV2-3D
+executor: DeepSeek V4.1 Flash
+status: done
+priority: normal
+depends_on: []
+blocked_by: []
+source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
+source_section: Authority and scope
+baseline_revision: 3fe66a66
+description: >-
+  The user reviewed the real G11 PDF and requested larger dots, all round and
+  all the same colour. The current shared V2 builder uses size 10 and per-entity
+  colour/symbol arrays. Replace only that marker presentation policy.
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets: [profileScatterFigure]
+  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+  - path: frontend/src/features/dashboards/ui/charts/managedChartExportRenderer.test.ts
+  - path: frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+architectural_decision:
+  size: 16 logical pixels for the real point trace in both typography profiles.
+  shape: A single scalar circle symbol for every real point.
+  colour: >-
+    A single scalar colour from the existing active palette's first brand entry;
+    default D is '#236CB7'. Reuse CHART_PALETTES and the existing palette ID
+    resolution. All points share this colour regardless of entity, mode, order
+    or selection. Each of A-E retains its own first colour. Keep the current
+    white one-pixel marker border.
+  boundary: >-
+    Configure the existing pure V2 profileScatterFigure only; screen, per-chart
+    PNG and dashboard PDF already consume it. No new abstraction, setting,
+    endpoint, backend change or export snapshot schema revision is required.
+  tradeoff: >-
+    Labels and native hover identify entities in G11 rather than colour/shape.
+    This is the user's explicit override for G11 only; other charts keep the
+    established per-entity palette behaviour.
+changes:
+  - Replace the real G11 point trace's size 10 and per-entity marker colour/symbol arrays with the approved scalar marker policy. Remove its now-unused local styles calculation. Keep shared entitySeriesStyle for its other callers.
+  - Keep the marker size in one small local styling constant following the figure module's existing pattern; reuse the existing palette catalogue rather than copying five colours or hashing a synthetic entity.
+  - Preserve point coordinates/order, centres, padded domains, native axes, numeric rails, captions, label wrapping/placement, escaping, customdata and hovertemplate. Do not apply marker styling to the invisible rail trace or to legacy scatter charts.
+  - Extend the existing focused figure/renderer assertions only where needed to prove uniform markers and screen/export parity. Update affected expectations; preserve the existing geometry, hover, empty/null and other-chart checks.
+acceptance_criteria:
+  - A fixture containing distinct real entity identities produces a real-point trace with marker size 16, scalar symbol circle and one scalar colour. Reordering/selecting entities or changing brand/advertiser mode cannot create per-point marker colour or shape variation.
+  - Across palettes A-E, every G11 point uses the existing first brand colour of the active palette. Both screen and PDF typography profiles produce the same marker policy; the screen/PNG and PDF consumers retain that figure unchanged.
+  - Existing chart arithmetic, axes, captions, hover and rail tests pass. V1 and other V2 chart styles are unchanged. No API, source, dependency or snapshot contract changes.
+  - Run the focused conversion, chart-renderer and export-renderer suites, frontend lint and production build/typecheck. Do not rerun backend suites or the 35-member import for this visual change.
+  - Codex independently consumes the production Plotly output at desktop and narrow widths and the real G11 PNG/PDF page, checking visibly larger uniform circles, one colour, native hover and intact bounds/rails/captions. Existing fixtures or captured public responses suffice; final design acceptance remains Codex-owned. This is the latest explicit user override of the prototype's per-entity point colours.
+verification_owner: Codex
+coordination: >-
+  You are not alone in the repository. Own only the scoped figure change and
+  necessary existing test adjustments. Preserve other participants' changes,
+  including Codex roadmap and acceptance records. Report actual files and checks;
+  do not mark Codex's visual acceptance as completed by unit tests.
+implementation_evidence:
+  implemented_at: '2026-11-22'
+  summary: >-
+    The G11 real-point trace now carries one marker policy: size from a single new
+    local constant G11_MARKER_SIZE = 16, colour resolved as
+    CHART_PALETTES[resolveManagedChartPalette(input.paletteId)].brand[0], and a scalar
+    symbol 'circle'. The per-point `styles` mapping was deleted; entitySeriesStyle stays
+    exported and used by barTrace/marketStack/profileStack.
+  marker_change: >-
+    Before: `const styles = points.map(point => entitySeriesStyle(input, point.group))` plus
+    `marker: { size: 10, color: styles.map(s => s.color), symbol: styles.map(s => s.symbol),
+    line: { color: '#ffffff', width: 1 } }`. After: `const markerColor =
+    CHART_PALETTES[resolveManagedChartPalette(input.paletteId)].brand[0]` plus
+    `marker: { size: G11_MARKER_SIZE, color: markerColor, symbol: 'circle',
+    line: { color: '#ffffff', width: 1 } }`. No other hunk in profileScatterFigure changed:
+    x/y, text, textposition, textfont, customdata, hovertemplate, the rail trace, axes,
+    captions, margins, height and both typography profiles are untouched.
+  files_changed:
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+  files_not_changed:
+    - frontend/src/features/dashboards/ui/charts/managedChartExportRenderer.test.ts (already green; the generic figure-passthrough test does not pin markers)
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx (V1 scatter block and V2 passthrough block stay green untouched)
+  tests_first:
+    changed_assertions: >-
+      managedChartConversion.test.ts "wraps every point label within the G11 rule without
+      touching the plotted inputs": the marker assertion moved from
+      toMatchObject({ size: 10, line: {...} }) to an exact
+      toEqual({ size: 16, color: CHART_PALETTES.D.brand[0], symbol: 'circle', line: { color: '#ffffff', width: 1 } }).
+    new_tests:
+      - >-
+        "draws every G11 point with one scalar circle marker colour and never per-point
+        variation": distinct real identities (three brands plus pooled Others), the same set
+        reversed, brand and advertiser dimension modes, and both screen/PDF profiles all yield
+        identical scalar markers. Assertions: size === 16, symbol === 'circle', colour is a
+        string equal to #236CB7, line is the white 1 px border.
+      - >-
+        "takes the single G11 marker colour from the first brand entry of each active palette":
+        for all five palettes A-E the marker colour equals CHART_PALETTES[id].brand[0] and the
+        five colours are distinct.
+      - >-
+        Invariance kept in the same test the marker assertion lives in: x [1, 5, 14] and
+        y [100, 100, 100], full customdata array, hovertemplate '%{customdata}<extra></extra>',
+        and the wrapped per-point text (round-trip + G11 line-length rule) are asserted unchanged
+        around the marker assertion.
+    v1_untouched: >-
+      The V1 scatter test ("separates literal server means above the plot and exposes open and
+      filled year markers", circle-open/circle assertions in managedChartConversion.test.ts)
+      was not edited and stays green.
+  pre_fix_failure: >-
+    Tests were added before the source change and run against the unmodified builder:
+    `npx --prefix frontend vitest run --root frontend src/features/dashboards/ui/charts/managedChartConversion.test.ts`
+    => Test Files 1 failed (1); Tests 3 failed | 59 passed (62). Exact messages:
+    (1) "wraps every point label..." AssertionError: expected { size: 10, ...(3) } to deeply
+    equal { size: 16, color: '#236CB7', ...(2) } (per-point arrays vs scalars);
+    (2) "draws every G11 point..." AssertionError: expected 10 to be 16;
+    (3) "takes the single G11 marker colour..." AssertionError: expected
+    [ '#AC8871', '#8C9C7D', '#8C9C7D' ] to be '#4B89BF' — i.e. the hashed per-point colours,
+    not palette A's brand[0]. No new test passed before the fix, so each one genuinely
+    observes the old policy.
+  check_results:
+    conversion_suite:
+      command: npx --prefix frontend vitest run --root frontend src/features/dashboards/ui/charts/managedChartConversion.test.ts
+      result: Test Files 1 passed (1); Tests 62 passed (62)
+    renderer_and_export_suites:
+      command: npx --prefix frontend vitest run --root frontend src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx src/features/dashboards/ui/charts/managedChartExportRenderer.test.ts
+      result: >-
+        Test Files 1 failed | 1 passed (2); Tests 1 failed | 53 passed (54).
+        The single failure is managedChartExportRenderer.test.ts >
+        "module dependency direction > imports no PDF encoder, so a PNG export never loads the
+        PDF writer or its fonts". It is pre-existing and unrelated: proved by stashing only this
+        task's two files and re-running that file on the clean baseline
+        (Test Files 1 failed; Tests 1 failed | 23 passed (24), same test). It exercises the
+        export renderer source's import graph and never the V2 figure builder.
+        ManagedChartRenderer.test.tsx: 30 passed (30) before and after the change.
+    changed_file_lint:
+      command: npx --prefix frontend eslint frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+      result: exit 0, no findings
+    frontend_lint:
+      command: npm --prefix frontend run lint
+      result: >-
+        1 error, not in this task's files and not added by it:
+        frontend/src/features/dashboards/__tests__/zz-validator-probe.test.tsx
+        "'expect' is defined but never used" — an untracked probe file left in the working tree
+        by another participant (zz-validator-probe*.test.tsx, not created by this task and
+        deliberately not staged or deleted). The two changed files lint clean.
+    frontend_build:
+      command: npm --prefix frontend run build
+      result: >-
+        tsc -b + vite build succeeded ("✓ built in 6.94s"); only the repository's existing
+        chunk-size and plugin-timing warnings.
+  codex_owned_visual_acceptance:
+    not_claimed_by_unit_tests: >-
+      Unit tests prove the figure contract only. Visible acceptance of the rendered circles
+      remains Codex-owned.
+    to_verify:
+      - All five palettes A-E render G11 in that palette's first brand colour (A #4B89BF, B #275B85, C #387FC0, D #236CB7, E #1C5E9A), one colour for every point.
+      - All points draw as circles at 16 logical px with the white 1 px border — visibly larger than the previous 10 px, and no diamond/hexagon/square/triangle shapes remain.
+      - Screen live render at 1920x1080, 1366x768 and the 390 px regression: no point crosses the plot clip, the outer numeric rails, the mean-crossing axes, the caption bands or the wrapped point labels.
+      - Real G11 per-chart PNG and the dashboard PDF page: uniform circles, single colour, native hover still lists identity, weeks, total rating and AWW; bounds, rails and captions intact; both typography profiles consistent with the approved text sizes.

@@ -1425,7 +1425,63 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
 
     // Markers and the plot clip are untouched: markers+text share Plotly's default clip group.
     expect(trace.cliponaxis).toBeUndefined()
-    expect(trace.marker).toMatchObject({ size: 10, line: { color: '#ffffff', width: 1 } })
+    // G11 draws one enlarged circular marker in the active palette's first brand colour (task 155).
+    expect(trace.marker).toEqual({
+      size: 16, color: CHART_PALETTES.D.brand[0], symbol: 'circle', line: { color: '#ffffff', width: 1 },
+    })
+  })
+
+  it('draws every G11 point with one scalar circle marker colour and never per-point variation', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    interface MarkerContract {
+      size?: unknown
+      color?: unknown
+      symbol?: unknown
+      line?: unknown
+    }
+
+    // Distinct real identities (brands plus the pooled Others) still share ONE marker policy.
+    const distinct: ProfileScatter = {
+      ...threePointScatter(),
+      points: [
+        ...threePointScatter().points,
+        { group: POOLED, observed_weeks: 6, total_rating: 90, aww: 15 },
+      ],
+    }
+    const reordered: ProfileScatter = { ...distinct, points: [...distinct.points].reverse() }
+
+    for (const scatterInput of [distinct, reordered]) {
+      const trace = traceOf(convertManagedChart(definition, result({ profile_scatter: scatterInput }), v2))
+      const marker = trace.marker as MarkerContract
+      expect(marker.size).toBe(16)
+      expect(marker.symbol).toBe('circle')
+      expect(typeof marker.color).toBe('string')
+      expect(marker.color).toBe(CHART_PALETTES.D.brand[0])
+      expect(marker.line).toEqual({ color: '#ffffff', width: 1 })
+    }
+
+    // Both typography profiles and both dimension modes carry the identical marker policy.
+    const screen = convertManagedChartPresentation(definition, result({ profile_scatter: distinct }), v2)
+    const pdf = convertManagedChartPresentation(definition, result({ profile_scatter: distinct }), v2, MANAGED_PDF_FIGURE_TYPE)
+    for (const mode of ['brand', 'advertiser'] as const) {
+      const modeFigure = convertManagedChart(definition, result({ profile_scatter: distinct }), { ...v2, dimensionMode: mode })
+      expect(traceOf(modeFigure).marker).toEqual(traceOf(screen.figure).marker)
+    }
+    expect(traceOf(pdf.figure).marker).toEqual(traceOf(screen.figure).marker)
+  })
+
+  it('takes the single G11 marker colour from the first brand entry of each active palette', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const colours = new Set<string>()
+    for (const paletteId of Object.keys(CHART_PALETTES) as Array<keyof typeof CHART_PALETTES>) {
+      const trace = traceOf(convertManagedChart(definition, result({ profile_scatter: threePointScatter() }), {
+        paletteId, dimensionMode: 'brand',
+      }))
+      expect((trace.marker as { color?: unknown }).color).toBe(CHART_PALETTES[paletteId].brand[0])
+      colours.add(CHART_PALETTES[paletteId].brand[0])
+    }
+    // Five distinct palettes really do yield five distinct single colours.
+    expect(colours.size).toBe(5)
   })
 
   it('keeps the inward left and right tokens and leaves the single centred point unchanged', () => {
