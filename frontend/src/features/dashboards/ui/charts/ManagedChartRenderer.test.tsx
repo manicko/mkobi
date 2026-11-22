@@ -851,11 +851,11 @@ describe('ManagedChartRenderer — long labels', () => {
     expect(labels.map((annotation) => String(annotation.text).replaceAll('<br>', ''))).toEqual(['Synthetic long brand name for legend check one', 'Centre', 'Far'])
 
     // The captions are paper annotations in reserved bands, and the axes carry no title:
-    // the design's bottom week caption and the rotated left measure-unit caption
-    // (this caller carries no optional label, so the unit stands alone).
+    // the design's bottom week caption and the rotated left measure-unit caption,
+    // vertically centred in its band (task 161 repair).
     expect((figure.layout.annotations ?? []).slice(0, 2)).toMatchObject([
       { text: 'Количество недель в эфире', xref: 'paper', yref: 'paper', x: 0.5, y: 0, xanchor: 'center', yanchor: 'top', showarrow: false },
-      { text: 'AWW', xref: 'paper', yref: 'paper', x: 0, y: 1, xanchor: 'left', yanchor: 'bottom', textangle: '-90', showarrow: false },
+      { text: 'AWW', xref: 'paper', yref: 'paper', x: 0, y: 0.5, xanchor: 'left', yanchor: 'middle', textangle: '-90', showarrow: false },
     ])
     expect(figure.layout.xaxis?.title).toBeUndefined()
     expect(figure.layout.yaxis?.title).toBeUndefined()

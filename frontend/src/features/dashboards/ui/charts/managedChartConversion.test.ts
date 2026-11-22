@@ -1449,9 +1449,10 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     })
     expect(xCaption.yshift).toBeLessThan(0)
     expect(xCaption.yshift!).toBeGreaterThanOrEqual(-margin.b!)
-    // The Y caption is rotated, left-aligned under the plot top and beside its own rail band.
+    // The Y caption is rotated, vertically centred in its left band, and pushed
+    // left of the plot edge into the band reserved for it (task 161 repair).
     expect(yCaption).toMatchObject({
-      xref: 'paper', yref: 'paper', x: 0, y: 1, xanchor: 'left', yanchor: 'bottom', showarrow: false, textangle: '-90',
+      xref: 'paper', yref: 'paper', x: 0, y: 0.5, xanchor: 'left', yanchor: 'middle', showarrow: false, textangle: '-90',
     })
     expect(margin.l!).toBeGreaterThan(54)
     expect(margin.l!).toBeLessThanOrEqual(SCATTER_CAPTION_BAND_L)
@@ -1509,7 +1510,7 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     expect(captionTexts(annotations)).toEqual([CAPTION_X, 'AWW'])
     expect((annotations ?? []).slice(0, 2)).toMatchObject([
       { text: CAPTION_X, xref: 'paper', yref: 'paper', x: 0.5, y: 0, xanchor: 'center', yanchor: 'top', yshift: -40, showarrow: false },
-      { text: 'AWW', xref: 'paper', yref: 'paper', x: 0, y: 1, xanchor: 'left', yanchor: 'bottom', textangle: '-90', showarrow: false },
+      { text: 'AWW', xref: 'paper', yref: 'paper', x: 0, y: 0.5, xanchor: 'left', yanchor: 'middle', textangle: '-90', showarrow: false },
     ])
     // The x caption is drawn at the plot label size, like every other figure annotation.
     for (const caption of (annotations ?? []).slice(0, 2)) expect(caption).toMatchObject({ font: { size: MANAGED_SCREEN_FIGURE_TYPE.labelPx } })
@@ -2321,5 +2322,145 @@ describe('legend ceiling is an explicit typed limit (task 160 repair)', () => {
     const presentation = stackedSegments(fixture)
     expect(presentation.state).toEqual({ kind: 'ready' })
     expect(presentation.figure.legendLimit).toBeUndefined()
+  })
+})
+
+
+/**
+ * Task 161 repair: the rotated Y caption must be vertically centred in its
+ * reserved left band, measured against the actual plot rectangle.
+ *
+ * The rectangle is reconstructed independently from the figure's declared
+ * margins (never from the caption helper): the plot spans `margin.t` ..
+ * `height - margin.b` in the figure's screen frame, and paper `y` 1..0 maps
+ * onto that span. A caption anchored at paper `y` with `yanchor: 'middle'`
+ * therefore has its vertical centre at `margin.t + (1 - y) * plotHeight`.
+ */
+describe('G11 Y caption is centred in its left band (task 161 repair)', () => {
+  /** A full translated selected-measure display name, as the product label would read. */
+  const FULL_MEASURE_LABEL = 'Доля телесмотрения целевой аудитории (все 18+)'
+  const FULL_CAPTION_Y = `AWW / ${FULL_MEASURE_LABEL}`
+
+  function captionScatter(): ProfileScatter {
+    const groups = ['pa', 'pb', 'pc', 'pd'].map((id, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId(id), value: id,
+      label: `Синтетический бренд ${index + 1} с длинным названием`,
+    }))
+    return {
+      year: 2025, x_center: known(7.5), y_center: known(75),
+      points: [
+        { group: groups[0], observed_weeks: 1, total_rating: 40, aww: 40 },
+        { group: groups[1], observed_weeks: 5, total_rating: 350, aww: 70 },
+        { group: groups[2], observed_weeks: 9, total_rating: 720, aww: 80 },
+        { group: groups[3], observed_weeks: 14, total_rating: 1400, aww: 100 },
+      ],
+    }
+  }
+
+  /** The plot rectangle the figure declares, in its own screen frame. */
+  function plotRectangle(layout: Partial<import('plotly.js').Layout>) {
+    const margin = (layout.margin ?? {}) as { t?: number; r?: number; b?: number; l?: number }
+    const width = layout.width ?? 960
+    const height = layout.height ?? SCATTER_HEIGHT
+    const top = margin.t ?? 0
+    const left = margin.l ?? 0
+    return {
+      left, top,
+      right: left + (width - left - (margin.r ?? 0)),
+      bottom: height - (margin.b ?? 0),
+      width: width - left - (margin.r ?? 0),
+      height: height - top - (margin.b ?? 0),
+    }
+  }
+
+  /** The vertical centre of a rotated paper-`y` annotation, in the figure's screen frame. */
+  function verticalCentre(annotation: { y?: unknown }, plot: ReturnType<typeof plotRectangle>): number {
+    return plot.top + (1 - Number(annotation.y)) * plot.height
+  }
+
+  const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+
+  it('anchors the Y caption at paper y 0.5 / middle for the screen profile', () => {
+    const figure = convertManagedChart(definition, result({ profile_scatter: captionScatter() }), { ...v2, measureLabel: 'TRPs' })
+    const plot = plotRectangle(figure.layout)
+    const yCaption = (figure.layout.annotations ?? [])[1]
+
+    expect(yCaption).toMatchObject({ text: 'AWW / TRPs', xref: 'paper', yref: 'paper', y: 0.5, yanchor: 'middle', textangle: '-90' })
+    // The pre-fix anchor was paper y 1 (the plot top), i.e. upper-left.
+    expect(yCaption.y).not.toBe(1)
+    expect(yCaption.yanchor).not.toBe('bottom')
+    // The caption's own centre is the plot's vertical centre, not its top edge.
+    expect(verticalCentre(yCaption, plot)).toBeCloseTo(plot.top + plot.height / 2, 6)
+    expect(verticalCentre(yCaption, plot)).not.toBeCloseTo(plot.top, 6)
+  })
+
+  it('anchors the Y caption at paper y 0.5 / middle for the PDF profile too', () => {
+    const figure = convertManagedChartPresentation(
+      definition, result({ profile_scatter: captionScatter() }), { ...v2, measureLabel: 'TRPs' }, MANAGED_PDF_FIGURE_TYPE,
+    ).figure
+    const plot = plotRectangle(figure.layout)
+    const yCaption = (figure.layout.annotations ?? [])[1]
+
+    expect(yCaption).toMatchObject({ y: 0.5, yanchor: 'middle', textangle: '-90', font: { size: MANAGED_PDF_FIGURE_TYPE.labelPx } })
+    expect(verticalCentre(yCaption, plot)).toBeCloseTo(plot.top + plot.height / 2, 6)
+    // Both profiles centre against the same declared bands.
+    expect(figure.layout.margin).toMatchObject({ t: SCATTER_TOP_MARGIN, b: SCATTER_BOTTOM_MARGIN, l: SCATTER_CAPTION_BAND_L })
+  })
+
+  it('measures the centre from the reserved bands, so a tall figure keeps it centred', () => {
+    // A measured viewport (task 162) changes the plot height: the caption must follow
+    // the rectangle rather than a constant.
+    const figure = convertManagedChart(definition, result({ profile_scatter: captionScatter() }), {
+      ...v2, measureLabel: 'TRPs', viewport: { width: 1366, height: 900 },
+    })
+    const plot = plotRectangle(figure.layout)
+    expect(plot.height).toBe(900 - SCATTER_TOP_MARGIN - SCATTER_BOTTOM_MARGIN)
+    const yCaption = (figure.layout.annotations ?? [])[1]
+    expect(verticalCentre(yCaption, plot)).toBeCloseTo(plot.top + plot.height / 2, 6)
+  })
+
+  it('keeps a full translated measure name inside the band and clear of ticks and point labels', () => {
+    for (const type of [undefined, MANAGED_PDF_FIGURE_TYPE]) {
+      const figure = convertManagedChartPresentation(
+        definition, result({ profile_scatter: captionScatter() }), { ...v2, measureLabel: FULL_MEASURE_LABEL }, type,
+      ).figure
+      const plot = plotRectangle(figure.layout)
+      const annotations = figure.layout.annotations ?? []
+      const yCaption = annotations[1]
+      const fontPx = yCaption.font?.size ?? MANAGED_SCREEN_FIGURE_TYPE.labelPx
+
+      // The whole translated name survives: joined back, it is the full caption.
+      expect(String(yCaption.text).replaceAll('<br>', '')).toBe(FULL_CAPTION_Y)
+      expect(yCaption).toMatchObject({ y: 0.5, yanchor: 'middle', textangle: '-90', xanchor: 'left' })
+
+      // Rotated text runs along the band: its rendered height is the longest line,
+      // and it must stay between the plot edges around the caption's centre. A name
+      // that would overflow is wrapped in place rather than clipped or pushed out.
+      const longestLine = Math.max(...String(yCaption.text).split('<br>').map((line) => Array.from(line).length))
+      const rendered = Math.ceil(longestLine * AVERAGE_CHARACTER_EM * fontPx)
+      const centre = verticalCentre(yCaption, plot)
+      expect(rendered).toBeLessThanOrEqual(plot.height)
+      expect(centre - rendered / 2).toBeGreaterThanOrEqual(plot.top)
+      expect(centre + rendered / 2).toBeLessThanOrEqual(plot.bottom)
+
+      // It is pushed left of the plot and stays inside the reserved left band.
+      expect(yCaption.x).toBe(0)
+      expect(yCaption.xshift!).toBeLessThan(0)
+      expect(-yCaption.xshift!).toBeLessThanOrEqual(plot.left)
+
+      // Point labels live inside the plot rectangle, so none shares the caption column.
+      for (const label of annotations.slice(2)) {
+        expect(Number(label.x)).toBeGreaterThan(0)
+        expect(Number(label.x)).toBeLessThan(1)
+      }
+    }
+  })
+
+  it('keeps a legacy caller without a label centred and showing the bare unit', () => {
+    const figure = convertManagedChart(definition, result({ profile_scatter: captionScatter() }), { paletteId: 'D', dimensionMode: 'brand' })
+    const plot = plotRectangle(figure.layout)
+    const yCaption = (figure.layout.annotations ?? [])[1]
+    expect(yCaption).toMatchObject({ text: 'AWW', y: 0.5, yanchor: 'middle', textangle: '-90' })
+    expect(verticalCentre(yCaption, plot)).toBeCloseTo(plot.top + plot.height / 2, 6)
   })
 })

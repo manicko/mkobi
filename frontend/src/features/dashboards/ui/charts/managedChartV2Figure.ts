@@ -756,31 +756,95 @@ const SCATTER_CAPTION_GAP_PX = 40
 const SCATTER_CAPTION_SIDE_PX = 12
 
 /**
+ * The paper `y` that centres the rotated y caption on the plot.
+ *
+ * Paper `y` 0 is the plot bottom and 1 its top, so 0.5 is the vertical midpoint:
+ * with `yanchor: 'middle'` the caption is centred in the left band against the
+ * actual plot rectangle, at any height and in both typography profiles.
+ */
+const SCATTER_CAPTION_CENTRE_Y = 0.5
+
+/** The line length a translated measure name wraps to when it cannot fit the band. */
+const SCATTER_CAPTION_MIN_LINE_CHARS = 24
+
+/**
+ * The shortest line a too-long measure caption wraps to.
+ *
+ * Sized from the band itself, so a roomy band (a measured viewport, a tall
+ * figure) keeps a long translated name on one line while a narrow one wraps it.
+ */
+function scatterCaptionLineChars(frame: PaperFrame, fontPx: number): number {
+  return Math.max(SCATTER_CAPTION_MIN_LINE_CHARS, Math.floor((frame.height * 0.9) / (AVERAGE_CHARACTER_EM * fontPx)))
+}
+
+/**
  * The G11 captions as paper-coordinate annotations.
  *
  * Paper coordinates span the plotting area only, so each caption is pinned to a
- * plot edge and pushed into the band reserved for it: the rotated measure
- * caption sits just left of the plot edge near the top, the week caption just
- * below the plot bottom. Neither depends on the data domains, so a point label
- * can never land on them.
+ * plot edge and pushed into the band reserved for it. The week caption sits
+ * centred just below the plot bottom. The rotated measure caption is vertically
+ * centred in the left band: paper `y` 0.5 with `yanchor: 'middle'` puts its
+ * centre on the plot's own midpoint, never the upper-left corner. Neither
+ * caption depends on the data domains, so a point label cannot land on them.
  */
 function scatterCaptions(
   type: ManagedFigureTypography,
   measureLabel: string | null | undefined,
   copy: ScatterCaptions,
+  frame: PaperFrame,
 ): Annotation[] {
   const font = { size: type.labelPx }
+  const yText = scatterYCaption(measureLabel, copy)
+  // The rotated caption runs along the band, so its length is its rendered
+  // height. Only a name that genuinely does not fit is wrapped, and the wrap must
+  // actually reduce the overflow; otherwise the full name stays one line.
+  const rotatedHeight = Math.ceil(Array.from(yText).length * AVERAGE_CHARACTER_EM * type.labelPx)
+  const wrapped = wrapPlotlyLabel(yText, scatterCaptionLineChars(frame, type.labelPx))
+  const wrappedHeight = Math.ceil(Math.max(...wrapped.split('<br>').map((line) => Array.from(line).length))
+    * AVERAGE_CHARACTER_EM * type.labelPx)
+  const wraps = rotatedHeight > frame.height && wrappedHeight < rotatedHeight
   return [
     {
       text: copy.x, xref: 'paper', yref: 'paper', x: 0.5, y: 0,
       xanchor: 'center', yanchor: 'top', yshift: -SCATTER_CAPTION_GAP_PX, showarrow: false, font,
     },
     {
-      text: scatterYCaption(measureLabel, copy), xref: 'paper', yref: 'paper', x: 0, y: 1,
-      xanchor: 'left', yanchor: 'bottom', textangle: '-90', xshift: -SCATTER_CAPTION_SIDE_PX,
+      // A full translated name longer than the band wraps in place, so the band
+      // itself never overflows; a name that fits stays one wrap-free line.
+      text: wraps ? wrapped : yText,
+      xref: 'paper', yref: 'paper', x: 0, y: SCATTER_CAPTION_CENTRE_Y,
+      xanchor: 'left', yanchor: 'middle', textangle: '-90', xshift: -SCATTER_CAPTION_SIDE_PX,
       showarrow: false, font,
+      // The reserved band is the caption's width limit; it only matters when wrapped.
+      ...(wraps ? { width: frame.height } : {}),
     },
   ]
+}
+
+/**
+ * The paper frame of a figure, from its declared margins.
+ *
+ * Annotations and the paper-coordinate captions live inside the plotting
+ * rectangle, which a measured viewport (task 162) or a taller G11 layout moves;
+ * deriving the bands from the figure's own margins keeps the caption centred on
+ * the rectangle that is actually drawn.
+ */
+interface PaperFrame {
+  readonly left: number
+  readonly top: number
+  readonly width: number
+  readonly height: number
+}
+
+function paperFrame(layout: Partial<Layout>): PaperFrame {
+  const margin = (layout.margin ?? {}) as { t?: number; r?: number; b?: number; l?: number }
+  const left = margin.l ?? 0
+  const top = margin.t ?? 0
+  return {
+    left, top,
+    width: Math.max(1, (layout.width ?? MANAGED_SCATTER_DEFAULT_WIDTH_PX) - left - (margin.r ?? 0)),
+    height: Math.max(1, (layout.height ?? SCATTER_HEIGHT_PX) - top - (margin.b ?? 0)),
+  }
 }
 
 /**
@@ -971,18 +1035,19 @@ function profileScatterFigure(
   }, ...(geometry === null ? [] : [scatterRailTrace(geometry)])] : []
 
   const labels = placement?.kind === 'placed' ? placement.labels : []
-  const annotations: Partial<Layout>['annotations'] = [
-    ...scatterCaptions(type, input.measureLabel, scatterCopy(input.captions)),
-    ...labels.filter((label) => label.displaced && label.leader !== null).map((label) => leaderAnnotation(label, frame!)),
-    ...labels.map((label) => labelAnnotation(label, scatter, frame!, type)),
-  ]
-
-  const compiled = figure(chart, data, {
+  // The declared figure geometry first, so the captions centre against the plot
+  // rectangle that this figure actually draws (task 161 repair).
+  const declared = figure(chart, data, {
     ...geometry?.axes, height: placement?.kind === 'placed' ? scatterHeight(labels, frame) : viewportCeiling(input, SCATTER_HEIGHT_PX),
     showlegend: false, dragmode: false,
     margin: { t: SCATTER_TOP_BAND_PX, r: SCATTER_RIGHT_BAND_PX, b: SCATTER_BOTTOM_BAND_PX, l: SCATTER_LEFT_BAND_PX },
-    annotations,
   }, type, input, options)
+  const annotations: Partial<Layout>['annotations'] = [
+    ...scatterCaptions(type, input.measureLabel, scatterCopy(input.captions), paperFrame(declared.layout)),
+    ...labels.filter((label) => label.displaced && label.leader !== null).map((label) => leaderAnnotation(label, frame!)),
+    ...labels.map((label) => labelAnnotation(label, scatter, frame!, type)),
+  ]
+  const compiled = { ...declared, layout: { ...declared.layout, annotations } }
   // The bounded search could not place every identity: report it as a typed
   // presentation limit; the markers, their hover and every coordinate stay.
   return placement !== null && placement.kind === 'presentation_limit'

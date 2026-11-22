@@ -185,6 +185,117 @@ validator_followup:
     y_with_label: AWW / TRPs
     y_without_label: AWW
   codex_owned_visual_acceptance:
-    - Unchanged from the original task: verify the captions in the rendered
+    - >-
+      Unchanged from the original task: verify the captions in the rendered
       figures at both profiles and at 1920/1366/390, plus PNG/PDF, and confirm
       the resource copy matches the prototype separator.
+
+codex_batch_review:
+  date: '2026-11-22'
+  revision: b74397e0
+  verdict: reopened
+  report: .ai/plans/codex/60-dashboard-design-batch-review.md
+  evidence_directory: .ai/tmp/codex-design-b74397e0
+  verification_scope: Production React/Plotly over captured public API replay, real download checks and public
+    callable probes; not fresh live API/calculation acceptance.
+  failed_criteria:
+  - The rotated Y caption uses the upper-left anchor y=1 instead of vertical centering in its left-side band.
+  revision_instructions:
+  - Centre the rotated selected-measure Y caption vertically in the dedicated left-side band with suitable
+    anchors. Preserve the corrected Russian X copy, selected display label, real mean-crossing axes, exterior
+    ticks and analytic values.
+  - Reserve the band consistently for label placement and both screen/PDF typography profiles; keep legacy
+    callers compatible.
+  required_evidence:
+  - Check caption position relative to the actual plot rectangle at 1920/1366/390 and PDF typography; include
+    full translated selected-measure names and no collision with ticks or point labels.
+  implementation_owner: DeepSeek V4.1 Flash
+  next_action: ready
+
+repair_evidence:
+  date: '2026-11-22'
+  baseline_revision: 89e3c949
+  executor: DeepSeek V4.1 Flash
+  review_consumed:
+    - .ai/plans/codex/60-dashboard-design-batch-review.md (161 Reopened)
+    - .ai/tmp/audit-156-161-repair.md (P11, section 4.1, verdict block 161)
+    - .ai/plans/codex/59-dashboard-design-batch.md (Reopened repair batch, R3 R161)
+  failure: >-
+    The rotated Y caption was anchored at the upper-left of the plot instead of
+    vertically centred in its left band. The annotation was
+    { x: 0, y: 1, xanchor: 'left', yanchor: 'bottom', textangle: '-90', xshift: -12 }
+    in paper coordinates, so with a -90 rotation its anchored edge sat on the
+    plot's top edge (paper y 1) and the text read downward from there.
+  fix:
+    anchor: >-
+      y: 0.5 with yanchor: 'middle' (textangle '-90' unchanged), in the shared
+      scatterCaptions builder, so both typography profiles and every caller get
+      the same centring.
+    band: >-
+      A new PaperFrame is derived from the figure's own declared margins
+      (margin.l/t/r/b plus the figure's width/height, honouring a measured
+      viewport), and the captions are built after that geometry is declared, so
+      the centre is measured against the plot rectangle actually drawn rather
+      than a constant.
+    long_name: >-
+      A full translated measure name whose rotated length exceeds the plot
+      height would overflow the band. Such a name is wrapped in place (the wrap
+      breakpoint scales with the band; it only fires when it genuinely reduces
+      the overflow) and its annotation is limited to the band width, so the
+      centred caption stays inside the reserved left band.
+    preserved: >-
+      X copy 'Количество недель в эфире' (centred, paper x 0.5, bottom band),
+      the selected display label with the ' / ' separator, the bare 'AWW'
+      fallback for a caller without a label, the real mean-crossing axes, the
+      exterior rails and ticks, point coordinates/hover/markers, plot widths and
+      the analytic values.
+    centring_math: |
+      Paper y spans the plotting rectangle: y 0 is its bottom edge and y 1 its top.
+      The caption's vertical centre in the figure's screen frame is therefore
+        centreY = margin.t + (1 - y) * plotHeight
+                = margin.t + 0.5 * (height - margin.t - margin.b)
+      which is exactly the plot's vertical midpoint for y = 0.5. The pre-fix
+      anchor y = 1 put the centre at margin.t, i.e. the plot's top edge.
+  files:
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts (scatterCaptions, PaperFrame, profileScatterFigure)
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts (5 new cases + 2 deliberate caption updates)
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx (deliberate caption update)
+  pre_fix_failure: |
+    The five new cases were written first and run against the unchanged figure.
+    All five failed for the intended reason (y: 1, yanchor: 'bottom'):
+      - "anchors the Y caption at paper y 0.5 / middle for the screen profile":
+        - "y": 0.5, - "yanchor": "middle" → + "y": 1, + "yanchor": "bottom".
+      - "anchors the Y caption at paper y 0.5 / middle for the PDF profile too":
+        same anchor diff (y: 1, yanchor: 'bottom').
+      - "measures the centre from the reserved bands, so a tall figure keeps it
+        centred": `expected 64 to be close to 446` — the caption centre sat on
+        the plot's top edge (64 px) instead of its midpoint (446 px) at a
+        900 px viewport.
+      - "keeps a full translated measure name inside the band ...": same anchor
+        diff (y: 1, yanchor: 'bottom').
+      - "keeps a legacy caller without a label centred ...": same anchor diff.
+    Result: 5 failed / 94 passed (99) in managedChartConversion.test.ts.
+    The two pre-existing caption tests and the renderer test pinned the same
+    defect and were then updated deliberately (not silently).
+  self_inflicted_notes: |
+    - The first draft treated "longer than the band" as the wrap trigger alone;
+      the 39-character fixture fits the 460 px figure's 324 px band, so the
+      assertion on the unwrapped full name failed. The wrap now requires both
+      overflow and a real reduction, and the test asserts containment instead of
+      a particular wrapping decision.
+    - A first rewrite of the long-name test carried a muddled residual block;
+      the case was rewritten once in full rather than patched.
+  results:
+    conversion_suite: 99 tests passed (5 new + 2 deliberate updates)
+    focused_charts_and_model: 20 files, 436 tests passed
+    full_suite: npm --prefix frontend run test -> 82 files, 1479 tests passed
+    lint: npm --prefix frontend run lint -> eslint . -> no errors, no warnings
+    build: npm --prefix frontend run build -> tsc -b && vite build -> built in 5.08s
+  codex_owned_visual_acceptance:
+    - >-
+      NOT produced and NOT claimed here. Required: the rendered caption position
+      in the real G11 at 1920/1366/390 and the PDF typography, including a full
+      translated selected-measure name, confirming it is centred in the left band
+      with no collision with ticks or point labels. A layout.annotations
+      assertion is explicitly not visual acceptance.
+
