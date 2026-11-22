@@ -730,7 +730,6 @@ function ManagedV2DashboardView({
   const marketRequest = chartRequest('market', selections)
   const structureRequest = chartRequest('structure', selections)
   const dimensionMode = marketRequest.entity_scope.dimension_mode
-  const figureInput = useMemo(() => ({ paletteId, dimensionMode }), [paletteId, dimensionMode])
   const marketKey = managedV2DashboardQueryKey(dashboardId, scopedAuthority, marketRequest)
   const structureKey = managedV2DashboardQueryKey(dashboardId, scopedAuthority, structureRequest)
   const marketId = JSON.stringify(marketKey)
@@ -898,6 +897,10 @@ function ManagedV2DashboardView({
     enabled: !blocked && !!marketRequest.audience,
     queryFn: ({ signal }) => execute(structureRequest, structureKey, signal) })
   const market = !blocked && !marketQuery.error ? marketQuery.data : undefined
+  // The selected measure's display label names the plotted unit (G11's Y
+  // caption); it is presentation-only and never part of the query identity.
+  const measureLabel = market?.context.measures.selected_label ?? null
+  const figureInput = useMemo(() => ({ paletteId, dimensionMode, measureLabel }), [paletteId, dimensionMode, measureLabel])
   const structure = !blocked && !structureQuery.error && marketRequest.audience ? structureQuery.data : undefined
   const yearPage = structure?.options.find((page) => page.control_id === yearControl?.id)
   const resolvedYear = structure?.charts.find((chart) => chart.scope.profile_year != null)?.scope.profile_year

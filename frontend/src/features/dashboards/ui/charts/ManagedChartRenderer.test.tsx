@@ -716,14 +716,16 @@ describe('ManagedChartRenderer — long labels', () => {
     // One shared AWW means no point is near the top edge, so nothing flips downward.
     expect(trace.textposition).toEqual(['top right', 'top center', 'top left'])
 
-    // The captions are paper annotations in reserved bands, and the axes carry no title.
+    // The captions are paper annotations in reserved bands, and the axes carry no title:
+    // the design's bottom week caption and the rotated left measure-unit caption
+    // (this caller carries no optional label, so the unit stands alone).
     expect(figure.layout.annotations).toMatchObject([
-      { text: 'Weeks on air', xref: 'paper', yref: 'paper', xanchor: 'center', yanchor: 'top', showarrow: false },
-      { text: 'AWW', xref: 'paper', yref: 'paper', xanchor: 'left', yanchor: 'bottom', showarrow: false },
+      { text: 'Количество недель в эфире', xref: 'paper', yref: 'paper', x: 0.5, y: 0, xanchor: 'center', yanchor: 'top', showarrow: false },
+      { text: 'AWW', xref: 'paper', yref: 'paper', x: 0, y: 1, xanchor: 'left', yanchor: 'bottom', textangle: '-90', showarrow: false },
     ])
     expect(figure.layout.xaxis?.title).toBeUndefined()
     expect(figure.layout.yaxis?.title).toBeUndefined()
-    expect(figure.layout.margin).toMatchObject({ t: 64, b: 72 })
+    expect(figure.layout.margin).toMatchObject({ t: 64, b: 72, l: 96 })
 
     // The numeric ticks reach Plotly on the outer rails, and the free axes keep only the line.
     expect(figure.layout.xaxis).toMatchObject({ anchor: 'free', showticklabels: false, showline: true })

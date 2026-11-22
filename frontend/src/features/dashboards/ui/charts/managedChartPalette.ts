@@ -11,6 +11,13 @@ export const CHART_PALETTE_STORAGE_KEY = 'mkobi.dashboard.chart_palette.v2'
 export interface ManagedV2FigureInput {
   paletteId: ChartPaletteId
   dimensionMode: DashboardQueryDimensionMode
+  /**
+   * The selected measure's display label (e.g. `TRPs`), when the caller knows it.
+   *
+   * It names the measure the figure draws, so G11 can caption the plotted unit
+   * truthfully. Optional: a legacy caller without it keeps a valid figure.
+   */
+  measureLabel?: string | null
 }
 
 interface ChartPalette {

@@ -487,9 +487,22 @@ function railAxis(
   }
 }
 
-/** The G11 captions, drawn in the reserved margin bands outside the data plot. */
-const SCATTER_X_CAPTION = 'Weeks on air'
-const SCATTER_Y_CAPTION = 'AWW'
+/**
+ * The G11 captions, drawn in the reserved margin bands outside the data plot.
+ *
+ * The bottom caption is the design's week label. The left caption names the
+ * plotted weekly unit and appends the selected measure's display label when the
+ * caller knows it, so the same figure is truthful for every measure rather than
+ * assuming TRPs.
+ */
+const SCATTER_X_CAPTION = 'Количество недель в эфире'
+const SCATTER_Y_UNIT = 'AWW'
+
+/** The left caption text: the unit, plus the selected measure when known. */
+function scatterYCaption(measureLabel: string | null | undefined): string {
+  const label = measureLabel?.trim()
+  return label ? `${SCATTER_Y_UNIT}, ${label}` : SCATTER_Y_UNIT
+}
 
 /**
  * The two picture-edge caption bands, in logical pixels.
@@ -498,25 +511,34 @@ const SCATTER_Y_CAPTION = 'AWW'
  * hold the captions must be reserved explicitly. The layout height grows by the
  * same amount the bands add, which keeps the plot draw area at
  * `420 - 48 - 48` pixels: `460 - 64 - 72`.
+ *
+ * The left band holds the rotated Y caption beside the exterior tick rail; the
+ * rail's own `automargin` pushes the plot right by the numbers' width, so the
+ * reserved band only has to cover the rotated text itself.
  */
 const SCATTER_BASE_TOP_PX = 48
 const SCATTER_BASE_BOTTOM_PX = 48
 const SCATTER_TOP_BAND_PX = 64
 const SCATTER_BOTTOM_BAND_PX = 72
+const SCATTER_LEFT_BAND_PX = 96
 const SCATTER_HEIGHT_PX = 420 + (SCATTER_TOP_BAND_PX - SCATTER_BASE_TOP_PX) + (SCATTER_BOTTOM_BAND_PX - SCATTER_BASE_BOTTOM_PX)
 
 /** The distance the x caption keeps below the plot bottom, inside the reserved bottom band. */
 const SCATTER_CAPTION_GAP_PX = 40
 
+/** The distance the rotated y caption keeps left of the plot edge, inside its band. */
+const SCATTER_CAPTION_SIDE_PX = 12
+
 /**
  * The G11 captions as paper-coordinate annotations.
  *
  * Paper coordinates span the plotting area only, so each caption is pinned to a
- * plot edge and pushed into the band reserved for it: 'AWW' sits just above the
- * top-left corner, 'Weeks on air' just below the plot bottom. Neither depends on
- * the data domains, so a point label can never land on them.
+ * plot edge and pushed into the band reserved for it: the rotated measure
+ * caption sits just left of the plot edge near the top, the week caption just
+ * below the plot bottom. Neither depends on the data domains, so a point label
+ * can never land on them.
  */
-function scatterCaptions(type: ManagedFigureTypography): Annotation[] {
+function scatterCaptions(type: ManagedFigureTypography, measureLabel: string | null | undefined): Annotation[] {
   const font = { size: type.labelPx }
   return [
     {
@@ -524,8 +546,9 @@ function scatterCaptions(type: ManagedFigureTypography): Annotation[] {
       xanchor: 'center', yanchor: 'top', yshift: -SCATTER_CAPTION_GAP_PX, showarrow: false, font,
     },
     {
-      text: SCATTER_Y_CAPTION, xref: 'paper', yref: 'paper', x: 0, y: 1,
-      xanchor: 'left', yanchor: 'bottom', showarrow: false, font,
+      text: scatterYCaption(measureLabel), xref: 'paper', yref: 'paper', x: 0, y: 1,
+      xanchor: 'left', yanchor: 'bottom', textangle: '-90', xshift: -SCATTER_CAPTION_SIDE_PX,
+      showarrow: false, font,
     },
   ]
 }
@@ -693,8 +716,8 @@ function profileScatterFigure(
 
   return figure(chart, data, {
     ...geometry?.axes, height: SCATTER_HEIGHT_PX, showlegend: false, dragmode: false,
-    margin: { t: SCATTER_TOP_BAND_PX, r: 40, b: SCATTER_BOTTOM_BAND_PX, l: 54 },
-    annotations: scatterCaptions(type),
+    margin: { t: SCATTER_TOP_BAND_PX, r: 40, b: SCATTER_BOTTOM_BAND_PX, l: SCATTER_LEFT_BAND_PX },
+    annotations: scatterCaptions(type, input.measureLabel),
   }, type)
 }
 

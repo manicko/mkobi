@@ -652,7 +652,11 @@ function figureFor(
   const definition = chartDefinitionOf(binding, position.chartId)
   if (position.kind !== 'chart' || !result || !definition) return null
   if (!isManagedChartDrawable(classifyManagedChart(result, definition))) return null
-  return convertManagedChartPresentation(definition, result, { paletteId, dimensionMode }, figureType).figure
+  // Presentation-only: the frozen snapshot already captured the selected
+  // measure's display label (never the measure id). A snapshot without labels
+  // keeps a valid figure with the unit standing alone.
+  const measureLabel = snapshot.metadata.labels?.measure ?? null
+  return convertManagedChartPresentation(definition, result, { paletteId, dimensionMode, measureLabel }, figureType).figure
 }
 
 // ---------------------------------------------------------------------------

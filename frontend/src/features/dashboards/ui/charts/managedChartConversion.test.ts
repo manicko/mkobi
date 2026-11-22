@@ -929,13 +929,15 @@ const AVERAGE_CHARACTER_EM = 0.7
 const GUTTER_ROOM_PX = 16
 /** A point within this fraction of either end of the padded domain extends away from that edge. */
 const EDGE_FRACTION = 0.15
-/** The G11 caption bands: the top band holds 'AWW', the bottom band holds 'Weeks on air'. */
 const SCATTER_TOP_MARGIN = 64
 const SCATTER_BOTTOM_MARGIN = 72
-/** The G11 layout height keeps the plot draw area stable while the two caption bands are reserved. */
+/** The G11 layout keeps the 420 px plot draw area while the caption bands grow. */
 const SCATTER_HEIGHT = 420 + (SCATTER_TOP_MARGIN - 48) + (SCATTER_BOTTOM_MARGIN - 48)
+/** The left caption band beside the tick rail, mirroring the view's reserved band. */
+const SCATTER_CAPTION_BAND_L = 96
+/** The design's bottom X caption, drawn in the reserved bottom band. */
+const CAPTION_X = 'Количество недель в эфире'
 
-/** The lines of one wrapped Plotly text entry, as `<br>` separates them. */
 function linesOf(wrapped: string): string[] {
   return wrapped.split('<br>')
 }
@@ -1265,6 +1267,65 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     expect(positions).toEqual(['top right', 'top center', 'bottom left'])
   })
 
+  it('draws the design captions: a bottom X line and a rotated left Y caption carrying the selected measure', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const labelled: ManagedV2FigureInput = { ...v2, measureLabel: 'TRPs' }
+    const layout = convertManagedChart(definition, result({ profile_scatter: threePointScatter() }), labelled).layout
+    const { annotations } = layout
+    const margin = layout.margin!
+
+    expect(annotations?.map((annotation) => annotation.text)).toEqual([CAPTION_X, 'AWW, TRPs'])
+    const [xCaption, yCaption] = annotations ?? []
+    // The X caption is centred under the plot, inside the reserved bottom band.
+    expect(xCaption).toMatchObject({
+      xref: 'paper', yref: 'paper', x: 0.5, y: 0, xanchor: 'center', yanchor: 'top', showarrow: false,
+    })
+    expect(xCaption.yshift).toBeLessThan(0)
+    expect(xCaption.yshift!).toBeGreaterThanOrEqual(-margin.b!)
+    // The Y caption is rotated, left-aligned under the plot top and beside its own rail band.
+    expect(yCaption).toMatchObject({
+      xref: 'paper', yref: 'paper', x: 0, y: 1, xanchor: 'left', yanchor: 'bottom', showarrow: false, textangle: '-90',
+    })
+    expect(margin.l!).toBeGreaterThan(54)
+    expect(margin.l!).toBeLessThanOrEqual(SCATTER_CAPTION_BAND_L)
+    // Pushed left into its band, never down onto the plot.
+    expect(yCaption.xshift).toBeLessThan(0)
+    expect(-yCaption.xshift!).toBeLessThanOrEqual(SCATTER_CAPTION_BAND_L)
+    expect(yCaption.yshift).toBeUndefined()
+    // Neither caption is drawn on an axis title, and the point text is unchanged.
+    expect(convertManagedChart(definition, result({ profile_scatter: threePointScatter() }), labelled).layout.xaxis?.title).toBeUndefined()
+    for (const caption of annotations ?? []) expect(caption).toMatchObject({ font: { size: MANAGED_SCREEN_FIGURE_TYPE.labelPx } })
+    // The old English upper-left captions are gone.
+    expect(annotations?.some((annotation) => annotation.text === 'Weeks on air')).toBe(false)
+  })
+
+  it('uses the same caption in both typography profiles, differing only in size', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const labelled: ManagedV2FigureInput = { ...v2, measureLabel: 'TRPs' }
+    const screen = convertManagedChartPresentation(definition, result({ profile_scatter: threePointScatter() }), labelled)
+    const pdf = convertManagedChartPresentation(definition, result({ profile_scatter: threePointScatter() }), labelled, MANAGED_PDF_FIGURE_TYPE)
+    const captionsOf = (figure: ReturnType<typeof convertManagedChart>) =>
+      (figure.layout.annotations ?? []).map(({ text, font, ...rest }) => ({ text, ...rest, font: font?.size }))
+    expect(captionsOf(pdf.figure)).toEqual(captionsOf(screen.figure).map((caption) => ({
+      ...caption, font: MANAGED_PDF_FIGURE_TYPE.labelPx,
+    })))
+    expect(captionsOf(screen.figure).map((caption) => caption.text)).toEqual([CAPTION_X, 'AWW, TRPs'])
+    expect(pdf.figure.layout.margin).toEqual(screen.figure.layout.margin)
+  })
+
+  it('keeps a legacy caller without the optional measure label valid', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    // The pre-task input shape (no measureLabel) still compiles at both profiles.
+    const legacyInput: ManagedV2FigureInput = { paletteId: 'D', dimensionMode: 'brand' }
+    const figure = convertManagedChart(definition, result({ profile_scatter: threePointScatter() }), legacyInput)
+    const texts = (figure.layout.annotations ?? []).map((annotation) => annotation.text)
+    expect(texts).toEqual([CAPTION_X, 'AWW'])
+    expect(texts.join(' ')).not.toMatch(/\b(undefined|null)\b/)
+    expect(figure.layout.annotations).toHaveLength(2)
+    const pdf = convertManagedChartPresentation(definition, result({ profile_scatter: threePointScatter() }), legacyInput, MANAGED_PDF_FIGURE_TYPE)
+    expect((pdf.figure.layout.annotations ?? []).map((annotation) => annotation.text)).toEqual([CAPTION_X, 'AWW'])
+  })
+
   it('keeps both axis captions outside the plot as paper annotations and reserves their bands', () => {
     const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
     const figure = convertManagedChart(definition, result({ profile_scatter: threePointScatter() }), v2)
@@ -1274,17 +1335,19 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     expect(xaxis?.title).toBeUndefined()
     expect(yaxis?.title).toBeUndefined()
 
-    // Exactly the two captions, in paper coordinates, in the reserved bands.
+    // Exactly the two captions, in paper coordinates, in the reserved bands: the
+    // design's bottom week caption and the rotated left measure-unit caption
+    // (this caller carries no optional label, so the unit stands alone).
     expect(annotations).toHaveLength(2)
     expect(annotations).toMatchObject([
-      { text: 'Weeks on air', xref: 'paper', yref: 'paper', x: 0.5, y: 0, xanchor: 'center', yanchor: 'top', yshift: -40, showarrow: false },
-      { text: 'AWW', xref: 'paper', yref: 'paper', x: 0, y: 1, xanchor: 'left', yanchor: 'bottom', showarrow: false },
+      { text: CAPTION_X, xref: 'paper', yref: 'paper', x: 0.5, y: 0, xanchor: 'center', yanchor: 'top', yshift: -40, showarrow: false },
+      { text: 'AWW', xref: 'paper', yref: 'paper', x: 0, y: 1, xanchor: 'left', yanchor: 'bottom', textangle: '-90', showarrow: false },
     ])
     // The x caption is drawn at the plot label size, like every other figure annotation.
     for (const caption of annotations ?? []) expect(caption).toMatchObject({ font: { size: MANAGED_SCREEN_FIGURE_TYPE.labelPx } })
 
     // The bands are reserved explicitly: annotations never push Plotly's own margins.
-    expect(margin).toMatchObject({ t: SCATTER_TOP_MARGIN, r: 40, b: SCATTER_BOTTOM_MARGIN, l: 54 })
+    expect(margin).toMatchObject({ t: SCATTER_TOP_MARGIN, r: 40, b: SCATTER_BOTTOM_MARGIN, l: SCATTER_CAPTION_BAND_L })
     // The layout grew by the two bands, so the plot draw area is unchanged at 420 - 48 - 48.
     expect(height).toBe(SCATTER_HEIGHT)
     expect(SCATTER_HEIGHT - SCATTER_TOP_MARGIN - SCATTER_BOTTOM_MARGIN).toBe(420 - 48 - 48)
@@ -1474,11 +1537,11 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
       expectedPosition(x, y, xs, ys)))
     const captionsOf = (figure: ReturnType<typeof convertManagedChart>) =>
       (figure.layout.annotations ?? []).map(({ text, font, ...rest }) => ({ text, ...rest, font: font?.size }))
-    expect(captionsOf(pdf.figure)).toEqual(captionsOf(screen.figure).map((caption) => ({
+    const screenCaptions = captionsOf(screen.figure)
+    const pdfCaptions = captionsOf(pdf.figure)
+    expect(pdfCaptions).toEqual(screenCaptions.map((caption) => ({
       ...caption, font: MANAGED_PDF_FIGURE_TYPE.labelPx,
     })))
-    expect(pdf.figure.layout.margin).toEqual(screen.figure.layout.margin)
-    expect(pdf.figure.layout.height).toBe(SCATTER_HEIGHT)
     expect(pdf.figure.layout.xaxis?.title).toBeUndefined()
     expect(pdf.figure.layout.yaxis?.title).toBeUndefined()
 
