@@ -1,0 +1,135 @@
+id: '165'
+title: Plan readable content export geometry within existing job budgets
+roadmap_milestone: DV2-4
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: ['160', '162', '163']
+source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
+source_section: Export geometry constraint
+files:
+  - path: frontend/src/features/dashboards/model/managedExportRenderPlan.ts
+    purpose: Pure coherent figure/viewport/resource plan for content-sized export.
+  - path: frontend/src/features/dashboards/model/managedExportRenderPlan.test.ts
+  - path: frontend/src/features/dashboards/model/managedDashboardExport.ts
+    purpose: Export the existing pure figure compiler or move that focused helper into the new module without changing job execution in this task.
+  - path: frontend/src/features/dashboards/model/managedDashboardPdfPlan.ts
+    purpose: Reuse existing PDF fit/readability checks rather than duplicating them.
+description: >-
+  Current captured screen figures total 8451 logical pixels of height. At PDF
+  width 1600 and scale 2 this is 54086400 decoded pixels, above the unchanged
+  48000000 job cap before PDF typography/label growth. Fixed height hides this
+  constraint. A pure resource-aware plan must precede export allocation.
+architectural_decision:
+  compatibility: >-
+    Define an additive optional sizing policy fixed or content; omission retains
+    the existing explicit-viewport contract for programmatic callers. Content
+    mode is opt-in and callable without React. Task 164 opts the dashboard UI in.
+    Do not silently change dimensions for a caller requesting fixed geometry.
+  plan: >-
+    One immutable plan carries the compiled figures, each logical width/height,
+    typography, scale and cumulative resource estimates. Planning, admission,
+    render requests and PDF placement consume the same plan; it is not a new
+    serialized analytical snapshot or provider-specific abstraction.
+  width_policy: >-
+    In content mode begin at the caller's default width and the shared figure's
+    required content heights. If the image/job limits do not fit, try at most
+    eight deterministic decreasing common width candidates, never above the
+    caller's default width or existing maximum. Recompile geometry at each
+    candidate because legend wrapping and label placement depend on width.
+    Derive the first reduction from floor(job_pixel_cap / (scale squared times
+    summed logical heights)); subsequent candidates are descending integer
+    reductions. Keep only candidates passing complete-label/layout checks and
+    the existing post-fit 9 pt floor. If none fits, return a typed refusal.
+changes:
+  - Build the pure plan from the existing frozen snapshot/binding, figure compiler, selected typography, requested default viewport and unchanged limits. Reuse approved chart values/order and the existing PDF planner; do not read browser state or add a second calculator.
+  - Validate actual per-image and cumulative dimensions, decoded pixels, estimated working memory and page/print fit before any renderer, loader or allocation. A content-mode success must preserve every required label/legend and the scale-2 contract; a refusal produces no partial artifact.
+  - Keep existing fixed-mode figures/explicit dimensions compatible. Introduce no new npm package, settings service, generic layout engine or serialized snapshot revision. Task 164 wires the plan into actual execution and encoders after this seam is validated.
+acceptance_criteria:
+  - Headless tests prove that the measured 54086400-pixel naive plan is refused at width 1600 under the 48000000 cap, while a smaller readable content plan can be selected without changing caps, typography floor, values or full labels.
+  - Test width-dependent wrapping/height growth, finite candidate exhaustion, per-image/aggregate/memory failures before any render, fixed-mode backward compatibility, mixed drawable/status positions and all-status documents without division by zero. Test that planned geometry is immutable and carries actual figure dimensions, not duplicated default constants.
+  - Use the captured full-response fixture or a data-private equivalent with identical geometry to demonstrate a feasible bounded plan. If no candidate meets the real fixture and print floor, report measured geometry to Codex; do not increase limits or manufacture a passing plan.
+  - Run focused pure render/PDF plan tests, lint and build. No browser, backend, import or production code path switch is required for this pure planner delivery.
+verification_owner: Codex
+coordination: You are not alone. Own the pure render plan and narrow compiler extraction. Leave command execution and UI opt-in to 164; preserve other participants' figure and PDF changes.
+
+implementation_evidence:
+  baseline_revision: 8902a563
+  completed: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  plan_type_and_policy: |
+    New pure module `model/managedExportRenderPlan.ts`:
+      planManagedExportRender(input: ManagedRenderPlanInput) -> ManagedRenderPlan | ManagedRenderPlanRefusal
+      policy: 'fixed' | 'content' (an omitted policy means 'fixed')
+    `ManagedRenderPlan` (frozen) carries: policy, width, totalLogicalHeight,
+    scale (2, from MANAGED_EXPORT_LIMITS), typography (figureTypeFor(kind)),
+    charts[] of { chartId, figure|null, width, height, typography }, pages,
+    metadataBytes, plannedDecodedPixels, workingBytes. Charts and the plan are
+    Object.freeze()d, so a consumer cannot mutate planned geometry.
+    Compatibility: fixed mode is one admission check at the caller's width and
+    is byte-identical to the pre-task explicit contract, including refusals; the
+    supplied figures are used verbatim. An empty document keeps the caller's
+    width and does not divide by zero.
+  candidate_math: |
+    firstContentWidth(totalHeight) = max(1, min(width, floor(maxDecodedPixelsPerJob
+      / (scale^2 * totalHeight)))) = floor(48_000_000 / (4 * 8451)) = 1419.
+    Content mode tries at most eight candidates: the caller's width, then the
+    derived first width and strictly decreasing integer widths (floor(ceiling/n)),
+    recomputing every chart's height at each candidate via the optional `heightOf`
+    callback so legend/label geometry can grow. The first (widest) admissible
+    candidate wins, so the result is deterministic.
+  limits_and_refusal: |
+    Each chart is admitted individually (integer, >0, <= 2400 px, <= 16,777,216
+    decoded per image) and the document is admitted cumulatively (<= 48,000,000
+    job pixels, metadata, page cap, 384 MiB working buffer). The buffer estimate
+    prices each chart at its own height rather than pretending the summed height
+    is one image. A refusal carries measured evidence: failingConstraint
+    ('dimension'|'per_image_pixels'|'job_pixels'|'metadata'|'pages'|'buffer'),
+    candidatesTried, width, totalLogicalHeight, cumulativeDecodedPixels and
+    workingBytes, mapped to the existing ManagedExportJobRefusalReason
+    vocabulary. No cap, scale, budget or typography was changed.
+  files:
+    - frontend/src/features/dashboards/model/managedExportRenderPlan.ts (new)
+    - frontend/src/features/dashboards/model/managedExportRenderPlan.test.ts (new)
+    - frontend/src/features/dashboards/model/managedDashboardExport.ts (exports the existing figureTypeFor; no execution change)
+  preserved:
+    - fixed-mode figures, explicit dimensions and refusal behaviour
+    - existing caps, 9 pt floor, scale 2, page/deadline/snapshot contracts
+    - no new package, no serialized snapshot change, no React/Plotly dependency,
+      no analytical API or hidden filter; no execution wiring (that is 164)
+  pre_fix_failure: |
+    The new suite was written first and run against the unchanged code:
+    `Error: Failed to resolve import "./managedExportRenderPlan" ... Tests no
+    tests` — no plan module and therefore no content mode existed. During
+    authoring, three real planner defects were found by the tests and fixed: the
+    2400 px height ceiling was applied to the summed height instead of per
+    chart; the working-buffer estimate charged one image at the summed height;
+    and `firstContentWidth`'s default parameter was narrowed to a literal type
+    by the frozen limit table.
+  checks:
+    - command: npm run test -- --run src/features/dashboards/model/managedExportRenderPlan.test.ts
+      status: passed
+      detail: 13 tests (measured 54,086,400 refusal, 1419 derivation, feasible
+        content candidate, per-chart geometry, growth, determinism, 8-candidate
+        exhaustion, buffer case, fixed/omitted compatibility, supplied figures,
+        empty document, invalid width).
+    - command: npm run test -- --run src/features/dashboards/model
+      status: passed
+      detail: 10 files, 202 tests.
+    - command: npm run test (frontend/)
+      status: passed
+      detail: 80 files, 1435 tests.
+    - command: npm run lint (frontend/)
+      status: passed
+      detail: eslint . -> clean.
+    - command: npm run build (frontend/)
+      status: passed
+      detail: tsc -b && vite build -> built successfully.
+  codex_owned_full_data_acceptance:
+    - Run the captured full-response fixture through the content plan headlessly
+      and confirm it selects a candidate at or below 1419 px with every full label
+      and legend preserved and no cap raised.
+    - After task 164 wires execution, export the real dashboard and inspect the
+      PNG/PDF: no crop, no hidden entity, no label truncation, the 9 pt floor kept.
+    - If the real fixture cannot meet the floor at any candidate, report the
+      measured evidence to Codex; the limits must not be relaxed to manufacture a pass.

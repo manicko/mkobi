@@ -627,7 +627,7 @@ function chartDefinitionOf(binding: DashboardPackageBinding, chartId: string): P
  * the placed text keeps the 9 pt floor. The value travels with the render
  * request, so the injected renderer never guesses which image it is drawing.
  */
-function figureTypeFor(kind: ManagedExportJobKind): ManagedFigureTypography {
+export function figureTypeFor(kind: ManagedExportJobKind): ManagedFigureTypography {
   return kind === 'pdf' ? MANAGED_PDF_FIGURE_TYPE : MANAGED_SCREEN_FIGURE_TYPE
 }
 
