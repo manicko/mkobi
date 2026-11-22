@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import type { FocusEvent, ReactNode } from 'react'
+import type { FocusEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
   Alert,
   Box,
@@ -9,6 +9,8 @@ import {
   CircularProgress,
   FormControl,
   FormHelperText,
+  IconButton,
+  InputAdornment,
   InputLabel,
   ListItemText,
   MenuItem,
@@ -22,6 +24,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from '@mui/material'
+import CalendarMonthIcon from '@mui/icons-material/CalendarMonth'
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider'
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns'
 import { DatePicker } from '@mui/x-date-pickers/DatePicker'
@@ -536,21 +539,79 @@ interface DateIntervalControlProps {
   synchronized: boolean
 }
 
+/** Rendered in the closed period field when neither a selection nor an observed range is known. */
+export const MANAGED_PERIOD_UNSET_LABEL = 'Select period'
+
+/** A civil-date day (`yyyy-MM-dd` semantics) as the design's `dd.MM.yyyy`, with no timezone conversion. */
+function formatRangeDay(day: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
+  return match ? `${match[3]}.${match[2]}.${match[1]}` : day
+}
+
+/**
+ * The closed period field's text. A committed selection wins; otherwise the
+ * effective query's known observed range is shown as a derived hint (it is what
+ * the server already bounds the read to), and with neither the field stays an
+ * honest unset label instead of fabricating dates.
+ */
+function periodFieldText(value: QueryDateInterval | null, observedRange: ManagedObservedRange): string {
+  const interval = value ?? (observedRange.start && observedRange.end
+    ? { start: observedRange.start, end: observedRange.end }
+    : null)
+  return interval ? `${formatRangeDay(interval.start)} – ${formatRangeDay(interval.end)}` : MANAGED_PERIOD_UNSET_LABEL
+}
+
+/**
+ * The V2 period control: a 40 px outlined, persistently labelled range field
+ * with a calendar affordance. Opening, cancelling or clearing the surface never
+ * commits; only a completed start-then-end calendar selection calls `onChange`.
+ */
 function CivilRangeControl({ label, value, onChange, observedRange }: Omit<DateIntervalControlProps, 'synchronized'>) {
-  const [draft, setDraft] = useState<{ start: string | null; anchor: HTMLButtonElement } | null>(null)
+  const [draft, setDraft] = useState<{ start: string | null; anchor: HTMLInputElement } | null>(null)
   const close = () => setDraft(null)
+  const open = (anchor: HTMLInputElement) => setDraft({ start: null, anchor })
   const start = draft?.start ?? null
   const endpoints = [observedRange.start, observedRange.end, value?.start, value?.end, start]
     .flatMap((day) => day ? [day] : []).sort()
   const minimum = parseCivilDate(endpoints[0] ?? '')
   const maximum = parseCivilDate(endpoints.at(-1) ?? '')
   const boundedYears = minimum !== null && maximum !== null && maximum.getFullYear() - minimum.getFullYear() < 150
+  const text = periodFieldText(value, observedRange)
   return (
     <>
-      <Button variant="outlined" aria-label={label} aria-haspopup="dialog" sx={{ width: '100%', minHeight: 40 }}
-        aria-expanded={draft !== null} onClick={(event) => setDraft({ start: null, anchor: event.currentTarget })}>
-        {value ? `${value.start} – ${value.end}` : label}
-      </Button>
+      <TextField
+        fullWidth
+        size="small"
+        label={label}
+        value={text}
+        placeholder={MANAGED_PERIOD_UNSET_LABEL}
+        slotProps={{
+          inputLabel: { shrink: true },
+          htmlInput: {
+            readOnly: true,
+            'aria-haspopup': 'dialog',
+            'aria-expanded': draft !== null,
+            onClick: (event: MouseEvent<HTMLInputElement>) => open(event.currentTarget),
+            onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
+              if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
+                event.preventDefault()
+                open(event.currentTarget)
+              }
+            },
+          },
+          input: {
+            endAdornment: (
+              <InputAdornment position="end">
+                <IconButton size="small" aria-label={`Open ${label.toLowerCase()} calendar`}
+                  onClick={(event) => open(event.currentTarget.closest('.MuiInputBase-root')!.querySelector('input')!)}>
+                  <CalendarMonthIcon fontSize="small" />
+                </IconButton>
+              </InputAdornment>
+            ),
+          },
+        }}
+        sx={{ '& .MuiOutlinedInput-root': { height: 40 }, '& input': { cursor: 'pointer' } }}
+      />
       <Popover open={draft !== null} anchorEl={draft?.anchor ?? null} onClose={close}
         slotProps={{ paper: { role: 'dialog', 'aria-label': label } }}>
         {draft && <Stack spacing={1} sx={{ p: 1 }}>

@@ -1,0 +1,94 @@
+id: '157'
+title: Present the effective period as the design's range field
+roadmap_milestone: DV2-3C
+executor: DeepSeek V4.1 Flash
+status: done
+priority: normal
+depends_on: []
+source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
+source_section: Evidence and findings
+files:
+  - path: frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx
+    targets: [CivilRangeControl]
+  - path: frontend/src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
+description: The V2 period currently looks like a blue uppercase action and displays only Period when the request uses the observed interval. The prototype shows a labelled date-range input with a calendar affordance.
+changes:
+  - Keep the existing single start-then-end calendar and civil-date controller. Restyle its closed trigger as a 40 px outlined field with a persistent resource label, normal dark input text, left-aligned readable range and a calendar icon at the right.
+  - Format committed civil dates as dd.MM.yyyy without UTC conversion. When selection is unset and the effective query uses the known observed range, display that range as a derived hint without committing a new filter or sending a request. If metadata has no known range, use an honest unset label instead of fabricating dates.
+  - Preserve partial/reversed input handling, cancellation, keyboard operation, bounds and start/end semantics. No date policy, API or calendar library change.
+acceptance_criteria:
+  - Explicit and implicit known ranges are visible in the closed field and agree with the effective scope; opening and cancelling the picker do not silently change the query.
+  - Existing civil-date, timezone and interval tests remain passing; add focused display/default-hint checks to the existing tests. Run filter tests, lint and build.
+  - Codex checks the field against the prototype at both desktop widths and the narrow regression viewport; six-filter order and query behavior remain unchanged.
+verification_owner: Codex
+coordination: You are not alone. Limit changes to the V2 period control; coordinate sequential edits with 156 and preserve legacy date controls.
+
+implementation_evidence:
+  baseline_revision: 50ece81e
+  completed: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  control_design: |
+    CivilRangeControl is now a persistent, outlined range field (MUI TextField,
+    size=small, height 40 px, `inputLabel.shrink` so the resource label "Period"
+    stays visible). The read-only input shows the effective civil range as
+    `dd.MM.yyyy – dd.MM.yyyy`. The formatter (formatRangeDay) works on the
+    `yyyy-MM-dd` civil strings and reorders digits only, so no Date object and no
+    timezone enters the path (no UTC shift). Display priority: an explicit
+    selection wins; otherwise the known observed range received from
+    `observedRangeFrom(market)` is shown as a derived, non-committing hint;
+    with neither, the field shows the honest unset label `Select period`
+    (value and placeholder) instead of inventing dates. An end-anchored
+    calendar IconButton (`Open period calendar`) and Enter/Space/ArrowDown on the
+    field open the same single start-then-end DateCalendar popover. Opening,
+    opening via the calendar, Cancel, Escape and Clear-range never call
+    onChange; only a completed start+end day selection calls
+    `onChange({ start, end })`. Bounds, bounded-years view, partial/reversed
+    guard and the legacy DateIntervalControl are untouched.
+  files:
+    - frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx (CivilRangeControl rewrite; helpers formatRangeDay/periodFieldText; MANAGED_PERIOD_UNSET_LABEL)
+    - frontend/src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
+  preserved:
+    - single start-then-end calendar and civil-date controller
+    - partial/reversed input guard and cancellation
+    - keyboard operation (Tab to field, Enter/Space to open, Escape to close, focus return)
+    - bounds/min/max clamp, Clear-range behaviour
+    - no date policy, API or calendar-library change; legacy DateIntervalControl intact
+  pre_fix_failure: |
+    Three focused cases were added first and run against the unchanged code; all
+    three failed for the intended reasons:
+      1. "presents the period as a labelled range field ..."
+         -> TestingLibraryElementError: Unable to find an accessible element with
+            the role "textbox" and name "Period" (the closed control was a
+            <Button> showing the bare label / raw ISO strings, no input).
+      2. "keeps an honest unset label when no observed range is known"
+         -> same missing textbox.
+      3. "opens and cancels the period surface without committing ..."
+         -> TestingLibraryElementError: Unable to find an accessible element with
+            the role "button" and name "Open period calendar" (no calendar
+            affordance existed).
+    Baseline run recorded 3 failed / 38 passed. After implementation, one
+    pre-existing keyboard test that targeted the old `button` role was retargeted
+    to the field role; final run is 41/41 passing.
+  checks:
+    - command: npm --prefix frontend exec -- vitest --root frontend run src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
+      status: passed
+      detail: 1 file, 41 tests passed.
+    - command: filters + view + layout trio
+      status: passed
+      detail: >-
+        3 files, 116 tests passed (ManagedDashboardFilters, ManagedDashboardView,
+        ManagedDashboardLayout).
+    - command: npm --prefix frontend run lint
+      status: passed
+      detail: eslint . -> no errors, no warnings.
+    - command: npm --prefix frontend run build
+      status: passed
+      detail: tsc -b && vite build -> built successfully.
+  codex_owned_visual_acceptance:
+    - Closed/open states at 1920, 1366 and 390 compared with the prototype before
+      DV2-3C re-acceptance. Unit tests do not claim pixel conformance.
+    - Closed: one outlined 40 px period field with the persistent label and a
+      calendar icon at the right, height aligned with the other five slots; the
+      value reads dd.MM.yyyy as the truthful effective range.
+    - Open: the single range calendar surface; open/cancel/Escape must not change
+      the query. Six-filter order and query behaviour unchanged.

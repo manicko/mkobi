@@ -150,7 +150,8 @@ describe('ManagedDashboardFilters', () => {
     render(<ManagedDashboardFilters filters={[filter]} topFilterIds={['period']} selections={{}} onChange={change}
       optionPages={{}} invalidByControl={{}} measureCatalog={[]} entityScopeV2
       observedRange={{ start: '2025-12-01', end: '2026-01-31' }} />)
-    const trigger = screen.getByRole('button', { name: 'Period' })
+    // The closed field is a labelled input, so keyboard users reach it with Tab.
+    const trigger = screen.getByRole('textbox', { name: 'Period' })
     await user.tab()
     expect(trigger).toHaveFocus()
     await user.keyboard('{Enter}')
@@ -176,6 +177,65 @@ describe('ManagedDashboardFilters', () => {
     await waitFor(() => expect(trigger).toHaveFocus())
     expect(change).toHaveBeenCalledTimes(1)
     // The budget covers contention under a full parallel gate, not a slow assertion.
+  }, CALENDAR_INTERACTION_TIMEOUT_MS)
+
+  it('presents the period as a labelled range field showing the effective civil dates', () => {
+    const filter = makeFilter({ id: 'period', label: 'Period', kind: PackageControlKind.DATE_INTERVAL, field: 'date' })
+    const { unmount } = render(<ManagedDashboardFilters filters={[filter]} topFilterIds={['period']} selections={{}}
+      onChange={vi.fn()} optionPages={{}} invalidByControl={{}} measureCatalog={[]} entityScopeV2
+      observedRange={{ start: '2025-12-01', end: '2026-01-31' }} />)
+
+    const field = screen.getByRole('textbox', { name: 'Period' })
+    // A persistent label names the field; the value is the truthful observed range.
+    expect(field).toHaveValue('01.12.2025 – 31.01.2026')
+    expect(field.closest('.MuiOutlinedInput-root')).not.toBeNull()
+    expect(field).not.toHaveStyle({ textTransform: 'uppercase' })
+    expect(screen.getByRole('button', { name: 'Open period calendar' })).toBeInTheDocument()
+    unmount()
+
+    render(<ManagedDashboardFilters filters={[filter]} topFilterIds={['period']}
+      selections={{ period: { start: '2026-01-05', end: '2026-01-20' } }} onChange={vi.fn()}
+      optionPages={{}} invalidByControl={{}} measureCatalog={[]} entityScopeV2
+      observedRange={{ start: '2025-12-01', end: '2026-01-31' }} />)
+    // An explicit selection wins over the observed hint and is formatted without a UTC shift.
+    expect(screen.getByRole('textbox', { name: 'Period' })).toHaveValue('05.01.2026 – 20.01.2026')
+  })
+
+  it('keeps an honest unset label when no observed range is known', () => {
+    const filter = makeFilter({ id: 'period', label: 'Period', kind: PackageControlKind.DATE_INTERVAL, field: 'date' })
+    render(<ManagedDashboardFilters filters={[filter]} topFilterIds={['period']} selections={{}}
+      onChange={vi.fn()} optionPages={{}} invalidByControl={{}} measureCatalog={[]} entityScopeV2
+      observedRange={{ start: null, end: null }} />)
+    const field = screen.getByRole('textbox', { name: 'Period' })
+    expect(field).toHaveValue('Select period')
+    expect(field).toHaveAttribute('placeholder', 'Select period')
+  })
+
+  it('opens and cancels the period surface without committing, and commits only an explicit selection', async () => {
+    const filter = makeFilter({ id: 'period', label: 'Period', kind: PackageControlKind.DATE_INTERVAL, field: 'date' })
+    const change = vi.fn()
+    const user = userEvent.setup()
+    render(<ManagedDashboardFilters filters={[filter]} topFilterIds={['period']} selections={{}} onChange={change}
+      optionPages={{}} invalidByControl={{}} measureCatalog={[]} entityScopeV2
+      observedRange={{ start: '2025-12-01', end: '2026-01-31' }} />)
+
+    const calendarButton = screen.getByRole('button', { name: 'Open period calendar' })
+    // The calendar affordance is not read-only text; keyboard activation opens the surface.
+    expect(calendarButton).not.toBeDisabled()
+    await user.click(calendarButton)
+    const dialog = await screen.findByRole('dialog', { name: 'Period' })
+    expect(within(dialog).getByText('Choose start date')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(change).not.toHaveBeenCalled()
+
+    // Opening through the field itself with the keyboard does not commit either.
+    screen.getByRole('textbox', { name: 'Period' }).focus()
+    await user.keyboard('{Enter}')
+    await screen.findByRole('dialog', { name: 'Period' })
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(change).not.toHaveBeenCalled()
   }, CALENDAR_INTERACTION_TIMEOUT_MS)
 
   it('keeps empty selectors named and applies keyboard selection and All clearing', async () => {
