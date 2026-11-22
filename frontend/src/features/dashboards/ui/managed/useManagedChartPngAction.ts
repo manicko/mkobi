@@ -58,10 +58,12 @@ import {
 import { managedDashboardPdfGeometry } from './managedDashboardPdfPlan'
 
 /**
- * The logical output size of one chart PNG.
+ * The logical output size of one chart PNG: the approved card shape.
  *
- * Viewport-independent (plan 26 L642): the renderer draws at this explicit size
- * and 2× scale, never at the current graph size or zoom.
+ * In the dashboard UI this is the content plan's STARTING envelope, not a fixed
+ * height override (task 164 repair): the action opts into content sizing, so a
+ * chart whose legend or labels need more room grows from this shape instead of
+ * being clipped. A programmatic caller that omits `sizing` keeps this exact size.
  */
 export const MANAGED_CHART_PNG_VIEWPORT = Object.freeze({ width: 960, height: 540 })
 
@@ -352,6 +354,7 @@ export function useManagedChartPngAction(input: UseManagedChartPngActionInput): 
       outcome = await commands.exportManagedChartPng({
         capture,
         viewport: { ...MANAGED_CHART_PNG_VIEWPORT },
+        sizing: 'content',
         chartId: chart.id,
         filename: { code: chart.code, label: chart.title },
         signal: abort.signal,

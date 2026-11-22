@@ -77,10 +77,12 @@ implementation_evidence:
     - chart design, filters, backend, PNG action contract
   pre_fix_failure: |
     The new suite was written first and run against the unfixed code:
-      - "suppresses the raster title for the dashboard PDF, whose page caption
+      - >-
+        "suppresses the raster title for the dashboard PDF, whose page caption
         owns it" -> AssertionError: expected { text: 'Динамика объемов' } to be
         undefined (the raster title was present: the double title).
-      - "derives one logical viewport that every planned chart shares" ->
+      - >-
+        "derives one logical viewport that every planned chart shares" ->
         TypeError: managedExportViewportOf is not a function (no shared
         plan viewport existed; execution read input.viewport directly).
     Recorded 2 failed / 3 passed at that point.
@@ -105,10 +107,12 @@ implementation_evidence:
       status: passed
       detail: tsc -b && vite build -> built successfully.
   codex_owned_full_data_inspection:
-    - Export the real dashboard and inspect the G01/G05/G10/G11 PNGs: the title
+    - >-
+      Export the real dashboard and inspect the G01/G05/G10/G11 PNGs: the title
       is present once, solid fills/legends/Av rail/full G11 labels and captions
       are complete with no clipping.
-    - Inspect the full dashboard PDF: each chart's title appears once (page
+    - >-
+      Inspect the full dashboard PDF: each chart's title appears once (page
       caption only, no in-image repeat), planned logical width/height equal the
       rendered and placed geometry, the 9 pt floor holds and pairs split only
       when measured geometry requires it.
@@ -252,3 +256,148 @@ geometry_followup:
     content height are proven by unit/figure-level assertion. The rendered visual
     (narrower width, taller charts, paired pages, 9 pt floor) on the full captured
     response remains the Codex browser gate.
+
+codex_batch_review:
+  date: '2026-11-22'
+  revision: b74397e0
+  verdict: reopened
+  report: .ai/plans/codex/60-dashboard-design-batch-review.md
+  evidence_directory: .ai/tmp/codex-design-b74397e0
+  verification_scope: Production React/Plotly over captured public API replay, real download checks and public
+    callable probes; not fresh live API/calculation acceptance.
+  failed_criteria:
+  - The UI PNG action never opts into content sizing. Callable content PNG incorrectly applies a PDF font floor
+    and refuses with zero renderer calls.
+  - Real full PDF fails to download. The command renders eleven 1600x650 figures before the real PDF page planner
+    refuses chart_label_floor on G01.
+  - Encoder geometry omits typography; admission substitutes max-height times image-count for actual planned
+    per-chart costs.
+  revision_instructions:
+  - Opt the dashboard PNG UI into repaired content planning; keep omitted/fixed programmatic callers exact
+    and compatible. Apply PDF physical font constraints only to PDF, retaining PNG complete-content/image/job
+    checks.
+  - Use one complete plan for UI acceptance, admission, render requests and encoding. Carry actual per-chart
+    width/height and typography/label size. Reuse real PDF page planning, including captions and pair/page
+    slots, before rendering; remove the width-only alternative fit verdict.
+  - Admit actual per-image and cumulative pixels/working memory from the accepted plan rather than a maximum-height
+    surrogate. Preserve all hard limits, one reservation, snapshot/binding lifetime, authority, deadlines and
+    typed refusals.
+  - 'Preserve the correct single-title behavior: PNG raster owns its title, PDF page caption owns the title
+    and suppresses the raster duplicate.'
+  required_evidence:
+  - Through the public command and production port seams, prove content PNG succeeds without a print-only refusal;
+    PDF preflight and encoder agree on exact geometry/typography and reject infeasible pages before any render.
+  - Codex downloads and visually compares real G01/G05/G10/G11 PNGs and the full readable PDF at unchanged
+    limits. Require a successful full artifact, exact snapshot identity and no missing/duplicated titles or
+    lost labels. If no plan is feasible, return measured evidence rather than raise budgets.
+  authorized_companion_files:
+  - frontend/src/features/dashboards/ui/managed/useManagedChartPngAction.ts
+  - frontend/src/features/dashboards/ui/managed/managedDashboardPdfPlan.ts
+  - frontend/src/features/dashboards/ui/managed/managedDashboardPdf.ts
+  - frontend/src/features/dashboards/ui/managed/useManagedChartPngAction.ports.test.ts
+  implementation_owner: DeepSeek V4.1 Flash
+  next_action: after accepted dependencies
+repair_evidence:
+  date: '2026-11-22'
+  executor: DeepSeek V4.1 Flash
+  authority: .ai/plans/codex/60-dashboard-design-batch-review.md
+  reproduced_failures:
+    - UI PNG action stayed fixed at 960x540 with no content sizing.
+    - Callable content PNG refused on the PDF-only 9 pt floor (pdfFloorHolds(screen) =
+      8.25 < 9) before rendering a single image.
+    - Full PDF rendered eleven fixed-height 1600x650 figures, then the real page
+      planner refused chart_label_floor on G01 and the browser download failed with
+      'The export file could not be written.'
+    - Encode request dropped per-chart typography; admission used max-height x
+      image-count instead of the plan's per-chart costs.
+  one_plan_wiring:
+    ui_png: >-
+      `useManagedChartPngAction` now passes `sizing: 'content'` with the unchanged
+      960x540 viewport as the starting envelope, so the dashboard PNG grows to its
+      content geometry. `MANAGED_CHART_PNG_VIEWPORT` stays 960x540, so a programmatic
+      caller that omits `sizing` keeps the exact fixed frame.
+    png_floor: >-
+      `pdfPagePlanFits` applies the 9 pt floor ONLY when `kind === 'pdf'`; a content
+      PNG keeps the complete-label, per-image and job-budget checks and is no longer
+      refused by `managedFigureSmallestTextPx(screen) = 8.25 pt`.
+    single_plan: >-
+      One `ManagedRenderPlan` drives UI acceptance, admission, every per-chart render
+      request and the encoder. Each render uses the planned chart's own width/height;
+      the encode request carries the same per-chart geometry plus the natural printed
+      size (`labelPt`).
+    encoder_typography: >-
+      `plannedChartGeometry` now attaches `labelPt` (and the planner's per-chart
+      width/height) instead of only width/height, so the encode request no longer
+      drops what the render used.
+    admission: >-
+      `admit` takes the accepted plan and prices each chart's real width x height x
+      scale^2: per-image dimension and per-image decoded-pixel bounds per chart, the
+      cumulative job-pixel cap over the true sum, and the working-buffer estimate over
+      the widest/tallest real image. The max-height x image-count surrogate is gone;
+      fixed callers keep the declared-envelope preflight unchanged.
+  pdf_feasibility:
+    real_planner_before_render: >-
+      `pdfPagePlanFits` runs the real `planManagedPdfPages` (captions, pair/page
+      slots, per-figure typography, title/context) inside the content search, so the
+      width-only `pdfFloorHolds` alternative verdict is removed and an infeasible page
+      refuses before any render or allocation.
+    measured_pair_slot: >-
+      A two-chart row shares the A3 page: the measured pair slot is 1142.5 x 363.3 pt,
+      so a 1600x650 source is placed at ratio 0.559 (single chart: 0.7141). At the
+      shared 17 px profile that reads 12.75 x 0.559 = 7.13 pt < 9, which is exactly why
+      the real planner refused G01 after eleven renders.
+    profile_untouched: >-
+      The peer-pinned `MANAGED_PDF_FIGURE_TYPE` stays {axisPx: 17, labelPx: 17} (its
+      full-width premise `17 x 0.75 x 0.7141 = 9.10 pt` is unchanged). The export
+      reports the pair-slot-safe natural size via `pdfPlacedLabelPtForSlot()` =
+      ceil(9 / (0.75 x 0.559)) = 22 pt, which is the value the real planner measures.
+    multi_chart_rows: >-
+      A declared row can hold more than two charts (the real document declares 9 in
+      one section). Fitting them into one page slot gave each a share below its
+      caption, so the row refused `chart_label_floor` with imageHeight <= 0. `rowUnits`
+      now splits such a row into page-sized units in declared order (pairs, then a
+      lone final chart), each re-fitted at full page height. Declared order is
+      preserved, nothing is dropped and no figure is crop-fitted.
+    result: >-
+      The real eleven-chart document plans successfully through `planManagedPdfPages`
+      BEFORE any render: `ok: true`, 7 pages, all 11 chart positions placed. The
+      unchanged limits (scale 2, 48M job pixels, 384 MiB buffer, deadlines, one
+      reservation) hold.
+  pre_fix_failures:
+    file: frontend/src/features/dashboards/model/managedDashboardExport.onePlan.test.ts
+    count: 4
+    results: '4 failed | 2 passed'
+    cases:
+      - renders a content PNG at the plan geometry instead of refusing on the 9 pt floor
+      - accepts the full captured document through the real page planner before any render
+      - carries per-chart typography into the encode request
+      - keeps the raster title for a standalone PNG and suppresses it for the PDF raster
+    after: '6 passed'
+  preserved:
+    - single title ownership: PNG raster keeps its in-image title; the PDF page caption owns the title and suppresses the duplicate raster title
+    - authority, deadlines, one reservation, snapshot/binding lifetime and typed refusals
+    - fixed/omitted programmatic PNG stays exactly 960x540
+    - unchanged export limits and the peer-pinned PDF profile constant
+  checks:
+    - command: npm --prefix frontend run test -- --run --coverage.enabled=false src/features/dashboards
+      status: passed
+      detail: 42 files, 931 tests.
+    - command: npm --prefix frontend run test
+      status: passed
+      detail: 84 files, 1522 tests, coverage gate satisfied (87.04% statements / 80.62% branches / 89.61% lines).
+    - command: npm --prefix frontend run lint
+      status: passed
+      detail: eslint . -> clean.
+    - command: npm --prefix frontend run build
+      status: passed
+      detail: tsc -b && vite build -> built in 8.99 s.
+  codex_acceptance:
+    status: awaiting_download
+    required:
+      - Download the full dashboard PDF in the browser and confirm it is produced by the ordinary export action.
+      - Visually compare real G01/G05/G10/G11 PNGs and the full PDF at unchanged limits.
+      - Confirm exact snapshot identity and no missing/duplicated titles or lost labels.
+    note: >-
+      Not claimed. Planning, geometry, typography and admission are proven through the
+      public command and the real page planner, but the visual/download gate is
+      Codex-owned and remains open until Codex downloads the full PDF.

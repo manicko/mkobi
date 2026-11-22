@@ -635,16 +635,38 @@ function rowUnits(input: ManagedPdfPlanInput, row: PlannedRow, heightPt: number)
   const pair: RowUnit = { sectionId: row.sectionId, heading: row.heading, positions: row.positions, continuation: false }
   const pairBlocks = fitUnitBlocks(input, pair, heightPt - rowOverheadPt(pair))
   if (!isRefusal(pairBlocks)) return [pair]
-  if (pairBlocks.reason !== 'chart_label_floor' || row.positions.length !== 2) return pairBlocks
+  // A pair cannot keep the floor and the row is empty: nothing else to try.
+  if (pairBlocks.reason !== 'chart_label_floor' || row.positions.length === 0) return pairBlocks
 
-  const [first, second] = row.positions
-  const units: RowUnit[] = [
-    { ...pair, positions: [first], continuation: false },
-    { ...pair, positions: [second], continuation: true },
-  ]
-  for (const unit of units) {
+  const singles: RowUnit[] = row.positions.map((position, index) => ({
+    ...pair,
+    positions: [position],
+    continuation: index > 0,
+  }))
+  if (row.positions.length === 1) return pairBlocks
+  // The documented pair fallback: a two-chart row splits into its two halves in
+  // declared order, each re-fitted alone at full height and width.
+  if (row.positions.length === 2) {
+    for (const unit of singles) {
+      const fitted = fitUnitBlocks(input, unit, heightPt - rowOverheadPt(unit))
+      if (isRefusal(fitted)) return fitted
+    }
+    return singles
+  }
+  // A declared row can hold more than two charts (task 164 repair). Fitting that
+  // many figures into one page slot gave each a share below its caption, so the
+  // row refused `chart_label_floor` with `imageHeight <= 0` even when every chart
+  // fits alone. Split the row into page-sized units in declared order instead:
+  // pairs while at least two remain, then the final chart alone. Each unit is
+  // re-fitted at the full page height exactly as a declared pair would be, so
+  // order is preserved and nothing is dropped or crop-fitted.
+  const units: RowUnit[] = []
+  for (let index = 0; index < row.positions.length; index += 2) {
+    const positions = row.positions.slice(index, index + 2)
+    const unit: RowUnit = { ...pair, positions, continuation: index > 0 }
     const fitted = fitUnitBlocks(input, unit, heightPt - rowOverheadPt(unit))
     if (isRefusal(fitted)) return fitted
+    units.push(unit)
   }
   return units
 }

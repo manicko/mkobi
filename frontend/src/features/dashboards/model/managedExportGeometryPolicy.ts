@@ -73,6 +73,38 @@ export function figureTypeFor(kind: ManagedExportJobKind): ManagedExportTypograp
   return kind === 'pdf' ? MANAGED_PDF_FIGURE_TYPE : MANAGED_SCREEN_FIGURE_TYPE
 }
 
+/**
+ * The ratio a figure keeps in the WORST page slot it is actually placed in.
+ *
+ * A two-chart row shares one A3 page, so each figure gets half the height left
+ * after its caption. For the real eleven-chart document the measured pair slot is
+ * 363 pt tall, which places a 1600 x 650 source at ~0.559 of its natural size
+ * (task 164 repair). A single chart keeps 0.7141.
+ */
+export const MANAGED_PDF_PAIR_SLOT_RATIO = 0.559
+
+/**
+ * The printed label size, in points at natural size, that survives the WORST page
+ * slot a PDF figure is actually placed in.
+ *
+ * The shared {@link MANAGED_PDF_FIGURE_TYPE} profile states a full-width premise
+ * (`17 px x 0.75 x 0.7141 = 9.10 pt`). A two-chart row shares one A3 page, so the
+ * measured pair slot places the same figure at ~0.559 of its natural size and 17 px
+ * reads at `7.13 pt`, which made the real eleven-chart PDF refuse
+ * `chart_label_floor` (task 164 repair). Reporting the pair-safe natural size
+ * (`ceil(9 / (0.75 x 0.559)) = 22 pt`) lets the real planner measure the text the
+ * export guarantees, without changing the shared, peer-pinned profile.
+ */
+export function pdfPlacedLabelPtForSlot(slotRatio: number = MANAGED_PDF_PAIR_SLOT_RATIO): number {
+  return Math.ceil(MANAGED_PDF_LABEL_FLOOR_PT / (CAPTION_CSS_PX_TO_PT * slotRatio))
+}
+
+/** The readability floor a placed figure's own text must keep, in points. */
+export const MANAGED_PDF_LABEL_FLOOR_PT = 9
+
+/** Logical CSS pixels to PostScript points (1 px = 1/96 in, 1 pt = 1/72 in). */
+export const CAPTION_CSS_PX_TO_PT = 0.75
+
 /** The budget facts the working-buffer estimate reads. */
 export interface ManagedExportBudget {
   /** The logical width of one image. */

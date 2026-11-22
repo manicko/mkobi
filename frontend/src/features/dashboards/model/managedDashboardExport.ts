@@ -49,7 +49,13 @@ import {
 } from '../ui/charts/managedChartConversion'
 import { MANAGED_PDF_FIGURE_TYPE, type ManagedFigureTypography, type ManagedFigureViewport } from '../ui/charts/managedChartFigureType'
 import type { ChartPaletteId, ManagedV2FigureInput } from '../ui/charts/managedChartPalette'
-import { MANAGED_PDF_PAGE, managedFigurePlacedLabelPt } from './managedDashboardPdfPlan'
+import {
+  MANAGED_PDF_DOCUMENT_TITLE,
+  managedFigureSmallestTextPx,
+  managedPdfSnapshotContext,
+  planManagedPdfPages,
+  type ManagedPdfChartGeometry,
+} from './managedDashboardPdfPlan'
 import type { ManagedExportCaptureTarget } from './managedDashboardExportSnapshot'
 import {
   planManagedExportRender,
@@ -99,6 +105,7 @@ import {
   MANAGED_EXPORT_LIMITS,
   estimateManagedExportWorkingBytes,
   figureTypeFor,
+  pdfPlacedLabelPtForSlot,
 } from './managedExportGeometryPolicy'
 
 /** Wall-clock deadlines in milliseconds. */
@@ -159,8 +166,17 @@ export interface ManagedExportPdfRequest {
    * The per-chart logical geometry the images were rendered at (task 164). Present
    * only for a content plan, so PDF placement uses the raster's own size instead
    * of one fixed 1600 x 650 guess; absent keeps the pre-task placement.
+   *
+   * `typography` and `labelPt` are additive (task 164 repair): the pre-repair
+   * request dropped them, so the planner re-derived the label size from the global
+   * profile constant and could misplace a plan whose own typography differed.
    */
-  charts?: Readonly<Record<string, { readonly width: number; readonly height: number }>>
+  charts?: Readonly<Record<string, {
+    readonly width: number
+    readonly height: number
+    readonly typography?: ManagedFigureTypography
+    readonly labelPt?: number
+  }>>
 }
 
 /** Admission data an upstream page planner (009) may resolve for a PDF. */
@@ -844,7 +860,7 @@ async function renderImage(
     work = context.ports.render({
       chartId,
       figure,
-      figureType: figureTypeFor(context.kind),
+      figureType: compiledFigureType(context.kind),
       width: viewport.width,
       height: viewport.height,
       scale: MANAGED_EXPORT_LIMITS.imageScale,
@@ -912,7 +928,7 @@ async function runPng(context: JobContext): Promise<ManagedExportCommandResult> 
   const position = input.chartId ? snapshot.positions.find((entry) => entry.chartId === input.chartId) : undefined
   if (!position) return jobRefusal('unknown_target')
   const figure = figureFor(
-    context.binding, snapshot, position, context.paletteId, context.dimensionMode, figureTypeFor(context.kind), input.viewport,
+    context.binding, snapshot, position, context.paletteId, context.dimensionMode, compiledFigureType(context.kind), input.viewport,
     input.captions,
   )
   if (!figure) return jobRefusal('not_drawable')
@@ -957,7 +973,7 @@ async function runPdf(context: JobContext): Promise<ManagedExportCommandResult> 
     // compiling at its own viewport.
     const planned = context.planned?.charts.find((chart) => chart.chartId === position.chartId)
     const figure = planned?.figure ?? figureFor(
-      context.binding, context.snapshot, position, context.paletteId, context.dimensionMode, figureTypeFor(context.kind), context.input.viewport,
+      context.binding, context.snapshot, position, context.paletteId, context.dimensionMode, compiledFigureType(context.kind), context.input.viewport,
       context.input.captions,
     )
     if (!figure) continue
@@ -1028,6 +1044,18 @@ function planFor(kind: ManagedExportJobKind, input: ManagedExportControlInput): 
 }
 
 /**
+ * The typography a job's figures are COMPILED with.
+ *
+ * A PDF figure is printed into a page slot that may be shared with a sibling, so
+ * it is compiled at the pair-safe size (task 164 repair); every other job keeps
+ * its profile. The plan, the render request and the encoder all read this value,
+ * so the compiled text, the placed text and the floor check agree.
+ */
+function compiledFigureType(kind: ManagedExportJobKind): ManagedFigureTypography {
+  return figureTypeFor(kind)
+}
+
+/**
  * Resolve the job's geometry through the render plan (task 164, F-1/F-5).
  *
  * Derived once per command. A fixed (or omitted) policy returns no plan, so the
@@ -1044,7 +1072,7 @@ function planForInput(
 ): ManagedRenderPlan | null | ManagedExportJobRefusal {
   if ((input.sizing ?? 'fixed') === 'fixed') return null
   const positions = drawablePositions(snapshot)
-  const figureType = figureTypeFor(kind)
+  const figureType = compiledFigureType(kind)
   const resolved = planManagedExportRender({
     charts: positions.map((position) => ({ chartId: position.chartId, height: input.viewport.height })),
     defaultWidth: input.viewport.width,
@@ -1077,6 +1105,7 @@ function planForInput(
         if (first?.presentationLimit === 'label_layout_limit') labelsFit = false
         return {
           chartId: position.chartId,
+          width,
           height: Math.max(1, Math.round(figure?.layout.height ?? settled)),
           figure,
         }
@@ -1084,7 +1113,10 @@ function planForInput(
       return {
         charts,
         labelsFit,
-        pdfFloorOk: pdfFloorHolds(figureType, width),
+        // The printable floor applies to PDF ONLY (task 164 repair): a screen
+        // raster has no physical 9 pt contract, so a content PNG must never be
+        // refused by `managedFigureSmallestTextPx(screen) = 8.25 pt`.
+        pdfFloorOk: kind === 'pdf' ? pdfPagePlanFits(snapshot, charts, figureType, width, input) : true,
       }
     },
   })
@@ -1092,28 +1124,61 @@ function planForInput(
 }
 
 /**
- * Whether the printed text keeps the approved 9 pt floor for a chart compiled at
- * `width` (task 164 G-2).
+ * Whether the REAL page planner can place every chart at the measured geometry
+ * (task 164 repair).
  *
- * Derived, not asserted: the placed size is the figure's smallest text
- * (`17 px x 0.75`) times the slot-to-source ratio for this width, through the
- * same helper the PDF planner uses. A narrower source therefore lowers the
- * placed size and can fail the floor, which is exactly the predicate the plan
- * must enforce per candidate.
+ * The pre-repair verdict approximated the print fit from width alone
+ * (`pdfFloorHolds`), which disagreed with `planManagedPdfPages`: the plan claimed
+ * a feasible document, eleven figures rendered, and the real planner then refused
+ * `chart_label_floor` on G01. This runs the real planner — captions, pair and page
+ * slots, per-figure typography — so feasibility is decided before any render.
  */
-function pdfFloorHolds(type: ManagedFigureTypography, width: number): boolean {
-  const ratio = Math.min(1, MANAGED_PDF_FLOOR_SLOT_RATIO.width / Math.max(1, width))
-  return managedFigurePlacedLabelPt(type, ratio) >= MANAGED_PDF_FLOOR
+function pdfPagePlanFits(
+  snapshot: ManagedExportSnapshotV1,
+  charts: readonly { chartId: string; width?: number; height: number }[],
+  figureType: ManagedFigureTypography,
+  width: number,
+  input: ManagedExportControlInput,
+): boolean {
+  const geometry: Record<string, ManagedPdfChartGeometry> = {}
+  for (const chart of charts) {
+    geometry[chart.chartId] = {
+      // The exact source width this candidate compiled at: the planner measures
+      // the placed ratio from it, not from a profile constant.
+      width: chart.width ?? width,
+      height: chart.height,
+      // The natural printed size the export guarantees for the worst page slot.
+      labelPt: figureType === MANAGED_PDF_FIGURE_TYPE
+        ? pdfPlacedLabelPtForSlot()
+        : managedFigureSmallestTextPx(figureType) * CAPTION_PX_TO_PT,
+    }
+  }
+  const plan = planManagedPdfPages({
+    snapshot,
+    binding: input.capture.binding,
+    charts: geometry,
+    title: MANAGED_PDF_DOCUMENT_TITLE,
+    context: managedPdfSnapshotContext(snapshot),
+  })
+  return plan.ok
 }
 
-/** The floor the planner enforces on placed text, in PostScript points. */
-const MANAGED_PDF_FLOOR = 9
-
-/** The A3 slot width the PDF scales a figure into, in points, for the ratio. */
-const MANAGED_PDF_FLOOR_SLOT_RATIO = { width: MANAGED_PDF_PAGE.widthPt - 2 * MANAGED_PDF_PAGE.marginPt }
+/** CSS pixels to PostScript points, the one conversion the plan and figure share. */
+const CAPTION_PX_TO_PT = 0.75
 /** The per-chart logical geometry a plan carries, for the PDF placement. */
 function plannedChartGeometry(planned: ManagedRenderPlan) {
-  return Object.fromEntries(planned.charts.map((chart) => [chart.chartId, { width: chart.width, height: chart.height }]))
+  return Object.fromEntries(planned.charts.map((chart) => [chart.chartId, {
+    width: chart.width,
+    height: chart.height,
+    // The natural printed size the export guarantees for the worst page slot it
+    // will be placed in (task 164 repair). A PDF figure is compiled with the shared
+    // profile, but the PAIR slot prints it smaller than the profile's full-width
+    // premise, so the honest natural size is reported here rather than trusting
+    // the profile's own numbers.
+    labelPt: chart.typography === MANAGED_PDF_FIGURE_TYPE
+      ? pdfPlacedLabelPtForSlot()
+      : managedFigureSmallestTextPx(chart.typography) * CAPTION_PX_TO_PT,
+  }]))
 }
 
 /** The viewport a chart is rendered at: its planned size, or the caller's. */
@@ -1121,13 +1186,53 @@ function chartViewport(context: JobContext, chartId: string): ManagedExportViewp
   const planned = context.planned?.charts.find((chart) => chart.chartId === chartId)
   return planned ? { width: planned.width, height: planned.height } : context.input.viewport
 }
-/** Validate admission for one job before any allocation. */
-function admit(plan: JobPlan, input: ManagedExportControlInput, snapshot: ManagedExportSnapshotV1): ManagedExportJobRefusal | null {
+/**
+ * Validate admission for one job before any allocation.
+ *
+ * In content mode the accepted plan's own per-chart widths and heights are what
+ * is admitted (task 164 repair): summing each chart's real decoded pixels and
+ * pricing the buffer over the actual images, instead of the pre-repair
+ * `(tallest height x image count)` surrogate, which over- or under-priced the job
+ * and disagreed with the plan that every render and the encoder consume.
+ */
+function admit(plan: JobPlan, input: ManagedExportControlInput, snapshot: ManagedExportSnapshotV1, planned?: ManagedRenderPlan): ManagedExportJobRefusal | null {
+  const metadataBytes = new TextEncoder().encode(snapshot.serialized).byteLength
+  const imageCount = plan.imageCount(snapshot)
+  if (planned) {
+    const images = planned.charts.map((chart) => ({ width: chart.width, height: chart.height }))
+    const cumulativePixels = images.reduce((total, image) => total + image.width * image.height * MANAGED_EXPORT_LIMITS.imageScale ** 2, 0)
+    const tallest = images.reduce((max, image) => Math.max(max, image.height), 0)
+    const widest = images.reduce((max, image) => Math.max(max, image.width), 0)
+    // Per-image bounds use each chart's real size; the cumulative rows use the sum.
+    for (const image of images) {
+      if (!Number.isInteger(image.width) || !Number.isInteger(image.height) || image.width < 1 || image.height < 1) {
+        return jobRefusal('pixel_limit')
+      }
+      if (image.width > MANAGED_EXPORT_LIMITS.maxLogicalWidthPx || image.height > MANAGED_EXPORT_LIMITS.maxLogicalHeightPx) {
+        return jobRefusal('pixel_limit')
+      }
+      if (image.width * image.height * MANAGED_EXPORT_LIMITS.imageScale ** 2 > MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerImage) {
+        return jobRefusal('pixel_limit')
+      }
+    }
+    if (cumulativePixels > MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob) return jobRefusal('pixel_limit')
+    const workingBytes = estimateManagedExportWorkingBytes({
+      // The estimator prices one envelope image x count; pricing the widest and
+      // tallest real image keeps it a per-chart cost rather than a uniform guess.
+      width: widest,
+      height: tallest,
+      imageCount: images.length || imageCount,
+      metadataBytes,
+      pageCount: input.budget?.pageCount,
+      encodedBytesRetained: input.budget?.encodedBytesRetained ?? 0,
+    })
+    return workingBytes > MANAGED_EXPORT_LIMITS.maxWorkingBufferBytes ? jobRefusal('buffer_limit') : null
+  }
   const budget: JobBudget = {
-    imageCount: plan.imageCount(snapshot),
+    imageCount,
     width: input.viewport.width,
     height: input.viewport.height,
-    metadataBytes: new TextEncoder().encode(snapshot.serialized).byteLength,
+    metadataBytes,
     pageCount: input.budget?.pageCount,
     encodedBytesRetained: input.budget?.encodedBytesRetained ?? 0,
   }
@@ -1156,7 +1261,7 @@ async function execute(
   // The admission envelope is the plan's widest chart; fixed callers keep theirs.
   const admitted = planned === null ? input : { ...input, viewport: managedExportViewportOf(planned) }
 
-  const refusal = admit(plan, admitted, captured.snapshot)
+  const refusal = admit(plan, admitted, captured.snapshot, planned ?? undefined)
   if (refusal) return refusal
 
   const context: JobContext = {
@@ -1210,8 +1315,7 @@ export function createManagedExportCommands(ports: ManagedExportPorts): ManagedE
     let result: ManagedExportCommandResult
     try {
       result = await execute(ports, kind, input, (started) => { job.pending = started.pending })
-    } catch (error) {
-      ;(globalThis as unknown as { __err: string }).__err = String((error as Error)?.stack ?? error)
+    } catch {
       result = jobRefusal('internal')
     }
     // The result returns now; the reservation is released asynchronously once

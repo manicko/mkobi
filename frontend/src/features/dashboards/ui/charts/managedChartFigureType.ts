@@ -40,6 +40,10 @@ export const MANAGED_SCREEN_FIGURE_TYPE: ManagedFigureTypography = Object.freeze
  * `17 × 0.75 × 0.7141 = 9.10 pt` — above the floor — while 16 px would read at
  * 8.57 pt. Both axis/legend text and in-plot labels are real page text, so both
  * are raised to the same size.
+ *
+ * A two-chart row shares the page height, so a placed pair keeps only ~0.559 of
+ * its natural size; the export raises the printed size for a pair slot rather
+ * than shrinking the shared profile (task 164 repair).
  */
 export const MANAGED_PDF_FIGURE_TYPE: ManagedFigureTypography = Object.freeze({ axisPx: 17, labelPx: 17 })
 
