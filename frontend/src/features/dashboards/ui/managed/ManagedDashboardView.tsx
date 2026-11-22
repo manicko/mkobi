@@ -68,7 +68,7 @@ import {
 import { ManagedChartCard } from './ManagedChartCard'
 import { ManagedDashboardPdfAction } from './ManagedDashboardPdfAction'
 import { useManagedDashboardPdfAction } from './useManagedDashboardPdfAction'
-import { resolveV2DashboardPresentation } from './managedDashboardLayoutState'
+import { resolveFigureCaptions, resolveV2DashboardPresentation } from './managedDashboardLayoutState'
 import { ManagedDashboardActions } from './ManagedDashboardActions'
 import { useManagedBatchLane } from './useManagedBatchLane'
 import type { ManagedExportCaptureInput } from '../../model/managedDashboardExport'
@@ -900,7 +900,9 @@ function ManagedV2DashboardView({
   // The selected measure's display label names the plotted unit (G11's Y
   // caption); it is presentation-only and never part of the query identity.
   const measureLabel = market?.context.measures.selected_label ?? null
-  const figureInput = useMemo(() => ({ paletteId, dimensionMode, measureLabel }), [paletteId, dimensionMode, measureLabel])
+  // The product caption copy comes from the presentation resource, never a literal.
+  const captions = resolveFigureCaptions(binding.package_key)
+  const figureInput = useMemo(() => ({ paletteId, dimensionMode, measureLabel, captions }), [paletteId, dimensionMode, measureLabel, captions])
   const structure = !blocked && !structureQuery.error && marketRequest.audience ? structureQuery.data : undefined
   const yearPage = structure?.options.find((page) => page.control_id === yearControl?.id)
   const resolvedYear = structure?.charts.find((chart) => chart.scope.profile_year != null)?.scope.profile_year

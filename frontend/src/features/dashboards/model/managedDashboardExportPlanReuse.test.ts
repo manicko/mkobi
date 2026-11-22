@@ -3,7 +3,7 @@ import { convertManagedChartPresentation } from '../ui/charts/managedChartConver
 import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE } from '../ui/charts/managedChartFigureType'
 import { MANAGED_EXPORT_LIMITS, managedExportViewportOf } from './managedDashboardExport'
 import { planManagedExportRender, type ManagedRenderPlanInput } from './managedExportRenderPlan'
-import { chartResult } from '../../../test/managedExportFixture'
+import { chartResult, structureScatter } from '../../../test/managedExportFixture'
 
 /**
  * Task 164: one planned geometry feeds admission, render requests and PDF
@@ -70,5 +70,44 @@ describe('title ownership per output (task 164)', () => {
     const figure = convertManagedChartPresentation(chart as never, result, { paletteId: 'D', dimensionMode: 'brand' }, MANAGED_PDF_FIGURE_TYPE, { omitTitle: true }).figure
     // The page caption already prints the title; the image must not repeat it.
     expect(figure.layout.title).toBeUndefined()
+  })
+})
+
+describe('scatter caption copy source (task 161 V1/V2/V3)', () => {
+  /** The prototype's strings, supplied the way the presentation resource supplies them. */
+  const captions = { x: 'Количество недель в эфире', unit: 'AWW', separator: ' / ' }
+
+  it('reads the label from context.selected_label on the screen path', () => {
+    const scatter = {
+      year: 2026, x_center: { value: 7.5, reason: null }, y_center: { value: 100, reason: null },
+      points: [{ group: { kind: 'brand' as const, id: 'brand:A', value: 'A', label: 'A' }, observed_weeks: 7, total_rating: 700, aww: 100 }],
+    }
+    const figure = convertManagedChartPresentation(
+      structureScatter,
+      { ...chartResult('weekly-weight-scatter'), profile_scatter: scatter },
+      { paletteId: 'D', dimensionMode: 'brand', measureLabel: 'TRPs', captions },
+      MANAGED_SCREEN_FIGURE_TYPE,
+    ).figure
+    const texts = (figure.layout.annotations ?? []).map((annotation) => annotation.text)
+    // The screen passes the label from `context.selected_label`; the ID never appears.
+    expect(texts).toContain('AWW / TRPs')
+    expect(texts).toContain(captions.x)
+    expect(texts).not.toContain('AWW / rating')
+  })
+
+  it('falls back safely when the resource omits the caption block', () => {
+    const scatter = {
+      year: 2026, x_center: { value: 7.5, reason: null }, y_center: { value: 100, reason: null },
+      points: [{ group: { kind: 'brand' as const, id: 'brand:A', value: 'A', label: 'A' }, observed_weeks: 7, total_rating: 700, aww: 100 }],
+    }
+    const figure = convertManagedChartPresentation(
+      structureScatter,
+      { ...chartResult('weekly-weight-scatter'), profile_scatter: scatter },
+      { paletteId: 'D', dimensionMode: 'brand', measureLabel: null },
+      MANAGED_SCREEN_FIGURE_TYPE,
+    ).figure
+    const texts = (figure.layout.annotations ?? []).map((annotation) => annotation.text)
+    expect(texts).toContain('AWW')
+    expect(texts.join(' ')).not.toMatch(/undefined|null/)
   })
 })

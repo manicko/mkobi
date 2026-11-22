@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beginAuthenticatedSession, getAuthenticatedSessionAuthority } from '../../../shared/auth/tokenStore'
 import type { ChartPaletteId } from '../ui/charts/managedChartPalette'
+import type { DashboardPackageQueryResponse } from '../../../shared/types/managedDashboard.types'
 import {
   captureManagedExportSnapshot,
   type ManagedExportCaptureInput,
@@ -436,6 +437,43 @@ describe('single in-flight reservation', { timeout: SUITE_TIMEOUT_MS }, () => {
     h.renderDeferreds[0].resolve(PNG_URL)
     artifact(await first)
     expect(commands.isBusy()).toBe(false)
+  })
+
+  it('draws the scatter Y caption from the selected label, never the measure id', async () => {
+    // The measure ID (`rating`) and its display label (`TRPs`) differ on purpose:
+    // a caption built from `rating_type` (the ID) would read 'AWW / rating'.
+    const base = captureInput()
+    const selected = {
+      selected: 'rating', selected_label: 'TRPs',
+      catalog: [{ id: 'rating', label: 'TRPs', family: 'ordinary' as const, standardized: false }],
+    }
+    // Both committed responses describe the export selection, so both must agree.
+    const relabel = (response: DashboardPackageQueryResponse) => ({
+      ...response,
+      context: { ...response.context, measures: { ...response.context.measures, ...selected } },
+    })
+    const labelled = {
+      ...base,
+      market: { ...base.market, measure: 'rating' },
+      structure: { ...base.structure, measure: 'rating' },
+      marketResponse: relabel(base.marketResponse as DashboardPackageQueryResponse),
+      structureResponse: relabel(base.structureResponse as DashboardPackageQueryResponse),
+    }
+    const h = harness()
+    const commands = createManagedExportCommands(h.ports)
+    const run = commands.exportManagedChartPng(pngInput({ capture: labelled, chartId: structureScatter.id }))
+    await h.flush()
+
+    expect(h.renders).toHaveLength(1)
+    const annotations = h.renders[0].figure.layout.annotations ?? []
+    expect(annotations.map((annotation) => annotation.text)).toContain('AWW / TRPs')
+    expect(annotations.map((annotation) => annotation.text)).not.toContain('AWW / rating')
+    // The snapshot really carries the ID in `rating_type` and the label in `labels.measure`.
+    expect(run).toBeDefined()
+    h.renderDeferreds[0].resolve(PNG_URL)
+    const result = artifact(await run)
+    expect(result.snapshot.metadata.rating_type).toBe('rating')
+    expect(result.snapshot.metadata.labels.measure).toBe('TRPs')
   })
 
   it('shares the reservation between PNG and PDF', async () => {

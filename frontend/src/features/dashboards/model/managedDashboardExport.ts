@@ -48,7 +48,7 @@ import {
   type ManagedChartFigure,
 } from '../ui/charts/managedChartConversion'
 import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography } from '../ui/charts/managedChartFigureType'
-import type { ChartPaletteId } from '../ui/charts/managedChartPalette'
+import type { ChartPaletteId, ManagedV2FigureInput } from '../ui/charts/managedChartPalette'
 import type { ManagedExportCaptureTarget } from './managedDashboardExportSnapshot'
 import {
   planManagedExportRender,
@@ -187,6 +187,11 @@ export interface ManagedExportControlInput {
   palette?: ManagedExportPaletteSource
   /** Optional admission data an upstream planner resolved. */
   budget?: ManagedExportBudgetOverrides
+  /**
+   * The product caption copy (task 161 V2). The caller supplies it from the
+   * committed presentation resource so this layer never reads the UI copy.
+   */
+  captions?: ManagedV2FigureInput['captions']
   /**
    * The sizing policy (task 164). Omitted or `fixed` keeps today's explicit
    * viewport contract byte-for-byte; `content` treats `viewport.width` as a
@@ -671,6 +676,7 @@ function figureFor(
   dimensionMode: DashboardQueryDimensionMode,
   figureType: ManagedFigureTypography,
   viewport: ManagedExportViewport,
+  captions: ManagedExportControlInput['captions'],
 ): ManagedChartFigure | null {
   const result: ChartResult | undefined = snapshot.results[position.chartId]
   const definition = chartDefinitionOf(binding, position.chartId)
@@ -680,12 +686,14 @@ function figureFor(
   // measure's display label (never the measure id). A snapshot without labels
   // keeps a valid figure with the unit standing alone.
   const measureLabel = snapshot.metadata.labels?.measure ?? null
+  // The caller supplies the product caption copy (task 161 V2); a caller without
+  // it keeps the figure's own safe fallback.
   // The logical viewport of the render request, before the adapter applies its
   // scale: geometry is planned in logical pixels, never device pixels.
   // The dashboard PDF prints each chart's title as its page caption, so the
   // raster must not repeat it; the standalone PNG keeps its in-image title.
   return convertManagedChartPresentation(
-    definition, result, { paletteId, dimensionMode, measureLabel, viewport }, figureType,
+    definition, result, { paletteId, dimensionMode, measureLabel, captions, viewport }, figureType,
     { omitTitle: figureType === MANAGED_PDF_FIGURE_TYPE },
   ).figure
 }
@@ -925,6 +933,7 @@ async function runPng(context: JobContext): Promise<ManagedExportCommandResult> 
   if (!position) return jobRefusal('unknown_target')
   const figure = figureFor(
     context.binding, snapshot, position, context.paletteId, context.dimensionMode, figureTypeFor(context.kind), input.viewport,
+    input.captions,
   )
   if (!figure) return jobRefusal('not_drawable')
 
@@ -964,6 +973,7 @@ async function runPdf(context: JobContext): Promise<ManagedExportCommandResult> 
     if (stopped) return stopped
     const figure = figureFor(
       context.binding, context.snapshot, position, context.paletteId, context.dimensionMode, figureTypeFor(context.kind), context.input.viewport,
+      context.input.captions,
     )
     if (!figure) continue
     const rendered = await renderImage(context, figure, position.chartId, figureIndex)

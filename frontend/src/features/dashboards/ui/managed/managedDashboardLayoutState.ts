@@ -23,6 +23,10 @@ import type { MeasureOption, OptionPage } from '../../../../shared/types/managed
 import type { ManagedV2QueryRequest } from '../../api/managedDashboardApi'
 import { ManagedRequestSlot, resolveRequestSlot } from '../../model/managedDashboardState'
 import theissV2Presentation from './theissV2Presentation.json'
+import type { ManagedV2FigureInput } from '../charts/managedChartPalette'
+
+/** The figure caption copy a package's presentation resource supplies. */
+export type ManagedFigureCaptions = NonNullable<ManagedV2FigureInput['captions']>
 
 /** Shown when a layout section references a chart the snapshot does not declare. */
 export const UNKNOWN_CHART_REFERENCE_MESSAGE =
@@ -35,6 +39,18 @@ export const UNKNOWN_FILTER_REFERENCE_MESSAGE =
 /** Shown when a section control is declared with an unsupported shape. */
 export const UNSUPPORTED_SECTION_CONTROL_MESSAGE =
   'This section control is declared with an unsupported shape and is not rendered.'
+
+/**
+ * The G11 caption copy for a dashboard package (task 161).
+ *
+ * The resource owns the strings; an unknown package or a resource without the
+ * captions block returns undefined and the figure applies its own fallback.
+ */
+export function resolveFigureCaptions(packageKey: string): ManagedFigureCaptions | undefined {
+  const copy = packageKey === 'theiss' ? theissV2Presentation.captions : undefined
+  if (!copy) return undefined
+  return { x: copy.scatterWeeks, unit: copy.scatterUnit, separator: copy.scatterUnitSeparator }
+}
 
 /** Resolve display copy using the committed request and its accepted option pages. */
 export function resolveV2DashboardPresentation({
@@ -90,8 +106,7 @@ export function resolveV2DashboardPresentation({
 }
 
 /** A section with its resolved charts and section-owned filters, in declared order. */
-export interface ResolvedLayoutSection {
-  section: PackageLayoutSection
+export interface ResolvedLayoutSection {  section: PackageLayoutSection
   /** Declared charts resolved by id; unresolved ids are reported separately. */
   charts: PackageChartDefinition[]
   /** Section filter ids that are neither top-level nor undefined. */

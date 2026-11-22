@@ -564,18 +564,34 @@ function railAxis(
 /**
  * The G11 captions, drawn in the reserved margin bands outside the data plot.
  *
- * The bottom caption is the design's week label. The left caption names the
- * plotted weekly unit and appends the selected measure's display label when the
- * caller knows it, so the same figure is truthful for every measure rather than
- * assuming TRPs.
+ * The copy is owned by the product presentation resource and reaches the figure
+ * through {@link ManagedV2FigureInput.captions}; these constants are the safe
+ * fallback for a caller that supplies none (a legacy or headless path). The
+ * left caption names the plotted weekly unit and appends the selected measure's
+ * display label, separated by the reference's `' / '` (prototype
+ * `chartScatter`: `AWW / TRPs`), so the same figure is truthful for every measure.
  */
-const SCATTER_X_CAPTION = 'Количество недель в эфире'
-const SCATTER_Y_UNIT = 'AWW'
+const FALLBACK_SCATTER_CAPTIONS = Object.freeze({
+  x: 'Количество недель в эфире',
+  unit: 'AWW',
+  separator: ' / ',
+} satisfies NonNullable<ManagedV2FigureInput['captions']>)
+
+type ScatterCaptions = NonNullable<ManagedV2FigureInput['captions']>
+
+/** The resource copy, or the fallback per field when the resource omits a key. */
+function scatterCopy(copy: ManagedV2FigureInput['captions']): ScatterCaptions {
+  return {
+    x: copy?.x || FALLBACK_SCATTER_CAPTIONS.x,
+    unit: copy?.unit || FALLBACK_SCATTER_CAPTIONS.unit,
+    separator: copy?.separator || FALLBACK_SCATTER_CAPTIONS.separator,
+  }
+}
 
 /** The left caption text: the unit, plus the selected measure when known. */
-function scatterYCaption(measureLabel: string | null | undefined): string {
+function scatterYCaption(measureLabel: string | null | undefined, copy: ScatterCaptions): string {
   const label = measureLabel?.trim()
-  return label ? `${SCATTER_Y_UNIT}, ${label}` : SCATTER_Y_UNIT
+  return label ? `${copy.unit}${copy.separator}${label}` : copy.unit
 }
 
 /**
@@ -612,15 +628,19 @@ const SCATTER_CAPTION_SIDE_PX = 12
  * below the plot bottom. Neither depends on the data domains, so a point label
  * can never land on them.
  */
-function scatterCaptions(type: ManagedFigureTypography, measureLabel: string | null | undefined): Annotation[] {
+function scatterCaptions(
+  type: ManagedFigureTypography,
+  measureLabel: string | null | undefined,
+  copy: ScatterCaptions,
+): Annotation[] {
   const font = { size: type.labelPx }
   return [
     {
-      text: SCATTER_X_CAPTION, xref: 'paper', yref: 'paper', x: 0.5, y: 0,
+      text: copy.x, xref: 'paper', yref: 'paper', x: 0.5, y: 0,
       xanchor: 'center', yanchor: 'top', yshift: -SCATTER_CAPTION_GAP_PX, showarrow: false, font,
     },
     {
-      text: scatterYCaption(measureLabel), xref: 'paper', yref: 'paper', x: 0, y: 1,
+      text: scatterYCaption(measureLabel, copy), xref: 'paper', yref: 'paper', x: 0, y: 1,
       xanchor: 'left', yanchor: 'bottom', textangle: '-90', xshift: -SCATTER_CAPTION_SIDE_PX,
       showarrow: false, font,
     },
@@ -816,7 +836,7 @@ function profileScatterFigure(
 
   const labels = placement?.kind === 'placed' ? placement.labels : []
   const annotations: Partial<Layout>['annotations'] = [
-    ...scatterCaptions(type, input.measureLabel),
+    ...scatterCaptions(type, input.measureLabel, scatterCopy(input.captions)),
     ...labels.filter((label) => label.displaced && label.leader !== null).map((label) => leaderAnnotation(label, frame!)),
     ...labels.map((label) => labelAnnotation(label, scatter, frame!, type)),
   ]

@@ -114,3 +114,77 @@ implementation_evidence:
     - Inspect exported PNG and PDF captions; a property assertion on
       layout.annotations does not establish the visual result.
     - A legacy/export snapshot carrying no measure label must still show 'AWW'.
+
+validator_followup:
+  source: .ai/tmp/validate-155-161.md
+  date: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  geometry_unchanged: true
+  fixes:
+    V1:
+      severity: HIGH
+      status: fixed
+      resolution: >-
+        A discriminating label-vs-id test now exists on BOTH paths. Export:
+        `managedDashboardExport.test.ts` "draws the scatter Y caption from the
+        selected label, never the measure id" builds a capture whose
+        `market.measure` is `rating` (so `metadata.rating_type` = 'rating') and
+        whose `context.measures.selected_label` is `TRPs`, runs the real
+        `exportManagedChartPng` command for G11, and asserts the caption is
+        'AWW / TRPs' (never 'AWW / rating') plus that the snapshot carries
+        `rating_type: 'rating'` and `labels.measure: 'TRPs'`. Screen:
+        `managedDashboardExportPlanReuse.test.ts` passes
+        `measureLabel: 'TRPs'` (the context `selected_label` the view forwards)
+        and asserts 'AWW / TRPs'. Discrimination verified: temporarily changing
+        `figureFor` to read `snapshot.metadata.rating_type` fails the export test
+        ("expected … to include 'AWW / TRPs'"); restoring `labels.measure` passes.
+    V2:
+      severity: MEDIUM
+      status: fixed
+      resolution: >-
+        The X and Y caption copy moved into the presentation resource
+        `theissV2Presentation.json` (`captions.scatterWeeks`,
+        `captions.scatterUnit`, `captions.scatterUnitSeparator`). The screen
+        reads it through `resolveFigureCaptions(packageKey)` in
+        `managedDashboardLayoutState.ts` (the established presentation-copy
+        path) and passes it as `ManagedV2FigureInput.captions`; the UI export
+        actions pass the same copy into the command
+        (`ManagedExportControlInput.captions`). The model layer does NOT import
+        `ui/` (its layering guard test forbids it), so the copy reaches
+        `figureFor` as caller data. The figure keeps a per-field fallback
+        (`FALLBACK_SCATTER_CAPTIONS`) so a package without the block or a legacy
+        caller stays valid; a test proves the fallback renders 'AWW' with no
+        `undefined`.
+    V3:
+      severity: MEDIUM
+      status: fixed
+      resolution: >-
+        The separator is pinned to the prototype's ' / ' (MKOBI_D_A-E_preview
+        `chartScatter`: 'AWW / TRPs') in the resource
+        (`scatterUnitSeparator: " / "`) and in the fallback. The conversion
+        tests and the new reuse tests assert the exact string 'AWW / TRPs'
+        (previously 'AWW, TRPs').
+  scope_notes: >-
+    V5/V7 are 158's record and are explicitly out of scope here. V8 (four-slot
+    fixture label) and V10 (G05 gutter) live in 156/160 files. V9 (tests
+    re-declaring exported constants) is partially addressed in 161's own file:
+    the new reuse tests take the caption copy from the resource contract rather
+    than re-declaring caption literals, while the existing
+    `CAPTION_X`/`SCATTER_*` test constants are the deliberate
+    independently-derived expectations for the band math and were left as their
+    own oracle.
+  results:
+    focused_export_suite: 40 tests passed (includes the new V1 export test)
+    focused_reuse_suite: 7 tests passed (screen label + fallback)
+    conversion_suite: 86 tests passed (separator pinned to 'AWW / TRPs')
+    full_suite: 81 files, 1443 tests passed
+    lint: eslint . -> clean
+    build: tsc -b && vite build -> built successfully
+  exact_captions:
+    x: Количество недель в эфире
+    y_with_label: AWW / TRPs
+    y_without_label: AWW
+  codex_owned_visual_acceptance:
+    - Unchanged from the original task: verify the captions in the rendered
+      figures at both profiles and at 1920/1366/390, plus PNG/PDF, and confirm
+      the resource copy matches the prototype separator.

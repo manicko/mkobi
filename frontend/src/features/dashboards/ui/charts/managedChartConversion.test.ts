@@ -1383,7 +1383,7 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     const margin = layout.margin!
 
     // Captions lead the annotation list; the point labels follow.
-    expect(captionTexts(annotations)).toEqual([CAPTION_X, 'AWW, TRPs'])
+    expect(captionTexts(annotations)).toEqual([CAPTION_X, 'AWW / TRPs'])
     const [xCaption, yCaption] = annotations ?? []
     // The X caption is centred under the plot, inside the reserved bottom band.
     expect(xCaption).toMatchObject({
@@ -1419,7 +1419,7 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     expect(captionsOf(pdf.figure)).toEqual(captionsOf(screen.figure).map((caption) => ({
       ...caption, font: MANAGED_PDF_FIGURE_TYPE.labelPx,
     })))
-    expect(captionsOf(screen.figure).map((caption) => caption.text)).toEqual([CAPTION_X, 'AWW, TRPs'])
+    expect(captionsOf(screen.figure).map((caption) => caption.text)).toEqual([CAPTION_X, 'AWW / TRPs'])
     expect(pdf.figure.layout.margin).toEqual(screen.figure.layout.margin)
   })
 

@@ -28,6 +28,19 @@ export interface ManagedV2FigureInput {
    * query key or any export snapshot, and omitting it keeps a legacy caller's
    * figure unchanged.
    */
+  /**
+   * The product caption copy for the figure (task 161 V2). The presentation
+   * resource owns these strings; the figure falls back to its own constants when
+   * a caller supplies none, so a legacy or headless caller stays valid.
+   */
+  captions?: {
+    /** The bottom X caption, e.g. the count-of-weeks label. */
+    readonly x: string
+    /** The left Y caption's unit before the selected measure. */
+    readonly unit: string
+    /** The separator between the unit and the selected measure. */
+    readonly separator: string
+  }
   viewport?: ManagedFigureViewport
 }
 

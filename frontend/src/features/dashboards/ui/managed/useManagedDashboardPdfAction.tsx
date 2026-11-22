@@ -51,6 +51,7 @@ import {
   MANAGED_DASHBOARD_PDF_VIEWPORT,
   planManagedDashboardPdf,
 } from './managedDashboardPdfPlan'
+import { resolveFigureCaptions } from './managedDashboardLayoutState'
 import { createManagedChartPngCommands, type ManagedChartPngActionPorts } from './useManagedChartPngAction'
 
 /** The header control's accessible name. */
@@ -246,7 +247,7 @@ export function useManagedDashboardPdfAction(input: UseManagedDashboardPdfAction
   const available = accepted !== null && (!busy || pending)
 
   const exportPdf = useCallback(async (): Promise<void> => {
-    if (!available || !capture || !accepted || pending) return
+    if (!available || !capture || !accepted || !binding || pending) return
     const abort = new AbortController()
     controller.current = abort
     setPending(true)
@@ -263,6 +264,8 @@ export function useManagedDashboardPdfAction(input: UseManagedDashboardPdfAction
         // all consume that one plan.
         viewport: { width: MANAGED_DASHBOARD_PDF_VIEWPORT.width, height: MANAGED_DASHBOARD_PDF_VIEWPORT.height },
         sizing: 'content',
+        // The product caption copy (task 161 V2), from the committed resource.
+        captions: resolveFigureCaptions(binding.package_key),
         signal: abort.signal,
         budget: { pageCount: accepted.plan.pageCount },
       })
@@ -297,7 +300,7 @@ export function useManagedDashboardPdfAction(input: UseManagedDashboardPdfAction
       commands.releaseArtifactUrl(outcome.artifact.url)
     }
     setPending(false)
-  }, [accepted, available, capture, commands, pending, ports])
+  }, [accepted, available, binding, capture, commands, pending, ports])
 
   return {
     available,

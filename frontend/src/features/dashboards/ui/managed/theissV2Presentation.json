@@ -5,5 +5,10 @@
   },
   "allCategories": "Все категории",
   "chooseAudience": "Выберите аудиторию",
-  "chartPalette": "Палитра графиков"
+  "chartPalette": "Палитра графиков",
+  "captions": {
+    "scatterWeeks": "Количество недель в эфире",
+    "scatterUnit": "AWW",
+    "scatterUnitSeparator": " / "
+  }
 }
