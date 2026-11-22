@@ -83,15 +83,19 @@ implementation_evidence:
   pre_fix_failure: |
     The new cases were run first against the fixed-rule code. Three failed for
     the intended reasons:
-      - "reserves a larger height than the trace-count-only rule" ->
+      - >-
+        "reserves a larger height than the trace-count-only rule" ->
         `expected 1600 to be greater than or equal to 1920`: the old
         `80 + traces * 19` reserved 1600 px while the wrapped lines need 1920.
-      - "only ever grows" -> `expected 350 to be greater than 350`: a long
+      - >-
+        "only ever grows" -> `expected 350 to be greater than 350`: a long
         wrapped name reserved nothing beyond the base.
-      - "reserves from the wrapped names at each typography" ->
+      - >-
+        "reserves from the wrapped names at each typography" ->
         `expected 1600 to be greater than 1600`: the PDF's larger text got the
         same reservation as the screen.
-      - the paired-row case already passed at first (both members used the same
+      - >-
+        the paired-row case already passed at first (both members used the same
         height formula); it was tightened to also assert the shared gutter, and
         the existing G05 test was corrected deliberately: a non-duration
         horizontal stack now shares the gutter policy, so its long label no
@@ -116,10 +120,12 @@ implementation_evidence:
       status: passed
       detail: tsc -b && vite build -> built successfully.
   codex_owned_visual_acceptance:
-    - Inspect the actual rendered Plotly legend boxes and bar rectangles: no
+    - >-
+      Inspect the actual rendered Plotly legend boxes and bar rectangles: no
       internal legend scrollbar or clipping, every entry visible, on the small
       reference-shaped fixture and the captured dense response.
-    - Paired G05/G06 (and the G01/G02 pair) rows aligned: corresponding entities
+    - >-
+      Paired G05/G06 (and the G01/G02 pair) rows aligned: corresponding entities
       on the same baseline, equal left gutter and pitch.
     - 1920, 1366 and 390 viewports, screen and PDF profiles, plus exported
       PNG/PDF images. Source anchors are explicitly not evidence.
@@ -157,10 +163,12 @@ validator_followup:
     needing 40 + 24 x 23 = 592 px, while `max(76, 50 + 12 x 6) = 122` was
     reserved. It passes with the reservation (592 px, height 588).
   tests:
-    - "reserves a top band from the wrapped legend lines instead of a fixed guess"
+    - >-
+      "reserves a top band from the wrapped legend lines instead of a fixed guess"
       asserts `margin.t === max(76, 50 + traces x 6, 40 + lines x pitch)` and a
       grown figure height.
-    - "keeps a short top legend at the existing minimum band" asserts the
+    - >-
+      "keeps a short top legend at the existing minimum band" asserts the
       grow-only floor for a single-line legend.
   results:
     conversion_suite: 87 tests passed
@@ -172,3 +180,203 @@ validator_followup:
     - Confirm in rendered Plotly boxes that a long G05/G10 segment legend sits
       fully above the plot with no modebar overlap and no hidden entry, and that
       the plot area is not squeezed; unchanged for short legends.
+
+codex_batch_review:
+  date: '2026-11-22'
+  revision: b74397e0
+  verdict: reopened
+  report: .ai/plans/codex/60-dashboard-design-batch-review.md
+  evidence_directory: .ai/tmp/codex-design-b74397e0
+  verification_scope: Production React/Plotly over captured public API replay, real download checks and public
+    callable probes; not fresh live API/calculation acceptance.
+  failed_criteria:
+  - Rendered G05/G06 left gutters are 142/193 px; their group-label policy is not shared.
+  - Rendered G07/G08 corresponding rows drift by up to 45.62 px despite a nominal shared pitch.
+  - MAX_LEGEND_HEIGHT_PX clamps content without an explicit complete-content technical-limit result.
+  revision_instructions:
+  - At the existing paired-chart boundary, share the necessary label gutter, reserved top band and row geometry
+    so corresponding group baselines align. Derive wrapping from available width and typography; preserve G05
+    absolute bar lengths/Av rail and chart-specific semantics.
+  - Remove double-counted or independently varying top-band effects from row positioning. Do not replace varied
+    real content with a universal fixed wrap length or hard-coded source labels.
+  - Keep complete legends for the tested population; when technical bounds cannot hold full content, propagate
+    an explicit presentation/export limitation instead of silent clipping or hidden legend items.
+  required_evidence:
+  - Cover asymmetric wrapped legends and long group names through actual paired figures; compare rendered row
+    baselines and gutters, not only helper height formulas.
+  - Test complete legends and explicit exhaustion at technical bounds for both typography profiles. Codex consumes
+    the paired rows and dense screen/export fixtures.
+  implementation_owner: DeepSeek V4.1 Flash
+  authorized_companion_files:
+  - frontend/src/features/dashboards/ui/managed/ManagedDashboardLayout.tsx (paired-frame coordination only)
+  - frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx (forward paired geometry only)
+  - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.tsx
+  - frontend/src/features/dashboards/ui/charts/managedChartPalette.ts (typed rendering geometry only)
+  - frontend/src/features/dashboards/__tests__/ManagedDashboardLayout.test.tsx
+  next_action: ready
+
+repair_evidence:
+  date: '2026-11-22'
+  baseline_revision: 83dec98d
+  executor: DeepSeek V4.1 Flash
+  review_consumed:
+    - .ai/plans/codex/60-dashboard-design-batch-review.md (R3 R160)
+    - .ai/tmp/audit-156-161-repair.md (F-160a, F-160b, F-160c)
+    - .ai/plans/codex/59-dashboard-design-batch.md (Reopened repair batch, R3 R160)
+  changed_files:
+    - new: frontend/src/features/dashboards/ui/charts/managedChartPairFrame.ts
+    - new: frontend/src/features/dashboards/ui/charts/managedChartPairFrame.test.ts
+    - new: frontend/src/features/dashboards/ui/managed/managedDashboardPairFrames.ts
+    - modified: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - modified: frontend/src/features/dashboards/ui/charts/managedChartPalette.ts
+    - modified: frontend/src/features/dashboards/ui/charts/managedChartConversion.ts
+    - modified: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    - modified: frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    - unchanged: frontend/src/features/dashboards/ui/managed/ManagedDashboardLayout.tsx — no paired-coordination change
+        was needed; the layout already renders one section grid and the frame is derived per section in the view
+  frame_math: |
+    One frame per paired horizontal section, derived once from the REAL labels of
+    both members (frontend/src/features/dashboards/ui/charts/managedChartPairFrame.ts):
+
+      wrapLength   = largest L in [1 .. widestLabelLength] such that
+                       max over members( intrinsicGutter(member, wrap=L) )
+                     <= narrowestIntrinsicGutter
+        intrinsicGutter(member, wrap) =
+          max(20, max over wrapped lines( ceil(len(longestPart) * 0.7 * axisPx) + 16 ))
+        narrowestIntrinsicGutter = max over members( intrinsicGutter(member, own shortest label) )
+      labelGutter  = max(20, max over members( intrinsicGutter(member, wrapLength) ))
+      topBand      = max over members( topLegendMargin_of_member )   -- reserved exactly once
+      rowPitch     = max over members( 24 ) = 24 (HORIZONTAL_ROW_PITCH_PX)
+      plotWidths[c] = floor(slotWidth + (labelGutter - intrinsicGutter(c, wrapLength)))
+
+    Where AVERAGE_CHARACTER_EM = 0.7 and GUTTER_ROOM_PX = 16 are the same constants
+    the figure layer uses; the 20 px floor is the existing MIN_GUTTER_PX.
+
+    figure layer (profileStack) consumption, keyed off ManagedV2FigureInput.pairFrame:
+      - names axis wraps at pairFrame.wrapLength (replacing the per-chart
+        G05_LINE_LENGTH 18 / DEFAULT_LABEL_WIDTH 25 choice);
+      - margin.l = pairFrame.labelGutter (replacing each figure's own
+        horizontalLabelGutter; the previously measured 142 / 193 gutters collapse
+        to one value);
+      - margin.t = pairFrame.topBand and height = horizontalPlotHeight(rows,
+        topBand, rowPitch) + (topBand - 48) — the shared band is reserved exactly
+        once, so a differing member legend no longer shifts every row down by an
+        accumulated band difference (the 23.38 -> 45.62 px drift);
+      - G05 absolute bar x values, the Av rail (x 1.025, margin.r 96), 100-percent
+        widths, the reversible legend order and Others are untouched;
+      - without pairFrame every figure keeps its intrinsic geometry (the 390 px
+        single-column path is unchanged).
+
+    Section pairing is derived in managedDashboardPairFrames.pairFramesFor from the
+    accepted layout section and the accepted chart results: only sections with at
+    least two `orientation: 'h'` charts get a frame; every other chart is absent.
+    ManagedDashboardView forwards the resolved frame as `pairFrame` in the figure
+    input. No data is sorted, recalculated, truncated or hidden.
+
+    Technical ceiling (F-160c): legendReservationExceedsCeiling(traces, minimum,
+    type, policy) compares the same lines/pitch need with MAX_LEGEND_HEIGHT_PX.
+    On overflow the figure carries `presentationLimit: 'legend_overflow_limit'`
+    and a measured `legendLimit {legend, requiredPx, ceilingPx, entries, lines}`;
+    managedChartConversion maps it to `{kind: 'legend_overflow_limit'}`, which
+    stateMessage reports and isManagedChartDrawable accepts. Every trace stays
+    present (no hidden entry) and the reservation stays clamped — the limit is
+    explicit, never a silent clamp. Applied to marketStack (right), comparableBars
+    (top) and profileStack (top/right), i.e. all three legend owners.
+  ceiling_fixture: |
+    Deterministic PDF-profile case in managedChartConversion.test.ts
+    ("legend ceiling is an explicit typed limit (task 160 repair)"):
+      typography  : MANAGED_PDF_FIGURE_TYPE (17 px axis text)
+      pitch       : round(17 * 1.9) = 32 px (asserted == PDF_PITCH_PX)
+      base        : LEGEND_BASE_HEIGHT_PX = 80
+      legend      : 58 long ad-type segment names (each wraps to >= 2 lines)
+      need        : 80 + lines * 32 > 1200 (asserted)
+      pre-repair  : the trace-count-only rule reserves 80 + 58 * 19 = 1182 px,
+                    i.e. under the ceiling with no room for the real lines, and
+                    the state stayed {kind:'ready'} (no limitation at all)
+      asserted    : state == {kind: 'legend_overflow_limit'}; stateMessage text;
+                    legendLimit.legend == 'top'; ceilingPx == 1200;
+                    entries == 58; lines > 58; requiredPx > 1200;
+                    figure.data.length == 58 (no hidden entry);
+                    margin.t == 1200 (clamped band, not a shrink);
+                    isManagedChartDrawable(state) == true (still drawable)
+    A second case keeps a short legend at the same profile {kind: 'ready'} with
+    no legendLimit, so the limit is not universal.
+  pre_fix_failures: |
+    Observed while finishing this repair, before the corresponding fix:
+      1. >-
+         "reports the limitation instead of silently clipping a legend that
+         cannot fit" (the half-written ceiling test left by the previous session)
+         failed with `AssertionError: expected { kind: 'ready' } to deeply equal
+         { kind: 'legend_overflow_limit' }` — the figure layer had the ceiling
+         check only in profileStack and the earlier 30-segment fixture never
+         reached the ceiling at all.
+      2. >-
+         During the deterministic fixture search, 60 long segment names at the
+         trace-count-only rule produced `expected 1220 to be less than 1200`,
+         proving that the legacy rule itself clamps: it is the silent clamp the
+         typed limit replaces. The final fixture uses 58 names so the legacy rule
+         (1182 px) caps under the ceiling while the real need exceeds it.
+      3. >-
+         `git diff` showed `No newline at end of file` introduced on
+         managedChartV2Figure.ts and ManagedDashboardLayout.tsx; the trailing
+         newlines were restored, which returned ManagedDashboardLayout.tsx to its
+         committed content (it is therefore not a changed file).
+      4. >-
+         My first rewrite of the ceiling block left a duplicated helper
+         (`limitLines`) reference and lost the block's closing braces; the block
+         was rewritten once in full rather than patched, so the file parses.
+    (Items 3-4 are self-inflicted assembly defects found and fixed inside this
+    repair; item 1 is the pre-fix behaviour evidence for the typed limit.)
+  verification:
+    - check: shared gutter, top band and pitch on an asymmetric pair
+      test: >-
+        "aligns an asymmetric pair: shared gutter, shared top band and shared row
+        pitch align matching baselines" — duration labels on one side, long
+        Cyrillic group names on the other; asserts margin.l == frame.labelGutter
+        for BOTH figures, margin.t == frame.topBand for both, equal height, and
+        that the two lone (unpaired) figures genuinely differ (not a trivial case).
+      status: passed
+    - check: corresponding row baselines aligned
+      test: same case — equal row count, equal top band, equal pitch and equal
+        height => row i of one member sits at the same logical offset as row i of
+        the other; no independently varying top band remains in the height.
+      status: passed
+    - check: G05 bar lengths and Av rail unchanged
+      test: >-
+        "keeps the G05 absolute bar values and Av rail under a shared pair frame"
+        asserts paired trace x values equal the unpaired ones and the Av
+        annotations are identical.
+      status: passed
+    - check: both typography profiles
+      tests: >-
+        "reserves from the wrapped names at each typography and stays inside the
+        ceiling" (screen vs PDF, pre-existing) and the new ceiling describe which
+        runs on MANAGED_PDF_FIGURE_TYPE.
+      status: passed
+    - check: no silent clip / scroll
+      test: >-
+        the typed ceiling case: presentationLimit + legendLimit present, every
+        trace present, margin.t clamped (declared), state drawable.
+      status: passed
+    - check: frame helper determinism and wrap integrity
+      file: managedChartPairFrame.test.ts
+      status: passed (6 tests)
+  results:
+    focused_pair_layout_chart: >-
+      npm --prefix frontend run test -- --run src/features/dashboards/ui/charts
+      src/features/dashboards/__tests__/ManagedDashboardLayout.test.tsx
+      src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+      --coverage.enabled=false -> 11 files, 293 tests passed.
+    dashboards_scope: >-
+      npm --prefix frontend run test -- --run src/features/dashboards
+      --coverage.enabled=false -> 40 files, 883 tests passed.
+    full_suite: npm --prefix frontend run test -> 82 files, 1474 tests passed.
+    lint: npm --prefix frontend run lint -> eslint . -> no errors, no warnings.
+    build: npm --prefix frontend run build -> tsc -b && vite build -> built in 4.75s (only the pre-existing >500 kB chunk notice).
+  codex_owned_visual_acceptance:
+    - >-
+      NOT produced, NOT claimed by this repair. Required: rendered Plotly boxes
+      for the G05/G06 pair (equal left gutter and matching baselines) and the
+      G07/G08 pair, the dense legend fixtures at screen and PDF profiles, 1920 /
+      1366 / 390 viewports, and exported PNG/PDF images. A layout.margin or helper
+      assertion is explicitly not visual acceptance.

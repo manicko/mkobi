@@ -69,6 +69,8 @@ import { ManagedChartCard } from './ManagedChartCard'
 import { ManagedDashboardPdfAction } from './ManagedDashboardPdfAction'
 import { useManagedDashboardPdfAction } from './useManagedDashboardPdfAction'
 import { resolveFigureCaptions, resolveV2DashboardPresentation } from './managedDashboardLayoutState'
+import { pairFramesFor } from './managedDashboardPairFrames'
+import { MANAGED_SCREEN_FIGURE_TYPE } from '../charts/managedChartFigureType'
 import { ManagedDashboardActions } from './ManagedDashboardActions'
 import { useManagedBatchLane } from './useManagedBatchLane'
 import type { ManagedExportCaptureInput } from '../../model/managedDashboardExport'
@@ -1144,6 +1146,14 @@ function ManagedV2DashboardView({
   )
   const results = new Map([...(market?.charts ?? []).map((chart) => [chart.chart_id, { chart, response: market! }] as const),
     ...(structure?.charts ?? []).map((chart) => [chart.chart_id, { chart, response: structure! }] as const)])
+  // Task 160 repair: one shared frame per paired section so the group gutters,
+  // reserved top band and row pitch align across the two figures.
+  const chartDefinitions = new Map(binding.snapshot.charts.map((definition) => [definition.id, definition] as const))
+  const pairSources = new Map([...results].map(([id, row]) => [id, {
+    result: { chart_id: id, groups: row.chart.groups },
+    definition: chartDefinitions.get(id),
+  }] as const))
+  const pairFrames = pairFramesFor(binding.snapshot.layout, pairSources, MANAGED_SCREEN_FIGURE_TYPE)
   let state: ReactNode = null
   if (blank) state = <Alert severity="warning">{UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE}</Alert>
   else if (currentProblem?.recovering && !metadataError) state = <Alert severity="info">{MANAGED_LOADING_MESSAGE}</Alert>
@@ -1185,10 +1195,12 @@ function ManagedV2DashboardView({
     {!blocked && <ManagedDashboardLayout {...filterProps} layout={binding.snapshot.layout} charts={binding.snapshot.charts}
       renderChart={(definition) => {
         const row = results.get(definition.id)
+        const frame = row ? pairFrames.get(definition.id) ?? null : null
         return row ? <ManagedChartCard chart={definition} result={row.chart}
           measureLabel={row.response.context.measures.selected_label} audience={row.chart.scope.audience}
           effectivePeriod={effectivePeriodFromScope(row.chart.scope)} referenceDate={row.response.context.reference_date}
-          businessTimezone={row.response.context.business_timezone} coverage={row.response.coverage} v2={figureInput}
+          businessTimezone={row.response.context.business_timezone} coverage={row.response.coverage}
+          v2={frame ? { ...figureInput, pairFrame: frame } : figureInput}
           exportCapture={exportCapture} /> : null
       }} />}
   </Stack>

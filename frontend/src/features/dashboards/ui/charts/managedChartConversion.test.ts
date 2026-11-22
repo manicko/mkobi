@@ -21,6 +21,7 @@ import {
   toPercent,
 } from './managedChartConversion'
 import { placeScatterLabels } from './managedScatterLabels'
+import { resolvePairFrame } from './managedChartPairFrame'
 import {
   CHART_PALETTES, CHART_PALETTE_STORAGE_KEY, entitySeriesStyle,
   readManagedChartPalette, saveManagedChartPalette, segmentSeriesStyle, yearSeriesStyle,
@@ -1084,21 +1085,77 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     expect(Math.max(screen.layout.height ?? 0, pdf.layout.height ?? 0)).toBeLessThanOrEqual(MAX_LEGEND_HEIGHT_PX)
   })
 
-  it('gives the paired horizontal structure charts one gutter, wrap policy and row pitch', () => {
-    const groups = longLegendGroups().slice(0, 6)
-    const rows = groups.map((group) => row({ group: group.id, segment: 'A' }, { value: known(1), share: known(1) }))
-    const definition = { period: 'profile_year' as const, denominator: 'display_group' as const, segment_field: 'ad_type', segment_labels: 'percent' as const, orientation: 'h' as const }
-    const share = convertManagedChart(chart({ ...definition, kind: 'share_bar' }), result({ groups, rows }), v2)
-    const stack = convertManagedChart(chart({ ...definition, kind: 'stacked_bar' }), result({ groups, rows }), v2)
-    const ticks = (figure: ReturnType<typeof convertManagedChart>) => (figure.layout.yaxis as AxisContract).ticktext ?? []
-
-    // One wrap policy: identical wrapped group labels.
-    expect(ticks(share)).toEqual(ticks(stack))
-    // One gutter and one pitch: equal left margin, top margin and height.
-    expect((share.layout.margin as MarginContract).l).toBe((stack.layout.margin as MarginContract).l)
-    expect((share.layout.margin as MarginContract).t).toBe((stack.layout.margin as MarginContract).t)
-    expect(share.layout.height).toBe(stack.layout.height)
+  it('aligns an asymmetric pair: shared gutter, shared top band and shared row pitch align matching baselines', () => {
+    // Short duration labels on one side, long group names on the other. Without a
+    // pair frame each figure wraps at its own length and reserves its own gutter
+    // (G05_LINE_LENGTH 18 vs DEFAULT_LABEL_WIDTH 25), so the plots start at
+    // different x origins and the rows drift.
+    const durationGroups = ['5 s', '10 s', '15 s', '20 s'].map((label, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId('d-' + index), value: label, label,
+    }))
+    const shareGroups = [
+      'Синтетический длинный бренд один с наименованием',
+      'Синтетический длинный бренд два с наименованием',
+      'Синтетический длинный бренд три с наименованием',
+      'Синтетический длинный бренд четыре с наименованием',
+    ].map((label, index): GroupIdentity => ({ kind: 'brand', id: brandGroupId('s-' + index), value: String(index), label }))
+    const durationRows = durationGroups.map((group) => row({ group: group.id, segment: '10' }, { value: known(1000) }))
+    const shareRows = shareGroups.map((group) => row({ group: group.id, segment: 'A' }, { value: known(1), share: known(1) }))
+    const frame = resolvePairFrame({
+      charts: [
+        { chartId: 'duration', labels: durationGroups.map((group) => group.label) },
+        { chartId: 'share', labels: shareGroups.map((group) => group.label) },
+      ],
+      axisPx: MANAGED_SCREEN_FIGURE_TYPE.axisPx,
+      topBands: { duration: 76, share: 120 },
+      rowPitches: { duration: 24, share: 24 },
+      slotWidth: 620,
+    })
+    const shared = { pairFrame: frame }
+    const duration = convertManagedChart(
+      chart({ kind: 'stacked_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'duration_seconds' }),
+      result({ groups: durationGroups, rows: durationRows }), { ...v2, ...shared },
+    )
+    const share = convertManagedChart(
+      chart({ kind: 'share_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'ad_type', segment_labels: 'percent' }),
+      result({ groups: shareGroups, rows: shareRows }), { ...v2, ...shared },
+    )
+    // One gutter and one top band: the plots share the same left x origin and top
+    // band, so corresponding rows sit on the same baseline.
+    expect((share.layout.margin as MarginContract).l).toBe(frame.labelGutter)
+    expect((duration.layout.margin as MarginContract).l).toBe(frame.labelGutter)
+    expect((share.layout.margin as MarginContract).t).toBe(frame.topBand)
+    expect((duration.layout.margin as MarginContract).t).toBe(frame.topBand)
+    // One row pitch: both figures reserve the same height for the same row count.
+    expect(duration.layout.height).toBe(share.layout.height)
+    // Without the frame the two figures genuinely differ, so this is not trivial.
+    const loneDuration = convertManagedChart(
+      chart({ kind: 'stacked_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'duration_seconds' }),
+      result({ groups: durationGroups, rows: durationRows }), v2,
+    )
+    const loneShare = convertManagedChart(
+      chart({ kind: 'share_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'ad_type', segment_labels: 'percent' }),
+      result({ groups: shareGroups, rows: shareRows }), v2,
+    )
+    expect((loneDuration.layout.margin as MarginContract).l).not.toBe((loneShare.layout.margin as MarginContract).l)
   })
+
+  it('keeps the G05 absolute bar values and Av rail under a shared pair frame', () => {
+    const frame = resolvePairFrame({
+      charts: [{ chartId: 'duration', labels: ['5 s', '10 s', '15 s'] }, { chartId: 'other', labels: ['Long group name here'] }],
+      axisPx: 12, topBands: { duration: 76, other: 120 }, rowPitches: { duration: 24, other: 24 }, slotWidth: 620,
+    })
+    const plain = convertManagedChart(durationDefinition, durationResult(), v2)
+    const paired = convertManagedChart(durationDefinition, durationResult(), { ...v2, pairFrame: frame })
+    const values = (figure: ReturnType<typeof convertManagedChart>) =>
+      (figure.data as Array<{ x?: number[] }>).map((trace) => trace.x ?? [])
+    // Bar lengths are the real absolute values, unchanged by the pairing.
+    expect(values(paired)).toEqual(values(plain))
+    // The Av rail annotation is identical.
+    expect((paired.layout.annotations ?? []).filter((a) => String(a.text).startsWith('Av ')))
+      .toEqual((plain.layout.annotations ?? []).filter((a) => String(a.text).startsWith('Av ')))
+  })
+
 
   it('keeps declared legend order, Others and the G05 Av rail while reserving the legend', () => {
     const figure = convertManagedChart(chart(), longLegendFixture([BRAND_A, BRAND_OTHERS, POOLED]), v2)
@@ -2170,3 +2227,99 @@ function placeScatterLabelsStatistics(points: ReadonlyArray<{ group: { id: strin
     reserved: [],
   })
 }
+
+/**
+ * Task 160 repair: a complete legend that cannot be reserved within the
+ * technical ceiling becomes an explicit typed limitation, never a silent clamp.
+ *
+ * The fixture is deterministic on the PDF typography profile: 17 px axis text,
+ * a 32 px line pitch and the 80 px legend base. Over sixty long segment names are
+ * the legend entries, so the trace-count-only rule would also clamp silently.
+ */
+describe('legend ceiling is an explicit typed limit (task 160 repair)', () => {
+  const CEILING_PX = 1200
+  const PDF_AXIS_PX = 17
+  const PDF_PITCH_PX = 32
+  const LEGEND_BASE_PX = 80
+  const SEGMENTS = 58
+
+  /** The pre-repair rule the new case must fail: 80 + traces * 19. */
+  function traceCountOnlyHeight(traces: number): number {
+    return 80 + traces * 19
+  }
+
+  /** The rendered legend lines of one name, counted as the reservation counts them. */
+  function renderedLines(name: string | undefined): number {
+    return (name ?? '').split('<br>').length
+  }
+
+  function stackedSegments(fixture: ChartResult) {
+    return convertManagedChartPresentation(
+      chart({
+        kind: 'stacked_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group',
+        segment_field: 'ad_type', segment_labels: 'percent',
+      }),
+      fixture,
+      v2,
+      MANAGED_PDF_FIGURE_TYPE,
+    )
+  }
+
+  function ceilingFixture(): ChartResult {
+    const segmentNames = Array.from({ length: SEGMENTS }, (_, index) =>
+      `Очень длинное название сегмента номер ${index + 1} для проверки потолка легенды`)
+    const groups = [BRAND_A, BRAND_B]
+    return result({
+      groups,
+      rows: groups.flatMap((group) => segmentNames.map((segment, index) =>
+        row({ group: group.id, segment }, { value: known(index + 1), share: known(index + 1) }))),
+    })
+  }
+
+  it('reports the typed limit once the legacy rule would silently clamp the legend', () => {
+    // The trace-count-only rule cannot even carry its own floor here — it would
+    // reserve 1182 px for 58 entries, far less than the wrapped lines need.
+    expect(traceCountOnlyHeight(SEGMENTS)).toBeLessThan(CEILING_PX)
+
+    const presentation = stackedSegments(ceilingFixture())
+    const lines = presentation.figure.data.reduce(
+      (total, trace) => total + renderedLines((trace as { name?: string }).name), 0,
+    )
+
+    // The wrapped names need more than the ceiling, at the PDF pitch.
+    expect(Math.round(PDF_AXIS_PX * 1.9)).toBe(PDF_PITCH_PX)
+    expect(lines).toBeGreaterThan(SEGMENTS)
+    expect(LEGEND_BASE_PX + lines * Math.round(PDF_AXIS_PX * 1.9)).toBeGreaterThan(CEILING_PX)
+
+    // The state names the limitation instead of silently clipping.
+    expect(presentation.state).toEqual({ kind: 'legend_overflow_limit' })
+    expect(stateMessage(presentation.state)).toContain('legend')
+
+    // The limitation is measured, not a bare boolean.
+    const limit = presentation.figure.legendLimit
+    expect(limit).toBeDefined()
+    expect(limit?.legend).toBe('top')
+    expect(limit?.ceilingPx).toBe(CEILING_PX)
+    expect(limit?.entries).toBe(SEGMENTS)
+    expect(limit?.lines).toBeGreaterThan(SEGMENTS)
+    expect(limit?.requiredPx).toBeGreaterThan(CEILING_PX)
+
+    // No entry is hidden: every segment trace stays present and drawable, and the
+    // reserved band is still the ceil-clamped value, not a shrunk one.
+    expect(presentation.figure.data.length).toBe(SEGMENTS)
+    expect(presentation.figure.presentationLimit).toBe('legend_overflow_limit')
+    expect((presentation.figure.layout.margin as MarginContract).t).toBe(CEILING_PX)
+    expect(isManagedChartDrawable(presentation.state)).toBe(true)
+  })
+
+  it('keeps a legend that fits within the ceiling a plain ready chart', () => {
+    const groups = [BRAND_A, BRAND_B]
+    const fixture = result({
+      groups,
+      rows: groups.map((group, index) => row({ group: group.id, segment: 'A' }, { value: known(index + 1) })),
+    })
+    const presentation = stackedSegments(fixture)
+    expect(presentation.state).toEqual({ kind: 'ready' })
+    expect(presentation.figure.legendLimit).toBeUndefined()
+  })
+})

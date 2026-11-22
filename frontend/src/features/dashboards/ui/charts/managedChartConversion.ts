@@ -90,10 +90,26 @@ export interface ManagedChartFigure {
   config: Partial<Config>
   /**
    * A presentation-only note the adapter reads back (task 163): set when a
-   * bounded label layout could not place every full identity. It never carries
-   * data and is never serialized into an export snapshot.
+   * bounded label layout could not place every full identity, or (task 160) when
+   * a complete legend cannot be reserved within the technical ceiling. It never
+   * carries data and is never serialized into an export snapshot.
    */
-  presentationLimit?: 'label_layout_limit'
+  presentationLimit?: 'label_layout_limit' | 'legend_overflow_limit'
+  /**
+   * The measured legend limitation behind {@link presentationLimit} (task 160).
+   *
+   * It carries the legend policy and the real shortfall in logical pixels, so a
+   * consumer reports a technical bound instead of a silent clamp. No entry is
+   * hidden: `entries` stays the full trace count.
+   */
+  legendLimit?: {
+    readonly kind: 'legend_overflow_limit'
+    readonly legend: 'right' | 'top'
+    readonly requiredPx: number
+    readonly ceilingPx: number
+    readonly entries: number
+    readonly lines: number
+  }
 }
 
 /**
@@ -120,6 +136,8 @@ export type ManagedChartPresentationState =
   // A bounded label layout could not fit every full identity (task 163). It is a
   // presentation limit of the figure, never a data/output limit or missing data.
   | { kind: 'label_layout_limit' }
+  /* A complete legend cannot be reserved within the technical ceiling (task 160). */
+  | { kind: 'legend_overflow_limit' }
   | { kind: 'unavailable'; reason: DashboardQueryValueReason | null }
   | { kind: 'output_limit'; trueRowCount: number }
 
@@ -323,6 +341,8 @@ export function stateMessage(state: ManagedChartPresentationState): string {
       return 'No structure year is available in this selection'
     case 'profile_range_unavailable':
       return 'Unavailable: the scatter values exceed the supported display range'
+    case 'legend_overflow_limit':
+      return 'The complete legend cannot fit at this size. Nothing is hidden; widen the chart to read every entry.'
     case 'label_layout_limit':
       return 'All point labels cannot be placed without overlap at this size. Every identity is still available on hover; widen the chart to read them.'
     case 'unavailable':
@@ -400,6 +420,8 @@ function v2MarkValues(result: ChartResult, chart: PackageChartDefinition): Typed
 export function isManagedChartDrawable(state: ManagedChartPresentationState): boolean {
   return state.kind === 'ready' || state.kind === 'profile_centres_only'
     || state.kind === 'label_layout_limit'
+    // The legend overflow is a presentation limitation, not an unavailable chart.
+    || state.kind === 'legend_overflow_limit'
 }
 
 /** Map one server unavailable reason to the explicit visible state it implies. */
@@ -1170,9 +1192,11 @@ export function convertManagedChartPresentation(
       : stateFigure(chart, state)
     // A bounded label layout that could not place every identity is reported here,
     // beside the figure, without changing the data state or inventing a row count.
-    const reported: ManagedChartPresentationState = figure.presentationLimit === 'label_layout_limit'
-      ? { kind: 'label_layout_limit' }
-      : state
+    const reported: ManagedChartPresentationState = figure.presentationLimit === 'legend_overflow_limit'
+      ? { kind: 'legend_overflow_limit' }
+      : figure.presentationLimit === 'label_layout_limit'
+        ? { kind: 'label_layout_limit' }
+        : state
     return {
       state: reported,
       figure,

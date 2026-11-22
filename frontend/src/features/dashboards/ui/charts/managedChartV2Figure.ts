@@ -228,6 +228,26 @@ const LEGEND_LINE_PITCH_EM = 1.9
 /** The room the legend container itself takes above its first row, in logical pixels. */
 const LEGEND_BASE_HEIGHT_PX = 80
 
+/** Which legend a chart reserves: a vertical right column or a horizontal top band. */
+export type LegendPolicy = 'right' | 'top'
+
+/**
+ * The explicit typed limitation of a legend that cannot be reserved whole at the
+ * technical ceiling. It is a presentation limit only — no entry is hidden.
+ */
+export interface LegendOverflow {
+  readonly kind: 'legend_overflow_limit'
+  readonly legend: LegendPolicy
+  /** The reservation the complete legend asks for, in logical pixels. */
+  readonly requiredPx: number
+  /** The documented technical ceiling it exceeds, in logical pixels. */
+  readonly ceilingPx: number
+  /** The number of legend entries (never reduced by the limitation). */
+  readonly entries: number
+  /** The number of rendered legend lines those entries wrap to. */
+  readonly lines: number
+}
+
 /**
  * The documented technical ceiling for a reserved legend height.
  *
@@ -271,6 +291,76 @@ function topLegendMargin(
   const pitch = Math.round(themeOf(type).plotFont.size * LEGEND_LINE_PITCH_EM)
   return Math.min(MAX_LEGEND_HEIGHT_PX, Math.max(minimum, Math.round(LEGEND_BASE_HEIGHT_PX / 2) + lines * pitch))
 }
+
+/**
+ * Whether a legend's unreserved need exceeds the technical ceiling.
+ *
+ * The ceiling is a documented technical bound, never a product population cap.
+ * When it is reached the figure must not silently short-reserve the legend: the
+ * caller propagates an explicit typed limitation instead (task 160 repair). The
+ * need is measured with the same lines/pitch rule the reservations use. A
+ * `minimum` band at the ceiling is a declared layout, not an overflow.
+ */
+export function legendReservationExceedsCeiling(
+  traces: readonly PlotTrace[],
+  minimum: number,
+  type: ManagedFigureTypography,
+  policy: LegendPolicy = 'right',
+): boolean {
+  return legendNeed(traces, minimum, type, policy) > MAX_LEGEND_HEIGHT_PX
+}
+
+/** The reservation a complete legend asks for, in logical pixels, before the ceiling. */
+function legendNeed(
+  traces: readonly PlotTrace[], minimum: number, type: ManagedFigureTypography, policy: LegendPolicy,
+): number {
+  const lines = traces.reduce((total, trace) => total + (trace.name?.split('<br>').length ?? 1), 0)
+  const pitch = Math.round(themeOf(type).plotFont.size * LEGEND_LINE_PITCH_EM)
+  const base = policy === 'top' ? Math.round(LEGEND_BASE_HEIGHT_PX / 2) : LEGEND_BASE_HEIGHT_PX
+  return Math.max(minimum, base + lines * pitch)
+}
+
+/**
+ * The explicit typed limitation for a legend that cannot be reserved in full.
+ *
+ * It carries the policy and the measured need, so a consumer reports the real
+ * shortfall instead of a clamp. It is a presentation limitation only: no data is
+ * dropped and no legend entry is hidden.
+ */
+function legendOverflowLimit(
+  traces: readonly PlotTrace[], minimum: number, type: ManagedFigureTypography, policy: LegendPolicy,
+): LegendOverflow {
+  return {
+    kind: 'legend_overflow_limit',
+    legend: policy,
+    requiredPx: legendNeed(traces, minimum, type, policy),
+    ceilingPx: MAX_LEGEND_HEIGHT_PX,
+    entries: traces.length,
+    lines: traces.reduce((total, trace) => total + (trace.name?.split('<br>').length ?? 1), 0),
+  }
+}
+
+/**
+ * Attach the typed limitation when the complete legend cannot be reserved.
+ *
+ * The figure itself is unchanged: every trace and the clamped reservation stay as
+ * built, so nothing is hidden, and only the explicit state reports the bound.
+ */
+function withLegendLimit(
+  compiled: ManagedChartFigure,
+  traces: readonly PlotTrace[],
+  minimum: number,
+  type: ManagedFigureTypography,
+  policy: LegendPolicy,
+): ManagedChartFigure {
+  if (!legendReservationExceedsCeiling(traces, minimum, type, policy)) return compiled
+  return {
+    ...compiled,
+    presentationLimit: 'legend_overflow_limit',
+    legendLimit: legendOverflowLimit(traces, minimum, type, policy),
+  }
+}
+
 function valueText(typed: TypedValue | undefined): string {
   const value = numericValue(typed)
   if (value !== null) return String(value)
@@ -392,13 +482,13 @@ function marketStack(
     })
   }
 
-  return figure(chart, traces, {
+  return withLegendLimit(figure(chart, traces, {
     height: rightLegendHeight(traces, weekly ? 420 : 350, type), barmode: 'stack', bargap: weekly ? 0.06 : 0.2,
     showlegend: true, legend: { ...theme.rightLegend, font: { ...theme.plotFont } }, xaxis: categoricalAxis(categories, undefined, type),
     yaxis: { ...hiddenValueAxis, ...(share ? { range: [0, 100] } : {}) },
     annotations: chart.show_totals ? stackTotals(result, categories, categoryFor, type) : [],
     margin: { t: 48, r: 16, b: 54, l: 20 },
-  }, type, input, options)
+  }, type, input, options), traces, weekly ? 420 : 350, type, 'right')
 }
 
 function comparableBars(
@@ -415,13 +505,13 @@ function comparableBars(
     category: (key) => rowDimension(key, 'group'), label: (id) => entityHoverLabel(groups.get(id), id),
     verticalText: true, legendRank: index, offsetGroup: year,
   }, type))
-  return figure(chart, traces, {
+  return withLegendLimit(figure(chart, traces, {
     // Same wrapped top-legend reservation, then the matching height growth.
     height: 370 + (topLegendMargin(traces, 76, type) - 76),
     barmode: 'group', showlegend: true, legend: { ...theme.topLegend, font: { ...theme.plotFont } },
     xaxis: categoricalAxis(ids, result.groups.map(entityLabel), type), yaxis: { ...hiddenValueAxis },
     margin: { t: topLegendMargin(traces, 76, type), r: 22, b: 58, l: 20 },
-  }, type, input, options)
+  }, type, input, options), traces, 76, type, 'top')
 }
 
 export function comparableWindowNotes(result: ChartResult): string[] {
@@ -470,8 +560,18 @@ function horizontalLabelGutter(ticktext: readonly string[], type: ManagedFigureT
 }
 
 /** The height of a horizontal structure plot: the shared top band, then one row per group. */
-function horizontalPlotHeight(rows: number, topMargin: number): number {
-  return Math.max(360, topMargin + 64 + rows * HORIZONTAL_ROW_PITCH_PX)
+function horizontalPlotHeight(rows: number, topMargin: number, rowPitch = HORIZONTAL_ROW_PITCH_PX): number {
+  return Math.max(360, topMargin + 64 + rows * rowPitch)
+}
+
+/** The shared top band when the chart belongs to a paired frame, else its own. */
+function pairTopBand(input: ManagedV2FigureInput, own: number): number {
+  return input.pairFrame?.topBand ?? own
+}
+
+/** The shared wrap length a paired frame supplies, if any. */
+function pairWrapLength(input: ManagedV2FigureInput): number | undefined {
+  return input.pairFrame?.wrapLength
 }
 
 function profileStack(
@@ -500,30 +600,40 @@ function profileStack(
     }, type)]
   })
 
+  // A paired frame supplies one wrap length and one gutter for both charts, so
+  // their group rows align; otherwise the chart keeps its intrinsic geometry.
+  const wrapLength = pairWrapLength(input) ?? (duration ? G05_LINE_LENGTH : DEFAULT_LABEL_WIDTH)
   const namesAxis = categoricalAxis(
-    ids, result.groups.map(entityLabel), type, duration ? G05_LINE_LENGTH : DEFAULT_LABEL_WIDTH,
+    ids, result.groups.map(entityLabel), type, wrapLength,
   )
   const valueAxis: Partial<Axis> = share
     ? { ticksuffix: '%', range: [0, 100], showgrid: false, zeroline: false }
     : { tickformat: '~s', showgrid: false, zeroline: false }
   // A horizontal legend sits above the plot and wraps entry by entry, so its band
   // is reserved from the wrapped lines at the selected typography.
-  const topMargin = horizontal ? topLegendMargin(traces, Math.max(76, 50 + traces.length * 6), type) : 48
-  return figure(chart, traces, {
+  const legendMinimum = Math.max(76, 50 + traces.length * 6)
+  const topMargin = horizontal ? topLegendMargin(traces, legendMinimum, type) : 48
+  const compiled = figure(chart, traces, {
     height: horizontal
       // The reserved band is real space: the height grows with it, so the plot
       // keeps its own rows and nothing is squeezed or hidden.
-      ? horizontalPlotHeight(ids.length, topMargin) + (topMargin - 48)
+      ? horizontalPlotHeight(ids.length, pairTopBand(input, topMargin), input.pairFrame?.rowPitch) + (pairTopBand(input, topMargin) - 48)
       : rightLegendHeight(traces, 400, type),
     barmode: 'stack', showlegend: true, legend: { ...(horizontal ? theme.topLegend : theme.rightLegend), font: { ...theme.plotFont } },
     xaxis: horizontal ? valueAxis : namesAxis,
     yaxis: horizontal ? { ...namesAxis, autorange: 'reversed' } : { ...valueAxis, visible: false },
     annotations: chart.show_duration_average ? durationRail(result, ids, type) : [],
     margin: {
-      t: topMargin, r: chart.show_duration_average ? 96 : 20, b: 54,
-      l: horizontal ? horizontalLabelGutter(namesAxis.ticktext ?? [], type) : 20,
+      // The shared top band is reserved exactly once, never added to the chart's own.
+      t: pairTopBand(input, topMargin), r: chart.show_duration_average ? 96 : 20, b: 54,
+      l: horizontal ? (input.pairFrame?.labelGutter ?? horizontalLabelGutter(namesAxis.ticktext ?? [], type)) : 20,
     },
   }, type, input, options)
+  // At the technical ceiling the legend is reported as an explicit typed limit,
+  // never silently clipped or scrolled. The reservation itself stays clamped.
+  return horizontal
+    ? withLegendLimit(compiled, traces, pairTopBand(input, legendMinimum), type, 'top')
+    : withLegendLimit(compiled, traces, 400, type, 'right')
 }
 
 // Plotly clamps linear ranges outside this finite safe interval internally.

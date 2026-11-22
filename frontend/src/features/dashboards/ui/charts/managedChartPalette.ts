@@ -41,6 +41,20 @@ export interface ManagedV2FigureInput {
     /** The separator between the unit and the selected measure. */
     readonly separator: string
   }
+  /**
+   * The geometry shared by a paired horizontal chart frame (task 160 repair).
+   *
+   * Two charts rendered side by side in one section share these values so their
+   * group rows align: one label gutter, one reserved top band and one row pitch.
+   * Absent means the figure keeps its own intrinsic geometry.
+   */
+  pairFrame?: {
+    /** The shared wrap length, in characters. */
+    readonly wrapLength: number
+    readonly labelGutter: number
+    readonly topBand: number
+    readonly rowPitch: number
+  }
   viewport?: ManagedFigureViewport
 }
 
