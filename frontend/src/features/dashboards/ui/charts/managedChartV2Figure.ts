@@ -16,6 +16,11 @@ import {
   COMPARISON_LINE_COLOR, UNAVAILABLE_REASON_TEXT, escapeHtml, formatAbsoluteLabel,
   formatDurationAverage, formatPercent, numericValue, toPercent,
 } from './managedChartPlotValues'
+import {
+  placeScatterLabels,
+  type PlacedScatterLabel,
+  type ScatterLabelPlot,
+} from './managedScatterLabels'
 
 type Axis = NonNullable<Layout['xaxis']>
 type Annotation = NonNullable<Partial<Layout>['annotations']>[number]
@@ -683,53 +688,10 @@ const G11_LINE_LENGTH = 20
  */
 const G11_MARKER_SIZE = 16
 
-/** The plot fraction within which a point label is pushed away from the edge it sits near. */
-const EDGE_FRACTION = 0.15
-
-type TextPosition = PlotData['textposition']
-
-/** One label's normalized position within the padded domains. */
-interface LabelGeometry {
-  /** The point's fraction of the padded x domain. */
-  fx: number
-  /** The point's fraction of the padded y domain. */
-  fy: number
-}
 
 /** Where along one padded domain a value sits, as a 0..1 fraction (a degenerate domain reads as centred). */
 function domainFraction(value: number, [start, end]: readonly [number, number]): number {
   return end === start ? 0.5 : (value - start) / (end - start)
-}
-
-/** The normalized geometry of one point label, from the padded domains only. */
-function labelGeometry(
-  point: ProfileScatter['points'][number],
-  xDomain: readonly [number, number],
-  yDomain: readonly [number, number],
-): LabelGeometry {
-  return {
-    fx: domainFraction(point.observed_weeks, xDomain),
-    fy: domainFraction(point.aww, yDomain),
-  }
-}
-
-/**
- * The `textposition` of one point label, from its normalized position only —
- * no measurement, no viewport width.
- *
- * Horizontal: a label centred on a marker near a side edge would cross the plot
- * clip, so it extends inward instead (`right` near the left edge, `left` near
- * the right edge); interior labels stay centred. Vertical: a `top` block climbs
- * above its marker, so a point near the top of the padded domain is placed
- * `bottom` instead, which moves the whole block below the marker.
- *
- * The axis captions are drawn outside the plot (see {@link scatterCaptions}),
- * so no placement has to avoid them.
- */
-function pointTextPosition(label: LabelGeometry): TextPosition {
-  const horizontal = label.fx <= EDGE_FRACTION ? 'right' : label.fx >= 1 - EDGE_FRACTION ? 'left' : 'center'
-  const vertical = label.fy >= 1 - EDGE_FRACTION ? 'bottom' : 'top'
-  return `${vertical} ${horizontal}`
 }
 
 /**
@@ -742,6 +704,53 @@ function pointTextPosition(label: LabelGeometry): TextPosition {
  * `showlegend: false` keep it out of hover and the legend; both axes are
  * `autorange: false` with explicit ranges, so it cannot move any scale.
  */
+/**
+ * The G11 measurement frame: where each point sits inside the plot rectangle,
+ * and the rectangle itself, in logical pixels.
+ *
+ * The rectangle is the declared figure minus the four margin bands the figure
+ * draws with. When the caller supplied a measured viewport (task 162) it is the
+ * host's real content width and height; otherwise the figure's declared
+ * defaults stand, so a legacy caller still gets a valid placement.
+ */
+interface ScatterPlotFrame {
+  readonly plot: ScatterLabelPlot
+  readonly x: (value: number, domain: readonly [number, number]) => number
+  readonly y: (value: number, domain: readonly [number, number]) => number
+}
+
+const SCATTER_RIGHT_BAND_PX = 40
+
+/** The logical width a G11 figure assumes when the caller supplied no viewport. */
+const MANAGED_SCATTER_DEFAULT_WIDTH_PX = 960
+
+/**
+ * The technical ceiling for G11 label growth, in logical pixels.
+ *
+ * A dense real response fits well below this; the bound exists so an
+ * unplaceable layout fails finitely and is reported instead of looping.
+ */
+const G11_MIN_GROWTH_CEILING_PX = 2400
+
+function scatterPlotFrame(input: ManagedV2FigureInput): ScatterPlotFrame {
+  const viewport = validViewport(input)
+  const width = viewport?.width ?? MANAGED_SCATTER_DEFAULT_WIDTH_PX
+  const figureHeight = viewport?.height ?? SCATTER_HEIGHT_PX
+  const plot: ScatterLabelPlot = {
+    x: SCATTER_LEFT_BAND_PX,
+    y: SCATTER_TOP_BAND_PX,
+    width: Math.max(1, width - SCATTER_LEFT_BAND_PX - SCATTER_RIGHT_BAND_PX),
+    height: Math.max(1, figureHeight - SCATTER_TOP_BAND_PX - SCATTER_BOTTOM_BAND_PX),
+  }
+  // Plotly paints the paper the right way up; the placement helper works in the
+  // same screen frame, so the padded domain end maps to the plot's top edge.
+  const x = (value: number, domain: readonly [number, number]) =>
+    plot.x + domainFraction(value, domain) * plot.width
+  const y = (value: number, domain: readonly [number, number]) =>
+    plot.y + (1 - domainFraction(value, domain)) * plot.height
+  return { plot, x, y }
+}
+
 function scatterRailTrace(geometry: ProfileScatterGeometry): PlotTrace {
   return {
     type: 'scatter', mode: 'lines',
@@ -763,24 +772,101 @@ function profileScatterFigure(
   const markerColor = CHART_PALETTES[resolveManagedChartPalette(input.paletteId)].brand[0]
   // One geometry for the axes and the placement, so labels are placed in the frame the axes draw.
   const geometry = profileScatterGeometry(scatter, type)
+  const frame = geometry === null ? null : scatterPlotFrame(input)
+  const placement = geometry === null || frame === null ? null : placeScatterLabels({
+    points: points.map((point, index) => ({
+      // The point's list position is its stable key: two points may share a group
+      // id in malformed data, and each must keep its own label.
+      key: String(index),
+      label: wrapPlotlyLabel(point.group.label, G11_LINE_LENGTH),
+      x: frame.x(point.observed_weeks, geometry.xDomain),
+      y: frame.y(point.aww, geometry.yDomain),
+      observedWeeks: point.observed_weeks,
+      aww: point.aww,
+    })),
+    plot: frame.plot,
+    markerSize: G11_MARKER_SIZE,
+    typography: { axisPx: type.axisPx, labelPx: type.labelPx },
+    // The caption bands and the tick rails are no-go: a label never covers them.
+    reserved: [
+      { x: 0, y: frame.plot.y + frame.plot.height, width: frame.plot.x + frame.plot.width, height: SCATTER_BOTTOM_BAND_PX },
+      { x: 0, y: 0, width: frame.plot.x, height: frame.plot.y + frame.plot.height },
+    ],
+    maxHeight: viewportCeiling(input, SCATTER_HEIGHT_PX),
+  })
+  // A point keeps its coordinates, order, customdata and native hover byte-for-byte;
+  // its label is drawn as a separate annotation layer so it can be displaced without
+  // touching the data, and coincident points stay coincident with distinct identities.
   const data: PlotTrace[] = points.length > 0 ? [{
-    type: 'scatter', mode: 'markers+text', x: points.map((point) => point.observed_weeks),
-    y: points.map((point) => point.aww), text: points.map((point) => wrapPlotlyLabel(point.group.label, G11_LINE_LENGTH)),
-    textposition: geometry === null ? 'top center' : points.map((point) => pointTextPosition(
-      labelGeometry(point, geometry.xDomain, geometry.yDomain),
-    )),
-    textfont: { size: type.labelPx, color: PLOT_TEXT_COLOR },
+    type: 'scatter', mode: 'markers', x: points.map((point) => point.observed_weeks),
+    y: points.map((point) => point.aww),
     marker: { size: G11_MARKER_SIZE, color: markerColor, symbol: 'circle', line: { color: '#ffffff', width: 1 } },
     customdata: points.map((point) => [escapeHtml(point.group.label), `Weeks ${point.observed_weeks}`,
       `Total rating ${point.total_rating}`, `AWW ${point.aww}`].join('<br>')),
     hovertemplate: '%{customdata}<extra></extra>',
   }, ...(geometry === null ? [] : [scatterRailTrace(geometry)])] : []
 
-  return figure(chart, data, {
-    ...geometry?.axes, height: SCATTER_HEIGHT_PX, showlegend: false, dragmode: false,
-    margin: { t: SCATTER_TOP_BAND_PX, r: 40, b: SCATTER_BOTTOM_BAND_PX, l: SCATTER_LEFT_BAND_PX },
-    annotations: scatterCaptions(type, input.measureLabel),
+  const labels = placement?.kind === 'placed' ? placement.labels : []
+  const annotations: Partial<Layout>['annotations'] = [
+    ...scatterCaptions(type, input.measureLabel),
+    ...labels.filter((label) => label.displaced && label.leader !== null).map((label) => leaderAnnotation(label, frame!)),
+    ...labels.map((label) => labelAnnotation(label, scatter, frame!, type)),
+  ]
+
+  const compiled = figure(chart, data, {
+    ...geometry?.axes, height: placement?.kind === 'placed' ? scatterHeight(labels, frame) : viewportCeiling(input, SCATTER_HEIGHT_PX),
+    showlegend: false, dragmode: false,
+    margin: { t: SCATTER_TOP_BAND_PX, r: SCATTER_RIGHT_BAND_PX, b: SCATTER_BOTTOM_BAND_PX, l: SCATTER_LEFT_BAND_PX },
+    annotations,
   }, type, input)
+  // The bounded search could not place every identity: report it as a typed
+  // presentation limit; the markers, their hover and every coordinate stay.
+  return placement !== null && placement.kind === 'presentation_limit'
+    ? { ...compiled, presentationLimit: 'label_layout_limit' }
+    : compiled
+}
+
+/** The figure height the placed labels need: the frame's own height plus the two bands. */
+function scatterHeight(labels: readonly PlacedScatterLabel[], frame: ScatterPlotFrame | null): number {
+  if (frame === null) return SCATTER_HEIGHT_PX
+  const lowest = labels.reduce((bottom, label) => Math.max(bottom, label.rect.y + label.rect.height), 0)
+  return Math.max(SCATTER_HEIGHT_PX, Math.ceil(lowest + SCATTER_BOTTOM_BAND_PX))
+}
+
+/** The tallest logical figure the G11 placement may grow to. */
+function viewportCeiling(input: ManagedV2FigureInput, fallback: number): number {
+  return Math.max(validViewport(input)?.height ?? fallback, G11_MIN_GROWTH_CEILING_PX)
+}
+
+/** The one text annotation for a placed label, in the plot's pixel frame. */
+function labelAnnotation(
+  label: PlacedScatterLabel, scatter: ProfileScatter, frame: ScatterPlotFrame, type: ManagedFigureTypography,
+): NonNullable<Partial<Layout>['annotations']>[number] {
+  const source = scatter.points[Number(label.key)]
+  return {
+    text: wrapPlotlyLabel(source?.group.label ?? '', G11_LINE_LENGTH),
+    xref: 'paper', yref: 'paper',
+    x: (label.rect.x + label.rect.width / 2 - frame.plot.x) / frame.plot.width,
+    y: 1 - (label.rect.y + label.rect.height / 2 - frame.plot.y) / frame.plot.height,
+    xanchor: 'center', yanchor: 'middle', showarrow: false,
+    font: { size: type.labelPx }, align: 'center',
+  }
+}
+
+/** The short neutral leader from a displaced label back to its marker. */
+function leaderAnnotation(
+  label: PlacedScatterLabel, frame: ScatterPlotFrame,
+): NonNullable<Partial<Layout>['annotations']>[number] {
+  const originX = label.rect.x + label.rect.width / 2 - label.offset.dx
+  const originY = label.rect.y + label.rect.height / 2 - label.offset.dy
+  return {
+    text: '', xref: 'paper', yref: 'paper', showarrow: true,
+    x: (originX + label.leader!.to.dx - frame.plot.x) / frame.plot.width,
+    y: 1 - (originY + label.leader!.to.dy - frame.plot.y) / frame.plot.height,
+    ax: (originX - frame.plot.x) / frame.plot.width,
+    ay: 1 - (originY - frame.plot.y) / frame.plot.height,
+    arrowhead: 0, arrowwidth: 1, arrowcolor: PLOT_TEXT_COLOR, opacity: 0.5,
+  }
 }
 
 /**

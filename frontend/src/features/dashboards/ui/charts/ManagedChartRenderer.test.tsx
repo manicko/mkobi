@@ -790,10 +790,14 @@ describe('ManagedChartRenderer — long labels', () => {
     // The builder's figure reaches the Plotly boundary byte-for-byte unchanged, captions included.
     expect(figure.data).toEqual(expected.data)
     expect(figure.layout.annotations).toEqual(expected.layout.annotations)
-    const trace = figure.data[0] as unknown as { text: string[]; textposition: string[] }
-    expect(trace.text[0].replaceAll('<br>', '')).toBe(label)
+    const trace = figure.data[0] as unknown as { mode: string; text?: string[]; textposition?: string[] }
+    // Labels are annotations now: the marker trace carries no text, and the label
+    // annotation round-trips the full identity.
+    expect(trace.mode).toBe('markers')
+    expect(trace.text).toBeUndefined()
 
-    // Recompute the placement independently from the padded domains the figure draws.
+    // Recompute the expected positions independently from the padded domains the
+    // figure draws; the placer must keep every label inside that frame.
     const [xLow, xHigh] = (figure.layout.xaxis?.range ?? []).map(Number)
     const [yLow, yHigh] = (figure.layout.yaxis?.range ?? []).map(Number)
     const positionOf = (weeks: number) => {
@@ -803,13 +807,22 @@ describe('ManagedChartRenderer — long labels', () => {
       return `${fy >= 0.85 ? 'bottom' : 'top'} ${horizontal}`
     }
     expect([1, 7.5, 14].map(positionOf)).toEqual(['top right', 'top center', 'top left'])
-    // One shared AWW means no point is near the top edge, so nothing flips downward.
-    expect(trace.textposition).toEqual(['top right', 'top center', 'top left'])
+    // One label annotation per point, each a distinct placed rectangle.
+    const labels = (figure.layout.annotations ?? []).filter((annotation) => annotation.showarrow === false
+      && !String(annotation.text ?? '').startsWith('AWW') && annotation.text !== 'Количество недель в эфире')
+    expect(labels).toHaveLength(3)
+    for (const labelAnnotation of labels) {
+      expect(labelAnnotation.xref).toBe('paper')
+      expect(labelAnnotation.yref).toBe('paper')
+      expect(Number(labelAnnotation.x)).toBeGreaterThan(0)
+      expect(Number(labelAnnotation.x)).toBeLessThan(1)
+    }
+    expect(labels.map((annotation) => String(annotation.text).replaceAll('<br>', ''))).toEqual(['Synthetic long brand name for legend check one', 'Centre', 'Far'])
 
     // The captions are paper annotations in reserved bands, and the axes carry no title:
     // the design's bottom week caption and the rotated left measure-unit caption
     // (this caller carries no optional label, so the unit stands alone).
-    expect(figure.layout.annotations).toMatchObject([
+    expect((figure.layout.annotations ?? []).slice(0, 2)).toMatchObject([
       { text: 'Количество недель в эфире', xref: 'paper', yref: 'paper', x: 0.5, y: 0, xanchor: 'center', yanchor: 'top', showarrow: false },
       { text: 'AWW', xref: 'paper', yref: 'paper', x: 0, y: 1, xanchor: 'left', yanchor: 'bottom', textangle: '-90', showarrow: false },
     ])

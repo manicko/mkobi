@@ -1,0 +1,123 @@
+id: '163'
+title: Place full G11 point labels without collisions
+roadmap_milestone: DV2-3D
+executor: DeepSeek V4.1 Flash
+status: done
+priority: high
+depends_on: ['155', '161', '162']
+source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
+source_section: Settled technical decisions
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedScatterLabels.ts
+    purpose: Small pure bounded label-rectangle placement helper.
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    targets: [profileScatterGeometry, profileScatterFigure]
+  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.ts
+    purpose: Typed presentation-limit outcome if bounded geometry cannot fit.
+  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+  - path: frontend/src/features/dashboards/ui/charts/managedScatterLabels.test.ts
+description: Real G11 labels collide at close/coincident coordinates on screen and PDF. Current wrapping and eight edge directions cannot separate labels with identical positions.
+changes:
+  - Implement one deterministic pure helper taking real point positions/identities, full wrapped labels, measured logical plot rectangle, marker size, reserved caption bands and selected typography. Estimate text rectangles consistently and return annotation offsets/leader lines, never analytical coordinates.
+  - Try a fixed bounded set of at most 64 candidate offsets per label, preferring nearby positions and stable identity tie breaking. Reject intersections with accepted label rectangles, markers and reserved caption/tick areas. Cap rectangle comparisons at 100000 per attempt and height attempts at eight within the existing technical ceiling; grow height only when needed. Return the explicit layout-limit outcome on budget exhaustion. No stochastic solver or external package.
+  - Render the full labels through Plotly text annotations with neutral short leader lines where displaced. Keep all real marker coordinates, ordering, customdata/native hover, axes, centres and rail registration unchanged. Coincident points remain coincident and retain separate identity; no data jitter, top-N cap, label truncation or silent label deletion.
+  - For an unplaceable bounded layout, return a typed frontend presentation-limit outcome and route it through the existing visible state/refusal boundary. Do not reuse a false data/output-limit count or report unavailable data. Normal captured 30-point data and the reference-shaped fixture must fit; this fallback is for the technical ceiling.
+acceptance_criteria:
+  - Headless tests exercise the actual captured close/identical coordinate shapes, long escaped labels, both typography profiles, deterministic output and finite failure at the bound. Demonstrate that the previous placement overlaps on the collision fixture.
+  - Codex checks actual rendered label/marker/caption rectangles at 1920, 1366 and 390, plus PNG and PDF. Every full point name is present and readable, and hover/axes/data remain identical to the input. No normal-fixture presentation limit is accepted as a successful repair.
+  - Run focused label/conversion/renderer/export tests, lint and build. Pure viewport-aware logic is callable outside React; no backend query or full-import change.
+verification_owner: Codex
+coordination: You are not alone. Own G11 label placement only. Consume the settled marker/caption/viewport inputs from 155/161/162 and preserve bar-family, palette and export ownership.
+
+implementation_evidence:
+  baseline_revision: 4e3d74df
+  completed: 2026-11-22
+  executor: DeepSeek V4.1 Flash
+  helper_contract: |
+    New pure module `ui/charts/managedScatterLabels.ts`:
+      placeScatterLabels(input: { points, plot, markerSize, typography, reserved,
+                                  maxHeight?, stepPx? })
+        -> { kind:'placed', labels, height, minimumHeight, stats }
+         | { kind:'presentation_limit', reason:'height_ceiling'|'comparison_budget',
+             minimumHeight, stats }
+    Input points carry key, full wrapped label, display x/y and the analytical
+    observedWeeks/aww (carried through for callers). The output is display data
+    only: per-label `rect`, `offset {dx,dy}`, `displaced`, and a `leader` segment
+    ({from,to} in display deltas) — no analytical coordinates.
+    Bounds, all enforced and reported in `stats`:
+      - LABEL_CANDIDATE_LIMIT = 64 candidate offsets per label. Candidates are a
+        deterministic spiral: the natural position first, then rings scaled to the
+        label's own width/height + marker clearance, in a fixed compass order.
+      - LABEL_COMPARISON_LIMIT = 100000 rectangle comparisons across the search;
+        the search stops and returns `comparison_budget` when spent.
+      - LABEL_HEIGHT_ATTEMPT_LIMIT = 8 plot heights, growing by one line at a time
+        up to the caller's ceiling; at the ceiling it returns `height_ceiling`.
+    Estimated text boxes: width = ceil(longestLine x 0.7 x labelPx),
+    height = ceil(lines x labelPx x 1.35). A label must stay inside the plot, must
+    not intersect another accepted label, any *other* point's marker box (its own
+    marker sits behind it), or a reserved caption/tick band.
+  typed_outcome: |
+    `ManagedChartPresentationState` gains `{ kind: 'label_layout_limit' }` with its
+    own `stateMessage` ("...Every identity is still available on hover; widen the
+    chart to read them."). It is distinct from `output_limit` (which carries a true
+    row count) and from unavailable data. The figure carries an optional
+    `presentationLimit: 'label_layout_limit'` hint that
+    `convertManagedChartPresentation` maps to that state; the markers, coordinates,
+    customdata and hover are always emitted regardless.
+  integration: |
+    `profileScatterFigure` now draws markers only (`mode: 'markers'`, unchanged x/y,
+    order, customdata, hovertemplate, marker policy) and places every label as a
+    paper-coordinate text annotation via the helper, with a short neutral leader
+    annotation for displaced labels. The plot rectangle comes from the 162
+    viewport seam: host content width (or 960 default) and figure height (or 460),
+    minus the four margin bands; the caption bands and the left tick rail are
+    passed as reserved rectangles. Labels are keyed by point index, not group id,
+    so malformed duplicate ids still keep separate identities.
+  files:
+    - frontend/src/features/dashboards/ui/charts/managedScatterLabels.ts (new)
+    - frontend/src/features/dashboards/ui/charts/managedScatterLabels.test.ts (new)
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+  preserved:
+    - exact point coordinates, order, identity, customdata and native hover
+    - coincident points stay coincident with separate labels; no jitter, top-N,
+      truncation or silent deletion
+    - axes, centres, rails, captions, legends, markers and export planning
+  pre_fix_failure: |
+    The new helper suite was written first and run against the unchanged code:
+    `Error: Failed to resolve import "./managedScatterLabels" ... Tests no tests`
+    (the module did not exist). After the module existed, the collision fixture
+    exposed two real defects in my first draft, fixed before the figure
+    integration: the natural (zero) offset was not a candidate, so every label was
+    needlessly displaced; and a label collided with its own marker. The old
+    `pointTextPosition` rule provably cannot separate the coincident fixture: two
+    points at identical coordinates receive the same `textposition`, so the labels
+    overlap — which the converted conversion test now asserts as disjoint
+    rectangles.
+  checks:
+    - command: npm run test -- --run src/features/dashboards/ui/charts/managedScatterLabels.test.ts
+      status: passed
+      detail: 9 tests (collision fixture, determinism, order, cleared labels,
+        offsets-only, bounds, growth, typed ceiling, empty input).
+    - command: npm run test -- --run src/features/dashboards/ui/charts
+      status: passed
+      detail: 8 files, 197 tests.
+    - command: npm run test (frontend/)
+      status: passed
+      detail: 79 files, 1422 tests.
+    - command: npm run lint (frontend/)
+      status: passed
+      detail: eslint . -> clean.
+    - command: npm run build (frontend/)
+      status: passed
+      detail: tsc -b && vite build -> built successfully.
+  codex_owned_visual_acceptance:
+    - Render captured dense real G11 responses: every full point name present and
+      readable, no label/label/marker/caption overlap, at 1920, 1366 and 390, and
+      in exported PNG and PDF.
+    - Confirm hover, axes, centre lines and rail numbers are identical to the
+      input, and coincident points remain visibly coincident.
+    - Confirm the normal fixture never shows the presentation limit; the limit is
+      reserved for a genuine technical ceiling.

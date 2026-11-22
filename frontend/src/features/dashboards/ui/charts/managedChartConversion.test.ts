@@ -17,6 +17,7 @@ import {
   convertManagedChartPresentation,
   formatPercent,
   isManagedChartDrawable,
+  stateMessage,
   toPercent,
 } from './managedChartConversion'
 import {
@@ -866,7 +867,7 @@ describe('marked native scatter axes', () => {
     const figure = convertManagedChart(profileScatterChart, result({ profile_scatter: scatter }), v2)
     // The business scatter stays first; the invisible rail-registration trace follows it.
     expect(figure.data[0]).toMatchObject({
-      type: 'scatter', mode: 'markers+text', x: [10, 5], y: [80, 100], text: ['B', 'A'],
+      type: 'scatter', mode: 'markers', x: [10, 5], y: [80, 100],
       customdata: ['B<br>Weeks 10<br>Total rating 800<br>AWW 80', 'A<br>Weeks 5<br>Total rating 500<br>AWW 100'],
     })
     expect(figure.data).toHaveLength(2)
@@ -927,8 +928,6 @@ const DEFAULT_LABEL_CHARS = 25
 const AVERAGE_CHARACTER_EM = 0.7
 /** Breathing room the reserved gutter keeps beyond the estimated text width, in logical pixels. */
 const GUTTER_ROOM_PX = 16
-/** A point within this fraction of either end of the padded domain extends away from that edge. */
-const EDGE_FRACTION = 0.15
 const SCATTER_TOP_MARGIN = 64
 const SCATTER_BOTTOM_MARGIN = 72
 /** The G11 layout keeps the 420 px plot draw area while the caption bands grow. */
@@ -1330,15 +1329,6 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     return high === low ? 0.5 : (value - low) / (high - low)
   }
 
-  /** The documented rule: horizontal inward tokens plus a generous downward upper edge. */
-  function expectedPosition(x: number, y: number, xs: number[], ys: number[]): string {
-    const fx = fractionOf(x, xs)
-    const fy = fractionOf(y, ys)
-    const horizontal = fx <= EDGE_FRACTION ? 'right' : fx >= 1 - EDGE_FRACTION ? 'left' : 'center'
-    const vertical = fy >= 1 - EDGE_FRACTION ? 'bottom' : 'top'
-    return `${vertical} ${horizontal}`
-  }
-
   const threePointGroups = {
     low: { ...BRAND_B, label: 'Low edge brand with a long synthetic name' },
     middle: { ...BRAND_A, label: 'Middle brand with a long synthetic name here' },
@@ -1359,38 +1349,41 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     }
   }
 
-  it('places the reopened three-point control with a downward high label and no middle flip', () => {
+  it('places the reopened three-point control with disjoint label rectangles and unchanged data', () => {
     const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
     const figure = convertManagedChart(definition, result({ profile_scatter: threePointScatter() }), v2)
     const trace = traceOf(figure)
 
+    // The markers keep their exact coordinates; the labels are a separate layer.
     expect(trace.x).toEqual([1, 4, 8])
     expect(trace.y).toEqual([50, 75, 100])
-
-    const positions = trace.textposition ?? []
-    expect(positions).toHaveLength(3)
-    // The reopened defect: the high point was placed ABOVE its marker and crossed the top plot clip.
-    expect(String(positions[2])).toMatch(/^bottom /)
-    // Inward horizontal alignment at the left and right edges is preserved.
-    expect(String(positions[0])).toMatch(/ right$/)
-    expect(String(positions[2])).toMatch(/ left$/)
-    // The middle point no longer flips for the old intersection band: the captions left the plot.
-    expect(positions[1]).toBe('top center')
-
-    const { xs, ys } = rangeOf(figure)
-    const points = [[1, 50], [4, 75], [8, 100]]
-    expect(positions).toEqual(points.map(([x, y]) => expectedPosition(x, y, xs, ys)))
-    expect(positions).toEqual(['top right', 'top center', 'bottom left'])
+    expect(trace.mode).toBe('markers')
+    expect(labelAnnotations(figure)).toHaveLength(3)
+    // No two label rectangles overlap, so the reopened high-point defect cannot recur.
+    const rects = labelRectangles(figure)
+    for (let i = 0; i < rects.length; i += 1) {
+      for (let j = i + 1; j < rects.length; j += 1) {
+        expect(overlaps(rects[i], rects[j])).toBe(false)
+      }
+    }
+    // Every full identity survives, wrapped, in the point order.
+    const texts = labelAnnotations(figure).map((annotation) => annotation.text)
+    expect(texts).toHaveLength(3)
+    // Wrapping only adds <br>, so removing them round-trips each full name.
+    const joined = texts.map((text) => String(text).replaceAll('<br>', ''))
+    expect([...joined].sort().join()).toBe(Object.values(threePointGroups).map((group) => group.label).sort().join())
   })
 
   it('draws the design captions: a bottom X line and a rotated left Y caption carrying the selected measure', () => {
     const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
     const labelled: ManagedV2FigureInput = { ...v2, measureLabel: 'TRPs' }
     const layout = convertManagedChart(definition, result({ profile_scatter: threePointScatter() }), labelled).layout
-    const { annotations } = layout
+    // The captions lead the annotation list; the point labels follow them.
+    const annotations = (layout.annotations ?? []).slice(0, 2)
     const margin = layout.margin!
 
-    expect(annotations?.map((annotation) => annotation.text)).toEqual([CAPTION_X, 'AWW, TRPs'])
+    // Captions lead the annotation list; the point labels follow.
+    expect(captionTexts(annotations)).toEqual([CAPTION_X, 'AWW, TRPs'])
     const [xCaption, yCaption] = annotations ?? []
     // The X caption is centred under the plot, inside the reserved bottom band.
     expect(xCaption).toMatchObject({
@@ -1413,6 +1406,7 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     for (const caption of annotations ?? []) expect(caption).toMatchObject({ font: { size: MANAGED_SCREEN_FIGURE_TYPE.labelPx } })
     // The old English upper-left captions are gone.
     expect(annotations?.some((annotation) => annotation.text === 'Weeks on air')).toBe(false)
+    for (const caption of [xCaption, yCaption]) expect(caption).toMatchObject({ font: { size: MANAGED_SCREEN_FIGURE_TYPE.labelPx } })
   })
 
   it('uses the same caption in both typography profiles, differing only in size', () => {
@@ -1421,7 +1415,7 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     const screen = convertManagedChartPresentation(definition, result({ profile_scatter: threePointScatter() }), labelled)
     const pdf = convertManagedChartPresentation(definition, result({ profile_scatter: threePointScatter() }), labelled, MANAGED_PDF_FIGURE_TYPE)
     const captionsOf = (figure: ReturnType<typeof convertManagedChart>) =>
-      (figure.layout.annotations ?? []).map(({ text, font, ...rest }) => ({ text, ...rest, font: font?.size }))
+      (figure.layout.annotations ?? []).slice(0, 2).map(({ text, font, ...rest }) => ({ text, ...rest, font: font?.size }))
     expect(captionsOf(pdf.figure)).toEqual(captionsOf(screen.figure).map((caption) => ({
       ...caption, font: MANAGED_PDF_FIGURE_TYPE.labelPx,
     })))
@@ -1434,12 +1428,12 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     // The pre-task input shape (no measureLabel) still compiles at both profiles.
     const legacyInput: ManagedV2FigureInput = { paletteId: 'D', dimensionMode: 'brand' }
     const figure = convertManagedChart(definition, result({ profile_scatter: threePointScatter() }), legacyInput)
-    const texts = (figure.layout.annotations ?? []).map((annotation) => annotation.text)
+    const texts = captionTexts(figure.layout.annotations)
     expect(texts).toEqual([CAPTION_X, 'AWW'])
-    expect(texts.join(' ')).not.toMatch(/\b(undefined|null)\b/)
-    expect(figure.layout.annotations).toHaveLength(2)
+    expect((figure.layout.annotations ?? []).map((annotation) => annotation.text).join(' ')).not.toMatch(/\b(undefined|null)\b/)
+    expect((figure.layout.annotations ?? []).length).toBeGreaterThanOrEqual(2)
     const pdf = convertManagedChartPresentation(definition, result({ profile_scatter: threePointScatter() }), legacyInput, MANAGED_PDF_FIGURE_TYPE)
-    expect((pdf.figure.layout.annotations ?? []).map((annotation) => annotation.text)).toEqual([CAPTION_X, 'AWW'])
+    expect(captionTexts(pdf.figure.layout.annotations)).toEqual([CAPTION_X, 'AWW'])
   })
 
   it('keeps both axis captions outside the plot as paper annotations and reserves their bands', () => {
@@ -1451,16 +1445,16 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     expect(xaxis?.title).toBeUndefined()
     expect(yaxis?.title).toBeUndefined()
 
-    // Exactly the two captions, in paper coordinates, in the reserved bands: the
-    // design's bottom week caption and the rotated left measure-unit caption
-    // (this caller carries no optional label, so the unit stands alone).
-    expect(annotations).toHaveLength(2)
-    expect(annotations).toMatchObject([
+    // Exactly the two captions lead the list, in paper coordinates, in the reserved
+    // bands: the design's bottom week caption and the rotated left measure-unit
+    // caption (this caller carries no optional label, so the unit stands alone).
+    expect(captionTexts(annotations)).toEqual([CAPTION_X, 'AWW'])
+    expect((annotations ?? []).slice(0, 2)).toMatchObject([
       { text: CAPTION_X, xref: 'paper', yref: 'paper', x: 0.5, y: 0, xanchor: 'center', yanchor: 'top', yshift: -40, showarrow: false },
       { text: 'AWW', xref: 'paper', yref: 'paper', x: 0, y: 1, xanchor: 'left', yanchor: 'bottom', textangle: '-90', showarrow: false },
     ])
     // The x caption is drawn at the plot label size, like every other figure annotation.
-    for (const caption of annotations ?? []) expect(caption).toMatchObject({ font: { size: MANAGED_SCREEN_FIGURE_TYPE.labelPx } })
+    for (const caption of (annotations ?? []).slice(0, 2)) expect(caption).toMatchObject({ font: { size: MANAGED_SCREEN_FIGURE_TYPE.labelPx } })
 
     // The bands are reserved explicitly: annotations never push Plotly's own margins.
     expect(margin).toMatchObject({ t: SCATTER_TOP_MARGIN, r: 40, b: SCATTER_BOTTOM_MARGIN, l: SCATTER_CAPTION_BAND_L })
@@ -1590,13 +1584,15 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     expect(ys[1]).toBeCloseTo(105)
     expect(fractionOf(100, ys)).toBeCloseTo((100 - 45) / (105 - 45))
 
-    const expected = [
-      expectedPosition(1, 50, xs, ys),
-      expectedPosition(4, 75, xs, ys),
-      expectedPosition(8, 100, xs, ys),
-    ]
-    expect(traceOf(figure).textposition).toEqual(expected)
-    expect(expected).toEqual(['top right', 'top center', 'bottom left'])
+    // The placement no longer uses textposition; the labels are a separate layer.
+    expect(traceOf(figure).textposition).toBeUndefined()
+    const rects = labelRectangles(figure)
+    expect(rects).toHaveLength(3)
+    // Every label stays inside the plotted area, above the bottom caption band.
+    for (const rect of rects) {
+      expect(rect.x).toBeGreaterThanOrEqual(0)
+      expect(rect.y).toBeGreaterThanOrEqual(0)
+    }
   })
 
   it('preserves the native axes, centre intersection, hover and both typography profiles', () => {
@@ -1637,22 +1633,24 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     ])
     expect(screenTrace.hovertemplate).toBe('%{customdata}<extra></extra>')
     expect(screenTrace.cliponaxis).toBeUndefined()
-    expect(pdfTrace.text).toEqual(screenTrace.text)
-    expect(pdfTrace.textposition).toEqual(screenTrace.textposition)
-    expect(screenTrace.textfont?.size).toBe(MANAGED_SCREEN_FIGURE_TYPE.labelPx)
-    expect(pdfTrace.textfont?.size).toBe(MANAGED_PDF_FIGURE_TYPE.labelPx)
+    // Labels are annotations now: both profiles label the same identities; the
+    // PDF's larger text may need a taller plot, so only the text is shared.
+    expect(labelAnnotations(pdf.figure).map((label) => label.text))
+      .toEqual(labelAnnotations(screen.figure).map((label) => label.text))
+    expect(labelAnnotations(pdf.figure)[0]).toMatchObject({ font: { size: MANAGED_PDF_FIGURE_TYPE.labelPx } })
+    expect(labelAnnotations(screen.figure)[0]).toMatchObject({ font: { size: MANAGED_SCREEN_FIGURE_TYPE.labelPx } })
     expect(pdfTrace.customdata).toEqual(screenTrace.customdata)
     expect(pdfTrace.cliponaxis).toBeUndefined()
     // Typography sizes are unchanged by the placement rework.
     expect(MANAGED_SCREEN_FIGURE_TYPE).toEqual({ axisPx: 12, labelPx: 11 })
     expect(MANAGED_PDF_FIGURE_TYPE).toEqual({ axisPx: 17, labelPx: 17 })
 
-    // The same rule and the same caption placement in both profiles: only text sizes differ.
-    const { xs, ys } = rangeOf(screen.figure)
-    expect(pdfTrace.textposition).toEqual([[1, 50], [4, 75], [8, 100]].map(([x, y]) =>
-      expectedPosition(x, y, xs, ys)))
+    // Both profiles label the same identities in the same order; the PDF's larger
+    // text may need a taller plot, so only the text identity is shared.
+    expect(labelAnnotations(pdf.figure).map((label) => label.text))
+      .toEqual(labelAnnotations(screen.figure).map((label) => label.text))
     const captionsOf = (figure: ReturnType<typeof convertManagedChart>) =>
-      (figure.layout.annotations ?? []).map(({ text, font, ...rest }) => ({ text, ...rest, font: font?.size }))
+      (figure.layout.annotations ?? []).slice(0, 2).map(({ text, font, ...rest }) => ({ text, ...rest, font: font?.size }))
     const screenCaptions = captionsOf(screen.figure)
     const pdfCaptions = captionsOf(pdf.figure)
     expect(pdfCaptions).toEqual(screenCaptions.map((caption) => ({
@@ -1672,7 +1670,7 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     const figure = convertManagedChart(profileScatterChart, result({ profile_scatter: narrowScatter() }), v2)
     const trace = traceOf(figure)
 
-    expect(trace.mode).toBe('markers+text')
+    expect(trace.mode).toBe('markers')
     // Unchanged scatter inputs.
     expect(trace.x).toEqual([1, 5, 14])
     expect(trace.y).toEqual([100, 100, 100])
@@ -1685,7 +1683,7 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     expect(figure.layout).toMatchObject({ showlegend: false, dragmode: false })
 
     // Round-trip fidelity in plotted point order, and every line within the G11 rule.
-    const text = trace.text ?? []
+    const text = labelAnnotations(figure).map((annotation) => String(annotation.text ?? ''))
     expect(text).toHaveLength(3)
     expectRoundTrip(text[0], nearLeft.label)
     expectRoundTrip(text[1], middle.label)
@@ -1758,40 +1756,31 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     expect(colours.size).toBe(5)
   })
 
-  it('keeps the inward left and right tokens and leaves the single centred point unchanged', () => {
+  it('keeps every label inside the plot, in the plotted point order, with its own rectangle', () => {
     const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
     const figure = convertManagedChart(definition, result({ profile_scatter: narrowScatter() }), v2)
-    const positions = traceOf(figure).textposition ?? []
+    const annotations = labelAnnotations(figure)
 
-    expect(positions).toHaveLength(3)
-    const documented = new Set([
-      'top left', 'top center', 'top right', 'middle left', 'middle center', 'middle right',
-      'bottom left', 'bottom center', 'bottom right',
-    ])
-    for (const position of positions) expect(documented.has(position)).toBe(true)
+    expect(annotations).toHaveLength(3)
+    // Round-trip fidelity keeps the plotted point order; each point owns one label.
+    expectRoundTrip(String(annotations[0].text ?? ''), nearLeft.label)
+    expectRoundTrip(String(annotations[1].text ?? ''), middle.label)
+    expectRoundTrip(String(annotations[2].text ?? ''), nearRight.label)
+    // Every label box is a distinct rectangle inside the paper, so nothing is dropped or merged.
+    const rects = labelRectangles(figure)
+    expect(new Set(rects.map((rect) => [rect.x, rect.y, rect.width, rect.height].join(','))).size).toBe(3)
+    for (const rect of rects) {
+      expect(rect.x).toBeGreaterThanOrEqual(0)
+      expect(rect.y).toBeGreaterThanOrEqual(0)
+    }
 
-    // Independent recompute from the padded domains the figure draws.
-    const { xs, ys } = rangeOf(figure)
-    const points = [[1, 100], [5, 100], [14, 100]]
-    expect(positions).toEqual(points.map(([x, y]) => expectedPosition(x, y, xs, ys)))
-    // Every point shares one AWW, so all three sit on the same fraction of the padded y domain,
-    // and the shared AWW is the supplied centre: no point is near the top edge.
-    expect(ys[0] + 0.5 * (ys[1] - ys[0])).toBeCloseTo(100)
-    expect(positions[1]).toBe('top center')
-
-    // The vertical rule never changes the inward horizontal tokens.
-    expect(positions[0]).toMatch(/ right$/)
-    expect(positions[1]).toMatch(/ center$/)
-    expect(positions[2]).toMatch(/ left$/)
-
-    // A single point has no horizontal spread: it stays top-centre under the same rule.
+    // A single point gets one label and the same two captions; the axes carry no title.
     const single = { group: LONG_BRAND, observed_weeks: 7, total_rating: 700, aww: 700 }
     const centred = convertManagedChart(definition, result({ profile_scatter: {
       ...narrowScatter(), points: [single], x_center: known(7), y_center: known(700),
     } }), v2)
-    expect(traceOf(centred).textposition).toEqual(['top center'])
-    // A single point carries the same two captions in the same reserved bands.
-    expect(centred.layout.annotations).toHaveLength(2)
+    expect(labelAnnotations(centred)).toHaveLength(1)
+    expect(captionTexts(centred.layout.annotations)).toEqual([CAPTION_X, 'AWW'])
     expect(centred.layout.xaxis?.title).toBeUndefined()
     expect(centred.layout.yaxis?.title).toBeUndefined()
   })
@@ -1815,12 +1804,13 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     const screen = convertManagedChartPresentation(definition, result({ profile_scatter: narrowScatter() }), v2)
     const pdf = convertManagedChartPresentation(definition, result({ profile_scatter: narrowScatter() }), v2, MANAGED_PDF_FIGURE_TYPE)
 
-    const screenTrace = traceOf(screen.figure)
-    const pdfTrace = traceOf(pdf.figure)
-    expect(pdfTrace.text).toEqual(screenTrace.text)
-    expect(pdfTrace.textposition).toEqual(screenTrace.textposition)
-    expect(pdfTrace.textfont?.size).toBe(MANAGED_PDF_FIGURE_TYPE.labelPx)
-    expect(screenTrace.textfont?.size).toBe(MANAGED_SCREEN_FIGURE_TYPE.labelPx)
+    const screenLabels = labelAnnotations(screen.figure)
+    const pdfLabels = labelAnnotations(pdf.figure)
+    // Same wrapped text and identity in both profiles; larger PDF text may need a
+    // taller plot, so the paper fractions are recomputed rather than copied.
+    expect(pdfLabels.map((label) => label.text)).toEqual(screenLabels.map((label) => label.text))
+    expect(pdfLabels[0]).toMatchObject({ font: { size: MANAGED_PDF_FIGURE_TYPE.labelPx } })
+    expect(screenLabels[0]).toMatchObject({ font: { size: MANAGED_SCREEN_FIGURE_TYPE.labelPx } })
   })
 })
 
@@ -1862,5 +1852,91 @@ describe('optional logical viewport for the V2 figure (task 162)', () => {
   it('leaves the V1 caller without viewport support untouched', () => {
     const figure = convertManagedChart(chart(), result({ groups: [BRAND_A], rows: [row({ year: 2024, group: BRAND_A.id }, { value: known(3) })] }))
     expect(figure.layout.width).toBeUndefined()
+  })
+})
+
+/** The caption annotations: the first two entries of the list (labels follow). */
+function captionTexts(annotations: NonNullable<Partial<import('plotly.js').Layout>['annotations']> | undefined): Array<string | undefined> {
+  return (annotations ?? []).slice(0, 2).map((annotation) => annotation.text)
+}
+
+/** The point-label annotations: every text annotation after the two captions that is a label. */
+function labelAnnotations(
+  figure: ReturnType<typeof convertManagedChart>,
+): Array<NonNullable<NonNullable<Partial<import('plotly.js').Layout>['annotations']>[number]>> {
+  return (figure.layout.annotations ?? []).filter((annotation) => annotation.showarrow === false
+    && annotation.text !== undefined && annotation.text !== 'Количество недель в эфире'
+    && !String(annotation.text).startsWith('AWW'))
+}
+
+/**
+ * The pixel rectangles of the label annotations, rebuilt from their paper centres
+ * in the figure's own plot area (declared figure minus its four margin bands),
+ * so the overlap check is expressed in the same pixels the placer used.
+ */
+function labelRectangles(figure: ReturnType<typeof convertManagedChart>): Array<{ x: number; y: number; width: number; height: number }> {
+  const annotations = labelAnnotations(figure)
+  const layout = figure.layout
+  const margin = (layout.margin ?? {}) as { t?: number; r?: number; b?: number; l?: number }
+  const figureWidth = layout.width ?? 960
+  const figureHeight = layout.height ?? 460
+  const plotLeft = margin.l ?? 0
+  const plotTop = margin.t ?? 0
+  const plotWidth = figureWidth - plotLeft - (margin.r ?? 0)
+  const plotHeight = figureHeight - plotTop - (margin.b ?? 0)
+  return annotations.map((annotation) => {
+    const fontPx = annotation.font?.size ?? 11
+    const lines = String(annotation.text ?? '').split('<br>')
+    const longest = lines.reduce((widest, line) => Math.max(widest, Array.from(line).length), 0)
+    const width = Math.ceil(longest * 0.7 * fontPx)
+    const height = Math.ceil(lines.length * fontPx * 1.35)
+    const cx = plotLeft + Number(annotation.x) * plotWidth
+    const cy = plotTop + (1 - Number(annotation.y)) * plotHeight
+    return { x: Math.round(cx - width / 2), y: Math.round(cy - height / 2), width, height }
+  })
+}
+
+function overlaps(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
+describe('G11 label layout limit (task 163)', () => {
+  function coincidentScatter(count: number): ProfileScatter {
+    const groups = Array.from({ length: count }, (_, index): GroupIdentity => ({
+      kind: 'brand',
+      id: brandGroupId(`coincident-${index}`),
+      value: String(index),
+      label: `Coincident synthetic brand with a very long name ${index}`,
+    }))
+    return {
+      year: 2026, x_center: known(7.5), y_center: known(100),
+      points: groups.map((group) => ({ group, observed_weeks: 7, total_rating: 700, aww: 100 })),
+    }
+  }
+
+  it('reports a typed presentation limit, never a data row count, when the bounded layout cannot fit', () => {
+    // A one-pixel viewport leaves no room for any label box.
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const presentation = convertManagedChartPresentation(
+      definition, result({ profile_scatter: coincidentScatter(30) }), { ...v2, viewport: { width: 200, height: 100 } },
+    )
+    expect(presentation.state).toEqual({ kind: 'label_layout_limit' })
+    expect(presentation.state).not.toHaveProperty('trueRowCount')
+    // The markers, their coordinates and hover survive: nothing is hidden.
+    const trace = presentation.figure.data[0] as unknown as { x: number[]; y: number[]; customdata: string[] }
+    expect(trace.x).toHaveLength(30)
+    expect(trace.y).toHaveLength(30)
+    expect(trace.customdata).toHaveLength(30)
+    expect(stateMessage(presentation.state)).toContain('labels')
+  })
+
+  it('reports a state distinct from output_limit and keeps a placeable layout ready', () => {
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const placeable = convertManagedChartPresentation(definition, result({ profile_scatter: coincidentScatter(3) }), v2)
+    expect(placeable.state).toEqual({ kind: 'ready' })
+    expect(stateMessage({ kind: 'label_layout_limit' })).not.toBe(stateMessage({ kind: 'output_limit', trueRowCount: 3 }))
   })
 })

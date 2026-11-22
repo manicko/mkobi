@@ -88,6 +88,12 @@ export interface ManagedChartFigure {
   data: Data[]
   layout: Partial<Layout>
   config: Partial<Config>
+  /**
+   * A presentation-only note the adapter reads back (task 163): set when a
+   * bounded label layout could not place every full identity. It never carries
+   * data and is never serialized into an export snapshot.
+   */
+  presentationLimit?: 'label_layout_limit'
 }
 
 /**
@@ -111,6 +117,9 @@ export type ManagedChartPresentationState =
   | { kind: 'profile_empty_market' }
   | { kind: 'profile_year_unresolved' }
   | { kind: 'profile_range_unavailable' }
+  // A bounded label layout could not fit every full identity (task 163). It is a
+  // presentation limit of the figure, never a data/output limit or missing data.
+  | { kind: 'label_layout_limit' }
   | { kind: 'unavailable'; reason: DashboardQueryValueReason | null }
   | { kind: 'output_limit'; trueRowCount: number }
 
@@ -314,6 +323,8 @@ export function stateMessage(state: ManagedChartPresentationState): string {
       return 'No structure year is available in this selection'
     case 'profile_range_unavailable':
       return 'Unavailable: the scatter values exceed the supported display range'
+    case 'label_layout_limit':
+      return 'All point labels cannot be placed without overlap at this size. Every identity is still available on hover; widen the chart to read them.'
     case 'unavailable':
       return state.reason
         ? `Unavailable: ${UNAVAILABLE_REASON_TEXT[state.reason]}`
@@ -1143,11 +1154,17 @@ export function convertManagedChartPresentation(
 ): ManagedChartPresentation {
   if (v2) {
     const state = classifyManagedChart(result, chart)
+    const figure = isManagedChartDrawable(state)
+      ? convertManagedV2Figure(chart, result, v2, v2FigureType ?? MANAGED_SCREEN_FIGURE_TYPE)
+      : stateFigure(chart, state)
+    // A bounded label layout that could not place every identity is reported here,
+    // beside the figure, without changing the data state or inventing a row count.
+    const reported: ManagedChartPresentationState = figure.presentationLimit === 'label_layout_limit'
+      ? { kind: 'label_layout_limit' }
+      : state
     return {
-      state,
-      figure: isManagedChartDrawable(state)
-        ? convertManagedV2Figure(chart, result, v2, v2FigureType ?? MANAGED_SCREEN_FIGURE_TYPE)
-        : stateFigure(chart, state),
+      state: reported,
+      figure,
       notes: state.kind === 'output_limit' ? [] : comparableWindowNotes(result),
     }
   }
