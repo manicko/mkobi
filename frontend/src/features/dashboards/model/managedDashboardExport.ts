@@ -47,7 +47,7 @@ import {
   isManagedChartDrawable,
   type ManagedChartFigure,
 } from '../ui/charts/managedChartConversion'
-import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography } from '../ui/charts/managedChartFigureType'
+import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography, type ManagedFigureViewport } from '../ui/charts/managedChartFigureType'
 import type { ChartPaletteId, ManagedV2FigureInput } from '../ui/charts/managedChartPalette'
 import { MANAGED_PDF_PAGE, managedFigurePlacedLabelPt } from './managedDashboardPdfPlan'
 import type { ManagedExportCaptureTarget } from './managedDashboardExportSnapshot'
@@ -682,7 +682,7 @@ function figureFor(
   paletteId: ChartPaletteId,
   dimensionMode: DashboardQueryDimensionMode,
   figureType: ManagedFigureTypography,
-  viewport: ManagedExportViewport,
+  viewport: ManagedExportViewport | ManagedFigureViewport,
   captions: ManagedExportControlInput['captions'],
 ): ManagedChartFigure | null {
   const result: ChartResult | undefined = snapshot.results[position.chartId]
@@ -986,7 +986,12 @@ async function runPdf(context: JobContext): Promise<ManagedExportCommandResult> 
   for (const [figureIndex, position] of positions.entries()) {
     const stopped = boundary(context, { stage: 'render', figureIndex })
     if (stopped) return stopped
-    const figure = figureFor(
+    // A content plan carries each chart's discovered geometry and the figure
+    // compiled at it (task 162 repair): consume both, so a render can never fall
+    // back to the caller's uniform frame. A fixed caller has no plan and keeps
+    // compiling at its own viewport.
+    const planned = context.planned?.charts.find((chart) => chart.chartId === position.chartId)
+    const figure = planned?.figure ?? figureFor(
       context.binding, context.snapshot, position, context.paletteId, context.dimensionMode, figureTypeFor(context.kind), context.input.viewport,
       context.input.captions,
     )
@@ -1086,13 +1091,13 @@ function planForInput(
     recompute: (width) => {
       let labelsFit = true
       // Compile each chart at the candidate WIDTH on its own; its own layout
-      // height (label/legend growth included) is the content height, and the
-      // second pass recompiles against that settled height (G-4). No viewport
-      // height is ever stubbed in.
+      // height (label/legend growth included) is the content height (G-4). The
+      // discovery pass is a `content` viewport, so no caller height can hide that
+      // growth, and the second pass pins the settled frame for the render.
       const charts = positions.map((position) => {
         const first = figureFor(
           input.capture.binding, snapshot, position, snapshot.metadata.palette_id,
-          snapshot.metadata.dimension_mode, figureType, { width, height: input.viewport.height }, input.captions,
+          snapshot.metadata.dimension_mode, figureType, { width, sizing: 'content' }, input.captions,
         )
         const settled = Math.max(1, Math.round(first?.layout.height ?? input.viewport.height))
         const figure = figureFor(

@@ -911,3 +911,24 @@ async function completePdfRunBeforeEncode(h: Harness): Promise<void> {
   for (let attempt = 0; attempt < 500 && h.encodeDeferreds.length === 0; attempt += 1) await flush(1)
   if (h.encodeDeferreds.length === 0) throw new Error('timed out waiting for the encoder')
 }
+
+
+describe('content export settles real heights, not one uniform frame (task 162 repair)', () => {
+  it('gives each PDF render its own discovered height and never a uniform one', async () => {
+    const h = harness()
+    const commands = createManagedExportCommands(h.ports)
+    const run = commands.exportManagedDashboardPdf(pdfInput({ sizing: 'content', viewport: { width: 1600, height: 650 } }))
+    await completePdfRun(h, run)
+
+    // Every render carries the plan's height, which is the figure's own content
+    // height (G-4), not the caller's uniform 650.
+    for (const request of h.renders) {
+      expect(request.height).toBe(request.figure.layout.height)
+      expect(request.width).toBe(request.figure.layout.width)
+    }
+    // The fixture spans several chart families with different content heights, so
+    // a uniform 650 settlement would collapse them all into one value.
+    const heights = new Set(h.renders.map((request) => request.height))
+    expect(heights.size).toBeGreaterThan(1)
+  }, 30_000)
+})

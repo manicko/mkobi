@@ -44,6 +44,23 @@ export const MANAGED_SCREEN_FIGURE_TYPE: ManagedFigureTypography = Object.freeze
 export const MANAGED_PDF_FIGURE_TYPE: ManagedFigureTypography = Object.freeze({ axisPx: 17, labelPx: 17 })
 
 /**
+ * How a caller's viewport is to be read (task 162 repair).
+ *
+ * - `fixed` (the default, and the meaning of a bare `{ width, height }`): the
+ *   caller authors an exact final frame. Both dimensions are pinned
+ *   byte-identically, which is what a settled export frame and a measured host
+ *   need.
+ * - `content`: intrinsic content-size discovery. The caller supplies the
+ *   candidate WIDTH only (no height); the builder computes the height the content
+ *   actually needs — legend reservation, top bands, displaced G11 labels — so a
+ *   later frame can be settled from a real measurement instead of a guess.
+ *
+ * The two meanings are never inferred from a missing height alone: an explicit
+ * discriminator keeps a legacy `{ width, height }` a fixed frame.
+ */
+export type ManagedFigureSizing = 'fixed' | 'content'
+
+/**
  * A logical (CSS-pixel) render viewport: the actual content width a host gives
  * the plot and the logical figure height it draws into.
  *
@@ -54,8 +71,18 @@ export const MANAGED_PDF_FIGURE_TYPE: ManagedFigureTypography = Object.freeze({ 
  * scale an exporter applies is applied on top of these logical pixels.
  */
 export interface ManagedFigureViewport {
-  /** The measured content width, in logical CSS pixels. */
+  /** The measured content width, in logical CSS pixels. Always authoritative. */
   readonly width: number
-  /** The logical figure height, in logical CSS pixels. */
-  readonly height: number
+  /**
+   * The exact logical figure height, in logical CSS pixels.
+   *
+   * Required for a `fixed` viewport; omitted for a `content` viewport, which must
+   * discover its own height.
+   */
+  readonly height?: number
+  /**
+   * Whether the viewport is an exact frame (`fixed`, default) or a content-size
+   * request (`content`). See {@link ManagedFigureSizing}.
+   */
+  readonly sizing?: ManagedFigureSizing
 }

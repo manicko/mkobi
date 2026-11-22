@@ -93,19 +93,35 @@ const hiddenValueAxis = { visible: false, showgrid: false, zeroline: false } as 
 const DEFAULT_LABEL_WIDTH = 25
 
 /**
- * The measured logical viewport for the figure, or `null` when the host did not
- * supply one (a legacy caller) or supplied a non-positive/non-finite size.
+ * The caller's logical viewport as a figure frame, or `null`.
  *
- * The adapter already filters zero-size observations; this guard keeps a direct
- * caller honest too, and a filtered viewport leaves the figure exactly as it was
- * before the field existed.
+ * A `fixed` viewport is an exact frame: its width and (required) height are both
+ * pinned. A `content` viewport is a size request: only the width is authoritative
+ * and `height` is `null`, so each figure keeps its own computed content height.
+ * A non-positive or non-finite width, or a `fixed` viewport without a valid
+ * height, is ignored entirely — the figure stays exactly as it was.
  */
-function validViewport(input: ManagedV2FigureInput): { width: number; height: number } | null {
+function validViewport(input: ManagedV2FigureInput): { width: number; height: number | null } | null {
   const viewport = input.viewport
   if (!viewport) return null
-  const { width, height } = viewport
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null
+  const { width, height, sizing } = viewport
+  if (!Number.isFinite(width) || width <= 0) return null
+  if (sizing === 'content') return { width: Math.round(width), height: null }
+  if (height === undefined || !Number.isFinite(height) || height <= 0) return null
   return { width: Math.round(width), height: Math.round(height) }
+}
+
+/**
+ * The frame dimensions a caller's viewport pins, never an inferred default.
+ *
+ * The width is honoured in both modes. The height is pinned only for a `fixed`
+ * viewport; a `content` viewport leaves it absent so the layout's own computed
+ * height survives the spread.
+ */
+function viewportFrame(input?: ManagedV2FigureInput): { width?: number; height?: number } {
+  const viewport = input ? validViewport(input) : null
+  if (viewport === null) return {}
+  return { width: viewport.width, ...(viewport.height === null ? {} : { height: viewport.height }) }
 }
 
 /** The figure builder shared by the screen, the PNG and the PDF paths. */
@@ -128,9 +144,10 @@ function figure(
       font: { ...theme.plotFont }, paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
       ...theme.uniformLabels,
       ...layout,
-      // A measured logical viewport is authoritative for both dimensions
-      // (task 162): the host's content width and the declared figure height.
-      ...(input ? validViewport(input) ?? {} : {}),
+      // The caller's viewport is authoritative for the WIDTH it measured. Its
+      // height is pinned only when the caller authored an exact frame (task 162
+      // repair): a content request leaves the computed content height intact.
+      ...(input ? viewportFrame(input) : {}),
     },
     config: { responsive: true, displayModeBar: 'hover' },
   }
@@ -962,6 +979,8 @@ const G11_MIN_GROWTH_CEILING_PX = 2400
 function scatterPlotFrame(input: ManagedV2FigureInput): ScatterPlotFrame {
   const viewport = validViewport(input)
   const width = viewport?.width ?? MANAGED_SCATTER_DEFAULT_WIDTH_PX
+  // A content request has no height to start from: the placement begins at the
+  // figure's own declared height and grows it (`scatterHeight`) as needed.
   const figureHeight = viewport?.height ?? SCATTER_HEIGHT_PX
   const plot: ScatterLabelPlot = {
     x: SCATTER_LEFT_BAND_PX,
@@ -1062,7 +1081,13 @@ function scatterHeight(labels: readonly PlacedScatterLabel[], frame: ScatterPlot
   return Math.max(SCATTER_HEIGHT_PX, Math.ceil(lowest + SCATTER_BOTTOM_BAND_PX))
 }
 
-/** The tallest logical figure the G11 placement may grow to. */
+/**
+ * The tallest logical figure the G11 placement may grow to.
+ *
+ * A fixed frame uses its own height (never below the declared default); a
+ * content request starts from the declared default, because its height is being
+ * discovered. The technical ceiling bounds the search either way.
+ */
 function viewportCeiling(input: ManagedV2FigureInput, fallback: number): number {
   return Math.max(validViewport(input)?.height ?? fallback, G11_MIN_GROWTH_CEILING_PX)
 }

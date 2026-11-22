@@ -116,3 +116,142 @@ implementation_evidence:
       produces an empty/zero-size figure, and that unmounting leaves no observer.
     - Export a PNG/PDF and confirm the planned logical width/height is what the
       render port receives before the ×2 scale.
+
+codex_batch_review:
+  date: '2026-11-22'
+  revision: b74397e0
+  verdict: reopened
+  report: .ai/plans/codex/60-dashboard-design-batch-review.md
+  evidence_directory: .ai/tmp/codex-design-b74397e0
+  verification_scope: Production React/Plotly over captured public API replay, real download checks and public
+    callable probes; not fresh live API/calculation acceptance.
+  failed_criteria:
+  - The final validViewport spread overwrites required content height with caller height. Actual content export
+    recompiles all eleven figures to the same 1600x650 frame.
+  revision_instructions:
+  - Distinguish measured/final render-frame input from intrinsic content-size discovery at the existing compiler
+    boundary. Content mode must discover required height for candidate width before settling the final frame;
+    never unconditionally erase computed content height.
+  - Preserve exact explicit dimensions for omitted/fixed export callers. Keep viewport input separate from
+    analytical state and serialized snapshots; retain zero/nonfinite/dedupe/unmount observer protections.
+  required_evidence:
+  - Use the real converter and public command seam with several different intrinsic chart heights. Prove content
+    heights grow with legends/labels and equal the final render request, while fixed callers keep exact dimensions.
+  - Retain lifecycle and zero-query resize checks. Codex replays production resize before consuming the repaired
+    label solver.
+  implementation_owner: DeepSeek V4.1 Flash
+  authorized_companion_files:
+  - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+  - frontend/src/features/dashboards/ui/charts/managedChartConversion.ts
+  - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+  next_action: ready
+
+repair_evidence:
+  date: '2026-11-22'
+  baseline_revision: b903b5e1
+  executor: DeepSeek V4.1 Flash
+  review_consumed:
+    - .ai/plans/codex/60-dashboard-design-batch-review.md (162 Reopened)
+    - .ai/tmp/audit-162-165-repair.md (section 1, HIGH)
+    - .ai/plans/codex/59-dashboard-design-batch.md (Reopened repair batch, R3 R162)
+  failure: >-
+    figure() spread `...validViewport(input)` LAST in the layout literal, and
+    validViewport required both width and height, so every caller height
+    unconditionally overwrote the computed content height
+    (rightLegendHeight / topLegendMargin / scatterHeight). The export compiler
+    therefore settled all eleven PDF figures at 1600 x 650 and concealed real
+    content growth.
+  representation: |
+    A typed discriminator on the existing viewport, not a second input:
+
+      export type ManagedFigureSizing = 'fixed' | 'content'
+
+      export interface ManagedFigureViewport {
+        readonly width: number
+        readonly height?: number                       // required for `fixed`
+        readonly sizing?: ManagedFigureSizing          // default 'fixed'
+      }
+
+    The meaning is never inferred from a missing height alone: a legacy
+    `{ width, height }` (and the ResizeObserver measurement) stays a fixed
+    frame. `content` is the explicit intrinsic-discovery request.
+  content_vs_frame: |
+    managedChartV2Figure.ts:
+      validViewport -> { width, height: number | null }
+        - non-finite/non-positive width: rejected (unchanged figure)
+        - `content`: width rounded, height = null
+        - `fixed`: width and (required, finite, positive) height rounded;
+          a fixed viewport without a valid height is rejected
+      viewportFrame -> { width } always, { height } only when it is not null
+      figure() spreads viewportFrame last, so a content request keeps the
+      computed content height while a fixed caller is pinned byte-identically.
+      The G11 scatter path reads height from validViewport: a content request
+      starts at the declared default and grows via scatterHeight; a fixed
+      frame keeps its own height (and its growth ceiling).
+
+    managedDashboardExport.ts:
+      - planForInput `recompute` discovery pass now compiles with
+        { width, sizing: 'content' }, so the discovered layout.height is the real
+        content height; the second pass pins { width, height: settled } for the
+        render (G-4).
+      - runPdf consumes the plan: `planned?.figure` is rendered directly and the
+        render viewport is the plan's per-chart geometry, never
+        `context.input.viewport`. A fixed/omitted caller has no plan and keeps
+        today's exact-viewport behaviour byte-for-byte.
+      - figureFor's viewport parameter widened to
+        `ManagedExportViewport | ManagedFigureViewport`.
+
+    Preserved: viewport independence from analytical state, filters, palette,
+    query key and serialized snapshots (nothing serialized changes); the adapter
+    and its lifecycle protections are untouched (ManagedChartRenderer.tsx has no
+    diff) — zero/non-finite ignored, dedupe, disconnect, zero API.
+  files:
+    - frontend/src/features/dashboards/ui/charts/managedChartFigureType.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/model/managedDashboardExport.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    - frontend/src/features/dashboards/model/managedDashboardExport.test.ts
+  pre_fix_failure: |
+    The new cases were written and run against the unchanged code:
+      - managedChartConversion.test.ts "grows the content height with the legend
+        and never uses one uniform height" ->
+        `AssertionError: expected undefined to be 1600` — the content request had
+        no width at all, because a viewport without a height was rejected
+        wholesale.
+      - managedDashboardExport.test.ts "gives each PDF render its own discovered
+        height and never a uniform one" ->
+        `AssertionError: expected 1 to be greater than 1` — every one of the
+        eleven renders carried the same height (a single value in the Set), i.e.
+        the uniform settlement the review observed.
+    A probe of the dense G11 fixture showed the discovery pass returning the
+    2400 px growth ceiling for an unrelated reason (the height was pinned, the
+    scatter could not grow, and viewportCeiling used the caller height), which is
+    why the final scatter case uses a fixed 700 px frame that differs from every
+    builder default.
+    Result at that point: 2 failed / 145 passed across the two suites.
+  self_inflicted_notes: |
+    - The first content-mode test pass used `mode: 'content'` instead of the
+      declared `sizing: 'content'`; the TypeScript key is right but the runtime
+      object silently ignored it, which surfaced as a missing width. Corrected
+      to `sizing` in both cases.
+    - The export render path independently ignored the plan (it compiled with
+      `context.input.viewport`), so even with the builder fixed the seam still
+      settled uniformly; runPdf now consumes `planned.figure`.
+    - Two temporary probe assertions used to read the real numbers were removed
+      and replaced with the final assertions.
+  results:
+    conversion_suite: 103 tests passed (4 new content-mode cases)
+    export_suite: 44 tests passed (1 new seam case)
+    dashboards_scope: 40 files, 893 tests passed
+    full_suite: npm --prefix frontend run test -> 82 files, 1484 tests passed
+    lint: npm --prefix frontend run lint -> eslint . -> no errors, no warnings
+    build: npm --prefix frontend run build -> tsc -b && vite build -> built in 5.08s
+  codex_owned_visual_acceptance:
+    - >-
+      NOT produced and NOT claimed here. Required: replay a production resize
+      (confirm the measured viewport still pins width only, zero XHR, no observer
+      after unmount), then run a real content PDF export and confirm the eleven
+      charts render at their own discovered heights (not one uniform frame) with
+      complete labels in the produced PDF. A layout.height/Set-size assertion is
+      explicitly not visual acceptance.
+

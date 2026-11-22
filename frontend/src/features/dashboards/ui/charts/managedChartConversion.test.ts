@@ -2464,3 +2464,91 @@ describe('G11 Y caption is centred in its left band (task 161 repair)', () => {
     expect(verticalCentre(yCaption, plot)).toBeCloseTo(plot.top + plot.height / 2, 6)
   })
 })
+
+
+/**
+ * Task 162 repair: intrinsic content heights must survive a caller's viewport.
+ *
+ * A content-mode caller supplies the candidate WIDTH only; the builder computes
+ * the required height (legends, labels and top bands included). A fixed caller
+ * supplies both dimensions and keeps them byte-identically. The pre-fix code
+ * spread the whole viewport last, so the caller's height always won and every
+ * content chart settled at the same uniform height.
+ */
+describe('content heights are discovered, never overwritten (task 162 repair)', () => {
+  function segments(groups: readonly GroupIdentity[], count: number): ChartResult {
+    const names = Array.from({ length: count }, (_, index) => `Segment number ${index + 1} with a long readable name`)
+    return result({
+      groups: [...groups],
+      rows: groups.flatMap((group) => names.map((segment, index) => row(
+        { group: group.id, segment }, { value: known(index + 1), share: known(index + 1) },
+      ))),
+    })
+  }
+
+  const profileChart = chart({
+    kind: 'stacked_bar', orientation: 'v', period: 'profile_year', denominator: 'display_group',
+    segment_field: 'ad_type', segment_labels: 'percent',
+  })
+  const profileSegments = (count: number) =>
+    convertManagedChart(profileChart, segments([BRAND_A, BRAND_B], count), {
+      ...v2, viewport: { width: 1600, sizing: 'content' },
+    })
+
+  it('grows the content height with the legend and never uses one uniform height', () => {
+    const few = profileSegments(2)
+    const many = profileSegments(9)
+
+    // The width is the caller's candidate width in both cases.
+    expect(few.layout.width).toBe(1600)
+    expect(many.layout.width).toBe(1600)
+    // More wrapped legend lines need a taller figure, so the two heights differ.
+    expect(many.layout.height!).toBeGreaterThan(few.layout.height!)
+  })
+
+  it('discovers the height a settled fixed frame then reproduces exactly', () => {
+    const height = profileSegments(9).layout.height!
+    const pinned = convertManagedChart(profileChart, segments([BRAND_A, BRAND_B], 9), {
+      ...v2, viewport: { width: 1600, height },
+    })
+    // The export compiler settles the frame from this height; pinning it back
+    // must reproduce the same figure, and a different pin is still respected.
+    expect(pinned.layout.width).toBe(1600)
+    expect(pinned.layout.height).toBe(height)
+    expect(convertManagedChart(profileChart, segments([BRAND_A, BRAND_B], 9), {
+      ...v2, viewport: { width: 1600, height: height - 40 },
+    }).layout.height).toBe(height - 40)
+  })
+
+  it('keeps a fixed caller exactly 960 x 540', () => {
+    const figure = convertManagedChart(profileChart, segments([BRAND_A, BRAND_B], 9), {
+      ...v2, viewport: { width: 960, height: 540 },
+    })
+    expect(figure.layout.width).toBe(960)
+    expect(figure.layout.height).toBe(540)
+  })
+
+  it('discovers a taller G11 scatter height in content mode', () => {
+    // A dense, coincident scatter needs displaced labels and therefore a taller
+    // figure; a supplied height would erase that growth.
+    const groups = Array.from({ length: 12 }, (_, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId(`p${index}`), value: `p${index}`,
+      label: `Синтетический бренд с длинным названием ${index}`,
+    }))
+    const scatter = {
+      year: 2025, x_center: known(7.5), y_center: known(100),
+      points: groups.map((group) => ({ group, observed_weeks: 7, total_rating: 700, aww: 100 })),
+    }
+    const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+    const fixed = convertManagedChart(definition, result({ profile_scatter: scatter }), {
+      ...v2, viewport: { width: 1600, height: 700 },
+    })
+    expect(fixed.layout.height).toBe(700)
+    const content = convertManagedChart(definition, result({ profile_scatter: scatter }), {
+      ...v2, viewport: { width: 1600, sizing: 'content' },
+    })
+    // The figure is not pinned to a caller height: it is its own content height.
+    expect(content.layout.height!).not.toBe(700)
+    expect(content.layout.height!).toBeGreaterThan(0)
+  })
+})
