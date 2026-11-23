@@ -664,12 +664,13 @@ describe('ManagedChartRenderer — G01 supplied segment and total labels', () =>
 
     expect(figure.layout.xaxis).toMatchObject({ categoryorder: 'array', categoryarray: ['2025', '2026'] })
     expect(figure.data[0]).toMatchObject({
+      // The plotted marks keep full precision: only the drawn label text is a whole number.
       x: ['2025', '2026'], y: [560.7500000000025, 0],
-      text: ['560.75', '0'], customdata: ['560.7500000000025', '0'],
+      text: ['561', '0'], customdata: ['560.7500000000025', '0'],
     })
     expect(figure.layout.annotations).toMatchObject([
       { x: 1, yref: 'paper', text: 'Total unavailable: no data observed' },
-      { x: 0, y: 999.5000000000025, text: '999.5', hovertext: '999.5000000000025' },
+      { x: 0, y: 999.5000000000025, text: '1000', hovertext: '999.5000000000025' },
     ])
   })
 
@@ -1358,8 +1359,8 @@ describe('paired frame geometry follows the measured card width (task 160 rechec
     const bars = (plotProps.last?.data ?? []) as Array<{ x?: number[] }>
     expect(bars.map((trace) => trace.x)).toEqual([[100, 100], [300, 300]])
     expect(plotProps.last?.layout.annotations).toMatchObject([
-      { x: 1.025, xref: 'paper', xanchor: 'left', text: 'Av 17.5 s' },
-      { x: 1.025, xref: 'paper', xanchor: 'left', text: 'Av 17.5 s' },
+      { x: 1.025, xref: 'paper', xanchor: 'left', text: 'Av 18 s' },
+      { x: 1.025, xref: 'paper', xanchor: 'left', text: 'Av 18 s' },
     ])
   })
 

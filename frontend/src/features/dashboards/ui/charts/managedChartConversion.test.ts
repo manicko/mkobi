@@ -135,7 +135,8 @@ describe('group colors', () => {
 describe('percent helpers', () => {
   it('converts a share fraction to percent for display only', () => {
     expect(toPercent(2 / 7)).toBeCloseTo(28.571, 3)
-    expect(formatPercent(0.5)).toBe('50.0%')
+    // The displayed percentage is whole points; the conversion itself keeps its precision.
+    expect(formatPercent(0.5)).toBe('50%')
   })
 })
 
@@ -161,9 +162,9 @@ describe('annual absolute stacks (G01)', () => {
   })
 
   it.each([
-    [560.7500000000025, '560.75'],
-    [1.23456789e-12, '1.23457e-12'],
-    [1.23456789e25, '1.23457e+25'],
+    [560.7500000000025, '561'],
+    [1.23456789e-12, '0'],
+    [1.44e25, '14399999999999999328911360'],
     [0, '0'],
   ])('bounds visible absolute labels for %s while preserving raw marks and hover precision', (value, label) => {
     const figure = convertManagedChart(chart({ show_totals: true }), result({
@@ -343,7 +344,7 @@ describe('weekly stacked bars with a prior line (G04)', () => {
       ],
       comparisons: [{ key: { iso_year: 2025, iso_week: 1, group: BRAND_A.id }, values: { prior: { value: null, reason: 'no_prior_data' } } }],
     }))
-    expect(figure.data[0]).toMatchObject({ y: [8, 0], text: ['12.5%', '0.0%'] })
+    expect(figure.data[0]).toMatchObject({ y: [8, 0], text: ['13%', '0%'] })
     expect(figure.layout.xaxis).toMatchObject({ categoryorder: 'array', categoryarray: ['2025-W01', '2026-W01'] })
     expect(figure.layout.annotations).toHaveLength(2)
     expect(figure.layout.annotations).toMatchObject([{ x: 1, y: 0, text: '0' }, { x: 0, y: 319, text: '319' }])
@@ -402,7 +403,7 @@ describe('profile duration stack (G05)', () => {
       { key: 'different-key', kind: 'duration_average', dimensions: { group: BRAND_A.id }, value: { value: 0, reason: null } },
       { key: BRAND_A.id, kind: 'stack_total', dimensions: { year: 2024 }, value: { value: 999, reason: null } },
     ] })
-    expect(convertManagedChart(definition, fixture).data[0]).toMatchObject({ y: ['A (Av 0.0 s)'], text: ['7'] })
+    expect(convertManagedChart(definition, fixture).data[0]).toMatchObject({ y: ['A (Av 0 s)'], text: ['7'] })
     expect(convertManagedChart({ ...definition, show_duration_average: false }, fixture).data[0]).toMatchObject({ y: ['A'] })
   })
 
@@ -432,13 +433,13 @@ describe('profile duration stack (G05)', () => {
     expect(first.orientation).toBe('h')
     expect(first.name).toBe('10')
     expect(first.x).toEqual([100])
-    expect(first.text).toEqual(['25.0%'])
+    expect(first.text).toEqual(['25%'])
     // The Av annotation is the supplied family result with a seconds suffix.
     expect((figure.layout.yaxis as { type?: string }).type).toBe('category')
     const second = figure.data[1] as { name: string; x: number[]; text: string[] }
     expect(second.name).toBe('20')
     expect(second.x).toEqual([300])
-    expect(second.text).toEqual(['75.0%'])
+    expect(second.text).toEqual(['75%'])
   })
 
   it('preserves numeric duration order and a real zero length', () => {
@@ -484,7 +485,7 @@ describe('profile duration stack (G05)', () => {
         annotations: [{ key: BRAND_A.id, kind: 'duration_average', dimensions: { group: BRAND_A.id }, value: { value: 17.5, reason: null } }],
       }),
     )
-    expect((figure.data[0] as { y: string[] }).y).toEqual(['A (Av 17.5 s)'])
+    expect((figure.data[0] as { y: string[] }).y).toEqual(['A (Av 18 s)'])
   })
 })
 
@@ -813,13 +814,13 @@ describe('marked sparse chart figures', () => {
     })
     const figure = convertManagedChart(chart({ period: 'profile_year', orientation: 'h', segment_field: 'duration_seconds', show_duration_average: true }), fixture, v2)
     expect(figure.data).toMatchObject([
-      { name: '0 s', x: [0], y: [BRAND_B.id], text: ['100.0%'] },
-      { name: '30 s', x: [93], y: [BRAND_A.id], text: ['40.0%'], customdata: ['A · 30 s<br>Value 93<br>Share 0.4'] },
+      { name: '0 s', x: [0], y: [BRAND_B.id], text: ['100%'] },
+      { name: '30 s', x: [93], y: [BRAND_A.id], text: ['40%'], customdata: ['A · 30 s<br>Value 93<br>Share 0.4'] },
     ])
     expect(figure.layout.yaxis).toMatchObject({ autorange: 'reversed', categoryarray: [BRAND_B.id, BRAND_A.id, POOLED.id] })
     expect(figure.layout.legend).toMatchObject({ orientation: 'h', yanchor: 'bottom' })
     expect(figure.layout.annotations).toMatchObject([
-      { xref: 'paper', yref: 'y', y: 1, text: 'Av 0.0 s', hovertext: '0 s' },
+      { xref: 'paper', yref: 'y', y: 1, text: 'Av 0 s', hovertext: '0 s' },
       { xref: 'paper', yref: 'y', y: 2, text: 'Av unavailable', hovertext: 'zero denominator' },
     ])
   })
@@ -836,7 +837,7 @@ describe('marked sparse chart figures', () => {
       rows: [row(key, { value: known(0), share: known(0) })],
     }), v2)
     expect(zero.state.kind).toBe('ready')
-    expect(zero.figure.data[0]).toMatchObject({ name: 'Unknown', x: [0], text: ['0.0%'] })
+    expect(zero.figure.data[0]).toMatchObject({ name: 'Unknown', x: [0], text: ['0%'] })
   })
 
   it('uses the supplied channel stack order and independently reverses its right legend', () => {
@@ -1667,7 +1668,7 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
 
     const rail = convertManagedChart(durationDefinition, durationResult(), v2)
     expect(rail.layout.annotations).toMatchObject([
-      { x: 1.025, xref: 'paper', y: 0, xanchor: 'left', text: 'Av 17.5 s' },
+      { x: 1.025, xref: 'paper', y: 0, xanchor: 'left', text: 'Av 18 s' },
     ])
     expect((rail.layout.margin as MarginContract).r).toBe(96)
   })
@@ -1714,12 +1715,12 @@ describe('narrow-screen labels — G05 duration tick (task 116)', () => {
     expect(margin.b).toBe(54)
     // The annotation rail still sits just past the plot, anchored left.
     expect(figure.layout.annotations).toMatchObject([
-      { x: 1.025, xref: 'paper', y: 0, xanchor: 'left', text: 'Av 17.5 s' },
+      { x: 1.025, xref: 'paper', y: 0, xanchor: 'left', text: 'Av 18 s' },
     ])
     // The stack, its percentage labels and the single group are unchanged.
     expect(figure.data).toMatchObject([
-      { type: 'bar', orientation: 'h', y: [LONG_BRAND.id], x: [100], text: ['25.0%'] },
-      { type: 'bar', orientation: 'h', y: [LONG_BRAND.id], x: [300], text: ['75.0%'] },
+      { type: 'bar', orientation: 'h', y: [LONG_BRAND.id], x: [100], text: ['25%'] },
+      { type: 'bar', orientation: 'h', y: [LONG_BRAND.id], x: [300], text: ['75%'] },
     ])
     expect(figure.layout.barmode).toBe('stack')
   })

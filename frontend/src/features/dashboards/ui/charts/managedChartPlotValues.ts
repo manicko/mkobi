@@ -23,16 +23,33 @@ export function toPercent(fraction: number): number {
   return fraction * 100
 }
 
+/**
+ * Round one displayed amount to a whole number.
+ *
+ * Nearest integer, ties away from zero (`Math.round` rounds a half up, so the
+ * magnitude is rounded and the sign restored), with a normalized zero so a
+ * negative fraction never renders as `-0`. Plain decimal digits, never exponent
+ * notation — `String` switches to exponent form past 1e20 — so an ordinary
+ * large amount stays readable.
+ */
+export function wholeNumber(value: number): string {
+  const rounded = Math.sign(value) * Math.round(Math.abs(value)) + 0
+  if (rounded === 0) return '0'
+  // Whole numbers are exact up to 1e20; past that the fractional part is already zero.
+  return Math.abs(rounded) < 1e21 ? String(rounded) : BigInt(rounded).toString()
+}
+
+/** A decimal share fraction as whole percentage points, the fraction converted first. */
 export function formatPercent(fraction: number): string {
-  return `${toPercent(fraction).toFixed(1)}%`
+  return `${wholeNumber(toPercent(fraction))}%`
 }
 
 export function formatDurationAverage(seconds: number): string {
-  return `Av ${seconds.toFixed(1)} s`
+  return `Av ${wholeNumber(seconds)} s`
 }
 
 export function formatAbsoluteLabel(value: number): string {
-  return String(Number(value.toPrecision(6)))
+  return wholeNumber(value)
 }
 
 /** Escape a resource-supplied label before it reaches Plotly text or hover. */

@@ -1,0 +1,159 @@
+id: '167'
+title: Round displayed chart values to whole numbers
+roadmap_milestone: DV2-3D
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+status: pending
+priority: normal
+depends_on: []
+source_reference: .ai/plans/codex/63-dashboard-geometry-and-artifact-review.md
+source_section: Latest user requirements
+description: >-
+  The user requests no decimal places in percentage or other numeric chart data
+  labels. Current shared formatters emit 33.3% and Av 20.0 s. Apply one display
+  rule across managed chart labels and exports without rounding analytical data.
+architectural_decision: >-
+  Reuse managedChartPlotValues as the shared formatting boundary. Whole-number
+  display uses nearest-integer rounding, ties away from zero, normalized zero,
+  preserved units and existing missing-value states. Format percentage points
+  after converting the fraction, never round a fraction before multiplying.
+  Retain raw trace/customdata, means, coordinates, bar lengths, totals, ratios
+  and numeric snapshot values. No backend, schema, formatter framework, package
+  or locale/settings UI is needed. Native hover can format its numeric display
+  consistently while preserving the underlying numeric fields. Axis scale/tick
+  generation is outside this data-label change; never distort ranges to integers.
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartPlotValues.ts
+    targets: [formatPercent, formatAbsoluteLabel, formatDurationAverage]
+  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.ts
+    purpose: Remove remaining explicitly decimal managed display labels only if necessary.
+  - path: frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    purpose: Shared formatter and numeric hover display wiring only if necessary.
+  - path: frontend/src/features/dashboards/ui/charts/managedChartPlotValues.test.ts
+    purpose: Focused formatter behavior; add only if the existing conversion suite cannot hold it clearly.
+  - path: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+  - path: frontend/src/features/dashboards/model/managedDashboardExport.onePlan.test.ts
+    purpose: Narrow compiler/export label assertion if needed, not an export rewrite.
+changes:
+  - >-
+    Format percentage, absolute value, total and supplied average-duration labels
+    without decimal places through the existing shared formatter. Preserve text
+    units, negative signs and unavailable/null distinctions; do not show a
+    missing measurement as zero. Avoid scientific notation introduced merely
+    by rounding an ordinary displayed amount.
+  - >-
+    Update obsolete decimal-format expectations for the explicitly changed
+    product rule. Include positive/negative half cases, zero/negative zero,
+    large values and percentage conversion. Do not relax numeric assertions.
+  - >-
+    Verify one real shared V2 figure and both typography profiles so screen,
+    content PNG and PDF receive the same whole-number text. Preserve the exact
+    API-provided group order, including descending volume and aligned pairs.
+acceptance_criteria:
+  - >-
+    Examples: fraction 0.033 -> 3%, 0.035 -> 4%, 1 -> 100%; absolute 3.3 -> 3,
+    3.5 -> 4, -3.5 -> -4; average 20.0 -> Av 20 s and 20.5 -> Av 21 s.
+    Zero never renders as -0. Null/unavailable labels retain their existing state.
+  - >-
+    Assertions prove trace numeric arrays, customdata, source averages and
+    snapshot numeric facts are unchanged, including a genuine observed zero.
+    Percentage segments may sum to 99%/101% after independent display rounding;
+    never redistribute values or change the analytical denominator to force 100%.
+  - >-
+    The shared screen/PNG/PDF compiler emits whole-number data-label text;
+    existing entity rank and pair baselines remain unchanged. Codex consumes
+    fresh production PNG/PDF artifacts when the existing geometry fixes allow it.
+  - >-
+    Run focused formatter/conversion/export tests, frontend lint and build.
+    This contributes integer-label fidelity to DV2-3D/G-PRESENTATION; it does
+    not itself close the export or final gate.
+coordination: >-
+  You are not alone. Own display formatting only; serialize any shared
+  managedChartV2Figure or conversion-test edits with 160/163. Do not revert
+  their geometry work or Codex planning/evidence files. Preserve the owned
+  .ai/tmp/codex-review-aff7b7af-20261123 inputs for follow-up validation.
+
+implementation_20261123:
+  executor: DeepSeek V4.1 Flash
+  status: complete
+  head_before: aff7b7af
+  boundary: >-
+    Only frontend/src/features/dashboards/ui/charts/managedChartPlotValues.ts changed in
+    production code. One new shared helper wholeNumber implements nearest integer, ties away
+    from zero (Math.sign * Math.round(abs)), normalized zero and plain decimal digits (BigInt
+    past 1e20, where String switches to exponent form). formatPercent multiplies the fraction
+    by 100 first and rounds the percentage points; formatDurationAverage keeps its "Av ... s"
+    unit; formatAbsoluteLabel keeps existing callers/signs/missing-value states. No trace
+    numeric array, customdata, source average, coordinate, bar length, total, ratio, snapshot
+    fact, axis range or tick generation was touched; hover text still carries the raw value.
+    No change to managedChartConversion.ts, managedChartV2Figure.ts or any export/model file.
+  changed_files:
+    - frontend/src/features/dashboards/ui/charts/managedChartPlotValues.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartPlotValues.test.ts (new)
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts (decimal display expectations only)
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx (Av/absolute display literals only)
+    - .ai/tasks/done/167-round-chart-display-labels_DONE.yaml
+  untouched_on_purpose:
+    - frontend/src/features/dashboards/model/managedDashboardPdfPlan.test.ts (pre-existing newline-only edit; left unstaged)
+    - geometry assertions, tick-rectangle/row-pitch/legend-envelope expectations (160/163)
+    - managedScatterLabels.ts and all model/export files
+  failing_then_passing:
+    red: >-
+      managedChartPlotValues.test.ts first run: 13 failed (e.g. expected '3.3%' to be '3%',
+      '3.3' to be '3', 'Av 20.0 s' to be 'Av 20 s', '1234570000' to be '1234567890' from the
+      old toPrecision(6), '-0.2' to be '0', ['84.6%','15.4%'] to be ['85%','15%']).
+    green: managedChartPlotValues.test.ts 13/13 after the single formatter change.
+    regression_witness: >-
+      First implementation used Math.round(value) directly and failed
+      expected '-3' to be '-4' and 'Av -3 s' to be 'Av -4 s', proving the
+      ties-away-from-zero requirement is exercised; fixed by rounding the magnitude.
+  acceptance_table:
+    - { case: 'formatPercent(0.033)', expected: '3%', actual: '3%' }
+    - { case: 'formatPercent(0.035)', expected: '4%', actual: '4%' }
+    - { case: 'formatPercent(1)', expected: '100%', actual: '100%' }
+    - { case: 'formatPercent(0.5)', expected: '50%', actual: '50%' }
+    - { case: 'formatPercent(0.005)', expected: '1%', actual: '1%' }
+    - { case: 'formatPercent(0.0049)', expected: '0%', actual: '0%' }
+    - { case: 'formatPercent(-0)', expected: '0%', actual: '0%' }
+    - { case: 'formatPercent(2/7)', expected: '29%', actual: '29%' }
+    - { case: 'formatAbsoluteLabel(3.3)', expected: '3', actual: '3' }
+    - { case: 'formatAbsoluteLabel(3.5)', expected: '4', actual: '4' }
+    - { case: 'formatAbsoluteLabel(-3.5)', expected: '-4', actual: '-4' }
+    - { case: 'formatAbsoluteLabel(20.5)', expected: '21', actual: '21' }
+    - { case: 'formatAbsoluteLabel(-0.2)', expected: '0', actual: '0' }
+    - { case: 'formatAbsoluteLabel(-0)', expected: '0', actual: '0' }
+    - { case: 'formatAbsoluteLabel(1234567890)', expected: '1234567890', actual: '1234567890' }
+    - { case: 'formatDurationAverage(20.0)', expected: 'Av 20 s', actual: 'Av 20 s' }
+    - { case: 'formatDurationAverage(20.5)', expected: 'Av 21 s', actual: 'Av 21 s' }
+    - { case: 'formatDurationAverage(17.5)', expected: 'Av 18 s', actual: 'Av 18 s' }
+    - { case: 'formatDurationAverage(-0.2)', expected: 'Av 0 s', actual: 'Av 0 s' }
+  analytical_data_unchanged:
+    - >-
+      A real V2 percentage stack (11/13, 2/13, and a genuine observed 0) keeps
+      x = [84.615..., 0] and customdata "B · 10<br>Value 0<br>Share 0"; the input
+      ChartResult is compared with a structuredClone and never mutated.
+    - >-
+      The observed zero stays a real 0 (Object.is(x[1], -0) is false) and draws the label
+      '0%'; its hover keeps Value 0 / Share 0.
+    - >-
+      11/13 -> 85% and 2/13 -> 15% are rounded independently while the bar lengths behind them
+      still sum to 100: no redistribution and no denominator change.
+    - >-
+      An unavailable share (zero_denominator) keeps its blank label '' and its typed reason
+      in customdata; it is never rendered as 0.
+    - >-
+      ManagedChartRenderer G01 test still asserts raw y = [560.7500000000025, 0] and
+      customdata ['560.7500000000025','0'] with annotation text now '561' / '1000'.
+  both_profiles:
+    - >-
+      convertManagedV2Figure compiled one shared V2 figure at MANAGED_SCREEN_FIGURE_TYPE
+      (12 px) and MANAGED_PDF_FIGURE_TYPE (17 px): data text, x and y are deeply equal and
+      every label matches /^\d+%$/; only textfont.size differs (labelPx 17).
+    - >-
+      Group order follows the API for both segments (aligned pairs) on the shared category
+      axis; a descending-volume fixture keeps A then B.
+  verification:
+    focused: 'npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model -> 25 files, 538 tests passed'
+    whole_frontend: 'npx vitest run -> 87 files, 1588 tests passed'
+    lint: '.\Makefile.ps1 fe-lint -> eslint clean (0 problems)'
+    build: 'npm run build -> built in 4.97s (only the pre-existing >500 kB chunk notice)'
