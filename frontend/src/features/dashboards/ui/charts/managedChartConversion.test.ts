@@ -1425,11 +1425,10 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       // Both legend-exempt families are measured by the converter, not chosen here.
       // G01's whole figure is its 772 px legend envelope plus its own 48 + 54 bands.
       expect(heights.G01).toBe(LIVE_G01_PDF_LEGEND_BAND_PX + G01_FIGURE_BANDS_PX)
-      // G11's height is task 163's compact scatter frame, measured at the source width.
-      // It is the converter's own number (611 px since the geometric ladder replaced the
-      // 1576 px stacked frame); a literal here would only be a stale tripwire.
+      // G11's height is task 163's compact scatter frame, read from the converter at the
+      // source width. The historical 1576 px stacked-frame literal was removed (task 163
+      // validator R-5/R-6): nothing produces it any more, so it pinned nothing.
       expect(heights.G11).toBe(liveG11Height(MANAGED_PDF_PLAN_SOURCE_WIDTH_PX))
-      expect(heights.G11).toBeLessThan(1576)
 
       const plan = planManagedPdfPages(denseInput(heights))
       // The real verdict for the whole eleven-family document with G11 repaired: every
@@ -1489,7 +1488,8 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       // share limit that G01's pre-repair 1040 px crossed too, not past the lone limit.
       expect(PDF_FIGURE_LABEL_PT * pairShareImagePt() / heights.G04).toBeLessThan(MANAGED_PDF_TYPE.chartLabelFloorPt)
       // G11 now clears too: at its converter height the width clamp is the binding term,
-      // so it reads 9.10 pt — above the floor. (Before task 163 it read 6.2 pt at 1576.)
+      // so it reads 9.10 pt — above the floor. (Before task 163 the 1576 px stacked frame
+      // read 6.2 pt.)
       expect(PDF_FIGURE_LABEL_PT * Math.min(WIDTH_CLAMP_RATIO, (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT) / heights.G11))
         .toBeCloseTo(EXPECTED_PT, 4)
       expect(PDF_FIGURE_LABEL_PT * Math.min(WIDTH_CLAMP_RATIO, (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT) / heights.G11))

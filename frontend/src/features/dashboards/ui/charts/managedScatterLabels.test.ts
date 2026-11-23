@@ -445,52 +445,115 @@ describe('placeScatterLabels — geometric ladder and charged generation (task 1
     expect([324, 382, 475, 624, 863, 1244, 1854, 2264].slice(0, ladder.length)).toEqual(ladder)
     expect(ladder).not.toContain(1440)
     for (let index = 1; index < ladder.length; index += 1) expect(ladder[index]).toBeGreaterThan(ladder[index - 1])
-    // The first attempt that places the fixture is a compact frame, far below the 1440
-    // stacked estimate the pre-fix ladder accepted.
+    // The first attempt that places the fixture is a compact frame.
     expect(result.height).toBeLessThanOrEqual(624)
-    // ...while the stacked-once estimate (the sum of the label heights + gaps) is
-    // demonstrably bigger than the frame the search accepted.
-    const labelBoxes = input.points.reduce((total) => total + Math.ceil(2 * 17 * 1.35) + 2, 0)
-    expect(result.height).toBeLessThan(labelBoxes)
-    expect(input.maxHeight).toBe(2264)
+    // The stacked estimate is NOT a rung: the ladder reaches 475 on geometry alone (no
+    // rung is derived from the estimate) and reports the last FAILED rung as the
+    // practical minimum, which is strictly below the accepted frame (task 163
+    // validator R-4).
+    expect(result.minimumHeight).toBeLessThan(result.height)
+    expect(ladder).not.toContain(1440)
   })
 
-  it('reaches the compact band a legal caller ceiling asks for', () => {
-    // The reviewer's witness: the same converter at a legal 550 px content ceiling
-    // places all thirty labels. The pre-fix ladder projected [324, 347, 550] and the
-    // 550 attempt could not place, so the fixture refused; the geometric sweep lands on
-    // a compact frame (444) before the ceiling.
-    const { input, heights } = pdfProfile(550)
+  it('places the automatic-ceiling fixture on the compact frame the pre-fix ladder never visits', () => {
+    // Criterion 1's discriminating witness (task 163 validator R-2). This fixture at the
+    // automatic 2264 px ceiling is where the two ladders disagree, measured on both
+    // helpers:
+    //   pre-fix  [324, 347, 1440]          -> accepted 1440
+    //   repaired [324, 382, 475, 624, ...] -> accepted 475
+    // A 550 px caller ceiling does NOT discriminate: the pre-fix helper also places there
+    // (measured: 550, 30 labels), which is why that case was removed.
+    const { input, heights } = pdfProfile(2264)
     const result = placeScatterLabels(input)
     expect(result.kind).toBe('placed')
     if (result.kind !== 'placed') return
+    const executed = heights.filter((height, index) => index === 0 || height !== heights[index - 1])
+    expect(result.height).toBe(475)
+    expect(executed).toEqual([324, 382, 475])
     expect(result.labels).toHaveLength(30)
-    expect(input.maxHeight).toBe(550)
-    expect(result.height).toBeLessThanOrEqual(550)
-    const ladder = heights.filter((height, index) => index === 0 || height !== heights[index - 1])
-    expect(ladder).toEqual([324, 370, 444])
-    expect(result.height).toBe(444)
+    // The pre-fix helper jumped straight to the 1440 estimate and never projected the
+    // compact band this frame sits in.
+    expect(executed).not.toContain(1440)
+    expect(result.height).toBeLessThan(1440)
   })
 
-  it('charges the column generation to the same per-attempt budget', () => {
-    // The reopened defect: `freeColumnsFor` swept every pixel column of the plot and
-    // tested every marker for each, and not one of those tests reached the budget. An
-    // instrumented replay on the committed helper measured 230 040 marker-band tests
-    // over the PDF shape above (38 340 pixel columns x 14 markers x 4 label sizes x 3
-    // attempts) while `stats.comparisons` reported 6 960 — more real work than two whole
-    // 100 000 allowances, reported as a few thousand.
+  it('charges the column generation: a 120-label frame refuses on the budget the pre-fix scan never spent', () => {
+    // The reopened defect, made discriminating (task 163 validator R-3, variant (b)).
+    // `freeColumnsFor` swept every pixel column and tested every marker for each with no
+    // Budget; `stats.comparisons` therefore reported only the placement while the
+    // search executed a few thousand marker-band tests per size per attempt for free.
     //
-    // With the finite cut-point columns the same shape is feasible: thirty labels
-    // placed, and the true per-attempt total — which now includes the marker tests the
-    // cut-point set performs — stays inside one allowance.
-    const { input } = pdfProfile(2264)
-    const placed = placeScatterLabels(input)
-    expect(placed.kind).toBe('placed')
-    if (placed.kind !== 'placed') return
-    expect(placed.labels).toHaveLength(30)
-    expect(placed.stats.comparisons).toBeGreaterThan(0)
-    expect(placed.stats.comparisons).toBeLessThan(LABEL_COMPARISON_LIMIT)
-    expect(placed.stats.candidatesPerLabel).toBeLessThanOrEqual(LABEL_CANDIDATE_LIMIT)
+    // One attempt (maxHeight = the start plot, so no retry can hide it) over 120 real
+    // human-named brands at the PDF shape. Measured on both helpers across four marker
+    // placements: the pre-fix helper refuses `height_ceiling` after a FEW THOUSAND
+    // comparisons (6 823 / 12 062 / 15 359 / 24 870 here), because none of its
+    // generation work is charged. The repaired helper spends the whole 100 000 allowance
+    // on the same obstacle work and refuses `comparison_budget` — the charge that the
+    // pre-fix code hid.
+    const brands = [
+      'Пятёрочка', 'Магнит', 'Дикси', 'Лента', 'Перекрёсток', 'Ашан', 'Метро', 'ВкусВилл',
+      'Азбука вкуса', 'Самокат', 'Магнит Косметик', 'Мираторг', 'Бристоль', 'Монетка', 'Яндекс Лавка',
+    ]
+    const points = Array.from({ length: 120 }, (_, index) => ({
+      key: String(index),
+      label: `${brands[index % brands.length]}${index >= brands.length ? ` ${index}` : ''}`,
+      observedWeeks: 1 + (index % 14),
+      aww: 10 + ((index * 37) % 90),
+      x: 96 + 2 + ((index * 7) % 1460),
+      y: 64 + 2 + ((index * 13) % 254),
+    }))
+    const result = placeScatterLabels({
+      points,
+      plot: { x: 96, y: 64, width: 1464, height: 324 },
+      markerSize: 16,
+      typography: { axisPx: 17, labelPx: 17 },
+      reserved: [],
+      // A single attempt: the start plot is also the ceiling.
+      maxHeight: 324,
+    })
+    expect(result.kind).toBe('presentation_limit')
+    if (result.kind !== 'presentation_limit') return
+    expect(result.reason).toBe('comparison_budget')
+    // The reported total is the true spent work, at the allowance — never clamped below
+    // it, and far above the few-thousand placement-only counts the pre-fix scan reports.
+    expect(result.stats.comparisons).toBe(LABEL_COMPARISON_LIMIT)
+    expect(result.stats.heightAttempts).toBe(1)
+    expect('labels' in result).toBe(false)
+  })
+
+  it('pins the geometric law itself: <= 8 rungs, ceiling last, the estimate is not a rung', () => {
+    // The law from research-163c §1, executed rather than re-derived: every run-length
+    // collapse of the projected heights is a ladder (the search stops at its first
+    // success, so short fixtures expose only the prefix). Over both the automatic
+    // ceiling (which stops at 475) and a frame only the ceiling can satisfy (which walks
+    // the whole ladder), the invariants hold.
+    for (const ceiling of [2264, 300, 324]) {
+      const { input, heights } = pdfProfile(ceiling)
+      const result = placeScatterLabels(input)
+      const ladder = heights.filter((height, index) => index === 0 || height !== heights[index - 1])
+      expect(ladder.length).toBeLessThanOrEqual(LABEL_HEIGHT_ATTEMPT_LIMIT)
+      for (let index = 1; index < ladder.length; index += 1) expect(ladder[index]).toBeGreaterThan(ladder[index - 1])
+      // The ladder is geometry, not the estimate: every rung is a function of the start,
+      // the ceiling and the line step, so the stacked estimate (30 two-line 46 px boxes +
+      // 2 px gaps = 1440 for this fixture) is never visited. This is the honest check the
+      // pre-fix ladder fails by construction — it PUSHED the estimate (1440 = the estimate
+      // itself, landed on from `max(last, estimate)`), which is why `minimumHeight`
+      // alone is not the witness (task 163 validator R-4).
+      expect(ladder).not.toContain(1440)
+      // A ceiling already at the start is a single rung; a ceiling the fixture cannot
+      // satisfy is the last rung of the walk.
+      if (ceiling <= 324) expect(ladder).toEqual([324])
+      else if (result.kind === 'placed') expect(ladder.at(-1)).toBe(result.height)
+      else expect(ladder.at(-1)).toBe(ceiling)
+    }
+    // The full walk to the ceiling: a 300 px frame cannot hold thirty 46 px labels, so
+    // the search visits every rung and the ceiling is the last one.
+    const { input, heights } = pdfProfile(300)
+    const result = placeScatterLabels(input)
+    expect(result.kind).toBe('presentation_limit')
+    const ladder = heights.filter((height, index) => index === 0 || height !== heights[index - 1])
+    expect(ladder).toEqual([324])
+    expect(result.stats.heightAttempts).toBe(1)
   })
 
   it('spends at most one 100000 allowance, then refuses with the typed budget limit', () => {

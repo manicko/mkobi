@@ -860,3 +860,95 @@ repair_20261123:
     the 60 tick and every label stays clear of the markers.
   - Confirm the automatic PDF G11 page now keeps 9 pt with the compact frame and that the producer
     ceiling question is resolved by its owner.
+
+  validator_fixup_20261123:
+    date: '2026-11-23'
+    input: .ai/tmp/validation-round3.md (R-2, R-3, R-4, R-5)
+    verdict: implemented
+    changed_files:
+    - frontend/src/features/dashboards/ui/charts/managedScatterLabels.test.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    - .ai/tasks/done/163-place-scatter-labels-without-collisions_DONE.yaml (this block)
+    touched_nothing_else: >-
+      No production module changed. .ai/tasks/done/160-*.yaml was not read for edit and not
+      touched (R-1 belongs to 160's owner). model/managedDashboardPdfPlan.test.ts untouched.
+    negative_control_method: >-
+      The pre-fix helper (b446bf1e) was extracted with `git show` into .ai/tmp, copied to a
+      src-rooted zzPre163Helper.ts, and exercised by a temporary zz-probe test that runs the
+      SAME witness bodies. No checkout, restore, reset or source-file write happened; the
+      committed source was never modified. All zz* files were deleted before this commit.
+    R-2:
+      resolution: replaced
+      chosen_variant: >-
+        Deleted 'reaches the compact band a legal caller ceiling asks for' (the 550 ceiling
+        case passes on the pre-fix ladder: measured PRE 550, 30 labels) and added
+        'places the automatic-ceiling fixture on the compact frame the pre-fix ladder never
+        visits' which asserts the accepted height AND the executed ladder at the automatic
+        2264 ceiling.
+      head: 'height 475, executed [324, 382, 475], 30 labels, 1440 not visited'
+      prefix_failure_messages:
+      - 'expected 1440 to be 475 // Object.is equality'
+      - 'expected [ 324, 347, 1440 ] to deeply equal [ 324, 382, 475 ]'
+    R-2_geometric_law:
+      case: 'pins the geometric law itself: <= 8 rungs, ceiling last, the estimate is not a rung'
+      asserts: >-
+        executed run-length ladders at ceilings 2264/300/324 are <= LABEL_HEIGHT_ATTEMPT_LIMIT,
+        strictly increasing, never contain the estimate 1440, and end at the accepted height or
+        the ceiling; a ceiling at the start frame is exactly [324] (the ceiling reserved last case).
+    R-3:
+      resolution: replaced
+      chosen_variant: b
+      why: >-
+        Variant (b) — HEAD refuses at exactly LABEL_COMPARISON_LIMIT with comparison_budget where
+        the pre-fix scan refused height_ceiling after a few thousand placement-only comparisons.
+        Variant (a) (a generation-inclusive count below 100000) is not reachable on a fixture
+        where PRE also places, because the cut-point generation is cheap enough to fit the same
+        allowance; the refusal is the only discriminating witness.
+      fixture: >-
+        120 real human-named brands (15 names repeated with an index suffix), PDF shape
+        (1464 x 324, 17 px), maxHeight = 324 so exactly one attempt runs.
+      head: 'presentation_limit / comparison_budget, comparisons = 100000, heightAttempts = 1, no labels'
+      prefix_failure_messages:
+      - "expected 'height_ceiling' to be 'comparison_budget' // Object.is equality"
+      - 'expected 12062 to be 100000 // Object.is equality'
+      prefix_counts_across_placements: '12062 (seed 7), 24870 (seed 31), 15359 (seed 101), 68233 (seed 17) — all height_ceiling'
+      remaining_control: >-
+        'spends at most one 100000 allowance, then refuses with the typed budget limit' is kept
+        and labelled as the charge ceiling; the new case is the discriminating one.
+    R-4:
+      resolution: fixed
+      change: >-
+        Removed the invented `ceil(2 * 17 * 1.35) + 2` label box. The cases now use the solver's
+        own output: `result.minimumHeight` (the solver's reported practical minimum, which on a
+        placement is the last failed rung) and the executed ladder, asserting the ladder never
+        contains the stacked estimate 1440. `minimumHeight` alone was checked and is NOT a
+        discriminating witness on the pre-fix helper (PRE reports 347 there), so the case asserts
+        the ladder's independence from the estimate, which PRE fails by construction.
+      prefix_failure_messages:
+      - 'expected [ 324, 347, 1440 ] to not include 1440'
+    R-5:
+      resolution: >-
+        Published here. Plan-derived verdict re-measured through the real planner on the real
+        eleven-family dense document with G11 read from the converter:
+        planManagedPdfPages -> ok = true, all eleven rows at 9.1047 pt (width-clamped
+        PDF_FIGURE_LABEL_PT * 1142.55 / 1600), no chartCodes; G11 figure height 611 px at the
+        1600 px source width (999 at 960–1200, 1380 at 800).
+      not_usable_by_164_165_until: R-1 (160 YAML dense_pdf_outcome still records the opposite verdict)
+    R-6:
+      resolution: removed
+      change: >-
+        `expect(heights.G11).toBeLessThan(1576)` deleted. Checked first: after this change no
+        production code and no test produces 1576; the only remaining mentions are historical
+        comments. The G11 height is asserted solely as `liveG11Height(...)`, read from the
+        converter, so a future ladder change re-derives it instead of tripping a stale constant.
+      superseded_constant: '1576 px was the pre-163 stacked frame; it is not a produced value any more.'
+    gates_after_fixup:
+    - command: npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model
+      status: passed
+      detail: '25 files, 555 tests (was 554; the 550 case became two cases: the discriminating witness and the geometric-law case).'
+    - command: .\Makefile.ps1 fe-lint
+      status: passed
+      detail: eslint . clean, 0 problems.
+    - command: npm run build (frontend/)
+      status: passed
+      detail: tsc -b && vite build -> built in 5.13 s.
