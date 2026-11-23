@@ -391,6 +391,144 @@ describe('placeScatterLabels — contract', () => {
 })
 
 /**
+ * Task 163 round 3 (`codex_review_aff7b7af`): the ladder, the finite column set and
+ * the honest generation count.
+ *
+ * Every expectation below was measured on the committed helper before the repair and
+ * fails there: the ladder pushed the stacked estimate right after one line of growth
+ * (324 → 347 → 1440), the free-column generation swept every pixel column uncharged,
+ * and `stats.comparisons` therefore reported a few thousand while the search really
+ * executed hundreds of thousands of marker-band tests.
+ */
+describe('placeScatterLabels — geometric ladder and charged generation (task 163 round 3)', () => {
+  /**
+   * The G11 PDF shape: the ordinary thirty-brand fixture at a 1464 px plot, the PDF
+   * profile (17 px labels), the start plot 324 px and the whole-figure 2264 px ceiling.
+   *
+   * `project` records every height the search actually projects the points into, which
+   * is the ladder as executed — not a re-derived sequence.
+   */
+  function pdfProfile(ceiling: number): { input: ScatterLabelInput; heights: number[] } {
+    const base = ordinaryThirty(1464, 324)
+    const heights: number[] = []
+    return {
+      heights,
+      input: {
+        ...base,
+        typography: { axisPx: 17, labelPx: 17 },
+        maxHeight: ceiling,
+        project: (source, height) => {
+          heights.push(height)
+          const xDomain = [0.25, 14.75] as const
+          const yDomain = [-0.6, 103.6] as const
+          return {
+            x: 96 + ((source.observedWeeks - xDomain[0]) / (xDomain[1] - xDomain[0])) * 1464,
+            y: 64 + (1 - (source.aww - yDomain[0]) / (yDomain[1] - yDomain[0])) * height,
+          }
+        },
+      },
+    }
+  }
+
+  it('sweeps the legal interval geometrically instead of jumping to the stacked estimate', () => {
+    const { input, heights } = pdfProfile(2264)
+    const result = placeScatterLabels(input)
+    expect(result.kind).toBe('placed')
+    if (result.kind !== 'placed') return
+    // The ladder as executed (each attempt projects every point once, so a run-length
+    // collapse of `heights` is the ladder itself).
+    const ladder = heights.filter((height, index) => index === 0 || height !== heights[index - 1])
+    // Start, then x1.6 steps whose first is max(2 lines, 3% of the legal interval). The
+    // search stops at the first rung that places, so the executed prefix is a PREFIX of
+    // the full ladder — and the pre-fix helper's [324, 347, 1440] is not one: it visits
+    // 1440, which this ladder never visits before the ceiling.
+    expect([324, 382, 475, 624, 863, 1244, 1854, 2264].slice(0, ladder.length)).toEqual(ladder)
+    expect(ladder).not.toContain(1440)
+    for (let index = 1; index < ladder.length; index += 1) expect(ladder[index]).toBeGreaterThan(ladder[index - 1])
+    // The first attempt that places the fixture is a compact frame, far below the 1440
+    // stacked estimate the pre-fix ladder accepted.
+    expect(result.height).toBeLessThanOrEqual(624)
+    // ...while the stacked-once estimate (the sum of the label heights + gaps) is
+    // demonstrably bigger than the frame the search accepted.
+    const labelBoxes = input.points.reduce((total) => total + Math.ceil(2 * 17 * 1.35) + 2, 0)
+    expect(result.height).toBeLessThan(labelBoxes)
+    expect(input.maxHeight).toBe(2264)
+  })
+
+  it('reaches the compact band a legal caller ceiling asks for', () => {
+    // The reviewer's witness: the same converter at a legal 550 px content ceiling
+    // places all thirty labels. The pre-fix ladder projected [324, 347, 550] and the
+    // 550 attempt could not place, so the fixture refused; the geometric sweep lands on
+    // a compact frame (444) before the ceiling.
+    const { input, heights } = pdfProfile(550)
+    const result = placeScatterLabels(input)
+    expect(result.kind).toBe('placed')
+    if (result.kind !== 'placed') return
+    expect(result.labels).toHaveLength(30)
+    expect(input.maxHeight).toBe(550)
+    expect(result.height).toBeLessThanOrEqual(550)
+    const ladder = heights.filter((height, index) => index === 0 || height !== heights[index - 1])
+    expect(ladder).toEqual([324, 370, 444])
+    expect(result.height).toBe(444)
+  })
+
+  it('charges the column generation to the same per-attempt budget', () => {
+    // The reopened defect: `freeColumnsFor` swept every pixel column of the plot and
+    // tested every marker for each, and not one of those tests reached the budget. An
+    // instrumented replay on the committed helper measured 230 040 marker-band tests
+    // over the PDF shape above (38 340 pixel columns x 14 markers x 4 label sizes x 3
+    // attempts) while `stats.comparisons` reported 6 960 — more real work than two whole
+    // 100 000 allowances, reported as a few thousand.
+    //
+    // With the finite cut-point columns the same shape is feasible: thirty labels
+    // placed, and the true per-attempt total — which now includes the marker tests the
+    // cut-point set performs — stays inside one allowance.
+    const { input } = pdfProfile(2264)
+    const placed = placeScatterLabels(input)
+    expect(placed.kind).toBe('placed')
+    if (placed.kind !== 'placed') return
+    expect(placed.labels).toHaveLength(30)
+    expect(placed.stats.comparisons).toBeGreaterThan(0)
+    expect(placed.stats.comparisons).toBeLessThan(LABEL_COMPARISON_LIMIT)
+    expect(placed.stats.candidatesPerLabel).toBeLessThanOrEqual(LABEL_CANDIDATE_LIMIT)
+  })
+
+  it('spends at most one 100000 allowance, then refuses with the typed budget limit', () => {
+    // The charge ceiling. Four hundred labels of nine distinct widths at a 1400 x 1200
+    // plot generate the cut-point columns once per width, and the placement of every
+    // label over them is real work: measured, this shape exhausts the allowance and the
+    // honest outcome is the typed `comparison_budget` stop at exactly the ceiling — the
+    // pre-fix helper would have reported a few thousand while doing the same work
+    // uncharged.
+    const rows = Array.from({ length: 400 }, (_, index) => ({
+      key: `row-${index}`,
+      label: `${'Бренд'.repeat(1 + (index % 9))} ${index}`,
+      observedWeeks: index,
+      aww: index,
+      x: 96 + 4 + ((index * 37) % 1300),
+      y: 64 + 4 + ((index * 53) % 1100),
+    }))
+    const result = placeScatterLabels({
+      points: rows,
+      plot: { x: 96, y: 64, width: 1400, height: 1200 },
+      markerSize: 16,
+      typography: { axisPx: 12, labelPx: 11 },
+      reserved: [],
+      maxHeight: 1200,
+    })
+    expect(result.stats.comparisons).toBe(LABEL_COMPARISON_LIMIT)
+    expect(result.kind).toBe('presentation_limit')
+    if (result.kind !== 'presentation_limit') return
+    expect(result.reason).toBe('comparison_budget')
+    // The refusal carries no labels and reports the work it actually did — never a
+    // clamped count and never a silent drop.
+    expect('labels' in result).toBe(false)
+    expect(result.stats.comparisons).toBe(LABEL_COMPARISON_LIMIT)
+    expect(result.stats.candidatesPerLabel).toBe(0)
+  })
+})
+
+/**
  * Task 163 repair: strict containment.
  *
  * A label rect must be strictly inside the plot and must clear every reserved

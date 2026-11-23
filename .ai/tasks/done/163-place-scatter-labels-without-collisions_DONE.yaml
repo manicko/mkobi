@@ -670,3 +670,193 @@ repair_20261124b:
     attribution_note: >-
       Task 160 edits managedChartConversion.test.ts concurrently; this fixup did not
       touch that file and did not fix or revert its hunks.
+
+codex_review_aff7b7af:
+  date: '2026-11-23'
+  revision: aff7b7af
+  verifier: Codex
+  report: .ai/plans/codex/63-dashboard-geometry-and-artifact-review.md
+  verdict: reopened
+  next_action_owner: DeepSeek V4.1 Flash
+  verified_improvements:
+  - One combined 64-candidate list.
+  - The 200 px caller ceiling is respected.
+  - All 30 real UI labels and visible leaders survive narrow and return resizes without measured label/marker
+    overlap.
+  failed_criteria:
+  - Automatic PDF G11 is 1576 px, but the same converter at a legal 550 px content ceiling places all
+    30 labels. The ladder still skips compact feasible frames and forces chart_label_floor refusal.
+  - freeColumnsFor performs uncharged marker-band checks over every pixel column. Thirty varied-width
+    labels execute 3215520 such checks across three attempts while reporting 4626 comparisons, exceeding
+    even three per-attempt budgets.
+  - The rotated Y caption intersects the native 60 tick in the small real SVG at 1920 and 390, also visible
+    in PDF page 6.
+  revision_instructions:
+  - Use small monotonically increasing geometric height steps over the legal interval, preserving at most
+    eight attempts and reserving a final attempt for the authoritative ceiling. Never jump directly from
+    one line of growth to the stacked estimate; no fixture-specific height rule.
+  - Replace the per-pixel free-column scan with a finite useful set derived from plot/marker boundaries
+    and nearby origins; cache reusable bands within the attempt. Charge obstacle checks during candidate
+    generation as well as placement to the same 100000 per-attempt budget.
+  - Keep the 64 true-total candidate budget, authoritative caller/whole-figure ceiling, exact frame reprojection,
+    native analytic data and full labels. Make statistics/comments honest about their per-attempt units;
+    do not exempt work or clamp reported counters.
+  - Place the full rotated Y caption in the outer part of the existing left band with typography-aware
+    clearance from the native tick rail. Keep the caption centred and preserve axes/centres; no parallel
+    axis or label engine.
+  required_evidence:
+  - Use the exact preserved ordinary30 fixture at PDF width 1600. Prove automatic discovery chooses a
+    compact fully labelled frame compatible with the real 9 pt page-floor check, with no synthetic G11
+    height substituted.
+  - Instrument actual geometry obstacle checks, including preprocessing, for varied-width 30-/60-point
+    fixtures. Normal fixtures must remain feasible under unchanged 64/100000/8 limits; verify honest finite
+    refusal for adversarial overload.
+  - Validate real SVG label/marker/caption/tick rectangles at 1920/1366/390 and the production PNG/PDF
+    raster. Preserve zero collisions, native hover and unchanged source coordinates.
+
+repair_20261123:
+  date: '2026-11-23'
+  executor: DeepSeek V4.1 Flash
+  head: b446bf1e
+  research: .ai/tmp/research-163c.md
+  review: .ai/plans/codex/63-dashboard-geometry-and-artifact-review.md
+  scope: codex_review_aff7b7af criteria (i) geometric ladder, (ii) finite charged columns, (iii) caption clearance.
+  verdict: implemented
+  changed_files:
+  - frontend/src/features/dashboards/ui/charts/managedScatterLabels.ts
+  - frontend/src/features/dashboards/ui/charts/managedScatterLabels.test.ts
+  - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+  - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+  - frontend/src/features/dashboards/model/managedExportRenderPlan.repair.test.ts
+  verified_in_code_before_coding: |
+    (i) The estimate jump was `push(Math.min(ceiling, max(last(), estimate)))` at HEAD, executed
+        straight after one line of growth. Measured on the committed helper (PDF shape, start 324,
+        ceiling 2264, 23 px line): the whole ladder tried was [324, 347, 1440] and the accepted
+        height was 1440. Through the real converter at content 1600 with a legal 550 ceiling the
+        pre-fix fixture refused (`label_layout_limit`, 0 labels; probe `probe163c-run.txt`).
+    (ii) freeColumnsFor swept EVERY pixel column and tested every marker for each, with no Budget
+        (HEAD lines 347-364). An instrumented copy measured 230 040 marker-band tests over the PDF
+        shape (38 340 pixel columns x 14 markers x 4 label sizes x 3 attempts; dense60: 460 080)
+        while stats.comparisons reported 6 960 (probe `probe163c-scan-run.txt`).
+    (iii) The caption was `xshift: -SCATTER_CAPTION_SIDE_PX` (-12) from the plot edge, painting
+        x in [78, 84] at the screen profile / [61, 84] at the PDF profile, inside the band where
+        the rail's 100 tick reaches (~68) (probe `probe163c-run.txt` caption lines).
+  (i)_geometric_ladder:
+    before: 'push(start + lineStep) then push(min(ceiling, max(last, estimate))) then halving of the region ABOVE the estimate.'
+    after: >-
+      heightCandidates(start, ceiling, lineStep): start frame first, then a geometric sweep whose
+      first step is max(2 * lineStep, 3% of the legal interval) and which multiplies by 1.6 per
+      attempt, at most LABEL_HEIGHT_ATTEMPT_LIMIT entries, ceiling reserved for the last. The
+      stacked estimate is no longer a rung; it only reports minimumHeight.
+    measured_ladder:
+      before: '[324, 347, 1440] (accepted 1440)'
+      after_full: '[324, 382, 475, 624, 863, 1244, 1854, 2264]'
+      after_accepted: 475
+      ceiling_550_ladder: '[324, 370, 444] (accepted 444; the pre-fix fixture refused at 550)'
+    red_before: >-
+      'sweeps the legal interval geometrically...': expected [324, 347, 1440] to deeply equal
+      [324, 382, 475, 624, 863, 1244, 1854, 2264]; 'reaches the compact band a legal caller ceiling
+      asks for': expected 550 to be 324.
+  (ii)_finite_charged_columns:
+    before: 'per-pixel-column scan, one marker test per (column, marker), uncharged.'
+    after: >-
+      freeColumnOrigins = plot edges plus, per marker, left - W, right, right - W, left; candidates
+      are the first cut value and every midpoint of consecutive cuts (<= 8M + 3 origins; 20-62 for
+      the real fixtures). The blocking-marker set is constant between consecutive cuts, so every
+      legal pixel column has an origin with identical bands (unit test enumerates a small plot and
+      checks every column). Generation charges every marker test through charge(budget) to the SAME
+      per-attempt Budget; exhaustion is the typed comparison_budget. The per-(W,H) cache is kept.
+    comparison_counts_per_attempt_max:
+      pdf_1464_ordinary30: '6960 reported / 230040 real (before) -> 7519 reported (after)'
+      pdf_1464_dense60: '7237 reported / 460080 real (before) -> 17556 reported (after)'
+      screen_1304_ordinary30: '5373 -> 6003'
+      screen_254_ordinary30: '3864 -> 5781'
+    red_before: >-
+      'spends at most one 100000 allowance, then refuses with the typed budget limit': expected
+      'height_ceiling' to be 'comparison_budget' (the pre-fix helper never charged the generation,
+      so the overload shape ended in the wrong typed reason).
+  (iii)_caption_clearance:
+    before: 'xshift -12 px from the plot edge: the caption sat inside the rail digit column.'
+    after: >-
+      xshift = -(band - lineBox - clearance) with the line box ceil(labelPx x 1.35) and, when the
+      rail's widest tick text is wider than that leaves, a further-out shift bounded by the band's
+      outer edge. y 0.5 / yanchor middle / textangle -90 / font size and the caption text are
+      unchanged; no margin, axis, tick value or tick format changed.
+    measured_shift: 'screen -73 px, PDF -71 px (plot edge 96 px).'
+    red_before: '7 caption cases failed at HEAD (expected true to be false) for 1920/1366/390 screen and PDF, plus the band-outer-edge anchor case.'
+  scope_conflict_producer:
+    chosen_option: a
+    justification: >-
+      Option (a): criterion 1 is satisfied inside this task's files by proving the ladder reaches the
+      compact band when a ceiling is supplied (the 550-ceiling witness places, the 2264-ceiling ladder
+      accepts 475). The figure still takes its ceiling from the caller only (unchanged contract), so
+      the automatic PDF path at content 1600 with NO height still ceilings at 2264; the producer
+      (`managedDashboardExport.ts` planForInput / figureFor) is outside this task's file list and was
+      not changed.
+    producer_gap:
+      status: blocker-owned follow-up
+      evidence: >-
+        The G11 converter at { width: 1600, sizing: 'content' } returns 611 px (compact);
+        { width: 960 } returns 999; { width: 800 } returns 1380 — measured through
+        convertManagedChartPresentation at HEAD+this change.
+      note: >-
+        The 9 pt page-floor check that previously refused automatic G11 is now satisfied at every
+        probed plan width once the compact frame is reachable, but the ceiling question (a content
+        request carrying no authored height) stays with the producer and is reported, not silently
+        changed here.
+  preserved:
+  - one 64-entry candidate list per label; tried is the true total, never clamped
+  - 100000 per-attempt budget, 8 height attempts, ceiling last
+  - authoritative caller ceiling; whole figure <= 2400 px
+  - exact frame re-projection per attempt; paper-referenced leaders; text-only annotations
+  - exact coordinates, order, identity, customdata and native hover
+  - zero analytical requests on resize
+  coupled_160:
+    file: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    updated:
+    - 'liveG11Height now documents the width-dependent compact frame (611 px at 1600, 999 at 960-1200, 1380 at 800).'
+    - 'G11 height tripwire replaced by the converter measure (was expect(1576)).'
+    - 'the dense document verdict is now ok === true with every row at 9.10 pt (was false / chart_label_floor / [G11]).'
+    - 'the 9 pt point-size case asserts G11 clears the floor (was: G11 alone falls below it).'
+    measured_verdict: 'planManagedPdfPages over the eleven-family document: ok=true, all rows 9.1047 pt.'
+    note: >-
+      The G11 height is read from the converter (liveG11Height), never a literal. No assertion in
+      model/managedDashboardPdfPlan.test.ts was edited (it is unrelated and dirty).
+  other_coupled_premises:
+  - file: frontend/src/features/dashboards/model/managedExportRenderPlan.repair.test.ts
+    case: consumes the compiled content height at each candidate width
+    change: >-
+      The 8-point 600 px witness no longer grows under the geometric ladder (600 was 999 before,
+      now 460). The case now uses sixteen points at 600 px (2400 px, measured), which exceeds the
+      48M job cap only because of the compiled height — every planned height is still recompiled
+      from the converter, never a literal.
+  - file: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    case: discovers the G11 scatter content height and never pins the caller height
+    change: >-
+      The twelve-coincident-label content height is now 760 px (start 460 -> 627 -> 760, the
+      measured ladder), not 700; the case's subject (a content request is never pinned to the
+      caller's 700) is unchanged and now demonstrable as a real difference.
+  tests_red_then_green:
+    red_written_first_and_failed_on_the_unchanged_code:
+    - '(i) expected [324, 347, 1440] to deeply equal [324, 382, 475, 624, 863, 1244, 1854, 2264]'
+    - '(i) expected 550 to be 324 (the compact-band witness refused at a 550 ceiling)'
+    - '(ii) expected height_ceiling to be comparison_budget'
+    - '(iii) 7 caption clearance / anchor cases failed at HEAD'
+    green_after: >-
+      managedScatterLabels.test.ts 22/22; charts suite 299/299; model suite 255/255;
+      combined 554/554; whole dashboards feature 1013/1013.
+  checks:
+  - command: npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model
+    status: passed
+    detail: 25 files, 554 tests.
+  - command: .\Makefile.ps1 fe-lint
+    status: passed
+    detail: eslint . -> no errors, no warnings.
+  - command: npm run build (frontend/)
+    status: passed
+    detail: tsc -b && vite build -> built successfully.
+  codex_owned_visual_acceptance:
+  - Render ordinary30/dense60 at 1920/1366/390 and in PNG/PDF; confirm the rotated Y caption clears
+    the 60 tick and every label stays clear of the markers.
+  - Confirm the automatic PDF G11 page now keeps 9 pt with the compact frame and that the producer
+    ceiling question is resolved by its owner.

@@ -291,13 +291,12 @@ describe('task 165 repair — real width-dependent geometry and print fit', () =
   }
 
   it('consumes the compiled content height at each candidate width, not a fixed envelope', () => {
-    // A real G11 scatter whose label layer genuinely grows as the plot narrows: at a
-    // 600 px width its long names need a taller plot than the 460 px compact default,
-    // so the content height is a real function of the figure and the width, not a
-    // constant. (Before the task 163 re-repair eight points already grew at 1600 px;
-    // the free-column placement now fits them there, so the witness narrows the width
-    // where the growth is unambiguous.)
-    const scatter = denseScatterResult(8)
+    // A real G11 scatter whose label layer genuinely grows as the plot narrows, so the
+    // content height is a real function of the figure and the width, not a constant.
+    // Task 163 round 3's geometric ladder fits eight points compactly from 1600 down to
+    // 600 px, so the witness uses sixteen points, which need 2400 px at 600 and 1380 px
+    // at 800: the same data at a narrow width visibly differs from the compact default.
+    const scatter = denseScatterResult(16)
     const content = compiledWith(structureScatter, scatter, 600).height
     expect(content).toBeGreaterThan(460)
     // Sixteen such charts exceed the 48M cap only because of their compiled height:

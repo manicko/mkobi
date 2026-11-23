@@ -1086,8 +1086,54 @@ const SCATTER_HEIGHT_PX = 420 + (SCATTER_TOP_BAND_PX - SCATTER_BASE_TOP_PX) + (S
 /** The distance the x caption keeps below the plot bottom, inside the reserved bottom band. */
 const SCATTER_CAPTION_GAP_PX = 40
 
-/** The distance the rotated y caption keeps left of the plot edge, inside its band. */
-const SCATTER_CAPTION_SIDE_PX = 12
+/**
+ * The smallest gap kept between the rotated y caption and the native tick rail's text.
+ *
+ * Plotly's `automargin` places the rail's right-aligned numbers hard against the plot's
+ * left edge, so the caption block must end strictly left of where the digits can start.
+ */
+const SCATTER_TICK_RAIL_CLEARANCE_PX = 8
+
+/** The clearance a figure's margin keeps beyond the estimated tick text width. */
+const RAIL_TEXT_PAD_PX = 4
+
+/**
+ * How far left of the plot's left edge the rotated y caption is anchored.
+ *
+ * The caption is rotated −90°, so its painted WIDTH is one text line box
+ * (`ceil(labelPx × 1.35)`); `xanchor: 'left'` anchors that box's left edge at the
+ * plot edge plus `xshift`. The pre-fix anchor was a flat −12 px, which painted the
+ * caption over the rail's own digits: with a 23 px line box at the PDF profile it
+ * covered `x ∈ [61, 84]` while the `100` tick reached to `x ≈ 68` — the collision
+ * Codex measured in the real SVG at 1920 and 390 and on PDF page 6.
+ *
+ * The caption is anchored to the band's OUTER edge instead, leaving the whole inner
+ * part of the band to the rail: `−(band − lineBox − clearance)`. When the rail's own
+ * digits are wider than that leaves, the shift moves further out (never past the band's
+ * outer edge), so the two boxes can never meet. Only the anchor moves; the angle, the
+ * centre and the text are unchanged.
+ */
+function scatterCaptionShiftPx(type: ManagedFigureTypography, tickPx: number, tickText: string): number {
+  const lineBoxPx = Math.ceil(type.labelPx * 1.35)
+  const tickWidthPx = Math.ceil(Array.from(tickText).length * AVERAGE_CHARACTER_EM * tickPx)
+  const reservedPx = lineBoxPx + tickWidthPx + RAIL_TEXT_PAD_PX + SCATTER_TICK_RAIL_CLEARANCE_PX
+  return -Math.min(SCATTER_LEFT_BAND_PX, Math.max(SCATTER_LEFT_BAND_PX - lineBoxPx - SCATTER_TICK_RAIL_CLEARANCE_PX, reservedPx))
+}
+
+/**
+ * The longest text the native y rail can format for its padded range.
+ *
+ * Plotly auto-formats the rail's numbers (no `tickformat` is declared), and the widest
+ * string any tick of the range can produce is an integer over the padded endpoints —
+ * a range of this shape is always two-digit. The estimate is deliberately conservative:
+ * the integers of the range plus them.
+ */
+function widestRailTickText(range: readonly [number, number]): string {
+  const integers: string[] = []
+  for (let value = Math.ceil(range[0]); value <= Math.floor(range[1]); value += 1) integers.push(String(value))
+  integers.push(String(Math.ceil(range[0])), String(Math.floor(range[1])))
+  return integers.reduce((widest, text) => (text.length > widest.length ? text : widest), '')
+}
 
 /**
  * The paper `y` that centres the rotated y caption on the plot.
@@ -1120,12 +1166,18 @@ function scatterCaptionLineChars(frame: PaperFrame, fontPx: number): number {
  * centred in the left band: paper `y` 0.5 with `yanchor: 'middle'` puts its
  * centre on the plot's own midpoint, never the upper-left corner. Neither
  * caption depends on the data domains, so a point label cannot land on them.
+ *
+ * The rotated caption is anchored to the OUTER part of the band, clear of the native
+ * y rail's digits ({@link scatterCaptionShiftPx}): the pre-fix flat −12 px painted it
+ * over the rail's `100` tick.
  */
 function scatterCaptions(
   type: ManagedFigureTypography,
   measureLabel: string | null | undefined,
   copy: ScatterCaptions,
   frame: PaperFrame,
+  railRange: readonly [number, number],
+  railTickPx: number,
 ): Annotation[] {
   const font = { size: type.labelPx }
   const yText = scatterYCaption(measureLabel, copy)
@@ -1147,7 +1199,8 @@ function scatterCaptions(
       // itself never overflows; a name that fits stays one wrap-free line.
       text: wraps ? wrapped : yText,
       xref: 'paper', yref: 'paper', x: 0, y: SCATTER_CAPTION_CENTRE_Y,
-      xanchor: 'left', yanchor: 'middle', textangle: '-90', xshift: -SCATTER_CAPTION_SIDE_PX,
+      xanchor: 'left', yanchor: 'middle', textangle: '-90',
+      xshift: scatterCaptionShiftPx(type, railTickPx, widestRailTickText(railRange)),
       showarrow: false, font,
       // The reserved band is the caption's width limit; it only matters when wrapped.
       ...(wraps ? { width: frame.height } : {}),
@@ -1399,7 +1452,13 @@ function profileScatterFigure(
     margin: { t: SCATTER_TOP_BAND_PX, r: SCATTER_RIGHT_BAND_PX, b: SCATTER_BOTTOM_BAND_PX, l: SCATTER_LEFT_BAND_PX },
   }, type, input, options)
   const annotations: Partial<Layout>['annotations'] = [
-    ...scatterCaptions(type, input.measureLabel, scatterCopy(input.captions), paperFrame(declared.layout)),
+    // The rail's own numbers bound how far the caption may extend towards the plot
+    // edge, so the caption is anchored from the rail's range and tick font.
+    ...scatterCaptions(
+      type, input.measureLabel, scatterCopy(input.captions), paperFrame(declared.layout),
+      geometry?.yDomain ?? [0, 1],
+      (declared.layout.yaxis2)?.tickfont?.size ?? type.axisPx,
+    ),
     ...labels.map((label) => labelAnnotation(label, scatter, frame!, type)),
   ]
   // The displaced labels' neutral leaders are paper-referenced line shapes with both

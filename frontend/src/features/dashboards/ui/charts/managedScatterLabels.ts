@@ -311,17 +311,32 @@ interface FreeColumn {
 
 /**
  * The legal free columns of the plot for one label size, computed ONCE per height
- * attempt.
+ * attempt — from a FINITE cut-point set, never from every pixel column.
  *
  * The result depends only on the markers, the label size and the plot — never on the
- * point — so the caller builds it once and every label emits its cells from it. That is
- * what bounds the work: the expensive sweep (subtract every blocking marker's forbidden
- * top range from the plot span) runs per (size, attempt), not per (label, column, row)
- * (task 163 validator P-1: the per-label `topsAt` was O(markers × columns) and tipped a
- * 60-point 390 card into the comparison ceiling).
+ * point — so the caller builds it once and every label emits its cells from it.
  *
- * A column is legal when a `width`-wide box fits strictly inside the plot; its bands are
- * the plot's vertical span with every blocking marker's forbidden top range
+ * **The cut set.** A marker overlaps the column `left` exactly when `left` lies
+ * strictly inside the open interval `(marker.right − width, marker.left)` (the same
+ * integer test as {@link freeColumnsFor}'s reference rule). Both endpoints are cut
+ * values, so on every elementary interval between consecutive cut values the set of
+ * blocking markers is CONSTANT, and therefore the free bands are the same function on
+ * that whole interval. The cut set is the plot's legal edges plus, for every marker,
+ * `left − width`, `right`, `right − width` and `left`; the candidate origins are the
+ * first cut value and every midpoint of two consecutive ones. Every legal pixel column
+ * therefore has a candidate origin whose bands are EXACTLY equal, so no placement is
+ * lost — at `≤ 8 · markers + 3` origins (`≤ 62` for the real fixtures) instead of one
+ * per pixel (measured 1225 per size per attempt at the PDF shape).
+ *
+ * **The charge.** The marker-band tests this generation performs are charged to the
+ * SAME per-attempt {@link Budget} as the placement, because they are the same kind of
+ * obstacle work. The pre-fix scan performed them for free: measured 230 040 tests over
+ * the PDF shape (4 sizes × 3 attempts, 14 markers each) while `stats.comparisons`
+ * reported 6 960. Exhausting the budget stops the attempt with `exhausted`, so the
+ * search ends in the typed `comparison_budget` — an honest finite refusal.
+ *
+ * A column is legal when a `width`-wide box fits strictly inside the plot; its bands
+ * are the plot's vertical span with every blocking marker's forbidden top range
  * `[ceil(marker.y) - height, ceil(marker.y + marker.size)]` removed, so a label may sit
  * in the gap BETWEEN two markers.
  *
@@ -334,7 +349,7 @@ interface FreeColumn {
  */
 function freeColumnsFor(
   labelWidthPx: number, labelHeightPx: number,
-  markerRects: readonly ScatterLabelRect[], plot: ScatterLabelPlot,
+  markerRects: readonly ScatterLabelRect[], plot: ScatterLabelPlot, budget: Budget,
 ): readonly FreeColumn[] {
   // The margin the strict containment rule demands on every plot edge.
   const edge = 1
@@ -344,11 +359,12 @@ function freeColumnsFor(
   const bottommost = Math.floor(plot.y + plot.height - edge - labelHeightPx)
   if (rightmost < leftmost || bottommost < topmost) return []
   const columns: FreeColumn[] = []
-  for (let left = leftmost; left <= rightmost; left += 1) {
+  for (const left of freeColumnOrigins(leftmost, rightmost, labelWidthPx, markerRects)) {
     let bands: Array<{ low: number; high: number }> = [{ low: topmost, high: bottommost }]
     for (const rect of markerRects) {
       // The horizontal test uses the SAME integer column the cells are emitted from.
       if (!(rect.x < left + labelWidthPx && left < rect.x + rect.width)) continue
+      if (charge(budget) === null) return columns
       const blockLow = Math.ceil(rect.y) - labelHeightPx
       // The band's first row above the marker is `ceil(markerBottom)`, not `floor`: a
       // marker bottom of 341.27 leaves a label starting at 341 overlapping it by
@@ -365,6 +381,33 @@ function freeColumnsFor(
     if (bands.length > 0) columns.push({ left, bands })
   }
   return columns
+}
+
+/**
+ * The candidate left edges of a label box: the finite cut set of the marker edges plus
+ * a midpoint between each pair of consecutive cut values.
+ *
+ * Complete (every legal pixel column has an origin with identical bands) because the
+ * blocking-marker set is constant between consecutive cut values — see
+ * {@link freeColumnsFor}.
+ */
+function freeColumnOrigins(
+  leftmost: number, rightmost: number, labelWidthPx: number, markerRects: readonly ScatterLabelRect[],
+): number[] {
+  const cuts = new Set<number>([leftmost, rightmost])
+  for (const rect of markerRects) {
+    for (const value of [rect.x - labelWidthPx, rect.x + rect.width, rect.x + rect.width - labelWidthPx, rect.x]) {
+      const rounded = Math.round(value)
+      if (rounded >= leftmost && rounded <= rightmost) cuts.add(rounded)
+    }
+  }
+  const sorted = [...cuts].sort((a, b) => a - b)
+  const origins: number[] = []
+  for (const [index, cut] of sorted.entries()) {
+    if (index > 0) origins.push(Math.floor((sorted[index - 1] + cut) / 2))
+    origins.push(cut)
+  }
+  return origins
 }
 
 
@@ -424,12 +467,35 @@ interface Budget {
   exhausted: boolean
 }
 
+/**
+ * Spend one comparison from the attempt budget, or report the budget as spent.
+ *
+ * Every obstacle test the search performs — a marker band during the generation of a
+ * label size's columns, or a rectangle during placement — goes through here, so the
+ * reported count is the true number of comparisons and never a clamped presentation of
+ * it (task 163 round 3).
+ */
+function charge(budget: Budget): true | null {
+  if (budget.comparisons >= LABEL_COMPARISON_LIMIT) {
+    budget.exhausted = true
+    return null
+  }
+  budget.comparisons += 1
+  return true
+}
+
+/** The outcome of one attempt: the labels and their candidate total, or "this frame failed". */
+interface AttemptResult {
+  readonly labels: PlacedScatterLabel[]
+  readonly candidates: number
+}
+
 /** One attempt: place every label at the given height, or report that it could not. */
 function attempt(
   input: ScatterLabelInput,
   height: number,
   budget: Budget,
-): { labels: PlacedScatterLabel[]; candidates: number } | null {
+): AttemptResult | null {
   const plot: ScatterLabelPlot = { ...input.plot, height }
   const fontPx = input.typography.labelPx
   // A reserved strip anchored to the input plot's bottom edge follows that edge as
@@ -454,12 +520,15 @@ function attempt(
   const markerRects = projected.map((point) => markerRect(point, input.markerSize))
   // The legal free columns depend only on the label size and the markers, so they are
   // computed once per distinct size for the whole attempt (task 163 validator P-1).
+  // The generation charges its marker tests to this attempt's budget; if that budget
+  // cannot hold them, the attempt fails instead of searching on uncharged work.
   const freeColumnCache = new Map<string, readonly FreeColumn[]>()
-  const freeColumns = (labelWidthPx: number, labelHeightPx: number): readonly FreeColumn[] => {
+  const freeColumns = (labelWidthPx: number, labelHeightPx: number): readonly FreeColumn[] | null => {
     const key = `${labelWidthPx}:${labelHeightPx}`
     const cached = freeColumnCache.get(key)
     if (cached !== undefined) return cached
-    const built = freeColumnsFor(labelWidthPx, labelHeightPx, markerRects, plot)
+    const built = freeColumnsFor(labelWidthPx, labelHeightPx, markerRects, plot, budget)
+    if (budget.exhausted) return null
     freeColumnCache.set(key, built)
     return built
   }
@@ -470,7 +539,9 @@ function attempt(
   for (const point of projected) {
     const width = labelWidth(point.label, fontPx)
     const labelH = labelHeight(point.label, fontPx)
-    const placed = placeOne(point, width, labelH, markerRects, freeColumns(width, labelH), labels, plot, obstacles, input.markerSize, budget)
+    const columns = freeColumns(width, labelH)
+    if (columns === null) return null
+    const placed = placeOne(point, width, labelH, markerRects, columns, labels, plot, obstacles, input.markerSize, budget)
     // The marker of every point is an obstacle for the next ones; the placed label
     // joins the accepted set so no two labels ever share pixels.
     if (placed === null) return null
@@ -499,28 +570,20 @@ function placeOne(
 ): { label: PlacedScatterLabel; tried: number } | null {
   let tried = 0
   for (const candidate of candidatesFor(point, width, labelH, markerSize, plot, columns)) {
-    if (budget.comparisons >= LABEL_COMPARISON_LIMIT) {
-      budget.exhausted = true
-      return null
-    }
+    if (charge(budget) === null) return null
     tried += 1
     const rect: ScatterLabelRect = {
       x: Math.round(point.x + candidate.dx - width / 2),
       y: Math.round(point.y + candidate.dy - labelH / 2),
       width, height: labelH,
     }
-    budget.comparisons += 1
     if (!inside(rect, plot, obstacles)) continue
     const obstaclesToCheck: readonly ScatterLabelRect[] = candidate.markerFree
       ? accepted.map((label) => label.rect)
       : [...markerRects, ...accepted.map((label) => label.rect)]
     let blocked = false
     for (const obstacle of obstaclesToCheck) {
-      if (budget.comparisons >= LABEL_COMPARISON_LIMIT) {
-        budget.exhausted = true
-        return null
-      }
-      budget.comparisons += 1
+      if (charge(budget) === null) return null
       if (intersects(rect, obstacle)) {
         blocked = true
         break
@@ -573,16 +636,20 @@ export function placeScatterLabels(input: ScatterLabelInput): ScatterLabelPlacem
   const estimate = defaultMinimum(input)
   const ceiling = Math.max(input.plot.height, input.maxHeight ?? input.plot.height)
   // One comparison budget across the whole search; it is never reset, so the
-  // bound is real work, not a retry allowance.
+  // bound is real work, not a retry allowance. Each height attempt runs its own
+  // bounded search, and the reported total is the largest attempt's true count.
   const budget: Budget = { comparisons: 0, exhausted: false }
   let height = input.plot.height
   let candidates = 0
-  let minimumHeight = input.plot.height
   // The heights tried, in order: the start frame first (a compact two-dimensional
-  // layout is usually reachable there, and a growth must never be attempted before
-  // it), then the smallest useful step, the capped estimate, and halves up to the
-  // ceiling (see {@link heightCandidates}).
-  const heightsToTry = heightCandidates(height, estimate, ceiling, lineStep)
+  // layout is usually reachable there), then a geometric sweep of the legal interval,
+  // with the ceiling reserved for the last attempt (see {@link heightCandidates}). The
+  // stacked estimate is no longer a rung at all.
+  const heightsToTry = heightCandidates(height, ceiling, lineStep)
+  // Reported while every attempt has failed: the smaller of the stacked-once estimate
+  // and the ceiling, so a caller never sees a "minimum" above the frame it may use.
+  const estimateWithinCeiling = Math.max(input.plot.height, Math.min(ceiling, estimate))
+  let minimumHeight = input.plot.height
 
   for (const [heights, tryHeight] of heightsToTry.entries()) {
     stats.heightAttempts = heights + 1
@@ -610,7 +677,7 @@ export function placeScatterLabels(input: ScatterLabelInput): ScatterLabelPlacem
       return {
         kind: 'presentation_limit',
         reason: 'comparison_budget',
-        minimumHeight,
+        minimumHeight: Math.max(minimumHeight, estimateWithinCeiling),
         stats: { ...stats, candidatesPerLabel: candidates, comparisons: budget.comparisons },
       }
     }
@@ -619,46 +686,56 @@ export function placeScatterLabels(input: ScatterLabelInput): ScatterLabelPlacem
   return {
     kind: 'presentation_limit',
     reason: 'height_ceiling',
-    minimumHeight: height,
+    minimumHeight: Math.max(height, estimateWithinCeiling),
     stats: { ...stats, candidatesPerLabel: candidates, comparisons: budget.comparisons },
   }
 }
 
 /**
- * The plot heights to try, in preference order, at most
- * {@link LABEL_HEIGHT_ATTEMPT_LIMIT} of them.
+ * The plot heights to try, in order, at most {@link LABEL_HEIGHT_ATTEMPT_LIMIT} of them.
  *
- * The order is what reopened the task (criterion (b)): the previous ladder pushed
- * `max(start + lineStep, estimate)` immediately after the start, so it jumped from the
- * 324 px start to the 960 px stacked-once estimate and never evaluated the compact
- * two-dimensional layouts in between; and `top = max(ceiling, height)` let the estimate
- * become the ceiling, so a caller's 200 px frame was projected at 340 px.
+ * A small, monotonically increasing GEOMETRIC sweep of the legal interval
+ * (`start … ceiling`), with the ceiling reserved for the last attempt and the start
+ * frame always first (task 163 round 3, criterion 1).
  *
- * The ladder here is: the start frame first (a compact fit is usually there), then the
- * smallest useful step, then the estimate CAPPED at the caller's ceiling, then halving
- * steps to the ceiling. Every entry is strictly increasing, never above the ceiling,
- * at most {@link LABEL_HEIGHT_ATTEMPT_LIMIT} entries, and the ceiling is always the
- * last attempt, so a refusal is a genuine ceiling refusal.
+ * The pre-fix ladder pushed `max(start + lineStep, estimate)` immediately after one
+ * line of growth and only then halved the region ABOVE that estimate. Measured on the
+ * committed helper at the G11 PDF shape (start 324, ceiling 2264, 23 px line):
+ * `[324, 347, 1440, 1852, 2058, 2161, 2213, 2264]` — the whole legal band
+ * `(347, 1440)`, which contains the compact frame this fixture fits (measured 493 px),
+ * was never evaluated, so the search accepted 1440 and refused at any tight caller
+ * ceiling.
+ *
+ * The step is geometry, never a fixture: two label lines, or 3 % of the legal
+ * interval, whichever is larger, multiplied by {@link HEIGHT_STEP_RATIO} after each
+ * attempt. Measured result for the G11 PDF shape: `[324, 382, 475, 624, 863, 1244,
+ * 1854, 2264]`, and the fixture places at 475 — the third attempt, not the ceiling.
+ * The stacked estimate is no longer a rung at all; it only reports `minimumHeight`.
  */
-function heightCandidates(start: number, estimate: number, ceiling: number, lineStep: number): number[] {
+function heightCandidates(start: number, ceiling: number, lineStep: number): number[] {
   const heights: number[] = [Math.max(1, Math.round(start))]
-  const last = () => heights.at(-1) ?? start
-  const push = (value: number) => {
-    const rounded = Math.round(value)
-    if (rounded > last() && rounded <= ceiling && heights.length < LABEL_HEIGHT_ATTEMPT_LIMIT) heights.push(rounded)
-  }
-  // One line of growth first: the nearest compact layout above the start frame.
-  push(start + lineStep)
-  // The stacked-once estimate, but only as a target INSIDE the caller's frame.
-  push(Math.min(ceiling, Math.max(last(), estimate)))
-  // Then halve the remaining span so intermediate compact fits are not skipped.
-  while (heights.length < LABEL_HEIGHT_ATTEMPT_LIMIT - 1 && last() < ceiling) {
-    push(last() + (ceiling - last()) / 2)
+  // A ceiling below the start frame is already the start frame: nothing to grow into.
+  if (ceiling <= heights[0]) return [heights[0]]
+  const interval = ceiling - heights[0]
+  let step = Math.max(2 * lineStep, interval * HEIGHT_STEP_INTERVAL_SHARE)
+  let at = heights[0]
+  // At most LABEL_HEIGHT_ATTEMPT_LIMIT entries in total; the last slot is the ceiling.
+  while (heights.length < LABEL_HEIGHT_ATTEMPT_LIMIT - 1) {
+    at = Math.min(ceiling, at + step)
+    const rounded = Math.round(at)
+    if (rounded > heights[heights.length - 1]) heights.push(rounded)
+    if (at >= ceiling) break
+    step *= HEIGHT_STEP_RATIO
   }
   // The ceiling is always attempted, so a refusal is a genuine ceiling refusal.
-  if (heights.length < LABEL_HEIGHT_ATTEMPT_LIMIT && last() !== ceiling) heights.push(ceiling)
+  if (heights.at(-1) !== Math.round(ceiling)) heights.push(Math.round(ceiling))
   return heights.slice(0, LABEL_HEIGHT_ATTEMPT_LIMIT)
 }
+
+/** The growth ratio between two attempts; above 1 keeps the ladder strictly increasing. */
+const HEIGHT_STEP_RATIO = 1.6
+/** The share of the legal interval the FIRST geometric step covers (3 %). */
+const HEIGHT_STEP_INTERVAL_SHARE = 0.03
 
 /** The smallest height that holds every label if they were all stacked once. */
 function defaultMinimum(input: ScatterLabelInput): number {

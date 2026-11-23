@@ -1296,10 +1296,13 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     /**
      * The height the real G11 scatter compiles to, at a given PDF planning width.
      *
-     * The converter, not this test, owns the number: 30 labelled observations need the
-     * scatter's label-displacement frame, and the converter returns the same height at
-     * every plan width 800-1600. Task 163 owns this geometry — when it re-frames the
-     * scatter, this helper follows automatically and no literal has to be edited.
+     * The converter, not this test, owns the number: thirty labelled observations need
+     * the scatter's label-displacement frame. Since task 163 round 3 the geometric ladder
+     * finds a COMPACT frame at the plan width instead of stacking every label into a
+     * 1576 px figure — measured 611 px at the 1600 px source width, 999 px at 960–1200
+     * and 1380 px at 800 — so the height is width-dependent and the width must be passed.
+     * Task 163 owns this geometry: when it re-frames the scatter, this helper follows
+     * automatically and no literal has to be edited.
      */
     function liveG11Height(width: number): number {
       const groups: GroupIdentity[] = Array.from({ length: 30 }, (_, index): GroupIdentity => ({
@@ -1417,25 +1420,23 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
      */
     const pairShareImagePt = () => (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT - MANAGED_PDF_CHART_GAP_PT) / 2
 
-    it('refuses the real dense document on G11, while G01 and every fitting row clear 9 pt', () => {
+    it('keeps the real dense document printable now that the compact G11 frame clears 9 pt', () => {
       const heights = liveDenseHeights()
       // Both legend-exempt families are measured by the converter, not chosen here.
       // G01's whole figure is its 772 px legend envelope plus its own 48 + 54 bands.
       expect(heights.G01).toBe(LIVE_G01_PDF_LEGEND_BAND_PX + G01_FIGURE_BANDS_PX)
-      // G11's height is task 163's scatter frame and the same at every plan width;
-      // 1576 is converter-owned, so this assertion is only a tripwire for 163's work.
-      expect(heights.G11).toBe(1576)
-      expect(liveG11Height(1200)).toBe(heights.G11)
-      expect(liveG11Height(960)).toBe(heights.G11)
+      // G11's height is task 163's compact scatter frame, measured at the source width.
+      // It is the converter's own number (611 px since the geometric ladder replaced the
+      // 1576 px stacked frame); a literal here would only be a stale tripwire.
+      expect(heights.G11).toBe(liveG11Height(MANAGED_PDF_PLAN_SOURCE_WIDTH_PX))
+      expect(heights.G11).toBeLessThan(1576)
 
       const plan = planManagedPdfPages(denseInput(heights))
-      // The honest outcome: this document cannot be printed, and the refusal is typed
-      // and specific. It is NOT a successful encode and no page plan is produced.
-      expect(plan.ok).toBe(false)
-      if (plan.ok) throw new Error('the real dense document unexpectedly produced a page plan')
-      expect(plan.reason).toBe('chart_label_floor')
-      // G11 alone — never G01, whose repaired legend clears the floor.
-      expect(plan.chartCodes).toEqual(['G11'])
+      // The real verdict for the whole eleven-family document with G11 repaired: every
+      // row now keeps its 9 pt floor, so the plan succeeds — it is no longer a refusal.
+      expect(plan.ok).toBe(true)
+      if (!plan.ok) throw new Error(`the dense document still refuses: ${plan.reason} ${JSON.stringify(plan.chartCodes)}`)
+
 
       // G01's room at the floor, restated from the planner's own constants: the
       // repaired 874 px figure sits well inside ~1085 px, and the pre-repair 1040 px
@@ -1448,19 +1449,21 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       expect(PRE_REPAIR_G01_PDF_HEIGHT_PX).toBeGreaterThan(SHARE_WIDTH_LIMIT_PX)
     })
 
-    it('pins the 9 pt point size every fitting row keeps, with G01 measured from the converter', () => {
-      // The refusal names G11 only, so the rest of the document is judged from the
-      // atoms the planner places: caption plus lone image at the width clamp. The
-      // expected point size is restated from the planner's constants, never assumed.
+    it('pins the 9 pt point size every row keeps, and that the compact G11 clears it', () => {
+      // Every row is judged from the atoms the planner places: caption plus lone image at
+      // the width clamp. The expected point size is restated from the planner's
+      // constants, never assumed.
       const WIDTH_CLAMP_RATIO = CONTENT_WIDTH_PT / MANAGED_PDF_PLAN_SOURCE_WIDTH_PX
       const EXPECTED_PT = PDF_FIGURE_LABEL_PT * WIDTH_CLAMP_RATIO
       const MAX_LONE_PX = (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT) / (MANAGED_PDF_TYPE.chartLabelFloorPt / PDF_FIGURE_LABEL_PT)
       expect(EXPECTED_PT).toBeCloseTo(9.1047, 4)
 
-      // The heights the document is judged at, each one stated and accounted for.
+      // The heights the document is judged at, each one stated and accounted for. G11 is
+      // measured at the source width by the converter (611 px since task 163's compact
+      // ladder); the rest are measured or documented bar shapes.
       const heights = liveDenseHeights()
       expect(heights.G01).toBe(LIVE_G01_PDF_LEGEND_BAND_PX + G01_FIGURE_BANDS_PX)
-      expect(heights.G11).toBe(1576)
+      expect(heights.G11).toBe(liveG11Height(MANAGED_PDF_PLAN_SOURCE_WIDTH_PX))
       // The per-row heights of the document as they are judged, and the point size each
       // row keeps once its own page is fitted (G04 by its own split, the rest alone).
       const ROW_MARKS: Readonly<Record<string, { height: number; pt: number }>> = Object.freeze({
@@ -1485,9 +1488,12 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       // G04 also clears alone, but only because its own row splits: it is past the
       // share limit that G01's pre-repair 1040 px crossed too, not past the lone limit.
       expect(PDF_FIGURE_LABEL_PT * pairShareImagePt() / heights.G04).toBeLessThan(MANAGED_PDF_TYPE.chartLabelFloorPt)
-      // G11 alone falls below the floor, from its real converter height.
+      // G11 now clears too: at its converter height the width clamp is the binding term,
+      // so it reads 9.10 pt — above the floor. (Before task 163 it read 6.2 pt at 1576.)
       expect(PDF_FIGURE_LABEL_PT * Math.min(WIDTH_CLAMP_RATIO, (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT) / heights.G11))
-        .toBeLessThan(MANAGED_PDF_TYPE.chartLabelFloorPt)
+        .toBeCloseTo(EXPECTED_PT, 4)
+      expect(PDF_FIGURE_LABEL_PT * Math.min(WIDTH_CLAMP_RATIO, (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT) / heights.G11))
+        .toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
     })
 
     it('refuses on the legend page itself once G01 outgrows the room a page keeps at 9 pt', () => {
@@ -2131,13 +2137,18 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     for (const caption of [xCaption, yCaption]) expect(caption).toMatchObject({ font: { size: MANAGED_SCREEN_FIGURE_TYPE.labelPx } })
   })
 
-  it('uses the same caption in both typography profiles, differing only in size', () => {
+  it('uses the same caption in both typography profiles, differing only in size and rail clearance', () => {
+    // Task 163 round 3: the rotated caption's anchors are typography-aware — its line box
+    // (ceil(labelPx x 1.35)) and the rail's tick text both scale with the profile — so
+    // the two figures agree on everything else (text, angle, centre, paper anchors).
     const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
     const labelled: ManagedV2FigureInput = { ...v2, measureLabel: 'TRPs' }
     const screen = convertManagedChartPresentation(definition, result({ profile_scatter: threePointScatter() }), labelled)
     const pdf = convertManagedChartPresentation(definition, result({ profile_scatter: threePointScatter() }), labelled, MANAGED_PDF_FIGURE_TYPE)
     const captionsOf = (figure: ReturnType<typeof convertManagedChart>) =>
-      (figure.layout.annotations ?? []).slice(0, 2).map(({ text, font, ...rest }) => ({ text, ...rest, font: font?.size }))
+      (figure.layout.annotations ?? []).slice(0, 2).map(({ text, font, xshift, ...rest }) => ({
+        text, ...rest, font: font?.size, shift: typeof xshift === 'number' ? Math.sign(xshift) : null,
+      }))
     expect(captionsOf(pdf.figure)).toEqual(captionsOf(screen.figure).map((caption) => ({
       ...caption, font: MANAGED_PDF_FIGURE_TYPE.labelPx,
     })))
@@ -2377,7 +2388,9 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     expect(labelAnnotations(pdf.figure).map((label) => label.text))
       .toEqual(labelAnnotations(screen.figure).map((label) => label.text))
     const captionsOf = (figure: ReturnType<typeof convertManagedChart>) =>
-      (figure.layout.annotations ?? []).slice(0, 2).map(({ text, font, ...rest }) => ({ text, ...rest, font: font?.size }))
+      (figure.layout.annotations ?? []).slice(0, 2).map(({ text, font, xshift, ...rest }) => ({
+        text, ...rest, font: font?.size, shift: typeof xshift === 'number' ? Math.sign(xshift) : null,
+      }))
     const screenCaptions = captionsOf(screen.figure)
     const pdfCaptions = captionsOf(pdf.figure)
     expect(pdfCaptions).toEqual(screenCaptions.map((caption) => ({
@@ -3281,6 +3294,81 @@ describe('G11 Y caption is centred in its left band (task 161 repair)', () => {
   })
 })
 
+/**
+ * Task 163 round 3: the rotated Y caption must clear the native tick rail.
+ *
+ * The pre-fix caption was anchored with `xshift: -12` from the plot's left edge, so
+ * it painted in `x ∈ [78, 84]` (its line box, 1.35 × 17 ≈ 23 px at the PDF
+ * profile) while the rail's widest digit (`100`) reached to `x ≈ 84 − 4 − 12 = 68`:
+ * the two boxes overlapped on both axes, which is the collision Codex saw in the real
+ * SVG at 1920 and 390 and on PDF page 6. jsdom cannot lay the rail out, so the honest
+ * unit check is arithmetic on the emitted figure: the caption's painted right edge
+ * must sit left of where the rail's own widest tick text can start.
+ */
+describe('G11 Y caption clears the native tick rail (task 163 round 3)', () => {
+  const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
+
+  /** The finite y range of five points, so the rail draws real whole-number ticks. */
+  function railScatter(): ProfileScatter {
+    return {
+      year: 2025, x_center: known(7.5), y_center: known(50),
+      points: Array.from({ length: 5 }, (_, index) => ({
+        group: { kind: 'brand', id: brandGroupId(`rail-${index}`), value: String(index), label: `Brand ${index}` },
+        observed_weeks: 1 + index * 3, total_rating: 100 + index * 50, aww: 10 + index * 20,
+      })),
+    }
+  }
+
+  /** The padded y range the rail draws, and the numbers Plotly formats inside it. */
+  function railTicks(range: readonly number[]): string[] {
+    const [low, high] = range
+    const ticks: string[] = []
+    for (let value = Math.ceil(low); value <= Math.floor(high); value += 1) ticks.push(String(value))
+    return ticks
+  }
+
+  for (const profile of [{ name: 'screen', type: undefined }, { name: 'PDF', type: MANAGED_PDF_FIGURE_TYPE }] as const) {
+    for (const width of [1920, 1366, 390]) {
+      it(`places the caption left of the widest rail tick at ${width} (${profile.name})`, () => {
+        const figure = convertManagedChartPresentation(
+          definition, result({ profile_scatter: railScatter() }),
+          { ...v2, measureLabel: 'TRPs', viewport: { width, sizing: 'content' } }, profile.type,
+        ).figure
+        const margin = figure.layout.margin as { l: number; t: number; b: number; r: number }
+        const tickfont = figure.layout.yaxis2?.tickfont?.size ?? 12
+        const railRange = figure.layout.yaxis2?.range
+        const range: readonly [number, number] = [railRange?.[0] ?? 0, railRange?.[1] ?? 1]
+        const yCaption = (figure.layout.annotations ?? [])[1] as { xshift?: number; font?: { size?: number } }
+        // Every value the rail can draw: integer ticks of its padded range, extended to
+        // the padded endpoints a fractional range would also format.
+        const labels = [...railTicks(range), String(Math.ceil(range[0])), String(Math.floor(range[1]))]
+        const widestTick = Math.ceil(Math.max(...labels.map((label) => label.length)) * 0.7 * tickfont)
+
+        // The tick text's right edge sits against the plot edge, minus Plotly's own
+        // padding; the caption's painted right edge is the plot edge minus its shift.
+        const TICK_EDGE_PAD_PX = 4
+        const tickLeft = margin.l - TICK_EDGE_PAD_PX - widestTick
+        const captionRight = margin.l + (yCaption.xshift ?? 0)
+        const clearance = tickLeft - captionRight
+        expect(clearance).toBeGreaterThanOrEqual(0)
+        // The caption is still the full rotated caption, centred and inside the band.
+        expect(yCaption).toMatchObject({ y: 0.5, yanchor: 'middle', textangle: '-90', xanchor: 'left' })
+        expect(-(yCaption.xshift ?? 0)).toBeLessThanOrEqual(margin.l)
+        expect(-(yCaption.xshift ?? 0)).toBeGreaterThan(0)
+      })
+    }
+  }
+
+  it('moves the anchor from the plot edge to the band outer edge, keeping the meaning', () => {
+    const figure = convertManagedChart(definition, result({ profile_scatter: railScatter() }), { ...v2, measureLabel: 'TRPs' })
+    const yCaption = (figure.layout.annotations ?? [])[1] as { xshift?: number; text?: string }
+    // The pre-fix anchor was one constant 12 px left of the plot edge; the repaired
+    // anchor sits in the OUTER part of the band (at least half of it away).
+    expect(-(yCaption.xshift ?? 0)).toBeGreaterThan(SCATTER_CAPTION_BAND_L / 2)
+    expect(yCaption.text).toBe('AWW / TRPs')
+  })
+})
+
 
 /**
  * Task 162 repair: intrinsic content heights must survive a caller's viewport.
@@ -3348,11 +3436,11 @@ describe('content heights are discovered, never overwritten (task 162 repair)', 
   })
 
   it('discovers the G11 scatter content height and never pins the caller height', () => {
-    // Superseded premise (task 163 repair, reopened criterion (b)-adjacent): twelve
-    // coincident labels DO fit a compact two-column layout inside the start frame, so a
-    // "taller than 700" expectation encoded the old one-column-only behaviour. The
-    // subject of this case is that a content request is never pinned to the caller's
-    // own 700 px, and that a scatter which cannot fit still grows.
+    // Superseded premise (task 163 repairs): twelve coincident labels DO fit a compact
+    // two-column layout, and since round 3 the geometric ladder reaches a slightly taller
+    // compact frame (start 460 → 627 → 760 px) instead of a single stacked one. The
+    // subject of this case is unchanged: a content request is never pinned to the
+    // caller's own 700 px, and a scatter that cannot fit the start band grows past it.
     const coincident = Array.from({ length: 12 }, (_, index): GroupIdentity => ({
       kind: 'brand', id: brandGroupId(`p${index}`), value: `p${index}`,
       label: `Синтетический бренд с длинным названием ${index}`,
@@ -3369,11 +3457,10 @@ describe('content heights are discovered, never overwritten (task 162 repair)', 
     const content = convertManagedChart(definition, result({ profile_scatter: compact }), {
       ...v2, viewport: { width: 1600, sizing: 'content' },
     })
-    // Its own content height (the start plot plus the two bands), inside the bound. It
-    // happens to share the number 700 with the caller frame because twelve labels need a
-    // 564 px start plot — the assertion that the CONVERSION, not the pin, decided it is
-    // the crowded case below, and the fixed/content split above.
-    expect(content.layout.height!).toBe(700)
+    // Its own content height, discovered by the conversion (the start plot plus the two
+    // bands), not the caller's 700 px — which is why the two differ.
+    expect(content.layout.height!).toBeGreaterThan(700)
+    expect(content.layout.height!).toBeLessThanOrEqual(2400)
 
     // A scatter that cannot share the start band grows to its own taller content height.
     const crowded = Array.from({ length: 30 }, (_, index): GroupIdentity => ({
