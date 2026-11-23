@@ -3022,65 +3022,38 @@ describe('G11 labels use the final frame and never collide (task 163 repair)', (
     }
   })
 
-  it('negative control: a stale projected frame cannot agree with the drawn annotation fractions', () => {
+  it('settles a stale-started figure in the drawn frame with every label contained', () => {
     // Pipeline-level stale-frame control. The pre-repair figure ran a second search
     // that could accept a height its own points were never projected at, and solved
     // the labels once at a start plot it later outgrew. Both are removed: the repair
     // projects the points into the frame it searches, and the accepted height and
     // the drawn height are the same number.
     //
-    // This control builds the same figure with the start plot deliberately SHORTER
-    // than the frame the labels end up in (a pinned 460 px request). If any rect were
-    // accepted in the stale starting frame, its normalised centre would disagree
-    // with the drawn frame by the height ratio; the drawn fractions must instead
-    // reproduce every rect exactly in the final frame, and the whole figure must
-    // obey the 2400 px bound.
+    // This test asserts the figure-level consequence that IS independently checkable
+    // from the drawn figure alone: the settled figure honours the export bound, draws
+    // every label, and keeps every label strictly inside the DRAWN plot. It does not
+    // re-derive a label's centre from the same paper fraction it would compare against
+    // (that comparison is tautological, task 163 validator R-2). The discriminating,
+    // non-tautological control for the drawn frame is the collision case
+    // ('keeps every label clear of markers, other labels and the caption band in the
+    // final frame'): it compares each drawn rect against the independent marker and
+    // plot geometry and fails under any real fraction displacement.
     const figure = convertManagedChartPresentation(
       definition, result({ profile_scatter: ordinary30() }), { ...v2, viewport: { width: 1366, height: 460 } },
     ).figure
-    const plot = plotOf(figure)
     expect(figure.layout.height).toBeLessThanOrEqual(2400)
+    const plot = plotOf(figure)
     const labels = labelRectangles(figure)
-    expect(labels.length).toBeGreaterThan(0)
-    // Every drawn annotation is exactly its path-independent rect in the final frame.
-    const annotations = labelAnnotations(figure)
-    expect(annotations).toHaveLength(labels.length)
-    for (const [index, annotation] of annotations.entries()) {
-      const rect = labels[index]
-      const cx = plot.left + Number(annotation.x) * plot.width
-      const cy = plot.top + (1 - Number(annotation.y)) * plot.height
-      expect(cx - rect.x).toBeCloseTo(rect.width / 2, 0)
-      expect(cy - rect.y).toBeCloseTo(rect.height / 2, 0)
-      // Strict containment in the DRAWN plot: no rect was solved in a taller frame.
+    expect(labels).toHaveLength(30)
+    expect(labelAnnotations(figure)).toHaveLength(labels.length)
+    for (const rect of labels) {
+      // Strict containment in the DRAWN plot: no rect was solved in a taller frame and
+      // then drawn here (a stale solve would push a rect past the drawn bottom).
+      expect(rect.x).toBeGreaterThan(plot.left)
+      expect(rect.x + rect.width).toBeLessThan(plot.left + plot.width)
       expect(rect.y).toBeGreaterThan(plot.top)
       expect(rect.y + rect.height).toBeLessThan(plot.bottom)
     }
-    // NEGATIVE CONTROL (unconditional): the pre-fix translation of the same rect
-    // centres normalised by the STARTING plot height instead of the drawn one. On a
-    // frame that genuinely grew (the 390 card places at a taller plot than its 324 px
-    // start) the stale fraction diverges from the drawn fraction by far more than a
-    // pixel — the drift the final-frame placement removes. This case is chosen so the
-    // control always has teeth; it is not gated on a coincidence of the 1366 frame.
-    const grown = convertManagedChartPresentation(
-      definition, result({ profile_scatter: ordinary30() }), { ...v2, viewport: { width: 390, sizing: 'content' } },
-    ).figure
-    const grownPlot = plotOf(grown)
-    expect(grownPlot.height).toBeGreaterThan(324)
-    const grownLabels = labelRectangles(grown)
-    // The drawn annotations reproduce the FINAL frame's rects exactly.
-    for (const [index, annotation] of labelAnnotations(grown).entries()) {
-      const rect = grownLabels[index]
-      const cx = grownPlot.left + Number(annotation.x) * grownPlot.width
-      const cy = grownPlot.top + (1 - Number(annotation.y)) * grownPlot.height
-      expect(cx - rect.x).toBeCloseTo(rect.width / 2, 0)
-      expect(cy - rect.y).toBeCloseTo(rect.height / 2, 0)
-    }
-    const drawnBy = (height: number) => (
-      rect: { y: number; height: number },
-    ) => grownPlot.top + (1 - (rect.y + rect.height / 2 - grownPlot.top) / height) * grownPlot.height
-    const staleYs = grownLabels.map(drawnBy(324))
-    const drawnYs = grownLabels.map(drawnBy(grownPlot.height))
-    expect(staleYs.some((value, index) => Math.abs(value - drawnYs[index]) > 1)).toBe(true)
   })
   it('draws a visible paper-referenced leader shape for every displaced label, with no arrow annotations', () => {
     // Task 163 re-repair: the pre-repair leader was a text annotation whose `ax/ay`

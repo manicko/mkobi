@@ -434,17 +434,28 @@ repair_20261124:
     P-2_stale_frame_control:
       problem: >-
         The negative-control drift branch was gated `if (plot.height > 324)`; at
-        1366x460 the drawn plot is exactly 324, so it never ran.
+        1366x460 the drawn plot is exactly 324, so it never ran. The validator's recheck
+        (R-2) then showed the replacement 'drawn annotations reproduce the FINAL frame's
+        rects exactly' block was tautological: it rebuilt each centre from the same
+        annotation.x/y paper fractions it compared against, so a real geometric break
+        could not fail it.
       fix: >-
-        The control is unconditional. It asserts on every case that the drawn
-        label/leader fractions reproduce the final-frame rects exactly, and it runs the
-        stale-vs-drawn drift assertion on the 390 card, which genuinely grows (asserted
-        plot.height > 324).
+        Removed the tautological exactness loops and the equally vacuous stale-vs-drawn
+        drift loop (both compared quantities derived from the same annotation fractions).
+        The test now asserts only what the drawn figure independently proves: the settled
+        figure honours the 2400 px bound, draws all thirty labels, and keeps every label
+        strictly inside the DRAWN plot (a stale solve would push a rect past the drawn
+        bottom). It no longer claims to catch a fractional displacement.
       evidence: >-
-        Proved the 390 drift assertion executes by temporarily setting stale==drawn,
-        which fails 'expected false to be true'; proved the 1366 exactness assertion
-        catches a 0.01 paper-fraction break ('expected 62 to be greater than 64'). Both
-        breaks reverted with the file editor.
+        Not a red-green replay of this test alone. The discriminating, non-tautological
+        control for the drawn frame is the collision case ('keeps every label clear of
+        markers, other labels and the caption band in the final frame'), which compares
+        each drawn rect against the independent marker and plot geometry. Proven to have
+        teeth on the committed tree: injecting +0.01 into labelAnnotation's paper x makes
+        that collision case fail ('expected true to be false'), then reverted with the
+        file editor and it passes. This test's own assertions are the bound, the label
+        count and strict containment, all measured from the produced figure.
+
     P-3_390_measured:
       problem: >-
         The test titled 'MEASURED ... 162 px label column' asserted derived arithmetic
