@@ -102,6 +102,7 @@ export type {
  */
 export { MANAGED_EXPORT_LIMITS, estimateManagedExportWorkingBytes, figureTypeFor }
 import {
+  CAPTION_CSS_PX_TO_PT,
   MANAGED_EXPORT_LIMITS,
   estimateManagedExportWorkingBytes,
   figureTypeFor,
@@ -1150,7 +1151,7 @@ function pdfPagePlanFits(
       // The natural printed size the export guarantees for the worst page slot.
       labelPt: figureType === MANAGED_PDF_FIGURE_TYPE
         ? pdfPlacedLabelPtForSlot()
-        : managedFigureSmallestTextPx(figureType) * CAPTION_PX_TO_PT,
+        : managedFigureSmallestTextPx(figureType) * CAPTION_CSS_PX_TO_PT,
     }
   }
   const plan = planManagedPdfPages({
@@ -1163,21 +1164,22 @@ function pdfPagePlanFits(
   return plan.ok
 }
 
-/** CSS pixels to PostScript points, the one conversion the plan and figure share. */
-const CAPTION_PX_TO_PT = 0.75
-/** The per-chart logical geometry a plan carries, for the PDF placement. */
+/**
+ * The per-chart logical geometry a plan carries, for the PDF placement.
+ *
+ * The chart geometry is the accepted plan's own per-chart width/height, and the
+ * natural label size is the ACTUAL figure text (`managedFigureSmallestTextPx` of
+ * the compiled profile), not a global pair-slot constant (validator F-164-2), so
+ * the planner measures what was drawn.
+ */
 function plannedChartGeometry(planned: ManagedRenderPlan) {
   return Object.fromEntries(planned.charts.map((chart) => [chart.chartId, {
     width: chart.width,
     height: chart.height,
-    // The natural printed size the export guarantees for the worst page slot it
-    // will be placed in (task 164 repair). A PDF figure is compiled with the shared
-    // profile, but the PAIR slot prints it smaller than the profile's full-width
-    // premise, so the honest natural size is reported here rather than trusting
-    // the profile's own numbers.
-    labelPt: chart.typography === MANAGED_PDF_FIGURE_TYPE
-      ? pdfPlacedLabelPtForSlot()
-      : managedFigureSmallestTextPx(chart.typography) * CAPTION_PX_TO_PT,
+    // The figure's own smallest visible text at natural size (validator F-164-2):
+    // the real per-chart value, so the planner measures what was drawn rather than
+    // substituting one global pair-slot constant.
+    labelPt: managedFigureSmallestTextPx(chart.typography) * CAPTION_CSS_PX_TO_PT,
   }]))
 }
 
