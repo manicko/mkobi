@@ -585,9 +585,9 @@ npm --prefix frontend run test -- src/features/dashboards/model/managedDashboard
   typed artifact or a typed refusal with no bytes.
 - One export may be in flight: a second call is refused `busy` unless it is
   `deferred`, in which case it queues.
-- The PNG carries exactly one `iTXt` chunk, keyword `mkobi.export.snapshot.v1`,
+- The PNG carries exactly one `iTXt` chunk, keyword `mkobi.export.snapshot.v2`,
   holding the snapshot from `captureManagedExportSnapshot`. The PDF carries the
-  same string under `info.MKOBIExportSnapshotV1`.
+  same string under its `mkobi.export.snapshot.v2` `info` key.
 - The PDF is planned (≤2 charts per page, measured title/context/status/caption
   lines, 9 pt label floor, ≤24 pages) and encoded in the browser; the screen, PNG
   and PDF figures share one builder but render through two typography profiles.
@@ -645,7 +645,7 @@ that points at a missing executable is demoted to the same `tool_missing` verdic
 `PATH` lookup produces.
 
 The snapshot is read from the real `pdfinfo -custom` interface, which prints the
-dotted application key (`mkobi.export.snapshot.v1`) as a top-level line and no
+dotted application key (`mkobi.export.snapshot.v2`) as a top-level line and no
 `Info:` header; the older handwritten object-graph fallback was retired once
 `-custom` removed its last use. A PDF past the 64 MiB export ceiling and an
 expectation past the 256 KiB metadata ceiling are refused (`pdf_too_large`,
