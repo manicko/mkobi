@@ -609,3 +609,64 @@ repair_20261124b:
   codex_owned_visual_acceptance:
   - Render ordinary30/dense60 at 1920/1366/390 and in PNG/PDF; confirm no label/label,
     label/marker or label/caption overlap, short leaders, and unchanged hover/customdata.
+  validator_fixup_2:
+    date: '2026-11-24'
+    executor: DeepSeek V4.1 Flash
+    baseline_revision: 3e1f6d6f
+    validator: .ai/tmp/validation-round2.md (section 163, residual R2)
+    finding: >-
+      The round-2 "prefers the nearest legal cell instead of sampling from the top"
+      witness passed on the pre-fix helper too, so it did not discriminate criterion
+      (c). A criterion test that is green on the defective artifact is not evidence.
+    root_cause_of_the_old_witness: >-
+      Its "low point" had its natural row covered by its own marker, so the topmost
+      legal row WAS the only legal row and both walkers agreed; its wide case let the
+      blind grid pass decide, which the pre-fix helper walks nearest-first anyway.
+    discriminating_witness:
+      name: 'prefers the nearest legal cell instead of sampling from the top (task 163 repair)'
+      geometry: >-
+        A 400 x 200 plot, a 39 x 15 label ("Brand") at (200, 140), and a neighbour
+        marker on every cell of the pre-fix blind GRID (its dx set 0, +/-31 ... +/-372 x
+        dy {0, +/-26, +/-52}; 52 markers). Every grid cell is blocked, so the pre-fix
+        TOP-FIRST free-cell walk decides, and its first sample is the plot's first row.
+        Both rows are legal and strictly contained (inside() needs y > plot.y):
+          - top 1   -> the top-first walk's accepted cell, dy -131.5, leader 126 px;
+          - top 177 -> beside the point, dy +44, leader 38.5 px.
+    pre_fix_failure: >-
+      The committed assertions replayed against the pre-fix module
+      (`git show 3e1f6d6f^:frontend/src/features/dashboards/ui/charts/managedScatterLabels.ts`,
+      copied to `.ai/tmp` and imported as a local module; NO source file was checked
+      out or restored) give:
+        PRE : expected rect.y 177, received 1
+        HEAD: PASSES
+      The pre-fix helper placed the label at the plot's first row (rect.y 1, dy -131.5,
+      a 126 px leader) while a legal row 37 px from the point (rect.y 177) existed.
+    post_fix_assertion: >-
+      At HEAD the same fixture places the label at rect.y 177 with dy +44 and a
+      leader to dy 38.5, i.e. the nearest legal row, and |dy| < plotHeight / 3.
+    controls_untouched: >-
+      No existing control was weakened or removed: the <= 64 true-total assertions,
+      the tight-ceiling (maxHeight 200) case, the 2400 whole-figure bound, the
+      paper-referenced leader cases, the all-labels cases and the zero-request cases
+      are byte-identical. Only this one witness's body changed.
+    g11_390_measurement:
+      figure_height_px: 2074
+      labels: 30
+      note: >-
+        Measured through the real converter at content widths 332 and 390 in this
+        change's tree. It is unchanged by this test-only fixup and NO solver bound or
+        limit was touched to chase it; G11's 1576 pt PDF height and the dense-PDF floor
+        refusal remain exactly as the validator recorded (owned by the height work).
+    checks:
+    - command: npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model
+      status: passed
+      detail: 24 files, 525 tests.
+    - command: .\Makefile.ps1 fe-lint
+      status: passed
+      detail: eslint . -> no errors, no warnings.
+    - command: npm run build (frontend/)
+      status: passed
+      detail: tsc -b && vite build -> built in 5.00s.
+    attribution_note: >-
+      Task 160 edits managedChartConversion.test.ts concurrently; this fixup did not
+      touch that file and did not fix or revert its hunks.

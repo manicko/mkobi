@@ -323,49 +323,62 @@ describe('placeScatterLabels — contract', () => {
   })
 
   it('prefers the nearest legal cell instead of sampling from the top (task 163 repair)', () => {
-    // Reopened criterion (c): free cells were walked from the plot's TOP row, so a
-    // displaced label took the topmost legal cell and drew a leader to the far side of
-    // the plot even when a nearer row was free. Two witnesses:
+    // Reopened criterion (c), and this witness DISCRIMINATES it. Replayed against the
+    // pre-fix module (`git show 3e1f6d6f^:…managedScatterLabels.ts`, copied to
+    // `.ai/tmp`, never restored in place): the old walk returns the plot's FIRST free row
+    // (rect.y 1, dy -131.5, a 126 px leader); at HEAD the same fixture returns the row
+    // beside the point (rect.y 177, dy +44, a 38.5 px leader).
     //
-    //  1. a point low in a tall plot, whose only free column is the narrow gap above
-    //     and below the marker row — the topmost legal row is ~900 px away while a
-    //     legal row sits beside the point;
-    //  2. a wide plot where the grid applies: the natural cell is blocked by the
-    //     label's own marker, so the nearest grid step (one row) must win over a
-    //     farther column.
-    const lowInput: ScatterLabelInput = {
-      points: [{ key: 'near', label: 'Near brand', observedWeeks: 4, aww: 40, x: 300, y: 900 }],
-      plot: { x: 0, y: 0, width: 400, height: 1000 },
-      markerSize: 16,
-      typography: { axisPx: 12, labelPx: 11 },
-      reserved: [],
-    }
-    const low = placeScatterLabels(lowInput)
-    expect(low.kind).toBe('placed')
-    if (low.kind !== 'placed') return
-    const [lowLabel] = low.labels
+    // Geometry (pinned): a 400 x 200 plot, a 39 x 15 label at (200, 140), and a neighbour
+    // marker on every cell of the old blind GRID (its dx set x dy {0, ±26, ±52} — 52
+    // markers). The grid pass therefore has no legal cell and the old TOP-FIRST free-cell
+    // walk decides; its first sample is the plot's top row. Two rows are legal and
+    // strictly contained:
+    //   - top 1   — the old walk's first accepted cell (dy -131.5, leader 126 px);
+    //   - top 177 — beside the point (dy +44, leader 38.5 px).
+    // A nearest-first search must take 177, never 1.
     const labelH = Math.ceil(11 * 1.35)
-    // The nearest legal cell wins: at most the single grid row above the marker, never
-    // the ~900 px top of the plot the old top-first sampling produced.
-    expect(Math.abs(lowLabel.offset.dy)).toBeLessThanOrEqual(Math.round(labelH + 8 + 3))
-    expect(lowLabel.leader).not.toBeNull()
-    expect(Math.hypot(lowLabel.offset.dx, lowLabel.offset.dy)).toBeLessThan(200)
-
-    const wideInput: ScatterLabelInput = {
-      points: [{ key: 'wide', label: 'Wide brand', observedWeeks: 4, aww: 40, x: 700, y: 500 }],
-      plot: { x: 0, y: 0, width: 1304, height: 1000 },
+    const plotWidth = 400
+    const plotHeight = 200
+    const point = { x: 200, y: 140 }
+    // The old grid's own pitch: stepX from the 39 px label, stepY from the 15 px label.
+    const stepX = Math.max(2, Math.round(39 / 2 + 16 / 2 + 3))
+    const stepY = Math.max(2, Math.round(labelH + 16 / 2 + 3))
+    // Every column the old grid reaches (0, ±stepX … ±12 stepX), at every row it samples
+    // (0, ±stepY, ±2·stepY).
+    const blockers = Array.from({ length: 13 }, (_, index) => index)
+      .flatMap((index) => (index === 0 ? [0] : [index * stepX, -index * stepX]))
+      .flatMap((dx) => [0, -stepY, stepY, -2 * stepY, 2 * stepY].map((dy) => ({ dx, dy })))
+      .map(({ dx, dy }) => ({ x: point.x + dx, y: point.y + dy }))
+      // A marker must itself sit inside the plot to exist at all.
+      .filter((marker) => marker.x > 8 && marker.x < plotWidth - 8 && marker.y > 8 && marker.y < plotHeight - 8)
+    const points = [
+      { key: 'target', label: 'Brand', observedWeeks: 4, aww: 40, x: point.x, y: point.y },
+      ...blockers.map((marker, index) => ({
+        key: `blocker-${index}`, label: '', observedWeeks: 1, aww: 1, x: marker.x, y: marker.y,
+      })),
+    ]
+    const result = placeScatterLabels({
+      points,
+      plot: { x: 0, y: 0, width: plotWidth, height: plotHeight },
       markerSize: 16,
       typography: { axisPx: 12, labelPx: 11 },
       reserved: [],
-    }
-    const wide = placeScatterLabels(wideInput)
-    expect(wide.kind).toBe('placed')
-    if (wide.kind !== 'placed') return
-    // The nearest legal placement in a wide plot is a vertical step (no column shift)
-    // within one grid row of the marker, whichever strategy produced it.
-    const oneGridRow = Math.round(labelH + 8 + 3)
-    expect(Math.abs(wide.labels[0].offset.dx)).toBe(0)
-    expect(Math.abs(wide.labels[0].offset.dy)).toBeLessThanOrEqual(oneGridRow)
+    })
+    expect(result.kind).toBe('placed')
+    if (result.kind !== 'placed') return
+    const label = result.labels.find((placed) => placed.key === 'target')
+    expect(label).toBeDefined()
+    if (!label) return
+    // The accepted rect is the row beside the point, not the plot's first row.
+    expect(label.rect.y).toBe(177)
+    expect(label.offset.dy).toBe(44)
+    expect(Math.abs(label.offset.dx)).toBe(0)
+    // The leader is short (38.5 px), not the 126 px that reaching the top row costs.
+    expect(label.leader?.from).toEqual({ dx: 0, dy: 0 })
+    expect(label.leader?.to.dy).toBe(38.5)
+    expect(Math.abs(label.leader?.to.dx ?? 1)).toBe(0)
+    expect(Math.abs(label.offset.dy)).toBeLessThan(plotHeight / 3)
   })
 
 
