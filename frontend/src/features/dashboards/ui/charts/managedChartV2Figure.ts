@@ -241,6 +241,18 @@ function estimatedLineWidth(line: string, type: ManagedFigureTypography): number
   return Math.ceil(Array.from(longest).length * AVERAGE_CHARACTER_EM * themeOf(type).plotFont.size)
 }
 
+/**
+ * The extra line advance one plain text row carries beyond its glyph height, as
+ * a multiple of the font size.
+ *
+ * Plotly advances a line of text by `fontPx x LINE_SPACING` for its glyphs
+ * (`components/legend/draw.js:771`); a plain `<tspan>` row also occupies its
+ * font's line box, so a wrapped group label takes this advance as well. It is
+ * what turns a two-line 12 px tick into the 46.2 px box Codex measured
+ * (`native.log`, task 160 recheck): `2 x (12 x 1.3 + 12 x 0.7) = 48`.
+ */
+const PLOT_LINE_HEIGHT_EM = 0.7
+
 /** Wrap long labels without dropping any source characters. */
 function wrapPlotlyLabel(label: string, width: number): string {
   const characters = Array.from(label)
@@ -278,19 +290,97 @@ function entityHoverLabel(group: GroupIdentity | undefined, id: string): string 
 }
 
 /**
- * The row pitch of one legend entry line, as a multiple of the axis font size.
+ * Plotly 3.5.1's pinned ordinary legend-entry geometry, in logical pixels.
  *
- * A vertical legend stacks one row per (possibly wrapped) entry line, separated
- * from its neighbour by the swatch gap, so the pitch has to scale with the
- * selected typography rather than a fixed 19 px.
+ * Read from the installed package (`components/legend/draw.js:771,829` and
+ * `constants/alignment.js:34`):
+ *
+ *     entryHeight = max(fontPx x LINE_SPACING x lineCount, MIN_ENTRY_PX) + ENTRY_ROOM_PX
+ *
+ * The `+3` and the minimum are charged PER ENTRY (including each wrapped line of
+ * one entry), never once per legend. A pre-repair estimate of `1.9 em` per line
+ * and a flat 80 px container base invented both terms, which over-reserved a
+ * dense legend far past what Plotly draws (task 160 recheck).
  */
-const LEGEND_LINE_PITCH_EM = 1.9
+const LEGEND_LINE_SPACING = 1.3
+const LEGEND_ENTRY_MIN_PX = 16
+const LEGEND_ENTRY_ROOM_PX = 3
 
-/** The room the legend container itself takes above its first row, in logical pixels. */
-const LEGEND_BASE_HEIGHT_PX = 80
+/**
+ * The only container padding a legend pays, charged ONCE per legend and not
+ * per group: Plotly's `itemGap` (5 px, `components/legend/constants.js`) above
+ * the first row and below the last (`endPad = 2 x itemGap`, `draw.js:877,912`).
+ * The figure sets `traceorder: 'normal'`, so `tracegroupgap` is never added, and
+ * it never sets `legend.title`, so the title band is zero.
+ */
+const LEGEND_CONTAINER_PADDING_PX = 2 * 5
+
+/**
+ * The justified safety allowance added once, beyond the pinned geometry.
+ *
+ * One ordinary entry is exactly `max(12 x 1.3, 16) + 3 = 19` px on the screen
+ * profile and `17 x 1.3 + 3 = 25.1` px on the PDF profile. The allowance covers
+ * the container's `Math.ceil` (`draw.js:1043`) and the border box Plotly reports
+ * at zero borderwidth; it never substitutes for a per-entry height, a font size
+ * or the entry set. It is verified against the real rendered legend boxes by
+ * Codex (§8 of the 160 research note).
+ */
+const LEGEND_SAFETY_ALLOWANCE_PX = 8
+
+/** The one geometry every legend owner reserves: the entry heights, then the padding once. */
+interface LegendGeometry {
+  /** The complete reservation, in logical pixels. */
+  readonly needPx: number
+  /** The number of legend entries. */
+  readonly entries: number
+  /** The number of rendered lines those entries wrap to. */
+  readonly lines: number
+}
+
+/**
+ * How a legend lays its entries out: a vertical column of rows, or a horizontal
+ * band of wrapped rows.
+ */
+export type LegendOrientation = 'vertical' | 'horizontal'
+
+/**
+ * The reservation an entry list needs, in logical pixels.
+ *
+ * The ONE formula every legend consumer reads ({@link rightLegendHeight},
+ * {@link topLegendMargin}, {@link horizontalLegendBand},
+ * {@link legendReservationExceedsCeiling}, {@link legendOverflowLimit}) — no
+ * consumer carries its own copy of it.
+ *
+ * - vertical: every entry takes `max(font x 1.3 x lineCount, 16) + 3` and they
+ *   stack without gaps, exactly as `draw.js:902-906` advances `_height`.
+ * - horizontal: a row's height is its tallest entry (`draw.js:1023`) and a new
+ *   row starts only once the next entry cannot fit on the line, so a multi-line
+ *   entry starts a row of its own (`draw.js:920-1033`). The band is therefore
+ *   the sum of those row heights; the figure draws each wrapped row as its own
+ *   legend entry, so the same per-entry sum describes the band it renders.
+ * - either way the container padding is added once and the allowance once.
+ */
+export function legendGeometry(
+  lines: readonly number[], type: ManagedFigureTypography, orientation: LegendOrientation = 'vertical',
+): LegendGeometry {
+  const fontPx = themeOf(type).plotFont.size
+  const entryHeight = (lineCount: number) =>
+    Math.max(fontPx * LEGEND_LINE_SPACING * Math.max(1, lineCount), LEGEND_ENTRY_MIN_PX) + LEGEND_ENTRY_ROOM_PX
+  // A vertical column stacks every entry; a wrapped horizontal band starts a new
+  // row per multi-line entry, so both sum the same per-entry heights.
+  const rows = orientation === 'vertical' ? lines : lines.map((lineCount) => Math.max(1, lineCount))
+  return {
+    needPx: Math.ceil(rows.reduce((sum, lineCount) => sum + entryHeight(lineCount), 0)
+      + LEGEND_CONTAINER_PADDING_PX + LEGEND_SAFETY_ALLOWANCE_PX),
+    entries: lines.length,
+    lines: lines.reduce((sum, lineCount) => sum + Math.max(1, lineCount), 0),
+  }
+}
 
 /** Which legend a chart reserves: a vertical right column or a horizontal top band. */
 export type LegendPolicy = 'right' | 'top'
+
+const LEGEND_ORIENTATION: Readonly<Record<LegendPolicy, LegendOrientation>> = { right: 'vertical', top: 'horizontal' }
 
 /**
  * The explicit typed limitation of a legend that cannot be reserved whole at the
@@ -309,6 +399,11 @@ export interface LegendOverflow {
   readonly lines: number
 }
 
+/** The rendered line count of every legend entry, the input of {@link legendGeometry}. */
+function legendLineCounts(traces: readonly { readonly name?: string }[]): number[] {
+  return traces.map((trace) => (trace.name ?? '').split('<br>').length)
+}
+
 /**
  * The documented technical ceiling for a reserved legend height.
  *
@@ -320,55 +415,54 @@ export const MAX_LEGEND_HEIGHT_PX = 1200
 /**
  * The minimum right-legend height, in logical pixels.
  *
- * Content-aware: every entry line — including each `<br>` wrap of a long name
- * — takes one row of the selected typography's pitch, above the container's own
- * base height. The reservation only ever grows, never hides an entry or shrinks
- * a font, and stops at the documented ceiling. It is independent of the plot
- * geometry by design, so the plot keeps its own height and the figure grows.
+ * Content-aware: {@link legendGeometry} reserves every entry's real rendered
+ * height (each `<br>` wrap included) plus the container padding once. The
+ * reservation only ever grows, never hides an entry or shrinks a font, and stops
+ * at the documented ceiling. It is independent of the plot geometry by design, so
+ * the plot keeps its own height and the figure grows.
  */
 function rightLegendHeight(
   traces: readonly PlotTrace[], minimum: number, type: ManagedFigureTypography,
 ): number {
-  const lines = traces.reduce((total, trace) => total + (trace.name?.split('<br>').length ?? 1), 0)
-  const pitch = Math.round(themeOf(type).plotFont.size * LEGEND_LINE_PITCH_EM)
-  return Math.min(MAX_LEGEND_HEIGHT_PX, Math.max(minimum, LEGEND_BASE_HEIGHT_PX + lines * pitch))
+  return Math.min(MAX_LEGEND_HEIGHT_PX, Math.max(minimum, legendGeometry(legendLineCounts(traces), type).needPx))
 }
 
 /**
  * The top margin for a horizontal legend above the plot, in logical pixels.
  *
- * A horizontal legend wraps entry by entry across the plot width, so a long set
- * of names needs one row of the selected typography's pitch per wrapped line —
- * the same lines/pitch rule as {@link rightLegendHeight}, applied upward. It is
+ * A horizontal legend wraps entry by entry across the plot width, so the band is
+ * the same {@link legendGeometry} applied to the entries the figure draws. It is
  * grow-only (`max` with the chart's own minimum band) and stops at the same
  * documented ceiling, so the legend never competes with the modebar and no entry
  * is hidden. The caller adds the same growth to the figure height, so the plot
  * keeps its drawing area instead of being squeezed.
+ *
+ * `orientation` is the orientation of the legend being reserved: the figure's
+ * shared policy is given the names it already wrapped, while the overflow report
+ * is told which legend it measures.
  *
  * Exported so the paired frame reserves its shared top band from the very same
  * policy, never a second copy of the arithmetic (task 160 recheck).
  */
 export function topLegendMargin(
   traces: readonly { readonly name?: string }[], minimum: number, type: ManagedFigureTypography,
+  orientation: LegendOrientation = 'horizontal',
 ): number {
-  const lines = traces.reduce((total, trace) => total + (trace.name?.split('<br>').length ?? 1), 0)
-  const pitch = Math.round(themeOf(type).plotFont.size * LEGEND_LINE_PITCH_EM)
-  return Math.min(MAX_LEGEND_HEIGHT_PX, Math.max(minimum, Math.round(LEGEND_BASE_HEIGHT_PX / 2) + lines * pitch))
+  return Math.min(MAX_LEGEND_HEIGHT_PX, Math.max(minimum, legendGeometry(legendLineCounts(traces), type, orientation).needPx))
 }
 
 /**
  * The reserved top band a horizontal stack needs for the legend it actually draws.
  *
- * This is the complete policy for such a band, in one place: each series'
- * segment name gets the G05 ` s` suffix, is wrapped at the figure's own legend
- * width, and the band is `topLegendMargin` over those wrapped names with the
- * chart's entry-count floor. `profileStack` renders from it, and the paired frame
- * reserves its shared band through it, so neither can drift from the other
- * (task 160 validator P-11).
+ * This is the complete policy for such a band, in one place: each series' wrapped
+ * `<br>` line is one rendered line of the legend, and the band is
+ * `topLegendMargin` over those lines with the chart's entry-count floor.
+ * `profileStack` renders from it, and the paired frame reserves its shared band
+ * through it, so neither can drift from the other (task 160 validator P-11).
  */
 export function horizontalLegendBand(names: readonly string[], type: ManagedFigureTypography): number {
   const traces = names.map((name) => ({ name: wrapPlotlyLabel(name, DEFAULT_LABEL_WIDTH) }))
-  return topLegendMargin(traces, Math.max(76, 50 + traces.length * 6), type)
+  return topLegendMargin(traces, Math.max(76, 50 + traces.length * 6), type, 'vertical')
 }
 
 /**
@@ -377,7 +471,7 @@ export function horizontalLegendBand(names: readonly string[], type: ManagedFigu
  * The ceiling is a documented technical bound, never a product population cap.
  * When it is reached the figure must not silently short-reserve the legend: the
  * caller propagates an explicit typed limitation instead (task 160 repair). The
- * need is measured with the same lines/pitch rule the reservations use. A
+ * need is measured with the same per-entry geometry the reservations use. A
  * `minimum` band at the ceiling is a declared layout, not an overflow.
  */
 export function legendReservationExceedsCeiling(
@@ -385,18 +479,16 @@ export function legendReservationExceedsCeiling(
   minimum: number,
   type: ManagedFigureTypography,
   policy: LegendPolicy = 'right',
+  orientation: LegendOrientation = LEGEND_ORIENTATION[policy],
 ): boolean {
-  return legendNeed(traces, minimum, type, policy) > MAX_LEGEND_HEIGHT_PX
+  return legendNeed(traces, minimum, type, orientation) > MAX_LEGEND_HEIGHT_PX
 }
 
 /** The reservation a complete legend asks for, in logical pixels, before the ceiling. */
 function legendNeed(
-  traces: readonly PlotTrace[], minimum: number, type: ManagedFigureTypography, policy: LegendPolicy,
+  traces: readonly PlotTrace[], minimum: number, type: ManagedFigureTypography, orientation: LegendOrientation,
 ): number {
-  const lines = traces.reduce((total, trace) => total + (trace.name?.split('<br>').length ?? 1), 0)
-  const pitch = Math.round(themeOf(type).plotFont.size * LEGEND_LINE_PITCH_EM)
-  const base = policy === 'top' ? Math.round(LEGEND_BASE_HEIGHT_PX / 2) : LEGEND_BASE_HEIGHT_PX
-  return Math.max(minimum, base + lines * pitch)
+  return Math.max(minimum, legendGeometry(legendLineCounts(traces), type, orientation).needPx)
 }
 
 /**
@@ -408,14 +500,16 @@ function legendNeed(
  */
 function legendOverflowLimit(
   traces: readonly PlotTrace[], minimum: number, type: ManagedFigureTypography, policy: LegendPolicy,
+  orientation: LegendOrientation = LEGEND_ORIENTATION[policy],
 ): LegendOverflow {
+  const geometry = legendGeometry(legendLineCounts(traces), type, orientation)
   return {
     kind: 'legend_overflow_limit',
     legend: policy,
-    requiredPx: legendNeed(traces, minimum, type, policy),
+    requiredPx: Math.max(minimum, geometry.needPx),
     ceilingPx: MAX_LEGEND_HEIGHT_PX,
-    entries: traces.length,
-    lines: traces.reduce((total, trace) => total + (trace.name?.split('<br>').length ?? 1), 0),
+    entries: geometry.entries,
+    lines: geometry.lines,
   }
 }
 
@@ -431,12 +525,13 @@ function withLegendLimit(
   minimum: number,
   type: ManagedFigureTypography,
   policy: LegendPolicy,
+  orientation: LegendOrientation = LEGEND_ORIENTATION[policy],
 ): ManagedChartFigure {
-  if (!legendReservationExceedsCeiling(traces, minimum, type, policy)) return compiled
+  if (!legendReservationExceedsCeiling(traces, minimum, type, policy, orientation)) return compiled
   return {
     ...compiled,
     presentationLimit: 'legend_overflow_limit',
-    legendLimit: legendOverflowLimit(traces, minimum, type, policy),
+    legendLimit: legendOverflowLimit(traces, minimum, type, policy, orientation),
   }
 }
 
@@ -615,14 +710,6 @@ function durationRail(result: ChartResult, ids: readonly string[], type: Managed
 }
 
 /**
- * Reserve the left gutter the G05 tick column needs.
- *
- * A horizontal stack's value axis is `x`, so the gutter comes out of the bar
- * length: the figure keeps the stack's proportions and the value mapping, and
- * accepts a shorter bar at a fixed SVG width (task 116 D1). Sized from the
- * widest wrapped line, which therefore stays inside its SVG at 390 px.
- */
-/**
  * The one geometry policy for a horizontal chart's group labels (task 160).
  *
  * A paired share/stack pair must line up: both members wrap the group names
@@ -631,16 +718,96 @@ function durationRail(result: ChartResult, ids: readonly string[], type: Managed
  * place rows on the same pitch. The G05 duration column wraps narrower, so it
  * narrows through the same formula rather than a second rule.
  */
-const HORIZONTAL_ROW_PITCH_PX = 24
+
+/** The smallest row pitch any horizontal chart keeps, in logical pixels. */
+const MIN_ROW_PITCH_PX = 24
+
+/** The breathing room between one group label's full block and its neighbour, in logical pixels. */
+const GROUP_ROW_GAP_PX = 4
+
+/**
+ * The narrowest line a group label may be wrapped to, in characters.
+ *
+ * Only reached when the measured card width is so small that the label share
+ * cannot hold even one ordinary word; below it a row keeps a legal line rather
+ * than splitting a name character by character.
+ */
+const MIN_GROUP_LINE_CHARS = 4
+
+/**
+ * The share of one card's real width a category band holds its own tick label.
+ *
+ * plotly.js sizes a category band from the label it draws (`ax.d2p` divides the
+ * plot span by the band size, `axes.js`), so a legend-free horizontal chart pays
+ * this share horizontally. A vertical chart's band is the width-per-category,
+ * which no label spends.
+ */
+const CATEGORY_LABEL_BAND_SHARE_HORIZONTAL = 0.5
 
 /** The reserved left gutter: the widest wrapped group line, plus breathing room. */
 function horizontalLabelGutter(ticktext: readonly string[], type: ManagedFigureTypography): number {
   return ticktext.reduce((widest, line) => Math.max(widest, estimatedLineWidth(line, type) + GUTTER_ROOM_PX), 20)
 }
 
+/**
+ * The full reserved height of one group-label line, in logical pixels.
+ *
+ * A wrapped tick renders `n` text rows; Plotly advances each row by the font's
+ * `LINE_SPACING` (`components/legend/draw.js:771`), and each row additionally
+ * occupies the font's line box, which the figure declares once as
+ * `axisPx x PLOT_LINE_HEIGHT_EM`. Two 12 px rows therefore measure 46 px, the
+ * box Codex observed for a two-line tick (`native.log`, task 160 recheck).
+ */
+function groupLabelLineHeight(type: ManagedFigureTypography): number {
+  return Math.ceil(type.axisPx * LEGEND_LINE_SPACING + type.axisPx * PLOT_LINE_HEIGHT_EM)
+}
+
+/**
+ * The row pitch a set of wrapped group labels needs, in logical pixels.
+ *
+ * plotly.js sizes a category band from the label it draws and centres the tick on
+ * it, so a SINGLE-LINE label already fits its band and keeps the smallest legal
+ * pitch ({@link MIN_ROW_PITCH_PX}). A label that wraps into several rows renders
+ * taller than that band, and a fixed pitch then overlaps every neighbour (task
+ * 160 recheck: 29 adjacent overlaps at 390, each two-line label 46.2 px tall) —
+ * so such a chart takes one pitch per rendered label line plus a small inter-row
+ * gap, from the real wrapped text and the selected typography, never a constant.
+ *
+ * Exported so the paired frame derives its shared pitch from this same rule.
+ */
+export function groupRowPitch(labels: readonly string[], type: ManagedFigureTypography = MANAGED_SCREEN_FIGURE_TYPE): number {
+  const tallest = labels.reduce((most, label) => Math.max(most, label.split('<br>').length), 1)
+  if (tallest <= 1) return MIN_ROW_PITCH_PX
+  return Math.max(MIN_ROW_PITCH_PX, tallest * groupLabelLineHeight(type) + GROUP_ROW_GAP_PX)
+}
+
 /** The height of a horizontal structure plot: the shared top band, then one row per group. */
-function horizontalPlotHeight(rows: number, topMargin: number, rowPitch = HORIZONTAL_ROW_PITCH_PX): number {
+function horizontalPlotHeight(rows: number, topMargin: number, rowPitch = MIN_ROW_PITCH_PX): number {
   return Math.max(360, topMargin + 64 + rows * rowPitch)
+}
+
+/**
+ * The line length group labels wrap to.
+ *
+ * A paired frame supplies the one shared length both members use. Without one,
+ * the length comes from the REAL logical width and the selected typography: the
+ * label share of a horizontal card's band, minus the gutter's breathing room, at
+ * the average character advance. A chart with no measured width keeps the
+ * declared wrap of its own type (G05's narrower column, else the shared default)
+ * — a fixed length is only a fallback where no width is known.
+ */
+function groupLabelWrapLength(
+  input: ManagedV2FigureInput, ids: readonly string[], type: ManagedFigureTypography, duration: boolean,
+): number {
+  const shared = pairWrapLength(input)
+  if (shared !== undefined) return shared
+  const width = validViewport(input)?.width
+  if (width === undefined) return duration ? G05_LINE_LENGTH : DEFAULT_LABEL_WIDTH
+  const tickPx = themeOf(type).plotFont.size
+  const perRow = Math.max(1, ids.length)
+  const band = (width * CATEGORY_LABEL_BAND_SHARE_HORIZONTAL) / perRow
+  const textPx = Math.max(1, band - GUTTER_ROOM_PX)
+  return Math.max(MIN_GROUP_LINE_CHARS, Math.floor(textPx / (AVERAGE_CHARACTER_EM * tickPx)))
 }
 
 /** The shared top band when the chart belongs to a paired frame, else its own. */
@@ -680,8 +847,10 @@ function profileStack(
   })
 
   // A paired frame supplies one wrap length and one gutter for both charts, so
-  // their group rows align; otherwise the chart keeps its intrinsic geometry.
-  const wrapLength = pairWrapLength(input) ?? (duration ? G05_LINE_LENGTH : DEFAULT_LABEL_WIDTH)
+  // their group rows align; otherwise the chart derives both from its own real
+  // width and the selected typography (the fixed lengths remain only for a caller
+  // that has no measured width).
+  const wrapLength = groupLabelWrapLength(input, ids, type, duration)
   const namesAxis = categoricalAxis(
     ids, result.groups.map(entityLabel), type, wrapLength,
   )
@@ -695,11 +864,15 @@ function profileStack(
     ? horizontalLegendBand(segments.filter((segment) => bySegment.has(segment)).map((segment) => segmentLegendName(field, segment)), type)
     : null
   const topMargin = legendBand ?? 48
+  // The row pitch follows the real wrapped label heights, so a narrow card's
+  // multi-line labels never overlap their neighbours; a paired frame supplies one
+  // pitch for both members so corresponding rows sit on one baseline.
+  const rowPitch = input.pairFrame?.rowPitch ?? groupRowPitch(namesAxis.ticktext ?? [], type)
   const compiled = figure(chart, traces, {
     height: horizontal
       // The reserved band is real space: the height grows with it, so the plot
       // keeps its own rows and nothing is squeezed or hidden.
-      ? horizontalPlotHeight(ids.length, pairTopBand(input, topMargin), input.pairFrame?.rowPitch) + (pairTopBand(input, topMargin) - 48)
+      ? horizontalPlotHeight(ids.length, pairTopBand(input, topMargin), rowPitch) + (pairTopBand(input, topMargin) - 48)
       : rightLegendHeight(traces, 400, type),
     barmode: 'stack', showlegend: true, legend: { ...(horizontal ? theme.topLegend : theme.rightLegend), font: { ...theme.plotFont } },
     xaxis: horizontal ? valueAxis : namesAxis,
@@ -714,7 +887,7 @@ function profileStack(
   // At the technical ceiling the legend is reported as an explicit typed limit,
   // never silently clipped or scrolled. The reservation itself stays clamped.
   return horizontal
-    ? withLegendLimit(compiled, traces, pairTopBand(input, legendBand ?? 76), type, 'top')
+    ? withLegendLimit(compiled, traces, pairTopBand(input, legendBand ?? 76), type, 'top', 'vertical')
     : withLegendLimit(compiled, traces, 400, type, 'right')
 }
 

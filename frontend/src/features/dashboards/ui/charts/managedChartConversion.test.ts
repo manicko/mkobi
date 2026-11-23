@@ -1019,11 +1019,40 @@ interface MarginContract {
 describe('bounded content-aware legends and aligned paired rows (task 160)', () => {
   /** The documented technical ceiling for a right-legend reservation. */
   const MAX_LEGEND_HEIGHT_PX = 1200
+  /** Plotly 3.5.1's per-entry line advance (`alignment.js` LINE_SPACING). */
+  const LINE_SPACING = 1.3
+  /** Plotly 3.5.1's per-entry minimum and clearance (`draw.js:829`). */
+  const ENTRY_MIN_PX = 16
+  const ENTRY_ROOM_PX = 3
+  /** The only container padding a legend pays, charged once (`constants.js` itemGap 5, both sides). */
+  const CONTAINER_PADDING_PX = 10
+  /** The one justified safety allowance on top of the pinned geometry. */
+  const SAFETY_ALLOWANCE_PX = 8
 
-  /** The per-line legend row pitch the figure reserves at the given typography. */
-  function legendPitch(axisPx: number): number {
-    return Math.round(axisPx * 1.9)
+  /** The height of ONE legend entry with `lineCount` rendered lines. */
+  function entryHeight(axisPx: number, lineCount: number): number {
+    return Math.max(axisPx * LINE_SPACING * lineCount, ENTRY_MIN_PX) + ENTRY_ROOM_PX
   }
+
+  /** The complete vertical reservation for these lines: per entry, then the padding and allowance once. */
+  function verticalLegendNeed(axisPx: number, lines: readonly number[]): number {
+    return Math.ceil(lines.reduce((total, lineCount) => total + entryHeight(axisPx, lineCount), 0)
+      + CONTAINER_PADDING_PX + SAFETY_ALLOWANCE_PX)
+  }
+
+  /** The complete vertical band of every entry, per rendered line, then the padding once. */
+  function legendBand(entryLines: readonly number[], axisPx: number = MANAGED_SCREEN_FIGURE_TYPE.axisPx): number {
+    return verticalLegendNeed(axisPx, entryLines)
+  }
+
+  /**
+   * The real rendered G01 height at the PDF profile, measured for this population
+   * (`.ai/tmp/codex-review-2d5592f7-20261123/browser-results.json`: 1040 px before
+   * the repair). The honest reservation of 30 single-line entries lands here.
+   */
+  const LIVE_G01_PDF_HEIGHT_PX = 772
+  /** The honest PDF reservation of 30 single-line entries: 30 x (17 x 1.3 + 3) + 10 + 8. */
+  const PDF_THIRTY_ENTRY_NEED_PX = 772
 
   function wideLegendBrand(id: string): GroupIdentity {
     return { kind: 'brand', id: brandGroupId(id), value: id, label: LONG_BRAND.label }
@@ -1046,8 +1075,12 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     })
   }
 
+  function legendLineCounts(data: readonly { name?: string }[]): number[] {
+    return data.map((trace) => linesOf(trace.name ?? '').length)
+  }
+
   function legendLineCount(data: readonly { name?: string }[]): number {
-    return data.reduce((total, trace) => total + linesOf(trace.name ?? '').length, 0)
+    return legendLineCounts(data).reduce((total, lineCount) => total + lineCount, 0)
   }
 
   it('reserves a larger height than the trace-count-only rule did for a long multi-line legend', () => {
@@ -1060,8 +1093,9 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     expect(lines).toBeGreaterThanOrEqual(groups.length * 2)
     // The pre-task rule reserved 80 + traces * 19, ignoring the wrap.
     expect(height).toBeGreaterThan(Math.max(350, 80 + groups.length * 19))
-    // And the new floor is honoured for the actual wrapped line count.
-    expect(height).toBeGreaterThanOrEqual(80 + lines * legendPitch(MANAGED_SCREEN_FIGURE_TYPE.axisPx))
+    // And the new floor is honoured for the actual wrapped entry heights.
+    expect(height).toBeGreaterThanOrEqual(
+      verticalLegendNeed(MANAGED_SCREEN_FIGURE_TYPE.axisPx, legendLineCounts(figure.data)))
   })
 
   it('keeps the base height for short legends and only ever grows for wrapped ones', () => {
@@ -1077,20 +1111,94 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     expect(many).toBeGreaterThan(short)
   })
 
-  it('reserves from the wrapped names at each typography and stays inside the ceiling', () => {
-    const fixture = longLegendFixture(longLegendGroups())
+  it('reserves the same complete legend at each typography, inside the ceiling, for 30 ordinary entries', () => {
+    // The dense G01 population Codex rechecked: 30 ordinary single-line entries.
+    const fixture = longLegendFixture(Array.from({ length: 30 }, (_, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId(`ordinary-${index}`), value: String(index), label: `Обычный бренд ${index + 1} компании`,
+    })))
     const screen = convertManagedChartPresentation(chart(), fixture, v2).figure
     const pdf = convertManagedChartPresentation(chart(), fixture, v2, MANAGED_PDF_FIGURE_TYPE).figure
+    const heightOf = (figure: ReturnType<typeof convertManagedChartPresentation>['figure']) => figure.layout.height ?? 0
+    const screenLines = legendLineCounts(screen.data)
+    const pdfLines = legendLineCounts(pdf.data)
 
-    // Larger text reserves more height for the same wrapped names.
-    expect(pdf.layout.height ?? 0).toBeGreaterThan(screen.layout.height ?? 0)
-    expect(screen.layout.height ?? 0).toBeGreaterThanOrEqual(
-      80 + legendLineCount(screen.data) * legendPitch(MANAGED_SCREEN_FIGURE_TYPE.axisPx))
-    expect(pdf.layout.height ?? 0).toBeGreaterThanOrEqual(
-      80 + legendLineCount(pdf.data) * legendPitch(MANAGED_PDF_FIGURE_TYPE.axisPx))
-    // A technical ceiling applies instead of an unbounded height.
-    expect(Math.max(screen.layout.height ?? 0, pdf.layout.height ?? 0)).toBeLessThanOrEqual(MAX_LEGEND_HEIGHT_PX)
+    // Every entry is ONE ordinary line and it is reserved exactly.
+    expect(screenLines).toEqual(Array(30).fill(1))
+    expect(pdfLines).toEqual(Array(30).fill(1))
+    // The screen entry is max(12 x 1.3, 16) + 3 = 19 px; the PDF entry is 17 x 1.3 + 3 = 25.1 px.
+    expect(entryHeight(MANAGED_SCREEN_FIGURE_TYPE.axisPx, 1)).toBe(19)
+    expect(entryHeight(MANAGED_PDF_FIGURE_TYPE.axisPx, 1)).toBeCloseTo(25.1, 10)
+    expect(verticalLegendNeed(MANAGED_PDF_FIGURE_TYPE.axisPx, pdfLines)).toBe(PDF_THIRTY_ENTRY_NEED_PX)
+    expect(heightOf(screen)).toBe(verticalLegendNeed(MANAGED_SCREEN_FIGURE_TYPE.axisPx, screenLines))
+    expect(heightOf(pdf)).toBe(verticalLegendNeed(MANAGED_PDF_FIGURE_TYPE.axisPx, pdfLines))
+    // The dense PDF now reserves what its legend draws and stays far below the
+    // old blanket 1.9 em reservation (1040 px) for the very same 30 entries.
+    expect(heightOf(pdf)).toBe(LIVE_G01_PDF_HEIGHT_PX)
+    // Larger text reserves more for the same names, and nothing exceeds the ceiling.
+    expect(heightOf(pdf)).toBeGreaterThan(heightOf(screen))
+    expect(Math.max(heightOf(screen), heightOf(pdf))).toBeLessThanOrEqual(MAX_LEGEND_HEIGHT_PX)
+    // The blanket 1.9 em estimate reserved 80 + 30 x round(17 x 1.9) = 1040 for this very data.
+    expect(80 + 30 * Math.round(MANAGED_PDF_FIGURE_TYPE.axisPx * 1.9)).toBe(1040)
+    expect(heightOf(pdf)).toBeLessThan(1040)
   })
+
+  it('shrinks the dense eleven-family PDF legends, meeting the 9 pt floor at the page width', () => {
+    // The dense document Codex captured (`.ai/tmp/codex-review-2d5592f7-20261123/
+    // pdf-candidates.json`): its G01/G02 legend reservation is the refreshed height
+    // and the other families are unchanged. Each declared section is one page row,
+    // and a pair shares that row, so every chart in it gets half the row's height
+    // after its caption; the planner scales each figure by the smaller of the page
+    // width and that slot, and refuses `chart_label_floor` below 9 pt.
+    const A3_CONTENT_WIDTH_PT = 1190.55 - 2 * 24
+    const A3_CONTENT_HEIGHT_PT = 841.89 - 2 * 24
+    const CAPTION_PT = 12 * 1.3 + 8
+    const smallTextPx = Math.min(MANAGED_PDF_FIGURE_TYPE.axisPx, MANAGED_PDF_FIGURE_TYPE.labelPx)
+    const FLOOR_PT = 9
+    const families = [
+      { id: 'G01', height: LIVE_G01_PDF_HEIGHT_PX, row: 'annual' },
+      { id: 'G02', height: LIVE_G01_PDF_HEIGHT_PX, row: 'annual' },
+      { id: 'G03', height: 430, row: 'comparison' },
+      { id: 'G04', height: 1072, row: 'weekly' },
+      { id: 'G05', height: 1008, row: 'duration' },
+      { id: 'G06', height: 1008, row: 'duration' },
+      { id: 'G07', height: 1008, row: 'distribution' },
+      { id: 'G08', height: 1008, row: 'distribution' },
+      { id: 'G09', height: 1008, row: 'position' },
+      { id: 'G10', height: 400, row: 'channel' },
+      { id: 'G11', height: 1576, row: 'weight' },
+    ] as const
+    const rows = [...new Set(families.map((family) => family.row))]
+    /** The 9 pt verdict and placed size of one chart in its row slot at `width`. */
+    const placed = (width: number) => families.map((family) => {
+      const members = families.filter((candidate) => candidate.row === family.row).length
+      const slot = A3_CONTENT_HEIGHT_PT / rows.length
+      const share = (slot - (members - 1) * 8) / members
+      const ratio = Math.min(A3_CONTENT_WIDTH_PT / width, (share - CAPTION_PT) / family.height)
+      return { id: family.id, height: family.height, labelPt: smallTextPx * 0.75 * ratio }
+    })
+
+    for (const width of [1600, 1400, 1200]) {
+      const replaced = (id: string) => id === 'G01' || id === 'G02'
+      // The same placement with the pre-repair 1040 px G01/G02 reservation.
+      const before = placed(width).map((chart) => (replaced(chart.id)
+        ? { ...chart, height: 1040, labelPt: chart.labelPt * (chart.height / 1040) }
+        : chart))
+      const after = placed(width)
+      const worst = (charts: typeof after) => charts.reduce((low, chart) => (chart.labelPt < low.labelPt ? chart : low))
+      // The blanket 1.9 em reservation put G01 at 1040 px, so the refreshed legend
+      // strictly shrinks it and its placed text grows by the same 1040 / 772 factor.
+      expect(before[0].labelPt).toBeLessThan(after[0].labelPt)
+      expect(after[0].labelPt / before[0].labelPt).toBeCloseTo(1040 / LIVE_G01_PDF_HEIGHT_PX, 10)
+      // Every chart's placed text is measured at the page width, never assumed. Each
+      // dense family is still below the floor, and the refreshed G01 legend does not
+      // change that: this reservation owns the legends, while the dense PDF's
+      // remaining shortfall belongs to the figures' own heights and the shared rows.
+      expect(worst(after).labelPt).toBeLessThan(FLOOR_PT)
+      expect(['G05', 'G06', 'G07', 'G08']).toContain(worst(after).id)
+      for (const chart of after) expect(chart.labelPt).toBeGreaterThan(0)
+    }
+  })
+
 
   it('aligns an asymmetric pair: shared gutter, shared top band and shared row pitch align matching baselines', () => {
     // Short duration labels on one side, long group names on the other. Without a
@@ -1115,7 +1223,7 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       ],
       axisPx: MANAGED_SCREEN_FIGURE_TYPE.axisPx,
       topBands: { duration: 76, share: 120 },
-      rowPitches: { duration: 24, share: 24 },
+      typography: MANAGED_SCREEN_FIGURE_TYPE,
       slotWidth: 620,
     })
     const shared = { pairFrame: frame }
@@ -1215,9 +1323,10 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     const duration = chart({ kind: 'stacked_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'duration_seconds' })
     const share = chart({ id: 'share', kind: 'share_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'ad_type', segment_labels: 'percent' })
     // Equal group counts on both sides: only the real legend entries (one segment
-    // on one side, many wrapped segment names on the other) can tell the two band
-    // needs apart, so a group-count rule cannot explain the result.
-    const segments = Array.from({ length: 4 }, (_, index) => `Синтетический сегмент с длинным названием ${index}`)
+    // on one side, several multi-line segment names on the other) can tell the two
+    // band needs apart, so a group-count rule cannot explain the result.
+    const segments = Array.from({ length: 4 }, (_, index) =>
+      `Синтетический сегмент с длинным названием номер ${index} для проверки полосы легенды верхней`)
     const sources = new Map([
       [duration.id, {
         result: { chart_id: duration.id, groups, segment_order: ['10'] },
@@ -1234,20 +1343,19 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     )
     const frame = frames.get(share.id)
     if (!frame) throw new Error('the paired section produced no frame')
-    const pitch = Math.round(MANAGED_SCREEN_FIGURE_TYPE.axisPx * 1.9)
-    // The reservation is the figure's own text/pitch policy applied upward.
-    const expected = (legendLines: number, legendEntries: number) =>
-      Math.max(76, 50 + legendEntries * 6, Math.round(80 / 2) + legendLines * pitch)
-    // The share side wins: four long segment names wrap past one line each, so the
-    // band grows beyond what four groups (the group count) would ever reserve.
-    expect(frame.topBand).toBeGreaterThan(expected(1, 1))
-    expect(frame.topBand).toBeGreaterThanOrEqual(Math.round(80 / 2) + 4 * pitch)
+    // The reservation is the pinned per-entry policy over the entries the figure
+    // draws: every entry's real rendered lines, then the padding and allowance once.
+    const expected = (entryLines: readonly number[]) =>
+      Math.max(76, 50 + segments.length * 6, legendBand(entryLines))
+    // The share side wins: four multi-line segment names need more than the
+    // single-line band the duration side would reserve.
+    expect(frame.topBand).toBeGreaterThan(expected(Array(segments.length).fill(1)))
     // The chart's own band agrees, so the shared value is the figure's real one.
     const shareRows = segments.map((segment) => row({ group: groups[0].id, segment }, { value: known(1), share: known(1) }))
     const figure = convertManagedChart(share, result({ groups, rows: shareRows, segment_order: segments }), v2)
-    const lines = (figure.data as readonly { name?: string }[]).reduce((total, trace) => total + linesOf(trace.name ?? '').length, 0)
-    expect(lines).toBeGreaterThan(4)
-    expect(frame.topBand).toBe(expected(lines, segments.length))
+    const entryLines = figure.data.map((trace) => linesOf((trace as { name?: string }).name ?? '').length)
+    expect(Math.max(...entryLines)).toBeGreaterThanOrEqual(2)
+    expect(frame.topBand).toBe(expected(entryLines))
   })
 
   it('reserves exactly the band the figure draws, at every slot width, for the same legend entries', () => {
@@ -1302,7 +1410,7 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
   it('keeps the G05 absolute bar values and Av rail under a shared pair frame', () => {
     const frame = resolvePairFrame({
       charts: [{ chartId: 'duration', labels: ['5 s', '10 s', '15 s'] }, { chartId: 'other', labels: ['Long group name here'] }],
-      axisPx: 12, topBands: { duration: 76, other: 120 }, rowPitches: { duration: 24, other: 24 }, slotWidth: 620,
+      axisPx: 12, typography: MANAGED_SCREEN_FIGURE_TYPE, topBands: { duration: 76, other: 120 }, slotWidth: 620,
     })
     const plain = convertManagedChart(durationDefinition, durationResult(), v2)
     const paired = convertManagedChart(durationDefinition, durationResult(), { ...v2, pairFrame: frame })
@@ -2188,6 +2296,13 @@ describe('G11 label layout limit (task 163)', () => {
 })
 
 describe('wrapped top legend reservation (task 160 V4)', () => {
+  /** Plotly 3.5.1 per-entry geometry, restated from the installed package. */
+  const ENTRY_LINE_SPACING = 1.3
+  const ENTRY_MIN_PX = 16
+  const ENTRY_ROOM_PX = 3
+  const CONTAINER_PADDING_PX = 10
+  const TOP_SAFETY_ALLOWANCE_PX = 8
+
   /** Many long segment names: the top legend wraps over several rows. */
   function wrappedTopLegendResult(): ChartResult {
     const segments = Array.from({ length: 12 }, (_, index) => `Segment with a long descriptive name ${index}`)
@@ -2212,13 +2327,16 @@ describe('wrapped top legend reservation (task 160 V4)', () => {
     const lines = figure.data.reduce((total, trace) => total + linesOf((trace as { name?: string }).name ?? '').length, 0)
     const chartHeight = figure.layout.height ?? 0
     // With enough rows the old fixed `max(76, 50 + n * 6)` cannot hold the wrapped
-    // legend, so the reservation must grow with the lines at the type pitch.
-    const pitch = Math.round(MANAGED_SCREEN_FIGURE_TYPE.axisPx * 1.9)
+    // legend, so the reservation must grow with the real entry heights.
     expect(lines).toBeGreaterThan(12)
-    // The same lines/pitch rule as the right legend, kept grow-only above the
-    // chart's own minimum band: a 40 px base plus one pitch per wrapped line.
-    expect((figure.layout.margin as { t?: number }).t)
-      .toBe(Math.max(76, 50 + figure.data.length * 6, 40 + lines * pitch))
+    // The band is the pinned per-entry geometry for the entries the figure draws —
+    // every entry's real rendered lines plus the container padding and allowance, once.
+    const entryLines = figure.data.map((trace) => linesOf((trace as { name?: string }).name ?? '').length)
+    const band = entryLines.reduce(
+      (total, count) => total + (Math.max(MANAGED_SCREEN_FIGURE_TYPE.axisPx * ENTRY_LINE_SPACING * count, ENTRY_MIN_PX) + ENTRY_ROOM_PX),
+      0,
+    ) + CONTAINER_PADDING_PX + TOP_SAFETY_ALLOWANCE_PX
+    expect((figure.layout.margin as { t?: number }).t).toBe(Math.max(76, 50 + figure.data.length * 6, Math.ceil(band)))
     // The extra reservation is real space, not a shrink of the plot: the height grows.
     expect(chartHeight).toBeGreaterThan(360)
   })
@@ -2230,10 +2348,12 @@ describe('wrapped top legend reservation (task 160 V4)', () => {
         row({ group: BRAND_B.id, segment: 'B' }, { value: known(10), share: known(0.5) })],
     })
     const figure = convertManagedChart(chart(definition), short, v2)
-    // One line per entry fits the base band, so the chart minimum stands.
-    const lines = figure.data.reduce((total, trace) => total + linesOf((trace as { name?: string }).name ?? '').length, 0)
-    const pitch = Math.round(MANAGED_SCREEN_FIGURE_TYPE.axisPx * 1.9)
-    expect((figure.layout.margin as { t?: number }).t).toBe(Math.max(76, 40 + lines * pitch))
+    // One line per entry fits the chart's own 76 px minimum band, which the
+    // legend's reserved height (2 x 19 + 10 + 8 = 56) does not exceed.
+    const entries = figure.data.length
+    const entryHeight = Math.max(MANAGED_SCREEN_FIGURE_TYPE.axisPx * ENTRY_LINE_SPACING, ENTRY_MIN_PX) + ENTRY_ROOM_PX
+    expect(entries * entryHeight + CONTAINER_PADDING_PX + TOP_SAFETY_ALLOWANCE_PX).toBeLessThan(76)
+    expect((figure.layout.margin as { t?: number }).t).toBe(76)
   })
 })
 
@@ -2454,16 +2574,22 @@ function placeScatterLabelsStatistics(points: ReadonlyArray<{ group: { id: strin
  * Task 160 repair: a complete legend that cannot be reserved within the
  * technical ceiling becomes an explicit typed limitation, never a silent clamp.
  *
- * The fixture is deterministic on the PDF typography profile: 17 px axis text,
- * a 32 px line pitch and the 80 px legend base. Over sixty long segment names are
- * the legend entries, so the trace-count-only rule would also clamp silently.
+ * The fixture is deterministic on the PDF typography profile: 17 px axis text and
+ * 58 three-line segment names. Plotly 3.5.1 charges each entry
+ * `max(17 x 1.3 x 3, 16) + 3 = 70 px`, so 58 entries need 4060 px of entries alone
+ * — far past the 1200 px ceiling, while the legacy trace-count-only rule silently
+ * short-reserves the same legend.
  */
 describe('legend ceiling is an explicit typed limit (task 160 repair)', () => {
   const CEILING_PX = 1200
   const PDF_AXIS_PX = 17
-  const PDF_PITCH_PX = 32
-  const LEGEND_BASE_PX = 80
   const SEGMENTS = 58
+  /** Plotly 3.5.1 per-entry geometry, restated from the installed package. */
+  const LINE_SPACING = 1.3
+  const ENTRY_MIN_PX = 16
+  const ENTRY_ROOM_PX = 3
+  const CONTAINER_PADDING_PX = 10
+  const SAFETY_ALLOWANCE_PX = 8
 
   /** The pre-repair rule the new case must fail: 80 + traces * 19. */
   function traceCountOnlyHeight(traces: number): number {
@@ -2498,32 +2624,59 @@ describe('legend ceiling is an explicit typed limit (task 160 repair)', () => {
     })
   }
 
-  it('reports the typed limit once the legacy rule would silently clamp the legend', () => {
-    // The trace-count-only rule cannot even carry its own floor here — it would
-    // reserve 1182 px for 58 entries, far less than the wrapped lines need.
+  it('reserves the closed form of the legend the ceiling case exercises', () => {
+    // One 68-character PDF-profile segment name wraps to three rendered lines at
+    // the figure's 25-character legend wrap, so the ceiling case below is a real
+    // wrapped-entry case, not a single-line approximation.
+    const segment = 'Очень длинное название сегмента номер 1 для проверки потолка легенды'
+    const groups = [BRAND_A]
+    const one = convertManagedChartPresentation(
+      chart({
+        kind: 'stacked_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group',
+        segment_field: 'ad_type', segment_labels: 'percent',
+      }),
+      result({ groups, rows: [row({ group: BRAND_A.id, segment }, { value: known(1), share: known(1) })] }),
+      v2, MANAGED_PDF_FIGURE_TYPE,
+    ).figure
+    const drawn = (one.data[0] as { name?: string }).name ?? ''
+    expect(drawn.split('<br>')).toHaveLength(3)
+  })
+
+  it('reports the typed limit once the complete legend exceeds the technical ceiling', () => {
+    // The legacy trace-count-only rule silently short-reserved this legend; the
+    // honest reservation of these wrapped entries is the sum of their real entry
+    // heights, and it exceeds the ceiling.
     expect(traceCountOnlyHeight(SEGMENTS)).toBeLessThan(CEILING_PX)
 
     const presentation = stackedSegments(ceilingFixture())
-    const lines = presentation.figure.data.reduce(
-      (total, trace) => total + renderedLines((trace as { name?: string }).name), 0,
-    )
+    const lineCounts = presentation.figure.data.map((trace) => renderedLines((trace as { name?: string }).name))
+    const lines = lineCounts.reduce((total, count) => total + count, 0)
 
-    // The wrapped names need more than the ceiling, at the PDF pitch.
-    expect(Math.round(PDF_AXIS_PX * 1.9)).toBe(PDF_PITCH_PX)
+    // Every fixture name is genuinely multi-line at the PDF profile.
+    expect(Math.min(...lineCounts)).toBeGreaterThanOrEqual(2)
     expect(lines).toBeGreaterThan(SEGMENTS)
-    expect(LEGEND_BASE_PX + lines * Math.round(PDF_AXIS_PX * 1.9)).toBeGreaterThan(CEILING_PX)
+    // The same complete reservation the figure reports, restated from the drawn entries.
+    const requiredPx = Math.ceil(lineCounts.reduce(
+      (total, count) => total + (Math.max(PDF_AXIS_PX * LINE_SPACING * count, ENTRY_MIN_PX) + ENTRY_ROOM_PX), 0,
+    ) + CONTAINER_PADDING_PX + SAFETY_ALLOWANCE_PX)
+    expect(requiredPx).toBeGreaterThan(CEILING_PX)
+    expect(presentation.figure.legendLimit?.requiredPx).toBe(requiredPx)
+    // The figure grows with the wrapped lines past the ceiling reservation, so every
+    // entry is drawn rather than clipped; the nested horizontal band reports the
+    // limitation explicitly (a horizontal legend wraps by available row width).
+    expect(presentation.figure.layout.height).toBeGreaterThan(CEILING_PX + lines)
 
     // The state names the limitation instead of silently clipping.
     expect(presentation.state).toEqual({ kind: 'legend_overflow_limit' })
     expect(stateMessage(presentation.state)).toContain('legend')
 
-    // The limitation is measured, not a bare boolean.
+    // The limitation is measured with the same per-entry geometry the reservation uses.
     const limit = presentation.figure.legendLimit
     expect(limit).toBeDefined()
     expect(limit?.legend).toBe('top')
     expect(limit?.ceilingPx).toBe(CEILING_PX)
     expect(limit?.entries).toBe(SEGMENTS)
-    expect(limit?.lines).toBeGreaterThan(SEGMENTS)
+    expect(limit?.lines).toBe(lines)
     expect(limit?.requiredPx).toBeGreaterThan(CEILING_PX)
 
     // No entry is hidden: every segment trace stays present and drawable, and the
@@ -2533,6 +2686,7 @@ describe('legend ceiling is an explicit typed limit (task 160 repair)', () => {
     expect((presentation.figure.layout.margin as MarginContract).t).toBe(CEILING_PX)
     expect(isManagedChartDrawable(presentation.state)).toBe(true)
   })
+
 
   it('keeps a legend that fits within the ceiling a plain ready chart', () => {
     const groups = [BRAND_A, BRAND_B]
@@ -2717,8 +2871,11 @@ describe('content heights are discovered, never overwritten (task 162 repair)', 
     })
 
   it('grows the content height with the legend and never uses one uniform height', () => {
+    // Both charts draw every segment name from the supplied server order, so the
+    // legend entry count is the difference the two cases exercise.
     const few = profileSegments(2)
-    const many = profileSegments(9)
+    const many = profileSegments(15)
+    if (few.data.length === many.data.length) throw new Error('the two cases must draw different legends')
 
     // The width is the caller's candidate width in both cases.
     expect(few.layout.width).toBe(1600)

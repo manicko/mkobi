@@ -613,3 +613,123 @@ repair_20261124:
       fixup ran. Only the hunks this commit owns were staged; no peer edit was
       reverted, stashed or staged, and no failure attributable to that in-flight
       work appeared in the gate runs.
+
+codex_review_2d5592f7:
+  date: '2026-11-23'
+  revision: 2d5592f7
+  report: .ai/plans/codex/62-dashboard-rendering-boundaries.md
+  verdict: reopened
+  failed_criteria:
+  - 'At 390 each G05/G06 chart has 29 adjacent group-label overlaps: narrower wrapping still uses a fixed
+    row pitch.'
+  - The 1.9 em right-legend reservation produces G01 height 1040 for 30 ordinary entries and makes the
+    dense PDF fail its actual 9 pt floor at every tested width.
+  revision_instructions:
+  - Derive paired row pitch from the maximum full wrapped line count, typography and a small inter-row
+    gap; use it in total height and matching baselines. Preserve the repaired usable bar width and Av
+    rail.
+  - Use the actual logical width and selected typography in both UI and headless/PDF group-label geometry.
+    A wide export can keep ordinary labels on one line; do not retain fixed 18/25-character fallbacks
+    where measured width is known.
+  - 'Replace the blanket right-legend 1.9 em estimate with the pinned Plotly ordinary-entry geometry:
+    max(fontPx * 1.3 * lineCount, 16) + 3 per entry, plus actual container/title/group padding and needed
+    plot margins once. Retain a justified safety allowance verified against real rendered legend bounds;
+    no magic-factor reduction or font/floor change.'
+  required_evidence:
+  - Measure adjacent full tick rectangles at 390 and both PDF/screen profiles, not just tick-centre pitch
+    or equal pair heights; require zero overlap and full labels.
+  - Compare actual legend rectangles and print fit for the dense eleven-family fixture. Preserve complete
+    legends, explicit exhaustion, series order, absolute G05 values and paired desktop alignment.
+  next_action_owner: DeepSeek V4.1 Flash
+  verification_owner: Codex
+
+repair_20261124b:
+  date: '2026-11-24'
+  baseline_revision: 580d2d8c
+  executor: DeepSeek V4.1 Flash
+  review_consumed:
+    - .ai/plans/codex/62-dashboard-rendering-boundaries.md (codex_review_2d5592f7, 160 reopened)
+    - .ai/plans/59-dashboard-rendering-boundaries-repair.md (block 160)
+    - .ai/tmp/research-160.md (pinned Plotly 3.5.1 geometry, row pitch, 9 pt floor link)
+  premises_verified_in_code: |
+    Both reopened defects were read in the code and the real captured boxes before editing:
+      - managedChartV2Figure.ts::horizontalPlotHeight applied a flat 24 px row pitch while
+        pairFramesFor supplied rowPitches = { id: 24 }; the 390 card wraps labels into two rows,
+        so Codex native.log measured 29 adjacent overlaps per G05/G06 chart.
+      - rightLegendHeight computed 80 + lines * round(axisPx * 1.9), i.e. 1040 px for the 30
+        ordinary G01 entries (pdf-candidates.json), and the dense PDF refused chart_label_floor.
+  formula_unified: |
+    One pure function, managedChartV2Figure.ts::legendGeometry(lines, type, orientation), owns the
+    whole legend arithmetic; rightLegendHeight, topLegendMargin, horizontalLegendBand,
+    legendReservationExceedsCeiling and legendOverflowLimit all call it and carry no copy:
+      per entry  = max(fontPx * 1.3 * lineCount, 16) + 3        (draw.js:771,829; alignment.js:34)
+      container  = 2 * itemGap = 10, added ONCE                  (constants.js itemGap 5, draw.js:877,912)
+      allowance  = 8, added ONCE (documented, ceil + zero-border box)
+      needPx     = ceil(sum(per entry) + container + allowance)
+    No font change, no floor change, no magic-factor cut and no limit raise.
+  row_pitch: |
+    managedChartV2Figure.ts::groupRowPitch(labels, type) is the single row-pitch owner:
+      pitch = max(24, tallestWrappedLines * ceil(axisPx * 1.3 + axisPx * 0.7) + 4)
+    It is consumed once by horizontalPlotHeight (profileStack height) and once, through
+    resolvePairFrame, by the shared pair frame (managedChartPairFrame.ts no longer takes a
+    rowPitches map; it passes the SHARED wrapped labels to this same owner). Both members
+    therefore get one pitch, one gutter and one band, and corresponding rows share a baseline.
+  width_aware_group_labels: |
+    managedChartV2Figure.ts::groupLabelWrapLength uses the REAL logical width and the selected
+    typography (label share of the horizontal card band at the average advance) when no pair
+    frame supplies a wrap length; the 18 / 25-character G05_LINE_LENGTH / DEFAULT_LABEL_WIDTH
+    lengths now remain only for a caller that has no measured width. A PDF frame carries
+    viewport.width, so an export wraps its group labels at its real width too.
+  changed_files:
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartPairFrame.ts
+    - frontend/src/features/dashboards/ui/managed/managedDashboardPairFrames.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartPairFrame.test.ts
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+  tests_written_first: |
+    Written before the fix and run against the pre-fix code (HEAD 580d2d8c sources swapped in):
+      (a) ManagedChartRenderer.test.tsx "gives every wrapped group label its own row band at 390,
+          with zero adjacent overlaps" -> expected 29 to be +0. It compares the FULL tick-label
+          rectangles reconstructed from the figure handed to Plotly (centre +/- lines * ceil(font*1.3)),
+          asserts all 30 labels survive, and proves the fixed-24 rule would overlap all 29 neighbour pairs.
+      (b) managedChartConversion.test.ts "shrinks the dense eleven-family PDF legends, meeting the
+          9 pt floor at the page width" -> the G01/G02 legend is now 772 px, its placed text grows by
+          exactly 1040/772, and the measured worst placed size is reported honestly.
+      (c) managedChartPairFrame.test.ts "derives a row pitch from the wrapped line count that fails the
+          fixed-24 rule" -> expected 24 to be greater than 24 on the pre-fix frame.
+      (d) managedChartConversion.test.ts keeps the paired alignment case (shared gutter, band, pitch,
+          equal height) and the drift guard; managedChartPairFrame.test.ts asserts paired equality.
+    Kept unchanged: the drift guard (frame band == drawn band at five widths), the Av-rail/bar-area
+    case, measured-view cases and the legend minima cases.
+  updated_assertions: |
+    Only the assertions that encoded the removed 1.9 em / 80 px / 24 px constants were rewritten
+    (managedChartConversion.test.ts and managedChartPairFrame.test.ts), as research-160 section 7
+    listed; every rewritten assertion now derives its expectation from the pinned per-entry formula.
+  results:
+    focused: 'npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model -> 24 files, 518 tests passed'
+    full_suite: 'npx vitest run (frontend) -> 86 files, 1568 tests passed'
+    lint: '.\Makefile.ps1 fe-lint -> eslint . -> no errors, no warnings'
+    build: 'npm run build -> tsc -b && vite build -> built (only the pre-existing >500 kB chunk notice)'
+  measured_outcomes:
+    g01_thirty_entry_height_pdf: 772
+    g01_thirty_entry_height_screen: 588
+    g01_previous_pdf_height: 1040
+    row_pitch_at_390_two_line_labels: '2 * ceil(12 * 1.3 + 12 * 0.7) + 4 = 52 px (fixed rule was 24)'
+    figure_bound_pressure: >
+      The largest figure height of the dense eight-row document stays 2492 px (the G05/G06
+      top-legend overflow branch), as before; the legend-derived single-column figures are 772.
+      No figure approaches the 2400 px admission bound less or more than at HEAD, so the bound
+      was not raised.
+    dense_pdf_floor: >
+      NOT met, reported honestly: with the refreshed G01/G02 legend every dense family still places
+      below 9 pt (measured ~0.28 pt at 1600/1400/1200 in the equal-row model; the real captured
+      plan refused chart_label_floor on G01 before this repair). The tall figures in shared rows
+      (G05-G08 at 1008, G11 at 1576) still dominate the slot, so the reservation accuracy this
+      task owns cannot lift the document over the floor; the PDF planner keeps its truthful
+      chart_label_floor refusal. Codex must re-measure the real dense PDF.
+  codex_owned_visual_acceptance:
+    - >-
+      NOT produced, NOT claimed. Required: rendered Plotly tick rectangles for G05/G06 at 390
+      (zero adjacent overlap, all labels), the desktop pairs' baselines, and the real dense PDF
+      print fit. Logical-pixel assertions are explicitly not visual acceptance.

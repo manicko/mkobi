@@ -1359,6 +1359,108 @@ describe('paired frame geometry follows the measured card width (task 160 rechec
       { x: 1.025, xref: 'paper', xanchor: 'left', text: 'Av 17.5 s' },
     ])
   })
+
+  it('gives every wrapped group label its own row band at 390, with zero adjacent overlaps', () => {
+    // Codex's 390 witness: 30 ordinary brands, a 332 px card, both members of the
+    // duration/ad-type pair. The pre-repair figures placed one 24 px row per group
+    // while each two-line label was 46.2 px tall, so every neighbour pair
+    // overlapped (29 per chart).
+    const ordinary = Array.from({ length: 30 }, (_, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId(`ordinary-${index}`), value: String(index), label: `Обычный бренд ${index + 1} компании`,
+    }))
+    const durationDefinitionLocal = chart({
+      id: 'duration-mix', code: 'G05', kind: 'stacked_bar', orientation: 'h', period: 'profile_year',
+      denominator: 'display_group', segment_field: 'duration_seconds', segment_labels: 'percent',
+    })
+    const adTypeDefinition = chart({
+      id: 'ad-type-mix', code: 'G06', kind: 'share_bar', orientation: 'h', period: 'profile_year',
+      denominator: 'display_group', segment_field: 'ad_type', segment_labels: 'percent',
+    })
+    const chartResultLocal = (id: string, segment: string) => result({
+      chart_id: id, groups: ordinary,
+      rows: ordinary.map((group) => row({ group: group.id, segment },
+        { value: { value: 100, reason: null }, share: { value: 100, reason: null } })),
+    })
+    const frame = pairFramesFor(
+      { sections: [{ id: 'structure', chart_ids: [durationDefinitionLocal.id, adTypeDefinition.id], filter_ids: [] }] },
+      new Map([
+        [durationDefinitionLocal.id, { result: { chart_id: durationDefinitionLocal.id, groups: ordinary }, definition: { id: durationDefinitionLocal.id, orientation: 'h' } }],
+        [adTypeDefinition.id, { result: { chart_id: adTypeDefinition.id, groups: ordinary }, definition: { id: adTypeDefinition.id, orientation: 'h' } }],
+      ]),
+      MANAGED_SCREEN_FIGURE_TYPE,
+      620,
+    )
+    const pairFrame = frame.get(durationDefinitionLocal.id)
+    if (!pairFrame) throw new Error('the paired section produced no frame')
+
+    /** Every full tick label rectangle, reconstructed from the figure the renderer handed Plotly. */
+    interface TickRectangle {
+      readonly centre: number
+      readonly top: number
+      readonly bottom: number
+      readonly lines: number
+    }
+
+    /**
+     * Every full tick label rectangle, reconstructed from the figure the renderer
+     * handed Plotly. plotly.js centres each tick on its category band and its
+     * `automargin` widens the gutter, never the band, so a label taller than its
+     * band overlaps its neighbours.
+     */
+    const tickRectangles = (figure: { layout: Partial<Layout> }): TickRectangle[] => {
+      const layout = figure.layout
+      const axis = layout.yaxis as { ticktext?: string[]; tickfont?: { size?: number } }
+      const margin = layout.margin as { t?: number; b?: number }
+      const plotTop = margin.t ?? 0
+      const plotHeight = Number(layout.height) - (margin.b ?? 0) - plotTop
+      const texts = axis.ticktext ?? []
+      const fontPx = axis.tickfont?.size ?? MANAGED_SCREEN_FIGURE_TYPE.axisPx
+      return texts.map((text, index) => {
+        const centre = plotTop + ((index + 0.5) * plotHeight) / texts.length
+        const lines = text.split('<br>').length
+        const labelHeight = lines * Math.ceil(fontPx * 1.3)
+        return { centre, top: centre - labelHeight / 2, bottom: centre + labelHeight / 2, lines }
+      })
+    }
+    /** The bands one row band per group: the plot span divided by the category count. */
+    const rowPitch = (figure: { layout: Partial<Layout> }) => {
+      const margin = figure.layout.margin as { t?: number; b?: number }
+      const texts = ((figure.layout.yaxis as { ticktext?: string[] }).ticktext ?? []).length
+      return (Number(figure.layout.height) - (margin.b ?? 0) - (margin.t ?? 0)) / texts
+    }
+    const adjacentOverlaps = (rects: readonly TickRectangle[]) =>
+      rects.reduce((count, rect, index) =>
+        (index === 0 ? count : count + (rects[index - 1].bottom > rect.top ? 1 : 0)), 0)
+    for (const [definitionLocal, resultLocal] of [
+      [durationDefinitionLocal, chartResultLocal(durationDefinitionLocal.id, '10')],
+      [adTypeDefinition, chartResultLocal(adTypeDefinition.id, 'A')],
+    ] as const) {
+      const { unmount } = render(
+        <ManagedChartRenderer chart={definitionLocal} result={resultLocal} v2={{ ...v2, pairFrame }} />,
+      )
+      act(() => observer.emit(620, 460))
+      const figure = plotProps.last
+      if (!figure) throw new Error('no figure was handed to Plotly')
+      const rects = tickRectangles(figure)
+      // Every full label survives, one tick per source group.
+      expect(rects).toHaveLength(ordinary.length)
+      expect((figure.layout.yaxis as { ticktext?: string[] }).ticktext?.map((text) => text.replaceAll('<br>', '')))
+        .toEqual(ordinary.map((group) => group.label))
+      // The rows wrapped to more than one line, so a fixed 24 px pitch cannot hold them.
+      expect(Math.max(...rects.map((rect) => rect.lines))).toBeGreaterThanOrEqual(2)
+      expect(rowPitch(figure)).toBeGreaterThan(24)
+      // Every adjacent pair of FULL label rectangles is disjoint.
+      expect(adjacentOverlaps(rects)).toBe(0)
+      // The pre-repair fixed-24 rule would have overlapped every neighbor pair.
+      const fixedPitchOverlaps = rects.reduce((count, rect, index) => {
+        if (index === 0) return count
+        const height = rect.lines * Math.ceil(MANAGED_SCREEN_FIGURE_TYPE.axisPx * 1.3)
+        return count + (height > 24 ? 1 : 0)
+      }, 0)
+      expect(fixedPitchOverlaps).toBe(ordinary.length - 1)
+      unmount()
+    }
+  })
 })
 
 

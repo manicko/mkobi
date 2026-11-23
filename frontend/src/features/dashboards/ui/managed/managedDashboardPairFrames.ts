@@ -94,10 +94,10 @@ export function pairFramesFor(
     const frame = resolvePairFrame({
       charts,
       axisPx: type.axisPx,
+      typography: type,
       topBands: Object.fromEntries(horizontal.map((source) => [
         source.result.chart_id, ownTopBand(source, type),
       ])),
-      rowPitches: Object.fromEntries(horizontal.map((source) => [source.result.chart_id, 24])),
       slotWidth,
     })
     for (const source of horizontal) frames.set(source.result.chart_id, frame)

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { estimatedTickWidth, resolvePairFrame, wrapPairLabel } from './managedChartPairFrame'
+import { groupRowPitch } from './managedChartV2Figure'
+import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE } from './managedChartFigureType'
 
 /**
  * Task 160 repair: a paired horizontal frame shares one label gutter, one
@@ -7,11 +9,16 @@ import { estimatedTickWidth, resolvePairFrame, wrapPairLabel } from './managedCh
  * length chosen against the REAL slot width, so a narrow card wraps its labels
  * into shorter lines instead of spending a constant 620 px on them.
  *
+ * The row pitch is no longer a constant: it follows the real wrapped label
+ * heights at the selected typography, so a narrow card whose labels wrap to
+ * several lines deepens its rows instead of overlapping them.
+ *
  * These are frame-level (logical-pixel) assertions over the real frame math; the
  * rendered-box check stays with Codex.
  */
 describe('paired chart frame (task 160 repair)', () => {
   const axisPx = 12
+  const type = MANAGED_SCREEN_FIGURE_TYPE
 
   /** G05: short numeric duration labels. G06: long group names that wrap more. */
   const duration = {
@@ -30,8 +37,8 @@ describe('paired chart frame (task 160 repair)', () => {
     return resolvePairFrame({
       charts: [duration, share],
       axisPx,
+      typography: type,
       topBands: { 'duration-mix': 76, 'segment-share': 122 },
-      rowPitches: { 'duration-mix': 24, 'segment-share': 24 },
       slotWidth: 620,
       ...overrides,
     })
@@ -41,29 +48,57 @@ describe('paired chart frame (task 160 repair)', () => {
     const resolved = frame()
     // One shared top band: the larger of the two, counted once.
     expect(resolved.topBand).toBe(122)
-    expect(resolved.rowPitch).toBe(24)
     // One shared gutter wide enough for the widest wrapped member.
     const shareLines = share.labels.flatMap((label) => wrapPairLabel(label, resolved.wrapLength))
     const widest = shareLines.reduce((best, line) => Math.max(best, estimatedTickWidth(line, axisPx) + 16), 20)
     expect(resolved.labelGutter).toBe(widest)
     // The gutter really is reserved from the labels, not a constant.
     expect(resolved.labelGutter).toBeGreaterThan(20)
+    // The pitch is the figure's own ruler over the SHARED wrapped labels, not a constant.
+    const sharedLabels = [duration, share].flatMap((chart) =>
+      chart.labels.flatMap((label) => wrapPairLabel(label, resolved.wrapLength).join('<br>')))
+    expect(resolved.rowPitch).toBe(groupRowPitch(sharedLabels, type))
   })
 
+  it('derives a row pitch from the wrapped line count that fails the fixed-24 rule', () => {
+    // A 320 px slot wraps these long names into seven rows each; a fixed 24 px
+    // pitch overlaps them, so the shared pitch must hold the FULL label.
+    const resolved = frame({ slotWidth: 320 })
+    const wrapped = [duration, share].flatMap((chart) =>
+      chart.labels.flatMap((label) => wrapPairLabel(label, resolved.wrapLength).join('<br>')))
+    const tallest = wrapped.reduce((most, label) => Math.max(most, label.split('<br>').length), 1)
+    expect(tallest).toBeGreaterThan(2)
+    // The pitch is the row-pitch owner's answer for those real wrapped labels.
+    // Seven rows at the screen profile: 7 x ceil(12 x 1.3 + 12 x 0.7) + 4 = 172 px.
+    expect(resolved.rowPitch).toBe(groupRowPitch(wrapped, type))
+    expect(resolved.rowPitch).toBe(tallest * Math.ceil(axisPx * 1.3 + axisPx * 0.7) + 4)
+    expect(resolved.rowPitch).toBeGreaterThan(24)
+  })
+  it('keeps labels that never wrap on the smallest legal pitch', () => {
+    // A single-row label fits its own category band, so the shared pitch stays the
+    // smallest legal one instead of inventing a taller row.
+    const resolved = frame({ charts: [
+      { chartId: 'a', labels: ['Alpha', 'Beta'] },
+      { chartId: 'b', labels: ['Gamma', 'Delta'] },
+    ] })
+    expect(resolved.wrapLength).toBe(5)
+    expect(resolved.rowPitch).toBe(24)
+  })
   it('derives the wrap and gutter from the real slot width', () => {
     const wide = frame({ slotWidth: 620 })
     const narrow = frame({ slotWidth: 300 })
     // A narrower real slot has to wrap the long names shorter and reserves less.
     expect(narrow.wrapLength).toBeLessThan(wide.wrapLength)
     expect(narrow.labelGutter).toBeLessThan(wide.labelGutter)
-    // The shared row pitch and band are width-independent: rows still align.
-    expect(narrow.rowPitch).toBe(wide.rowPitch)
+    // The shared top band is width-independent: the legend does not re-wrap.
     expect(narrow.topBand).toBe(wide.topBand)
+    // A narrower card wraps more lines, so its row pitch is never smaller.
+    expect(narrow.rowPitch).toBeGreaterThanOrEqual(wide.rowPitch)
   })
 
   it('provides no plot-width map: the slot width is the only width input', () => {
     // The frame used to carry an unconsumed `plotWidths` redistribution; the width
-    // now only shapes the wrap and gutter, so no invented per-chart width remains.
+    // now only shapes the wrap, gutter and row pitch, so no invented per-chart width remains.
     expect(Object.keys(frame())).not.toContain('plotWidths')
   })
 
@@ -84,11 +119,17 @@ describe('paired chart frame (task 160 repair)', () => {
 
   it('handles a single chart without inventing a shared frame it does not need', () => {
     const resolved = resolvePairFrame({
-      charts: [duration], axisPx,
-      topBands: { 'duration-mix': 76 }, rowPitches: { 'duration-mix': 24 }, slotWidth: 620,
+      charts: [duration], axisPx, typography: type,
+      topBands: { 'duration-mix': 76 }, slotWidth: 620,
     })
     expect(resolved.topBand).toBe(76)
     expect(resolved.labelGutter).toBeGreaterThanOrEqual(20)
+  })
+
+  it('follows the selected typography: the PDF profile reserves taller rows', () => {
+    const screen = frame({ slotWidth: 320 })
+    const pdf = frame({ slotWidth: 320, axisPx: MANAGED_PDF_FIGURE_TYPE.axisPx, typography: MANAGED_PDF_FIGURE_TYPE })
+    expect(pdf.rowPitch).toBeGreaterThan(screen.rowPitch)
   })
 
   it('never drops characters when wrapping a long label', () => {

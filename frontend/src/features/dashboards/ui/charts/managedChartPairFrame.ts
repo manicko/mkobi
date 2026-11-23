@@ -13,6 +13,9 @@
  * shared values. The frame is pure (no React, Plotly or DOM).
  */
 
+import { groupRowPitch } from './managedChartV2Figure'
+import type { ManagedFigureTypography } from './managedChartFigureType'
+
 /** The average advance of one wrapped character, as a fraction of the axis font size. */
 const AVERAGE_CHARACTER_EM = 0.7
 
@@ -45,10 +48,16 @@ export interface PairFrameInput {
   readonly charts: readonly PairFrameChart[]
   /** The axis font size both figures are compiled with, in logical pixels. */
   readonly axisPx: number
+  /**
+   * The typography both figures are compiled with.
+   *
+   * The shared row pitch follows the real wrapped label heights at this profile
+   * (the row-pitch owner is `managedChartV2Figure::groupRowPitch`); `axisPx` is
+   * kept for the label-width estimate that shapes the wrap and the gutter.
+   */
+  readonly typography: ManagedFigureTypography
   /** The top band each chart's own legend needs, in logical pixels. */
   readonly topBands: Readonly<Record<string, number>>
-  /** The row pitch each chart would otherwise use, in logical pixels. */
-  readonly rowPitches: Readonly<Record<string, number>>
   /** The REAL measured logical width of one paired card slot. */
   readonly slotWidth: number
 }
@@ -126,16 +135,26 @@ function sharedWrapLength(charts: readonly PairFrameChart[], axisPx: number, slo
  *   2. `labelGutter` = the shared maximum gutter at that length.
  *   3. `topBand`    = the shared maximum reserved top band (no double counting:
  *      each figure reserves exactly this once).
- *   4. `rowPitch`   = the shared maximum row pitch.
+ *   4. `rowPitch`   = the pitch the SHARED wrapped labels need at the selected
+ *      typography, from the one row-pitch owner
+ *      (`managedChartV2Figure::groupRowPitch`) — so a narrow card whose labels
+ *      wrap to several lines deepens the band instead of overlapping rows, and
+ *      both members place corresponding rows on the same baseline.
  */
 export function resolvePairFrame(input: PairFrameInput): PairFrame {
   const ids = input.charts.map((chart) => chart.chartId)
   const topBand = Math.max(0, ...ids.map((id) => input.topBands[id] ?? 0))
-  const rowPitch = Math.max(1, ...ids.map((id) => input.rowPitches[id] ?? 1))
-  if (input.charts.length === 0) return { wrapLength: 0, labelGutter: MIN_GUTTER_PX, topBand, rowPitch }
+  if (input.charts.length === 0) {
+    return { wrapLength: 0, labelGutter: MIN_GUTTER_PX, topBand, rowPitch: groupRowPitch([], input.typography) }
+  }
 
   const wrapLength = sharedWrapLength(input.charts, input.axisPx, input.slotWidth)
+  // One wrapped name per label, its lines joined by `<br>` exactly as the figure
+  // renders them, so the shared pitch is the row-pitch owner's answer for the
+  // labels both members actually draw.
+  const sharedLabels = input.charts.flatMap((chart) =>
+    chart.labels.flatMap((label) => wrapPairLabel(label, wrapLength).join('<br>')))
   const labelGutter = Math.max(MIN_GUTTER_PX, ...input.charts.map((chart) =>
     intrinsicGutter(chart.labels.flatMap((label) => wrapPairLabel(label, wrapLength)), input.axisPx)))
-  return { wrapLength, labelGutter, topBand, rowPitch }
+  return { wrapLength, labelGutter, topBand, rowPitch: groupRowPitch(sharedLabels, input.typography) }
 }
