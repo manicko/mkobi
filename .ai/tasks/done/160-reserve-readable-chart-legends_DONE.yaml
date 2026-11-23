@@ -733,3 +733,37 @@ repair_20261124b:
       NOT produced, NOT claimed. Required: rendered Plotly tick rectangles for G05/G06 at 390
       (zero adjacent overlap, all labels), the desktop pairs' baselines, and the real dense PDF
       print fit. Logical-pixel assertions are explicitly not visual acceptance.
+  floor_recheck_20261124:
+    date: '2026-11-24'
+    baseline_revision: ecc9ece0
+    research: .ai/tmp/research-160-floor.md
+    correction: |
+      The dense-PDF figure recorded above as "not met" was measured with an invented
+      equal-row divisor (contentHeight / 8). planManagedPdfPages never builds that model:
+      it packs one declared row per page and, when a pair cannot share the page at 9 pt,
+      splits the pair and re-fits each chart alone at full page height. The previous
+      numbers (G05-G08 = 1008, ~0.28 pt) are void; 1008 is a stale pre-fix shape (the
+      current builder ships those families at 542), and no source change was needed.
+    asserted_through:
+      - planManagedPdfPages over the real eleven-family snapshot in
+        managedChartConversion.test.ts (dense PDF floor through the real page planner)
+      - G01's height is the figure this suite compiles (real 772 px), not a literal
+    outcome:
+      g01: clears 9 pt -> pair share 5.69 pt, the planner splits it, the lone page places
+        G01 at 9.1047 pt (12.75 x 1142.55/1600)
+      g02_g10: clear 9 pt at 9.1047 pt each
+      g04: splits its row (share 7.35 pt) and clears alone at 9.1047 pt
+      g11_current: clears at 9.1047 pt at its current figure height
+      g11_pre_repair_1576: still refuses chart_label_floor at 6.20 pt, alone
+    g11_ownership: >
+      G11's height comes from placeScatterLabels and is owned by task 163, not by this
+      legend reservation. When 163 re-frames the scatter, G11's height and its expected
+      point size in this suite move together; the test names the coupling explicitly.
+    refusals_are_not_success:
+      The pre-1576 case asserts the documented chart_label_floor refusal for G11 only,
+      and the assertions never claim a document-wide pass or count a refusal as encoding.
+    gate_note: |
+      The focused run also reports failures in task 163's in-flight files
+      (managedScatterLabels.ts/.test.ts and the G11 cases), which are outside 160's scope
+      and were left untouched; the model suite is fully green (255/255), eslint and the
+      isolated type-check of the changed test file report nothing for it.

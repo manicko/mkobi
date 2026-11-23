@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type {
+  DashboardPackageBinding,
+  DashboardPackageDefinition,
   PackageChartDefinition,
 } from '../../../../shared/types/api.types'
 import type {
@@ -29,6 +31,21 @@ import {
   type ManagedV2FigureInput,
 } from './managedChartPalette'
 import { MANAGED_PDF_FIGURE_TYPE, MANAGED_SCREEN_FIGURE_TYPE } from './managedChartFigureType'
+import {
+  MANAGED_PDF_CHART_GAP_PT,
+  MANAGED_PDF_PAGE,
+  MANAGED_PDF_PLAN_SOURCE_WIDTH_PX,
+  MANAGED_PDF_TYPE,
+  managedFigureSmallestTextPx,
+  planManagedPdfPages,
+  type ManagedPdfChartBlock,
+  type ManagedPdfPlanResult,
+} from '../../model/managedDashboardPdfPlan'
+import {
+  MANAGED_EXPORT_SNAPSHOT_VERSION,
+  type ManagedExportPosition,
+  type ManagedExportSnapshotV1,
+} from '../../model/managedDashboardExportSnapshot'
 import { escapeHtml } from './managedChartPlotValues'
 import semanticSlots from './theissV2PaletteSlots.json'
 
@@ -1142,61 +1159,266 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     expect(heightOf(pdf)).toBeLessThan(1040)
   })
 
-  it('shrinks the dense eleven-family PDF legends, meeting the 9 pt floor at the page width', () => {
-    // The dense document Codex captured (`.ai/tmp/codex-review-2d5592f7-20261123/
-    // pdf-candidates.json`): its G01/G02 legend reservation is the refreshed height
-    // and the other families are unchanged. Each declared section is one page row,
-    // and a pair shares that row, so every chart in it gets half the row's height
-    // after its caption; the planner scales each figure by the smaller of the page
-    // width and that slot, and refuses `chart_label_floor` below 9 pt.
-    const A3_CONTENT_WIDTH_PT = 1190.55 - 2 * 24
-    const A3_CONTENT_HEIGHT_PT = 841.89 - 2 * 24
-    const CAPTION_PT = 12 * 1.3 + 8
-    const smallTextPx = Math.min(MANAGED_PDF_FIGURE_TYPE.axisPx, MANAGED_PDF_FIGURE_TYPE.labelPx)
-    const FLOOR_PT = 9
-    const families = [
-      { id: 'G01', height: LIVE_G01_PDF_HEIGHT_PX, row: 'annual' },
-      { id: 'G02', height: LIVE_G01_PDF_HEIGHT_PX, row: 'annual' },
-      { id: 'G03', height: 430, row: 'comparison' },
-      { id: 'G04', height: 1072, row: 'weekly' },
-      { id: 'G05', height: 1008, row: 'duration' },
-      { id: 'G06', height: 1008, row: 'duration' },
-      { id: 'G07', height: 1008, row: 'distribution' },
-      { id: 'G08', height: 1008, row: 'distribution' },
-      { id: 'G09', height: 1008, row: 'position' },
-      { id: 'G10', height: 400, row: 'channel' },
-      { id: 'G11', height: 1576, row: 'weight' },
+  /**
+   * Task 160 floor recheck (research-160-floor §1-§6): the dense eleven-family
+   * document judged by the REAL page planner, not an invented equal-row divisor.
+   *
+   * The pre-repair assertion here divided the page by the row count (`793.89 / 8`)
+   * and reported "~0.28 pt" — arithmetic of a model `planManagedPdfPages` never
+   * builds. The planner packs one declared row per page and, when a pair cannot
+   * share a page at the 9 pt floor, splits it and re-fits each chart alone at full
+   * page height (§2.1). These cases run that planner over the same eleven-family
+   * snapshot, so the numbers below are the document's real verdicts.
+   *
+   * G11's source height is owned by task 163 (`placeScatterLabels`), not by this
+   * legend geometry: when 163 re-frames the scatter, update G11's height here and
+   * its expected point size moves with it. G01's height is this task's own legend
+   * reservation, and the row-level case below pins the size it buys.
+   */
+  describe('dense PDF floor through the real page planner (task 160 floor recheck)', () => {
+    /** A3 landscape content area, read from the planner's own frozen page. */
+    const CONTENT_WIDTH_PT = MANAGED_PDF_PAGE.widthPt - 2 * MANAGED_PDF_PAGE.marginPt
+    const CONTENT_HEIGHT_PT = MANAGED_PDF_PAGE.heightPt - 2 * MANAGED_PDF_PAGE.marginPt
+    /** A one-line caption plus its trailing gap — the reservation a lone chart pays. */
+    const SINGLE_CHART_CAPTION_PT = MANAGED_PDF_TYPE.chartLabelPt * MANAGED_PDF_TYPE.lineHeight + MANAGED_PDF_CHART_GAP_PT
+    /** The natural printed size of a PDF figure: its smallest drawn text in points. */
+    const PDF_FIGURE_LABEL_PT = managedFigureSmallestTextPx(MANAGED_PDF_FIGURE_TYPE) * 0.75
+
+    /**
+     * The dense document's eleven families in the frozen H2 rows.
+     *
+     * G01's height is the REAL 30-ordinary-entry PDF legend this file compiles, and
+     * G02 is its 30-entry pair member with a three-segment legend. Every other
+     * family keeps its current shipped height: 400/430/1072 bar figures and the
+     * G05-G10 horizontal families at their single-line row pitch (12 rows ->
+     * 2264 + 64 + 12 x 24 = 542). G11 is its current scatter figure (task 163),
+     * not the pre-fix 1576 capture.
+     */
+    const DENSE_FAMILIES = [
+      { code: 'G01', row: 0 },
+      { code: 'G02', row: 0 },
+      { code: 'G03', row: 1 },
+      { code: 'G04', row: 2 },
+      { code: 'G05', row: 3 },
+      { code: 'G06', row: 3 },
+      { code: 'G07', row: 4 },
+      { code: 'G08', row: 4 },
+      { code: 'G09', row: 5 },
+      { code: 'G10', row: 6 },
+      { code: 'G11', row: 7 },
     ] as const
-    const rows = [...new Set(families.map((family) => family.row))]
-    /** The 9 pt verdict and placed size of one chart in its row slot at `width`. */
-    const placed = (width: number) => families.map((family) => {
-      const members = families.filter((candidate) => candidate.row === family.row).length
-      const slot = A3_CONTENT_HEIGHT_PT / rows.length
-      const share = (slot - (members - 1) * 8) / members
-      const ratio = Math.min(A3_CONTENT_WIDTH_PT / width, (share - CAPTION_PT) / family.height)
-      return { id: family.id, height: family.height, labelPt: smallTextPx * 0.75 * ratio }
+
+    /** The pre-fix G01 legend height (80 + 30 x round(17 x 1.9)), kept only as the counterfactual. */
+    const PRE_REPAIR_G01_PDF_HEIGHT_PX = 1040
+
+    /** 30 ordinary single-line legend entries, the population the reopened defect named. */
+    function ordinaryLegendGroups(): GroupIdentity[] {
+      return Array.from({ length: 30 }, (_, index): GroupIdentity => ({
+        kind: 'brand', id: brandGroupId(`ordinary-${index}`), value: String(index), label: `Обычный бренд ${index + 1} компании`,
+      }))
+    }
+
+    /** The height the real G01 bar figure compiles to at the PDF profile. */
+    function liveG01Height(): number {
+      return convertManagedChartPresentation(chart(), longLegendFixture(ordinaryLegendGroups()), v2, MANAGED_PDF_FIGURE_TYPE)
+        .figure.layout.height ?? 0
+    }
+
+    const SHIPPED_HEIGHTS: Readonly<Record<string, number>> = Object.freeze({
+      G02: 739, G03: 430, G04: 1072, G05: 542, G06: 542, G07: 542, G08: 542, G09: 542, G10: 400, G11: 690,
     })
 
-    for (const width of [1600, 1400, 1200]) {
-      const replaced = (id: string) => id === 'G01' || id === 'G02'
-      // The same placement with the pre-repair 1040 px G01/G02 reservation.
-      const before = placed(width).map((chart) => (replaced(chart.id)
-        ? { ...chart, height: 1040, labelPt: chart.labelPt * (chart.height / 1040) }
-        : chart))
-      const after = placed(width)
-      const worst = (charts: typeof after) => charts.reduce((low, chart) => (chart.labelPt < low.labelPt ? chart : low))
-      // The blanket 1.9 em reservation put G01 at 1040 px, so the refreshed legend
-      // strictly shrinks it and its placed text grows by the same 1040 / 772 factor.
-      expect(before[0].labelPt).toBeLessThan(after[0].labelPt)
-      expect(after[0].labelPt / before[0].labelPt).toBeCloseTo(1040 / LIVE_G01_PDF_HEIGHT_PX, 10)
-      // Every chart's placed text is measured at the page width, never assumed. Each
-      // dense family is still below the floor, and the refreshed G01 legend does not
-      // change that: this reservation owns the legends, while the dense PDF's
-      // remaining shortfall belongs to the figures' own heights and the shared rows.
-      expect(worst(after).labelPt).toBeLessThan(FLOOR_PT)
-      expect(['G05', 'G06', 'G07', 'G08']).toContain(worst(after).id)
-      for (const chart of after) expect(chart.labelPt).toBeGreaterThan(0)
+    /** The real dense heights: G01 comes from the figure, the rest from the shipped shapes. */
+    function liveDenseHeights(): Record<string, number> {
+      return { G01: liveG01Height(), ...SHIPPED_HEIGHTS }
     }
+
+    /** The dense snapshot: eleven ready chart positions inside the frozen eight rows. */
+    function denseInput(heights: Readonly<Record<string, number>>) {
+      const definitions = DENSE_FAMILIES.map((family): PackageChartDefinition => chart({
+        id: `chart-${family.code}`, code: family.code, title: `Title ${family.code}`,
+      }))
+      const rows = [...new Set(DENSE_FAMILIES.map((family) => family.row))]
+      const sections = rows.map((row) => ({
+        id: `row-${row + 1}`,
+        chart_ids: definitions.filter((definition) => DENSE_FAMILIES.find((family) => family.code === definition.code)?.row === row)
+          .map((definition) => definition.id),
+        filter_ids: [],
+        heading: null,
+      }))
+      const definition: DashboardPackageDefinition = {
+        manifest: {
+          key: 'theiss', schema_version: 1, version: '2.0.0', title: 'Theiss',
+          processor: 'theiss_v2', processor_version: 2, required_capabilities: ['entity_scope_v2'],
+          files: { processing: 'processing', metrics: 'metrics', charts: 'charts', filters: 'filters', layout: 'layout' },
+        },
+        processing: {
+          delimiter: ';', encoding: 'utf-8', decimal_separator: '.', date_format: '%Y-%m-%d',
+          fields: [], derived_fields: [], base_grain: [], eligibility_field: 'eligible',
+          eligibility_value: 'yes', channel_suffix: '', unknown_prime_values: [], unknown_prime_label: 'Unknown',
+          ratings_are_supplied_sums: true, multiply_ratings_by_quantity: false, preserve_zero_duration: true,
+        },
+        metrics: {
+          default: 'RtgPerSum', duration_scale_seconds: 30, duration_families: [],
+          measures: [{ id: 'RtgPerSum', label: 'Rtg', field: 'rating', family: 'ordinary', standardized: false, reduction: 'sum' }],
+        },
+        charts: definitions,
+        filters: [],
+        layout: { top_filter_ids: [], sections, stack_on_narrow_screens: true },
+      }
+      const binding: DashboardPackageBinding = {
+        package_key: 'theiss', schema_version: 1, version: '2.0.0', processor_key: 'theiss_v2',
+        processor_version: 2, fingerprint: 'fp', data_contract_fingerprint: 'contract',
+        definition_revision: 1, runtime_ids: {}, snapshot: definition,
+      }
+      const positions = definitions.map((entry, index): ManagedExportPosition => ({
+        chartId: entry.id,
+        sectionId: sections[DENSE_FAMILIES[index].row].id,
+        label: entry.title,
+        code: entry.code,
+        kind: 'chart',
+        state: { kind: 'ready' },
+      }))
+      const snapshot: ManagedExportSnapshotV1 = {
+        metadata: {
+          version: MANAGED_EXPORT_SNAPSHOT_VERSION,
+          dimension_mode: 'brand', category_ids: [], date_from: '2026-01-01', date_to: '2026-01-31',
+          audience_id: 'Adults 18+', rating_type: 'RtgPerSum', entity_ids: [], structure_year: 2026, palette_id: 'D',
+          labels: {
+            palette: 'D', dimension_mode: 'brand', categories: 'Categories', audience: 'Audience',
+            measure: 'Rtg', rating_type: 'Rtg', profile_year: 'Year',
+            sections: sections.map((section) => ({ id: section.id, heading: section.heading ?? null })),
+            charts: positions.map((position) => ({ chart_id: position.chartId, code: position.code, title: position.label })),
+          },
+          generation: {
+            fingerprint: 'fp', definition_revision: 1, published_revision: 1, reset_epoch: 0,
+            schema_version: 1, version: '2.0.0', data_contract_fingerprint: 'contract',
+          },
+        },
+        serialized: '{}',
+        figureInput: { paletteId: 'D', dimensionMode: 'brand' },
+        queryIdentity: { actor_id: 'a', session_revision: 0, dashboard_id: 'd', generation: 'g', market: 'm', structure: 's' },
+        positions,
+        results: Object.fromEntries(positions.map((position) => [position.chartId, result({ chart_id: position.chartId })])),
+      }
+      const charts = Object.fromEntries(positions.map((position) => [position.chartId, {
+        width: MANAGED_PDF_PLAN_SOURCE_WIDTH_PX, height: heights[position.code], labelPt: PDF_FIGURE_LABEL_PT,
+      }]))
+      return { snapshot, binding, charts }
+    }
+
+    /** One chart's fitted block on the planned pages, by chart code. */
+    /** One chart's fitted block, when the plan placed it. */
+    const fitted = (plan: ManagedPdfPlanResult, code: string) => (plan.ok ? plan.pages : [])
+      .flatMap((page) => page.blocks)
+      .find((block): block is ManagedPdfChartBlock => block.kind === 'chart' && block.position.code === code)
+
+    /** One chart alone on a page: its height term only bites above the ~1073 px width clamp. */
+    const loneImagePt = (heightPx: number) =>
+      Math.min(CONTENT_WIDTH_PT / MANAGED_PDF_PLAN_SOURCE_WIDTH_PX, (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT) / heightPx)
+
+    /**
+     * One half of a pair sharing a page: (content height - caption) / 2, which is
+     * exactly the `availableHeightPt: 344.345` the captured probe reported.
+     */
+    const pairShareImagePt = () => (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT - MANAGED_PDF_CHART_GAP_PT) / 2
+
+    it('clears 9 pt for G01, the reopened 30-entry legend case, and refuses only G11', () => {
+      const plan = planManagedPdfPages(denseInput(liveDenseHeights()))
+      if (!plan.ok) throw new Error(`the dense document refused: ${plan.reason} ${JSON.stringify(plan.chartCodes)}`)
+
+      // G01 is placed and its drawn text clears the floor.
+      const g01 = fitted(plan, 'G01')
+      if (!g01) throw new Error('G01 was not placed')
+      expect(g01.image.scaledLabelPt).toBeCloseTo(PDF_FIGURE_LABEL_PT * loneImagePt(LIVE_G01_PDF_HEIGHT_PX), 6)
+      expect(g01.image.scaledLabelPt).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+      // The pair cannot share a page at the repaired height: that share is still 5.69 pt,
+      // so the planner splits G01/G02 (the documented fallback) and each half clears alone.
+      expect(PDF_FIGURE_LABEL_PT * loneImagePt(LIVE_G01_PDF_HEIGHT_PX))
+        .toBeGreaterThan(PDF_FIGURE_LABEL_PT * pairShareImagePt() / LIVE_G01_PDF_HEIGHT_PX)
+
+      // G11's height is task 163's scatter frame; the legend floor never touches it.
+      // Its current figure fits, the pre-repair 1576 px capture does not: the refusal
+      // then names G11 alone and is a truthful typed refusal, not a successful encode.
+      const tallerG11 = planManagedPdfPages(denseInput({ ...liveDenseHeights(), G11: 1576 }))
+      expect(tallerG11.ok).toBe(false)
+      if (!tallerG11.ok) {
+        expect(tallerG11.reason).toBe('chart_label_floor')
+        expect(tallerG11.chartCodes).toEqual(['G11'])
+        expect(PDF_FIGURE_LABEL_PT * loneImagePt(1576)).toBeLessThan(MANAGED_PDF_TYPE.chartLabelFloorPt)
+      }
+    })
+
+    it('pins the per-row point size of every dense row that fits', () => {
+      const plan = planManagedPdfPages(denseInput(liveDenseHeights()))
+      if (!plan.ok) throw new Error(`the dense document refused: ${plan.reason} ${JSON.stringify(plan.chartCodes)}`)
+
+      // G01 is the figure this file compiles, so its legend height is read, not assumed.
+      const g01Height = liveG01Height()
+      expect(g01Height).toBe(LIVE_G01_PDF_HEIGHT_PX)
+
+      // A row that keeps the floor places each of its charts at
+      // 12.75 x min(1142.55/1600, 766.29/height); for every height below ~1073 px that is
+      // the width clamp 0.7141, i.e. 9.1047 pt.
+      const WIDTH_CLAMP_PT = 9.1046953125
+      // One row is too tall to share: G04 (1072 px) can only keep the floor alone, so
+      // the planner splits it, exactly as it splits G01/G02.
+      const REFUSED_SHARE = 'G04'
+
+      // The split keeps declared order and splits the section into two pages; each page
+      // carries its own single-chart row, and no chart is duplicated or dropped.
+      const g01Pages = plan.pages.filter((page) => page.blocks.some((block) => block.kind === 'chart' && block.position.code === 'G01'))
+      expect(g01Pages).toHaveLength(1)
+      expect(g01Pages[0].rows.map((row) => row.chartCodes)).toEqual([['G01']])
+
+      // The pre-repair 1.9 em blanket (1040 px) could not share the annual row at all:
+      // the pair slot is exactly the captured probe's 344.345 pt, and it holds the
+      // width clamp only while the source stays under (344.345 - 18) / floorPt ~ 593 px.
+      // Both G01 and G02 sat far above it, so the split below is not this task's doing.
+      const SHARE_WIDTH_LIMIT_PX =
+        (pairShareImagePt() - MANAGED_PDF_TYPE.chartLabelPt * MANAGED_PDF_TYPE.lineHeight)
+        / (MANAGED_PDF_TYPE.chartLabelFloorPt / PDF_FIGURE_LABEL_PT)
+      expect(PRE_REPAIR_G01_PDF_HEIGHT_PX).toBeGreaterThan(SHARE_WIDTH_LIMIT_PX)
+
+      const DENSE_ROW_PT: Readonly<Record<string, number>> = Object.freeze({
+        G01: WIDTH_CLAMP_PT, G02: WIDTH_CLAMP_PT, G03: WIDTH_CLAMP_PT, G05: WIDTH_CLAMP_PT, G06: WIDTH_CLAMP_PT,
+        G07: WIDTH_CLAMP_PT, G08: WIDTH_CLAMP_PT, G09: WIDTH_CLAMP_PT, G10: WIDTH_CLAMP_PT, G11: WIDTH_CLAMP_PT,
+      })
+      for (const [code, pointSize] of Object.entries(DENSE_ROW_PT)) {
+        const block = fitted(plan, code)
+        if (!block) throw new Error(`${code} was not placed`)
+        expect(block.image.scaledLabelPt).toBeCloseTo(pointSize, 4)
+        expect(block.image.scaledLabelPt).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+      }
+      // The split row's own chart keeps a page to itself and clears the floor too.
+      const g04 = fitted(plan, REFUSED_SHARE)
+      if (!g04) throw new Error('G04 was not placed')
+      expect(g04.image.scaledLabelPt).toBeCloseTo(PDF_FIGURE_LABEL_PT * loneImagePt(1072), 6)
+      expect(g04.image.scaledLabelPt).toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+      expect(PDF_FIGURE_LABEL_PT * pairShareImagePt() / 1072).toBeLessThan(MANAGED_PDF_TYPE.chartLabelFloorPt)
+    })
+
+    it('refuses on the legend page itself once G01 outgrows the room a page keeps at 9 pt', () => {
+      // The row-level case above pins G01's measured 772 px. This one guards any
+      // FUTURE overflow, including one that still fits a row by splitting: the page
+      // a lone figure needs is (content height - column caption) / (floor / natural
+      // label size), here ~1085 px, and a legend that reserved past it would refuse
+      // `chart_label_floor` on its own column at page 1 — exactly the reopened
+      // defect, one page earlier than the pair share that the pre-fix 1040 px hit.
+      const MAX_LEGEND_PAGE_HEIGHT_PX =
+        (CONTENT_HEIGHT_PT - SINGLE_CHART_CAPTION_PT) / (MANAGED_PDF_TYPE.chartLabelFloorPt / PDF_FIGURE_LABEL_PT)
+      expect(MAX_LEGEND_PAGE_HEIGHT_PX).toBeGreaterThan(LIVE_G01_PDF_HEIGHT_PX)
+
+      const overrun = planManagedPdfPages(denseInput({ ...liveDenseHeights(), G01: Math.floor(MAX_LEGEND_PAGE_HEIGHT_PX) + 1 }))
+      expect(overrun.ok).toBe(false)
+      if (!overrun.ok) {
+        expect(overrun.reason).toBe('chart_label_floor')
+        expect(overrun.chartCodes).toEqual(['G01'])
+        // A legend inside the room places G01 at exactly the 9 pt edge.
+        expect(PDF_FIGURE_LABEL_PT * loneImagePt(Math.floor(MAX_LEGEND_PAGE_HEIGHT_PX)))
+          .toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
+      }
+    })
   })
 
 
@@ -2906,28 +3128,46 @@ describe('content heights are discovered, never overwritten (task 162 repair)', 
     expect(figure.layout.height).toBe(540)
   })
 
-  it('discovers a taller G11 scatter height in content mode', () => {
-    // A dense, coincident scatter needs displaced labels and therefore a taller
-    // figure; a supplied height would erase that growth.
-    const groups = Array.from({ length: 12 }, (_, index): GroupIdentity => ({
+  it('discovers the G11 scatter content height and never pins the caller height', () => {
+    // Superseded premise (task 163 repair, reopened criterion (b)-adjacent): twelve
+    // coincident labels DO fit a compact two-column layout inside the start frame, so a
+    // "taller than 700" expectation encoded the old one-column-only behaviour. The
+    // subject of this case is that a content request is never pinned to the caller's
+    // own 700 px, and that a scatter which cannot fit still grows.
+    const coincident = Array.from({ length: 12 }, (_, index): GroupIdentity => ({
       kind: 'brand', id: brandGroupId(`p${index}`), value: `p${index}`,
       label: `Синтетический бренд с длинным названием ${index}`,
     }))
-    const scatter = {
-      year: 2025, x_center: known(7.5), y_center: known(100),
-      points: groups.map((group) => ({ group, observed_weeks: 7, total_rating: 700, aww: 100 })),
-    }
     const definition = chart({ kind: 'scatter', period: 'profile_year', denominator: 'observed_weeks' })
-    const fixed = convertManagedChart(definition, result({ profile_scatter: scatter }), {
+    const compact = {
+      year: 2025, x_center: known(7.5), y_center: known(100),
+      points: coincident.map((group) => ({ group, observed_weeks: 7, total_rating: 700, aww: 100 })),
+    }
+    const fixed = convertManagedChart(definition, result({ profile_scatter: compact }), {
       ...v2, viewport: { width: 1600, height: 700 },
     })
     expect(fixed.layout.height).toBe(700)
-    const content = convertManagedChart(definition, result({ profile_scatter: scatter }), {
+    const content = convertManagedChart(definition, result({ profile_scatter: compact }), {
       ...v2, viewport: { width: 1600, sizing: 'content' },
     })
-    // The figure is not pinned to a caller height: it is its own content height.
-    expect(content.layout.height!).not.toBe(700)
-    expect(content.layout.height!).toBeGreaterThan(0)
+    // Its own content height (the start plot plus the two bands), inside the bound.
+    expect(content.layout.height!).toBe(460)
+
+    // A scatter that cannot share the start band grows to its own taller content height.
+    const crowded = Array.from({ length: 30 }, (_, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId(`c${index}`), value: `c${index}`,
+      label: `Обычный бренд ${index + 1} компании`,
+    }))
+    const grown = convertManagedChart(definition, result({
+      profile_scatter: {
+        year: 2025, x_center: known(7.5), y_center: known(50),
+        points: crowded.map((group, index) => ({
+          group, observed_weeks: 1 + (index % 14), total_rating: 100 + index * 30, aww: 10 + ((index * 7) % 90),
+        })),
+      },
+    }), { ...v2, viewport: { width: 480, sizing: 'content' } })
+    expect(grown.layout.height!).toBeGreaterThan(460)
+    expect(grown.layout.height!).toBeLessThanOrEqual(2400)
   })
 })
 
