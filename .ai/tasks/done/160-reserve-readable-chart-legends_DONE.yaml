@@ -728,6 +728,8 @@ repair_20261124b:
       (G05-G08 at 1008, G11 at 1576) still dominate the slot, so the reservation accuracy this
       task owns cannot lift the document over the floor; the PDF planner keeps its truthful
       chart_label_floor refusal. Codex must re-measure the real dense PDF.
+      SUPERSEDED by floor_recheck_20261124 below: that entry was measured with an invented
+      equal-row divisor and then a fabricated 690 px G11; the real document refuses on G11.
   codex_owned_visual_acceptance:
     - >-
       NOT produced, NOT claimed. Required: rendered Plotly tick rectangles for G05/G06 at 390
@@ -735,35 +737,50 @@ repair_20261124b:
       print fit. Logical-pixel assertions are explicitly not visual acceptance.
   floor_recheck_20261124:
     date: '2026-11-24'
-    baseline_revision: ecc9ece0
+    baseline_revision: 3e1f6d6f
     research: .ai/tmp/research-160-floor.md
+    validator: .ai/tmp/validation-round2.md (section 160, blocking test defect)
     correction: |
       The dense-PDF figure recorded above as "not met" was measured with an invented
-      equal-row divisor (contentHeight / 8). planManagedPdfPages never builds that model:
-      it packs one declared row per page and, when a pair cannot share the page at 9 pt,
-      splits the pair and re-fits each chart alone at full page height. The previous
-      numbers (G05-G08 = 1008, ~0.28 pt) are void; 1008 is a stale pre-fix shape (the
-      current builder ships those families at 542), and no source change was needed.
+      equal-row divisor (contentHeight / 8), which planManagedPdfPages never builds. The
+      earlier ring of this sub-key then measured the dense document with a FABRICATED G11
+      height of 690 px — a height the converter never produces — which manufactured a full
+      eleven-chart page plan. Both are void. The document is judged here only through
+      planManagedPdfPages at heights measured by the converter itself, and no source change
+      was needed for the legend work.
     asserted_through:
-      - planManagedPdfPages over the real eleven-family snapshot in
-        managedChartConversion.test.ts (dense PDF floor through the real page planner)
-      - G01's height is the figure this suite compiles (real 772 px), not a literal
-    outcome:
-      g01: clears 9 pt -> pair share 5.69 pt, the planner splits it, the lone page places
-        G01 at 9.1047 pt (12.75 x 1142.55/1600)
-      g02_g10: clear 9 pt at 9.1047 pt each
-      g04: splits its row (share 7.35 pt) and clears alone at 9.1047 pt
-      g11_current: clears at 9.1047 pt at its current figure height
-      g11_pre_repair_1576: still refuses chart_label_floor at 6.20 pt, alone
+      - planManagedPdfPages over the eleven-family snapshot in managedChartConversion.test.ts
+        (dense PDF floor through the real page planner)
+      - G01's height is read from the compiled PDF bar figure (772 px)
+      - G11's height is read from the compiled PDF scatter (1576 px at every plan width
+        800-1600); no literal is substituted
+    outcome_document_refuses: |
+      The real dense document does NOT print. planManagedPdfPages returns
+      ok=false, reason=chart_label_floor, chartCodes=["G11"] — G11 is the sole offender.
+      This refusal is the honest result and is not counted as a successful encode, and no
+      page plan is claimed.
+    outcome_per_row_pt:
+      G01: '9.1047 (legend cleared: pair share 5.69 pt -> split -> lone page width clamp)'
+      G02: '9.1047'
+      G03: '9.1047'
+      G04: '9.1047 (its own pair share is 7.35 pt, so its row splits; the half clears alone)'
+      G05: '9.1047'
+      G06: '9.1047'
+      G07: '9.1047'
+      G08: '9.1047'
+      G09: '9.1047'
+      G10: '9.1047'
+      G11: '6.20 px->pt at 1576 (refused, width-independent; 12.75 x 766.29/1576)'
+    g01_regression_control: |
+      Restoring the pre-repair 1.9 em blanket in managedChartV2Figure.ts makes G01 compile to
+      1040 px and the dense cases fail (expected 1040 to be 772). That control was run and
+      reverted with the file editor; the source is byte-identical to HEAD.
     g11_ownership: >
-      G11's height comes from placeScatterLabels and is owned by task 163, not by this
-      legend reservation. When 163 re-frames the scatter, G11's height and its expected
-      point size in this suite move together; the test names the coupling explicitly.
-    refusals_are_not_success:
-      The pre-1576 case asserts the documented chart_label_floor refusal for G11 only,
-      and the assertions never claim a document-wide pass or count a refusal as encoding.
-    gate_note: |
-      The focused run also reports failures in task 163's in-flight files
-      (managedScatterLabels.ts/.test.ts and the G11 cases), which are outside 160's scope
-      and were left untouched; the model suite is fully green (255/255), eslint and the
-      isolated type-check of the changed test file report nothing for it.
+      G11's height comes from placeScatterLabels and is owned by task 163, not by this legend
+      reservation. When 163 re-frames the scatter, liveG11Height() follows automatically and
+      the pinned 1576 (a tripwire, not the source of truth) must be updated with it; the test
+      names the coupling explicitly.
+    gates:
+      focused: 'npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model -> 26 files, 527 tests passed'
+      lint: 'eslint on the changed test file: clean (the only remaining fe-lint problems are another agent''s untracked zz-* scratch files)'
+      build: 'npm run build -> tsc -b && vite build -> built, exit 0'
