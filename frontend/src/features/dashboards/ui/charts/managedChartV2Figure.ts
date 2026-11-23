@@ -99,30 +99,60 @@ const DEFAULT_LABEL_WIDTH = 25
  * A `fixed` viewport is an exact frame: its width and (required) height are both
  * pinned. A `content` viewport is a size request: only the width is authoritative
  * and `height` is `null`, so each figure keeps its own computed content height.
- * A non-positive or non-finite width, or a `fixed` viewport without a valid
- * height, is ignored entirely — the figure stays exactly as it was.
+ * A content request MAY carry a frame: its height is then the ceiling the
+ * discovery must not exceed, so a host never grows past the frame it declared
+ * while still being free to settle smaller as the width grows. A non-positive or
+ * non-finite width, or a `fixed` viewport without a valid height, is ignored
+ * entirely — the figure stays exactly as it was.
  */
-function validViewport(input: ManagedV2FigureInput): { width: number; height: number | null } | null {
+function validViewport(
+  input: ManagedV2FigureInput,
+): { width: number; height: number | null; ceiling: number | null } | null {
   const viewport = input.viewport
   if (!viewport) return null
   const { width, height, sizing } = viewport
   if (!Number.isFinite(width) || width <= 0) return null
-  if (sizing === 'content') return { width: Math.round(width), height: null }
+  if (sizing === 'content') {
+    const ceiling = height !== undefined && Number.isFinite(height) && height > 0 ? Math.round(height) : null
+    return { width: Math.round(width), height: null, ceiling }
+  }
   if (height === undefined || !Number.isFinite(height) || height <= 0) return null
-  return { width: Math.round(width), height: Math.round(height) }
+  return { width: Math.round(width), height: Math.round(height), ceiling: null }
 }
 
 /**
  * The frame dimensions a caller's viewport pins, never an inferred default.
  *
  * The width is honoured in both modes. The height is pinned only for a `fixed`
- * viewport; a `content` viewport leaves it absent so the layout's own computed
- * height survives the spread.
+ * viewport; a `content` viewport instead settles the layout's own computed
+ * content height against the frame the caller declared, if any, so the content
+ * height survives the spread and its growth still reaches the frame.
  */
-function viewportFrame(input?: ManagedV2FigureInput): { width?: number; height?: number } {
-  const viewport = input ? validViewport(input) : null
+function viewportFrame(input: ManagedV2FigureInput, content: Partial<Layout>): { width?: number; height?: number } {
+  const viewport = validViewport(input)
   if (viewport === null) return {}
-  return { width: viewport.width, ...(viewport.height === null ? {} : { height: viewport.height }) }
+  return { ...settledContentFrame(input, content), ...(viewport.height === null ? {} : { height: viewport.height }) }
+}
+
+/**
+ * The frame a content discovery settles into, never above its declared ceiling.
+ *
+ * A content request discovers the height its content needs at the measured width.
+ * When the caller declared a frame (a measured host height, or a caller's own
+ * measured figure), the settled height is that content requirement clipped to the
+ * frame: the trivial content height may shrink below the frame as the width grows,
+ * while a real legend/label growth still takes the frame up. The width itself is
+ * never re-discovered — it stays exactly the measured one.
+ */
+function settledContentFrame(input: ManagedV2FigureInput, content: Partial<Layout>): Partial<Layout> {
+  const viewport = validViewport(input)
+  if (viewport === null) return {}
+  if (viewport.ceiling === null) return { width: viewport.width }
+  const needed = content.height
+  const height = typeof needed === 'number' && Number.isFinite(needed) && needed > 0
+    ? Math.round(Math.min(viewport.ceiling, needed))
+    : viewport.ceiling
+  return { width: viewport.width, height }
 }
 
 /** The figure builder shared by the screen, the PNG and the PDF paths. */
@@ -147,8 +177,9 @@ function figure(
       ...layout,
       // The caller's viewport is authoritative for the WIDTH it measured. Its
       // height is pinned only when the caller authored an exact frame (task 162
-      // repair): a content request leaves the computed content height intact.
-      ...(input ? viewportFrame(input) : {}),
+      // repair); a content request keeps the computed content height, settled
+      // against the frame it declared, if any (task 162 recheck).
+      ...(input ? viewportFrame(input, layout) : {}),
     },
     config: { responsive: true, displayModeBar: 'hover' },
   }
@@ -1140,10 +1171,13 @@ function reprojectPlacement(
  *
  * A fixed frame uses its own height (never below the declared default); a
  * content request starts from the declared default, because its height is being
- * discovered. The technical ceiling bounds the search either way.
+ * discovered. A content request that carries a frame (a measured host) may not
+ * grow past that frame, so the discovery stays inside what the host draws. The
+ * technical ceiling bounds the search either way.
  */
 function viewportCeiling(input: ManagedV2FigureInput, fallback: number): number {
-  return Math.max(validViewport(input)?.height ?? fallback, G11_MIN_GROWTH_CEILING_PX)
+  const viewport = validViewport(input)
+  return Math.max(viewport?.height ?? viewport?.ceiling ?? fallback, G11_MIN_GROWTH_CEILING_PX)
 }
 
 /** The one text annotation for a placed label, in the plot's pixel frame. */

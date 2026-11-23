@@ -55,9 +55,13 @@ export const MANAGED_PDF_FIGURE_TYPE: ManagedFigureTypography = Object.freeze({ 
  *   byte-identically, which is what a settled export frame and a measured host
  *   need.
  * - `content`: intrinsic content-size discovery. The caller supplies the
- *   candidate WIDTH only (no height); the builder computes the height the content
- *   actually needs — legend reservation, top bands, displaced G11 labels — so a
- *   later frame can be settled from a real measurement instead of a guess.
+ *   candidate WIDTH only; the builder computes the height the content actually
+ *   needs — legend reservation, top bands, displaced G11 labels — so a later
+ *   frame can be settled from a real measurement instead of a guess. A `content`
+ *   viewport MAY also carry a height: it is then the CEILING the discovery must
+ *   not exceed (a measured host frame), never a pinned frame. A wide card can
+ *   therefore settle far below an earlier enlarged height instead of keeping it
+ *   (task 162 recheck), while real content growth still reaches the frame.
  *
  * The two meanings are never inferred from a missing height alone: an explicit
  * discriminator keeps a legacy `{ width, height }` a fixed frame.
@@ -80,8 +84,8 @@ export interface ManagedFigureViewport {
   /**
    * The exact logical figure height, in logical CSS pixels.
    *
-   * Required for a `fixed` viewport; omitted for a `content` viewport, which must
-   * discover its own height.
+   * Required for a `fixed` viewport; for a `content` viewport it is the optional
+   * ceiling the discovered height must not exceed (see {@link ManagedFigureSizing}).
    */
   readonly height?: number
   /**
