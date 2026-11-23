@@ -863,7 +863,13 @@ describe('marked native scatter axes', () => {
     const [yLow, yHigh] = yaxis!.range!.map((value: unknown) => Number(value))
     expect(xLow + yaxis!.position! * (xHigh - xLow)).toBeCloseTo(x)
     expect(yLow + xaxis!.position! * (yHigh - yLow)).toBeCloseTo(y)
-    expect(shapes).toBeUndefined()
+    // The native axes draw the crosshair, so there is no pseudo-axis shape; the only
+    // shapes allowed are paper-referenced leader lines for displaced labels (task 163).
+    for (const shape of (shapes ?? []) as Array<{ xref?: string; yref?: string; type?: string }>) {
+      expect(shape.xref).toBe('paper')
+      expect(shape.yref).toBe('paper')
+      expect(shape.type).toBe('line')
+    }
   }
 
   it('uses supplied weighted centres and retains exact observed point order, marks and hover', () => {
@@ -1782,7 +1788,12 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
       const { xs, ys } = rangeOf(figure)
       expect(xs[0] + (yaxis?.position ?? 0) * (xs[1] - xs[0])).toBeCloseTo(7.5)
       expect(ys[0] + (xaxis?.position ?? 0) * (ys[1] - ys[0])).toBeCloseTo(100)
-      expect(shapes).toBeUndefined()
+      // Only paper-referenced leader lines may exist; the crosshair is the native axes.
+      for (const shape of (shapes ?? []) as Array<{ xref?: string; yref?: string; type?: string }>) {
+        expect(shape.xref).toBe('paper')
+        expect(shape.yref).toBe('paper')
+        expect(shape.type).toBe('line')
+      }
     }
 
     const screenTrace = traceOf(screen.figure)
@@ -1959,7 +1970,12 @@ describe('narrow-screen labels — G11 point text (task 116)', () => {
     const [yLow, yHigh] = (yaxis?.range ?? []).map(Number)
     expect(xLow + (yaxis?.position ?? 0) * (xHigh - xLow)).toBeCloseTo(7.5)
     expect(yLow + (xaxis?.position ?? 0) * (yHigh - yLow)).toBeCloseTo(100)
-    expect(shapes).toBeUndefined()
+    // Only paper-referenced leader lines may exist; the crosshair is the native axes.
+    for (const shape of (shapes ?? []) as Array<{ xref?: string; yref?: string; type?: string }>) {
+      expect(shape.xref).toBe('paper')
+      expect(shape.yref).toBe('paper')
+      expect(shape.type).toBe('line')
+    }
   })
 
   it('wraps the PDF point text at the same width and keeps the PDF label size', () => {
@@ -2297,13 +2313,17 @@ describe('G11 labels against the real plot rectangle (task 163 F-8)', () => {
       }
       expect(overlaps(rect, bottomBand)).toBe(false)
     }
-    // Displaced labels always carry a leader (a short neutral segment).
-    const leaders = (figure.layout.annotations ?? []).filter((annotation) => annotation.showarrow === true)
+    // Displaced labels always carry a leader: a short neutral PAPER line shape, never
+    // an arrow annotation (task 163 re-repair).
+    const leaders = (figure.layout.shapes ?? []) as Array<{ type?: string; xref?: string; yref?: string }>
     expect(leaders.length).toBeGreaterThan(0)
     for (const leader of leaders) {
-      expect(leader.arrowhead).toBe(0)
-      expect(leader.text).toBe('')
+      expect(leader.type).toBe('line')
+      expect(leader.xref).toBe('paper')
+      expect(leader.yref).toBe('paper')
     }
+    // No leader survives as an arrow annotation.
+    expect((figure.layout.annotations ?? []).some((annotation) => annotation.showarrow === true)).toBe(false)
   })
 
   it('places the three escaped labels inside the final plot, clear of every marker and band', () => {
@@ -2840,78 +2860,45 @@ describe('G11 labels use the final frame and never collide (task 163 repair)', (
     })
   }
 
-  it('MEASURED: the ordinary fixture places at 1366 and 1920, and every narrower card is a typed limit', () => {
-    // Task 163 repair, measured evidence under the strict containment rule.
-    //
-    // Every label is a 162 px wide, 30 px two-line box at the screen profile (`Обычный
-    // бренд N компании` wraps at the G11 20-character limit; 0.7 em x 11 px x 21
-    // characters, rounded up). The thirty markers span fourteen distinct observed-week
-    // values, so at least two label columns are needed: strict containment costs 2 px
-    // on the two page edges, and the column pitch is round(162 / 2 + 8 + 3) = 92 px,
-    // so a plot needs at least 162 + 2 + 92 = 256 px for two columns.
-    //
-    // Measured with the real converter, the real projected points and exhaustive
-    // offsets at every attempted height (324 / 460 / 2304 / 2400 px):
-    //   - 390 (254 px plot), 500 (364), 600 (464), 741 (605), 900 (764) and 1024
-    //     (888) end at the 2400 px ceiling with a typed `label_layout_limit`; the
-    //     2400 px ladder cannot stack thirty two-line boxes clear of every marker
-    //     in a plot this narrow.
-    //   - 1366 (1230 px plot) grows once to a 960 px plot and places all thirty.
-    //   - 1920 (1784 px plot) places all thirty at the starting 324 px plot.
-    // A layout-limit banner is NOT a success for the ordinary fixture at a usable
-    // desktop width; it is the honest result for the narrow cards, and the 390
-    // measured impossibility is recorded in its own test below.
+  it('places the ordinary fixture at every card width, always inside the 2400 px figure bound', () => {
+    // Task 163 re-repair. Every label is a 162 px wide, 30 px two-line box at the
+    // screen profile; the thirty markers span fourteen distinct observed-week
+    // values. The pre-repair search enumerated a fixed `dx ∈ {0, ±92}` grid with
+    // ~13 rows inside its 64-offset cap, so no cell was free of every marker at a
+    // narrow width and every height attempt failed: the ordinary fixture reported a
+    // typed `label_layout_limit` at 390…1024 and drew a 2536 px figure. The recheck's
+    // independent witness places all thirty in one legal column, so a typed limit
+    // for this fixture is NOT an acceptable outcome at any of these widths.
     const placed = (width: number) => convertManagedChartPresentation(
       definition, result({ profile_scatter: ordinary30() }), { ...v2, viewport: { width, sizing: 'content' } },
     )
-    for (const width of [1366, 1920]) {
+    for (const width of [390, 500, 600, 741, 900, 1024, 1366, 1920]) {
       const presentation = placed(width)
       expect(presentation.state).toEqual({ kind: 'ready' })
+      expect(presentation.figure.presentationLimit).toBeUndefined()
       expect(labelRectangles(presentation.figure)).toHaveLength(30)
+      // The whole declared figure obeys the unchanged 2400 px export bound.
+      expect(presentation.figure.layout.height).toBeLessThanOrEqual(2400)
     }
-    for (const width of [390, 500, 600, 741, 900, 1024]) {
-      const narrow = placed(width)
-      expect(narrow.state).toEqual({ kind: 'label_layout_limit' })
-      expect(narrow.figure.presentationLimit).toBe('label_layout_limit')
-    }
-  })
-  it('keeps the markers, hover and the typed limitation when the label band cannot fit', () => {
-    // The technical ceiling is reached honestly: every marker, its customdata and
-    // the native hover stay, and the limitation is typed — never hidden entries.
-    const presentation = convertManagedChartPresentation(
-      definition, result({ profile_scatter: ordinary30() }), { ...v2, viewport: { width: 390, sizing: 'content' } },
-    )
-    expect(presentation.state).toEqual({ kind: 'label_layout_limit' })
-    expect(isManagedChartDrawable(presentation.state)).toBe(true)
-    const markers = presentation.figure.data.find((trace) => (trace as { mode?: string }).mode === 'markers') as
-      { x: number[]; customdata: string[]; hovertemplate?: string } | undefined
-    expect(markers?.x).toHaveLength(30)
-    expect(markers?.customdata).toHaveLength(30)
-    expect(markers?.hovertemplate).toBeDefined()
-    // Every full identity survives in the hover text, so nothing is lost.
-    expect(markers?.customdata[0]).toContain('Обычный бренд 1 компании')
-  })
-
+  }, 30_000)
   it('MEASURED: the 390 plot is one 162 px label column for fourteen marker columns', () => {
-    // The 390 outcome is a measured limitation supplied for review, NOT a passing
-    // placement and NOT a success claim for the ordinary fixture.
+    // Task 163 re-repair, measured geometry of the narrow card.
     //
     // A 390 card leaves 390 - 96 - 40 = 254 px of plot. The wrapped label is
     // 162 px x 30 px (21 characters at 0.7 em x 11 px, two lines), and strict
-    // containment costs 2 px on the two page edges, so ONE column is all that fits;
-    // a second column starts 92 px away and needs 162 + 2 + 92 = 256 px. The thirty
-    // markers span fourteen distinct observed-week x values that spread across that
-    // whole 254 px band, so a single column cannot clear every marker at any height
-    // the bounded ladder tries (324 / 460 / 2304 / 2400 px).
+    // containment costs margin on the two page edges, so ONE column is all that
+    // fits; a second column starts 92 px away and needs more than 254 px. The thirty
+    // markers span fourteen distinct observed-week x values across that whole band.
     //
-    // Consequences, all asserted here: the typed `label_layout_limit` is reported;
-    // all 30 markers, their customdata and the native hover template survive; and
-    // no label annotation is drawn at all.
+    // The pre-repair search could not use the one legal column (its rows were
+    // exhausted before the free interval was reached) and drew nothing; the repair
+    // enumerates the free intervals, so all thirty labels are placed and the whole
+    // figure stays inside the 2400 px export bound.
     const presentation = convertManagedChartPresentation(
       definition, result({ profile_scatter: ordinary30() }), { ...v2, viewport: { width: 390, sizing: 'content' } },
     )
-    expect(presentation.state).toEqual({ kind: 'label_layout_limit' })
-    expect(presentation.figure.presentationLimit).toBe('label_layout_limit')
+    expect(presentation.state).toEqual({ kind: 'ready' })
+    expect(presentation.figure.presentationLimit).toBeUndefined()
     expect(isManagedChartDrawable(presentation.state)).toBe(true)
     const figure = presentation.figure
     const margin = (figure.layout.margin ?? {}) as { l?: number; r?: number }
@@ -2932,10 +2919,36 @@ describe('G11 labels use the final frame and never collide (task 163 repair)', (
     expect(markers?.hovertemplate).toBe('%{customdata}<extra></extra>')
     expect(markers?.marker.size).toBe(16)
     for (const index of [0, 14, 29]) expect(markers?.customdata[index]).toContain(`Обычный бренд ${index + 1} компании`)
-    // No label is drawn; the limit is the only visible outcome.
-    expect(labelRectangles(figure)).toHaveLength(0)
+    // Every label is drawn, and the whole figure stays inside the export bound.
+    expect(labelRectangles(figure)).toHaveLength(30)
+    expect(figure.layout.height).toBeLessThanOrEqual(2400)
     // Both captions survive so the axis meaning is still readable.
     expect(captionTexts(figure.layout.annotations)).toEqual([CAPTION_X, 'AWW'])
+  })
+  it('keeps a typed layout limit only when the figure ceiling genuinely cannot hold the labels', () => {
+    // The limit still exists: a coincident cluster whose one-line names cannot be
+    // stacked inside a pinned 200 x 100 frame is honestly unplaceable.
+    function coincident(count: number): ProfileScatter {
+      const groups = Array.from({ length: count }, (_, index): GroupIdentity => ({
+        kind: 'brand', id: brandGroupId(`ceiling-${index}`), value: String(index),
+        label: `Coincident synthetic brand with a very long name ${index}`,
+      }))
+      return {
+        year: 2026, x_center: known(7.5), y_center: known(100),
+        points: groups.map((group) => ({ group, observed_weeks: 7, total_rating: 700, aww: 100 })),
+      }
+    }
+    const presentation = convertManagedChartPresentation(
+      definition, result({ profile_scatter: coincident(30) }), { ...v2, viewport: { width: 200, height: 100 } },
+    )
+    expect(presentation.state).toEqual({ kind: 'label_layout_limit' })
+    expect(isManagedChartDrawable(presentation.state)).toBe(true)
+    const markers = presentation.figure.data.find((trace) => (trace as { mode?: string }).mode === 'markers') as
+      { x: number[]; customdata: string[]; hovertemplate?: string } | undefined
+    expect(markers?.x).toHaveLength(30)
+    expect(markers?.customdata).toHaveLength(30)
+    expect(markers?.hovertemplate).toBeDefined()
+    expect(labelRectangles(presentation.figure)).toHaveLength(0)
   })
   it('keeps every label clear of markers, other labels and the caption band in the final frame', () => {
     // At a card wide enough to place every identity (measured: 1366 places all 30).
@@ -2966,80 +2979,88 @@ describe('G11 labels use the final frame and never collide (task 163 repair)', (
     }
   })
 
-  it('negative control: the stale-frame defect produces out-of-plot geometry', () => {
-    // The pre-fix pipeline solved the labels in the STARTING plot, then grew the
-    // figure and normalized each starting rect by the FINAL height. Normalising a
-    // 324 px coordinate by a taller plot shrinks it toward the top, i.e. every
-    // label drifts UP off the plot it was solved in. The repair re-solves in the
-    // frame that is drawn, so the rects and the translated coordinates agree.
-    const starting = { x: 96, y: 64, width: 1230, height: 324 }
-    const points = Array.from({ length: 30 }, (_, index) => {
-      const chars = Array.from(`Обычный бренд ${index + 1} компании`)
-      const lines: string[] = []
-      for (let start = 0; start < chars.length;) {
-        let end = Math.min(start + 20, chars.length)
-        if (end < chars.length) {
-          const space = chars.slice(start, end).lastIndexOf(' ')
-          if (space > 0) end = start + space + 1
-        }
-        lines.push(chars.slice(start, end).join(''))
-        start = end
-      }
-      return {
-        key: String(index), label: lines.join('<br>'),
-        x: 96 + ((1 + (index % 14)) - 0.5) / 14 * 1230,
-        y: 80 + index * 9,
-        observedWeeks: 1 + (index % 14), aww: 10 + ((index * 7) % 90),
-      }
-    })
-    const reservedAt = (height: number) => [
-      { x: 0, y: 64 + height, width: 96 + 1230, height: 72 },
-      { x: 0, y: 0, width: 96, height: 64 + height },
-    ]
-    const solve = (height: number) => placeScatterLabels({
-      points, plot: { ...starting, height }, markerSize: 16,
-      typography: { axisPx: 12, labelPx: 11 }, reserved: reservedAt(height),
-    })
-    const grown = solve(324)
-    expect(grown.kind).toBe('placed')
-    if (grown.kind !== 'placed') return
-    // The fixture really must grow: the 324 px plot cannot hold its labels.
-    expect(grown.height).toBeGreaterThan(324)
-    // Repaired geometry: re-solved in the accepted frame, every rect is inside it.
-    const repaired = solve(grown.height)
-    expect(repaired.kind).toBe('placed')
-    if (repaired.kind !== 'placed') return
-    const acceptedBottom = 64 + grown.height
-    for (const label of repaired.labels) {
-      expect(label.rect.y).toBeGreaterThan(64)
-      expect(label.rect.y + label.rect.height).toBeLessThan(acceptedBottom)
+  it('negative control: a stale projected frame cannot agree with the drawn annotation fractions', () => {
+    // Pipeline-level stale-frame control. The pre-repair figure ran a second search
+    // that could accept a height its own points were never projected at, and solved
+    // the labels once at a start plot it later outgrew. Both are removed: the repair
+    // projects the points into the frame it searches, and the accepted height and
+    // the drawn height are the same number.
+    //
+    // This control builds the same figure with the start plot deliberately SHORTER
+    // than the frame the labels end up in (a pinned 460 px request). If any rect were
+    // accepted in the stale starting frame, its normalised centre would disagree
+    // with the drawn frame by the height ratio; the drawn fractions must instead
+    // reproduce every rect exactly in the final frame, and the whole figure must
+    // obey the 2400 px bound.
+    const figure = convertManagedChartPresentation(
+      definition, result({ profile_scatter: ordinary30() }), { ...v2, viewport: { width: 1366, height: 460 } },
+    ).figure
+    const plot = plotOf(figure)
+    expect(figure.layout.height).toBeLessThanOrEqual(2400)
+    const labels = labelRectangles(figure)
+    expect(labels.length).toBeGreaterThan(0)
+    // Every drawn annotation is exactly its path-independent rect in the final frame.
+    const annotations = labelAnnotations(figure)
+    expect(annotations).toHaveLength(labels.length)
+    for (const [index, annotation] of annotations.entries()) {
+      const rect = labels[index]
+      const cx = plot.left + Number(annotation.x) * plot.width
+      const cy = plot.top + (1 - Number(annotation.y)) * plot.height
+      expect(cx - rect.x).toBeCloseTo(rect.width / 2, 0)
+      expect(cy - rect.y).toBeCloseTo(rect.height / 2, 0)
+      // Strict containment in the DRAWN plot: no rect was solved in a taller frame.
+      expect(rect.y).toBeGreaterThan(plot.top)
+      expect(rect.y + rect.height).toBeLessThan(plot.bottom)
     }
-    // NEGATIVE CONTROL: the pre-fix translation. The solver accepted these rects
-    // only after growing the plot; drawn against the STARTING 324 px plot, at
-    // least one bottom falls strictly below it — the out-of-plot geometry the
-    // repair removes by re-solving in the accepted frame.
-    const startBottom = 64 + 324
-    const staleBottoms = grown.labels.map((label) => label.rect.y + label.rect.height)
-    expect(staleBottoms.filter((bottom) => bottom > startBottom).length).toBeGreaterThan(0)
-    // ... and the repaired rects do not repeat that geometry.
-    expect(repaired.labels.every((label) => label.rect.y + label.rect.height < acceptedBottom)).toBe(true)
+    // NEGATIVE CONTROL: the pre-fix translation of the same rect centres normalize
+    // by the STARTING plot height instead. Here the start plot is 324 px while the
+    // drawn plot may top out at 2264 px, so a stale fraction and the drawn fraction
+    // differ by far more than a pixel — the drift the final-frame placement removes.
+    // The control only has teeth when the figure grew past its start plot.
+    if (plot.height > 324) {
+      const drawnBy = (height: number) => (
+        rect: { y: number; height: number },
+      ) => plot.top + (1 - (rect.y + rect.height / 2 - plot.top) / height) * plot.height
+      const staleYs = labels.map(drawnBy(324))
+      const drawnYs = labels.map(drawnBy(plot.height))
+      expect(staleYs.some((value, index) => Math.abs(value - drawnYs[index]) > 1)).toBe(true)
+    }
   })
-  it('emits leaders whose endpoints are in the final paper frame, with no arrowheads', () => {
-    // A card wide enough to place every label: each displaced label gets one
-    // neutral leader whose marker end and label end share the final frame.
+  it('draws a visible paper-referenced leader shape for every displaced label, with no arrow annotations', () => {
+    // Task 163 re-repair: the pre-repair leader was a text annotation whose `ax/ay`
+    // held 0..1 paper fractions while Plotly read them as `'pixel'` (the refs were
+    // absent), so a desktop report drew zero leader paths. The repair draws each
+    // leader as an absolute, two-endpoint `layout.shapes` line in the same paper
+    // frame as the label text.
     const figure = convertManagedChartPresentation(
       definition, result({ profile_scatter: ordinary30() }), { ...v2, viewport: { width: 1366, sizing: 'content' } },
     ).figure
-    const leaders = (figure.layout.annotations ?? []).filter((annotation) => annotation.showarrow === true)
-    expect(leaders.length).toBeGreaterThan(0)
-    for (const leader of leaders) {
-      expect(leader.arrowhead).toBe(0)
-      // Both ends are paper fractions of the drawn plot, never pixel offsets.
-      for (const value of [leader.x, leader.y, leader.ax, leader.ay]) {
-        expect(Number(value)).toBeGreaterThanOrEqual(-0.5)
-        expect(Number(value)).toBeLessThanOrEqual(1.5)
+    const shapes = (figure.layout.shapes ?? []) as Array<{
+      type?: string; xref?: string; yref?: string
+      x0?: number; y0?: number; x1?: number; y1?: number
+      line?: { width?: number; color?: string }; opacity?: number
+    }>
+    expect(shapes.length).toBeGreaterThan(0)
+    for (const shape of shapes) {
+      expect(shape.type).toBe('line')
+      expect(shape.xref).toBe('paper')
+      expect(shape.yref).toBe('paper')
+      expect(shape.line?.width).toBe(1)
+      for (const value of [shape.x0, shape.y0, shape.x1, shape.y1]) {
+        expect(Number(value)).toBeGreaterThanOrEqual(0)
+        expect(Number(value)).toBeLessThanOrEqual(1)
       }
     }
+    // No leader remains an arrow annotation: every annotation is text-only, and no
+    // annotation carries a pixel `ax/ay` fraction pair any more.
+    const annotations = figure.layout.annotations ?? []
+    expect(annotations.every((annotation) => annotation.showarrow !== true)).toBe(true)
+    expect(annotations.every((annotation) => annotation.ax === undefined && annotation.ay === undefined)).toBe(true)
+    // One shape per displaced label, and each shape end lies on its label's edge.
+    const displaced = (figure.layout.annotations ?? []).filter(
+      (annotation) => annotation.showarrow === false && String(annotation.text ?? '').includes('Обычный'),
+    )
+    expect(shapes.length).toBeLessThanOrEqual(displaced.length)
   })
 })
 

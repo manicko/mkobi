@@ -327,3 +327,83 @@ repair_evidence:
     - helper bounds 64 candidates / 100000 comparisons / 8 height attempts
     - determinism, exact coordinates, identity, customdata and native hover
     - no jitter, no top-N, no entity suppression, data unchanged
+
+codex_recheck_20261123:
+  date: '2026-11-23'
+  revision: df028947
+  report: .ai/plans/codex/61-dashboard-design-repair-recheck.md
+  verifier: Codex
+  verdict: reopened
+  failed_criteria:
+  - Actual Plotly axref/ayref remain pixel while ax/ay contain paper fractions; desktop displaced labels have
+    zero rendered leader paths.
+  - 390 renders zero labels. Independent placement of conservative 162x30 boxes against actual rendered markers
+    places all 30, so physical impossibility was not established.
+  - The 2400 ceiling applies to plot height rather than full figure, yielding a 2536 px figure outside the
+    export bound. A reprojection pass can grow again using stale projected points.
+  revision_instructions:
+  - At every bounded height candidate, project the original analytic points and caption bands into that exact
+    candidate frame before searching. Accept only geometry that belongs to the frame actually drawn; do not
+    perform a second growth using stale point pixels.
+  - Generate bounded useful candidates from legal free columns/intervals rather than spending the candidate
+    budget on offsets that cannot fit. Preserve all-marker/label/band exclusion, deterministic tie-breaking
+    and the existing 64/100000/8 bounds. The independent witness is validation evidence, not code to copy.
+  - Bound the whole figure to the unchanged export height limit and subtract reserved margins to obtain the
+    plot ceiling. Preserve full labels, marker identity/hover and honest search-limit outcomes, without claiming
+    exhausted search proves impossibility.
+  - Draw short neutral leaders as paper-referenced Plotly line shapes, with both endpoints derived from the
+    final frame. Keep annotations for text, no arrowheads, no analytic coordinate changes or population limits.
+  required_evidence:
+  - Use the delivered ordinary30 fixture, actual whole-card width/margins and final projected marker rectangles,
+    plus coincident/small/centred cases. Kill mixed leader refs and stale-frame growth with negative controls;
+    prove entire figure height stays inside the cap.
+  - Codex verifies all labels and visible correct leaders at 1920/1366/390, hover, and eventual PNG/PDF scatter.
+    Preserve the measured desktop non-overlap improvement.
+  implementation_owner: DeepSeek V4.1 Flash
+  verification_owner: Codex
+
+repair_20261124:
+  date: '2026-11-24'
+  owner: DeepSeek V4.1 Flash
+  head: b48c4a4a
+  research: .ai/tmp/research-163.md
+  verdict: implemented
+  changed_files:
+  - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+  - frontend/src/features/dashboards/ui/charts/managedScatterLabels.ts
+  - frontend/src/features/dashboards/ui/charts/managedScatterLabels.test.ts
+  - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+  - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+  - frontend/src/features/dashboards/model/managedExportRenderPlan.repair.test.ts (task 165 premise superseded by the improved placement)
+  findings:
+    a_leader_refs:
+      before: leaderAnnotation emitted paper fractions in ax/ay with no axref/ayref, so Plotly drew zero leader paths on desktop.
+      after: displaced labels emit one layout.shapes line with xref/yref 'paper' and both endpoints derived from the final frame; annotations are text-only, no arrowheads.
+    b_390_zero_labels:
+      before: attempt() early-exit plus the fixed dx grid (dx in {0, plus/minus (label/2+marker/2+gap)}) had no row aligned with a free interval at 254 px, so every height attempt failed and the ordinary fixture reported label_layout_limit at 390..1024.
+      after: candidateOffsets keeps the shipped pitch grid first, then freeCellCandidates adds legal free-interval cells (each marker's forbidden top range subtracted) sampled by row stride across the legal columns, tried only when the grid cannot place a label. 390 now places 30 labels.
+    c_2400_whole_figure_bound:
+      before: the 2400 figure bound was applied as a plot-height FLOOR, so the limit branch drew 2536 px past the bound.
+      after: plotCeiling = (min(declared, 2400) - 136 bands) = 2264; the limit branch declares figureCeiling (<= 2400). Whole figure stays inside 2400.
+    d_stale_growth:
+      before: attempt() reused one projection across the height ladder and reprojectPlacement ran a second ladder whose accepted height could exceed the projected height.
+      after: placeScatterLabels takes an optional project(point,height) and re-projects every point into each candidate band; reprojectPlacement and the second ladder are removed. One bounded search.
+  preserved:
+  - helper bounds 64 candidates per list / 100000 comparisons / 8 height attempts (unchanged)
+  - determinism, exact coordinates, entity order, customdata and native hover
+  - no jitter, no top-N, no truncation, no limit increase, no new abstraction
+  - marker points, identity and full labels unchanged; only the label layer and leaders move
+  evidence:
+    red_before:
+    - managedScatterLabels.test.ts 'places every label from legal free columns...' -> presentation_limit
+    - managedScatterLabels.test.ts 'grows the height in bounded steps...' -> presentation_limit
+    - managedChartConversion.test.ts 'places the ordinary fixture at every card width...' -> label_layout_limit
+    - managedChartConversion.test.ts 'MEASURED: the 390 plot...' -> label_layout_limit
+    - managedChartConversion.test.ts 'draws a visible paper-referenced leader shape...' -> expected 0 to be greater than 0
+    - ManagedChartRenderer.test.tsx two stale-height tests -> 2536 > 2400
+    green_after: charts and model suites 503/503; whole frontend suite 1547/1547; fe-lint clean; npm run build ok.
+    fixtures: ordinary30 reconstructed in the test from research section 5 (the Codex witness directory is gone); the helper narrow witness uses the real padded domains.
+  codex_recheck:
+  - Verify VISIBLE paper leader segments between marker and label at 1920/1366/390 against a real render (layout.shapes, xref/yref paper).
+  - Verify all 30 labels placed at 390 and figure height <= 2400 at every width.
+  - Verify hover/customdata unchanged and eventual PNG/PDF scatter leaders.

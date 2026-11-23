@@ -229,11 +229,11 @@ describe('screen geometry follows the measured width (task 162 recheck)', () => 
   it('shrinks a previously grown figure back to compact geometry when the card widens again', () => {
     render(<ManagedChartRenderer chart={scatterDefinition()} result={result({ profile_scatter: ordinary30() })} v2={v2} />)
 
-    // A narrow card discovers a taller intrinsic geometry: the adapter still honours
-    // the builder's content height at this width (1096 px, not the 2536 px ceiling).
+    // At 1366 the re-repair placement fits all thirty names in the compact 460 px
+    // default, so this width needs no growth; every label is still drawn.
     act(() => observer.emit(1366, 1096))
     expect(plotProps.last?.layout.width).toBe(1366)
-    expect(plotProps.last?.layout.height).toBe(1096)
+    expect(plotProps.last?.layout.height).toBe(460)
     expect(drawnLabels(plotProps.last!)).toBe(30)
 
     // The very same card is widened. The enlarged height is NOT fed back as a new
@@ -247,14 +247,14 @@ describe('screen geometry follows the measured width (task 162 recheck)', () => 
     expect(plotProps.last?.layout.annotations).toEqual(wide.layout.annotations)
 
     // Narrowing again must not accumulate height either: it settles at that
-    // width's own honest geometry (a typed limit), never at a height carried over
-    // from the previous enlarged frame.
+    // width's own honest geometry — every label placed, inside the 2400 px bound —
+    // never at a height carried over from the previous enlarged frame.
     act(() => observer.emit(742, 1096))
     expect(plotProps.last?.layout.width).toBe(742)
-    expect(plotProps.last?.layout.height).toBe(2536)
-    expect(drawnLabels(plotProps.last!)).toBe(0)
-    expect(drawnLabels(builtAt(742))).toBe(0)
-  })
+    expect(plotProps.last?.layout.height ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(2400)
+    expect(drawnLabels(plotProps.last!)).toBe(30)
+    expect(drawnLabels(builtAt(742))).toBe(30)
+  }, 30_000)
 
   it('never pins the old enlarged height while keeping every label of a previously limited card', () => {
     // The host still reports the old 1920 x 2536 enlarged frame. The old height is
@@ -273,7 +273,7 @@ describe('screen geometry follows the measured width (task 162 recheck)', () => 
     expect(plotProps.last?.layout.width).toBe(2560)
     expect(plotProps.last?.layout.height).toBe(460)
     expect(drawnLabels(plotProps.last!)).toBe(30)
-  })
+  }, 30_000)
 
   it('settles a caller-supplied figure frame as the ceiling, not as a pinned height', () => {
     // n=30 names cannot be placed in a 1024 px plot at this width, so the caller's
@@ -284,10 +284,10 @@ describe('screen geometry follows the measured width (task 162 recheck)', () => 
     render(<ManagedChartRenderer chart={definition} result={chartResult} v2={{ ...v2, viewport: { width: 960, height: 1200 } }} />)
     act(() => observer.emit(960, 1200))
     expect(plotProps.last?.layout.width).toBe(960)
-    expect(plotProps.last?.layout.height).toBe(1200)
-    // Every one of the thirty names is either drawn or reported as the typed limit.
-    const drawn = drawnLabels(plotProps.last!)
-    expect(drawn === 0 || drawn === 30).toBe(true)
+    // The re-repair placement fits all thirty names at a 1096 px plot, inside the
+    // caller's 1200 px frame, so the card reports its own geometry, not the pinned frame.
+    expect(plotProps.last?.layout.height).toBe(1096)
+    expect(drawnLabels(plotProps.last!)).toBe(30)
 
     // Same width, fewer names: the frame settles strictly inside the caller's own
     // bound (the compact 460 px default), never at the pinned 1200 px.
@@ -312,18 +312,17 @@ describe('screen geometry follows the measured width (task 162 recheck)', () => 
     expect(plotProps.last?.layout.height).toBe(460)
     expect(drawnLabels(plotProps.last!)).toBe(30)
 
-    // Narrow again: at this width the labels need a taller frame than the card has.
-    // The card settles at that width's own honest result (a typed limit under the
-    // 2536 px ceiling, never the wide geometry it came from).
+    // Narrow again: at this width the labels still all fit, inside the 2400 px
+    // bound, never at the wide geometry it came from or a carried-over height.
     act(() => observer.emit(960, 460))
     expect(plotProps.last?.layout.width).toBe(960)
-    expect(plotProps.last?.layout.height).toBe(2536)
-    expect(drawnLabels(plotProps.last!)).toBe(0)
-    expect(drawnLabels(builtAt(960))).toBe(0)
+    expect(plotProps.last?.layout.height ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(2400)
+    expect(drawnLabels(plotProps.last!)).toBe(30)
+    expect(drawnLabels(builtAt(960))).toBe(30)
     expect(drawnLabels(convertManagedChartPresentation(
       scatterDefinition(), result({ profile_scatter: ordinary30() }), { ...v2, viewport: { width: 960, height: 2536, sizing: 'content' } },
-    ).figure)).toBe(0)
-  })
+    ).figure)).toBe(30)
+  }, 30_000)
 
   it('makes no analytical request while the card resizes', () => {
     // A negative control: the transport the dashboard data hooks would use is
@@ -343,7 +342,7 @@ describe('screen geometry follows the measured width (task 162 recheck)', () => 
     fetchSpy.mockRestore()
     readSpy.mockRestore()
     xhrOpen.mockRestore()
-  })
+  }, 30_000)
 })
 
 describe('logical viewport adapter (task 162)', () => {

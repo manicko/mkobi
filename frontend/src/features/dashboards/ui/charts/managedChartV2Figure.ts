@@ -1060,44 +1060,42 @@ function profileScatterFigure(
   const startPlotHeight = Math.max(
     1, (validViewport(input)?.height ?? SCATTER_HEIGHT_PX) - SCATTER_TOP_BAND_PX - SCATTER_BOTTOM_BAND_PX,
   )
-  const placement = geometry === null ? null : (() => {
-    const startFrame = scatterPlotFrame(input, startPlotHeight)
-    return placeScatterLabels({
-      points: points.map((point, index) => ({
-        // The point's list position is its stable key: two points may share a group
-        // id in malformed data, and each must keep its own label.
-        key: String(index),
-        label: wrapPlotlyLabel(point.group.label, G11_LINE_LENGTH),
-        x: startFrame.x(point.observed_weeks, geometry.xDomain),
-        y: startFrame.y(point.aww, geometry.yDomain),
-        observedWeeks: point.observed_weeks,
-        aww: point.aww,
-      })),
-      plot: startFrame.plot,
-      markerSize: G11_MARKER_SIZE,
-      typography: { axisPx: type.axisPx, labelPx: type.labelPx },
-      // The caption strips and the tick rails are no-go bands: a label never covers
-      // them. They are expressed in the same starting frame as the points.
-      reserved: [
-        { x: 0, y: startFrame.plot.y + startFrame.plot.height, width: startFrame.plot.x + startFrame.plot.width, height: SCATTER_BOTTOM_BAND_PX },
-        { x: 0, y: 0, width: startFrame.plot.x, height: startFrame.plot.y + startFrame.plot.height },
-      ],
-      maxHeight: viewportCeiling(input, startPlotHeight),
-    })
-  })()
-  // The FINAL frame is the figure the caller actually renders. A fixed caller pinned
-  // its height, and the starting plot IS that frame, so the rectangles belong to it
-  // directly. A content caller discovers a height: when the search grows past the
-  // starting plot, the points (whose analytical coordinates never move) must be
-  // reprojected into the accepted plot and the labels re-placed there, so the
-  // normalised annotations never land on a stale plot (task 163 repair).
-  const requestedPlot = placement?.kind === 'placed' ? placement.height : startPlotHeight
-  const resolved = geometry === null || requestedPlot <= startPlotHeight
-    ? placement
-    : reprojectPlacement(scatter, input, geometry, requestedPlot, type)
-  const finalPlotHeight = resolved?.kind === 'placed' ? resolved.height : startPlotHeight
+  // The label strip, in the STARTING frame. The helper re-anchors the bottom strip to
+  // every candidate it tries, so the caption band follows the plot it draws.
+  const startFrame = geometry === null ? null : scatterPlotFrame(input, startPlotHeight)
+  const labelPoints = startFrame === null || geometry === null ? [] : points.map((point, index) => ({
+    // The point's list position is its stable key: two points may share a group id in
+    // malformed data, and each must keep its own label.
+    key: String(index),
+    label: wrapPlotlyLabel(point.group.label, G11_LINE_LENGTH),
+    x: startFrame.x(point.observed_weeks, geometry.xDomain),
+    y: startFrame.y(point.aww, geometry.yDomain),
+    observedWeeks: point.observed_weeks,
+    aww: point.aww,
+  }))
+  // ONE bounded search. Every height candidate re-projects the original analytic
+  // points into that exact band before searching, so no attempt reuses geometry solved
+  // in another frame and there is no second growth pass (task 163 re-repair).
+  const placement: ScatterLabelPlacement | null = geometry === null || startFrame === null ? null : placeScatterLabels({
+    points: labelPoints,
+    plot: startFrame.plot,
+    markerSize: G11_MARKER_SIZE,
+    typography: { axisPx: type.axisPx, labelPx: type.labelPx },
+    reserved: [
+      { x: 0, y: startFrame.plot.y + startFrame.plot.height, width: startFrame.plot.x + startFrame.plot.width, height: SCATTER_BOTTOM_BAND_PX },
+      { x: 0, y: 0, width: startFrame.plot.x, height: startFrame.plot.y + startFrame.plot.height },
+    ],
+    maxHeight: plotCeiling(input, startPlotHeight),
+    project: (point, height) => {
+      const frame = scatterPlotFrame(input, height)
+      return { x: frame.x(point.observedWeeks, geometry.xDomain), y: frame.y(point.aww, geometry.yDomain) }
+    },
+  })
+  // The drawn frame is exactly the accepted plot height, so the rectangles, the
+  // paper-frame captions and the leader shapes all belong to the figure drawn.
+  const finalPlotHeight = placement?.kind === 'placed' ? placement.height : startPlotHeight
   const frame: ScatterPlotFrame | null = geometry === null ? null : scatterPlotFrame(input, finalPlotHeight)
-  const labels = resolved?.kind === 'placed' ? resolved.labels : []
+  const labels = placement?.kind === 'placed' ? placement.labels : []
   // A point keeps its coordinates, order, customdata and native hover byte-for-byte;
   // its label is drawn as a separate annotation layer so it can be displaced without
   // touching the data, and coincident points stay coincident with distinct identities.
@@ -1110,77 +1108,53 @@ function profileScatterFigure(
     hovertemplate: '%{customdata}<extra></extra>',
   }, ...(geometry === null ? [] : [scatterRailTrace(geometry)])] : []
 
-  // One declared geometry: the FINAL discovered height, so the layout, the
-  // paper-frame captions and the label annotations all agree.
+  // One declared geometry: the FINAL discovered height. A placement limit still
+  // declares the unchanged whole-figure cap, never the cap plus the bands (task 163
+  // re-repair: the pre-fix limit branch drew a 2536 px figure past the 2400 px bound).
   const declared = figure(chart, data, {
-    ...geometry?.axes, height: resolved?.kind === 'placed' ? resolved.height + SCATTER_TOP_BAND_PX + SCATTER_BOTTOM_BAND_PX : viewportCeiling(input, startPlotHeight) + SCATTER_TOP_BAND_PX + SCATTER_BOTTOM_BAND_PX,
+    ...geometry?.axes, height: placement?.kind === 'placed' ? placement.height + SCATTER_TOP_BAND_PX + SCATTER_BOTTOM_BAND_PX : figureCeiling(input, startPlotHeight),
     showlegend: false, dragmode: false,
     margin: { t: SCATTER_TOP_BAND_PX, r: SCATTER_RIGHT_BAND_PX, b: SCATTER_BOTTOM_BAND_PX, l: SCATTER_LEFT_BAND_PX },
   }, type, input, options)
   const annotations: Partial<Layout>['annotations'] = [
     ...scatterCaptions(type, input.measureLabel, scatterCopy(input.captions), paperFrame(declared.layout)),
-    ...labels.filter((label) => label.displaced && label.leader !== null).map((label) => leaderAnnotation(label, frame!)),
     ...labels.map((label) => labelAnnotation(label, scatter, frame!, type)),
   ]
-  const compiled = { ...declared, layout: { ...declared.layout, annotations } }
+  // The displaced labels' neutral leaders are paper-referenced line shapes with both
+  // endpoints in the drawn frame; Plotly renders them from `layout.shapes`.
+  const shapes: NonNullable<Layout['shapes']> = labels
+    .filter((label) => label.displaced && label.leader !== null)
+    .map((label) => leaderShape(label, frame!))
+  const compiled = { ...declared, layout: { ...declared.layout, annotations, ...(shapes.length > 0 ? { shapes } : {}) } }
   // The bounded search could not place every identity: report it as a typed
   // presentation limit; the markers, their hover and every coordinate stay.
-  return resolved !== null && resolved.kind === 'presentation_limit'
+  return placement !== null && placement.kind === 'presentation_limit'
     ? { ...compiled, presentationLimit: 'label_layout_limit' }
     : compiled
 }
 
 /**
- * Re-place every label in the frame the figure will actually draw.
+ * The tallest PLOT the G11 placement may grow to.
  *
- * The point coordinates are analysis values: they never move when the frame grows.
- * Placing against the starting frame and drawing against the accepted one leaves
- * the normalised labels on a stale plot (task 163 repair), so this projects the
- * same points into the accepted frame and runs the bounded search once there.
- * The accepted frame is the one the search returned; if this second pass still
- * needs a taller frame, the taller height is used so the drawn geometry and the
- * labels agree.
+ * The export bound (`G11_MIN_GROWTH_CEILING_PX`) is a whole-FIGURE height, so the
+ * plot ceiling is that bound minus the two text bands the figure reserves above and
+ * below the plot: 2400 − 64 − 72 = 2264 px. The pre-fix code used the figure bound
+ * as a plot-height floor, so a limit branch drew a 2536 px figure past the 2400 px
+ * bound (task 163 re-repair). A host that declares its own frame caps the figure at
+ * that frame; either way the plot never grows past `bound − bands`.
  */
-function reprojectPlacement(
-  scatter: ProfileScatter, input: ManagedV2FigureInput, geometry: ProfileScatterGeometry, height: number,
-  type: ManagedFigureTypography,
-): ScatterLabelPlacement | null {
-  const frame = scatterPlotFrame(input, height)
-  return placeScatterLabels({
-    points: scatter.points.map((point, index) => ({
-      key: String(index),
-      label: wrapPlotlyLabel(point.group.label, G11_LINE_LENGTH),
-      x: frame.x(point.observed_weeks, geometry.xDomain),
-      y: frame.y(point.aww, geometry.yDomain),
-      observedWeeks: point.observed_weeks,
-      aww: point.aww,
-    })),
-    plot: frame.plot,
-    markerSize: G11_MARKER_SIZE,
-    typography: { axisPx: type.axisPx, labelPx: type.labelPx },
-    // The bottom caption band follows the drawn plot's bottom edge (task 163
-    // repair: a fixed band floats mid-plot when the plot grows).
-    reserved: [
-      { x: 0, y: frame.plot.y + frame.plot.height, width: frame.plot.x + frame.plot.width, height: SCATTER_BOTTOM_BAND_PX },
-      { x: 0, y: 0, width: frame.plot.x, height: frame.plot.y + frame.plot.height },
-    ],
-    maxHeight: viewportCeiling(input, height),
-  })
+function plotCeiling(input: ManagedV2FigureInput, startPlotHeight: number): number {
+  const declared = validViewport(input)?.ceiling ?? 0
+  const figureBound = declared > 0 ? Math.min(declared, G11_MIN_GROWTH_CEILING_PX) : G11_MIN_GROWTH_CEILING_PX
+  return Math.max(startPlotHeight, figureBound - SCATTER_TOP_BAND_PX - SCATTER_BOTTOM_BAND_PX)
 }
 
-
-/**
- * The tallest logical figure the G11 placement may grow to.
- *
- * A fixed frame uses its own height (never below the declared default); a
- * content request starts from the declared default, because its height is being
- * discovered. A content request that carries a frame (a measured host) may not
- * grow past that frame, so the discovery stays inside what the host draws. The
- * technical ceiling bounds the search either way.
- */
-function viewportCeiling(input: ManagedV2FigureInput, fallback: number): number {
-  const viewport = validViewport(input)
-  return Math.max(viewport?.height ?? viewport?.ceiling ?? fallback, G11_MIN_GROWTH_CEILING_PX)
+/** The declared whole-figure height, the value a limit branch draws inside the bound. */
+function figureCeiling(input: ManagedV2FigureInput, startPlotHeight: number): number {
+  return Math.min(
+    G11_MIN_GROWTH_CEILING_PX,
+    Math.max(startPlotHeight + SCATTER_TOP_BAND_PX + SCATTER_BOTTOM_BAND_PX, validViewport(input)?.height ?? Number.POSITIVE_INFINITY),
+  )
 }
 
 /** The one text annotation for a placed label, in the plot's pixel frame. */
@@ -1201,14 +1175,15 @@ function labelAnnotation(
 /**
  * The short neutral leader from a displaced label back to its marker.
  *
- * Every endpoint is derived in the same screen-pixel frame and then converted to
- * paper fractions once: `ax/ay` is the marker centre and `x/y` is the label's
- * near edge. The pre-fix code added a display-pixel delta (`leader.to`) to a
- * paper-pixel origin, so the visible end drifted off the label (task 163 repair).
+ * A Plotly line SHAPE, not an arrow annotation: both endpoints are absolute paper
+ * fractions of the plot drawn in `frame`, so the segment is visible and sits exactly
+ * between the marker centre and the label edge (task 163 re-repair). The pre-fix
+ * arrow annotation put paper fractions in `ax/ay` while Plotly read them as pixels
+ * (no `axref/ayref`), so a desktop report drew zero leader paths.
  */
-function leaderAnnotation(
+function leaderShape(
   label: PlacedScatterLabel, frame: ScatterPlotFrame,
-): NonNullable<Partial<Layout>['annotations']>[number] {
+): NonNullable<Layout['shapes']>[number] {
   // The marker sits at the label's centre minus its display offset.
   const markerX = label.rect.x + label.rect.width / 2 - label.offset.dx
   const markerY = label.rect.y + label.rect.height / 2 - label.offset.dy
@@ -1216,14 +1191,17 @@ function leaderAnnotation(
   const endX = markerX + label.leader!.to.dx
   const endY = markerY + label.leader!.to.dy
   return {
-    text: '', xref: 'paper', yref: 'paper', showarrow: true,
-    x: (endX - frame.plot.x) / frame.plot.width,
-    y: 1 - (endY - frame.plot.y) / frame.plot.height,
-    ax: (markerX - frame.plot.x) / frame.plot.width,
-    ay: 1 - (markerY - frame.plot.y) / frame.plot.height,
-    arrowhead: 0, arrowwidth: 1, arrowcolor: PLOT_TEXT_COLOR, opacity: 0.5,
+    type: 'line', xref: 'paper', yref: 'paper',
+    x0: (markerX - frame.plot.x) / frame.plot.width,
+    x1: (endX - frame.plot.x) / frame.plot.width,
+    y0: 1 - (markerY - frame.plot.y) / frame.plot.height,
+    y1: 1 - (endY - frame.plot.y) / frame.plot.height,
+    line: { color: PLOT_TEXT_COLOR, width: 1 },
+    opacity: 0.5,
+    layer: 'below',
   }
 }
+
 
 /**
  * Compile one chart to a figure at the given typography.

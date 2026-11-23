@@ -291,22 +291,25 @@ describe('task 165 repair — real width-dependent geometry and print fit', () =
   }
 
   it('consumes the compiled content height at each candidate width, not a fixed envelope', () => {
-    // A real G11 scatter whose label layer genuinely grows with its point count
-    // (measured: 8 points compile to 704 px against 460 px for 1-6), so the
-    // content height is a real function of the figure, not a constant.
+    // A real G11 scatter whose label layer genuinely grows as the plot narrows: at a
+    // 600 px width its long names need a taller plot than the 460 px compact default,
+    // so the content height is a real function of the figure and the width, not a
+    // constant. (Before the task 163 re-repair eight points already grew at 1600 px;
+    // the free-column placement now fits them there, so the witness narrows the width
+    // where the growth is unambiguous.)
     const scatter = denseScatterResult(8)
-    const content = compiledWith(structureScatter, scatter, 1600).height
+    const content = compiledWith(structureScatter, scatter, 600).height
     expect(content).toBeGreaterThan(460)
     // Sixteen such charts exceed the 48M cap only because of their compiled height:
-    // 1600 x 16 x content x 4 measured against the unchanged job cap.
+    // 600 x 16 x content x 4 measured against the unchanged job cap.
     const chartCount = 16
-    expect(1600 * content * chartCount * 4).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    expect(600 * content * chartCount * 4).toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
     const seen: { width: number; height: number }[] = []
     const plan = planManagedExportRender({
       charts: Array.from({ length: 16 }, (_, index) => ({
         chartId: `captured-${index}`, height: CAPTURED_HEIGHTS[index],
       })),
-      defaultWidth: 1600,
+      defaultWidth: 600,
       policy: 'content',
       kind: 'pdf',
       pages: 1,
@@ -374,22 +377,24 @@ describe('task 165 repair — real width-dependent geometry and print fit', () =
       .toBeGreaterThanOrEqual(MANAGED_PDF_TYPE.chartLabelFloorPt)
   })
   it('exhausts a finite candidate set with real geometry and refuses', () => {
-    // A real G11 scatter with thirty labelled brands cannot place its labels at
-    // any width: the compiled figure reports `label_layout_limit`, so the
+    // A real G11 scatter with thirty long-named brands cannot place its labels at a
+    // narrow width: the compiled figure reports `label_layout_limit`, so the
     // readability witness fails at every candidate and the search terminates
-    // finitely after exactly eight decreasing widths (the unchanged bound).
+    // finitely after exactly eight decreasing widths (the unchanged bound). The
+    // default 1920 px width is NOT hopeless any more — the task 163 re-repair places
+    // those thirty labels there — so the witness starts from a genuinely narrow width.
     const hopeless = denseScatterResult(30)
-    // Measured: this shape's DISCOVERY pass reports label_layout_limit at every
-    // width, so the content verdict fails from the first candidate onward.
+    // Measured: this shape's DISCOVERY pass reports label_layout_limit at 390 px, so
+    // the content verdict fails from the first candidate onward.
     const discovery = convertManagedChartPresentation(
-      structureScatter, hopeless, { paletteId: 'D', dimensionMode: 'brand', viewport: { width: 1920, sizing: 'content' } },
+      structureScatter, hopeless, { paletteId: 'D', dimensionMode: 'brand', viewport: { width: 390, sizing: 'content' } },
       MANAGED_PDF_FIGURE_TYPE,
     )
     expect(discovery.figure.presentationLimit).toBe('label_layout_limit')
     const seen: number[] = []
     const plan = planManagedExportRender({
       charts: [{ chartId: structureScatter.id, height: 460 }],
-      defaultWidth: 1920,
+      defaultWidth: 390,
       policy: 'content',
       kind: 'pdf',
       pages: 1,

@@ -145,16 +145,74 @@ describe('placeScatterLabels — contract', () => {
   })
 
   it('grows the height in bounded steps when the current band is too short', () => {
-    // Thirty labels into a very short plot: the fixed height cannot hold them.
-    const points = Array.from({ length: 30 }, (_, index) => point(`Brand ${index}`, 10, 5, index))
-    const result = placeScatterLabels({ ...screen, points, plot: plot({ height: 40 }) })
-    if (result.kind === 'placed') {
-      expect(result.stats.heightAttempts).toBeLessThanOrEqual(LABEL_HEIGHT_ATTEMPT_LIMIT)
-      expect(result.height).toBeGreaterThanOrEqual(result.minimumHeight)
-    } else {
-      // A typed limitation, never a hidden entity: the failure names the ceiling.
-      expect(result.kind).toBe('presentation_limit')
-      expect(result.reason).toBe('height_ceiling')
+    // Thirty markers in a single row across a 60 px band: their 16 px boxes and the 15 px
+    // labels leave no free row in that band, so the plot must grow to separate them.
+    const points = Array.from({ length: 30 }, (_, index) => ({
+      key: `brand:${index}`,
+      label: `Brand ${index}`,
+      observedWeeks: 10,
+      aww: 5,
+      x: 110 + index * 40,
+      y: 94,
+    }))
+    const result = placeScatterLabels({ ...screen, points, plot: plot({ x: 96, y: 64, width: 1304, height: 60 }), reserved: [] })
+    // A concrete growth, not "either outcome": the 60 px band cannot hold these
+    // labels clear of the one marker row, so the search must accept a taller plot.
+    expect(result.kind).toBe('placed')
+    if (result.kind !== 'placed') return
+    expect(result.height).toBeGreaterThan(60)
+    expect(result.height).toBeGreaterThanOrEqual(result.minimumHeight)
+    expect(result.stats.heightAttempts).toBeGreaterThan(1)
+    expect(result.stats.heightAttempts).toBeLessThanOrEqual(LABEL_HEIGHT_ATTEMPT_LIMIT)
+  })
+
+  it('places every label from legal free columns when one narrow column must stack them all', () => {
+    // The recheck's 390 shape, reproduced at helper level: a 254 px plot (390 minus
+    // the 96 left and 40 right bands), thirty 162 x 30 two-line boxes and fourteen
+    // distinct marker columns. Only one or two 162 px label columns fit strictly
+    // inside, and the old fixed grid (`dx ∈ {0, ±92}`, ~13 rows inside its 64-offset
+    // cap) had no cell free of every marker, so the whole search ended in a typed
+    // limit. The points are projected exactly as the figure draws them: the padded
+    // domains below are `paddedRange(center, values)` of the ordinary fixture.
+    const xDomain = [0.25, 14.75] as const
+    const yDomain = [-0.6, 103.6] as const
+    const wrapped = (index: number) => `Обычный бренд ${index + 1}<br>компании`
+    const observed = (index: number) => 1 + (index % 14)
+    const aww = (index: number) => 10 + ((index * 7) % 90)
+    const points = Array.from({ length: 30 }, (_, index) => ({
+      key: String(index),
+      label: wrapped(index),
+      observedWeeks: observed(index),
+      aww: aww(index),
+      x: 96 + ((observed(index) - xDomain[0]) / (xDomain[1] - xDomain[0])) * 254,
+      y: 64 + (1 - (aww(index) - yDomain[0]) / (yDomain[1] - yDomain[0])) * 324,
+    }))
+    const result = placeScatterLabels({
+      points,
+      plot: { x: 96, y: 64, width: 254, height: 324 },
+      markerSize: 16,
+      typography: { axisPx: 12, labelPx: 11 },
+      reserved: [],
+      maxHeight: 2264,
+    })
+    expect(result.kind).toBe('placed')
+    if (result.kind !== 'placed') return
+    // All thirty identities, never a typed impossibility claim.
+    expect(result.labels).toHaveLength(30)
+    expect(result.height).toBeLessThanOrEqual(2264)
+    // The comparison budget was never the limiting factor, and the placement is a
+    // real one: every rect strictly inside the plot and clear of each other.
+    expect(result.stats.comparisons).toBeLessThan(LABEL_COMPARISON_LIMIT)
+    for (const label of result.labels) {
+      expect(label.rect.x).toBeGreaterThan(96)
+      expect(label.rect.y).toBeGreaterThan(64)
+      expect(label.rect.x + label.rect.width).toBeLessThan(96 + 254)
+      expect(label.rect.y + label.rect.height).toBeLessThan(64 + result.height)
+    }
+    for (let i = 0; i < result.labels.length; i += 1) {
+      for (let j = i + 1; j < result.labels.length; j += 1) {
+        expect(intersects(result.labels[i].rect, result.labels[j].rect)).toBe(false)
+      }
     }
   })
 
