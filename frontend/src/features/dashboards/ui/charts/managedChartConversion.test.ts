@@ -22,6 +22,7 @@ import {
 } from './managedChartConversion'
 import { placeScatterLabels, type ScatterLabelInput } from './managedScatterLabels'
 import { resolvePairFrame } from './managedChartPairFrame'
+import { pairFramesFor } from '../managed/managedDashboardPairFrames'
 import {
   CHART_PALETTES, CHART_PALETTE_STORAGE_KEY, entitySeriesStyle,
   readManagedChartPalette, saveManagedChartPalette, segmentSeriesStyle, yearSeriesStyle,
@@ -1138,6 +1139,109 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
       result({ groups: shareGroups, rows: shareRows }), v2,
     )
     expect((loneDuration.layout.margin as MarginContract).l).not.toBe((loneShare.layout.margin as MarginContract).l)
+  })
+
+  it('derives the paired frame from the real slot width: a narrow card wraps more and earns a usable bar area', () => {
+    // The real production wiring: layout -> the view's pair frames -> the figure
+    // builder. The width is the measured card slot, never a constant.
+    const durationGroups = ['5 s', '10 s', '15 s', '20 s'].map((label, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId('d-' + index), value: label, label,
+    }))
+    const shareGroups = [
+      'Синтетический длинный бренд один с наименованием',
+      'Синтетический длинный бренд два с наименованием',
+    ].map((label, index): GroupIdentity => ({ kind: 'brand', id: brandGroupId('s-' + index), value: String(index), label }))
+    const duration = chart({ kind: 'stacked_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'duration_seconds' })
+    const share = chart({ id: 'share', kind: 'share_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'ad_type', segment_labels: 'percent' })
+    const sources = new Map([
+      [duration.id, {
+        result: { chart_id: duration.id, groups: durationGroups },
+        definition: { id: duration.id, kind: 'stacked_bar', orientation: 'h', segment_field: 'duration_seconds' },
+      }],
+      [share.id, {
+        result: { chart_id: share.id, groups: shareGroups },
+        definition: { id: share.id, kind: 'share_bar', orientation: 'h', segment_field: 'ad_type' },
+      }],
+    ] as const)
+    const layout = { sections: [{ id: 'structure', chart_ids: [duration.id, share.id], filter_ids: [] }] }
+    const figuresAt = (slotWidth: number) => {
+      const frames = pairFramesFor(layout, sources, MANAGED_SCREEN_FIGURE_TYPE, slotWidth)
+      const frame = frames.get(share.id)
+      if (!frame) throw new Error('the paired section produced no frame')
+      const rows = (groups: readonly GroupIdentity[], segment: string) => groups.map((group) => row(
+        { group: group.id, segment }, { value: known(1000), share: known(1) },
+      ))
+      return {
+        frame,
+        duration: convertManagedChart(duration, result({ groups: durationGroups, rows: rows(durationGroups, '10') }), { ...v2, pairFrame: frame }),
+        share: convertManagedChart(share, result({ groups: shareGroups, rows: rows(shareGroups, 'A') }), { ...v2, pairFrame: frame }),
+      }
+    }
+    const wide = figuresAt(620)
+    const narrow = figuresAt(320)
+    const gutter = (figure: ReturnType<typeof convertManagedChart>) => (figure.layout.margin as MarginContract).l ?? 0
+    const wrap = (figure: ReturnType<typeof convertManagedChart>) => (figure.layout.yaxis as AxisContract).ticktext ?? []
+    const longestAfterWrap = (figure: ReturnType<typeof convertManagedChart>) =>
+      Math.max(...wrap(figure).map(longestLineLength))
+    /** The plotted bar area left of the Av rail: the card width minus both margins. */
+    const barArea = (width: number, figure: ReturnType<typeof convertManagedChart>) =>
+      width - gutter(figure) - ((figure.layout.margin as MarginContract).r ?? 0)
+
+    // A narrower real slot wraps the same long names into shorter lines and so
+    // reserves a smaller gutter instead of the constant 620 px answer.
+    expect(narrow.frame.wrapLength).toBeLessThan(wide.frame.wrapLength)
+    expect(longestAfterWrap(narrow.share)).toBeLessThan(longestAfterWrap(wide.share))
+    expect(gutter(narrow.share)).toBeLessThan(gutter(wide.share))
+    // The pair still shares one gutter, so corresponding rows stay aligned.
+    expect(gutter(narrow.duration)).toBe(gutter(narrow.share))
+    expect(gutter(wide.duration)).toBe(gutter(wide.share))
+    // And the narrow card keeps a readable bar area instead of a sliver.
+    expect(barArea(320, narrow.share)).toBeGreaterThanOrEqual(200)
+    expect(barArea(620, wide.share)).toBeGreaterThan(barArea(320, narrow.share))
+    // Nothing is dropped: every source character survives the wrap.
+    expect(wrap(narrow.share).map((line) => line.replaceAll('<br>', ''))).toEqual(shareGroups.map((group) => group.label))
+  })
+
+  it('reserves the shared top band from the legend content, not the group count', () => {
+    const groups = ['5 s', '10 s'].map((label, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId('d-' + index), value: label, label,
+    }))
+    const duration = chart({ kind: 'stacked_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'duration_seconds' })
+    const share = chart({ id: 'share', kind: 'share_bar', orientation: 'h', period: 'profile_year', denominator: 'display_group', segment_field: 'ad_type', segment_labels: 'percent' })
+    // Equal group counts on both sides: only the real legend entries (one segment
+    // on one side, many wrapped segment names on the other) can tell the two band
+    // needs apart, so a group-count rule cannot explain the result.
+    const segments = Array.from({ length: 4 }, (_, index) => `Синтетический сегмент с длинным названием ${index}`)
+    const sources = new Map([
+      [duration.id, {
+        result: { chart_id: duration.id, groups, segment_order: ['10'] },
+        definition: { id: duration.id, kind: 'stacked_bar', orientation: 'h', segment_field: 'duration_seconds' },
+      }],
+      [share.id, {
+        result: { chart_id: share.id, groups, segment_order: segments },
+        definition: { id: share.id, kind: 'share_bar', orientation: 'h', segment_field: 'ad_type' },
+      }],
+    ] as const)
+    const frames = pairFramesFor(
+      { sections: [{ id: 'structure', chart_ids: [duration.id, share.id], filter_ids: [] }] },
+      sources, MANAGED_SCREEN_FIGURE_TYPE, 620,
+    )
+    const frame = frames.get(share.id)
+    if (!frame) throw new Error('the paired section produced no frame')
+    const pitch = Math.round(MANAGED_SCREEN_FIGURE_TYPE.axisPx * 1.9)
+    // The reservation is the figure's own text/pitch policy applied upward.
+    const expected = (legendLines: number, legendEntries: number) =>
+      Math.max(76, 50 + legendEntries * 6, Math.round(80 / 2) + legendLines * pitch)
+    // The share side wins: four long segment names wrap past one line each, so the
+    // band grows beyond what four groups (the group count) would ever reserve.
+    expect(frame.topBand).toBeGreaterThan(expected(1, 1))
+    expect(frame.topBand).toBeGreaterThanOrEqual(Math.round(80 / 2) + 4 * pitch)
+    // The chart's own band agrees, so the shared value is the figure's real one.
+    const shareRows = segments.map((segment) => row({ group: groups[0].id, segment }, { value: known(1), share: known(1) }))
+    const figure = convertManagedChart(share, result({ groups, rows: shareRows, segment_order: segments }), v2)
+    const lines = (figure.data as readonly { name?: string }[]).reduce((total, trace) => total + linesOf(trace.name ?? '').length, 0)
+    expect(lines).toBeGreaterThan(4)
+    expect(frame.topBand).toBe(expected(lines, segments.length))
   })
 
   it('keeps the G05 absolute bar values and Av rail under a shared pair frame', () => {

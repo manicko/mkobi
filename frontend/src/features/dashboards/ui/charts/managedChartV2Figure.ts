@@ -332,9 +332,12 @@ function rightLegendHeight(
  * documented ceiling, so the legend never competes with the modebar and no entry
  * is hidden. The caller adds the same growth to the figure height, so the plot
  * keeps its drawing area instead of being squeezed.
+ *
+ * Exported so the paired frame reserves its shared top band from the very same
+ * policy, never a second copy of the arithmetic (task 160 recheck).
  */
-function topLegendMargin(
-  traces: readonly PlotTrace[], minimum: number, type: ManagedFigureTypography,
+export function topLegendMargin(
+  traces: readonly { readonly name?: string }[], minimum: number, type: ManagedFigureTypography,
 ): number {
   const lines = traces.reduce((total, trace) => total + (trace.name?.split('<br>').length ?? 1), 0)
   const pitch = Math.round(themeOf(type).plotFont.size * LEGEND_LINE_PITCH_EM)

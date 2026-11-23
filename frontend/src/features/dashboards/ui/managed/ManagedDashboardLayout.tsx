@@ -59,6 +59,15 @@ export interface ManagedDashboardLayoutProps extends ManagedOptionActions {
   measureCatalog: MeasureOption[]
   observedRange: ManagedObservedRange
   renderChart: (chart: PackageChartDefinition) => ReactNode
+  /**
+   * Where the caller measures one card slot (task 160 recheck): the first card of
+   * each section grid and the grid box itself. Absent for a caller that does not
+   * derive width-dependent geometry.
+   */
+  slotMeasurement?: {
+    readonly card: (node: HTMLDivElement | null) => void
+    readonly grid: (node: HTMLDivElement | null) => void
+  }
 }
 
 /**
@@ -76,6 +85,7 @@ export function ManagedDashboardLayout({
   measureCatalog,
   observedRange,
   renderChart,
+  slotMeasurement,
   onSelectAll,
   onLoadMore,
   onRetryOptions,
@@ -201,6 +211,7 @@ export function ManagedDashboardLayout({
 
             {sectionCharts.length > 0 && (
               <Box
+                ref={slotMeasurement?.grid}
                 sx={{
                   display: 'grid',
                   gap: entityScopeV2 ? { xs: 1.5, xl: 2 } : 2,
@@ -210,9 +221,10 @@ export function ManagedDashboardLayout({
                   ),
                 }}
               >
-                {sectionCharts.map((chart) => (
+                {sectionCharts.map((chart, index) => (
                   <Box
                     key={chart.id}
+                    ref={index === 0 ? slotMeasurement?.card : undefined}
                     data-testid={`managed-chart-slot-${chart.id}`}
                     sx={{ minWidth: 0 }}
                   >

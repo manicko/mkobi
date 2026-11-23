@@ -6,10 +6,11 @@
  * and row pitch. A wider group name on one side produced a wider gutter there, so
  * the plots started at different x origins and their group rows drifted.
  *
- * The pair frame is derived once from the REAL tick labels and typography of both
- * charts: the widest wrap becomes the shared wrap length, and the widest resulting
- * gutter, the tallest top band and the largest row pitch become the shared values.
- * The frame is pure (no React, Plotly or DOM).
+ * The pair frame is derived once from the REAL tick labels, the selected
+ * typography, the real legend content and the REAL measured slot width of the
+ * section: the wrap length is chosen so the shared gutter leaves the plot its
+ * share of that width, and the resulting gutter, top band and row pitch become the
+ * shared values. The frame is pure (no React, Plotly or DOM).
  */
 
 /** The average advance of one wrapped character, as a fraction of the axis font size. */
@@ -20,6 +21,17 @@ const GUTTER_ROOM_PX = 16
 
 /** The floor every horizontal label gutter keeps, in logical pixels. */
 const MIN_GUTTER_PX = 20
+
+/**
+ * The share of one slot's real width the group labels may reserve.
+ *
+ * A horizontal stack draws its bars to the right of the label gutter, so a gutter
+ * wider than this share leaves only a sliver of bars at a narrow card width. The
+ * wrap length therefore shortens until the widest member's gutter fits this share,
+ * keeping a usable bar area beside the Av rail instead of spending a constant
+ * column of the measured width.
+ */
+const MAX_LABEL_SHARE_OF_SLOT = 0.25
 
 /** One chart's declared labels and shared typography at a candidate frame. */
 export interface PairFrameChart {
@@ -37,7 +49,7 @@ export interface PairFrameInput {
   readonly topBands: Readonly<Record<string, number>>
   /** The row pitch each chart would otherwise use, in logical pixels. */
   readonly rowPitches: Readonly<Record<string, number>>
-  /** The logical width of one paired slot, before redistribution. */
+  /** The REAL measured logical width of one paired card slot. */
   readonly slotWidth: number
 }
 
@@ -51,8 +63,6 @@ export interface PairFrame {
   readonly topBand: number
   /** The shared row pitch, in logical pixels. */
   readonly rowPitch: number
-  /** Per-chart plot width, so no plot is shrunk by the shared gutter. */
-  readonly plotWidths: Readonly<Record<string, number>>
 }
 
 /** The estimated logical width of one tick line at the given axis font size. */
@@ -90,60 +100,42 @@ function intrinsicGutter(lines: readonly string[], axisPx: number): number {
 }
 
 /**
+ * The widest wrap length whose shared gutter still fits the slot's label share.
+ *
+ * Starting from the longest full label, the length shortens until the widest
+ * member's gutter fits `slotWidth * MAX_LABEL_SHARE_OF_SLOT`, and never below one
+ * character, so a narrow card wraps more instead of spending a constant column of
+ * its real width. Every source character is kept; only its line breaks change.
+ */
+function sharedWrapLength(charts: readonly PairFrameChart[], axisPx: number, slotWidth: number): number {
+  const widestLabel = Math.max(1, ...charts.flatMap((chart) => chart.labels.map((label) => Array.from(label).length)))
+  const budget = Math.max(MIN_GUTTER_PX, Math.floor(slotWidth * MAX_LABEL_SHARE_OF_SLOT))
+  const gutterAt = (wrapLength: number) => Math.max(...charts.map((chart) =>
+    intrinsicGutter(chart.labels.flatMap((label) => wrapPairLabel(label, wrapLength)), axisPx)))
+  let wrapLength = widestLabel
+  while (wrapLength > 1 && gutterAt(wrapLength) > budget) wrapLength -= 1
+  return wrapLength
+}
+
+/**
  * Derive the shared frame for a paired section.
  *
  * Frame math:
- *   1. `wrapLength` = the shortest length that keeps every chart's gutter under
- *      the same target: the charts are wrapped at ONE shared length, chosen so the
- *      widest pair member's gutter is no larger than the narrow member's intrinsic
- *      gutter plus the pair's redistributable width. That keeps both labels legible
- *      and prevents one chart from paying for the other's long names.
+ *   1. `wrapLength` = the widest length whose shared gutter leaves the plot its
+ *      share of the REAL `slotWidth` (see {@link sharedWrapLength}).
  *   2. `labelGutter` = the shared maximum gutter at that length.
- *   3. `topBand`    = the shared maximum top band (no double counting: each figure
- *      reserves exactly this once).
+ *   3. `topBand`    = the shared maximum reserved top band (no double counting:
+ *      each figure reserves exactly this once).
  *   4. `rowPitch`   = the shared maximum row pitch.
- *   5. `plotWidths` = each chart keeps its intrinsic plot width: the chart whose
- *      gutter is narrower receives the gutter difference as extra slot width, so
- *      a wider gutter never shrinks the other plot.
  */
 export function resolvePairFrame(input: PairFrameInput): PairFrame {
   const ids = input.charts.map((chart) => chart.chartId)
   const topBand = Math.max(0, ...ids.map((id) => input.topBands[id] ?? 0))
   const rowPitch = Math.max(1, ...ids.map((id) => input.rowPitches[id] ?? 1))
-  if (input.charts.length === 0) {
-    return { wrapLength: 0, labelGutter: MIN_GUTTER_PX, topBand, rowPitch, plotWidths: {} }
-  }
+  if (input.charts.length === 0) return { wrapLength: 0, labelGutter: MIN_GUTTER_PX, topBand, rowPitch }
 
-  // The shared wrap length is the one that gives the widest member the same gutter
-  // the narrowest member would have had intrinsically, so neither chart dictates
-  // the other's plot width.
-  const widestLabel = Math.max(1, ...input.charts.flatMap((chart) => chart.labels.map((label) => Array.from(label).length)))
-  const narrowestIntrinsic = Math.max(MIN_GUTTER_PX, ...input.charts.map((chart) => {
-    const lengths = chart.labels.map((label) => Array.from(label).length)
-    const ownWrap = Math.max(1, Math.min(...lengths))
-    return intrinsicGutter(chart.labels.flatMap((label) => wrapPairLabel(label, ownWrap)), input.axisPx)
-  }))
-  // Start from the widest member's longest label, then shorten until its gutter
-  // fits the pair's shared target; never below one character.
-  let wrapLength = widestLabel
-  while (wrapLength > 1) {
-    const gutters = input.charts.map((chart) => intrinsicGutter(
-      chart.labels.flatMap((label) => wrapPairLabel(label, wrapLength)), input.axisPx,
-    ))
-    if (Math.max(...gutters) <= narrowestIntrinsic) break
-    wrapLength -= 1
-  }
-
-  const gutters = new Map(input.charts.map((chart) => [
-    chart.chartId,
-    intrinsicGutter(chart.labels.flatMap((label) => wrapPairLabel(label, wrapLength)), input.axisPx),
-  ] as const))
-  const labelGutter = Math.max(MIN_GUTTER_PX, ...gutters.values())
-  // Each plot keeps its intrinsic width; the chart with the wider gutter gives the
-  // narrower one the difference, so both plot areas stay whole.
-  const plotWidths = Object.fromEntries(input.charts.map((chart) => {
-    const own = gutters.get(chart.chartId) ?? MIN_GUTTER_PX
-    return [chart.chartId, Math.max(1, Math.floor(input.slotWidth + (labelGutter - own)))]
-  }))
-  return { wrapLength, labelGutter, topBand, rowPitch, plotWidths }
+  const wrapLength = sharedWrapLength(input.charts, input.axisPx, input.slotWidth)
+  const labelGutter = Math.max(MIN_GUTTER_PX, ...input.charts.map((chart) =>
+    intrinsicGutter(chart.labels.flatMap((label) => wrapPairLabel(label, wrapLength)), input.axisPx)))
+  return { wrapLength, labelGutter, topBand, rowPitch }
 }

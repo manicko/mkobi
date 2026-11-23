@@ -16,6 +16,8 @@ import {
   POOLED_OTHERS_GROUP_ID,
 } from '../../../../shared/types/managedDashboard.types'
 import { COMPARISON_LINE_COLOR, convertManagedChartPresentation } from './managedChartConversion'
+import { MANAGED_SCREEN_FIGURE_TYPE } from './managedChartFigureType'
+import { pairFramesFor } from '../managed/managedDashboardPairFrames'
 import axiosInstance from '../../../../shared/api/axiosInstance'
 
 // The renderer's only boundary is the Plotly wrapper; capture exactly what it
@@ -1087,6 +1089,122 @@ describe('ManagedChartRenderer — pooled others identity collision', () => {
     expect(trace.marker.color[0]).not.toBe(trace.marker.color[1])
     expect(figure.data[0]).toMatchObject({ x: ['brand:OTHERS', 'others'], hovertext: ['OTHERS', 'OTHERS (pooled)'] })
     expect(figure.layout.xaxis).toMatchObject({ categoryarray: ['brand:OTHERS', 'others'], tickvals: ['brand:OTHERS', 'others'], ticktext: ['OTHERS', 'OTHERS'] })
+  })
+})
+
+describe('paired frame geometry follows the measured card width (task 160 recheck)', () => {
+  const longLabels = [
+    'Синтетический длинный бренд один с наименованием',
+    'Синтетический длинный бренд два с наименованием',
+    'Синтетический длинный бренд три с наименованием',
+    'Синтетический длинный бренд четыре с наименованием',
+  ]
+  const groups = longLabels.map((label, index): GroupIdentity => ({
+    kind: 'brand', id: brandGroupId(`pair-${index}`), value: String(index), label,
+  }))
+  const definition = chart({
+    id: 'segment-share', code: 'G06', kind: 'share_bar', orientation: 'h', period: 'profile_year',
+    denominator: 'display_group', segment_field: 'ad_type', segment_labels: 'percent',
+  })
+  const chartResult = result({
+    chart_id: 'segment-share', groups,
+    rows: groups.map((group) => row({ group: group.id, segment: 'A' }, { value: { value: 1, reason: null }, share: { value: 1, reason: null } })),
+  })
+
+  beforeEach(() => {
+    observer.reset()
+    vi.stubGlobal('ResizeObserver', class {
+      private readonly entry: (typeof observer.instances)[number]
+      constructor(callback: (entries: Array<{ contentRect: { width: number; height: number } }>) => void) {
+        this.entry = { callback, observer: this, targets: [] }
+        observer.instances.push(this.entry)
+      }
+      observe(target: Element) { this.entry.targets.push(target) }
+      unobserve(target: Element) { this.entry.targets = this.entry.targets.filter((item) => item !== target) }
+      disconnect() { this.entry.targets = [] }
+    })
+  })
+
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('re-wraps the group labels when the measured card width changes', () => {
+    // The production wiring: the view resolves ONE frame from the measured slot
+    // width and forwards it, so the renderer is driven here with a frame resolved
+    // at that same real width (never the 620 default).
+    const sources = new Map([
+      [definition.id, { result: { chart_id: definition.id, groups }, definition: { id: definition.id, orientation: 'h' } }],
+      ['segment-mix', { result: { chart_id: 'segment-mix', groups }, definition: { id: 'segment-mix', orientation: 'h' } }],
+    ])
+    const layout = { sections: [{ id: 'structure', chart_ids: [definition.id, 'segment-mix'], filter_ids: [] }] }
+    const frameAt = (slotWidth: number) => {
+      const frame = pairFramesFor(layout, sources, MANAGED_SCREEN_FIGURE_TYPE, slotWidth).get(definition.id)
+      if (!frame) throw new Error('the paired section produced no frame')
+      return frame
+    }
+    const ticktext = () => ((plotProps.last?.layout.yaxis as { ticktext?: string[] }).ticktext ?? [])
+    const longest = () => Math.max(...ticktext().map((line) => Math.max(...line.split('<br>').map((part) => Array.from(part).length))))
+    const gutter = () => (plotProps.last?.layout.margin as { l?: number }).l ?? 0
+
+    render(<ManagedChartRenderer chart={definition} result={chartResult} v2={{ ...v2, pairFrame: frameAt(700) }} />)
+    act(() => observer.emit(700, 460))
+    const wideLongest = longest()
+    const wideGutter = gutter()
+
+    render(<ManagedChartRenderer chart={definition} result={chartResult} v2={{ ...v2, pairFrame: frameAt(320) }} />)
+    act(() => observer.emit(320, 460))
+    // The measured narrow card wraps the same labels into shorter lines and so
+    // reserves a smaller gutter, instead of the constant slot geometry.
+    expect(longest()).toBeLessThan(wideLongest)
+    expect(gutter()).toBeLessThan(wideGutter)
+    expect(gutter()).toBeGreaterThanOrEqual(20)
+    // Nothing is dropped: the wrapped tick rebuilds the full label.
+    expect(ticktext()[0].replaceAll('<br>', '')).toBe(longLabels[0])
+  })
+
+  it('keeps a usable bar area beside the Av rail on a narrow G05 card', () => {
+    const durationDefinition = chart({
+      id: 'duration-mix', code: 'G05', kind: 'stacked_bar', orientation: 'h', period: 'profile_year',
+      denominator: 'display_group', segment_field: 'duration_seconds', segment_labels: 'percent',
+      show_duration_average: true,
+    })
+    const durationGroups = longLabels.slice(0, 2).map((label, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId(`d-${index}`), value: label, label,
+    }))
+    const durationResult = result({
+      chart_id: 'duration-mix', groups: durationGroups,
+      rows: durationGroups.flatMap((group) => [
+        row({ group: group.id, segment: '10' }, { value: { value: 100, reason: null }, share: { value: 0.25, reason: null } }),
+        row({ group: group.id, segment: '20' }, { value: { value: 300, reason: null }, share: { value: 0.75, reason: null } }),
+      ]),
+      annotations: durationGroups.map((group) => ({
+        key: group.id, kind: 'duration_average', dimensions: { group: group.id }, value: { value: 17.5, reason: null },
+      })),
+    })
+    const frame = pairFramesFor(
+      { sections: [{ id: 'structure', chart_ids: ['duration-mix', 'segment-mix'], filter_ids: [] }] },
+      new Map([
+        ['duration-mix', { result: { chart_id: 'duration-mix', groups: durationGroups }, definition: { id: 'duration-mix', orientation: 'h' } }],
+        ['segment-mix', { result: { chart_id: 'segment-mix', groups }, definition: { id: 'segment-mix', orientation: 'h' } }],
+      ]),
+      MANAGED_SCREEN_FIGURE_TYPE,
+      320,
+    )
+    const narrow = frame.get('duration-mix')
+    if (!narrow) throw new Error('the paired section produced no frame')
+    render(<ManagedChartRenderer chart={durationDefinition} result={durationResult} v2={{ ...v2, pairFrame: narrow }} />)
+    act(() => observer.emit(320, 460))
+
+    const margin = plotProps.last?.layout.margin as { l?: number; r?: number }
+    // The Av rail stays and the bar area left of it is far wider than a sliver.
+    expect(margin.r).toBe(96)
+    expect(320 - (margin.l ?? 0) - 96).toBeGreaterThanOrEqual(120)
+    // The absolute bar values and the rail are unchanged by the narrow frame.
+    const bars = (plotProps.last?.data ?? []) as Array<{ x?: number[] }>
+    expect(bars.map((trace) => trace.x)).toEqual([[100, 100], [300, 300]])
+    expect(plotProps.last?.layout.annotations).toMatchObject([
+      { x: 1.025, xref: 'paper', xanchor: 'left', text: 'Av 17.5 s' },
+      { x: 1.025, xref: 'paper', xanchor: 'left', text: 'Av 17.5 s' },
+    ])
   })
 })
 

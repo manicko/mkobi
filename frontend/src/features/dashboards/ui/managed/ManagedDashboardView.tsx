@@ -69,7 +69,7 @@ import { ManagedChartCard } from './ManagedChartCard'
 import { ManagedDashboardPdfAction } from './ManagedDashboardPdfAction'
 import { useManagedDashboardPdfAction } from './useManagedDashboardPdfAction'
 import { resolveFigureCaptions, resolveV2DashboardPresentation } from './managedDashboardLayoutState'
-import { pairFramesFor } from './managedDashboardPairFrames'
+import { pairFramesFor, DEFAULT_PAIR_SLOT_WIDTH_PX } from './managedDashboardPairFrames'
 import { MANAGED_SCREEN_FIGURE_TYPE } from '../charts/managedChartFigureType'
 import { ManagedDashboardActions } from './ManagedDashboardActions'
 import { useManagedBatchLane } from './useManagedBatchLane'
@@ -700,6 +700,65 @@ function v2Terminal(error: unknown, failure: ManagedQueryFailure): boolean {
     failure.kind === 'forbidden' || failure.kind === 'not_found' || failure.kind === 'data_incompatible'
 }
 
+/**
+ * How many card columns the grid template declares (task 160 recheck).
+ *
+ * The layout's two-column template is `repeat(2, minmax(0, 1fr))`, which a
+ * browser resolves to a list and a test environment leaves literal, so both
+ * spellings are counted: an explicit `repeat(n, …)` is n tracks, and a resolved
+ * list is one track per entry.
+ */
+function gridColumnCount(template: string): number {
+  const trimmed = template.trim()
+  if (trimmed === '' || trimmed === 'none') return 1
+  const repeat = /^repeat\(\s*(\d+)\s*,/.exec(trimmed)
+  if (repeat) return Number(repeat[1])
+  return trimmed.split(/\s+(?![^(]*\))/).length
+}
+
+/**
+ * The measured width of one card inside the section grid (task 160 recheck).
+ *
+ * The paired geometry is derived from the REAL card width, so it has to be
+ * measured, not assumed. The layout owns the grid, so the view measures the first
+ * card of the grid (`card`) and the whole grid box (`grid`): when the template
+ * holds two columns the grid holds both cards and the gap between them, so one
+ * slot is `(grid - gap) / 2`; when the narrow template stacks to one column the
+ * grid IS the card. The measurement is a rendering input only — it never reaches
+ * the query, the scope or an export snapshot. A non-finite or non-positive
+ * reading is ignored, and an unmeasured view keeps the declared default.
+ */
+function usePairedSlotWidth(): {
+  readonly card: (node: HTMLDivElement | null) => void
+  readonly grid: (node: HTMLDivElement | null) => void
+  readonly width: number | null
+} {
+  const [cardNode, setCardNode] = useState<HTMLDivElement | null>(null)
+  const [gridNode, setGridNode] = useState<HTMLDivElement | null>(null)
+  const [width, setWidth] = useState<number | null>(null)
+  const accept = useCallback((next: number) => {
+    if (!Number.isFinite(next) || next <= 0) return
+    const value = Math.round(next)
+    setWidth((current) => (current === value ? current : value))
+  }, [])
+  useEffect(() => {
+    if (!cardNode || !gridNode || typeof ResizeObserver === 'undefined') return undefined
+    const measure = () => {
+      const style = window.getComputedStyle(gridNode)
+      const columns = gridColumnCount(style.gridTemplateColumns)
+      const gap = Number.parseFloat(style.columnGap) || 0
+      // The first card's own measured box is the honest single-column slot; a
+      // two-column grid splits its width into both cards plus the gap.
+      accept(columns >= 2 ? (gridNode.getBoundingClientRect().width - gap) / columns : cardNode.getBoundingClientRect().width)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(cardNode)
+    observer.observe(gridNode)
+    return () => observer.disconnect()
+  }, [cardNode, gridNode, accept])
+  return { card: setCardNode, grid: setGridNode, width }
+}
+
 function ManagedV2DashboardView({
   dashboardId, dashboard: detail, authority, metadataError, headerActions,
 }: ManagedDashboardViewProps & { authority: DashboardDetailAuthority }) {
@@ -1149,11 +1208,19 @@ function ManagedV2DashboardView({
   // Task 160 repair: one shared frame per paired section so the group gutters,
   // reserved top band and row pitch align across the two figures.
   const chartDefinitions = new Map(binding.snapshot.charts.map((definition) => [definition.id, definition] as const))
+  const segments = new Map([...(market?.charts ?? []), ...(structure?.charts ?? [])]
+    .map((chart) => [chart.chart_id, chart.segment_order ?? []] as const))
   const pairSources = new Map([...results].map(([id, row]) => [id, {
-    result: { chart_id: id, groups: row.chart.groups },
+    result: { chart_id: id, groups: row.chart.groups, segment_order: segments.get(id) ?? [] },
     definition: chartDefinitions.get(id),
   }] as const))
-  const pairFrames = pairFramesFor(binding.snapshot.layout, pairSources, MANAGED_SCREEN_FIGURE_TYPE)
+  // The paired geometry is derived from the REAL measured card width, so a narrow
+  // card wraps its labels more instead of spending a constant column of its slot.
+  const slot = usePairedSlotWidth()
+  const pairFrames = pairFramesFor(
+    binding.snapshot.layout, pairSources, MANAGED_SCREEN_FIGURE_TYPE,
+    slot.width ?? DEFAULT_PAIR_SLOT_WIDTH_PX,
+  )
   let state: ReactNode = null
   if (blank) state = <Alert severity="warning">{UNSUPPORTED_MANAGED_CAPABILITY_MESSAGE}</Alert>
   else if (currentProblem?.recovering && !metadataError) state = <Alert severity="info">{MANAGED_LOADING_MESSAGE}</Alert>
@@ -1193,7 +1260,7 @@ function ManagedV2DashboardView({
     </Typography>}
     {state}
     {!blocked && <ManagedDashboardLayout {...filterProps} layout={binding.snapshot.layout} charts={binding.snapshot.charts}
-      renderChart={(definition) => {
+      slotMeasurement={slot} renderChart={(definition) => {
         const row = results.get(definition.id)
         const frame = row ? pairFrames.get(definition.id) ?? null : null
         return row ? <ManagedChartCard chart={definition} result={row.chart}

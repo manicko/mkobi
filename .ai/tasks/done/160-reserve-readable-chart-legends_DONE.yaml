@@ -2,7 +2,7 @@ id: '160'
 title: Keep full legends readable and align paired structure plots
 roadmap_milestone: DV2-3D
 executor: DeepSeek V4.1 Flash
-status: done
+status: pending
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
@@ -380,3 +380,160 @@ repair_evidence:
       G07/G08 pair, the dense legend fixtures at screen and PDF profiles, 1920 /
       1366 / 390 viewports, and exported PNG/PDF images. A layout.margin or helper
       assertion is explicitly not visual acceptance.
+
+codex_recheck_20261123:
+  date: '2026-11-23'
+  revision: df028947
+  report: .ai/plans/codex/61-dashboard-design-repair-recheck.md
+  verifier: Codex
+  verdict: reopened
+  failed_criteria:
+  - Desktop pair gutters and baselines now align, but wrapping does not consume actual slotWidth; production
+    passes a constant 620 and plotWidths has no consumer.
+  - At 390 the duration chart spends 218 px on group labels and 96 px on the Av rail, leaving an unreadable
+    bar sliver/ticks. Shared top reservation is based on group count instead of legend content.
+  revision_instructions:
+  - Keep shared desktop gutters/top bands/row baselines, but derive them from actual available card width,
+    selected typography and full labels. Allow the narrow stacked arrangement to use its real single-card width;
+    keep sufficient usable bar area and the Av rail.
+  - Reserve from actual legend traces and their wrapped text at the measured width, not entity-group count.
+    Reuse the existing pure geometry policy across the paired boundary rather than duplicating legend arithmetic.
+  - Remove unused plotWidths/redistribution fields if no consumer is needed; do not add a generic layout framework.
+    Preserve all source values, group/series order and typed technical exhaustion.
+  required_evidence:
+  - Test different real slot widths, asymmetric labels/legend content and narrow stacking through the production
+    pair-frame wiring. Prove width changes alter wrapping/gutters without analytic queries; compare actual
+    bar areas and tick readability.
+  - Codex rechecks both desktop pairs (currently zero row drift), 390 G05/Av, full legends and affected artifacts.
+  implementation_owner: DeepSeek V4.1 Flash
+  verification_owner: Codex
+
+repair_20261124:
+  date: '2026-11-24'
+  baseline_revision: 5d17c15f
+  executor: DeepSeek V4.1 Flash
+  review_consumed:
+    - .ai/plans/codex/61-dashboard-design-repair-recheck.md (160 reopened)
+    - .ai/plans/58-dashboard-design-v2-repair.md (block 160)
+    - .ai/tmp/audit-156-165.md (§1 seams, §5 BLOCKER-2 160 item)
+  verificaton_of_premises: |
+    All three premises were re-verified in the code before implementing:
+      - `ManagedDashboardView.tsx` called `pairFramesFor(layout, sources, type)` and the
+        fourth parameter `slotWidth` defaulted to a constant 620.
+      - `plotWidths` had zero production consumers (grep over frontend/src: only the
+        frame module and its own test); the figure reads only wrapLength/labelGutter/
+        topBand/rowPitch.
+      - `managedDashboardPairFrames.ts::ownTopBand(groups, type)` derived the top band
+        from the entity-group count: `max(76, 50 + groups*6) + round(axisPx*1.9)`.
+  research_answer: |
+    Real slot width: the screen already measures its own logical viewport via the
+    task-162 `ResizeObserver` adapter in `ManagedChartRenderer.tsx`, but that reading
+    lives inside the renderer, one level below the place that resolves the frame. The
+    width the frame needs is the CARD width of the section grid, which the layout owns
+    (`ManagedDashboardLayout.tsx` grid Box + first card). The view now measures exactly
+    that: it passes `ref` callbacks for the section grid and its first card
+    (`slotMeasurement`), and `usePairedSlotWidth` reports `(gridWidth - gap) / columns`
+    for a two-column template and the first card's own box for the single stacked
+    column. A headless/export consumer that has not measured anything keeps the
+    documented `DEFAULT_PAIR_SLOT_WIDTH_PX = 620` fallback.
+    plotWidths: no legitimate consumer exists — the figure never redistributed slot
+    width, so the field was removed together with its arithmetic. The measured slot
+    width now owns the single width decision: the wrap length (and therefore the
+    shared gutter). No layout framework, no per-chart width map, no unused field.
+  changed_files:
+    - frontend/src/features/dashboards/ui/charts/managedChartPairFrame.ts
+    - frontend/src/features/dashboards/ui/managed/managedDashboardPairFrames.ts
+    - frontend/src/features/dashboards/ui/managed/ManagedDashboardLayout.tsx
+    - frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    - frontend/src/features/dashboards/ui/charts/managedChartV2Figure.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartPairFrame.test.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+    - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+    - frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+  geometry_policy: |
+    resolvePairFrame(charts, axisPx, topBands, rowPitches, slotWidth):
+      wrapLength   = widest L in [1 .. longest full label] such that
+                     max over members( intrinsicGutter(member, wrap=L) )
+                     <= max(20, floor(slotWidth * MAX_LABEL_SHARE_OF_SLOT))
+                     where MAX_LABEL_SHARE_OF_SLOT = 0.25 — a horizontal stack draws
+                     its bars right of the gutter, so a narrow card wraps more instead
+                     of spending a constant column of its measured width;
+      labelGutter  = max(20, max over members(intrinsicGutter(member, wrapLength)));
+      topBand      = max over members( figure topLegendMargin(real legend names) );
+      rowPitch     = max over members(24).
+    The top band reuses managedChartV2Figure::topLegendMargin (now exported) over each
+    chart's REAL legend entries from the accepted result's `segment_order`, each name
+    wrapped at the figure's own `DEFAULT_LABEL_WIDTH` (25) through the same
+    `wrapPairLabel` algorithm — never the group count, never a second copy of the
+    legend arithmetic.
+    Desktop zero drift is retained: both members receive one frame, so equal topBand,
+    equal pitch, equal labelGutter and equal height still hold.
+  preserved:
+    - G05 absolute bar lengths and the Av rail (x 1.025, margin.r 96)
+    - shared wrap/gutter/topBand/rowPitch for desktop pairs (zero row drift)
+    - typed legend exhaustion (`legend_overflow_limit`) — unchanged
+    - declared legend order, Others, 100-percent widths, all source values
+    - the 390 px single-column path still receives one frame, now from its real card width
+  pre_fix_failures: |
+    Every new case was run first against the unfixed code and failed for the intended reasons:
+      1. managedChartPairFrame.test.ts "derives the wrap and gutter from the real slot width"
+         -> `AssertionError: expected 47 to be less than 47` (620 and 300 px produced the
+         same 47-char wrap: the width was ignored).
+      2. managedChartPairFrame.test.ts "provides no plot-width map"
+         -> `expected [ 'wrapLength', 'labelGutter', …(3) ] to not include 'plotWidths'`
+         (the dead field was still returned).
+      3. managedChartConversion.test.ts "reserves the shared top band from the legend
+         content, not the group count"
+         -> `expected 99 to be greater than or equal to 132` (group-count rule reserved
+         99 px for 2 groups while the 4 wrapped legend names need 132).
+      4. managedChartConversion.test.ts "derives the paired frame from the real slot width"
+         -> `expected 47 to be less than 47` through the real
+         pairFramesFor -> resolvePairFrame -> convertManagedChart wiring.
+      5. ManagedChartRenderer.test.tsx "re-wraps the group labels when the measured card
+         width changes" -> `expected 14 to be less than 14`.
+      6. ManagedChartRenderer.test.tsx "keeps a usable bar area beside the Av rail on a
+         narrow G05 card" -> `expected -187 to be greater than or equal to 120` (the
+         constant slot spent more than the 320 px card on the gutter, leaving a negative
+         bar area).
+      7. ManagedDashboardView.test.tsx (the production view path) was additionally run
+         with the two production frame files reverted: `expected 411 to be less than 411`
+         — the view resolved a 411 px gutter at both 900 and 300 px card slot widths.
+  verification:
+    - check: width changes alter wrap, gutter and bar area through production wiring
+      tests: pair-frame unit (620 vs 300), conversion (620 vs 320 through pairFramesFor),
+        renderer (frame at 700 vs 320 driving the real measured path)
+      status: passed
+    - check: top band from legend content, not group count
+      test: equal group counts with 1 vs 4 wrapped segment names; band == figure policy
+      status: passed
+    - check: narrow stacking keeps a usable bar area + Av rail
+      test: G05 at a 320 px slot — margin.r 96, bar area >= 120, Av annotations and bar
+        x values unchanged
+      status: passed
+    - check: desktop zero drift retained
+      tests: shared labelGutter for both members at 620 px; equal margins/height in the
+        existing pair alignment case (unchanged, still passing)
+      status: passed
+    - check: production view re-derives geometry from the measured grid slot
+      test: ManagedDashboardView.test.tsx "paired structure geometry" measures a
+        900 px two-column grid then a 300 px single-column card; the share member's gutter
+        shrinks, the G05 member keeps margin.r 96 and both members share one gutter
+      status: passed
+  results:
+    focused: >-
+      npx vitest run src/features/dashboards/ui/charts
+      src/features/dashboards/__tests__/ManagedDashboardView.test.tsx ->
+      10 files, 319 tests passed.
+    dashboards_scope: >-
+      npx vitest run src/features/dashboards -> 43 files passed, 1 failed (44);
+      951 passed, 2 failed. Both failures are the pre-existing 22 pt assertions in
+      model/managedDashboardExport.onePlan.test.ts owned by task 164 (left untouched).
+    lint: '.\Makefile.ps1 fe-lint -> eslint . -> no errors, no warnings.'
+    build: npm run build -> tsc -b && vite build -> built (only the pre-existing >500 kB chunk notice).
+  codex_owned_visual_acceptance:
+    - >-
+      NOT produced, NOT claimed here. Required: rendered Plotly boxes for the G05/G06
+      pair at 1920, 1366 and 390 confirming the wrapped yardstick labels, the shared
+      gutter, the usable bar area and the Av rail; the desktop pairs' zero row drift;
+      full legends at both typography profiles and the affected PNG/PDF artifacts.
+      Logical-pixel frame assertions are explicitly not visual acceptance.

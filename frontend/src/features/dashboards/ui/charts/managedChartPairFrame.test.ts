@@ -3,8 +3,9 @@ import { estimatedTickWidth, resolvePairFrame, wrapPairLabel } from './managedCh
 
 /**
  * Task 160 repair: a paired horizontal frame shares one label gutter, one
- * reserved top band and one row pitch, and the chart with the wider gutter gives
- * the narrower one its extra slot width so neither plot shrinks.
+ * reserved top band and one row pitch, and the shared gutter comes from a wrap
+ * length chosen against the REAL slot width, so a narrow card wraps its labels
+ * into shorter lines instead of spending a constant 620 px on them.
  *
  * These are frame-level (logical-pixel) assertions over the real frame math; the
  * rendered-box check stays with Codex.
@@ -45,24 +46,25 @@ describe('paired chart frame (task 160 repair)', () => {
     const shareLines = share.labels.flatMap((label) => wrapPairLabel(label, resolved.wrapLength))
     const widest = shareLines.reduce((best, line) => Math.max(best, estimatedTickWidth(line, axisPx) + 16), 20)
     expect(resolved.labelGutter).toBe(widest)
-    // Both charts receive the same gutter; neither is left with its own.
-    for (const id of ['duration-mix', 'segment-share']) expect(resolved.plotWidths[id]).toBeGreaterThan(0)
+    // The gutter really is reserved from the labels, not a constant.
+    expect(resolved.labelGutter).toBeGreaterThan(20)
   })
 
-  it('does not shrink the narrower-gutter plot: it receives the gutter difference as extra slot width', () => {
-    const resolved = frame()
-    const shareGutter = resolved.labelGutter
-    // The duration chart's own gutter is tiny, so its plot is wider than the slot
-    // by the shared gutter minus its own.
-    const durationOwn = Math.max(
-      20,
-      ...duration.labels.flatMap((label) => wrapPairLabel(label, resolved.wrapLength))
-        .map((line) => estimatedTickWidth(line, axisPx) + 16),
-    )
-    expect(durationOwn).toBeLessThan(shareGutter)
-    expect(resolved.plotWidths['duration-mix']).toBe(620 + (shareGutter - durationOwn))
-    // The widest-gutter chart keeps exactly the slot width (never shrunk).
-    expect(resolved.plotWidths['segment-share']).toBe(620)
+  it('derives the wrap and gutter from the real slot width', () => {
+    const wide = frame({ slotWidth: 620 })
+    const narrow = frame({ slotWidth: 300 })
+    // A narrower real slot has to wrap the long names shorter and reserves less.
+    expect(narrow.wrapLength).toBeLessThan(wide.wrapLength)
+    expect(narrow.labelGutter).toBeLessThan(wide.labelGutter)
+    // The shared row pitch and band are width-independent: rows still align.
+    expect(narrow.rowPitch).toBe(wide.rowPitch)
+    expect(narrow.topBand).toBe(wide.topBand)
+  })
+
+  it('provides no plot-width map: the slot width is the only width input', () => {
+    // The frame used to carry an unconsumed `plotWidths` redistribution; the width
+    // now only shapes the wrap and gutter, so no invented per-chart width remains.
+    expect(Object.keys(frame())).not.toContain('plotWidths')
   })
 
   it('chooses a shared wrap length from the actual labels, not a universal constant', () => {
@@ -86,7 +88,7 @@ describe('paired chart frame (task 160 repair)', () => {
       topBands: { 'duration-mix': 76 }, rowPitches: { 'duration-mix': 24 }, slotWidth: 620,
     })
     expect(resolved.topBand).toBe(76)
-    expect(resolved.plotWidths['duration-mix']).toBe(620)
+    expect(resolved.labelGutter).toBeGreaterThanOrEqual(20)
   })
 
   it('never drops characters when wrapping a long label', () => {

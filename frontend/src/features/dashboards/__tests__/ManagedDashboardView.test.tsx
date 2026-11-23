@@ -39,8 +39,8 @@ vi.mock('../../../shared/auth/tokenStore', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../shared/auth/tokenStore')>(), useAuthToken: () => 'test-token',
 }))
 vi.mock('../ui/charts/PlotlyChart', () => ({
-  PlotlyChart: ({ data }: { data: Data[] }) => (
-    <div data-testid="plotly-values" data-marker-colors={markerColors(data)}>
+  PlotlyChart: ({ data, layout }: { data: Data[]; layout?: Record<string, unknown> }) => (
+    <div data-testid="plotly-values" data-marker-colors={markerColors(data)} data-layout={JSON.stringify(layout ?? null)}>
       {JSON.stringify(data.map((trace) => 'y' in trace ? trace.y : []))}
     </div>
   ),
@@ -218,6 +218,8 @@ function apiError(status: number, code: ErrorCode) {
 }
 
 const clients: QueryClient[] = []
+/** The live ResizeObserver registrations a stubbed observer holds, so a test can emit a measured size. */
+const observers: Array<{ readonly callback: ResizeObserverCallback; readonly targets: Element[] }> = []
 function renderView(dashboard = makeDashboard(), headerActions?: ManagedHeaderActions) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const authority = { actorId: 'actor-1', sessionRevision: getAuthenticatedSessionAuthority().revision }
@@ -1579,5 +1581,106 @@ describe('ManagedDashboardView V2 request and authority integration', () => {
     expect(screen.getByRole('button', { name: 'Header action' })).toBeInTheDocument()
     expect(screen.queryByText('Annual volume')).toBe(status === 403 ? null : market)
     expect(get).not.toHaveBeenCalled()
+  })
+})
+
+describe('ManagedDashboardView paired structure geometry (task 160 recheck)', () => {
+  beforeEach(() => {
+    observers.length = 0
+    vi.stubGlobal('ResizeObserver', class {
+      private readonly entry: { readonly callback: ResizeObserverCallback; readonly targets: Element[] }
+      constructor(callback: ResizeObserverCallback) {
+        this.entry = { callback, targets: [] }
+        observers.push(this.entry)
+      }
+      observe(target: Element) { this.entry.targets.push(target) }
+      unobserve(target: Element) { this.entry.targets.splice(0, this.entry.targets.length, ...this.entry.targets.filter((item) => item !== target)) }
+      disconnect() { this.entry.targets.length = 0 }
+    })
+  })
+
+  afterEach(() => { vi.unstubAllGlobals(); document.querySelectorAll('[data-slot-width]').forEach((node) => node.removeAttribute('data-slot-width')) })
+
+  /**
+   * Give the section grid and its first card a real measured box, then resolve
+   * every live observer. jsdom reports a zero rectangle, so the measured sizes the
+   * browser would report are supplied here explicitly; the template and gap come
+   * from the real MUI `sx` the layout applies.
+   */
+  function measureGrid(width: number, columns: 1 | 2) {
+    const gap = 16
+    const gridWidth = columns === 2 ? width * 2 + gap : width
+    const card = screen.getByTestId('managed-chart-slot-chart-1')
+    const grid = card.parentElement as HTMLElement
+    const rect = (boxWidth: number) => () => ({ width: boxWidth, height: 460, top: 0, left: 0, right: boxWidth, bottom: 460, x: 0, y: 0, toJSON: () => ({}) })
+    card.getBoundingClientRect = rect(width)
+    grid.getBoundingClientRect = rect(gridWidth)
+    grid.style.gridTemplateColumns = columns === 2 ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)'
+    grid.style.columnGap = `${gap}px`
+    act(() => {
+      for (const entry of observers) {
+        entry.callback(entry.targets.map((target) => ({ target, contentRect: { width, height: 460 } }) as unknown as ResizeObserverEntry),
+          {} as ResizeObserver)
+      }
+    })
+  }
+
+  const layoutOf = (cardId: string) => JSON.parse(
+    within(screen.getByTestId(`managed-chart-card-${cardId}`)).getByTestId('plotly-values').dataset.layout ?? 'null',
+  ) as { margin?: { l?: number; r?: number }; yaxis?: { ticktext?: string[] } }
+
+  async function renderStructurePair() {
+    const dashboard = makeV2Dashboard()
+    dashboard.config.package_binding!.snapshot.filters[0].default = 'Adults 18+'
+    const binding = dashboard.config.package_binding!
+    const kinds: Array<Partial<PackageChartDefinition>> = [
+      { kind: 'stacked_bar', period: 'profile_year', orientation: 'h', segment_field: 'duration_seconds', denominator: 'display_group', show_duration_average: true },
+      { kind: 'share_bar', period: 'profile_year', orientation: 'h', segment_field: 'ad_type', denominator: 'display_group' },
+    ]
+    binding.snapshot.charts = kinds.map((kind, index) => ({ ...chart, ...kind, id: `chart-${index + 1}`, code: `G0${5 + index}`, title: `Structure ${index + 1}` }))
+    binding.snapshot.layout = {
+      top_filter_ids: ['audience'],
+      stack_on_narrow_screens: true,
+      sections: [{ id: 'structure', chart_ids: ['chart-1', 'chart-2'], filter_ids: [] }],
+    }
+    post.mockImplementation((_url, request) => {
+      const data = makeV2Response(request, dashboard)
+      // Long real group names: the width is what decides their wrap, so the pair
+      // geometry can only pass if the measured slot reaches the frame.
+      const groups = [
+        { kind: 'brand' as const, id: 'brand:long-a', value: 'long-a', label: 'Синтетический длинный бренд один с наименованием' },
+        { kind: 'brand' as const, id: 'brand:long-b', value: 'long-b', label: 'Синтетический длинный бренд два с наименованием' },
+      ]
+      data.charts = data.charts.map((chartResult) => ({
+        ...chartResult,
+        groups,
+        rows: groups.map((group) => ({
+          key: { group: group.id, segment: chartResult.chart_id === 'chart-1' ? '10' : 'A' },
+          values: { value: { value: 100, reason: null }, share: { value: 1, reason: null } },
+        })),
+      }))
+      return Promise.resolve({ data })
+    })
+    renderView(dashboard)
+    await waitFor(() => expect(within(screen.getByTestId('managed-chart-card-chart-2')).getByTestId('plotly-values')).toBeInTheDocument())
+    return binding
+  }
+
+  it('re-derives the paired gutter and wrap from the measured card slot width', async () => {
+    await renderStructurePair()
+    measureGrid(900, 2)
+    const wide = layoutOf('chart-2')
+    measureGrid(300, 1)
+    const narrow = layoutOf('chart-2')
+    // A narrower measured slot wraps the group names shorter and reserves a
+    // smaller shared gutter, so the plot keeps a real bar area.
+    expect((narrow.margin?.l ?? 0)).toBeLessThan(wide.margin?.l ?? 0)
+    expect((narrow.margin?.l ?? 0)).toBeGreaterThanOrEqual(20)
+    expect((wide.margin?.l ?? 0)).toBeGreaterThan(20)
+    // The G05 member still carries its reserved Av rail at the narrow width.
+    expect(layoutOf('chart-1').margin?.r).toBe(96)
+    // Every group name survives the wrap, and both members share one gutter.
+    expect(narrow.yaxis?.ticktext?.map((line) => line.replaceAll('<br>', '')).length).toBe(2)
+    expect(layoutOf('chart-1').margin?.l).toBe(narrow.margin?.l)
   })
 })
