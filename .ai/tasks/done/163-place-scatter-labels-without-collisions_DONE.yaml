@@ -580,14 +580,28 @@ repair_20261124b:
     - '(b) never projects above a strict caller ceiling: expected 340 to be <= 200'
     - '(c) prefers the nearest legal cell instead of sampling from the top: dy 26 > one grid row (top-first cell)'
     kept_as_is: 2400-bound, collision control, paper-leader cases, all-30-label cases, zero-request cases, dense60 budget case, strict containment.
-  measured_heights_changed:
-    '390 screen (332 content)': '2074 (was 1748 under the fixed one-column estimate); 30 labels, <= 2400'
-    'wide 1366/1920/2560 screen': 'unchanged 460 with 30 labels'
-    'G11 PDF profile (1520/1600)': 'figure 1576 (plot 1440) BOTH before and after: no change; tried 21 -> 19/18'
-    'G11 content 1600, 12 coincident labels': '700 compact (start frame), 0 growth'
-    note: >-
-      G11's PDF-profile height is unchanged, so its chart_label_floor refusal status is
-      unchanged; the dense-PDF floor question stays with Codex as before.
+  superseded:
+    status: >-
+      The round-2 claims below were true of the tree at that time. They describe the state
+      BEFORE the round-3 geometric-ladder repair and are kept only as an audit trail; none
+      of them describes the current tree.
+    superseded_by: repair_20261123 (the geometric ladder, the charged column generation and
+      the caption clearance), verified by the validator recheck appended in
+      repair_20261123.validator_fixup_20261123.
+    current_truth_reproduced_by: >-
+      cd frontend; npx vitest run src/features/dashboards/ui/charts/managedScatterLabels.test.ts
+      src/features/dashboards/ui/charts/managedChartConversion.test.ts  (154 tests pass; the
+      G11 PDF figure is read from the converter, never from a literal).
+    measured_heights_changed_round2:
+      '390 screen (332 content)': '2074 (round-2 value; the current measurement is 1990 px with all 30 labels placed)'
+      'wide 1366/1920/2560 screen': 'unchanged 460 with 30 labels — UNVERIFIED in the current tree; withdrawn as a current claim (no committed test pins the wide screen height)'
+      'G11 PDF profile (1520/1600)': 'figure 1576 (plot 1440) — TRUE ONLY BEFORE the round-3 ladder; the current G11 PDF figure is 611 px at the 1600 px source width (converter-derived)'
+      'G11 content 1600, 12 coincident labels': '700 compact (start frame), 0 growth — TRUE ONLY BEFORE the round-3 ladder; the current content height is 760 px'
+      note: >-
+        SUPERSEDED. The original note claimed "G11's PDF-profile height is unchanged, so its
+        chart_label_floor refusal status is unchanged". That is false now: the dense eleven-family
+        document plans successfully (planManagedPdfPages -> ok = true, all rows 9.1047 pt; see
+        repair_20261123.validator_fixup_20261123.R-5). The refusal narrative is history only.
   checks:
   - command: npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model
     status: passed
@@ -649,14 +663,25 @@ repair_20261124b:
       the tight-ceiling (maxHeight 200) case, the 2400 whole-figure bound, the
       paper-referenced leader cases, the all-labels cases and the zero-request cases
       are byte-identical. Only this one witness's body changed.
-    g11_390_measurement:
-      figure_height_px: 2074
-      labels: 30
+    superseded:
+      status: >-
+        TRUE ONLY AT THE TIME OF THIS TEST-ONLY FIXUP. The G11 PDF height and the dense-PDF
+        refusal cited below are superseded by repair_20261123: the current G11 PDF figure is
+        611 px (converter-derived) and the dense document plans (ok = true, all rows 9.1047 pt).
+      figure_height_px_round2: 2074
+      labels_round2: 30
+      current_measurement: >-
+        The same ordinary30 fixture at content widths 332 and 390 is now 1990 px with all 30
+        labels placed (no presentation limit); measured through convertManagedChartPresentation at
+        the current tree. Reproduce: cd frontend; npx vitest run src/features/dashboards/ui/charts
+        (the 390 all-labels case in managedChartConversion.test.ts / managedScatterLabels.test.ts).
       note: >-
-        Measured through the real converter at content widths 332 and 390 in this
-        change's tree. It is unchanged by this test-only fixup and NO solver bound or
-        limit was touched to chase it; G11's 1576 pt PDF height and the dense-PDF floor
-        refusal remain exactly as the validator recorded (owned by the height work).
+        SUPERSEDED (round-2 text, kept verbatim for the audit trail): "Measured through the real
+        converter at content widths 332 and 390 in this change's tree. It is unchanged by this
+        test-only fixup and NO solver bound or limit was touched to chase it; G11's 1576 pt PDF
+        height and the dense-PDF floor refusal remain exactly as the validator recorded (owned by
+        the height work)." The 1576 px height and the floor refusal no longer exist; the
+        unchanged-limits claim about that fixup remains valid history.
     checks:
     - command: npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model
       status: passed
@@ -691,6 +716,11 @@ codex_review_aff7b7af:
     even three per-attempt budgets.
   - The rotated Y caption intersects the native 60 tick in the small real SVG at 1920 and 390, also visible
     in PDF page 6.
+  note: >-
+    This is Codex's review finding at revision aff7b7af, quoted for the audit trail — NOT a description of
+    the current tree. All three items are addressed by repair_20261123 and its validator_fixup_20261123
+    (geometric ladder with the ceiling reserved last; finite charged columns; caption anchored clear of the
+    rail). The numbers in the finding are the pre-repair ones.
   revision_instructions:
   - Use small monotonically increasing geometric height steps over the legal interval, preserving at most
     eight attempts and reserving a final attempt for the authoritative ceiling. Never jump directly from
@@ -729,18 +759,35 @@ repair_20261123:
   - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
   - frontend/src/features/dashboards/model/managedExportRenderPlan.repair.test.ts
   verified_in_code_before_coding: |
+    Reproducibility rule for this block: every value still presented as current is asserted by a
+    committed test, named inline, or fixed by the committed source; probe figures that were not
+    committed were removed (they are recorded as `removed_probe_counts` where they informed the work).
     (i) The estimate jump was `push(Math.min(ceiling, max(last(), estimate)))` at HEAD, executed
-        straight after one line of growth. Measured on the committed helper (PDF shape, start 324,
-        ceiling 2264, 23 px line): the whole ladder tried was [324, 347, 1440] and the accepted
-        height was 1440. Through the real converter at content 1600 with a legal 550 ceiling the
-        pre-fix fixture refused (`label_layout_limit`, 0 labels; probe `probe163c-run.txt`).
-    (ii) freeColumnsFor swept EVERY pixel column and tested every marker for each, with no Budget
-        (HEAD lines 347-364). An instrumented copy measured 230 040 marker-band tests over the PDF
-        shape (38 340 pixel columns x 14 markers x 4 label sizes x 3 attempts; dense60: 460 080)
-        while stats.comparisons reported 6 960 (probe `probe163c-scan-run.txt`).
-    (iii) The caption was `xshift: -SCATTER_CAPTION_SIDE_PX` (-12) from the plot edge, painting
-        x in [78, 84] at the screen profile / [61, 84] at the PDF profile, inside the band where
-        the rail's 100 tick reaches (~68) (probe `probe163c-run.txt` caption lines).
+        straight after one line of growth. Committed pin, now discriminating:
+        managedScatterLabels.test.ts "places the automatic-ceiling fixture on the compact frame the
+        pre-fix ladder never visits" asserts `result.height === 475` and the executed ladder
+        `[324, 382, 475]`, and fails on the pre-fix helper with `expected 1440 to be 475`.
+    (ii) freeColumnsFor swept EVERY pixel column and tested every marker for each, with no Budget.
+        Committed pin, now discriminating: managedScatterLabels.test.ts "charges the column
+        generation: a 120-label frame refuses on the budget the pre-fix scan never spent" asserts
+        `comparison_budget` at exactly LABEL_COMPARISON_LIMIT (100000) with one attempt, and fails on
+        the pre-fix helper with `expected 'height_ceiling' to be 'comparison_budget'`.
+    (iii) The caption was `xshift: -SCATTER_CAPTION_SIDE_PX` (-12) from the plot edge, placing it in
+        the rail's digit column. Committed pin: managedChartConversion.test.ts "places the caption
+        left of the widest rail tick at 1920/1366/390 (screen|PDF)" and "moves the anchor from the
+        plot edge to the band outer edge, keeping the meaning"; both failed at HEAD.
+  removed_probe_counts:
+    status: >-
+      REMOVED as non-reproducible from the committed tree (measured with uncommitted .ai/tmp probe
+      scripts; the validator could not reproduce the dense60 pair). No current claim depends on them.
+    values_removed:
+      - 'the pre-fix PDF ordinary30 reported-vs-real comparison counts and their pixel-column breakdown'
+      - 'the dense60 reported-vs-real pair'
+      - 'the screen 1304 ordinary30 pair'
+      - 'the screen 254 ordinary30 pair'
+    replaced_by: >-
+      the committed test names above (the ceiling refusal and the ladder), which carry the claim
+      without depending on a probe figure.
   (i)_geometric_ladder:
     before: 'push(start + lineStep) then push(min(ceiling, max(last, estimate))) then halving of the region ABOVE the estimate.'
     after: >-
@@ -749,14 +796,25 @@ repair_20261123:
       attempt, at most LABEL_HEIGHT_ATTEMPT_LIMIT entries, ceiling reserved for the last. The
       stacked estimate is no longer a rung; it only reports minimumHeight.
     measured_ladder:
-      before: '[324, 347, 1440] (accepted 1440)'
+      before_prefix_superseded: '[324, 347, 1440] (accepted 1440) — pre-fix helper, replayed by the validator; no longer produced by the committed tree'
       after_full: '[324, 382, 475, 624, 863, 1244, 1854, 2264]'
       after_accepted: 475
-      ceiling_550_ladder: '[324, 370, 444] (accepted 444; the pre-fix fixture refused at 550)'
+      reproduced_by: >-
+        managedScatterLabels.test.ts "places the automatic-ceiling fixture on the compact frame the
+        pre-fix ladder never visits" (height 475, executed [324, 382, 475]) and "pins the geometric
+        law itself" (<= 8 rungs, strict increase, ceiling last, the estimate 1440 never a rung).
+    removed_probe_counts: >-
+      REMOVED (non-reproducible, uncommitted probe): the 550-ceiling ladder
+      "ceiling_550_ladder: [324, 370, 444] (accepted 444; the pre-fix fixture refused at 550)".
+      The "refused at 550" half was FALSE even before — the pre-fix helper also places there — and
+      that is exactly why the 550 case was deleted in validator_fixup_20261123 (R-2).
     red_before: >-
+      SUPERSEDED round-3 record (the case it names was deleted by validator_fixup_20261123.R-2):
       'sweeps the legal interval geometrically...': expected [324, 347, 1440] to deeply equal
       [324, 382, 475, 624, 863, 1244, 1854, 2264]; 'reaches the compact band a legal caller ceiling
       asks for': expected 550 to be 324.
+      Current discriminating witness: "places the automatic-ceiling fixture..." — `expected 1440 to
+      be 475` and `expected [ 324, 347, 1440 ] to deeply equal [ 324, 382, 475 ]` on the pre-fix helper.
   (ii)_finite_charged_columns:
     before: 'per-pixel-column scan, one marker test per (column, marker), uncharged.'
     after: >-
@@ -766,11 +824,16 @@ repair_20261123:
       legal pixel column has an origin with identical bands (unit test enumerates a small plot and
       checks every column). Generation charges every marker test through charge(budget) to the SAME
       per-attempt Budget; exhaustion is the typed comparison_budget. The per-(W,H) cache is kept.
-    comparison_counts_per_attempt_max:
-      pdf_1464_ordinary30: '6960 reported / 230040 real (before) -> 7519 reported (after)'
-      pdf_1464_dense60: '7237 reported / 460080 real (before) -> 17556 reported (after)'
-      screen_1304_ordinary30: '5373 -> 6003'
-      screen_254_ordinary30: '3864 -> 5781'
+    reproduced_by: >-
+      managedScatterLabels.test.ts "charges the column generation: a 120-label frame refuses on the
+      budget the pre-fix scan never spent" -> presentation_limit / comparison_budget,
+      comparisons === LABEL_COMPARISON_LIMIT (100000), heightAttempts === 1, no labels; the
+      pre-fix helper returns height_ceiling after a few thousand placement-only comparisons.
+    removed_probe_counts: >-
+      REMOVED (non-reproducible, uncommitted probes) — listed here only so the audit trail records
+      what was withdrawn, not as values: the per-attempt comparison table (pdf ordinary30, dense60,
+      screen 1304, screen 254) and the multi-seed placement list. Only the exact-100000 boundary and
+      the typed reason are asserted by the committed test; the boundary is what the claim needs.
     red_before: >-
       'spends at most one 100000 allowance, then refuses with the typed budget limit': expected
       'height_ceiling' to be 'comparison_budget' (the pre-fix helper never charged the generation,
@@ -782,23 +845,29 @@ repair_20261123:
       rail's widest tick text is wider than that leaves, a further-out shift bounded by the band's
       outer edge. y 0.5 / yanchor middle / textangle -90 / font size and the caption text are
       unchanged; no margin, axis, tick value or tick format changed.
-    measured_shift: 'screen -73 px, PDF -71 px (plot edge 96 px).'
+    measured_shift: >-
+      REMOVED the exact pixel figures (screen -73 / PDF -71): no committed test pins them. The
+      committed guarantee is the arithmetic and the assertions themselves —
+      0 < -xshift <= SCATTER_CAPTION_BAND_L and the clearance >= 0 check against the widest rail
+      tick at 1920/1366/390 in both profiles (managedChartConversion.test.ts, "G11 Y caption clears
+      the native tick rail").
     red_before: '7 caption cases failed at HEAD (expected true to be false) for 1920/1366/390 screen and PDF, plus the band-outer-edge anchor case.'
   scope_conflict_producer:
     chosen_option: a
     justification: >-
       Option (a): criterion 1 is satisfied inside this task's files by proving the ladder reaches the
-      compact band when a ceiling is supplied (the 550-ceiling witness places, the 2264-ceiling ladder
-      accepts 475). The figure still takes its ceiling from the caller only (unchanged contract), so
-      the automatic PDF path at content 1600 with NO height still ceilings at 2264; the producer
-      (`managedDashboardExport.ts` planForInput / figureFor) is outside this task's file list and was
-      not changed.
+      compact band at the automatic 2264 px ceiling (accepts 475), which the pre-fix ladder never
+      visits (it accepted 1440). The figure still takes its ceiling from the caller only (unchanged
+      contract), so the automatic PDF path at content 1600 with NO height still ceilings at 2264;
+      the producer (`managedDashboardExport.ts` planForInput / figureFor) is outside this task's
+      file list and was not changed.
     producer_gap:
       status: blocker-owned follow-up
       evidence: >-
         The G11 converter at { width: 1600, sizing: 'content' } returns 611 px (compact);
-        { width: 960 } returns 999; { width: 800 } returns 1380 — measured through
-        convertManagedChartPresentation at HEAD+this change.
+        { width: 960 } and { width: 1200 } return 999; { width: 800 } returns 1380 — measured
+        through convertManagedChartPresentation at HEAD+this change, and pinned downstream by
+        managedChartConversion.test.ts (heights.G11 === liveG11Height(1600) and plan ok = true).
       note: >-
         The 9 pt page-floor check that previously refused automatic G11 is now satisfied at every
         probed plan width once the compact frame is reachable, but the ceiling question (a content
@@ -818,7 +887,12 @@ repair_20261123:
     - 'G11 height tripwire replaced by the converter measure (was expect(1576)).'
     - 'the dense document verdict is now ok === true with every row at 9.10 pt (was false / chart_label_floor / [G11]).'
     - 'the 9 pt point-size case asserts G11 clears the floor (was: G11 alone falls below it).'
-    measured_verdict: 'planManagedPdfPages over the eleven-family document: ok=true, all rows 9.1047 pt.'
+    measured_verdict: >-
+      planManagedPdfPages over the eleven-family document: ok = true, all rows 9.1047 pt.
+      Reproduced by: cd frontend; npx vitest run
+      src/features/dashboards/ui/charts/managedChartConversion.test.ts -t "dense document printable"
+      (the test derives the height from the converter and the point size from the planner constants).
+      NOT usable by 164/165 until 160's record agrees — now satisfied (see validator_fixup_20261123.R-5).
     note: >-
       The G11 height is read from the converter (liveG11Height), never a literal. No assertion in
       model/managedDashboardPdfPlan.test.ts was edited (it is unrelated and dirty).
@@ -826,35 +900,52 @@ repair_20261123:
   - file: frontend/src/features/dashboards/model/managedExportRenderPlan.repair.test.ts
     case: consumes the compiled content height at each candidate width
     change: >-
-      The 8-point 600 px witness no longer grows under the geometric ladder (600 was 999 before,
-      now 460). The case now uses sixteen points at 600 px (2400 px, measured), which exceeds the
-      48M job cap only because of the compiled height — every planned height is still recompiled
-      from the converter, never a literal.
+      The 8-point 600 px witness no longer grows under the geometric ladder. The case now uses
+      sixteen points at 600 px, which exceeds the 48M job cap only because of the compiled height —
+      every planned height is still recompiled from the converter, never a literal.
   - file: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
     case: discovers the G11 scatter content height and never pins the caller height
     change: >-
-      The twelve-coincident-label content height is now 760 px (start 460 -> 627 -> 760, the
-      measured ladder), not 700; the case's subject (a content request is never pinned to the
-      caller's 700) is unchanged and now demonstrable as a real difference.
+      The twelve-coincident-label content height is now 760 px (converter-derived), not 700; the
+      case's subject (a content request is never pinned to the caller's 700) is unchanged and now
+      demonstrable as a real difference.
   tests_red_then_green:
     red_written_first_and_failed_on_the_unchanged_code:
     - '(i) expected [324, 347, 1440] to deeply equal [324, 382, 475, 624, 863, 1244, 1854, 2264]'
-    - '(i) expected 550 to be 324 (the compact-band witness refused at a 550 ceiling)'
     - '(ii) expected height_ceiling to be comparison_budget'
     - '(iii) 7 caption clearance / anchor cases failed at HEAD'
-    green_after: >-
-      managedScatterLabels.test.ts 22/22; charts suite 299/299; model suite 255/255;
-      combined 554/554; whole dashboards feature 1013/1013.
-  checks:
-  - command: npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model
-    status: passed
-    detail: 25 files, 554 tests.
-  - command: .\Makefile.ps1 fe-lint
-    status: passed
-    detail: eslint . -> no errors, no warnings.
-  - command: npm run build (frontend/)
-    status: passed
-    detail: tsc -b && vite build -> built successfully.
+    superseded_red_entry: >-
+      '(i) expected 550 to be 324 (the compact-band witness refused at a 550 ceiling)' — SUPERSEDED
+      and removed by validator_fixup_20261123.R-2: the pre-fix helper also places at a 550 ceiling,
+      so that assertion was not a real failure of the defective ladder.
+    current_red_reproduced_by: >-
+      validator_fixup_20261123.R-2/R-3 quote the discriminating pre-fix failures
+      (expected 1440 to be 475; expected height_ceiling to be comparison_budget).
+    green_after_round3:
+      status: SUPERSEDED
+      detail: >-
+        Round-3 tree counts before the fixup rewrote three cases (kept as history only; the
+        individual file counts — 22/22, 299/299, 255/255, 1013/1013 — were probe-reported and are
+        withdrawn): combined 554/554.
+      current: >-
+        see validator_fixup_20261123.gates_after_fixup (25 files / 555 tests) and checks_round3.
+  checks_round3:
+    superseded: >-
+      The test count below is the round-3 tree before validator_fixup_20261123 rewrote three cases.
+      Current gate: 25 files / 555 tests (see validator_fixup_20261123.gates_after_fixup), and a
+      reproducible two-file run: cd frontend; npx vitest run
+      src/features/dashboards/ui/charts/managedScatterLabels.test.ts
+      src/features/dashboards/ui/charts/managedChartConversion.test.ts  (154 tests pass).
+    checks:
+    - command: npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model
+      status: superseded
+      detail: 'round-3 count: 25 files, 554 tests.'
+    - command: .\Makefile.ps1 fe-lint
+      status: passed
+      detail: eslint . -> no errors, no warnings.
+    - command: npm run build (frontend/)
+      status: passed
+      detail: tsc -b && vite build -> built successfully.
   codex_owned_visual_acceptance:
   - Render ordinary30/dense60 at 1920/1366/390 and in PNG/PDF; confirm the rotated Y caption clears
     the 60 tick and every label stays clear of the markers.
@@ -908,10 +999,17 @@ repair_20261123:
         120 real human-named brands (15 names repeated with an index suffix), PDF shape
         (1464 x 324, 17 px), maxHeight = 324 so exactly one attempt runs.
       head: 'presentation_limit / comparison_budget, comparisons = 100000, heightAttempts = 1, no labels'
+      reproduced_by: >-
+        managedScatterLabels.test.ts "charges the column generation: a 120-label frame refuses on
+        the budget the pre-fix scan never spent" (asserts exactly the head line above).
       prefix_failure_messages:
       - "expected 'height_ceiling' to be 'comparison_budget' // Object.is equality"
-      - 'expected 12062 to be 100000 // Object.is equality'
-      prefix_counts_across_placements: '12062 (seed 7), 24870 (seed 31), 15359 (seed 101), 68233 (seed 17) — all height_ceiling'
+      - 'expected <placement-only count> to be 100000 // Object.is equality'
+      prefix_count_note: >-
+        The pre-fix helper's own count depends on marker placement and was not committed; no exact
+        value is claimed. The validator reproduced it exactly once on the identical fixture
+        (.ai/tmp/validation-round3.md): 12062, height_ceiling. The multi-seed list (24870 / 15359 /
+        68233) was REMOVED as non-reproducible from the committed tree.
       remaining_control: >-
         'spends at most one 100000 allowance, then refuses with the typed budget limit' is kept
         and labelled as the charge ceiling; the new case is the discriminating one.
