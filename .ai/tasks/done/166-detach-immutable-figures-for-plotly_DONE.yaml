@@ -1,0 +1,129 @@
+id: '166'
+title: Detach immutable planned figures at the Plotly image boundary
+roadmap_milestone: DV2-4
+executor: DeepSeek V4.1 Flash
+verification_owner: Codex
+status: pending
+priority: high
+depends_on: []
+source_reference: .ai/plans/codex/62-dashboard-rendering-boundaries.md
+source_section: Geometry decisions
+description: >-
+  The public command with counted stub ports accepts a small eleven-family PDF,
+  but the real UI export fails while Plotly normalizes deeply frozen plan data.
+  imageFigure only copies top-level containers, leaving nested objects frozen.
+  Production CDP proves non-extensible-array and read-only color failures before
+  the PDF encoder is reached. Repair this imperative rendering boundary without
+  weakening plan immutability or changing geometry or business logic.
+files:
+  - path: frontend/src/features/dashboards/ui/charts/managedChartExportRenderer.ts
+    targets: [imageFigure, renderPng]
+  - path: frontend/src/features/dashboards/ui/charts/managedChartExportRenderer.test.ts
+  - path: frontend/src/features/dashboards/ui/managed/useManagedChartPngAction.ports.test.ts
+    purpose: Narrow production-port integration coverage if needed; no hook rewrite.
+architectural_decision: >-
+  Deeply copy the compiler-owned serializable data and layout before handing
+  them to Plotly; structuredClone is sufficient. Construct the existing static
+  config separately, preserving supported callable config entries. Perform no
+  clone before current pixel/dimension admission. Keep the accepted plan and
+  caller-owned figure immutable and unchanged. Clone failure uses the existing
+  typed refusal and finally-cleanup path. Add no generic clone framework,
+  dependency, setting, geometry override or snapshot revision.
+changes:
+  - >-
+    Replace the shallow data/layout copies in imageFigure with detached mutable
+    renderer input. Preserve explicit request width/height, scale 2, white paper,
+    static config and the existing font/load/single-render ownership behavior.
+  - >-
+    Add a regression using a genuinely deeply frozen managed figure. The
+    injected Plotly port must perform representative nested normalization writes
+    to trace arrays/marker styles and layout fonts/axes; it must succeed without
+    mutating or thawing the original. A no-op port is not evidence of this fix.
+  - >-
+    Keep concurrent admission, rejected-render cleanup, unsupported output,
+    source values, shape coordinates and all current bounds unchanged. Avoid
+    touching calculation, snapshot projection, PDF typography or page planning.
+acceptance_criteria:
+  - >-
+    The mutation regression fails on the shallow-copy implementation and passes
+    after detachment; the frozen source remains byte-equivalent and frozen.
+    Include ordinary mutable input, clone refusal, a rejected Plotly promise,
+    busy state release and refusal-before-clone/load coverage.
+  - >-
+    The production ports still share the same renderer for content PNG and PDF;
+    one detached raster cannot mutate a later chart's plan. Preserve supported
+    static config behavior and fixed-viewport callers.
+  - >-
+    Run focused image-renderer/production-port tests, frontend lint and build.
+    Codex immediately retests the real small eleven-family dashboard PDF and
+    PNGs, then performs independent PDF/PNG inspection. Do not claim a PDF pass
+    from a fake Blob or count a dense print-floor refusal as successful encoding.
+coordination: >-
+  You are not alone. Own only the image-adapter boundary and its focused tests;
+  preserve the other agents' geometry, immutable plan, snapshot and export-port
+  work. This task is independent of 160/162/163 and unblocks the remaining Codex
+  artifact action in 164. Do not stage or revert unrelated files.
+  Preserve the linked Codex review fixtures/evidence; cleanup only your own
+  scratch paths.
+repair_20261124b:
+  status: implemented
+  head: 2d5592f7
+  changed_files:
+    - frontend/src/features/dashboards/ui/charts/managedChartExportRenderer.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartExportRenderer.test.ts
+    - frontend/src/features/dashboards/ui/managed/useManagedChartPngAction.ports.test.ts
+  production_change: >-
+    imageFigure now detaches data (structuredClone(figure.data)) and layout
+    (...structuredClone(figure.layout) with width/height/paper_bgcolor shadowed after the
+    spread); config is still built separately by spread with staticPlot: true and never
+    cloned (it may hold callables and the merge is deliberate). renderPng builds the figure
+    into a const inside the existing inner try, before toImage, so a DataCloneError routes
+    to the existing render_failed refusal; the finally releases inFlight unchanged. The clone
+    runs only after refusalFor and the busy check. ManagedChartImageRefusal gained an optional
+    { cause } so the inner catch can keep the underlying failure for diagnosis without
+    changing the reason/message contract. No new error reason, port, option, dependency,
+    setting, budget term or snapshot revision.
+  pre_fix_failure_evidence: >-
+    Against the shallow-copy implementation (no structuredClone) the new renderer regression
+    failed with the real frozen-write TypeError from the injected Plotly port that performs
+    nested normalization writes on a genuinely deep-frozen plan figure
+    (convertManagedChartPresentation -> planManagedExportRender -> detachFigure/deepFreeze):
+    "TypeError: Cannot assign to read only property '0' of object '[object Array]'" (metric
+    array element, data[0].y[0]) and "TypeError: Cannot assign to read only property 'color'
+    of object '#<Object>'" (marker.color), plus layout.font.size and xaxis.automargin writes.
+    The typed-refusal case resolved instead of rejecting (no clone fired) and the
+    production-port cross-chart case failed with the same
+    "Cannot assign to read only property '0' of object '[object Array]'". After detachment
+    all cases pass; the frozen source is byte-equivalent (JSON pre/post) and still frozen
+    (Object.isFrozen on data[0], data[0].x, data[0].marker, layout.xaxis, layout.annotations).
+  acceptance_coverage:
+    - >-
+      Mutation regression fails pre-fix (above) and passes post-fix; frozen source stays
+      byte-equivalent and frozen. Ordinary mutable input renders and is unchanged
+      ("still detaches ordinary mutable input without mutating it"). Clone refusal routes to
+      the existing render_failed refusal, proven by a DataCloneError in the refusal cause with
+      zero Plotly calls and the slot released ("routes a clone refusal ..."). Rejected Plotly
+      promise plus busy-state release covered for a frozen plan figure ("releases the slot
+      after a rejected Plotly promise for a frozen plan figure"; existing rejected-render and
+      busy cases still green). Refusal-before-clone/load proven with a non-cloneable figure
+      plus an over-limit request yielding pixel_limit with zero loads and zero toImage calls
+      ("refuses an over-limit request before the clone even for a non-cloneable figure").
+    - >-
+      Content PNG and PDF share the one renderer: both runPng and runPdf funnel through
+      renderImage -> ports.render -> exportRenderer.renderPng -> imageFigure. A narrow
+      production-port test renders two real deep-frozen plan figures through the REAL
+      createProductionPorts render port with a mutating Plotly port and proves each render
+      receives its own detached copy and the second figure's frozen plan stays byte-equivalent
+      and frozen ("writes into the first raster never reach the second chart frozen plan
+      figure"). Static config (staticPlot) and fixed-viewport behavior preserved (existing
+      size/white-paper/staticPlot/scale-2 assertions still green). The hook was not rewritten.
+    - >-
+      Focused tests: 38/38 (managedChartExportRenderer.test.ts + useManagedChartPngAction
+      .ports.test.ts). Frontend dashboards suite: 44 files, 969 tests passed. fe-lint: clean.
+      npm run build (tsc -b + vite build): success (pre-existing chunk-size warnings only).
+      No PDF pass claimed from a fake Blob and no dense print-floor refusal counted; the real
+      small eleven-family artifact retest remains Codex-owned (164).
+  notes: >-
+    Unrelated working-tree file frontend/src/features/dashboards/model/managedDashboardPdfPlan
+    .test.ts (trailing-newline only) left untouched and unstaged. Scratch probes were removed;
+    only the three task files above were staged.

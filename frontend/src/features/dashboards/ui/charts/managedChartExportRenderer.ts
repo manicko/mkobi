@@ -117,10 +117,15 @@ export type ManagedChartImageRefusalReason =
 export class ManagedChartImageRefusal extends Error {
   readonly reason: ManagedChartImageRefusalReason
 
-  constructor(reason: ManagedChartImageRefusalReason, message: string) {
+  /**
+   * `cause` carries the underlying failure for diagnosis only; it is never part
+   * of the reason or the message the caller reports.
+   */
+  constructor(reason: ManagedChartImageRefusalReason, message: string, options?: { cause?: unknown }) {
     super(message)
     this.name = 'ManagedChartImageRefusal'
     this.reason = reason
+    if (options?.cause !== undefined) this.cause = options.cause
   }
 }
 
@@ -167,11 +172,22 @@ function refusalFor(request: ManagedChartImageRequest): ManagedChartImageRefusal
   return null
 }
 
-/** The figure Plotly draws: the captured data, with the export's own size, background and config. */
+/**
+ * The figure Plotly draws: the captured data, with the export's own size, background and config.
+ *
+ * `data` and `layout` are **detached** with `structuredClone`: the dashboard PDF
+ * hands a deeply frozen plan figure, and Plotly writes nested trace arrays,
+ * marker colours, annotation fonts and axis objects while normalizing what it is
+ * given. A shallow copy would leave every nested object frozen and fail inside
+ * Plotly. `config` is built by spread instead of cloned because it may hold
+ * supported callables (`DataCloneError` on a clone) and the `staticPlot: true`
+ * merge is deliberate; it is a fresh literal per figure. The clone is made only
+ * after the request was admitted.
+ */
 function imageFigure(figure: ManagedChartFigure, request: ManagedChartImageRequest): ManagedChartFigure {
-  const data: Data[] = [...figure.data]
+  const data: Data[] = structuredClone(figure.data)
   const layout: Partial<Layout> = {
-    ...figure.layout,
+    ...structuredClone(figure.layout),
     width: request.width,
     height: request.height,
     paper_bgcolor: '#ffffff',
@@ -245,9 +261,14 @@ export function createManagedChartExportRenderer(
         const plotly = await loadPlotly()
         let dataUrl: string
         try {
-          dataUrl = await plotly.toImage(imageFigure(figure, request), imageOptions(request))
-        } catch {
-          throw new ManagedChartImageRefusal('render_failed', 'The chart could not be rendered for export.')
+          // The clone runs here, inside this catch: a `DataCloneError` from
+          // `imageFigure` is a clone refusal and must route to the same typed
+          // `render_failed` as a Plotly normalization failure. The clone's own
+          // error is kept as the cause for diagnosis and never reaches the payload.
+          const rendered = imageFigure(figure, request)
+          dataUrl = await plotly.toImage(rendered, imageOptions(request))
+        } catch (error) {
+          throw new ManagedChartImageRefusal('render_failed', 'The chart could not be rendered for export.', { cause: error })
         }
         if (!isPngDataUrl(dataUrl)) {
           throw new ManagedChartImageRefusal('malformed_output', 'The chart renderer did not produce a PNG image.')

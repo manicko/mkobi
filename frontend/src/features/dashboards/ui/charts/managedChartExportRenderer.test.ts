@@ -11,6 +11,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { planManagedExportRender } from '../../model/managedExportRenderPlan'
+import { chartResult, marketVolume } from '../../../../test/managedExportFixture'
+import { convertManagedChartPresentation } from './managedChartConversion'
+import { MANAGED_PDF_FIGURE_TYPE } from './managedChartFigureType'
 import {
   MANAGED_CHART_IMAGE_LIMITS,
   createManagedChartExportRenderer,
@@ -63,15 +67,18 @@ interface Harness {
  * Replace only the `loadPlotly` port.
  *
  * `settle` decides each `toImage` outcome: a PNG data URL, a malformed value or
- * a rejection. The `loads` counter proves whether the adapter reached Plotly
- * at all, which is how "refuse before render" is observed.
+ * a rejection. `onToImage` lets a case stand in for Plotly's normalization phase
+ * by writing into the figure the adapter handed over. The `loads` counter proves
+ * whether the adapter reached Plotly at all, which is how "refuse before render"
+ * is observed.
  */
-function harness(settle?: () => Promise<string>): Harness {
+function harness(settle?: () => Promise<string>, onToImage?: (figure: ManagedChartFigure) => void): Harness {
   const calls: CapturedCall[] = []
   let loads = 0
   const api: ManagedPlotlyImageApi = {
     toImage(fig, opts) {
       calls.push({ figure: fig, opts })
+      onToImage?.(fig)
       return (settle ?? (() => Promise.resolve(PNG_DATA_URL)))()
     },
   }
@@ -84,6 +91,59 @@ function harness(settle?: () => Promise<string>): Harness {
     loads: () => loads,
     loadPlotly,
     renderer: createManagedChartExportRenderer({ loadPlotly }),
+  }
+}
+
+/**
+ * A genuinely deeply frozen figure, produced the way the dashboard PDF produces
+ * one: the real compiler builds it, then the real planner detaches and deep-freezes
+ * it (`detachFigure` → `deepFreeze`). Nothing here hand-rolls a freeze.
+ */
+function frozenPlannedFigure(): ManagedChartFigure {
+  const compiled = convertManagedChartPresentation(
+    marketVolume,
+    chartResult(marketVolume.id),
+    { paletteId: 'D', dimensionMode: 'brand' },
+    MANAGED_PDF_FIGURE_TYPE,
+  ).figure
+  const plan = planManagedExportRender({ charts: [{ chartId: 'g01', height: 540, figure: compiled }], policy: 'fixed', pages: 1 })
+  if (plan.kind !== 'planned' || plan.charts[0].figure === null) {
+    throw new Error('the regression fixture must plan one drawable figure')
+  }
+  return plan.charts[0].figure
+}
+
+/**
+ * The writes Plotly's normalization makes on the figure it is handed, so a case
+ * observes the real failure class: a metric-array element write
+ * (`Cannot add property 0, object is not extensible`) and a marker/axis/font
+ * property assignment (`Cannot assign to read only property …`). On a shallow
+ * copy every one of these targets the frozen plan object.
+ */
+function normalizeLikePlotly(figure: ManagedChartFigure): void {
+  const [trace] = figure.data as {
+    x?: unknown[]
+    y?: Array<number | null>
+    marker?: { color?: unknown }
+  }[]
+  const layout = figure.layout as {
+    font?: { size?: number }
+    xaxis?: { type?: string; automargin?: boolean; title?: unknown; ticktext?: string[] }
+    annotations?: { font?: { size?: number } }[]
+  }
+  const source = trace.x as unknown[]
+  const values = trace.y as Array<number | null>
+  const marker = trace.marker as { color?: unknown }
+  const font = layout.font as { size?: number }
+  const xaxis = layout.xaxis as { automargin?: boolean; ticktext?: string[] }
+  source[0] = '2027'
+  values[0] = 2500
+  marker.color = '#123456'
+  font.size = 13
+  xaxis.automargin = false
+  xaxis.ticktext = ['2026']
+  for (const annotation of layout.annotations ?? []) {
+    if (annotation.font) annotation.font.size = 12
   }
 }
 
@@ -270,5 +330,109 @@ describe('module dependency direction', () => {
     expect(existsSync(RENDERER_SOURCE)).toBe(true)
     const source = readFileSync(RENDERER_SOURCE, 'utf8')
     expect(source).not.toMatch(/pdfmake|managedDashboardPdf/)
+  })
+})
+
+/** The `structuredClone` failure a callable in the figure provokes, or null if none fired. */
+function cloneFailure(error: unknown): { name: string } | null {
+  let current: unknown = error
+  for (let depth = 0; depth < 8 && current instanceof Error; depth += 1) {
+    // The engine's `DataCloneError` is a `DOMException`; matched by name because a
+    // jsdom realm may not share the outer `DOMException` constructor.
+    if (current.name === 'DataCloneError') return current
+    current = (current as Error & { cause?: unknown }).cause
+  }
+  return null
+}
+
+describe('createManagedChartExportRenderer — detaches a deeply frozen planned figure', () => {
+  it('renders a deep-frozen plan figure while Plotly writes nested data/layout values', async () => {
+    // The exact failure production CDP reported: Plotly normalizes nested trace
+    // arrays, marker colours and layout axes. On the pre-fix shallow copy every
+    // write hits the frozen plan object and throws inside `toImage`.
+    const planned = frozenPlannedFigure()
+    expect(Object.isFrozen(planned)).toBe(true)
+    expect(Object.isFrozen(planned.data[0])).toBe(true)
+    expect(Object.isFrozen(planned.layout)).toBe(true)
+
+    const before = JSON.stringify(planned)
+    const h = harness(undefined, normalizeLikePlotly)
+    await expect(h.renderer.renderPng(planned, request())).resolves.toBe(PNG_DATA_URL)
+
+    // The writes reached a detached copy: the plan is byte-equivalent and still frozen.
+    const rendered = h.calls[0].figure
+    expect(rendered).not.toBe(planned)
+    expect(rendered.data[0]).not.toBe(planned.data[0])
+    expect(rendered.layout).not.toBe(planned.layout)
+    // The rendered copy carries the export's own framing, not the plan's.
+    expect(rendered.layout.width).toBe(960)
+    expect(rendered.layout.height).toBe(540)
+    expect(rendered.layout.paper_bgcolor).toBe('#ffffff')
+    // Supported static config behavior is preserved; config is built separately.
+    expect(rendered.config.staticPlot).toBe(true)
+
+    expect(JSON.stringify(planned)).toBe(before)
+    expect(Object.isFrozen(planned.data[0])).toBe(true)
+    expect(Object.isFrozen((planned.data[0] as { x: unknown[] }).x)).toBe(true)
+    expect(Object.isFrozen((planned.data[0] as { marker: object }).marker)).toBe(true)
+    expect(Object.isFrozen(planned.layout.xaxis)).toBe(true)
+    expect(Object.isFrozen(planned.layout.annotations)).toBe(true)
+  })
+
+  it('still detaches ordinary mutable input without mutating it', async () => {
+    // The mutable path must take the same detachment: Plotly's writes land on a
+    // copy, never on the caller's figure. The trace carries the same nested shape
+    // the normalization writes target, so the case would fail if the writes
+    // reached the input.
+    const captured = figure({
+      data: [{ type: 'bar', x: ['2026'], y: [1379], marker: { color: '#000000' } }],
+      layout: { font: { size: 11 }, xaxis: { type: 'category', automargin: true } },
+    })
+    const before = JSON.stringify(captured)
+    const h = harness(undefined, normalizeLikePlotly)
+    await expect(h.renderer.renderPng(captured, request())).resolves.toBe(PNG_DATA_URL)
+    expect(h.calls[0].figure).not.toBe(captured)
+    expect(JSON.stringify(captured)).toBe(before)
+  })
+
+  it('routes a clone refusal to the existing typed render_failed refusal and releases the slot', async () => {
+    // `structuredClone` throws `DataCloneError` on a callable, which is only
+    // reachable if a figure smuggles one into `data`/`layout`. It must surface as
+    // the existing refusal, never as a raw `DOMException`, and never reach Plotly.
+    // The inner `toImage` catch attaches the clone failure as the refusal's cause,
+    // so the assertion proves the clone fired instead of some other render path.
+    const callable = (): string => 'x'
+    const captured = figure({
+      data: [{ type: 'bar', y: [1], tickformat: callable } as unknown as ManagedChartFigure['data'][number]],
+    })
+    const h = harness()
+    const error = await h.renderer.renderPng(captured, request()).catch((thrown: unknown) => thrown)
+    expect(error).toMatchObject({ name: 'ManagedChartImageRefusal', reason: 'render_failed' })
+    expect(cloneFailure(error)?.name).toBe('DataCloneError')
+    expect(h.loads()).toBe(1)
+    expect(h.calls).toHaveLength(0)
+    expect(h.renderer.isBusy()).toBe(false)
+  })
+
+  it('refuses an over-limit request before the clone even for a non-cloneable figure', async () => {
+    // A clone placed before admission would throw a clone failure; the request must
+    // be refused as a pixel_limit before any allocation, so admission precedes the
+    // clone.
+    const callable = (): string => 'x'
+    const captured = figure({
+      data: [{ type: 'bar', y: [1], tickformat: callable } as unknown as ManagedChartFigure['data'][number]],
+    })
+    const h = harness()
+    await expect(h.renderer.renderPng(captured, request({ width: 0 }))).rejects.toMatchObject({ reason: 'pixel_limit' })
+    expect(h.loads()).toBe(0)
+    expect(h.calls).toHaveLength(0)
+  })
+
+  it('releases the slot after a rejected Plotly promise for a frozen plan figure', async () => {
+    const planned = frozenPlannedFigure()
+    const h = harness(() => Promise.reject(new Error('newPlot failed')))
+    await expect(h.renderer.renderPng(planned, request())).rejects.toMatchObject({ reason: 'render_failed' })
+    expect(h.calls).toHaveLength(1)
+    expect(h.renderer.isBusy()).toBe(false)
   })
 })

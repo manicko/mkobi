@@ -27,6 +27,8 @@ import { beginAuthenticatedSession } from '../../../../shared/auth/tokenStore'
 import type { DashboardPackageBinding } from '../../../../shared/types/api.types'
 import {
   WIDE_DRAWABLE_CHARTS,
+  chartResult,
+  marketVolume,
   wideCaptureInput,
 } from '../../../../test/managedExportFixture'
 import {
@@ -35,7 +37,15 @@ import {
   type ManagedExportCaptureInput,
   type ManagedExportPdfRequest,
 } from '../../model/managedDashboardExport'
-import type { ManagedChartExportRenderer } from '../charts/managedChartExportRenderer'
+import { planManagedExportRender } from '../../model/managedExportRenderPlan'
+import { convertManagedChartPresentation } from '../charts/managedChartConversion'
+import {
+  createManagedChartExportRenderer,
+  type ManagedChartExportRenderer,
+  type ManagedChartFigure,
+  type ManagedPlotlyImageApi,
+} from '../charts/managedChartExportRenderer'
+import { MANAGED_PDF_FIGURE_TYPE } from '../charts/managedChartFigureType'
 import { createProductionPorts, type ProductionPdfEncoder } from './useManagedChartPngAction'
 
 /**
@@ -293,6 +303,57 @@ describe('production export ports: the captured binding reaches the PDF encoder'
     expect(
       await rejectionMessage(ports.encode({ snapshot: {} as never, images: [], viewport: VIEWPORT })),
     ).toBe('The export binding was not captured for this encode.')
+  })
+})
+
+describe('production export ports: a detached raster cannot mutate a later chart plan', () => {
+  /** One genuinely deep-frozen plan figure, produced by the real planner. */
+  function frozenPlanFigure(chartId: string): ManagedChartFigure {
+    const compiled = convertManagedChartPresentation(
+      marketVolume, chartResult(marketVolume.id), { paletteId: 'D', dimensionMode: 'brand' }, MANAGED_PDF_FIGURE_TYPE,
+    ).figure
+    const plan = planManagedExportRender({ charts: [{ chartId, height: 540, figure: compiled }], policy: 'fixed', pages: 1 })
+    if (plan.kind !== 'planned' || plan.charts[0].figure === null) throw new Error('the fixture must plan a drawable figure')
+    return plan.charts[0].figure
+  }
+
+  it('writes into the first raster never reach the second chart frozen plan figure', async () => {
+    // Two frozen plan figures, exactly the objects `runPdf` iterates sequentially.
+    // The mutating Plotly port normalizes the figure it is handed; if the port ever
+    // aliased the plan, the writes would reach a frozen figure and throw.
+    const first = frozenPlanFigure('chart-1')
+    const second = frozenPlanFigure('chart-2')
+    const secondBefore = JSON.stringify(second)
+    const rendered: ManagedChartFigure[] = []
+    const api: ManagedPlotlyImageApi = {
+      toImage(figure) {
+        rendered.push(figure)
+        const [trace] = figure.data as { y?: number[]; marker?: { color?: unknown } }[]
+        const values = trace.y as number[]
+        const marker = trace.marker as { color?: unknown }
+        values[0] = 9999
+        marker.color = '#000000'
+        return Promise.resolve(RENDERED_PNG)
+      },
+    }
+    const renderer = createManagedChartExportRenderer({ loadPlotly: () => Promise.resolve(api) })
+    const ports = createProductionPorts(renderer, encoder().port)
+    const capture = wideCaptureInput()
+    expect(ports.capture(capture, { kind: 'pdf' }).ok).toBe(true)
+
+    // Render each figure through the REAL port the command uses for a dashboard PDF.
+    await expect(ports.render({ chartId: 'chart-1', figure: first, figureType: MANAGED_PDF_FIGURE_TYPE, width: 960, height: 540, scale: 2 }))
+      .resolves.toMatch(/^data:image\/png;base64,/) 
+    await expect(ports.render({ chartId: 'chart-2', figure: second, figureType: MANAGED_PDF_FIGURE_TYPE, width: 960, height: 540, scale: 2 }))
+      .resolves.toMatch(/^data:image\/png;base64,/) 
+
+    // Each render received its own detached copy; neither plan figure was mutated.
+    expect(rendered).toHaveLength(2)
+    expect(rendered[0]).not.toBe(rendered[1])
+    expect(JSON.stringify(second)).toBe(secondBefore)
+    expect(Object.isFrozen(second.data[0])).toBe(true)
+    expect(Object.isFrozen(second.layout)).toBe(true)
+    expect((second.data[0] as { y?: number[] }).y?.[0]).not.toBe(9999)
   })
 })
 
