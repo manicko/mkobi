@@ -925,9 +925,11 @@ repair_20261123:
         from the composed margin), still under the ~1085 px lone-page limit.
       - "wraps the duration tick identically in the PDF profile ..." -> margin.r is the derived
         band read from the rail text, not a fixed 96; the screen legacy call keeps 96.
-    Kept unchanged: zero adjacent overlaps, complete-label round trips, aligned pairs, the
-    ordinary-entry legend formula (entryHeight 19 / 25.1), x = 1.025, the G11 1576 tripwire,
-    `plan.chartCodes === ['G11']`, and the no-plotWidths case. No 167 label literal touched.
+    Kept unchanged (and still asserted): zero adjacent overlaps, complete-label round trips,
+    aligned pairs, the ordinary-entry legend formula, x = 1.025, and the no-plotWidths case.
+    The G11 tripwire and the `['G11']` refusal are NOT kept here: task 163 removed them along
+    with its ladder repair, so they belong to 163's superseded history, not this record.
+    No 167 label literal touched.
   results:
     focused: 'npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model -> 25 files, 554 tests passed (at HEAD f7eb0cc5, after task 163)'
     full_suite: 'npm run test (frontend) -> 87 files, 1593 tests passed (at b446bf1e)'
