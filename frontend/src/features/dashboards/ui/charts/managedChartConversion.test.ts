@@ -2930,19 +2930,10 @@ describe('G11 labels use the final frame and never collide (task 163 repair)', (
       expect(presentation.figure.layout.height).toBeLessThanOrEqual(2400)
     }
   }, 30_000)
-  it('MEASURED: the 390 plot is one 162 px label column for fourteen marker columns', () => {
-    // Task 163 re-repair, measured geometry of the narrow card.
-    //
-    // A 390 card leaves 390 - 96 - 40 = 254 px of plot. The wrapped label is
-    // 162 px x 30 px (21 characters at 0.7 em x 11 px, two lines), and strict
-    // containment costs margin on the two page edges, so ONE column is all that
-    // fits; a second column starts 92 px away and needs more than 254 px. The thirty
-    // markers span fourteen distinct observed-week x values across that whole band.
-    //
-    // The pre-repair search could not use the one legal column (its rows were
-    // exhausted before the free interval was reached) and drew nothing; the repair
-    // enumerates the free intervals, so all thirty labels are placed and the whole
-    // figure stays inside the 2400 px export bound.
+  it('places all thirty labels at a 390 card and keeps the whole figure inside 2400 px', () => {
+    // Task 163 re-repair at the narrow card. This is a MEASUREMENT of the produced
+    // figure, not derived arithmetic: the delivered figure draws all thirty labels and
+    // its declared whole-figure height stays inside the unchanged 2400 px export bound.
     const presentation = convertManagedChartPresentation(
       definition, result({ profile_scatter: ordinary30() }), { ...v2, viewport: { width: 390, sizing: 'content' } },
     )
@@ -2950,27 +2941,30 @@ describe('G11 labels use the final frame and never collide (task 163 repair)', (
     expect(presentation.figure.presentationLimit).toBeUndefined()
     expect(isManagedChartDrawable(presentation.state)).toBe(true)
     const figure = presentation.figure
+    // The real measurement: thirty labels are drawn, and the whole figure fits.
+    expect(labelRectangles(figure)).toHaveLength(30)
+    expect(figure.layout.height).toBeGreaterThan(0)
+    expect(figure.layout.height).toBeLessThanOrEqual(2400)
+    // Derived geometry (why one column is what fits): a 390 card leaves
+    // 390 - 96 - 40 = 254 px of plot; the wrapped 21-character label is 162 px wide
+    // at 0.7 em x 11 px, so only one such column fits strictly inside.
     const margin = (figure.layout.margin ?? {}) as { l?: number; r?: number }
     const plotWidth = (figure.layout.width ?? 390) - (margin.l ?? 0) - (margin.r ?? 0)
-    // The widest wrapped line of a 21-character name at the screen profile.
     const labelWidth = Math.ceil(21 * 0.7 * 11)
     expect(plotWidth).toBe(254)
     expect(labelWidth).toBe(162)
     expect(Math.floor((plotWidth - 2) / labelWidth)).toBe(1)
-    // Fourteen distinct observed-week columns share that one label band.
+    // Fourteen distinct observed-week columns share that one label band; all thirty
+    // markers, their hover data and the native hover template stay intact.
     const markers = figure.data.find((trace) => (trace as { mode?: string }).mode === 'markers') as
       { x: number[]; y: number[]; customdata: string[]; hovertemplate?: string; marker: { size?: number } } | undefined
     expect(new Set(markers?.x ?? []).size).toBe(14)
-    // All 30 markers, their hover data and the native hover template stay intact.
     expect(markers?.x).toHaveLength(30)
     expect(markers?.y).toHaveLength(30)
     expect(markers?.customdata).toHaveLength(30)
     expect(markers?.hovertemplate).toBe('%{customdata}<extra></extra>')
     expect(markers?.marker.size).toBe(16)
     for (const index of [0, 14, 29]) expect(markers?.customdata[index]).toContain(`Обычный бренд ${index + 1} компании`)
-    // Every label is drawn, and the whole figure stays inside the export bound.
-    expect(labelRectangles(figure)).toHaveLength(30)
-    expect(figure.layout.height).toBeLessThanOrEqual(2400)
     // Both captions survive so the axis meaning is still readable.
     expect(captionTexts(figure.layout.annotations)).toEqual([CAPTION_X, 'AWW'])
   })
@@ -3061,19 +3055,32 @@ describe('G11 labels use the final frame and never collide (task 163 repair)', (
       expect(rect.y).toBeGreaterThan(plot.top)
       expect(rect.y + rect.height).toBeLessThan(plot.bottom)
     }
-    // NEGATIVE CONTROL: the pre-fix translation of the same rect centres normalize
-    // by the STARTING plot height instead. Here the start plot is 324 px while the
-    // drawn plot may top out at 2264 px, so a stale fraction and the drawn fraction
-    // differ by far more than a pixel — the drift the final-frame placement removes.
-    // The control only has teeth when the figure grew past its start plot.
-    if (plot.height > 324) {
-      const drawnBy = (height: number) => (
-        rect: { y: number; height: number },
-      ) => plot.top + (1 - (rect.y + rect.height / 2 - plot.top) / height) * plot.height
-      const staleYs = labels.map(drawnBy(324))
-      const drawnYs = labels.map(drawnBy(plot.height))
-      expect(staleYs.some((value, index) => Math.abs(value - drawnYs[index]) > 1)).toBe(true)
+    // NEGATIVE CONTROL (unconditional): the pre-fix translation of the same rect
+    // centres normalised by the STARTING plot height instead of the drawn one. On a
+    // frame that genuinely grew (the 390 card places at a taller plot than its 324 px
+    // start) the stale fraction diverges from the drawn fraction by far more than a
+    // pixel — the drift the final-frame placement removes. This case is chosen so the
+    // control always has teeth; it is not gated on a coincidence of the 1366 frame.
+    const grown = convertManagedChartPresentation(
+      definition, result({ profile_scatter: ordinary30() }), { ...v2, viewport: { width: 390, sizing: 'content' } },
+    ).figure
+    const grownPlot = plotOf(grown)
+    expect(grownPlot.height).toBeGreaterThan(324)
+    const grownLabels = labelRectangles(grown)
+    // The drawn annotations reproduce the FINAL frame's rects exactly.
+    for (const [index, annotation] of labelAnnotations(grown).entries()) {
+      const rect = grownLabels[index]
+      const cx = grownPlot.left + Number(annotation.x) * grownPlot.width
+      const cy = grownPlot.top + (1 - Number(annotation.y)) * grownPlot.height
+      expect(cx - rect.x).toBeCloseTo(rect.width / 2, 0)
+      expect(cy - rect.y).toBeCloseTo(rect.height / 2, 0)
     }
+    const drawnBy = (height: number) => (
+      rect: { y: number; height: number },
+    ) => grownPlot.top + (1 - (rect.y + rect.height / 2 - grownPlot.top) / height) * grownPlot.height
+    const staleYs = grownLabels.map(drawnBy(324))
+    const drawnYs = grownLabels.map(drawnBy(grownPlot.height))
+    expect(staleYs.some((value, index) => Math.abs(value - drawnYs[index]) > 1)).toBe(true)
   })
   it('draws a visible paper-referenced leader shape for every displaced label, with no arrow annotations', () => {
     // Task 163 re-repair: the pre-repair leader was a text annotation whose `ax/ay`

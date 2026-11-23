@@ -407,3 +407,55 @@ repair_20261124:
   - Verify VISIBLE paper leader segments between marker and label at 1920/1366/390 against a real render (layout.shapes, xref/yref paper).
   - Verify all 30 labels placed at 390 and figure height <= 2400 at every width.
   - Verify hover/customdata unchanged and eventual PNG/PDF scatter leaders.
+  validator_fixups:
+    date: '2026-11-24'
+    source: .ai/tmp/validation-156-165.md
+    verdict: fixed
+    P-1_comparison_budget:
+      problem: >-
+        The free-cell search recomputed each column's forbidden top range per label
+        (O(markers x columns)) and checked every free cell against every marker, so a
+        denser 60-point 390 card reached LABEL_COMPARISON_LIMIT (100000) and returned
+        presentation_limit.
+      fix: >-
+        freeColumnsFor builds the legal columns and their free bands ONCE per (label
+        size, height attempt) and caches them; freeCellCandidates emits cells from that
+        structure with a row stride; the free-cell pass skips the redundant marker scan
+        (its cells are marker-free by construction) and checks only accepted labels. The
+        pitch grid stays first and unchanged in order; all bounds (64 candidates per
+        list, 100000 comparisons, 8 attempts) are unchanged.
+      witness: >-
+        managedScatterLabels.test.ts 'places a dense 390 card without exhausting the
+        comparison budget' (60 points, 20 columns, 254 px plot) asserts placed, 60
+        labels, and stats.comparisons < 0.8 * LABEL_COMPARISON_LIMIT (measured ~56943).
+      evidence: >-
+        red before: with the redundant marker scan restored the witness returns
+        presentation_limit. green after: placed at ~56943 comparisons (~57% of ceiling).
+    P-2_stale_frame_control:
+      problem: >-
+        The negative-control drift branch was gated `if (plot.height > 324)`; at
+        1366x460 the drawn plot is exactly 324, so it never ran.
+      fix: >-
+        The control is unconditional. It asserts on every case that the drawn
+        label/leader fractions reproduce the final-frame rects exactly, and it runs the
+        stale-vs-drawn drift assertion on the 390 card, which genuinely grows (asserted
+        plot.height > 324).
+      evidence: >-
+        Proved the 390 drift assertion executes by temporarily setting stale==drawn,
+        which fails 'expected false to be true'; proved the 1366 exactness assertion
+        catches a 0.01 paper-fraction break ('expected 62 to be greater than 64'). Both
+        breaks reverted with the file editor.
+    P-3_390_measured:
+      problem: >-
+        The test titled 'MEASURED ... 162 px label column' asserted derived arithmetic
+        (162, 254, 14 distinct x) and buried the whole-figure height bound.
+      fix: >-
+        Renamed to 'places all thirty labels at a 390 card and keeps the whole figure
+        inside 2400 px'; the primary assertion is the real produced figure (30 label
+        rectangles drawn, layout.height > 0 and <= 2400), with the column arithmetic kept
+        explicitly labelled as derived geometry.
+      evidence: >-
+        Proved the height assertion has teeth by temporarily adding 2000 px to the
+        declared height, which fails 'expected 3748 to be less than or equal to 2400';
+        reverted with the file editor.
+    gates: npx vitest run src/features/dashboards 963/963; fe-lint clean; npm run build ok.

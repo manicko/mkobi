@@ -189,34 +189,41 @@ function candidateOffsets(
   return offsets.slice(0, LABEL_CANDIDATE_LIMIT)
 }
 
+/** One legal column: its left edge and the vertical free bands (row ranges) it keeps. */
+interface FreeColumn {
+  readonly left: number
+  readonly bands: ReadonlyArray<{ readonly low: number; readonly high: number }>
+}
+
 /**
- * The legal free cells of the plot, deepest-first down the nearest legal column.
+ * The legal free columns of the plot for one label size, computed ONCE per height
+ * attempt.
  *
- * A cell is the label's top-left corner where the whole box lies strictly inside the
- * plot with the column's blocking markers subtracted as vertical intervals (so a
- * label may sit in the gap BETWEEN two markers, which a single min/max pair cannot
- * express). Columns are visited nearest-first; each column's free interval is offered
- * in full before the next column, because a narrow plot has one legal column and the
- * labels must stack down it (task 163 re-repair: the fixed pitch grid alone had no row
- * lined up with a free interval at 390, so a 254 px plot drew zero of thirty labels).
+ * The result depends only on the markers, the label size and the plot — never on the
+ * point — so the caller builds it once and every label emits its cells from it. That is
+ * what bounds the work: the expensive sweep (subtract every blocking marker's forbidden
+ * top range from the plot span) runs per (size, attempt), not per (label, column, row)
+ * (task 163 validator P-1: the per-label `topsAt` was O(markers × columns) and tipped a
+ * 60-point 390 card into the comparison ceiling).
  *
- * The list is bounded by {@link LABEL_CANDIDATE_LIMIT}, the same per-label bound as the
- * pitch grid; the caller tries this list only after the grid cannot place the label.
+ * A column is legal when a `width`-wide box fits strictly inside the plot; its bands are
+ * the plot's vertical span with every blocking marker's forbidden top range
+ * `[marker.y - height, marker.y + marker.size)` removed, so a label may sit in the gap
+ * BETWEEN two markers.
  */
-function freeCellCandidates(
-  point: ScatterLabelPoint, labelWidthPx: number, labelHeightPx: number,
+function freeColumnsFor(
+  labelWidthPx: number, labelHeightPx: number,
   markerRects: readonly ScatterLabelRect[], plot: ScatterLabelPlot,
-): readonly ScatterLabelOffset[] {
+): readonly FreeColumn[] {
   // The margin the strict containment rule demands on every plot edge.
   const edge = 1
-  const baseLeft = point.x - labelWidthPx / 2
-  const baseTop = point.y - labelHeightPx / 2
   const leftmost = Math.ceil(plot.x + edge)
   const rightmost = Math.floor(plot.x + plot.width - edge - labelWidthPx)
   const topmost = Math.ceil(plot.y + edge)
   const bottommost = Math.floor(plot.y + plot.height - edge - labelHeightPx)
   if (rightmost < leftmost || bottommost < topmost) return []
-  const topsAt = (left: number): Array<{ low: number; high: number }> => {
+  const columns: FreeColumn[] = []
+  for (let left = leftmost; left <= rightmost; left += 1) {
     let bands: Array<{ low: number; high: number }> = [{ low: topmost, high: bottommost }]
     for (const rect of markerRects) {
       if (!(rect.x < left + labelWidthPx && left < rect.x + rect.width)) continue
@@ -228,28 +235,43 @@ function freeCellCandidates(
         if (band.high > blockHigh) next.push({ low: Math.max(band.low, blockHigh), high: band.high })
         return next.filter((candidate) => candidate.high >= candidate.low)
       })
+      if (bands.length === 0) break
     }
-    return bands
+    if (bands.length > 0) columns.push({ left, bands })
   }
-  // The legal columns as free INTERVALS (never expanded to row arrays), nearest-first,
-  // so the search stays cheap however tall the plot is (task 163 re-repair).
-  const columns = Array.from({ length: rightmost - leftmost + 1 }, (_, index) => leftmost + index)
-    .map((left) => ({ dx: Math.round(left - baseLeft), bands: topsAt(left) }))
-    .filter((entry) => entry.bands.length > 0)
-    .sort((a, b) => Math.abs(a.dx) - Math.abs(b.dx) || b.dx - a.dx)
+  return columns
+}
+
+/**
+ * The free cells for one label, emitted from the per-attempt {@link FreeColumn} list.
+ *
+ * Cells are sampled by plot ROW (not one column at a time): at most
+ * {@link LABEL_CANDIDATE_LIMIT} samples over the full free span, each taking the nearest
+ * legal column whose band contains that row. A marker cluster sits near the point, so
+ * the free rows are usually far below it; a first-64 or nearest-64 slice never reached
+ * them (task 163 re-repair). This per-label part is cheap — samples × columns, not
+ * markers × columns — because the bands were already computed once.
+ */
+function freeCellCandidates(
+  point: ScatterLabelPoint, labelWidthPx: number, labelHeightPx: number,
+  columns: readonly FreeColumn[], plot: ScatterLabelPlot,
+): readonly ScatterLabelOffset[] {
   if (columns.length === 0) return []
-  // A row is legal in a column when it lies inside one of that column's free bands.
-  const columnAt = (row: number) => columns.find((entry) => entry.bands.some((band) => row >= band.low && row <= band.high))
-  // Sample the plot's ROWS, not one column at a time: 64 samples over the full free
-  // span are ~`span/64` px apart, so a sample lands inside every free band taller than
-  // that. A marker cluster sits near the point, so the free rows are usually far below
-  // it, and a first-64 or nearest-64 slice never reaches them (proven by a brute-force
-  // oracle, task 163 re-repair). Each sampled row takes the nearest legal column.
+  const edge = 1
+  const baseLeft = point.x - labelWidthPx / 2
+  const baseTop = point.y - labelHeightPx / 2
+  const topmost = Math.ceil(plot.y + edge)
+  const bottommost = Math.floor(plot.y + plot.height - edge - labelHeightPx)
+  // The columns nearest the point's own column first, so proximity wins a tie.
+  const nearestBase = point.x - labelWidthPx / 2
+  const ordered = [...columns].sort(
+    (a, b) => Math.abs(a.left - nearestBase) - Math.abs(b.left - nearestBase) || a.left - b.left,
+  )
   const cells: ScatterLabelOffset[] = []
   const stride = Math.max(1, Math.ceil((bottommost - topmost + 1) / LABEL_CANDIDATE_LIMIT))
   for (let row = topmost; row <= bottommost && cells.length < LABEL_CANDIDATE_LIMIT; row += stride) {
-    const column = columnAt(row)
-    if (column !== undefined) cells.push({ dx: column.dx, dy: row - baseTop })
+    const column = ordered.find((entry) => entry.bands.some((band) => row >= band.low && row <= band.high))
+    if (column !== undefined) cells.push({ dx: Math.round(column.left - baseLeft), dy: row - baseTop })
   }
   return cells
 }
@@ -338,6 +360,17 @@ function attempt(
   }
   // Every marker is an obstacle for every label, so its rectangle is built once.
   const markerRects = projected.map((point) => markerRect(point, input.markerSize))
+  // The legal free columns depend only on the label size and the markers, so they are
+  // computed once per distinct size for the whole attempt (task 163 validator P-1).
+  const freeColumnCache = new Map<string, readonly FreeColumn[]>()
+  const freeColumns = (labelWidthPx: number, labelHeightPx: number): readonly FreeColumn[] => {
+    const key = `${labelWidthPx}:${labelHeightPx}`
+    const cached = freeColumnCache.get(key)
+    if (cached !== undefined) return cached
+    const built = freeColumnsFor(labelWidthPx, labelHeightPx, markerRects, plot)
+    freeColumnCache.set(key, built)
+    return built
+  }
   // Stable order: the input order is the tie-break, so it is never re-sorted.
   const labels: PlacedScatterLabel[] = []
   let candidatesUsed = 0
@@ -345,7 +378,7 @@ function attempt(
   for (const point of projected) {
     const width = labelWidth(point.label, fontPx)
     const labelH = labelHeight(point.label, fontPx)
-    const placed = placeOne(point, width, labelH, markerRects, labels, plot, obstacles, input.markerSize, budget)
+    const placed = placeOne(point, width, labelH, markerRects, freeColumns(width, labelH), labels, plot, obstacles, input.markerSize, budget)
     // The marker of every point is an obstacle for the next ones; the placed label
     // joins the accepted set so no two labels ever share pixels.
     if (placed === null) return null
@@ -364,16 +397,22 @@ function attempt(
  */
 function placeOne(
   point: ScatterLabelPoint, width: number, labelH: number,
-  markerRects: readonly ScatterLabelRect[], accepted: readonly PlacedScatterLabel[],
-  plot: ScatterLabelPlot, obstacles: readonly ScatterLabelRect[], markerSize: number, budget: Budget,
+  markerRects: readonly ScatterLabelRect[], columns: readonly FreeColumn[],
+  accepted: readonly PlacedScatterLabel[], plot: ScatterLabelPlot, obstacles: readonly ScatterLabelRect[],
+  markerSize: number, budget: Budget,
 ): { label: PlacedScatterLabel; tried: number } | null {
   let tried = 0
-  const passes = [
-    candidateOffsets(width, labelH, markerSize, plot.width, plot.height),
-    freeCellCandidates(point, width, labelH, markerRects, plot),
+  // The grid offsets are blind cells, so each one must be checked against every marker
+  // and every accepted label. The free-cell offsets are built FROM the marker-free bands
+  // of their column, so a free cell can never intersect a marker — only an already
+  // accepted label can block it (task 163 validator P-1: skipping the redundant marker
+  // scan keeps a dense 390 card well inside the comparison budget).
+  const passes: Array<{ offsets: readonly ScatterLabelOffset[]; markerFree: boolean }> = [
+    { offsets: candidateOffsets(width, labelH, markerSize, plot.width, plot.height), markerFree: false },
+    { offsets: freeCellCandidates(point, width, labelH, columns, plot), markerFree: true },
   ]
-  for (const offsets of passes) {
-    for (const offset of offsets) {
+  for (const pass of passes) {
+    for (const offset of pass.offsets) {
       if (budget.comparisons >= LABEL_COMPARISON_LIMIT) {
         budget.exhausted = true
         return null
@@ -386,13 +425,15 @@ function placeOne(
       }
       budget.comparisons += 1
       if (!inside(rect, plot, obstacles)) continue
-      // Every marker and every accepted label is an obstacle (the reserved bands are
-      // already cleared by {@link inside}). Every marker counts, including the
-      // label's own: a label must never cover the point it names (task 163 repair:
-      // the pre-fix filter omitted the own marker, which produced the measured
-      // real-world label/marker intersections).
+      // The grid pass checks every marker and every accepted label. The free-cell pass
+      // skips the marker scan (its cells are built from marker-free bands) and checks
+      // only the accepted labels. Every marker counts in the grid pass, including the
+      // label's own: a label must never cover the point it names (task 163 repair).
+      const obstaclesToCheck: readonly ScatterLabelRect[] = pass.markerFree
+        ? accepted.map((label) => label.rect)
+        : [...markerRects, ...accepted.map((label) => label.rect)]
       let blocked = false
-      for (const obstacle of [...markerRects, ...accepted.map((label) => label.rect)]) {
+      for (const obstacle of obstaclesToCheck) {
         if (budget.comparisons >= LABEL_COMPARISON_LIMIT) {
           budget.exhausted = true
           return null
@@ -469,13 +510,14 @@ export function placeScatterLabels(input: ScatterLabelInput): ScatterLabelPlacem
     budget.comparisons = Math.max(budget.comparisons, attemptBudget.comparisons)
     budget.exhausted = attemptBudget.exhausted
     candidates = Math.max(candidates, result?.candidates ?? candidates)
+    stats.comparisons = budget.comparisons
     if (result !== null) {
       const placed: ScatterLabelPlacement = {
         kind: 'placed',
         labels: result.labels,
         height,
         minimumHeight,
-        stats: { ...stats, candidatesPerLabel: candidates },
+        stats: { ...stats, candidatesPerLabel: candidates, comparisons: budget.comparisons },
       }
       return placed
     }

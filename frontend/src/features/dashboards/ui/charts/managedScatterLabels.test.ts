@@ -216,6 +216,44 @@ describe('placeScatterLabels — contract', () => {
     }
   })
 
+  it('places a dense 390 card without exhausting the comparison budget (worst case)', () => {
+    // Task 163 validator P-1: a denser, narrower real response must not tip the search
+    // into the comparison ceiling. Sixty two-line names across twenty observed-week
+    // columns in the same 254 px plot (390 minus the 96/40 bands) all place, and the
+    // real comparison count the search reports stays well inside the shared budget.
+    const xDomain = [0.25, 20.75] as const
+    const yDomain = [-0.6, 103.6] as const
+    const points = Array.from({ length: 60 }, (_, index) => ({
+      key: String(index),
+      label: `Обычный бренд ${index + 1}<br>компании`,
+      observedWeeks: 1 + (index % 20),
+      aww: 10 + ((index * 13) % 90),
+      x: 96 + ((1 + (index % 20) - xDomain[0]) / (xDomain[1] - xDomain[0])) * 254,
+      y: 64 + (1 - ((10 + ((index * 13) % 90)) - yDomain[0]) / (yDomain[1] - yDomain[0])) * 324,
+    }))
+    const result = placeScatterLabels({
+      points,
+      plot: { x: 96, y: 64, width: 254, height: 324 },
+      markerSize: 16,
+      typography: { axisPx: 12, labelPx: 11 },
+      reserved: [],
+      maxHeight: 2264,
+    })
+    expect(result.kind).toBe('placed')
+    if (result.kind !== 'placed') return
+    expect(result.labels).toHaveLength(60)
+    // The budget is provably not the limiter: the real comparison count leaves a wide
+    // margin under the unchanged ceiling (measured ~57% of it for this dense card).
+    expect(result.stats.comparisons).toBeLessThan(LABEL_COMPARISON_LIMIT)
+    expect(result.stats.comparisons).toBeLessThan(LABEL_COMPARISON_LIMIT * 0.8)
+    for (const label of result.labels) {
+      expect(label.rect.x).toBeGreaterThan(96)
+      expect(label.rect.y).toBeGreaterThan(64)
+      expect(label.rect.x + label.rect.width).toBeLessThan(96 + 254)
+      expect(label.rect.y + label.rect.height).toBeLessThan(64 + result.height)
+    }
+  })
+
   it('returns a typed presentation limit at the ceiling instead of hiding labels', () => {
     const points = Array.from({ length: 30 }, (_, index) =>
       point(`Coincident synthetic brand with a very long name ${index}`, 10, 5, index))
