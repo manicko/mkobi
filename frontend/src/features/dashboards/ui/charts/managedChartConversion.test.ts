@@ -1250,6 +1250,55 @@ describe('bounded content-aware legends and aligned paired rows (task 160)', () 
     expect(frame.topBand).toBe(expected(lines, segments.length))
   })
 
+  it('reserves exactly the band the figure draws, at every slot width, for the same legend entries', () => {
+    // The pair frame must not carry its own copy of the legend policy: whatever
+    // width it resolves, its shared top band has to be the band the figure itself
+    // draws for the same segment_order. A table over real card widths, both a
+    // duration stack (its names carry the ` s` unit) and a share stack.
+    const groups = ['5 s', '10 s'].map((label, index): GroupIdentity => ({
+      kind: 'brand', id: brandGroupId('d-' + index), value: label, label,
+    }))
+    const cases = [
+      { id: 'duration', kind: 'stacked_bar' as const, segmentField: 'duration_seconds',
+        segmentOrder: ['5', '10', '15', '20', '25'] },
+      { id: 'share', kind: 'share_bar' as const, segmentField: 'ad_type',
+        segmentOrder: Array.from({ length: 6 }, (_, index) => `Синтетический сегмент с длинным названием ${index}`) },
+    ]
+    for (const scenario of cases) {
+      const definition = chart({
+        id: scenario.id, kind: scenario.kind, orientation: 'h', period: 'profile_year',
+        denominator: 'display_group', segment_field: scenario.segmentField, segment_labels: 'percent',
+      })
+      const rows = scenario.segmentOrder.map((segment) => row(
+        { group: groups[0].id, segment }, { value: known(100), share: known(1) },
+      ))
+      const drawn = convertManagedChart(
+        definition, result({ groups, rows, segment_order: scenario.segmentOrder }), v2,
+      )
+      const drawnBand = (drawn.layout.margin as MarginContract).t
+      for (const slotWidth of [960, 620, 420, 320, 240]) {
+        const frame = pairFramesFor(
+          { sections: [{ id: 'structure', chart_ids: [scenario.id, `${scenario.id}-peer`], filter_ids: [] }] },
+          new Map([
+            [scenario.id, {
+              result: { chart_id: scenario.id, groups, segment_order: scenario.segmentOrder },
+              definition: { id: scenario.id, orientation: 'h', segment_field: scenario.segmentField },
+            }],
+            [`${scenario.id}-peer`, {
+              result: { chart_id: `${scenario.id}-peer`, groups, segment_order: [] },
+              definition: { id: `${scenario.id}-peer`, orientation: 'h', segment_field: 'ad_type' },
+            }],
+          ]),
+          MANAGED_SCREEN_FIGURE_TYPE, slotWidth,
+        ).get(scenario.id)
+        if (!frame) throw new Error('the paired section produced no frame')
+        // The shared band is the figure's own legend band, unchanged by the width.
+        expect({ scenario: scenario.id, slotWidth, band: frame.topBand })
+          .toEqual({ scenario: scenario.id, slotWidth, band: drawnBand })
+      }
+    }
+  })
+
   it('keeps the G05 absolute bar values and Av rail under a shared pair frame', () => {
     const frame = resolvePairFrame({
       charts: [{ chartId: 'duration', labels: ['5 s', '10 s', '15 s'] }, { chartId: 'other', labels: ['Long group name here'] }],

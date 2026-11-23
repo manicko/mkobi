@@ -261,6 +261,18 @@ function entityLabel(group: GroupIdentity): string {
   return group.kind === 'others' ? 'Others' : group.label
 }
 
+/**
+ * The legend/hover name of one stack segment.
+ *
+ * A duration profile plots seconds, so its segment names carry the unit. This is
+ * the single rule for that name: the figure draws it and the paired frame
+ * reserves its band from it, so the drawn legend and the reserved band cannot
+ * disagree (task 160 validator P-11).
+ */
+export function segmentLegendName(segmentField: string, segment: string): string {
+  return segmentField === 'duration_seconds' ? `${segment} s` : segment
+}
+
 function entityHoverLabel(group: GroupIdentity | undefined, id: string): string {
   return group?.kind === 'others' ? 'Others (pooled)' : group?.label ?? id
 }
@@ -342,6 +354,21 @@ export function topLegendMargin(
   const lines = traces.reduce((total, trace) => total + (trace.name?.split('<br>').length ?? 1), 0)
   const pitch = Math.round(themeOf(type).plotFont.size * LEGEND_LINE_PITCH_EM)
   return Math.min(MAX_LEGEND_HEIGHT_PX, Math.max(minimum, Math.round(LEGEND_BASE_HEIGHT_PX / 2) + lines * pitch))
+}
+
+/**
+ * The reserved top band a horizontal stack needs for the legend it actually draws.
+ *
+ * This is the complete policy for such a band, in one place: each series'
+ * segment name gets the G05 ` s` suffix, is wrapped at the figure's own legend
+ * width, and the band is `topLegendMargin` over those wrapped names with the
+ * chart's entry-count floor. `profileStack` renders from it, and the paired frame
+ * reserves its shared band through it, so neither can drift from the other
+ * (task 160 validator P-11).
+ */
+export function horizontalLegendBand(names: readonly string[], type: ManagedFigureTypography): number {
+  const traces = names.map((name) => ({ name: wrapPlotlyLabel(name, DEFAULT_LABEL_WIDTH) }))
+  return topLegendMargin(traces, Math.max(76, 50 + traces.length * 6), type)
 }
 
 /**
@@ -643,7 +670,7 @@ function profileStack(
   const traces = segments.flatMap((segment, index) => {
     const rows = bySegment.get(segment)
     if (!rows) return []
-    const segmentLabel = field === 'duration_seconds' ? `${segment} s` : segment
+    const segmentLabel = segmentLegendName(field, segment)
     return [barTrace({
       name: wrapPlotlyLabel(segmentLabel, DEFAULT_LABEL_WIDTH),
       style: segmentSeriesStyle(input.paletteId, field, segment), rows,
@@ -662,9 +689,12 @@ function profileStack(
     ? { ticksuffix: '%', range: [0, 100], showgrid: false, zeroline: false }
     : { tickformat: '~s', showgrid: false, zeroline: false }
   // A horizontal legend sits above the plot and wraps entry by entry, so its band
-  // is reserved from the wrapped lines at the selected typography.
-  const legendMinimum = Math.max(76, 50 + traces.length * 6)
-  const topMargin = horizontal ? topLegendMargin(traces, legendMinimum, type) : 48
+  // is reserved from the wrapped lines at the selected typography. Both the drawn
+  // band and the overflow report come from the one band policy.
+  const legendBand = horizontal
+    ? horizontalLegendBand(segments.filter((segment) => bySegment.has(segment)).map((segment) => segmentLegendName(field, segment)), type)
+    : null
+  const topMargin = legendBand ?? 48
   const compiled = figure(chart, traces, {
     height: horizontal
       // The reserved band is real space: the height grows with it, so the plot
@@ -684,7 +714,7 @@ function profileStack(
   // At the technical ceiling the legend is reported as an explicit typed limit,
   // never silently clipped or scrolled. The reservation itself stays clamped.
   return horizontal
-    ? withLegendLimit(compiled, traces, pairTopBand(input, legendMinimum), type, 'top')
+    ? withLegendLimit(compiled, traces, pairTopBand(input, legendBand ?? 76), type, 'top')
     : withLegendLimit(compiled, traces, 400, type, 'right')
 }
 

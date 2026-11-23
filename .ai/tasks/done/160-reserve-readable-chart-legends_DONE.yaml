@@ -537,3 +537,79 @@ repair_20261124:
       gutter, the usable bar area and the Av rail; the desktop pairs' zero row drift;
       full legends at both typography profiles and the affected PNG/PDF artifacts.
       Logical-pixel frame assertions are explicitly not visual acceptance.
+  validator_fixups:
+    date: '2026-11-24'
+    source: .ai/tmp/validation-156-165.md (P-11, §7; recheck note §5 "160's research note understates a copy")
+    finding: >-
+      managedDashboardPairFrames.ts::ownTopBand re-implemented the figure's legend
+      policy instead of sharing it: it copied DEFAULT_LABEL_WIDTH = 25, the
+      `.join('<br>')` wrap, the `segment-* s` suffix rule and the
+      `max(76, 50 + entries*6)` floor. The research note called this "the same
+      algorithm", which understated a copy that would drift on either side's change.
+    unified:
+      policy_name: managedChartV2Figure.ts::horizontalLegendBand
+      policy_shape: |
+        horizontalLegendBand(names, type) = topLegendMargin(
+          names.map((name) => ({ name: wrapPlotlyLabel(name, DEFAULT_LABEL_WIDTH) })),
+          max(76, 50 + names.length * 6),
+          type,
+        )
+      single_owner: >-
+        The complete horizontal-legend band policy now exists once, in
+        managedChartV2Figure.ts, and both consumers call it: `profileStack` (the
+        figure's drawn margin.t, height growth and overflow report) and
+        `managedDashboardPairFrames.ts::ownTopBand` (the pair's shared topBand).
+        `ownTopBand` retains no arithmetic of its own.
+      shared_name_rule: >-
+        The `segment-* s` suffix became one exported owner,
+        managedChartV2Figure.ts::segmentLegendName(segmentField, segment); the
+        figure and the pair both use it, so drawn names and reserved names cannot
+        disagree. No new module or abstraction was added and no signature was
+        widened beyond these two exports.
+      unchanged: >-
+        wrapPlotlyLabel, topLegendMargin, DEFAULT_LABEL_WIDTH, the 25-character
+        wrap, the 1.9 em pitch, LEGEND_BASE_HEIGHT_PX/2, MAX_LEGEND_HEIGHT_PX and
+        the entry-count floor are all untouched; only the call shape moved.
+    behaviour_preserved: |
+      No existing 160 expectation changed. The commit touches no expect() in
+      managedChartPairFrame.test.ts or ManagedChartRenderer.test.tsx, and the only
+      managedChartConversion.test.ts change is the addition of one new test. Because
+      the extracted policy is arithmetically identical, every prior value is
+      unchanged:
+        - pair-frame unit: 'paired chart frame (task 160 repair)' -> 7/7 pass
+        - conversion 'bounded content-aware legends ...' -> 17/17 pass
+          (incl. 'reserves the shared top band from the legend content, not the
+          group count' and 'derives the paired frame from the real slot width ...')
+        - renderer pair cases -> pass (2/2)
+        - view 'paired structure geometry' -> pass
+    new_test:
+      file: frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts
+      name: >-
+        reserves exactly the band the figure draws, at every slot width, for the
+        same legend entries
+      rationale: >-
+        The pre-existing case pinned one point and recomputed the policy locally,
+        so it could not detect a drifted copy. The new case is a table over two
+        scenarios (a duration stack whose names carry the ` s` unit, and a share
+        stack with six long segment names) x five real slot widths (960, 620, 420,
+        320, 240) asserting the pair's shared topBand DEEP-EQUALS the
+        convertManagedChart margin.t for that same segment_order. It is a behaviour
+        assertion, not a spy on internals.
+      drift_witness: >-
+        Injecting `+ 7` into ownTopBand (or changing the owner's wrap width) makes
+        this case fail; without drift it passes. It also passed on the pre-fix copy
+        by construction (the copy was arithmetically identical), so it is presented
+        as a drift guard, not as a pre-fix failure replay.
+    gates:
+      tests: >-
+        cd frontend; npx vitest run src/features/dashboards -> 44 files passed,
+        962 tests passed.
+      lint: '.\Makefile.ps1 fe-lint -> eslint . -> clean.'
+      build: 'npm run build -> tsc -b && vite build -> built (only the pre-existing >500 kB chunk notice).'
+    concurrent_work: >-
+      163's files (managedScatterLabels.ts, managedChartV2Figure.ts,
+      managedChartConversion.test.ts, ManagedChartRenderer.test.tsx) and
+      model/managedDashboardPdfPlan.test.ts were dirty in the shared tree while this
+      fixup ran. Only the hunks this commit owns were staged; no peer edit was
+      reverted, stashed or staged, and no failure attributable to that in-flight
+      work appeared in the gate runs.

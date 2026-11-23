@@ -13,12 +13,11 @@
 import type { PackageLayoutDefinition } from '../../../../shared/types/api.types'
 import {
   resolvePairFrame,
-  wrapPairLabel,
   type PairFrame,
   type PairFrameChart,
 } from '../charts/managedChartPairFrame'
 import { MANAGED_SCREEN_FIGURE_TYPE, type ManagedFigureTypography } from '../charts/managedChartFigureType'
-import { topLegendMargin } from '../charts/managedChartV2Figure'
+import { horizontalLegendBand, segmentLegendName } from '../charts/managedChartV2Figure'
 
 /** One resolved row the view holds: the chart result plus the response it came from. */
 export interface PairFrameChartSource {
@@ -52,25 +51,19 @@ export interface PairFrameChartSource {
 export const DEFAULT_PAIR_SLOT_WIDTH_PX = 620
 
 /**
- * The declared series-label wrap the figure's legend uses (task 038's approved 25).
+ * The reserved top band a chart's own legend needs, from its real legend entries.
  *
- * The figure wraps every legend entry at this width, so a band reserved from the
- * unwrapped names would be under-reserved. The frame reuses the same wrap through
- * {@link wrapPairLabel}, which is the same algorithm.
+ * A horizontal stack's legend has one entry per series, named from the segment,
+ * so the band is reserved from those names — never the group count (which says
+ * nothing about how many legend rows the chart draws). The names and the band are
+ * both produced by the figure's own owners ({@link segmentLegendName},
+ * {@link horizontalLegendBand}), so the pair reserves exactly what the figure
+ * draws and no legend arithmetic is duplicated here (task 160 validator P-11).
  */
-const DEFAULT_LABEL_WIDTH = 25
-
-/** The reserved top band a chart's own legend needs, from its real legend entries. */
 function ownTopBand(source: PairFrameChartSource, type: ManagedFigureTypography): number {
-  // A horizontal stack's legend has one entry per series, named from the segment,
-  // so the band is reserved from those names — never the group count (which says
-  // nothing about how many legend rows the chart draws). Each name wraps exactly
-  // as the figure's legend wraps it, so the reserved band is the drawn one.
-  const traces = (source.result.segment_order ?? []).map((segment) => {
-    const label = source.definition?.segment_field === 'duration_seconds' ? `${segment} s` : segment
-    return { name: wrapPairLabel(label, DEFAULT_LABEL_WIDTH).join('<br>') }
-  })
-  return topLegendMargin(traces, Math.max(76, 50 + traces.length * 6), type)
+  const field = source.definition?.segment_field ?? ''
+  const names = (source.result.segment_order ?? []).map((segment) => segmentLegendName(field, segment))
+  return horizontalLegendBand(names, type)
 }
 
 /**
