@@ -121,6 +121,30 @@ export interface ManagedExportBudget {
   encodedBytesRetained: number
 }
 
+/** One image a document holds decoded, at its own logical size. */
+export interface ManagedExportImageSize {
+  readonly width: number
+  readonly height: number
+}
+
+/**
+ * The budget facts of a document whose images have their own sizes.
+ *
+ * This is the exact same arithmetic as {@link ManagedExportBudget}, with one
+ * entry per decoded image instead of one `width x height x count` envelope: a
+ * document's charts do not share a height, so each is priced individually.
+ */
+export interface ManagedExportImageBudget {
+  /** One entry per decoded image, in the order they are held. */
+  readonly images: readonly ManagedExportImageSize[]
+  /** Captured metadata bytes. */
+  readonly metadataBytes: number
+  /** The planned page count, when the caller knows it. */
+  pageCount?: number
+  /** Encoded bytes the caller keeps alive for the job's lifetime. */
+  readonly encodedBytesRetained: number
+}
+
 /**
  * Peak working buffer of one job, in bytes.
  *
@@ -129,21 +153,35 @@ export interface ManagedExportBudget {
  * retained bytes and the final document plus metadata are buffered. Exceeding
  * {@link MANAGED_EXPORT_LIMITS.maxWorkingBufferBytes} refuses a job before it
  * allocates anything.
+ *
+ * A uniform envelope and a list of real per-image sizes are the same formula:
+ * `4 * summedPixels` decoded RGBA, `summedPixels` retained data URLs, and
+ * `largestPixels` for the one image being encoded. A uniform budget is simply
+ * every image at the same size, so its legacy result is reproduced term for
+ * term — admission (`preflightManagedExport`, `admit`) never moves by a byte.
+ * Pricing the encoding workspace over the document instead of its largest image
+ * (task 165's pre-repair planner formula) under-charges every real document.
  */
-export function estimateManagedExportWorkingBytes(budget: ManagedExportBudget): number {
-  const perImage = budget.width * budget.height * MANAGED_EXPORT_LIMITS.imageScale ** 2
+export function estimateManagedExportWorkingBytes(budget: ManagedExportBudget): number
+export function estimateManagedExportWorkingBytes(budget: ManagedExportImageBudget): number
+export function estimateManagedExportWorkingBytes(
+  budget: ManagedExportBudget | ManagedExportImageBudget,
+): number {
+  const scale = MANAGED_EXPORT_LIMITS.imageScale ** 2
+  if ('images' in budget) {
+    let summed = 0
+    let largest = 0
+    for (const image of budget.images) {
+      const pixels = image.width * image.height * scale
+      summed += pixels
+      if (pixels > largest) largest = pixels
+    }
+    return summed * 4 + summed + largest + budget.encodedBytesRetained
+      + MANAGED_EXPORT_LIMITS.maxPdfBytes + budget.metadataBytes
+  }
+  const perImage = budget.width * budget.height * scale
   const rgbaBytes = perImage * budget.imageCount * 4
   const dataUrlBytes = perImage * budget.imageCount
   return rgbaBytes + dataUrlBytes + perImage + budget.encodedBytesRetained
     + MANAGED_EXPORT_LIMITS.maxPdfBytes + budget.metadataBytes
 }
-
-/**
- * The working-buffer estimate for a document whose images have their own heights.
- *
- * The shared single-image estimator prices one `width x height` image plus the
- * document overhead; a document's charts do not share a height, so each image is
- * priced individually and the overhead is added once — the same arithmetic as
- * {@link estimateManagedExportWorkingBytes}, without pretending the sum of
- * heights is a single image.
- */

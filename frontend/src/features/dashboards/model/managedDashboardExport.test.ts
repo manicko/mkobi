@@ -23,6 +23,7 @@ import {
   MANAGED_EXPORT_LIMITS,
   captureManagedExportSnapshot as reexportedCapture,
   createManagedExportCommands,
+  estimateManagedExportWorkingBytes,
   managedExportFilenameStem,
   type ManagedExportArtifact,
   type ManagedExportBudgetOverrides,
@@ -725,6 +726,38 @@ describe('budget preflight — refusal happens before allocation', { timeout: SU
     const commands = createManagedExportCommands(h.ports)
     const budget: ManagedExportBudgetOverrides = { encodedBytesRetained: MANAGED_EXPORT_LIMITS.maxWorkingBufferBytes }
     expectRefusalBeforeRender(await commands.exportManagedDashboardPdf(pdfInput({ budget })), 'buffer_limit', h)
+  })
+
+  it('prices real per-image sizes from the one shared estimator, before any render', async () => {
+    // Task 165 repair: the per-image branch of the estimator is the same row the
+    // planner consumes. A document of four 1800x1300 charts plus the caller's
+    // retained bytes crosses 384 MiB while every other bound still holds, so the
+    // command refuses before a renderer is called.
+    const h = harness()
+    const commands = createManagedExportCommands(h.ports)
+    const images = Array.from({ length: 4 }, () => ({ width: 1800, height: 1300 }))
+    const summedPixels = images.reduce(
+      (total, image) => total + image.width * image.height * MANAGED_EXPORT_LIMITS.imageScale ** 2, 0,
+    )
+    // Inside the 48M job cap, so the buffer row is the one that binds.
+    expect(summedPixels).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob)
+    const withoutRetained = estimateManagedExportWorkingBytes({
+      images, metadataBytes: 0, encodedBytesRetained: 0,
+    })
+    expect(withoutRetained).toBeLessThanOrEqual(MANAGED_EXPORT_LIMITS.maxWorkingBufferBytes)
+    // The estimator itself, not a copied total, tells the caller how much
+    // retention crosses the ceiling.
+    const retained = MANAGED_EXPORT_LIMITS.maxWorkingBufferBytes - withoutRetained + 1
+    expect(estimateManagedExportWorkingBytes({ images, metadataBytes: 0, encodedBytesRetained: retained }))
+      .toBeGreaterThan(MANAGED_EXPORT_LIMITS.maxWorkingBufferBytes)
+    expectRefusalBeforeRender(
+      await commands.exportManagedDashboardPdf(pdfInput({
+        viewport: { width: 1800, height: 1300 },
+        budget: { encodedBytesRetained: retained },
+      })),
+      'buffer_limit',
+      h,
+    )
   })
 
   it('refuses a render result above the per-image encoded limit and releases no bytes', async () => {

@@ -210,25 +210,28 @@ function constraintOf(
 }
 
 /**
- * The peak working buffer for a document of per-chart heights, in bytes.
+ * The peak working buffer for a document of per-chart sizes, in bytes.
  *
- * The shared estimator prices one decoded image at `width x height` and adds a
- * fixed document/metadata overhead plus one image being encoded. A document's
- * images have their own heights, so each is priced individually and the overhead
- * is added once — the same arithmetic as `estimateManagedExportWorkingBytes`,
- * without pretending the sum of heights is a single image.
+ * One estimator prices the job: the shared {@link estimateManagedExportWorkingBytes}
+ * over each chart's own `width`/`height` — decoded RGBA and retained data URLs
+ * over the summed pixels, one encoding workspace for the LARGEST image, and the
+ * document/retained-byte/metadata overhead once. The pre-repair private formula
+ * (`overhead + images * 5`) charged that workspace over the whole document and
+ * under-priced every real chart (task 165 repair).
  */
-function estimateBuffer(width: number, heights: readonly number[], metadataBytes: number, pages: number): number {
-  const overhead = estimateManagedExportWorkingBytes({
-    width, height: 1, imageCount: 0, metadataBytes, pageCount: pages, encodedBytesRetained: 0,
-  })
-  const images = heights.reduce((total, height) => total + width * height * MANAGED_EXPORT_LIMITS.imageScale ** 2, 0)
-  return overhead + images * 5
+function estimateBuffer(
+  images: readonly { readonly width: number; readonly height: number }[],
+  metadataBytes: number,
+): number {
+  return estimateManagedExportWorkingBytes({ images, metadataBytes, encodedBytesRetained: 0 })
 }
 
 /** Whether the working-buffer estimate exceeds the unchanged 384 MiB ceiling. */
-function exceedsBuffer(width: number, heights: readonly number[], metadataBytes: number, pages: number): boolean {
-  return estimateBuffer(width, heights, metadataBytes, pages) > MANAGED_EXPORT_LIMITS.maxWorkingBufferBytes
+function exceedsBuffer(
+  images: readonly { readonly width: number; readonly height: number }[],
+  metadataBytes: number,
+): boolean {
+  return estimateBuffer(images, metadataBytes) > MANAGED_EXPORT_LIMITS.maxWorkingBufferBytes
 }
 
 /** One measured attempt at a candidate width. */
@@ -265,14 +268,17 @@ function attemptAt(input: {
   const heights = charts.map((chart) => chart.height)
   const totalLogicalHeight = heights.reduce((total, height) => total + height, 0)
   const cumulativeDecodedPixels = input.width * totalLogicalHeight * MANAGED_EXPORT_LIMITS.imageScale ** 2
-  const workingBytes = estimateBuffer(input.width, heights, input.metadataBytes, input.pages)
+  // Every chart in an attempt shares this candidate width, so the job is priced
+  // from its real per-chart sizes rather than a uniform envelope.
+  const images = charts.map((chart) => ({ width: input.width, height: chart.height }))
+  const workingBytes = estimateBuffer(images, input.metadataBytes)
   // Readability first: a candidate whose labels do not fit or whose printed text
   // falls below the 9 pt floor is rejected whatever its resource headroom (F-2).
   const readability: ManagedRenderPlanConstraint | null = recompiled === undefined
     ? null
     : !recompiled.labelsFit ? 'labels_incomplete' : !recompiled.pdfFloorOk ? 'pdf_floor' : null
   const hard = readability ?? constraintOf(input.width, heights, input.metadataBytes, input.pages)
-  const constraint = hard ?? (exceedsBuffer(input.width, heights, input.metadataBytes, input.pages) ? 'buffer' : null)
+  const constraint = hard ?? (exceedsBuffer(images, input.metadataBytes) ? 'buffer' : null)
   return { width: input.width, charts, heights, totalLogicalHeight, cumulativeDecodedPixels, workingBytes, constraint }
 }
 /** The typed job refusal a plan constraint maps to; keeps one vocabulary. */
@@ -417,7 +423,7 @@ export function planManagedExportRender(input: ManagedRenderPlanInput): ManagedR
   // needs a valid width and the metadata/page/buffer checks; its summed height is
   // legitimately 0 and never divides.
   const empty = constraintOf(defaultWidth, [], metadataBytes, pages)
-    ?? (exceedsBuffer(defaultWidth, [], metadataBytes, pages) ? 'buffer' : null)
+    ?? (exceedsBuffer([], metadataBytes) ? 'buffer' : null)
   if (empty !== null) {
     return refused(attemptAt({ ...attemptArgs, charts: [], width: defaultWidth }), 1, empty, predicates)
   }

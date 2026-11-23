@@ -2,7 +2,7 @@ id: '165'
 title: Plan readable content export geometry within existing job budgets
 roadmap_milestone: DV2-4
 executor: DeepSeek V4.1 Flash
-status: done
+status: pending
 priority: high
 depends_on: ['160', '162', '163']
 source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
@@ -413,3 +413,109 @@ repair_evidence:
     - original image/job/memory/9 pt bounds (max width 1920, height 2400, scale 2, 16M/48M px, 12/48/64 MiB, 256 KiB metadata, 384 MiB buffer, 24 pages)
     - fixed/omitted-policy callers unchanged (no recompilation, no witness required)
     - refusal occurs before any renderer allocation
+
+codex_recheck_20261123:
+  date: '2026-11-23'
+  revision: df028947
+  report: .ai/plans/codex/61-dashboard-design-repair-recheck.md
+  verifier: Codex
+  verdict: reopened
+  failed_criteria:
+  - 'For one 1600x1000 chart, the plan reports 99115264 bytes while the existing shared estimator reports 105508864:
+    6393600 bytes of encoding workspace are omitted.'
+  revision_instructions:
+  - 'Use one shared heterogeneous-image working-buffer estimator in the existing policy leaf: RGBA plus retained
+    data URLs over actual summed image pixels, encoding workspace for the largest single image, and document/retained-byte/metadata
+    overhead once.'
+  - Use the same estimator in the pure planner and authorize 164 to consume it for actual admission. Keep the
+    original estimator API compatible; a one-chart plan must equal its existing model exactly. Keep every repaired
+    empty/status constraint, detached deep freezing, readability requirement, finite width search and dependency
+    separation. No limit change.
+  required_evidence:
+  - Assert one-chart equality with the existing estimator, differing-height/per-image accounting, empty/status
+    overhead, retained bytes and refusal before render when actual budgets fail. Tests must not restate the
+    defective width-by-one formula.
+  - After 160/162/163 are repaired, Codex reevaluates real compiler output and complete-label/page-fit evidence
+    before accepting 165 and unblocking 164.
+  implementation_owner: DeepSeek V4.1 Flash
+  verification_owner: Codex
+  authorized_companion_files:
+  - frontend/src/features/dashboards/model/managedExportGeometryPolicy.ts
+  - frontend/src/features/dashboards/model/managedDashboardExport.ts (shared estimator consumption only; coordinate
+    with 164)
+repair_20261124:
+  date: '2026-11-24'
+  executor: DeepSeek V4.1 Flash
+  authority: .ai/plans/58-dashboard-design-v2-repair.md (165 block) + .ai/tmp/audit-156-165.md (§5 BLOCKER-2 165) + codex/61 §165
+  baseline_revision: 4c5892f4
+  finding: >-
+    The planner's private `estimateBuffer` (`overhead + images * 5`) charged the
+    one-image encoding workspace over the whole document (plus a stray `4 * width`)
+    instead of over the LARGEST image, so a 1600x1000 one-chart plan reported
+    99,115,264 B while the shared model reports 105,508,864 B (gap 6,393,600 B).
+    Verified from code arithmetic before editing; no repair existed at baseline.
+  fix: >-
+    One shared heterogeneous-image estimator in the existing dependency-free policy
+    leaf. `estimateManagedExportWorkingBytes` gains an additive overload taking
+    `{ images: readonly {width,height}[] }` and computes
+    `4*summedPixels + summedPixels + largestPixels + encodedBytesRetained + maxPdfBytes + metadataBytes`
+    once. The legacy `width x height x count` branch is unchanged term for term, so
+    `preflightManagedExport`/`admit` are byte-identical. The planner deletes its
+    private formula and calls the shared function over the plan's real per-chart
+    `{ width: attempt.width, height: chart.height }`, inheriting the same correction
+    in `workingBytes`, the refusal evidence and the empty/status gate (now
+    width-independent). No new module, no import added to the leaf (repair.test.ts
+    pin preserved), no limit/scale/typography change, `pageCount` untouched.
+    164's `pdfPlacedLabelPtForSlot` / 22 pt constant / `managedDashboardPdfPlan.ts`
+    were not touched.
+  failing_then_passing:
+    pre_fix_file_set: >-
+      New: model/managedExportGeometryPolicy.test.ts (5 cases) and
+      model/managedExportRenderPlan.estimator.test.ts (5 cases); plus one case added
+      to model/managedDashboardExport.test.ts.
+    pre_fix_result: >-
+      Run against the unchanged HEAD copies of the two source files:
+      10 failed | 45 passed (managedGeometryPolicy 5/5 failed; estimator 4/5 failed;
+      export 1/1 failed). The estimator suite's shared-invariant case passed before
+      and after because both `admit` and `preflightManagedExport` already used the
+      legacy shape.
+    post_fix_result: >-
+      Focused model suite: 15 files, 253 tests, 251 passed, 2 failed — the two
+      pre-existing 22 pt assertions in managedDashboardExport.onePlan.test.ts
+      ('expected 12.75 to be 22' and 'expected 12.75 to be greater than or equal to
+      18'), byte-identical to the baseline and owned by 164.
+    asserted_formula: >-
+      One-chart plan equality with the existing estimator (1600x1000 = 105,508,864 B
+      via the estimator and the plan, no literal); heterogeneous 400/800/200 at 1600
+      must equal the per-image sum and be strictly below the max-height x count
+      surrogate; empty document identical at 1600 and 1800 and equal to `maxPdfBytes`;
+      retained/metadata bytes added exactly once; buffer refusal before any render.
+      No test restates `overhead + images*5`, `4 * width`, or `width * (height - 1)`.
+  reachability_note: >-
+    The planner alone cannot reach the 384 MiB row: under the unchanged 48M job-pixel
+    cap the largest document costs at most 12M*5 + 16,777,216 + maxPdfBytes +
+    metadata ≈ 137.4 MiB. The refusal-before-render case therefore drives the public
+    command (shared estimator + retained bytes); the planner-level cases pin the
+    estimate and its evidence instead.
+  checks:
+    - command: cd frontend; npx vitest run src/features/dashboards/model
+      status: passed-with-known-164-failures
+      detail: 253 tests, 251 passed; only the two pre-existing 22 pt assertions remain.
+    - command: cd frontend; npx eslint <5 changed model files>
+      status: passed
+      detail: exit 0. The repo-wide fe-lint reports one error in
+        ui/managed/ManagedDashboardView.tsx (unused 'card'), an uncommitted edit owned
+        by the parallel 160/156 work, not part of this task.
+    - command: cd frontend; npm run build
+      status: passed
+      detail: tsc -b && vite build -> built in 5.14 s.
+  risks_for_codex:
+    - >-
+      The planner still prices `encodedBytesRetained: 0` because `ManagedRenderPlanInput`
+      has no retained-bytes field; 164 is authorized to pass the real value when it
+      consumes the shared estimator for admission. Production `metadataBytes` in the
+      planner also remains the caller's/default 0.
+    - >-
+      The plan's buffer row is now strictly more conservative (correctly so); a plan
+      that fitted the defectively low estimate near 384 MiB may now be refused. The
+      real captured document is far below both, so no shipped plan flips.
