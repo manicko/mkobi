@@ -106,7 +106,6 @@ import {
   MANAGED_EXPORT_LIMITS,
   estimateManagedExportWorkingBytes,
   figureTypeFor,
-  pdfPlacedLabelPtForSlot,
 } from './managedExportGeometryPolicy'
 
 /** Wall-clock deadlines in milliseconds. */
@@ -649,6 +648,21 @@ export function managedExportViewportOf(plan: ManagedRenderPlan): ManagedExportV
 }
 
 /**
+ * The printed size, in points, of the text a figure drawn with `typography`
+ * actually contains (task 164 repair).
+ *
+ * This is the one derivation candidate fit, preflight and the encoder share: the
+ * figure's own smallest drawn font in CSS pixels, converted at 96 CSS px per inch.
+ * The pre-repair export substituted an invented pair-slot constant (22 pt) here,
+ * so the planner measured text that was never drawn. The page planner scales the
+ * image into its slot and checks the 9 pt floor against this value, so a pair that
+ * cannot keep its real text readable is now split, never claimed readable.
+ */
+function printedLabelPt(typography: ManagedFigureTypography): number {
+  return managedFigureSmallestTextPx(typography) * CAPTION_CSS_PX_TO_PT
+}
+
+/**
  * Convert one declared position into the figure the renderer receives.
  *
  * Every figure uses the palette frozen for the job and the palette is never
@@ -1148,10 +1162,10 @@ function pdfPagePlanFits(
       // the placed ratio from it, not from a profile constant.
       width: chart.width ?? width,
       height: chart.height,
-      // The natural printed size the export guarantees for the worst page slot.
-      labelPt: figureType === MANAGED_PDF_FIGURE_TYPE
-        ? pdfPlacedLabelPtForSlot()
-        : managedFigureSmallestTextPx(figureType) * CAPTION_CSS_PX_TO_PT,
+      // The natural printed size is the text the figure actually draws
+      // (17 px = 12.75 pt), never the deleted pair-safe 22 pt constant, so this
+      // preflight and the encoder's placement measure the same value.
+      labelPt: printedLabelPt(figureType),
     }
   }
   const plan = planManagedPdfPages({
@@ -1168,18 +1182,15 @@ function pdfPagePlanFits(
  * The per-chart logical geometry a plan carries, for the PDF placement.
  *
  * The chart geometry is the accepted plan's own per-chart width/height, and the
- * natural label size is the ACTUAL figure text (`managedFigureSmallestTextPx` of
- * the compiled profile), not a global pair-slot constant (validator F-164-2), so
- * the planner measures what was drawn.
+ * natural label size is the text the figure ACTUALLY draws (`printedLabelPt` of
+ * the compiled profile) — the same value candidate fit and preflight used, so the
+ * encoder executes the plan rather than re-deriving a substitute.
  */
 function plannedChartGeometry(planned: ManagedRenderPlan) {
   return Object.fromEntries(planned.charts.map((chart) => [chart.chartId, {
     width: chart.width,
     height: chart.height,
-    // The figure's own smallest visible text at natural size (validator F-164-2):
-    // the real per-chart value, so the planner measures what was drawn rather than
-    // substituting one global pair-slot constant.
-    labelPt: managedFigureSmallestTextPx(chart.typography) * CAPTION_CSS_PX_TO_PT,
+    labelPt: printedLabelPt(chart.typography),
   }]))
 }
 
@@ -1192,10 +1203,11 @@ function chartViewport(context: JobContext, chartId: string): ManagedExportViewp
  * Validate admission for one job before any allocation.
  *
  * In content mode the accepted plan's own per-chart widths and heights are what
- * is admitted (task 164 repair): summing each chart's real decoded pixels and
- * pricing the buffer over the actual images, instead of the pre-repair
- * `(tallest height x image count)` surrogate, which over- or under-priced the job
- * and disagreed with the plan that every render and the encoder consume.
+ * is admitted: each chart's real decoded pixels are summed, and the working
+ * buffer is priced by the shared per-image estimator (task 165's leaf) over those
+ * exact sizes — never by a widest x tallest x count envelope, which charged every
+ * chart the largest one's cost and disagreed with the plan every render and the
+ * encoder consume.
  */
 function admit(plan: JobPlan, input: ManagedExportControlInput, snapshot: ManagedExportSnapshotV1, planned?: ManagedRenderPlan): ManagedExportJobRefusal | null {
   const metadataBytes = new TextEncoder().encode(snapshot.serialized).byteLength
@@ -1203,8 +1215,6 @@ function admit(plan: JobPlan, input: ManagedExportControlInput, snapshot: Manage
   if (planned) {
     const images = planned.charts.map((chart) => ({ width: chart.width, height: chart.height }))
     const cumulativePixels = images.reduce((total, image) => total + image.width * image.height * MANAGED_EXPORT_LIMITS.imageScale ** 2, 0)
-    const tallest = images.reduce((max, image) => Math.max(max, image.height), 0)
-    const widest = images.reduce((max, image) => Math.max(max, image.width), 0)
     // Per-image bounds use each chart's real size; the cumulative rows use the sum.
     for (const image of images) {
       if (!Number.isInteger(image.width) || !Number.isInteger(image.height) || image.width < 1 || image.height < 1) {
@@ -1219,11 +1229,7 @@ function admit(plan: JobPlan, input: ManagedExportControlInput, snapshot: Manage
     }
     if (cumulativePixels > MANAGED_EXPORT_LIMITS.maxDecodedPixelsPerJob) return jobRefusal('pixel_limit')
     const workingBytes = estimateManagedExportWorkingBytes({
-      // The estimator prices one envelope image x count; pricing the widest and
-      // tallest real image keeps it a per-chart cost rather than a uniform guess.
-      width: widest,
-      height: tallest,
-      imageCount: images.length || imageCount,
+      images,
       metadataBytes,
       pageCount: input.budget?.pageCount,
       encodedBytesRetained: input.budget?.encodedBytesRetained ?? 0,

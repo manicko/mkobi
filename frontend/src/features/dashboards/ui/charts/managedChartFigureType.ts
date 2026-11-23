@@ -42,8 +42,10 @@ export const MANAGED_SCREEN_FIGURE_TYPE: ManagedFigureTypography = Object.freeze
  * are raised to the same size.
  *
  * A two-chart row shares the page height, so a placed pair keeps only ~0.559 of
- * its natural size; the export raises the printed size for a pair slot rather
- * than shrinking the shared profile (task 164 repair).
+ * its natural size and this profile's own 17 px reads at ~7.1 pt there. The
+ * profile stays exactly as drawn: the export reports this real printed size to
+ * the page planner, which splits a pair that cannot keep the 9 pt floor rather
+ * than substituting a larger, never-drawn size (task 164 repair).
  */
 export const MANAGED_PDF_FIGURE_TYPE: ManagedFigureTypography = Object.freeze({ axisPx: 17, labelPx: 17 })
 

@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { beginAuthenticatedSession, getAuthenticatedSessionAuthority } from '../../../shared/auth/tokenStore'
 import {
+  MANAGED_EXPORT_LIMITS,
   createManagedExportCommands,
+  estimateManagedExportWorkingBytes,
   type ManagedExportArtifact,
   type ManagedExportCommandResult,
   type ManagedExportControlInput,
@@ -11,8 +13,18 @@ import {
   type ManagedExportPorts,
 } from './managedDashboardExport'
 import { captureManagedExportSnapshot } from './managedDashboardExportSnapshot'
-import { planManagedPdfPages } from './managedDashboardPdfPlan'
+import {
+  CAPTION_CSS_PX_TO_PT,
+  MANAGED_PDF_LABEL_FLOOR_PT,
+  MANAGED_PDF_PAIR_SLOT_RATIO,
+} from './managedExportGeometryPolicy'
+import {
+  MANAGED_PDF_PLAN_SOURCE_WIDTH_PX,
+  MANAGED_PDF_TYPE,
+  planManagedPdfPages,
+} from './managedDashboardPdfPlan'
 import { captureInput, marketVolume, wideCaptureInput } from '../../../test/managedExportFixture'
+import type { ManagedChartFigure } from '../ui/charts/managedChartConversion'
 
 /**
  * Task 164 repair — the four findings the Codex batch review reopened.
@@ -152,6 +164,57 @@ function refusal(result: ManagedExportCommandResult): ManagedExportJobRefusal {
   return result
 }
 
+/**
+ * The drawn-font fields of one Plotly trace. Declared structurally because the
+ * Plotly trace union does not expose `insidetextfont`/`outsidetextfont`/`marker`
+ * uniformly; this is a read-only inspection of the artifact, not a contract.
+ */
+interface TracedFonts {
+  textfont?: { font?: { size?: number } }
+  insidetextfont?: { font?: { size?: number } }
+  outsidetextfont?: { font?: { size?: number } }
+  marker?: { font?: { size?: number } }
+}
+
+/**
+ * Every font size a rendered figure actually draws, measured on the artifact
+ * itself — never restated from a constant.
+ *
+ * Reads the trace text fonts, the data-label font, the layout font, the legend
+ * font and both axes' tick/title fonts. Plotly's `uniformtext.minsize` is the
+ * threshold below which a label is HIDDEN, not a drawn size, so it is not read.
+ */
+function drawnFontSizes(figure: ManagedChartFigure): number[] {
+  const sizes: number[] = []
+  const read = (value: { font?: { size?: number } } | undefined): void => {
+    const size = value?.font?.size
+    if (typeof size === 'number') sizes.push(size)
+  }
+  for (const trace of figure.data as readonly TracedFonts[]) {
+    read(trace.textfont)
+    read(trace.insidetextfont)
+    read(trace.outsidetextfont)
+    read(trace.marker)
+  }
+  const { layout } = figure
+  read(layout)
+  read(layout.legend)
+  for (const axis of [layout.xaxis, layout.xaxis2, layout.yaxis, layout.yaxis2]) {
+    // A tick font and an axis title are each the font node itself ({ size }).
+    const tickFont = axis?.tickfont
+    if (typeof tickFont?.size === 'number') sizes.push(tickFont.size)
+    read(axis?.title)
+  }
+  return sizes
+}
+
+/** The smallest text the rendered figure draws, in points at natural size. */
+function drawnLabelPt(figure: ManagedChartFigure): number {
+  const sizes = drawnFontSizes(figure)
+  if (sizes.length === 0) throw new Error('the rendered figure draws no text size')
+  return Math.min(...sizes) * CAPTION_CSS_PX_TO_PT
+}
+
 beforeEach(() => { beginAuthenticatedSession() })
 afterEach(() => { beginAuthenticatedSession() })
 
@@ -213,9 +276,13 @@ describe('task 164 repair — the full PDF is feasible from one plan', () => {
       expect(Object.keys(charts).sort()).toEqual(planned.map((entry) => entry.chartId).sort())
       for (const entry of planned) {
         expect(charts[entry.chartId]).toMatchObject({ width: entry.width, height: entry.height })
-        // The natural printed size is the pair-slot-safe guarantee, and it must
-        // clear the 9 pt floor once the planner scales the figure into its slot.
-        expect(charts[entry.chartId].labelPt).toBeGreaterThanOrEqual(18)
+        // The encoded natural size is the text the renderer ACTUALLY drew, in
+        // points — compared against the figure artifact, not against a constant.
+        // The pre-repair export reported an invented pair-safe 22 pt while the
+        // raster drew 17 px = 12.75 pt.
+        const render = h.renders.find((candidate) => candidate.chartId === entry.chartId)
+        if (!render) throw new Error(`no render for ${entry.chartId}`)
+        expect(charts[entry.chartId].labelPt).toBeCloseTo(drawnLabelPt(render.figure), 6)
       }
       // And the real planner accepts those same measurements for the full document.
       const captured = captureManagedExportSnapshot(wideCaptureInput(), { kind: 'pdf' })
@@ -234,7 +301,7 @@ describe('task 164 repair — the full PDF is feasible from one plan', () => {
     }
   })
 
-  it('carries per-chart typography into the encode request', async () => {
+  it('carries the drawn per-chart typography into the encode request and the page planner', async () => {
     const h = harness()
     const commands = createManagedExportCommands(h.ports)
     const run = commands.exportManagedDashboardPdf(pdfInput({ sizing: 'content' }))
@@ -247,10 +314,12 @@ describe('task 164 repair — the full PDF is feasible from one plan', () => {
     await driveTo(() => h.encodeRequests.length === 1, 'the encoder')
     const charts = h.encodeRequests[0].charts ?? {}
     expect(Object.keys(charts).length).toBeGreaterThan(0)
-    for (const geometry of Object.values(charts)) {
-      // Per-chart geometry carries the natural printed size the export guarantees
-      // for the worst page slot, so the planner measures what was drawn.
-      expect(geometry.labelPt).toBe(22)
+    for (const [chartId, geometry] of Object.entries(charts)) {
+      const render = h.renders.find((candidate) => candidate.chartId === chartId)
+      if (!render) throw new Error(`no render for ${chartId}`)
+      // The natural printed size is the text the renderer actually drew — NOT a
+      // global pair-slot constant: the figure draws 17 px, which is 12.75 pt.
+      expect(geometry.labelPt).toBeCloseTo(drawnLabelPt(render.figure), 6)
       expect(geometry.width).toBeGreaterThan(0)
       expect(geometry.height).toBeGreaterThan(0)
     }
@@ -259,13 +328,12 @@ describe('task 164 repair — the full PDF is feasible from one plan', () => {
   })
 })
 
-describe('task 164 repair — admission prices the plan, not a max-height surrogate', () => {
-  it('admits from the accepted plan heights rather than the tallest chart x count', async () => {
-    // Two very different charts: admitting them at (max height x 2) would overprice
-    // the job; the plan's own per-chart costs must be summed instead.
+describe('task 164 repair — the real printed size decides page splits', () => {
+  it('splits a pair the invented 22 pt floor hid, from the actual drawn size', async () => {
+    // Every relation below is computed from public constants and from the drawn
+    // text of the artifacts — no 22 pt literal is restated.
     const h = harness()
-    const commands = createManagedExportCommands(h.ports)
-    const run = commands.exportManagedDashboardPdf(pdfInput({ sizing: 'content' }))
+    const run = createManagedExportCommands(h.ports).exportManagedDashboardPdf(pdfInput({ sizing: 'content' }))
     for (let index = 0; index < 40; index += 1) {
       await h.flush()
       const pending = h.renderDeferreds.shift()
@@ -273,14 +341,99 @@ describe('task 164 repair — admission prices the plan, not a max-height surrog
       pending.resolve(PNG_URL)
     }
     await driveTo(() => h.encodeRequests.length === 1, 'the encoder')
-    const charts = Object.values(h.encodeRequests[0].charts ?? {})
-    const sumPixels = charts.reduce((total, chart) => total + chart.width * chart.height * 4, 0)
-    const surrogate = Math.max(...charts.map((chart) => chart.height)) * charts.length * charts[0].width * 4
-    // The plan admits the true sum; the test asserts the two differ, so the
-    // surrogate would have produced a different (wrong) decision.
-    expect(sumPixels).not.toBe(surrogate)
     h.encodeDeferreds.forEach((pending) => pending.resolve(PDF_BLOB))
     artifact(await run)
+
+    // The size the raster actually draws, read off the artifact.
+    const drawn = Math.min(...h.renders.map((render) => drawnLabelPt(render.figure)))
+    expect(drawn).toBeLessThan(MANAGED_PDF_TYPE.chartLabelFloorPt * 1.5)
+    // The pair-safe natural size the repair deletes: the value at which the shared
+    // 9 pt floor would clear at the measured pair-slot ratio.
+    const invented = MANAGED_PDF_LABEL_FLOOR_PT / (CAPTION_CSS_PX_TO_PT * MANAGED_PDF_PAIR_SLOT_RATIO)
+    expect(drawn).toBeLessThan(invented)
+
+    // The encoder must execute the drawn size — the value candidate fit and
+    // preflight used — not the invented substitute.
+    const encoded = h.encodeRequests[0].charts ?? {}
+    for (const [chartId, geometry] of Object.entries(encoded)) {
+      const render = h.renders.find((candidate) => candidate.chartId === chartId)
+      if (!render) throw new Error(`no render for ${chartId}`)
+      expect(geometry.labelPt).toBeCloseTo(drawnLabelPt(render.figure), 6)
+      expect(geometry.labelPt).not.toBe(invented)
+    }
+
+    // A taller source of the same reference width is the document the invented
+    // floor was tuned for: its pair slot scales the drawn text below the floor,
+    // while the same geometry labelled with the invented size stays readable.
+    const captured = captureManagedExportSnapshot(pdfInput({ sizing: 'content' }).capture, { kind: 'pdf' })
+    if (!('snapshot' in captured)) throw new Error('fixture capture refused')
+    const planWith = (labelPt: number) => planManagedPdfPages({
+      snapshot: captured.snapshot,
+      binding: pdfInput().capture.binding,
+      charts: Object.fromEntries(captured.snapshot.positions
+        .filter((position) => position.kind === 'chart')
+        .map((position) => [position.chartId, {
+          width: MANAGED_PDF_PLAN_SOURCE_WIDTH_PX, height: PNG_VIEWPORT.height * 2, labelPt,
+        }])),
+      title: 'Отчёт',
+      context: 'Контекст',
+    })
+    const atDrawn = planWith(drawn)
+    expect(atDrawn.ok).toBe(false)
+    if (!atDrawn.ok) expect(atDrawn.reason).toBe('chart_label_floor')
+    expect(planWith(invented).ok).toBe(true)
+  })
+})
+
+describe('task 164 repair — admission prices the plan, not a max-height surrogate', () => {
+  it('admits heterogeneous images at their own sizes through the shared estimator', async () => {
+    const captured = captureManagedExportSnapshot(captureInput(), { kind: 'pdf' })
+    if (!('snapshot' in captured)) throw new Error('fixture capture refused')
+    const metadataBytes = new TextEncoder().encode(captured.snapshot.serialized).byteLength
+    // The command builds the figures, so the real per-chart heights come from the
+    // renders themselves; the widths are the plan's.
+    const h = harness()
+    const run = createManagedExportCommands(h.ports).exportManagedDashboardPdf(pdfInput({ sizing: 'content' }))
+    for (let index = 0; index < 40; index += 1) {
+      await h.flush()
+      const pending = h.renderDeferreds.shift()
+      if (!pending) break
+      pending.resolve(PNG_URL)
+    }
+    await driveTo(() => h.encodeRequests.length === 1, 'the encoder')
+    const images = h.renders.map((render) => ({ width: render.width, height: render.height }))
+    expect(new Set(images.map((image) => image.height)).size).toBeGreaterThan(1)
+
+    const shared = estimateManagedExportWorkingBytes({
+      images, metadataBytes, pageCount: images.length, encodedBytesRetained: 0,
+    })
+    const tallest = images.reduce((max, image) => Math.max(max, image.height), 0)
+    const widest = images.reduce((max, image) => Math.max(max, image.width), 0)
+    const surrogate = estimateManagedExportWorkingBytes({
+      width: widest, height: tallest, imageCount: images.length, metadataBytes, encodedBytesRetained: 0,
+    })
+    // The envelope surrogate charges the widest x tallest for EVERY chart and so
+    // overprices a document whose charts have their own heights; the shared
+    // per-image estimator must be strictly cheaper here.
+    expect(shared).toBeLessThan(surrogate)
+    // And the command's own admission accepted these real sizes: the refused job
+    // below only differs by the retained bytes it declares.
+    expect(images.length).toBeGreaterThan(1)
+    expect(shared).toBeLessThan(MANAGED_EXPORT_LIMITS.maxWorkingBufferBytes - MANAGED_EXPORT_LIMITS.maxPdfBytes)
+
+    h.encodeDeferreds.forEach((pending) => pending.resolve(PDF_BLOB))
+    artifact(await run)
+  })
+
+  it('refuses a job whose real retained bytes cannot fit the working buffer before rendering', async () => {
+    const h = harness()
+    const commands = createManagedExportCommands(h.ports)
+    const result = await commands.exportManagedDashboardPdf(pdfInput({
+      sizing: 'content',
+      budget: { encodedBytesRetained: MANAGED_EXPORT_LIMITS.maxWorkingBufferBytes },
+    }))
+    expect(refusal(result).reason).toBe('buffer_limit')
+    expect(h.renders).toHaveLength(0)
   })
 })
 

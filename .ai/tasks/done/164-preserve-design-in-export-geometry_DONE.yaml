@@ -2,7 +2,7 @@ id: '164'
 title: Preserve design geometry and single titles in PNG and PDF
 roadmap_milestone: DV2-4
 executor: DeepSeek V4.1 Flash
-status: done
+status: pending
 priority: high
 depends_on: ['165']
 source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
@@ -401,3 +401,150 @@ repair_evidence:
       Not claimed. Planning, geometry, typography and admission are proven through the
       public command and the real page planner, but the visual/download gate is
       Codex-owned and remains open until Codex downloads the full PDF.
+
+codex_recheck_20261123:
+  date: '2026-11-23'
+  revision: df028947
+  report: .ai/plans/codex/61-dashboard-design-repair-recheck.md
+  verifier: Codex
+  verdict: reopened
+  failed_criteria:
+  - 'Public command probe: actual figure font 17 px (12.75 pt) but planned/encoded labelPt is 22; the test
+    asserts that invented 22.'
+  - 'The claimed full captured document is wideCaptureInput: ten simple synthetic charts and a placeholder,
+    not the eleven real families. Dense synthetic G11 PNG and full PDF refuse.'
+  - Command memory admission still estimates widest x tallest x count rather than actual image sizes. Existing
+    uncommitted export edits also fail lint with ten errors.
+  revision_instructions:
+  - Preserve and finish the existing working-tree export edit; do not discard it or silently stage unrelated
+    work. Restore lint/type/build before delivery and record committed versus working-tree evidence accurately.
+  - Keep the actual 17 px PDF profile for this repair. Derive natural point size from the real drawn typography
+    (17 px is 12.75 pt), delete the invented pair-safe 22 pt measurement, and use that actual value in candidate
+    fit, preflight and encoding. Do not weaken the 9 pt floor.
+  - Let the real page planner split/refit using actual geometry/typography. The accepted plan, renderer requests
+    and encoder must agree; fail before rendering if no candidate is readable. Preserve content PNG opt-in
+    and fixed-caller compatibility.
+  - Consume 165's shared actual-image buffer estimate, including retained bytes, instead of maximum-height
+    times image count. Preserve all current limits, authority, reservation, deadline, snapshot and title-ownership
+    contracts.
+  - Use a representative true eleven-family resource fixture and complete-label geometry for integration evidence.
+    Keep wideCaptureInput as a documented synthetic stress fixture; do not relabel it as captured real data.
+  required_evidence:
+  - Replace the expect(labelPt).toBe(22) check with an independent comparison against the renderer figure's
+    actual font. Include a case that would pass the invented floor but must split/refuse under actual printed
+    size.
+  - Test heterogeneous buffer admission and exact accepted-plan/render/encoder geometry. Codex consumes real
+    G01/G05/G10/G11 content PNGs and full readable PDF with exact snapshot identity after dependency fixes;
+    synthetic/stubbed ports are not an artifact verdict.
+  implementation_owner: DeepSeek V4.1 Flash
+  verification_owner: Codex
+
+repair_20261124:
+  date: '2026-11-24'
+  executor: DeepSeek V4.1 Flash
+  authority: .ai/plans/codex/61-dashboard-design-repair-recheck.md
+  baseline: 3b56f3df
+  scope: >-
+    Repair the three codex_recheck_20261123 findings on the model/export seam:
+    the invented 22 pt printed size, admission priced by widest x tallest x count,
+    and the stale pair-safe premise. Content PNG opt-in, fixed-caller
+    compatibility, the 9 pt floor, one title per output and every limit are
+    unchanged.
+  findings_repaired:
+    - finding: 'PDF reports 22 pt while the real figure font is 17 px = 12.75 pt; the test asserts the invented 22'
+      status: fixed
+      detail: >-
+        `05934bb4` already made `plannedChartGeometry` report
+        `managedFigureSmallestTextPx(typography) * CAPTION_CSS_PX_TO_PT` (12.75 pt),
+        but the PDF candidate preflight `pdfPagePlanFits` still labelled every
+        geometry with `pdfPlacedLabelPtForSlot()` = 22 pt, so candidate fit and
+        preflight disagreed with the encoder. `pdfPlacedLabelPtForSlot` and its
+        invented-constant doc block are deleted; one `printedLabelPt(typography)`
+        helper now feeds candidate fit (`pdfPagePlanFits`), preflight and the
+        encode request (`plannedChartGeometry`). The tests compare the encoded
+        `labelPt` against the drawn font read back from the rendered figure
+        artifact, never against a restated constant.
+    - finding: 'wideCaptureInput is ten synthetic charts, not the real eleven families'
+      status: not_fixed_out_of_scope
+      detail: >-
+        No real eleven-family resource fixture (captured public-API replay) is
+        present in the repository (only `theissV2Layout.fixture.json` with section
+        titles/labels, no chart content). `wideCaptureInput` is kept and remains
+        documented as a synthetic stress fixture; it is NOT relabelled as captured
+        data. The eleven-family integration evidence stays the Codex browser gate.
+    - finding: 'Command memory admission still estimates widest x tallest x count'
+      status: fixed
+      detail: >-
+        `admit` (content mode) now prices the accepted plan's real per-chart
+        `{width,height}` through the shared `estimateManagedExportWorkingBytes`
+        per-image overload (165's leaf), with the real `TextEncoder` metadata bytes
+        and `input.budget.encodedBytesRetained`; the widest/tallest/count envelope
+        is gone. Fixed/omitted callers keep `preflightManagedExport` byte-for-byte.
+  single_source_of_printed_size: |
+    printedLabelPt(typography) = managedFigureSmallestTextPx(typography) * 0.75
+    (17 px -> 12.75 pt). Consumed by:
+      - candidate fit: pdfPagePlanFits geometry labelPt
+      - preflight: the same geometry the plan is fitted with
+      - encoding: plannedChartGeometry labelPt per chart
+    The released geometry now reports the text the raster draws, and the page
+    planner splits a pair whose drawn text would fall below 9 pt at its slot.
+  tests:
+    file: frontend/src/features/dashboards/model/managedDashboardExport.onePlan.test.ts
+    written_first: true
+    new_or_replaced:
+      - >-
+        "accepts the full captured document through the real page planner before
+        any render": labelPt now equals the drawn figure font (12.75 pt), not a
+        >= 18 floor.
+      - >-
+        "carries the drawn per-chart typography into the encode request and the
+        page planner": replaces expect(labelPt).toBe(22) with an equality against
+        drawnLabelPt(render.figure), read from the artifact.
+      - >-
+        "splits a pair the invented 22 pt floor hid, from the actual drawn size":
+        the encoder must carry 12.75 pt (not 22) and a taller reference-width
+        source must refuse chart_label_floor at the drawn size while the invented
+        size stays readable.
+      - >-
+        "admits heterogeneous images at their own sizes through the shared
+        estimator": strict inequality against the widest x tallest x count
+        value, both computed through estimateManagedExportWorkingBytes.
+      - >-
+        "refuses a job whose real retained bytes cannot fit the working buffer
+        before rendering": buffer_limit with zero renders.
+    pre_fix_failure: |
+      Written first and run against the pre-fix code:
+        - expects 12.75 to be close to 12 (the old uniformtext read) -> helper fixed
+        - expects 22 to be close to 12.75 (two cases) after deliberately reinstating
+          the invented constant in BOTH pdfPagePlanFits and plannedChartGeometry:
+          3 failed | 5 passed at that point.
+      The split case fails against the invented constant and passes against the
+      drawn size; production was restored to the drawn size immediately after.
+  checks:
+    - command: npx vitest run src/features/dashboards/model src/features/dashboards/ui/managed src/features/dashboards/ui/charts
+      status: passed
+      detail: 29 files, 594 tests (the two pre-existing onePlan failures are gone).
+    - command: .\\Makefile.ps1 fe-lint
+      status: passed
+      detail: eslint . -> clean.
+    - command: npm run build
+      status: passed
+      detail: tsc -b && vite build -> built successfully.
+  files:
+    - frontend/src/features/dashboards/model/managedDashboardExport.ts
+    - frontend/src/features/dashboards/model/managedExportGeometryPolicy.ts
+    - frontend/src/features/dashboards/model/managedDashboardExport.onePlan.test.ts
+    - frontend/src/features/dashboards/ui/charts/managedChartFigureType.ts
+  preserved:
+    - content PNG opt-in; fixed/omitted callers keep their explicit viewport contract
+    - the 9 pt floor, scale 2, pixel/byte/buffer budgets, 24-page cap, deadlines, one reservation
+    - one title per output (PNG raster owns it; the PDF page caption owns it and the raster omits it)
+  residual:
+    - >-
+      Codex must still download real G01/G05/G10/G11 content PNGs and the full PDF
+      with an eleven-family captured fixture; unit/figure-level evidence is not an
+      artifact verdict.
+    - >-
+      `MANAGED_PDF_PAIR_SLOT_RATIO` (0.559) is retained as a documented reference
+      measurement; the tests derive the deleted invented size from it independently
+      rather than restating 22.
