@@ -1684,3 +1684,179 @@ describe('ManagedDashboardView paired structure geometry (task 160 recheck)', ()
     expect(layoutOf('chart-1').margin?.l).toBe(narrow.margin?.l)
   })
 })
+
+
+/**
+ * Task 156 recheck: the compact category/entity control must show the friendly
+ * label of an accepted selection even after a server search removes that option
+ * from the current page. The label comes from the view's own accepted-option
+ * retention across the controller/view boundary — no manual `selectedLabels`.
+ */
+const retainedCategoryLabels: Record<string, string> = {
+  'category-a': 'Friendly category A',
+  'category-b': 'Friendly category B',
+}
+
+/** Category candidates the search narrows, keyed by their friendly labels. */
+const retainedCategoryCandidates = ['Friendly category A', 'Friendly category B']
+
+/** The value id a friendly category label stands for. */
+function categoryIdOf(label: string): string {
+  return Object.entries(retainedCategoryLabels).find(([, friendly]) => friendly === label)?.[0] ?? label
+}
+
+/**
+ * A V2 response whose category page honours the server search and labels the
+ * selected ids from the retained map, the way an accepted option page does.
+ */
+function retainedCategoryResponse(
+  dashboard: DashboardDetail,
+  request: DashboardPackageQueryRequest,
+): DashboardPackageQueryResponse {
+  const response = makeV2Response(request, dashboard)
+  const selected = request.entity_scope?.category_ids ?? []
+  const search = request.options?.find((option) => option.control_id === 'category')?.search ?? null
+  const eligible = retainedCategoryCandidates.filter((label) => search == null || label.includes(search))
+  for (const page of response.options) {
+    if (page.control_id !== 'category') continue
+    page.values = eligible.map((label) => ({ value: categoryIdOf(label), label }))
+    page.total_count = eligible.length
+    page.validity = { control_id: 'category', valid: [...selected], invalid: [] }
+  }
+  return response
+}
+
+describe('ManagedDashboardView compact selection labels (task 156 recheck)', () => {
+  /** The dashboard whose accepted category page answers every mock call. */
+  let currentDashboard: DashboardDetail
+
+  /**
+   * The category is a data-backed (row option) control, so a selected value with
+   * no page label keeps its own text by source contract. This mirrors the export
+   * snapshot's label rule, which the compact control shares.
+   */
+  function categoryDashboard(initial: string[] = []): DashboardDetail {
+    const dashboard = makeV2Dashboard()
+    dashboard.config.package_binding!.snapshot.filters = dashboard.config.package_binding!.snapshot.filters
+      .map((filter) => filter.id === 'category'
+        ? { ...filter, binding: 'row', field: 'category', default_policy: 'all', default: initial }
+        : filter)
+    return dashboard
+  }
+
+  async function renderCategory(dashboard: DashboardDetail) {
+    const view = renderView(dashboard)
+    await screen.findByText(MANAGED_AUDIENCE_REQUIRED_MESSAGE)
+    return view
+  }
+
+  /** Type `text` into the open category search and wait for the accepted reply. */
+  async function searchCategory(text: string) {
+    const user = userEvent.setup()
+    if (!screen.queryByRole('listbox', { name: 'Category' })) {
+      await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    }
+    const listbox = await screen.findByRole('listbox', { name: 'Category' })
+    const field = within(listbox).getByRole('textbox', { name: 'Category search' })
+    await user.clear(field)
+    await user.type(field, text)
+    // `user.type` sends one keystroke at a time, so the accepted request carries
+    // an intermediate prefix; the settled search is the typed text itself.
+    await waitFor(() => expect(post.mock.calls.at(-1)![1].options
+      ?.find((option) => option.control_id === 'category')?.search).toContain(text))
+    await act(async () => { await Promise.resolve() })
+    return listbox
+  }
+
+  beforeEach(() => {
+    post.mockImplementation((_url, request) => Promise.resolve({ data: retainedCategoryResponse(currentDashboard, request) }))
+  })
+
+  it('keeps the accepted friendly label after a search removes the selected option from the page', async () => {
+    const user = userEvent.setup()
+    currentDashboard = categoryDashboard()
+    await renderCategory(currentDashboard)
+    // Select "Friendly category A" through the real closed control.
+    await user.click(screen.getByRole('combobox', { name: 'Category' }))
+    const first = await screen.findByRole('listbox', { name: 'Category' })
+    await user.click(within(first).getByRole('option', { name: 'Friendly category A' }))
+    await waitFor(() => expect(post.mock.calls.at(-1)![1].entity_scope?.category_ids).toEqual(['category-a']))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Category' })).not.toBeInTheDocument())
+    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveTextContent('Friendly category A')
+
+    // Search for B, which drops A from the current page entirely.
+    const searched = await searchCategory('B')
+    expect(within(searched).queryByRole('option', { name: 'Friendly category A' })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Category' })).not.toBeInTheDocument())
+
+    // The closed control still shows A by its friendly label, never its raw id.
+    const closed = screen.getByRole('combobox', { name: 'Category' })
+    expect(closed).toHaveTextContent('Friendly category A')
+    expect(closed.textContent).not.toContain('category-a')
+  })
+
+  it('keeps one shrunk label and one value line in the real empty and selected states', async () => {
+    const user = userEvent.setup()
+    currentDashboard = categoryDashboard()
+    await renderCategory(currentDashboard)
+    const empty = screen.getByRole('combobox', { name: 'Category' })
+    const emptyLabel = document.querySelector(String.raw`label#managed-multiselect-category`)
+    expect(emptyLabel).not.toBeNull()
+    expect(emptyLabel!.className).toContain('MuiInputLabel-shrink')
+    // The empty state keeps its unselected hint, never a raw id.
+    expect(empty).toHaveTextContent('All')
+    expect(empty).not.toHaveTextContent('category-a')
+
+    await user.click(empty)
+    const listbox = await screen.findByRole('listbox', { name: 'Category' })
+    await user.click(within(listbox).getByRole('option', { name: 'Friendly category A' }))
+    await waitFor(() => expect(post.mock.calls.at(-1)![1].entity_scope?.category_ids).toEqual(['category-a']))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Category' })).not.toBeInTheDocument())
+    const selectedLabel = document.querySelector(String.raw`label#managed-multiselect-category`)
+    expect(selectedLabel!.className).toContain('MuiInputLabel-shrink')
+    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveTextContent('Friendly category A')
+  })
+
+  it('closes on Escape from the category search and returns focus to the field', async () => {
+    const user = userEvent.setup()
+    currentDashboard = categoryDashboard()
+    await renderCategory(currentDashboard)
+    const field = screen.getByRole('combobox', { name: 'Category' })
+    const listbox = await searchCategory('B')
+    const search = within(listbox).getByRole('textbox', { name: 'Category search' })
+    search.focus()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Category' })).not.toBeInTheDocument())
+    expect(document.activeElement).toBe(field)
+  })
+
+  it('retains labels for off-page selections without ever showing a raw id', async () => {
+    const user = userEvent.setup()
+    currentDashboard = categoryDashboard(['category-a'])
+    await renderCategory(currentDashboard)
+    const closed = screen.getByRole('combobox', { name: 'Category' })
+    // A restored selection the accepted page labels still shows its friendly label.
+    expect(closed).toHaveTextContent('Friendly category A')
+    expect(closed.textContent).not.toContain('category-a')
+
+    // A search that excludes A keeps the friendly label from the accepted page.
+    await searchCategory('B')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Category' })).not.toBeInTheDocument())
+    const afterSearch = screen.getByRole('combobox', { name: 'Category' })
+    expect(afterSearch).toHaveTextContent('Friendly category A')
+    expect(afterSearch.textContent).not.toContain('category-a')
+
+    // A search that matches nothing leaves no label to resolve and no raw id to leak.
+    await searchCategory('Z')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Category' })).not.toBeInTheDocument())
+    const unresolved = screen.getByRole('combobox', { name: 'Category' })
+    expect(unresolved.textContent).not.toContain('category-a')
+    expect(unresolved).toHaveTextContent('Friendly category A')
+  })
+
+})

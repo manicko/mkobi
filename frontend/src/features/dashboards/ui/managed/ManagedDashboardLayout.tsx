@@ -58,6 +58,8 @@ export interface ManagedDashboardLayoutProps extends ManagedOptionActions {
   invalidByControl: Record<string, string[]>
   measureCatalog: MeasureOption[]
   observedRange: ManagedObservedRange
+  /** Friendly labels for selected values that left their current page, by control id. */
+  selectedLabels?: Record<string, Record<string, string>>
   renderChart: (chart: PackageChartDefinition) => ReactNode
   /**
    * Where the caller measures one card slot (task 160 recheck): the first card of
@@ -84,6 +86,7 @@ export function ManagedDashboardLayout({
   invalidByControl,
   measureCatalog,
   observedRange,
+  selectedLabels,
   renderChart,
   slotMeasurement,
   onSelectAll,
@@ -165,6 +168,7 @@ export function ManagedDashboardLayout({
                   entityScopeV2={entityScopeV2}
                   searchValue={optionSearch?.[filter.id]}
                   onSearchOptions={onSearchOptions}
+                  selectedLabels={selectedLabels?.[filter.id]}
                 />
               </Box>
             ))}

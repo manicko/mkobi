@@ -538,10 +538,29 @@ function selectedValueLabel(
   control: PackageFilterDefinition | undefined,
   value: string,
 ): string {
+  return acceptedValueLabel(pages, control, value) ?? MANAGED_EXPORT_UNAVAILABLE_LABEL
+}
+
+/**
+ * The label the accepted pages give one selected value, or `null` when they give
+ * none.
+ *
+ * A current option label always wins. A value with no current label keeps its
+ * own text only when its control is named by the row option API (see
+ * {@link isRowOptionControl}) and the accepted relation evidences it; an opaque
+ * parameter identifier is never promoted to a label. Both the export snapshot
+ * and the compact dashboard control read this one rule, so the screen and the
+ * export always agree on a selection's name.
+ */
+export function acceptedValueLabel(
+  pages: readonly OptionPage[],
+  control: PackageFilterDefinition | undefined,
+  value: string,
+): string | null {
   const label = optionLabel(pages, control?.id, value)
   if (label !== null) return label
   if (isRowOptionControl(control) && isEligibleSelection(pages, control?.id, value)) return value
-  return MANAGED_EXPORT_UNAVAILABLE_LABEL
+  return null
 }
 
 /** The declared label of one control, or a neutral fallback. */

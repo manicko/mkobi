@@ -200,7 +200,8 @@ export function ManagedDashboardFilters({
               onSelectAll={onSelectAll}
               onLoadMore={onLoadMore}
               onRetryOptions={onRetryOptions}
-              selectedLabels={selectedLabels?.[filter.id]}              hasMore={hasMoreOptions?.[filter.id]}
+              selectedLabels={selectedLabels?.[filter.id]}
+              hasMore={hasMoreOptions?.[filter.id]}
               busy={busyControlId === filter.id}
               actionError={optionErrors?.[filter.id]}
               actionsDisabled={optionActionsDisabled || !!busyControlId}

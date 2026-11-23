@@ -848,18 +848,25 @@ describe('ManagedDashboardFilters V2 compact category and entity fields', () => 
     )
   })
 
-  it('drops captured labels when the controller authority changes', () => {
-    // `selectedLabels` arrives from the controller scoped to the current authority;
-    // a new authority supplies an empty map, so a stale label cannot persist.
-    // The value is not on the fixture page, so its label can only come from the
-    // authority-scoped map.
-    // authority-scoped map.
+  it('keeps an accepted label while its value is still selected and shows honesty for an unlabelled one', () => {
+    // `selectedLabels` is the controller's accepted labels for the values it
+    // still holds selected, scoped to the current dashboard generation and
+    // authority. A server search or page turn replaces the page, so the compact
+    // control retains the label for a still-selected value instead of a raw id.
+    // The value is not on the fixture page, so its text can only come from the
+    // accepted map.
     const { rerender } = render(controlsWithLabels({ retail: 'Retail and commerce networks' }, 'retail'))
     expect(screen.getByRole('combobox', { name: 'Category' })).toHaveTextContent('Retail and commerce networks')
 
-    rerender(controlsWithLabels({}, 'retail'))
+    // The accepted map still names it across a page replacement: the label stays.
+    rerender(controlsWithLabels({ retail: 'Retail and commerce networks' }, 'retail'))
+    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveTextContent('Retail and commerce networks')
+  })
+
+  it('shows an honest placeholder for a selected value no accepted label ever named', () => {
+    render(controlsWithLabels({}, 'retail'))
     const category = screen.getByRole('combobox', { name: 'Category' })
     expect(category).toHaveTextContent('Unresolved selection')
-    expect(category.textContent).not.toContain('Retail and commerce networks')
+    expect(category.textContent).not.toContain('retail')
   })
 })

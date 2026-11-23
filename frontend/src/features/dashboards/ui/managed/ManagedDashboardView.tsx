@@ -68,7 +68,7 @@ import {
 import { ManagedChartCard } from './ManagedChartCard'
 import { ManagedDashboardPdfAction } from './ManagedDashboardPdfAction'
 import { useManagedDashboardPdfAction } from './useManagedDashboardPdfAction'
-import { resolveFigureCaptions, resolveV2DashboardPresentation } from './managedDashboardLayoutState'
+import { resolveFigureCaptions, resolveV2DashboardPresentation, acceptedSelectionLabels } from './managedDashboardLayoutState'
 import { pairFramesFor, DEFAULT_PAIR_SLOT_WIDTH_PX } from './managedDashboardPairFrames'
 import { MANAGED_SCREEN_FIGURE_TYPE } from '../charts/managedChartFigureType'
 import { ManagedDashboardActions } from './ManagedDashboardActions'
@@ -1063,12 +1063,29 @@ function ManagedV2DashboardView({
   const hasMoreOptions: Record<string, boolean> = {}
   for (const page of Object.values(pages)) {
     hasMoreOptions[page.control_id] = page.offset + page.limit < page.total_count
-    const value = selections[page.control_id]
-    const selected = Array.isArray(value) ? value : typeof value === 'string' || typeof value === 'number' ? [String(value)] : []
-    const known = new Set(page.values.map((item) => item.value))
-    const offPage = (page.validity?.valid ?? []).filter((id) => selected.includes(id) && !known.has(id))
-    if (offPage.length) pages[page.control_id] = { ...page, values: [...page.values, ...offPage.map((id) => ({ value: id, label: id }))] }
   }
+  const acceptedPages = Object.values({ ...basePages, ...pages })
+  /**
+   * Friendly labels for selected values the current page no longer carries, as
+   * the accepted option pages of this render name them.
+   *
+   * A server search or page turn replaces a control's page, so a selection can
+   * leave it. Its row option value is a human label by source contract, and a
+   * parameter identifier is never promoted to one, so only a page-supplied label
+   * or a row value named here becomes a display label. The compact control keeps
+   * the last such label across searches and pages (see
+   * {@link ManagedV2MultiSelect}); a value the pages never named keeps the
+   * control's honest placeholder. Presentation-only: ids, validity and requests
+   * are unchanged.
+   */
+  const selectedLabels: Record<string, Record<string, string>> = Object.fromEntries(
+    Object.entries(selections).flatMap(([controlId, value]) => {
+      const values = Array.isArray(value) ? value
+        : typeof value === 'string' || typeof value === 'number' ? [String(value)] : []
+      const labels = acceptedSelectionLabels(filters, controlId, acceptedPages, values)
+      return Object.keys(labels).length > 0 ? [[controlId, labels] as const] : []
+    }),
+  )
   const optionActions: ManagedOptionActions = {
     entityScopeV2: true,
     optionSearch: Object.fromEntries(Object.entries(overlays).map(([id, result]) => [id, result.search])),
@@ -1180,7 +1197,7 @@ function ManagedV2DashboardView({
   const filterProps = {
     filters: presentation.filters, selections: displaySelections, onChange: handleChange, optionPages: presentation.optionPages,
     invalidByControl: {}, measureCatalog,
-    observedRange: observedRangeFrom(market), ...optionActions,
+    observedRange: observedRangeFrom(market), selectedLabels, ...optionActions,
   }
   const paletteLabel = binding.package_key === 'theiss' ? theissV2Presentation.chartPalette : 'Chart palette'
   const paletteControl = (

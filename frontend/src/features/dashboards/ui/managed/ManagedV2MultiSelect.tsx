@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FocusEvent, KeyboardEvent } from 'react'
 import {
   Box,
@@ -24,6 +24,35 @@ import { MANAGED_INVALID_SELECTION_MESSAGE } from './ManagedDashboardFilters'
  * stay reachable as the control's accessible text and its title.
  */
 const MANAGED_MULTISELECT_SUMMARY_MAX_LENGTH = 90
+
+/**
+ * The accepted labels a control retains for its selected values.
+ *
+ * The closed summary must not fall back to a raw id, and a server search or page
+ * turn can drop a selected option from the current page. This keeps the last
+ * real label an accepted answer supplied for each still-selected value. A label
+ * that merely repeats its value (a row value's own text, or an opaque id) is not
+ * kept: the control already shows such a value honestly, and retaining it would
+ * let a weaker fallback overwrite a friendlier label. Entries for values no
+ * longer selected are pruned, and the object is replaced only when it changes.
+ */
+function retainedSelectionLabels(
+  previous: Readonly<Record<string, string>>,
+  selectedLabels: Readonly<Record<string, string>>,
+  values: readonly string[],
+): Record<string, string> {
+  const next: Record<string, string> = {}
+  for (const value of values) {
+    const supplied = selectedLabels[value]
+    const known = supplied !== undefined && supplied !== value ? supplied : previous[value]
+    if (known !== undefined) {
+      next[value] = known
+    }
+  }
+  const unchanged = Object.keys(next).length === Object.keys(previous).length &&
+    Object.entries(next).every(([value, label]) => previous[value] === label)
+  return unchanged ? previous : next
+}
 
 /** The empty-selection hint when the resource declares no localized label. */
 const DEFAULT_EMPTY_HINT = 'All'
@@ -132,9 +161,24 @@ export function ManagedV2MultiSelect({
   const listboxId = `managed-multiselect-listbox-${controlId}`
   const emptyLabel = emptyHint ?? DEFAULT_EMPTY_HINT
   const invalid = invalidValues.length > 0
-  const summary = managedMultiselectSummary(options, values, emptyLabel, selectedLabels)
+  const [retained, setRetained] = useState<Record<string, string>>({})
+  /* eslint-disable react-hooks/set-state-in-effect -- retain accepted selection labels across searches and pages */
+  useEffect(() => {
+    setRetained((previous) => retainedSelectionLabels(previous, selectedLabels, values))
+  }, [selectedLabels, values])
+  /* eslint-enable react-hooks/set-state-in-effect */
+  // A selected value the current page does not carry resolves to its retained
+  // friendly label; a value still unknown stays an honest placeholder.
+  const resolvedOptions = useMemo(() => {
+    const known = new Set(options.map((option) => option.value))
+    const extra = values
+      .filter((value) => !known.has(value) && retained[value] !== undefined)
+      .map((value) => ({ value, label: retained[value] }))
+    return extra.length === 0 ? options : [...options, ...extra]
+  }, [options, values, retained])
+  const summary = managedMultiselectSummary(resolvedOptions, values, emptyLabel)
   // The full selected labels stay reachable even when the closed summary ellipsizes.
-  const fullText = managedMultiselectSummary(options, values, emptyLabel, selectedLabels, Number.MAX_SAFE_INTEGER)
+  const fullText = managedMultiselectSummary(resolvedOptions, values, emptyLabel, {}, Number.MAX_SAFE_INTEGER)
   const triggerRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const focusedOptionRef = useRef<Element | null>(null)

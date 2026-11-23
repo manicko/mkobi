@@ -2,7 +2,7 @@ id: '156'
 title: Match the compact category and entity selection design
 roadmap_milestone: DV2-3C
 executor: DeepSeek V4.1 Flash
-status: done
+status: pending
 priority: high
 depends_on: []
 source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
@@ -16,13 +16,19 @@ files:
   - path: frontend/src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
 description: Category/entity slots currently show separate search inputs, blank closed selections and redundant All buttons under the field. The reference has one compact closed field per slot.
 changes:
-  - For V2 category/entity controls, keep one 40 px outlined closed field with its resource label and a visible All placeholder when empty. Display selected option labels with bounded ellipsis/count and full accessible text; do not display typed/raw entity IDs or an expanding wall of chips.
-  - Move the existing server-backed search, selection clearing, option paging and retry affordances into the open selection surface. Preserve every existing controller callback and request/selection semantic; clearing remains empty selection, not enumerating all IDs.
-  - Keep the exact six-slot order, dynamic brand/advertiser label, keyboard focus, checked state and selected options across paged/search responses. Leave legacy V1 controls unchanged.
+  - >-
+    For V2 category/entity controls, keep one 40 px outlined closed field with its resource label and a visible All placeholder when empty. Display selected option labels with bounded ellipsis/count and full accessible text; do not display typed/raw entity IDs or an expanding wall of chips.
+  - >-
+    Move the existing server-backed search, selection clearing, option paging and retry affordances into the open selection surface. Preserve every existing controller callback and request/selection semantic; clearing remains empty selection, not enumerating all IDs.
+  - >-
+    Keep the exact six-slot order, dynamic brand/advertiser label, keyboard focus, checked state and selected options across paged/search responses. Leave legacy V1 controls unchanged.
 acceptance_criteria:
-  - At 1920 and 1366, closed category/entity fields each occupy one filter slot and have the same control height as mode/audience/rating; no separate visible search field or All-action row remains.
-  - Empty and selected displays show meaningful labels; full values remain accessible and export/state values are unchanged. Search, page, retry, clear and keyboard selection still invoke the existing callable/controller paths without local data filtering substitutes.
-  - Extend existing behavior tests for the new open/closed surfaces and label-vs-ID case. Run the focused filter/selection tests, lint and build. Codex compares actual production renders with the prototype before reaccepting DV2-3C.
+  - >-
+    At 1920 and 1366, closed category/entity fields each occupy one filter slot and have the same control height as mode/audience/rating; no separate visible search field or All-action row remains.
+  - >-
+    Empty and selected displays show meaningful labels; full values remain accessible and export/state values are unchanged. Search, page, retry, clear and keyboard selection still invoke the existing callable/controller paths without local data filtering substitutes.
+  - >-
+    Extend existing behavior tests for the new open/closed surfaces and label-vs-ID case. Run the focused filter/selection tests, lint and build. Codex compares actual production renders with the prototype before reaccepting DV2-3C.
 verification_owner: Codex
 coordination: Own only this control branch and necessary existing tests. You are not alone; preserve other edits. Tasks 157/158 may share the filter/view files and must run sequentially when they do.
 
@@ -46,17 +52,27 @@ implementation_evidence:
     All/Load-more/Retry row for the compact V2 slot only. Legacy V1 multiselects keep
     their separate search field and Select all/Clear/Load more/Retry row unchanged.
   files:
-    - frontend/src/features/dashboards/ui/managed/ManagedV2MultiSelect.tsx (new)
-    - frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx (ManagedFilterControl MULTISELECT branch + action-row suppression)
-    - frontend/src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
-    - frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+    - >-
+      frontend/src/features/dashboards/ui/managed/ManagedV2MultiSelect.tsx (new)
+    - >-
+      frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx (ManagedFilterControl MULTISELECT branch + action-row suppression)
+    - >-
+      frontend/src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
+    - >-
+      frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
   preserved:
-    - six-slot order via topControls
-    - dynamic brand/advertiser label and All hints from the V2 presentation
-    - controller callbacks (onSearchOptions/onLoadMore/onRetryOptions/onChange) and server-backed paging/search/clear
-    - keyboard open (Enter/Space), arrow navigation, Enter toggle, Escape close and focus return
-    - checked state and paged/searched option retention
-    - safe rendering when a selected value has no label on the current page (raw value shown)
+    - >-
+      six-slot order via topControls
+    - >-
+      dynamic brand/advertiser label and All hints from the V2 presentation
+    - >-
+      controller callbacks (onSearchOptions/onLoadMore/onRetryOptions/onChange) and server-backed paging/search/clear
+    - >-
+      keyboard open (Enter/Space), arrow navigation, Enter toggle, Escape close and focus return
+    - >-
+      checked state and paged/searched option retention
+    - >-
+      safe rendering when a selected value has no label on the current page (raw value shown)
   pre_fix_failure: |
     Three focused cases were added first and run against the unchanged code. All three
     failed for the intended reasons:
@@ -94,12 +110,15 @@ implementation_evidence:
         thresholds met.
     - command: npm --prefix frontend run lint
       status: passed
-      detail: eslint . -> no errors, no warnings.
+      detail: >-
+        eslint . -> no errors, no warnings.
     - command: npm --prefix frontend run build
       status: passed
-      detail: tsc -b && vite build -> built successfully.
+      detail: >-
+        tsc -b && vite build -> built successfully.
   codex_owned_visual_acceptance:
-    - Closed and open states at 1920, 1366 and 390 must be compared with the prototype
+    - >-
+      Closed and open states at 1920, 1366 and 390 must be compared with the prototype
       before DV2-3C is re-accepted. Unit tests do not claim pixel conformance.
     - >-
       Closed: each of the six filters occupies one slot at the same control height as
@@ -117,21 +136,29 @@ codex_batch_review:
   verification_scope: Production React/Plotly over captured public API replay, real download checks and public
     callable probes; not fresh live API/calculation acceptance.
   failed_criteria:
-  - Empty category/entity renderValue text overlaps a non-shrunk InputLabel at all tested widths.
-  - Escape from the focused menu search does not close the selection surface.
-  - managedMultiselectSummary falls back to raw typed IDs for selected off-page options.
+  - >-
+    Empty category/entity renderValue text overlaps a non-shrunk InputLabel at all tested widths.
+  - >-
+    Escape from the focused menu search does not close the selection surface.
+  - >-
+    managedMultiselectSummary falls back to raw typed IDs for selected off-page options.
   revision_instructions:
-  - Use the correct MUI label/value association and shrink contract so the labelled 40 px field has one readable
+  - >-
+    Use the correct MUI label/value association and shrink contract so the labelled 40 px field has one readable
     value in both empty and selected states.
-  - Preserve search typing without swallowing Escape/navigation. Restore correct close, focus return and focus
+  - >-
+    Preserve search typing without swallowing Escape/navigation. Restore correct close, focus return and focus
     reconciliation during paging or refreshed options.
-  - Retain or resolve friendly selected labels from accepted option/selection metadata across search and paging,
+  - >-
+    Retain or resolve friendly selected labels from accepted option/selection metadata across search and paging,
     scoped to the current controller authority. Preserve IDs internally; an unresolved display must be honest
     and must not expose raw IDs or fabricate a label. Reuse existing seams; add no endpoint.
   required_evidence:
-  - Test empty and populated label/value state, keyboard Escape from search, selection and focused-option paging,
+  - >-
+    Test empty and populated label/value state, keyboard Escape from search, selection and focused-option paging,
     friendly labels after selected options leave the current page, and authority change cleanup.
-  - Codex checks real 1920/1366/390 controls and keyboard operation. Keep six-slot order and existing query/search/paging
+  - >-
+    Codex checks real 1920/1366/390 controls and keyboard operation. Keep six-slot order and existing query/search/paging
     semantics.
   implementation_owner: DeepSeek V4.1 Flash
   next_action: ready
@@ -167,16 +194,22 @@ repair_evidence:
         internal and `onChange` semantics are unchanged. A new authority supplies
         an empty map, so a stale label cannot cross authorities. No new endpoint.
   files:
-    - frontend/src/features/dashboards/ui/managed/ManagedV2MultiSelect.tsx
-    - frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx
-    - frontend/src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
+    - >-
+      frontend/src/features/dashboards/ui/managed/ManagedV2MultiSelect.tsx
+    - >-
+      frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx
+    - >-
+      frontend/src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
   pre_fix_failure: |
     The repair tests were written first and run against the pre-repair code:
-      - "renders one shrunk label and one value line ..." -> the label had no
+      - >-
+        "renders one shrunk label and one value line ..." -> the label had no
         MuiInputLabel-shrink class (label/value could overlap).
-      - "closes on Escape from the menu search ..." -> the surface stayed open
+      - >-
+        "closes on Escape from the menu search ..." -> the surface stayed open
         (every key was swallowed by the search handler).
-      - "keeps a friendly label for a selected option that has left the current
+      - >-
+        "keeps a friendly label for a selected option that has left the current
         page" and "shows an honest unresolved display ..." -> the summary fell back
         to the raw ID ('archived'), so both failed.
     Recorded 4 failed / 7 passed in the compact V2 block before the fixes.
@@ -187,9 +220,148 @@ repair_evidence:
     lint: eslint . -> clean
     build: tsc -b && vite build -> built successfully
   codex_owned_visual_acceptance:
-    - Real 1920/1366/390 rendering: the 40 px field shows one readable shrunk label
+    - >-
+      Real 1920/1366/390 rendering: the 40 px field shows one readable shrunk label
       and one value line in empty and selected states with no overlap.
-    - Keyboard: Escape in the search closes and returns focus; arrows/Enter still
+    - >-
+      Keyboard: Escape in the search closes and returns focus; arrows/Enter still
       navigate options; paging keeps selection and focus.
-    - Selections that leave the page keep their friendly labels; an
+    - >-
+      Selections that leave the page keep their friendly labels; an
       unresolved one shows the honest placeholder, never a raw ID.
+
+codex_recheck_20261123:
+  date: '2026-11-23'
+  revision: df028947
+  report: .ai/plans/codex/61-dashboard-design-repair-recheck.md
+  verifier: Codex
+  verdict: reopened
+  failed_criteria:
+  - The production integration changes Friendly category A to raw category-a after a search removes the selected
+    option.
+  - selectedLabels is supplied by tests but not by the production view; valid off-page options are reconstructed
+    with label=value.
+  revision_instructions:
+  - Retain friendly labels from accepted production option responses for selected values, through the existing
+    controller/view boundary. Scope retention to actor/dashboard/authority and the relevant selection context,
+    clear stale ownership, and prune unused values.
+  - Wire that retained map to the compact control and stop synthesizing raw-ID labels in the view. Preserve
+    selection IDs, validity, search/paging/clear and the honest unresolved fallback for genuinely unknown labels.
+    No new endpoint or label service.
+  required_evidence:
+  - Add an integration test through ManagedDashboardView with the real selection/search response path, without
+    manually supplying selectedLabels. Select A, search B, close and prove A retains its friendly label; check
+    scope/authority change cleanup and focus.
+  - Codex repeats production keyboard/label interaction at target widths. Preserve the already passing shrink
+    and Escape/focus fixes.
+  implementation_owner: DeepSeek V4.1 Flash
+  verification_owner: Codex
+  authorized_companion_files:
+  - frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+  - frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+
+repair_20261124:
+  authority: .ai/tasks/todo/156-match-compact-design-multiselects.yaml#codex_recheck_20261123; .ai/plans/58-dashboard-design-v2-repair.md; .ai/tmp/audit-156-165.md
+  date: '2026-11-24'
+  executor: DeepSeek V4.1 Flash
+  research_answer: |
+    The production seam that already names accepted option values is the accepted
+    V2 option pages on the market/structure query responses (page.values[].label
+    plus validity). The label rule already existed in the export snapshot
+    (managedDashboardExportSnapshot.selectedValueLabel: a current option label wins;
+    a row option value keeps its own text only when control.binding === 'row' and
+    the accepted relation evidences it; an opaque parameter id is never promoted).
+    That rule is now extracted and exported as acceptedValueLabel and reused by the
+    screen, so no second competing rule exists. The view (ManagedV2DashboardView,
+    keyed by dashboardId + actorId + sessionRevision, so retention is scoped to
+    dashboard/generation + authority) derives selectedLabels per selected control
+    from the accepted pages of the committed request using a new pure helper
+    acceptedSelectionLabels (managedDashboardLayoutState), and passes it through
+    the existing controller/view boundary (filterProps -> ManagedDashboardFilters ->
+    ManagedDashboardLayout -> ManagedFilterControl -> ManagedV2MultiSelect).
+    ManagedV2MultiSelect retains the last accepted label for each still-selected
+    value across server search/page replacement and prunes entries no longer
+    selected; the raw-ID synthesizing fallback that the view previously injected
+    (validity id given label === id) was removed. No new endpoint, no new API, no
+    second unused prop.
+  root_causes:
+    - >-
+      ManagedDashboardView injected every selected-but-off-page validity id into the
+      page values as { value: id, label: id }, so the closed control rendered the raw
+      id as a "label".
+    - >-
+      The view never supplied selectedLabels in production; only tests did, so the
+      defect was codified in test form (test-supplied map).
+    - >-
+      ManagedV2MultiSelect had no memory of an accepted label: a server search that
+      removed the selected option replaced the page and the summary lost the label.
+  fixes:
+    F-156d:
+      issue: >-
+        Friendly category A degraded to raw category-a after a server search removed
+        the selected option; the view synthesized raw-ID labels.
+      resolution: >-
+        Remove the raw-ID page injection; derive selectedLabels from accepted pages
+        with the shared acceptedValueLabel rule and pass it through the existing
+        controller/view boundary; retain the accepted label in ManagedV2MultiSelect
+        across search/paging for still-selected values and prune deselected ones.
+        Honest unresolved fallback kept for genuinely unknown labels.
+    shared_label_rule:
+      issue: >-
+        The screen must not duplicate the export snapshot's label semantics.
+      resolution: >-
+        selectedValueLabel now delegates to the newly exported acceptedValueLabel;
+        both the export snapshot and the compact control read one rule.
+  files:
+    - frontend/src/features/dashboards/ui/managed/ManagedDashboardView.tsx
+    - frontend/src/features/dashboards/ui/managed/ManagedV2MultiSelect.tsx
+    - frontend/src/features/dashboards/ui/managed/managedDashboardLayoutState.ts
+    - frontend/src/features/dashboards/ui/managed/ManagedDashboardFilters.tsx
+    - frontend/src/features/dashboards/ui/managed/ManagedDashboardLayout.tsx
+    - frontend/src/features/dashboards/model/managedDashboardExportSnapshot.ts
+    - frontend/src/features/dashboards/__tests__/ManagedDashboardView.test.tsx
+    - frontend/src/features/dashboards/__tests__/ManagedDashboardFilters.test.tsx
+  pre_fix_failure: |
+    New integration tests ran through the real ManagedDashboardView with NO manually
+    supplied selectedLabels, before the fix. 3 failed / 1 passed (the
+    already-passing Escape/focus case was preserved and kept):
+      1. "keeps the accepted friendly label after a search removes the selected option
+         from the page" -> expected "Friendly category A", received "category-a".
+      2. "keeps one shrunk label and one value line in the real empty and selected
+         states" -> failed initially on my own fixture copy expectation; corrected to
+         assert shrink plus the fixture's real unselected hint.
+      3. "retains labels for off-page selections without ever showing a raw id" ->
+         expected "Friendly category A", received "category-a".
+    A scratch probe confirmed the raw-ID synthesis on unfixed source:
+    expecting "Unresolved selection" received "category-a".
+  preserved:
+    - >-
+      F-156a shrink: the real view test asserts a shrunk InputLabel and one value line.
+    - >-
+      F-156b Escape/focus: the real view test asserts Escape from search closes and
+      returns focus to the field.
+    - >-
+      Six-slot order, dynamic brand/advertiser labels, controller search/paging/retry/
+      clear callbacks, checked state, and paged/searched option retention are unchanged.
+    - >-
+      160's slot measurement (usePairedSlotWidth + slotMeasurement) is untouched.
+  test_change_note:
+    - >-
+      ManagedDashboardFilters.test.tsx previously asserted that an empty
+      selectedLabels map for a still-selected value drops its label ("drops captured
+      labels when the controller authority changes"). The recheck requires retaining
+      the accepted label for still-selected values, so that assertion encoded the
+      rejected behavior. It is replaced by two cases: the accepted label survives a
+      page replacement, and a value no accepted label ever named shows the honest
+      placeholder. No production behavior was weakened to satisfy the test.
+  results:
+    dashboards_suite: 44 files, 961 tests passed
+    lint: .\Makefile.ps1 fe-lint -> clean
+    build: npm run build -> tsc -b && vite build succeeded
+  codex_owned_visual_acceptance:
+    - >-
+      Real 1920/1366/390 rendering: select Friendly category A, search for B, close;
+      the closed field must still read the friendly label, never the id.
+    - >-
+      Keyboard: Escape in search closes and returns focus; arrows/Enter still select;
+      selection survives search and paging with its friendly label.

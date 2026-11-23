@@ -22,6 +22,7 @@ import type {
 import type { MeasureOption, OptionPage } from '../../../../shared/types/managedDashboard.types'
 import type { ManagedV2QueryRequest } from '../../api/managedDashboardApi'
 import { ManagedRequestSlot, resolveRequestSlot } from '../../model/managedDashboardState'
+import { acceptedValueLabel } from '../../model/managedDashboardExportSnapshot'
 import theissV2Presentation from './theissV2Presentation.json'
 import type { ManagedV2FigureInput } from '../charts/managedChartPalette'
 
@@ -229,4 +230,36 @@ export function sectionGridColumns(
     xs: stackOnNarrow ? 'minmax(0, 1fr)' : desktop,
     md: desktop,
   }
+}
+
+/**
+ * Friendly labels for a control's selected values that the current page no
+ * longer carries.
+ *
+ * A server search or page turn replaces a control's page, so a selected value
+ * can leave it. The accepted pages still name those values, and the label rule
+ * is the export snapshot's ({@link acceptedValueLabel}): a current option label
+ * wins, a row option value keeps its own text when the accepted relation
+ * evidences it, and an opaque parameter id is never promoted. Values with no
+ * accepted label are omitted, so the control shows an honest placeholder for
+ * them. Presentation-only: ids, validity and requests are unchanged.
+ */
+export function acceptedSelectionLabels(
+  filters: readonly PackageFilterDefinition[],
+  controlId: string,
+  pages: readonly OptionPage[],
+  values: readonly string[],
+): Record<string, string> {
+  if (values.length === 0) {
+    return {}
+  }
+  const filter = filters.find((candidate) => candidate.id === controlId)
+  const labels: Record<string, string> = {}
+  for (const value of values) {
+    const label = acceptedValueLabel(pages, filter, value)
+    if (label !== null) {
+      labels[value] = label
+    }
+  }
+  return labels
 }
