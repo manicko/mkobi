@@ -929,10 +929,11 @@ repair_20261123:
     ordinary-entry legend formula (entryHeight 19 / 25.1), x = 1.025, the G11 1576 tripwire,
     `plan.chartCodes === ['G11']`, and the no-plotWidths case. No 167 label literal touched.
   results:
-    focused: 'npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model -> 25 files, 543 tests passed'
-    full_suite: 'npm run test (frontend) -> 87 files, 1593 tests passed'
-    lint: '.\Makefile.ps1 fe-lint -> eslint . -> no errors, no warnings'
+    focused: 'npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model -> 25 files, 554 tests passed (at HEAD f7eb0cc5, after task 163)'
+    full_suite: 'npm run test (frontend) -> 87 files, 1593 tests passed (at b446bf1e)'
+    lint: '.\Makefile.ps1 fe-lint -> eslint . -> no errors, no warnings (re-run at HEAD f7eb0cc5)'
     build: 'npm run build -> tsc -b && vite build -> built (only the pre-existing >500 kB chunk notice)'
+
   measured_outcomes:
     g05_30_group_height_px: 888
     g05_30_group_previous_height_px: 7464
@@ -946,11 +947,48 @@ repair_20261123:
     narrow_pair_previous_2448_class: superseded (pitch 76 -> 52 per line advance)
     av_band_pdf_1600: 'derived from the drawn text (109..131 px; the fixed 96 clipped it)'
   dense_pdf_outcome: |
-    Still refuses, honestly: planManagedPdfPages over the eleven-family snapshot returns
-    ok=false, reason=chart_label_floor, chartCodes=['G11']. G05-G09 are no longer a 7464 px
-    producer (888 px), G01's 874 px figure clears alone at 9.1047 pt, and the sole refusal
-    remains the 163-owned G11 scatter height (1576 px, asserted as a tripwire only). No page
-    plan is claimed and no height literal was changed to manufacture a pass.
+    SUPERSEDED — the earlier "still refuses, honestly (ok=false, G11 sole offender)" record was
+    wrong once task 163 landed and is replaced by the observed current truth:
+      The eleven-family document PLANS SUCCESSFULLY. planManagedPdfPages over the dense snapshot
+      returns ok=true, pageCount=10, and every placed chart block keeps scaledLabelPt
+      9.104695312499999 (all eleven rows at 9.1047 pt), none below the 9 pt floor.
+    Observed after task 163 (HEAD f7eb0cc5), quoted from the planner itself: heights
+    { G01: 874, G02: 739, G03: 430, G04: 1072, G05: 542, G06: 542, G07: 542, G08: 542,
+    G09: 542, G10: 400, G11: 611 } -> ok: true, pageCount: 10. Page 10 (G11) is
+    { sourceHeight: 611, heightPt: 436.311..., scaledLabelPt: 9.104695312499999 }.
+    Why it changed: task 163's ladder repair replaced the 1576 px stacked scatter frame with a
+    COMPACT geometric frame — G11 is 611 px at the 1600 px source width — so the width clamp,
+    not the height term, now binds and G11 reads 9.10 pt. G11's geometry is 163-owned; the 611
+    is the converter's number, not one this task chose.
+    What this repair contributes to that pass: G05-G09 are no longer a 7464 px producer (888 px)
+    and G01's 874 px figure (772 px legend envelope + its own 48 + 54 bands) clears alone at
+    9.1047 pt, well inside the ~1085 px lone-page limit. Task 160 does not claim the pass as its
+    own: it removed the two refusals it caused and left the scatter to 163.
+    Honest refusal still guarded (G01-only, future overflow): when the G01 legend is forced past
+    the lone-page limit the plan refuses reason=chart_label_floor with G01 among chartCodes —
+    that case remains asserted and passing.
+  assertions_rewritten_by_task_163: |
+    Task 163 edited two dense cases in managedChartConversion.test.ts that my repair_20261123
+    block implicitly owned. They are no longer mine to state as refusals; the YAML now records
+    what the tests assert and on what basis:
+      - "keeps the real dense document printable now that the compact G11 frame clears 9 pt"
+        (was "refuses the real dense document on G11, while G01 and every fitting row clear
+        9 pt"): now asserts plan.ok === true and that heights.G11 === liveG11Height(
+        MANAGED_PDF_PLAN_SOURCE_WIDTH_PX) with heights.G11 < 1576. Evidence base: the converter's
+        own G11 output through liveG11Height (a content viewport at the plan width), not a literal.
+      - "pins the 9 pt point size every row keeps, and that the compact G11 clears it" (was
+        "..., with G01 measured from the converter"): now expects the G11 point size to be
+        close to EXPECTED_PT (9.1047) and >= the floor, from liveG11Height, not a 1576 literal.
+    My surviving contribution in both: heights.G01 === LIVE_G01_PDF_LEGEND_BAND_PX (772) +
+    G01_FIGURE_BANDS_PX (the composed margin, 48 + 54 = 102), i.e. 874 px, measured from the
+    converter rather than a copied constant. The 1576 tripwire and the ['G11'] refusal are gone
+    because they were 163's, and 163 replaced them with converter-derived assertions.
+  earlier_tests_written_first_superseded:
+    note: >-
+      The repair block above (tests_written_first, "Kept unchanged") lists the G11 1576 tripwire
+      and `plan.chartCodes === ['G11']` as kept. Those two lines are now stale: task 163 removed
+      them along with its own ladder repair. Every other kept item still holds (zero overlaps,
+      complete labels, aligned pairs, entryHeight 19 / 25.1, x = 1.025, no-plotWidths).
   codex_owned_visual_acceptance:
     - >-
       NOT produced, NOT claimed. Required: rendered Plotly legend clip rectangles for the
