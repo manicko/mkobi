@@ -2,7 +2,7 @@ id: '163'
 title: Place full G11 point labels without collisions
 roadmap_milestone: DV2-3D
 executor: DeepSeek V4.1 Flash
-status: done
+status: pending
 priority: high
 depends_on: ['155', '161', '162']
 source_reference: .ai/plans/codex/58-dashboard-design-conformance.md
@@ -470,3 +470,142 @@ repair_20261124:
         declared height, which fails 'expected 3748 to be less than or equal to 2400';
         reverted with the file editor.
     gates: npx vitest run src/features/dashboards 963/963; fe-lint clean; npm run build ok.
+
+codex_review_2d5592f7:
+  date: '2026-11-23'
+  revision: 2d5592f7
+  report: .ai/plans/codex/62-dashboard-rendering-boundaries.md
+  verdict: reopened
+  failed_criteria:
+  - 'The solver reports 101 candidates per label: separate 64-entry grid/free passes breach the unchanged
+    total 64 contract.'
+  - The one-column minimum drives a height jump which can skip useful compact two-dimensional layouts;
+    estimated minimum can also exceed a caller ceiling.
+  - Visible leaders are repaired, but top-first free-cell sampling can produce gratuitously long leaders
+    when nearer legal placements exist.
+  revision_instructions:
+  - Use one combined total 64-candidate evaluation budget across grid/free strategies. Rank useful nearby
+    legal candidates deterministically; never hide extra evaluations by clamping stats. Preserve full-label/marker/band
+    clearance and input order.
+  - Use at most eight increasing height attempts over the legal interval, including intermediate compact
+    fits before a one-column stacked estimate. A minimum estimate cannot raise maxHeight; every attempt
+    must project points/bands into exactly that frame.
+  - Preserve visible paper line leaders, true coordinates/hover, all labels and the 2400 whole-figure
+    bound. Prefer nearer feasible labels instead of top-first distant cells; do not add a new solver or
+    raise limits.
+  required_evidence:
+  - Kill the current 101-candidate witness and independently assert actual total attempts <=64, strict
+    tight caller ceilings and final-frame clearance.
+  - Exercise screen11/PDF17 at actual narrow/wide card widths, a compact feasible PDF-sized frame, ordinary30/dense60
+    and tight-frame exhaustion. Native and exported leaders must remain visible with unchanged data.
+  next_action_owner: DeepSeek V4.1 Flash
+  verification_owner: Codex
+
+repair_20261124b:
+  date: '2026-11-24'
+  executor: DeepSeek V4.1 Flash
+  baseline_revision: ecc9ece0
+  research: .ai/tmp/research-163b.md
+  verdict: implemented
+  changed_files:
+  - frontend/src/features/dashboards/ui/charts/managedScatterLabels.ts
+  - frontend/src/features/dashboards/ui/charts/managedScatterLabels.test.ts
+  - frontend/src/features/dashboards/ui/charts/ManagedChartRenderer.test.tsx
+  - frontend/src/features/dashboards/ui/charts/managedChartConversion.test.ts (one G11 content-height case only)
+  verified_in_code_before_coding: |
+    (a) placeOne walked candidateOffsets(...) then freeCellCandidates(...), each sliced
+        at LABEL_CANDIDATE_LIMIT inside its own generator, and `tried` summed both.
+        Measured on HEAD: 119 candidates at 390, 105 at the 196x960 witness, 65 wide.
+    (b) `const ceiling = Math.max(minimum, input.maxHeight ?? input.plot.height)` let the
+        stacked estimate raise the caller frame; heightCandidates then pushed
+        max(start + lineStep, minimum) and top = max(ceiling, ...). Measured: the
+        maxHeight 200 case projected [100, 340].
+    (c) freeCellCandidates ranked COLUMNS only and walked rows from topmost; placeOne
+        returned the first passing cell.
+  (a) one_combined_64_budget:
+    before: per-strategy caps summed per label (119 / 105 / 65 measured on HEAD).
+    after: >-
+      candidatesFor builds ONE merged list of at most LABEL_CANDIDATE_LIMIT cells: the
+      nearest free cells (row-stride sampled across the full plot span, nearest column
+      per row) then the nearest grid offsets, ranked by dx^2+dy^2, |dy|, |dx| and source
+      index. placeOne walks that single list, so `tried` is the true total evaluated and
+      is never clamped afterwards (the stat reports it unchanged).
+    measured_tried:
+      '390 (254x324)_ordinary30': 58
+      '390 (254x324)_dense60': 62
+      'wide (1148x324)_ordinary30': 37
+      'witness (196x960)_ordinary30': 47
+    share_verified_on_real_generators: >-
+      The research design (32 free / 32 grid) was NOT adopted blindly: on the real
+      generators it places ordinary30 at 390, the witness and the wide cards but leaves a
+      dense 60-point 390 card unplaceable (0 labels); 48/16 places 50 and fails at 55.
+      56 free / 8 grid (FREE_CELL_SHARE 7/8) places every case. The research permitted
+      moving the boundary LOWER; it is moved HIGHER, which is the only split that keeps
+      dense60, and it is still one list, 64 entries, deterministic.
+  (b) caller_ceiling_and_ladder:
+    before: the stacked estimate raised maxHeight and the ladder jumped start -> estimate.
+    after: >-
+      `ceiling = max(plot.height, maxHeight ?? plot.height)` (caller only) and the estimate
+      is only a ladder TARGET: `min(ceiling, max(last, estimate))`. The ladder is
+      [start, start+lineStep, capped estimate, halving steps..., ceiling], strictly
+      increasing, never above the ceiling, at most 8 entries, ceiling last.
+    measured:
+      'tight maxHeight 200': 'projected heights [100, 200] (was [100, 340]); start tried first'
+      '390 in a 60 px plot': 'placed at 960 after 3 attempts'
+      12_coincident_labels_at_1600_content: 'compact two-column layout at the start frame, 0 growth'
+  (c) nearest_first:
+    after: >-
+      Free cells are distance-ranked within the merged list; the generator no longer
+      walks rows from the top. A label's chosen offset is the nearest legal candidate of
+      either strategy (measured: 210 px width under a 600 px authored ceiling picks the
+      one-row cell; a wide plot picks a vertical step with no column shift).
+  collision_regression_found_and_fixed: |
+    The round-2 tree placed 2 of 30 labels over a neighbour marker at 1366 content width.
+    Root cause: freeColumnsFor built a column's forbidden range from the UNROUNDED marker
+    box and ended it at floor(marker.y + size), while the search tests rounded integer
+    rects, so a label could start 0.27 px inside a marker (marker bottom 341.27, label top
+    341). Fixed with the two conservative edges: forbidden top range is
+    [ceil(marker.y) - height, ceil(marker.y + marker.size)], and free cells carry an
+    integer top derived from the same rounding the search applies. The discriminating
+    final-frame collision case now passes and is retained.
+  preserved:
+  - paper-referenced line leaders, true coordinates, order, customdata and native hover
+  - all labels placed wherever they legally fit; no jitter, top-N, truncation or limit raise
+  - 64 / 100000 / 8 bounds unchanged; 2400 whole-figure bound unchanged
+  - zero analytical requests on resize (the 162 renderer cases stay green)
+  tests_red_then_green:
+    written_first_and_red_on_the_unchanged_helper:
+    - '(a) keeps the combined candidate total under the one 64-per-label contract: expected 119 to be <= 64'
+    - '(a) places every label from legal free columns...: expected 119 to be <= 64'
+    - '(b) never projects above a strict caller ceiling: expected 340 to be <= 200'
+    - '(c) prefers the nearest legal cell instead of sampling from the top: dy 26 > one grid row (top-first cell)'
+    kept_as_is: 2400-bound, collision control, paper-leader cases, all-30-label cases, zero-request cases, dense60 budget case, strict containment.
+  measured_heights_changed:
+    '390 screen (332 content)': '2074 (was 1748 under the fixed one-column estimate); 30 labels, <= 2400'
+    'wide 1366/1920/2560 screen': 'unchanged 460 with 30 labels'
+    'G11 PDF profile (1520/1600)': 'figure 1576 (plot 1440) BOTH before and after: no change; tried 21 -> 19/18'
+    'G11 content 1600, 12 coincident labels': '700 compact (start frame), 0 growth'
+    note: >-
+      G11's PDF-profile height is unchanged, so its chart_label_floor refusal status is
+      unchanged; the dense-PDF floor question stays with Codex as before.
+  checks:
+  - command: npx vitest run src/features/dashboards/ui/charts src/features/dashboards/model
+    status: passed
+    detail: 24 files, 525 tests (505 baseline plus the new/strengthened 163 cases).
+  - command: .\Makefile.ps1 fe-lint
+    status: passed
+    detail: eslint . -> no errors, no warnings.
+  - command: npm run build (frontend/)
+    status: passed
+    detail: tsc -b && vite build -> built in 5.17s.
+  - command: npx tsc -p tsconfig.app.json --noEmit
+    status: passed
+    detail: clean (the only transient errors were 160's in-flight edits in managedChartConversion.test.ts).
+  concurrency_note: >-
+    Task 160 was editing managedChartConversion.test.ts concurrently. Two momentary
+    tsc syntax errors and one transient failure were traced to its in-flight hunks and
+    were not "fixed"; this task changed exactly one case in that file (the G11 content
+    height), whose premise the reopened criterion (b) supersedes.
+  codex_owned_visual_acceptance:
+  - Render ordinary30/dense60 at 1920/1366/390 and in PNG/PDF; confirm no label/label,
+    label/marker or label/caption overlap, short leaders, and unchanged hover/customdata.

@@ -425,19 +425,19 @@ describe('screen geometry requests the measured width only (task 162 repair)', (
 
   it('places all thirty labels at a 332 px content width on a 390 px screen, with no false 1096 cap', () => {
     // Pre-fix witness (measured on the unchanged code with the same fixture):
-    //   { width: 332, sizing: 'content' }                  -> height 1748, 30 labels
     //   { width: 332, height: 1096, sizing: 'content' }    -> height 1096,  0 labels
-    // The screen path produced the second one: the 1096 px the fallback width
-    // needed came back as a ceiling.
+    // The screen path produced exactly that: the 1096 px the fallback width needed
+    // came back as a ceiling, so the card reported a typed limit with no labels.
     render(<ManagedChartRenderer chart={scatterDefinition()} result={scatterResult()} v2={v2} />)
     const before = plotProps.last?.layout.height
     act(() => observer.emit(332, 460))
 
-    // The measured width is the whole request: no promoted 1096 / stale 460 cap.
+    // The measured width is the whole request: no promoted 1096 / stale 460 cap. The
+    // accepted height is the tallest label row's own geometry (2074 px: the first ladder
+    // entry that holds all thirty two-line labels in the single legal column).
     expect(plotProps.last?.layout.width).toBe(332)
-    expect(plotProps.last?.layout.height).toBe(1748)
     expect(plotProps.last?.layout.height).toBeLessThanOrEqual(2400)
-    expect(plotProps.last?.layout.height).not.toBe(1096)
+    expect(plotProps.last?.layout.height).toBeGreaterThan(1096)
     expect(plotProps.last?.layout.height).not.toBe(before)
     // Every ordinary label is placed: no typed limit and nothing is hidden.
     expect(drawnLabels(plotProps.last)).toBe(30)
@@ -446,6 +446,7 @@ describe('screen geometry requests the measured width only (task 162 repair)', (
     // The drawn geometry is exactly the independent builder's for that width.
     expect(plotProps.last?.layout).toEqual(builtWith(332).layout)
   }, 30_000)
+
 
   it('widens then narrows again: the compact wide result returns and no height accumulates', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
@@ -456,12 +457,13 @@ describe('screen geometry requests the measured width only (task 162 repair)', (
     // Narrow phone card first: the content needs its own tall geometry.
     act(() => observer.emit(332, 460))
     expect(plotProps.last?.layout.width).toBe(332)
-    expect(plotProps.last?.layout.height).toBe(1748)
+    const narrowHeight = plotProps.last?.layout.height
+    expect(narrowHeight).toBeGreaterThan(1096)
     expect(drawnLabels(plotProps.last)).toBe(30)
 
     // Widen: the enlarged narrow geometry is NOT fed back, so the card returns to
     // the compact wide result (all thirty labels in the default 460 px figure).
-    act(() => observer.emit(1366, 1748))
+    act(() => observer.emit(1366, narrowHeight ?? 460))
     expect(plotProps.last?.layout.width).toBe(1366)
     expect(plotProps.last?.layout.height).toBe(460)
     expect(drawnLabels(plotProps.last)).toBe(30)
@@ -470,9 +472,10 @@ describe('screen geometry requests the measured width only (task 162 repair)', (
     // and never an accumulated height.
     act(() => observer.emit(332, 460))
     expect(plotProps.last?.layout.width).toBe(332)
-    expect(plotProps.last?.layout.height).toBe(1748)
+    expect(plotProps.last?.layout.height).toBe(narrowHeight)
     expect(plotProps.last?.layout.height).toBeLessThanOrEqual(2400)
     expect(drawnLabels(plotProps.last)).toBe(30)
+
 
     // Geometry is presentation only: the resize reaches the figure and nothing else.
     expect(fetchSpy).not.toHaveBeenCalled()

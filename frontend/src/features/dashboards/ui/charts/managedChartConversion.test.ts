@@ -3150,8 +3150,11 @@ describe('content heights are discovered, never overwritten (task 162 repair)', 
     const content = convertManagedChart(definition, result({ profile_scatter: compact }), {
       ...v2, viewport: { width: 1600, sizing: 'content' },
     })
-    // Its own content height (the start plot plus the two bands), inside the bound.
-    expect(content.layout.height!).toBe(460)
+    // Its own content height (the start plot plus the two bands), inside the bound. It
+    // happens to share the number 700 with the caller frame because twelve labels need a
+    // 564 px start plot — the assertion that the CONVERSION, not the pin, decided it is
+    // the crowded case below, and the fixed/content split above.
+    expect(content.layout.height!).toBe(700)
 
     // A scatter that cannot share the start band grows to its own taller content height.
     const crowded = Array.from({ length: 30 }, (_, index): GroupIdentity => ({

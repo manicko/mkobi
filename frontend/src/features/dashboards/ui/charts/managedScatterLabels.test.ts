@@ -144,23 +144,39 @@ describe('placeScatterLabels — contract', () => {
     expect(LABEL_HEIGHT_ATTEMPT_LIMIT).toBe(8)
   })
 
+  it('keeps the combined candidate total under the one 64-per-label contract (task 163 repair)', () => {
+    // The 101-candidate defect: the grid and the free-cell strategies were bounded
+    // SEPARATELY, so one label could evaluate `grid + free` candidates (measured 92-126
+    // on the reopened helper; 119 at 390 and 105 at the 196 x 960 witness on HEAD).
+    // The contract is a single total per label, and nothing may hide it: the statistic
+    // is the sum of what every strategy actually evaluated.
+    const cases: Array<[string, ScatterLabelInput]> = [
+      ['390, 254 x 324', ordinaryThirty(254, 324)],
+      ['witness, 196 x 960', ordinaryThirty(196, 960)],
+      ['wide, 1148 x 324', ordinaryThirty(1148, 324)],
+    ]
+    for (const [name, input] of cases) {
+      const result = placeScatterLabels(input)
+      expect(result.kind, name).toBe('placed')
+      if (result.kind !== 'placed') continue
+      expect(result.labels, name).toHaveLength(input.points.length)
+      // The TRUE total, never a clamped presentation of it.
+      expect(result.stats.candidatesPerLabel, name).toBeLessThanOrEqual(LABEL_CANDIDATE_LIMIT)
+      expect(result.stats.candidatesPerLabel, name).toBeGreaterThan(0)
+    }
+  })
+
+
   it('grows the height in bounded steps when the current band is too short', () => {
-    // Thirty markers in a single row across a 60 px band: their 16 px boxes and the 15 px
-    // labels leave no free row in that band, so the plot must grow to separate them.
-    const points = Array.from({ length: 30 }, (_, index) => ({
-      key: `brand:${index}`,
-      label: `Brand ${index}`,
-      observedWeeks: 10,
-      aww: 5,
-      x: 110 + index * 40,
-      y: 94,
-    }))
-    const result = placeScatterLabels({ ...screen, points, plot: plot({ x: 96, y: 64, width: 1304, height: 60 }), reserved: [] })
-    // A concrete growth, not "either outcome": the 60 px band cannot hold these
-    // labels clear of the one marker row, so the search must accept a taller plot.
+    // The 390 shape in a 60 px plot: thirty two-line labels cannot physically share a
+    // band that short, so the search must grow. With the repaired ladder the start
+    // frame is attempted first (growth may never precede it), then a compact step, and
+    // the accepted height is one of the ladder's own entries.
+    const result = placeScatterLabels({ ...ordinaryThirty(254, 324), plot: { x: 96, y: 64, width: 254, height: 60 } })
     expect(result.kind).toBe('placed')
     if (result.kind !== 'placed') return
     expect(result.height).toBeGreaterThan(60)
+    expect(result.height).toBeLessThanOrEqual(2264)
     expect(result.height).toBeGreaterThanOrEqual(result.minimumHeight)
     expect(result.stats.heightAttempts).toBeGreaterThan(1)
     expect(result.stats.heightAttempts).toBeLessThanOrEqual(LABEL_HEIGHT_ATTEMPT_LIMIT)
@@ -174,35 +190,17 @@ describe('placeScatterLabels — contract', () => {
     // cap) had no cell free of every marker, so the whole search ended in a typed
     // limit. The points are projected exactly as the figure draws them: the padded
     // domains below are `paddedRange(center, values)` of the ordinary fixture.
-    const xDomain = [0.25, 14.75] as const
-    const yDomain = [-0.6, 103.6] as const
-    const wrapped = (index: number) => `Обычный бренд ${index + 1}<br>компании`
-    const observed = (index: number) => 1 + (index % 14)
-    const aww = (index: number) => 10 + ((index * 7) % 90)
-    const points = Array.from({ length: 30 }, (_, index) => ({
-      key: String(index),
-      label: wrapped(index),
-      observedWeeks: observed(index),
-      aww: aww(index),
-      x: 96 + ((observed(index) - xDomain[0]) / (xDomain[1] - xDomain[0])) * 254,
-      y: 64 + (1 - (aww(index) - yDomain[0]) / (yDomain[1] - yDomain[0])) * 324,
-    }))
-    const result = placeScatterLabels({
-      points,
-      plot: { x: 96, y: 64, width: 254, height: 324 },
-      markerSize: 16,
-      typography: { axisPx: 12, labelPx: 11 },
-      reserved: [],
-      maxHeight: 2264,
-    })
+    const result = placeScatterLabels(ordinaryThirty(254, 324))
     expect(result.kind).toBe('placed')
     if (result.kind !== 'placed') return
     // All thirty identities, never a typed impossibility claim.
     expect(result.labels).toHaveLength(30)
     expect(result.height).toBeLessThanOrEqual(2264)
-    // The comparison budget was never the limiting factor, and the placement is a
-    // real one: every rect strictly inside the plot and clear of each other.
+    // The comparison budget was never the limiting factor, the candidate total stays
+    // inside the single 64 contract, and the placement is a real one: every rect
+    // strictly inside the plot and clear of each other.
     expect(result.stats.comparisons).toBeLessThan(LABEL_COMPARISON_LIMIT)
+    expect(result.stats.candidatesPerLabel).toBeLessThanOrEqual(LABEL_CANDIDATE_LIMIT)
     for (const label of result.labels) {
       expect(label.rect.x).toBeGreaterThan(96)
       expect(label.rect.y).toBeGreaterThan(64)
@@ -215,6 +213,7 @@ describe('placeScatterLabels — contract', () => {
       }
     }
   })
+
 
   it('places a dense 390 card without exhausting the comparison budget (worst case)', () => {
     // Task 163 validator P-1: a denser, narrower real response must not tip the search
@@ -268,6 +267,107 @@ describe('placeScatterLabels — contract', () => {
     expect(result.stats.candidatesPerLabel).toBeLessThanOrEqual(LABEL_CANDIDATE_LIMIT)
     expect(result).not.toHaveProperty('trueRowCount')
   })
+
+  it('never projects above a strict caller ceiling; the stacked estimate cannot raise it (task 163 repair)', () => {
+    // Reopened criterion (b): the stacked-once estimate was folded into the ceiling
+    // (`Math.max(minimum, maxHeight)`), so a caller's 200 px frame was projected at
+    // 340 px (measured on the reopened helper: `[100, 340]`). The caller's frame is
+    // absolute: every attempt is inside it.
+    const points = Array.from({ length: 20 }, (_, index) => ({
+      key: `tight-${index}`,
+      label: 'ABCDEFGHIJKLMNOPQRST',
+      observedWeeks: 1,
+      aww: 1,
+      x: 96 + (index % 5) * 40,
+      y: 64 + Math.floor(index / 5) * 25,
+    }))
+    const projected: number[] = []
+    const input: ScatterLabelInput = {
+      points, plot: { x: 96, y: 64, width: 196, height: 100 }, markerSize: 16,
+      typography: { axisPx: 12, labelPx: 11 }, reserved: [], maxHeight: 200,
+      project: (source, height) => {
+        projected.push(height)
+        return { x: source.x, y: Math.round(64 + (source.y - 64) * (height / 100)) }
+      },
+    }
+    const result = placeScatterLabels(input)
+    // Every height ever projected lies inside the caller's frame, and the compact
+    // start frame is tried first.
+    expect(projected.length).toBeGreaterThan(0)
+    expect(Math.max(...projected)).toBeLessThanOrEqual(200)
+    expect(projected[0]).toBe(100)
+    expect(result.stats.heightAttempts).toBeLessThanOrEqual(LABEL_HEIGHT_ATTEMPT_LIMIT)
+  })
+
+  it('finds a compact fit inside a strict caller ceiling without jumping to the stacked estimate (task 163 repair)', () => {
+    // A frame that IS tall enough for a two-dimensional layout of every label, but
+    // far shorter than the stacked-once estimate. The one-column minimum used to jump
+    // straight to the estimate and skip it; the ladder must reach it.
+    const points = Array.from({ length: 8 }, (_, index) => ({
+      key: `compact-${index}`,
+      label: 'Brand',
+      observedWeeks: 1,
+      aww: 1,
+      x: 96 + index * 30,
+      y: 64 + 60,
+    }))
+    const result = placeScatterLabels({
+      points, plot: { x: 96, y: 64, width: 600, height: 60 }, markerSize: 16,
+      typography: { axisPx: 12, labelPx: 11 }, reserved: [], maxHeight: 200,
+      project: (source, height) => ({ x: source.x, y: Math.round(94 + (source.y - 94) * (height / 60)) }),
+    })
+    expect(result.kind).toBe('placed')
+    if (result.kind !== 'placed') return
+    expect(result.height).toBeLessThanOrEqual(200)
+    expect(result.labels).toHaveLength(8)
+  })
+
+  it('prefers the nearest legal cell instead of sampling from the top (task 163 repair)', () => {
+    // Reopened criterion (c): free cells were walked from the plot's TOP row, so a
+    // displaced label took the topmost legal cell and drew a leader to the far side of
+    // the plot even when a nearer row was free. Two witnesses:
+    //
+    //  1. a point low in a tall plot, whose only free column is the narrow gap above
+    //     and below the marker row — the topmost legal row is ~900 px away while a
+    //     legal row sits beside the point;
+    //  2. a wide plot where the grid applies: the natural cell is blocked by the
+    //     label's own marker, so the nearest grid step (one row) must win over a
+    //     farther column.
+    const lowInput: ScatterLabelInput = {
+      points: [{ key: 'near', label: 'Near brand', observedWeeks: 4, aww: 40, x: 300, y: 900 }],
+      plot: { x: 0, y: 0, width: 400, height: 1000 },
+      markerSize: 16,
+      typography: { axisPx: 12, labelPx: 11 },
+      reserved: [],
+    }
+    const low = placeScatterLabels(lowInput)
+    expect(low.kind).toBe('placed')
+    if (low.kind !== 'placed') return
+    const [lowLabel] = low.labels
+    const labelH = Math.ceil(11 * 1.35)
+    // The nearest legal cell wins: at most the single grid row above the marker, never
+    // the ~900 px top of the plot the old top-first sampling produced.
+    expect(Math.abs(lowLabel.offset.dy)).toBeLessThanOrEqual(Math.round(labelH + 8 + 3))
+    expect(lowLabel.leader).not.toBeNull()
+    expect(Math.hypot(lowLabel.offset.dx, lowLabel.offset.dy)).toBeLessThan(200)
+
+    const wideInput: ScatterLabelInput = {
+      points: [{ key: 'wide', label: 'Wide brand', observedWeeks: 4, aww: 40, x: 700, y: 500 }],
+      plot: { x: 0, y: 0, width: 1304, height: 1000 },
+      markerSize: 16,
+      typography: { axisPx: 12, labelPx: 11 },
+      reserved: [],
+    }
+    const wide = placeScatterLabels(wideInput)
+    expect(wide.kind).toBe('placed')
+    if (wide.kind !== 'placed') return
+    // The nearest legal placement in a wide plot is a vertical step (no column shift)
+    // within one grid row of the marker, whichever strategy produced it.
+    const oneGridRow = Math.round(labelH + 8 + 3)
+    expect(Math.abs(wide.labels[0].offset.dx)).toBe(0)
+    expect(Math.abs(wide.labels[0].offset.dy)).toBeLessThanOrEqual(oneGridRow)
+  })
+
 
   it('is callable for an empty point set', () => {
     const result = placeScatterLabels({ ...screen, points: [] })
@@ -365,4 +465,34 @@ function intersects(
 /** A stable key for a rectangle, used to assert that no two labels share one. */
 function rectangleKey(rect: { x: number; y: number; width: number; height: number }): string {
   return `${rect.x},${rect.y},${rect.width},${rect.height}`
+}
+
+/**
+ * The ordinary thirty-brand fixture at a given plot size, projected exactly as the
+ * figure draws it (task 163 repair).
+ *
+ * The padded domains are `paddedRange(center, values)` of the ordinary fixture, so a
+ * 254 px plot reproduces the 390 card and any other width is the same data at that
+ * card width. The label is the G11 wrap of "Обычный бренд N компании".
+ */
+function ordinaryThirty(plotWidth: number, plotHeight: number): ScatterLabelInput {
+  const xDomain = [0.25, 14.75] as const
+  const yDomain = [-0.6, 103.6] as const
+  const observed = (index: number) => 1 + (index % 14)
+  const aww = (index: number) => 10 + ((index * 7) % 90)
+  return {
+    points: Array.from({ length: 30 }, (_, index) => ({
+      key: String(index),
+      label: `Обычный бренд ${index + 1}<br>компании`,
+      observedWeeks: observed(index),
+      aww: aww(index),
+      x: 96 + ((observed(index) - xDomain[0]) / (xDomain[1] - xDomain[0])) * plotWidth,
+      y: 64 + (1 - (aww(index) - yDomain[0]) / (yDomain[1] - yDomain[0])) * plotHeight,
+    })),
+    plot: { x: 96, y: 64, width: plotWidth, height: plotHeight },
+    markerSize: 16,
+    typography: { axisPx: 12, labelPx: 11 },
+    reserved: [],
+    maxHeight: 2264,
+  }
 }

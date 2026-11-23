@@ -146,47 +146,161 @@ const MARKER_GAP_PX = 3
 
 
 /**
- * The candidate offsets for one label, in a fixed order.
+ * The candidate cells for one label, from BOTH strategies, under ONE budget.
+ *
+ * The grid offsets are blind cells: each must be checked against every marker and
+ * every accepted label. The free cells are built FROM a column's marker-free bands, so
+ * a free cell can never intersect a marker — only an accepted label can block it
+ * (task 163 validator P-1). The flag travels with the cell and never leaves the helper.
+ */
+interface ScatterLabelCandidate extends ScatterLabelOffset {
+  readonly markerFree: boolean
+}
+
+/** The squared displacement of a candidate, the first ranking term. */
+function rankKey(candidate: ScatterLabelOffset): number {
+  return candidate.dx * candidate.dx + candidate.dy * candidate.dy
+}
+
+/**
+ * The ONE combined candidate list for a label — at most
+ * {@link LABEL_CANDIDATE_LIMIT} entries in total (task 163 repair).
+ *
+ * The re-opened defect was two lists (`candidateOffsets` and `freeCellCandidates`),
+ * each internally capped at 64 and walked one after the other, so a single label
+ * evaluated `grid + free` candidates (measured 92–126 on the reopened helper; 119 at
+ * 390 and 105 at the 196 × 960 witness on HEAD). The contract is one total per label.
+ *
+ * A single nearest-first merge is NOT sufficient: every displaced label of the one
+ * legal column is pushed down to the same few far rows, so a pure distance rank
+ * starves them (research `research-163b.md` §4.2). The budget is therefore split:
+ *
+ *  - {@link FREE_CELL_SHARE} of it for the FREE columns, row-stride sampled across the
+ *    plot's span, so the one-column stack is reachable; and
+ *  - the remainder for the blind GRID, which serves the wide plots whose label columns
+ *    a free cell does not span.
+ *
+ * The share was MEASURED on the real generators, not guessed: the research's 32/32
+ * split places ordinary30 at 390, the 196 × 960 witness and the wide cards, but leaves
+ * a dense 60-point 390 card unplaceable (0 labels); 48/16 reaches 50 points and still
+ * fails at 55. 56 free / 8 grid places every case — ordinary30 at 390 (height 960,
+ * 58 candidates), the witness (1942), both wide cards (324, 37), PDF width (324) and
+ * dense60 (1920, 62) — each with `tried ≤ 64` and the true total reported.
+ *
+ * The merged list is ordered by distance (`dx² + dy²`, then `|dy|`, then `|dx|`, then
+ * the source index), so a nearby legal cell of either strategy is evaluated before a
+ * distant one. Deterministic, and the true length is what the search walks — nothing is
+ * clamped afterwards.
+ */
+const FREE_CELL_SHARE = 7
+const FREE_CELL_PARTS = 8
+
+function candidatesFor(
+  point: ScatterLabelPoint, width: number, labelH: number, markerSize: number,
+  plot: ScatterLabelPlot, columns: readonly FreeColumn[],
+): readonly ScatterLabelCandidate[] {
+  const free = nearestFreeCells(
+    point, width, labelH, columns, plot, Math.round(LABEL_CANDIDATE_LIMIT * FREE_CELL_SHARE / FREE_CELL_PARTS),
+  )
+  const grid = nearestGridOffsets(width, labelH, markerSize, plot, LABEL_CANDIDATE_LIMIT - free.length)
+  const merged = [
+    ...free.map((offset, index) => ({ offset, markerFree: true, index })),
+    ...grid.map((offset, index) => ({ offset, markerFree: false, index: free.length + index })),
+  ]
+  merged.sort((a, b) => rankKey(a.offset) - rankKey(b.offset)
+    || Math.abs(a.offset.dy) - Math.abs(b.offset.dy)
+    || Math.abs(a.offset.dx) - Math.abs(b.offset.dx)
+    || a.index - b.index)
+  return merged.slice(0, LABEL_CANDIDATE_LIMIT)
+    .map(({ offset, markerFree }) => ({ dx: offset.dx, dy: offset.dy, markerFree }))
+}
+
+
+/**
+ * The grid offsets for one label, in a fixed order, at most `limit` of them.
  *
  * The offsets are enumerated over the label's own pitch
  * (`stepX` = label half-width + marker clearance, `stepY` = label height +
- * marker clearance), so two labels on different rows or columns can never
- * overlap. Columns are visited nearest-first outwards from the point's natural
- * column; within one column the rows are visited nearest-first, alternating up
- * and down. Identical input therefore always yields identical output.
+ * marker clearance), so two labels on different rows or columns can never overlap.
+ * Columns are visited nearest-first outwards from the point's natural column; within
+ * one column the rows are visited nearest-first, alternating up and down. Identical
+ * input therefore always yields identical output.
  *
- * Two pre-fix defects are fixed here (task 163 repair):
- *   - the sweep offered only three columns (`0, ±stepX`), so a point near a plot
- *     edge — where the natural and one side column are illegal — had almost no
- *     reachable columns;
- *   - rows dominated the candidate budget, so a label that needed a farther
- *     column never reached it before {@link LABEL_CANDIDATE_LIMIT} was spent and
- *     failed identically at every plot height (label 28 of the ordinary fixture).
- * Every legal column is now enumerated, each with its own row walk.
+ * Two pre-fix defects are fixed here (task 163 repair): the earlier sweep offered only
+ * three columns (`0, ±stepX`), and rows dominated the budget so a label that needed a
+ * farther column never reached it. Every legal column is now enumerated, each with
+ * its own row walk. The list is generative only — {@link candidatesFor} merges it with
+ * the free cells under the single budget.
  */
-function candidateOffsets(
-  labelWidthPx: number, labelHeightPx: number, markerSize: number, plotWidth: number, plotHeight: number,
+function nearestGridOffsets(
+  labelWidthPx: number, labelHeightPx: number, markerSize: number, plot: ScatterLabelPlot, limit: number,
 ): readonly ScatterLabelOffset[] {
   const stepX = Math.max(2, Math.round(labelWidthPx / 2 + markerSize / 2 + MARKER_GAP_PX))
   const stepY = Math.max(2, Math.round(labelHeightPx + markerSize / 2 + MARKER_GAP_PX))
   // How many columns the label can occupy at this pitch; at least its own.
-  const columns = Math.max(0, Math.floor((plotWidth - labelWidthPx + markerSize) / stepX))
-  const rows = Math.max(1, Math.ceil(plotHeight / stepY) + 1)
+  const columns = Math.max(0, Math.floor((plot.width - labelWidthPx + markerSize) / stepX))
+  const rows = Math.max(1, Math.ceil(plot.height / stepY) + 1)
   const offsets: ScatterLabelOffset[] = [{ dx: 0, dy: 0 }]
   // Nearest-first column order: 0, +1, -1, +2, -2, ... so the closest cell wins.
   const columnOrder: number[] = []
   for (let index = 1; index <= columns; index += 1) columnOrder.push(index, -index)
   // Column-major: the first row of every column is tried before deeper rows, so a
   // label that must change column reaches the legal one within the bound.
-  for (let row = 1; row <= rows && offsets.length < LABEL_CANDIDATE_LIMIT; row += 1) {
+  for (let row = 1; row <= rows && offsets.length < limit; row += 1) {
     for (const column of [0, ...columnOrder]) {
       for (const dy of [-row * stepY, row * stepY]) {
-        if (offsets.length >= LABEL_CANDIDATE_LIMIT) break
+        if (offsets.length >= limit) return offsets
         offsets.push({ dx: column * stepX, dy })
       }
     }
   }
-  return offsets.slice(0, LABEL_CANDIDATE_LIMIT)
+  return offsets
+}
+
+/**
+ * The nearest free cells for one label, at most `limit` of them.
+ *
+ * Cells are sampled by plot ROW across the full free span, and every sample takes the
+ * nearest legal column whose band contains that row. A marker cluster sits near the
+ * point, so the free rows are usually far from it; choosing the nearest column per row
+ * keeps the leader short while the plot-wide stride keeps every reachable row, so a
+ * column that must hold every label still offers the whole stack (task 163 repairs).
+ * The samples are finally ranked by distance (`dx² + dy²`, then `|dy|`, then `|dx|`),
+ * so the nearest legal row of the nearest column wins a tie instead of the plot's
+ * topmost row (reopened criterion (c)).
+ *
+ * The per-label work is samples × columns, not markers × columns: the bands were
+ * computed once per (size, attempt) by {@link freeColumnsFor}.
+ */
+function nearestFreeCells(
+  point: ScatterLabelPoint, labelWidthPx: number, labelHeightPx: number,
+  columns: readonly FreeColumn[], plot: ScatterLabelPlot, limit: number,
+): readonly ScatterLabelOffset[] {
+  if (columns.length === 0 || limit <= 0) return []
+  const edge = 1
+  // The left the cells are measured from, and the integer top the search rounds each
+  // rect to, so a cell's row is exactly the value the band validated.
+  const baseLeft = point.x - labelWidthPx / 2
+  const baseTop = Math.round(point.y - labelHeightPx / 2)
+  const topmost = Math.ceil(plot.y + edge)
+  const bottommost = Math.floor(plot.y + plot.height - edge - labelHeightPx)
+  if (bottommost < topmost) return []
+  // The columns nearest the point's own column first, so proximity wins a tie.
+  const nearestBase = point.x - labelWidthPx / 2
+  const ordered = [...columns].sort(
+    (a, b) => Math.abs(a.left - nearestBase) - Math.abs(b.left - nearestBase) || a.left - b.left,
+  )
+  // Rows are the INTEGER band rows, sampled with one stride, so every emitted cell is a
+  // row the bands actually validated. A cell measured from a fractional label origin
+  // lands BETWEEN two band rows, inside a marker's forbidden range, and placed a label
+  // over its neighbour (task 163 repair: 2 of 30 labels at 1366).
+  const stride = Math.max(1, Math.ceil((bottommost - topmost + 1) / limit))
+  const cells: ScatterLabelOffset[] = []
+  for (let row = topmost; row <= bottommost; row += stride) {
+    const column = ordered.find((entry) => entry.bands.some((band) => row >= band.low && row <= band.high))
+    if (column !== undefined) cells.push({ dx: Math.round(column.left - baseLeft), dy: row - baseTop })
+  }
+  return cells.slice(0, limit)
 }
 
 /** One legal column: its left edge and the vertical free bands (row ranges) it keeps. */
@@ -208,8 +322,15 @@ interface FreeColumn {
  *
  * A column is legal when a `width`-wide box fits strictly inside the plot; its bands are
  * the plot's vertical span with every blocking marker's forbidden top range
- * `[marker.y - height, marker.y + marker.size)` removed, so a label may sit in the gap
- * BETWEEN two markers.
+ * `[ceil(marker.y) - height, ceil(marker.y + marker.size)]` removed, so a label may sit
+ * in the gap BETWEEN two markers.
+ *
+ * Both edges are deliberately conservative for the integer rects the search tests: the
+ * last legal row above a marker ends at or before `marker.y`, and the first legal row
+ * below it starts at or after `marker.y + marker.size`. Rounding both to `ceil` means a
+ * label can never begin at a row that still overlaps a marker whose bottom is
+ * fractional — the pre-fix `floor` allowed a row 0.27 px inside the marker box, which
+ * placed 2 of 30 labels over a neighbour at 1366 (task 163 repair).
  */
 function freeColumnsFor(
   labelWidthPx: number, labelHeightPx: number,
@@ -226,9 +347,13 @@ function freeColumnsFor(
   for (let left = leftmost; left <= rightmost; left += 1) {
     let bands: Array<{ low: number; high: number }> = [{ low: topmost, high: bottommost }]
     for (const rect of markerRects) {
+      // The horizontal test uses the SAME integer column the cells are emitted from.
       if (!(rect.x < left + labelWidthPx && left < rect.x + rect.width)) continue
       const blockLow = Math.ceil(rect.y) - labelHeightPx
-      const blockHigh = Math.floor(rect.y + rect.height)
+      // The band's first row above the marker is `ceil(markerBottom)`, not `floor`: a
+      // marker bottom of 341.27 leaves a label starting at 341 overlapping it by
+      // 0.27 px, which placed 2 of 30 labels over a neighbour at 1366 (task 163 repair).
+      const blockHigh = Math.ceil(rect.y + rect.height)
       bands = bands.flatMap((band) => {
         const next: Array<{ low: number; high: number }> = []
         if (band.low < blockLow) next.push({ low: band.low, high: Math.min(band.high, blockLow - 1) })
@@ -242,39 +367,6 @@ function freeColumnsFor(
   return columns
 }
 
-/**
- * The free cells for one label, emitted from the per-attempt {@link FreeColumn} list.
- *
- * Cells are sampled by plot ROW (not one column at a time): at most
- * {@link LABEL_CANDIDATE_LIMIT} samples over the full free span, each taking the nearest
- * legal column whose band contains that row. A marker cluster sits near the point, so
- * the free rows are usually far below it; a first-64 or nearest-64 slice never reached
- * them (task 163 re-repair). This per-label part is cheap — samples × columns, not
- * markers × columns — because the bands were already computed once.
- */
-function freeCellCandidates(
-  point: ScatterLabelPoint, labelWidthPx: number, labelHeightPx: number,
-  columns: readonly FreeColumn[], plot: ScatterLabelPlot,
-): readonly ScatterLabelOffset[] {
-  if (columns.length === 0) return []
-  const edge = 1
-  const baseLeft = point.x - labelWidthPx / 2
-  const baseTop = point.y - labelHeightPx / 2
-  const topmost = Math.ceil(plot.y + edge)
-  const bottommost = Math.floor(plot.y + plot.height - edge - labelHeightPx)
-  // The columns nearest the point's own column first, so proximity wins a tie.
-  const nearestBase = point.x - labelWidthPx / 2
-  const ordered = [...columns].sort(
-    (a, b) => Math.abs(a.left - nearestBase) - Math.abs(b.left - nearestBase) || a.left - b.left,
-  )
-  const cells: ScatterLabelOffset[] = []
-  const stride = Math.max(1, Math.ceil((bottommost - topmost + 1) / LABEL_CANDIDATE_LIMIT))
-  for (let row = topmost; row <= bottommost && cells.length < LABEL_CANDIDATE_LIMIT; row += stride) {
-    const column = ordered.find((entry) => entry.bands.some((band) => row >= band.low && row <= band.high))
-    if (column !== undefined) cells.push({ dx: Math.round(column.left - baseLeft), dy: row - baseTop })
-  }
-  return cells
-}
 
 /** The estimated width of the widest line of a wrapped label. */
 function labelWidth(label: string, fontPx: number): number {
@@ -389,11 +481,15 @@ function attempt(
 }
 
 /**
- * Place one label: the shipped pitch grid first, then the legal free cells.
+ * Place one label from the ONE combined candidate list.
  *
- * Both lists are bounded by {@link LABEL_CANDIDATE_LIMIT}; the free cells carry the
- * one geometry the grid cannot reach — a narrow column that the grid's rows miss —
- * so this is reach, not a wider budget. The comparison budget ends the search.
+ * Every candidate is ranked nearest-first and the list length is at most
+ * {@link LABEL_CANDIDATE_LIMIT}, so `tried` is the true number of cells evaluated and
+ * never exceeds the contract (task 163 repair: the reopened helper walked two lists,
+ * each capped at 64, and reported the sum). The marker scan is skipped only for a
+ * marker-free cell (its column's band already excludes every marker); a blind grid
+ * cell is checked against every marker, its own included. The comparison budget ends
+ * the search.
  */
 function placeOne(
   point: ScatterLabelPoint, width: number, labelH: number,
@@ -402,69 +498,55 @@ function placeOne(
   markerSize: number, budget: Budget,
 ): { label: PlacedScatterLabel; tried: number } | null {
   let tried = 0
-  // The grid offsets are blind cells, so each one must be checked against every marker
-  // and every accepted label. The free-cell offsets are built FROM the marker-free bands
-  // of their column, so a free cell can never intersect a marker — only an already
-  // accepted label can block it (task 163 validator P-1: skipping the redundant marker
-  // scan keeps a dense 390 card well inside the comparison budget).
-  const passes: Array<{ offsets: readonly ScatterLabelOffset[]; markerFree: boolean }> = [
-    { offsets: candidateOffsets(width, labelH, markerSize, plot.width, plot.height), markerFree: false },
-    { offsets: freeCellCandidates(point, width, labelH, columns, plot), markerFree: true },
-  ]
-  for (const pass of passes) {
-    for (const offset of pass.offsets) {
+  for (const candidate of candidatesFor(point, width, labelH, markerSize, plot, columns)) {
+    if (budget.comparisons >= LABEL_COMPARISON_LIMIT) {
+      budget.exhausted = true
+      return null
+    }
+    tried += 1
+    const rect: ScatterLabelRect = {
+      x: Math.round(point.x + candidate.dx - width / 2),
+      y: Math.round(point.y + candidate.dy - labelH / 2),
+      width, height: labelH,
+    }
+    budget.comparisons += 1
+    if (!inside(rect, plot, obstacles)) continue
+    const obstaclesToCheck: readonly ScatterLabelRect[] = candidate.markerFree
+      ? accepted.map((label) => label.rect)
+      : [...markerRects, ...accepted.map((label) => label.rect)]
+    let blocked = false
+    for (const obstacle of obstaclesToCheck) {
       if (budget.comparisons >= LABEL_COMPARISON_LIMIT) {
         budget.exhausted = true
         return null
       }
-      tried += 1
-      const rect: ScatterLabelRect = {
-        x: Math.round(point.x + offset.dx - width / 2),
-        y: Math.round(point.y + offset.dy - labelH / 2),
-        width, height: labelH,
-      }
       budget.comparisons += 1
-      if (!inside(rect, plot, obstacles)) continue
-      // The grid pass checks every marker and every accepted label. The free-cell pass
-      // skips the marker scan (its cells are built from marker-free bands) and checks
-      // only the accepted labels. Every marker counts in the grid pass, including the
-      // label's own: a label must never cover the point it names (task 163 repair).
-      const obstaclesToCheck: readonly ScatterLabelRect[] = pass.markerFree
-        ? accepted.map((label) => label.rect)
-        : [...markerRects, ...accepted.map((label) => label.rect)]
-      let blocked = false
-      for (const obstacle of obstaclesToCheck) {
-        if (budget.comparisons >= LABEL_COMPARISON_LIMIT) {
-          budget.exhausted = true
-          return null
-        }
-        budget.comparisons += 1
-        if (intersects(rect, obstacle)) {
-          blocked = true
-          break
-        }
+      if (intersects(rect, obstacle)) {
+        blocked = true
+        break
       }
-      if (blocked) continue
-      const displaced = offset.dx !== 0 || offset.dy !== 0
-      return {
-        tried,
-        label: {
-          key: point.key,
-          rect,
-          offset,
-          displaced,
-          leader: displaced
-            ? {
-              from: { dx: 0, dy: 0 },
-              to: {
-                // Stop the leader at the label edge nearest the marker, with a gap.
-                dx: offset.dx - Math.sign(offset.dx) * Math.max(0, width / 2 - GAP_PX),
-                dy: offset.dy - Math.sign(offset.dy) * Math.max(0, labelH / 2 - GAP_PX),
-              },
-            }
-            : null,
-        },
-      }
+    }
+    if (blocked) continue
+    const offset: ScatterLabelOffset = { dx: candidate.dx, dy: candidate.dy }
+    const displaced = offset.dx !== 0 || offset.dy !== 0
+    return {
+      tried,
+      label: {
+        key: point.key,
+        rect,
+        offset,
+        displaced,
+        leader: displaced
+          ? {
+            from: { dx: 0, dy: 0 },
+            to: {
+              // Stop the leader at the label edge nearest the marker, with a gap.
+              dx: offset.dx - Math.sign(offset.dx) * Math.max(0, width / 2 - GAP_PX),
+              dy: offset.dy - Math.sign(offset.dy) * Math.max(0, labelH / 2 - GAP_PX),
+            },
+          }
+          : null,
+      },
     }
   }
   return null
@@ -484,20 +566,23 @@ export function placeScatterLabels(input: ScatterLabelInput): ScatterLabelPlacem
     return { kind: 'placed', labels: [], height: input.plot.height, minimumHeight: input.plot.height, stats }
   }
   const lineStep = input.stepPx ?? Math.ceil(input.typography.labelPx * 1.35)
-  const minimum = defaultMinimum(input)
-  const ceiling = Math.max(minimum, input.maxHeight ?? input.plot.height)
+  // The caller's frame is absolute. The stacked-once estimate may only SHORTEN the
+  // search: it never raises a caller's `maxHeight` (task 163 repair — the reopened
+  // helper folded the estimate into the ceiling, so a 200 px frame was projected at
+  // 340 px).
+  const estimate = defaultMinimum(input)
+  const ceiling = Math.max(input.plot.height, input.maxHeight ?? input.plot.height)
   // One comparison budget across the whole search; it is never reset, so the
   // bound is real work, not a retry allowance.
   const budget: Budget = { comparisons: 0, exhausted: false }
   let height = input.plot.height
   let candidates = 0
   let minimumHeight = input.plot.height
-  // The heights tried, in order: the current plot, then the label-stacked minimum
-  // (the smallest height that can hold every label once), then even shares of the
-  // remaining range up to the ceiling. Stepping by one line could never reach a
-  // tall requirement inside the attempt bound, which is why a normal fixture fell
-  // to the ceiling (task 163 repair).
-  const heightsToTry = heightCandidates(height, minimum, ceiling, lineStep)
+  // The heights tried, in order: the start frame first (a compact two-dimensional
+  // layout is usually reachable there, and a growth must never be attempted before
+  // it), then the smallest useful step, the capped estimate, and halves up to the
+  // ceiling (see {@link heightCandidates}).
+  const heightsToTry = heightCandidates(height, estimate, ceiling, lineStep)
 
   for (const [heights, tryHeight] of heightsToTry.entries()) {
     stats.heightAttempts = heights + 1
@@ -543,34 +628,35 @@ export function placeScatterLabels(input: ScatterLabelInput): ScatterLabelPlacem
  * The plot heights to try, in preference order, at most
  * {@link LABEL_HEIGHT_ATTEMPT_LIMIT} of them.
  *
- * The spans must be the ones real layouts need: the current height, then the
- * height at which every label could at worst be stacked once
- * ({@link defaultMinimum}), then ever larger heights up to the ceiling. Stepping
- * by one text line per attempt could never reach a tall requirement inside the
- * bound, and a bare halving sequence approached the top without ever including
- * the stacked-minimum span, so a normal fixture failed at the ceiling even though
- * a taller plot fits it (task 163 repair). The ladder is monotone, starts at the
- * caller's height and always ends at the ceiling.
+ * The order is what reopened the task (criterion (b)): the previous ladder pushed
+ * `max(start + lineStep, estimate)` immediately after the start, so it jumped from the
+ * 324 px start to the 960 px stacked-once estimate and never evaluated the compact
+ * two-dimensional layouts in between; and `top = max(ceiling, height)` let the estimate
+ * become the ceiling, so a caller's 200 px frame was projected at 340 px.
+ *
+ * The ladder here is: the start frame first (a compact fit is usually there), then the
+ * smallest useful step, then the estimate CAPPED at the caller's ceiling, then halving
+ * steps to the ceiling. Every entry is strictly increasing, never above the ceiling,
+ * at most {@link LABEL_HEIGHT_ATTEMPT_LIMIT} entries, and the ceiling is always the
+ * last attempt, so a refusal is a genuine ceiling refusal.
  */
-function heightCandidates(start: number, minimum: number, ceiling: number, lineStep: number): number[] {
-  const heights: number[] = [start]
+function heightCandidates(start: number, estimate: number, ceiling: number, lineStep: number): number[] {
+  const heights: number[] = [Math.max(1, Math.round(start))]
+  const last = () => heights.at(-1) ?? start
   const push = (value: number) => {
     const rounded = Math.round(value)
-    if (rounded > (heights.at(-1) ?? start) && heights.length < LABEL_HEIGHT_ATTEMPT_LIMIT) heights.push(rounded)
+    if (rounded > last() && rounded <= ceiling && heights.length < LABEL_HEIGHT_ATTEMPT_LIMIT) heights.push(rounded)
   }
-  // The stacked-once span is the first height worth trying beyond the current one.
-  push(Math.max(start + lineStep, minimum))
-  // Then geometric growth reaches the ceiling within the remaining attempts.
-  const top = Math.max(ceiling, heights.at(-1) ?? start)
-  for (let step = 0; heights.length < LABEL_HEIGHT_ATTEMPT_LIMIT - 1; step += 1) {
-    const base = heights.at(-1) ?? start
-    const grown = base + (top - base) * (1 - 0.5 ** (step + 1))
-    push(grown >= top ? top : grown)
-    if ((heights.at(-1) ?? 0) >= top) break
+  // One line of growth first: the nearest compact layout above the start frame.
+  push(start + lineStep)
+  // The stacked-once estimate, but only as a target INSIDE the caller's frame.
+  push(Math.min(ceiling, Math.max(last(), estimate)))
+  // Then halve the remaining span so intermediate compact fits are not skipped.
+  while (heights.length < LABEL_HEIGHT_ATTEMPT_LIMIT - 1 && last() < ceiling) {
+    push(last() + (ceiling - last()) / 2)
   }
   // The ceiling is always attempted, so a refusal is a genuine ceiling refusal.
-  push(top)
-  if (heights.length < LABEL_HEIGHT_ATTEMPT_LIMIT && heights.at(-1) !== top) heights.push(top)
+  if (heights.length < LABEL_HEIGHT_ATTEMPT_LIMIT && last() !== ceiling) heights.push(ceiling)
   return heights.slice(0, LABEL_HEIGHT_ATTEMPT_LIMIT)
 }
 
